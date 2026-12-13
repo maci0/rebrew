@@ -351,10 +351,13 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
                 candidates: Iterable[int] = cand_offs
             else:
                 candidates = range(scan_start, scan_end)
+            u32 = struct.Struct("<I")
+            u32_unpack = u32.unpack_from
+            u32_pack = u32.pack_into
             for off in candidates:
                 if off >= scan_end:
                     continue
-                v = struct.unpack_from("<I", built, off)[0]
+                v = u32_unpack(built, off)[0]
                 slot = v - img_base
                 if slot not in remap:
                     continue
@@ -363,7 +366,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
                 if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
                     skipped += 1
                     continue
-                struct.pack_into("<I", built, off, remap[slot] + img_base)
+                u32_pack(built, off, remap[slot] + img_base)
                 moved += 1
         report.stats["slot_operands_rewritten"] = moved
         report.stats["slot_operands_skipped"] = skipped
@@ -393,7 +396,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
                 "different length: compare its VirtualSize against the "
                 "reference's and find what added or dropped those bytes."
             )
-        if bytes(built[prefix_lo:prefix_hi]) != meta.prefix:
+        if memoryview(built)[prefix_lo:prefix_hi] != meta.prefix:
             raise ValueError(
                 "built .rdata prefix between the IAT and the import directory "
                 "does not match the reference — refusing to copy the import "
@@ -476,28 +479,33 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     lo_d = data_m.va
     hi_d = data_m.va + data_m.vs
 
-    def in_range(rva: int) -> bool:
-        return lo_r <= rva < hi_r or lo_d <= rva < hi_d
-
     # ---- 1. Absolute data operands (sparse map: every position where the
     # reference holds an image-relative address; only differing positions are
     # rewritten; a position past the end of the built image is skipped, as
     # map_coverage skips it) ----
     operands = 0
     out_of_image = 0
+    text_off = text.file_offset
+    built_len = len(built)
+    img_base = info_b.image_base
+    u32 = struct.Struct("<I")
+    u32_unpack = u32.unpack_from
+    u32_pack = u32.pack_into
     for off_rel, val in meta.operands.items():
-        off = text.file_offset + off_rel
+        off = text_off + off_rel
         # A negative off_rel (programmatically built metadata; the text
         # loader rejects one) puts off before the buffer, where struct
         # offsets wrap to the tail instead of raising: the old
         # ``off + 4 > len`` check alone would patch the file's last bytes.
-        if off < 0 or off + 4 > len(built):
+        if off < 0 or off + 4 > built_len:
             out_of_image += 1
             continue
-        cur = struct.unpack_from("<I", built, off)[0]
-        if cur != val and in_range(cur - info_b.image_base):
-            struct.pack_into("<I", built, off, val)
-            operands += 1
+        cur = u32_unpack(built, off)[0]
+        if cur != val:
+            rva = cur - img_base
+            if lo_r <= rva < hi_r or lo_d <= rva < hi_d:
+                u32_pack(built, off, val)
+                operands += 1
     report.stats["data_operands"] = operands
     report.stats["data_operands_past_image"] = out_of_image
     report.changed = report.changed or operands > 0
@@ -505,11 +513,6 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     # ---- 2. E8/E9 relative call/jump targets (context-matched via the map) ----
     rel32 = 0
     skipped = 0
-    text_off = text.file_offset
-    built_len = len(built)
-    u32 = struct.Struct("<I")
-    u32_unpack = u32.unpack_from
-    u32_pack = u32.pack_into
     for off_rel, (val, pre, suf, opcode) in meta.calls.items():
         off = text_off + off_rel
         # Old packages cannot prove whether this site was a call or a jump.
@@ -552,8 +555,8 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     # 0x22846 after the overshoot was zeroed). Guild's downstream
     # `verify_objective` script checks that field.
     _text_hdr = _section_header_offset(info_b, ".text")
-    struct.pack_into("<I", built, _text_hdr + 16, text_m.raw)
-    struct.pack_into("<I", built, _text_hdr + 8, text_m.vs)
+    u32_pack(built, _text_hdr + 16, text_m.raw)
+    u32_pack(built, _text_hdr + 8, text_m.vs)
     report.changed = True
 
     # The raw-size trim leaves bytes between reference VirtualSize and raw size. Zero that span
@@ -569,12 +572,9 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     if text_b.size > text_m.vs:
         pad_start = text_b.file_offset + text_m.vs
         pad_end = min(text_b.file_offset + text_m.raw, text_b.file_offset + text_b.raw_size)
-        # Exact nonzero count via C-speed bytes.count (same result as the
-        # per-byte walk it replaces).
+        # Exact nonzero count via C-speed bytearray.count without slicing.
         stale = (
-            (pad_end - pad_start) - bytes(built[pad_start:pad_end]).count(0)
-            if pad_start < pad_end
-            else 0
+            (pad_end - pad_start) - built.count(0, pad_start, pad_end) if pad_start < pad_end else 0
         )
         if stale:
             built[pad_start:pad_end] = b"\x00" * (pad_end - pad_start)
@@ -586,33 +586,38 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
         built.extend(b"\x00" * (data_b.file_offset + len(meta.data) - len(built)))
     built[data_b.file_offset : data_b.file_offset + len(meta.data)] = meta.data
     _data_hdr = _section_header_offset(info_b, ".data")
-    struct.pack_into("<I", built, _data_hdr + 16, len(meta.data))
+    u32_pack(built, _data_hdr + 16, len(meta.data))
     # Copy VirtualSize from the layout package. The raw copy above excludes
     # zero-fill tail bytes.
-    struct.pack_into("<I", built, _data_hdr + 8, _meta_section(meta, ".data").vs)
+    u32_pack(built, _data_hdr + 8, data_m.vs)
 
     # ---- 5. replace .reloc (at the built file's own .reloc offset) ----
     # The built file's .reloc raw pointer comes from its own headers;
     # the reference's raw_ptr belongs to the reference's layout.
-    reloc_raw = meta.reloc + b"\x00" * (reloc_size - len(meta.reloc))
-    if new_rptr + len(reloc_raw) > len(built):
-        built.extend(b"\x00" * (new_rptr + len(reloc_raw) - len(built)))
-    built[new_rptr : new_rptr + len(reloc_raw)] = reloc_raw
+    if new_rptr + reloc_size > len(built):
+        built.extend(b"\x00" * (new_rptr + reloc_size - len(built)))
+    reloc_data_len = len(meta.reloc)
+    built[new_rptr : new_rptr + reloc_data_len] = meta.reloc
+    if reloc_size > reloc_data_len:
+        built[new_rptr + reloc_data_len : new_rptr + reloc_size] = b"\x00" * (
+            reloc_size - reloc_data_len
+        )
     h = _section_header_offset(info_b, ".reloc")
-    struct.pack_into("<I", built, h + 8, reloc_m.vs)  # VirtualSize
-    struct.pack_into("<I", built, h + 16, len(reloc_raw))
-    struct.pack_into("<I", built, h + 20, new_rptr)
+    u32_pack(built, h + 8, reloc_m.vs)  # VirtualSize
+    u32_pack(built, h + 16, reloc_size)
+    u32_pack(built, h + 20, new_rptr)
     # .reloc data directory size
     _, opt, _ = _section_table(info_b)
     dd = opt + 96
+    reloc_rva = reloc_b.va - img_base
     for i in range(16):
-        rva = struct.unpack_from("<I", built, dd + 8 * i)[0]
-        if rva == reloc_b.va - info_b.image_base:
-            struct.pack_into("<I", built, dd + 8 * i + 4, reloc_m.vs)
+        rva = u32_unpack(built, dd + 8 * i)[0]
+        if rva == reloc_rva:
+            u32_pack(built, dd + 8 * i + 4, reloc_m.vs)
             break
     report.changed = True
     report.messages.append(
-        f".data -> {len(meta.data):#x} bytes; .reloc -> {len(reloc_raw):#x} bytes at {new_rptr:#x}"
+        f".data -> {len(meta.data):#x} bytes; .reloc -> {reloc_size:#x} bytes at {new_rptr:#x}"
     )
     return report
 
@@ -667,12 +672,11 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
                     f"the reference SizeOfHeaders {size_of_headers:#x}; relink with the "
                     "reference's FileAlignment"
                 )
-        new = bytearray()
-        new += header[:e_r]  # reference DOS stub (carries e_lfanew = e_r)
-        new += b[e_b : e_b + hdr_size]
-        new += b"\x00" * (size_of_headers - len(new))
-        new += b[size_of_headers:]
-        b[:] = new
+        hdr_block = bytes(b[e_b : e_b + hdr_size])
+        b[:e_r] = header[:e_r]  # reference DOS stub (carries e_lfanew = e_r)
+        b[e_r : e_r + hdr_size] = hdr_block
+        if e_r + hdr_size < size_of_headers:
+            b[e_r + hdr_size : size_of_headers] = b"\x00" * (size_of_headers - (e_r + hdr_size))
         report.changed = True
         # e_lfanew changed: recompute the header offsets before step 2
         relocated_e = pe_lfanew(b)
@@ -794,40 +798,39 @@ def map_coverage(
     text = _built_section(info_b, ".text")
     rdata = _meta_section(meta, ".rdata")
     data_m = _meta_section(meta, ".data")
-    spans = (
-        (rdata.va, rdata.va + rdata.vs),
-        (data_m.va, data_m.va + data_m.vs),
-    )
-
-    def dword(off: int) -> int | None:
-        if off < 0 or off + 4 > len(built):
-            return None
-        value: int = struct.unpack_from("<I", built, off)[0]
-        return value
+    lo_r = rdata.va
+    hi_r = rdata.va + rdata.vs
+    lo_d = data_m.va
+    hi_d = data_m.va + data_m.vs
+    text_off = text.file_offset
+    built_len = len(built)
+    img_base = info_b.image_base
+    u32_unpack = struct.Struct("<I").unpack_from
 
     operands_ok = 0
     for off_rel, val in meta.operands.items():
-        cur = dword(text.file_offset + off_rel)
-        if cur is None:
+        off = text_off + off_rel
+        if off < 0 or off + 4 > built_len:
             continue
-        if cur == val or any(lo <= cur - info_b.image_base < hi for lo, hi in spans):
+        cur = u32_unpack(built, off)[0]
+        if cur == val:
             operands_ok += 1
+        else:
+            rva = cur - img_base
+            if lo_r <= rva < hi_r or lo_d <= rva < hi_d:
+                operands_ok += 1
 
     calls_ok = 0
     for off_rel, (val, pre, suf, opcode) in meta.calls.items():
-        off = text.file_offset + off_rel
-        cur = dword(off)
-        if cur is None:
+        if opcode is None:
             continue
-        opcode_matches = (
-            opcode is not None and off >= 3 and off + 6 <= len(built) and built[off - 1] == opcode
-        )
-        context_matches = (
-            opcode_matches
-            and built[off - 3 : off - 1] == pre.to_bytes(2, "big")
-            and built[off + 4 : off + 6] == suf.to_bytes(2, "big")
-        )
-        if opcode_matches and (cur == val or context_matches):
+        off = text_off + off_rel
+        if off < 3 or off + 6 > built_len or built[off - 1] != opcode:
+            continue
+        if u32_unpack(built, off)[0] == val or (
+            ((built[off - 3] << 8) | built[off - 2]) == pre
+            and ((built[off + 4] << 8) | built[off + 5]) == suf
+        ):
             calls_ok += 1
 
     return operands_ok, len(meta.operands), calls_ok, len(meta.calls)
@@ -907,7 +910,7 @@ def run_fixers(
     names = [n for n in FIXER_ORDER if n in names]  # dependency order
     alignment_unmeasured = False
     if "data" in names or "pe-metadata" in names:
-        check_text_alignment(bytes(built), meta, info_b)
+        check_text_alignment(info_b.data, meta, info_b)
         # An empty map passes the gate vacuously (see check_text_alignment):
         # named in the gated fixer's report so the pass does not read as a
         # measured alignment. Mirrors residue's unmeasured note.
@@ -942,8 +945,7 @@ def run_fixers(
                 "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
                 "geometry -- result decides nothing about the current layout"
             )
-        after = bytes(built)
-        report.changed = before != after  # byte-diff is authoritative
+        report.changed = before != built  # byte-diff is authoritative (zero-copy)
         geometry_current = geometry_current and not report.changed
         if alignment_unmeasured and name in ("data", "pe-metadata"):
             report.messages.append(

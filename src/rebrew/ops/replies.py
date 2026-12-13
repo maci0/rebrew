@@ -142,6 +142,386 @@ def _response_schemas() -> types.MappingProxyType[str, object]:
     )
 
 
+type _ValidationFailure = tuple[list[str], str]
+type _Validator = Any  # Callable[[Any], _ValidationFailure | None]
+
+_ANNOTATION_KEYWORDS = frozenset({"$schema", "description", "format"})
+
+
+def _v_ok(_value: Any) -> _ValidationFailure | None:
+    return None
+
+
+def _v_forbidden(_value: Any) -> _ValidationFailure | None:
+    return ([], "unsupported or forbidden schema")
+
+
+def _v_str(value: Any) -> _ValidationFailure | None:
+    return None if type(value) is str else ([], "expected string")
+
+
+def _v_int(value: Any) -> _ValidationFailure | None:
+    return None if type(value) is int else ([], "expected integer")
+
+
+def _v_num(value: Any) -> _ValidationFailure | None:
+    return None if type(value) in (int, float) else ([], "expected number")
+
+
+def _v_bool(value: Any) -> _ValidationFailure | None:
+    return None if type(value) is bool else ([], "expected boolean")
+
+
+def _v_null(value: Any) -> _ValidationFailure | None:
+    return None if value is None else ([], "expected null")
+
+
+def _v_nullable_str(value: Any) -> _ValidationFailure | None:
+    return (
+        None
+        if value is None or type(value) is str
+        else (
+            [],
+            "expected exactly one schema alternative",
+        )
+    )
+
+
+def _v_nullable_int(value: Any) -> _ValidationFailure | None:
+    return (
+        None
+        if value is None or type(value) is int
+        else (
+            [],
+            "expected exactly one schema alternative",
+        )
+    )
+
+
+def _v_nullable_num(value: Any) -> _ValidationFailure | None:
+    return (
+        None
+        if value is None or type(value) in (int, float)
+        else (
+            [],
+            "expected exactly one schema alternative",
+        )
+    )
+
+
+def _v_nullable_bool(value: Any) -> _ValidationFailure | None:
+    return (
+        None
+        if value is None or type(value) is bool
+        else (
+            [],
+            "expected exactly one schema alternative",
+        )
+    )
+
+
+_PURE_TYPE_VALIDATORS: dict[str, _Validator] = {
+    "string": _v_str,
+    "integer": _v_int,
+    "number": _v_num,
+    "boolean": _v_bool,
+    "null": _v_null,
+}
+
+_NULLABLE_PURE_VALIDATORS: dict[str, _Validator] = {
+    "string": _v_nullable_str,
+    "integer": _v_nullable_int,
+    "number": _v_nullable_num,
+    "boolean": _v_nullable_bool,
+}
+
+
+def _is_pure_null_schema(schema: Any) -> bool:
+    return (
+        isinstance(schema, (dict, types.MappingProxyType))
+        and schema.get("type") == "null"
+        and not (schema.keys() - _ANNOTATION_KEYWORDS - {"type"})
+    )
+
+
+def _schema_rejects_null(schema: Any) -> bool:
+    if not isinstance(schema, (dict, types.MappingProxyType)) or "type" not in schema:
+        return False
+    kinds = schema["type"]
+    if isinstance(kinds, str):
+        return kinds != "null"
+    return "null" not in kinds
+
+
+def _compile_schema(schema: Any) -> _Validator:
+    """Compile a frozen schema node into a fast non-raising validator.
+
+    Returns ``None`` on valid values or ``(reversed_path_parts, message)`` on
+    failure, avoiding per-node path formatting and ``oneOf`` exception churn
+    on the hot path while producing identical ``where: message`` diagnostics.
+    """
+    if schema is True:
+        return _v_ok
+    if schema is False or not isinstance(schema, (dict, types.MappingProxyType)):
+        return _v_forbidden
+    if type(schema) is not types.MappingProxyType and (schema.keys() - _SCHEMA_KEYWORDS):
+        return _v_forbidden
+
+    active_keys = schema.keys() - _ANNOTATION_KEYWORDS
+
+    # Fast path: leaf primitive type with no other constraints.
+    if active_keys == {"type"}:
+        kind = schema["type"]
+        if isinstance(kind, str):
+            pure = _PURE_TYPE_VALIDATORS.get(kind)
+            if pure is not None:
+                return pure
+
+    # Fast path: nullable ``oneOf: [X, {"type": "null"}]`` (no exceptions).
+    if active_keys == {"oneOf"}:
+        choices = schema["oneOf"]
+        if len(choices) == 2:
+            a, b = choices
+            other = b if _is_pure_null_schema(a) else (a if _is_pure_null_schema(b) else None)
+            if other is not None and _schema_rejects_null(other):
+                other_active = other.keys() - _ANNOTATION_KEYWORDS
+                if other_active == {"type"} and isinstance(other["type"], str):
+                    nullable_pure = _NULLABLE_PURE_VALIDATORS.get(other["type"])
+                    if nullable_pure is not None:
+                        return nullable_pure
+                other_v = _compile_schema(other)
+
+                def _v_nullable(value: Any) -> _ValidationFailure | None:
+                    if value is None or other_v(value) is None:
+                        return None
+                    return ([], "expected exactly one schema alternative")
+
+                return _v_nullable
+
+    # Fast path: pure object schema (the dominant container in dispatch replies).
+    if schema.get("type") == "object" and active_keys <= {
+        "type",
+        "required",
+        "properties",
+        "additionalProperties",
+    }:
+        required = frozenset(schema.get("required", ()))
+        compiled_props = {
+            k: _compile_schema(sub) for k, sub in schema.get("properties", {}).items()
+        }
+        additional = schema.get("additionalProperties", True)
+        if additional is False:
+
+            def _v_closed_object(value: Any) -> _ValidationFailure | None:
+                if type(value) is not dict:
+                    return ([], "expected object")
+                if required and not (required <= value.keys()):
+                    return ([], f"missing {', '.join(sorted(required - value.keys()))}")
+                for key, item in value.items():
+                    prop_v = compiled_props.get(key)
+                    if prop_v is None:
+                        return ([".*"], "unsupported or forbidden schema")
+                    err = prop_v(item)
+                    if err is not None:
+                        err[0].append(f".{key}")
+                        return err
+                return None
+
+            return _v_closed_object
+        if additional is True:
+
+            def _v_open_object(value: Any) -> _ValidationFailure | None:
+                if type(value) is not dict:
+                    return ([], "expected object")
+                if required and not (required <= value.keys()):
+                    return ([], f"missing {', '.join(sorted(required - value.keys()))}")
+                if compiled_props:
+                    for key, item in value.items():
+                        prop_v = compiled_props.get(key)
+                        if prop_v is not None:
+                            err = prop_v(item)
+                            if err is not None:
+                                err[0].append(f".{key}")
+                                return err
+                return None
+
+            return _v_open_object
+        add_v = _compile_schema(additional)
+
+        def _v_typed_object(value: Any) -> _ValidationFailure | None:
+            if type(value) is not dict:
+                return ([], "expected object")
+            if required and not (required <= value.keys()):
+                return ([], f"missing {', '.join(sorted(required - value.keys()))}")
+            for key, item in value.items():
+                prop_v = compiled_props.get(key)
+                if prop_v is not None:
+                    err = prop_v(item)
+                    if err is not None:
+                        err[0].append(f".{key}")
+                        return err
+                else:
+                    err = add_v(item)
+                    if err is not None:
+                        err[0].append(".*")
+                        return err
+            return None
+
+        return _v_typed_object
+
+    # Fast path: pure array schema.
+    if schema.get("type") == "array" and active_keys <= {"type", "items", "minItems", "maxItems"}:
+        min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
+        item_v = _compile_schema(schema["items"]) if "items" in schema else None
+
+        def _v_array(value: Any) -> _ValidationFailure | None:
+            if type(value) is not list:
+                return ([], "expected array")
+            n = len(value)
+            if (min_items is not None and n < min_items) or (
+                max_items is not None and n > max_items
+            ):
+                return ([], "array length outside bounds")
+            if item_v is not None:
+                for index, item in enumerate(value):
+                    err = item_v(item)
+                    if err is not None:
+                        err[0].append(f"[{index}]")
+                        return err
+            return None
+
+        return _v_array
+
+    # Fast path: string enum (common for Literal fields).
+    if active_keys == {"type", "enum"} and schema.get("type") == "string":
+        enum_vals = schema["enum"]
+        if all(type(x) is str for x in enum_vals):
+            enum_set = frozenset(enum_vals)
+
+            def _v_str_enum(value: Any) -> _ValidationFailure | None:
+                if type(value) is not str:
+                    return ([], "expected string")
+                if value not in enum_set:
+                    return ([], "value outside enum")
+                return None
+
+            return _v_str_enum
+
+    # General compiled validator for any remaining keyword combination.
+    allowed_types: tuple[type, ...] | None = None
+    type_err_msg = ""
+    if "type" in schema:
+        raw_kinds = schema["type"]
+        kinds = (raw_kinds,) if isinstance(raw_kinds, str) else tuple(raw_kinds)
+        types_list: list[type] = []
+        for kind in kinds:
+            types_list.extend(_JSON_TYPES[kind])
+        allowed_types = tuple(types_list)
+        type_err_msg = f"expected {' or '.join(kinds)}"
+
+    has_enum = "enum" in schema
+    enum_container: Any = None
+    if has_enum:
+        raw_enum = schema["enum"]
+        enum_container = (
+            frozenset(raw_enum) if all(type(x) is str for x in raw_enum) else tuple(raw_enum)
+        )
+
+    minimum = schema.get("minimum")
+    maximum = schema.get("maximum")
+    check_bounds = minimum is not None or maximum is not None
+
+    one_of_validators = (
+        tuple(_compile_schema(choice) for choice in schema["oneOf"]) if "oneOf" in schema else None
+    )
+    check_base64 = schema.get("contentEncoding") == "base64"
+
+    required_g = frozenset(schema.get("required", ()))
+    compiled_props_g = {k: _compile_schema(sub) for k, sub in schema.get("properties", {}).items()}
+    additional_g = schema.get("additionalProperties", True)
+    add_v_g = None if additional_g is True else _compile_schema(additional_g)
+
+    min_items_g = schema.get("minItems")
+    max_items_g = schema.get("maxItems")
+    item_v_g = _compile_schema(schema["items"]) if "items" in schema else None
+
+    def _v_general(value: Any) -> _ValidationFailure | None:
+        if allowed_types is not None and type(value) not in allowed_types:
+            return ([], type_err_msg)
+        if has_enum and value not in enum_container:
+            return ([], "value outside enum")
+        if (
+            check_bounds
+            and type(value) in (int, float)
+            and (
+                (minimum is not None and value < minimum)
+                or (maximum is not None and value > maximum)
+            )
+        ):
+            return ([], "number outside bounds")
+        if one_of_validators is not None:
+            matches = 0
+            for choice_v in one_of_validators:
+                if choice_v(value) is None:
+                    matches += 1
+            if matches != 1:
+                return ([], "expected exactly one schema alternative")
+        if check_base64:
+            try:
+                base64.b64decode(value, validate=True)
+            except binascii.Error, TypeError, ValueError:
+                return ([], "invalid base64")
+        if isinstance(value, dict):
+            if required_g and not (required_g <= value.keys()):
+                return ([], f"missing {', '.join(sorted(required_g - value.keys()))}")
+            if compiled_props_g or add_v_g is not None:
+                for key, item in value.items():
+                    prop_v = compiled_props_g.get(key)
+                    if prop_v is not None:
+                        err = prop_v(item)
+                        if err is not None:
+                            err[0].append(f".{key}")
+                            return err
+                    elif add_v_g is not None:
+                        err = add_v_g(item)
+                        if err is not None:
+                            err[0].append(".*")
+                            return err
+        elif isinstance(value, list):
+            n = len(value)
+            if (min_items_g is not None and n < min_items_g) or (
+                max_items_g is not None and n > max_items_g
+            ):
+                return ([], "array length outside bounds")
+            if item_v_g is not None:
+                for index, item in enumerate(value):
+                    err = item_v_g(item)
+                    if err is not None:
+                        err[0].append(f"[{index}]")
+                        return err
+        return None
+
+    return _v_general
+
+
+_COMPILED_SCHEMAS: dict[int, tuple[object, _Validator]] = {}
+_COMPILED_SCHEMAS_LOCK = threading.Lock()
+
+
+def _validator_for(schema: object) -> _Validator:
+    key = id(schema)
+    hit = _COMPILED_SCHEMAS.get(key)
+    if hit is not None and hit[0] is schema:
+        return hit[1]
+    validator = _compile_schema(schema)
+    with _COMPILED_SCHEMAS_LOCK:
+        if len(_COMPILED_SCHEMAS) > 512:
+            _COMPILED_SCHEMAS.clear()
+        _COMPILED_SCHEMAS[key] = (schema, validator)
+    return validator
+
+
 def reply_schema_error(name: str, reply: bytes) -> str | None:
     """Check the emitted JSON and describe any schema violation without exposing values.
 
@@ -163,24 +543,30 @@ def reply_schema_error(name: str, reply: bytes) -> str | None:
     except ValueError:
         return "$: malformed JSON"
     try:
-        _validate(schema, decoded, "$")
+        err = _validator_for(schema)(decoded)
     except _ReplySchemaError as exc:
         return str(exc)
     except RecursionError:
         return "$: nesting too deep"
+    if err is not None:
+        parts, msg = err
+        where = "$" + "".join(reversed(parts)) if parts else "$"
+        return f"{where}: {msg}"
     return None
 
 
 def _validate(schema: Any, value: Any, where: str) -> None:
     if schema is True:
         return
-    # Frozen nodes (mappingproxy) were keyword-checked at load; plain dicts
-    # (tests, tools) are checked here. ``type(...) is`` keeps the hot path to
-    # one type comparison instead of a set difference per node.
-    if schema is False or (
-        type(schema) is not types.MappingProxyType
-        and not (isinstance(schema, dict) and not (schema.keys() - _SCHEMA_KEYWORDS))
-    ):
+    if type(schema) is types.MappingProxyType:
+        err = _validator_for(schema)(value)
+        if err is not None:
+            parts, msg = err
+            loc = where + "".join(reversed(parts)) if parts else where
+            raise _ReplySchemaError(f"{loc}: {msg}")
+        return
+    # Plain dicts (tests, tools) are checked here per node.
+    if schema is False or not (isinstance(schema, dict) and not (schema.keys() - _SCHEMA_KEYWORDS)):
         raise _ReplySchemaError(f"{where}: unsupported or forbidden schema")
     if "type" in schema:
         kinds = schema["type"]
@@ -1938,8 +2324,7 @@ def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
 
     The declaration is fixed at class definition. Callers treat the cached mapping as read-only.
     """
-    with _MEMBERS_LOCK:
-        found = _MEMBERS.get(declared)
+    found = _MEMBERS.get(declared)
     if found is None:
         members: dict[str, Any] = {}
         for name, hint in get_type_hints(declared, include_extras=True).items():
@@ -1949,6 +2334,38 @@ def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
         with _MEMBERS_LOCK:
             found = _MEMBERS.setdefault(declared, (members, frozenset(declared.__required_keys__)))
     return found
+
+
+#: Precomputed projection plan per declared TypedDict:
+#: ``(allowed_keys, nested_fields)`` where each nested field is
+#: ``(name, kind, target_typeddict)`` with kind 1=dict, 2=list, 3=mapping.
+type _ProjectionPlan = tuple[frozenset[str], tuple[tuple[str, int, Any], ...]]
+_PROJECTION_PLANS: dict[Any, _ProjectionPlan] = {}
+
+
+def _projection_plan(declared: Any) -> _ProjectionPlan:
+    plan = _PROJECTION_PLANS.get(declared)
+    if plan is not None:
+        return plan
+    members, _required = _members(declared)
+    nested: list[tuple[str, int, Any]] = []
+    for name, member in members.items():
+        inner, _nullable = _optional_inner(
+            get_args(member)[0] if get_origin(member) is Annotated else member
+        )
+        if is_typeddict(inner):
+            nested.append((name, 1, inner))
+        elif get_origin(inner) is list:
+            (element,) = get_args(inner)
+            if is_typeddict(element):
+                nested.append((name, 2, element))
+        elif get_origin(inner) is dict:
+            value_type = get_args(inner)[1]
+            if is_typeddict(value_type):
+                nested.append((name, 3, value_type))
+    built = (frozenset(members), tuple(nested))
+    with _MEMBERS_LOCK:
+        return _PROJECTION_PLANS.setdefault(declared, built)
 
 
 def _optional_inner(hint: Any) -> tuple[Any, bool]:
@@ -2027,45 +2444,43 @@ def project(value: dict[str, Any], declared: Any, where: str) -> dict[str, Any]:
     with *where*, so a reply carries exactly what the schema publishes; with
     :data:`rebrew.config.STRICT_REPLIES_ENV` set it raises :class:`ValueError`.
     """
-    members, _required = _members(declared)
-    dropped = sorted(set(value) - set(members))
-    if dropped:
+    allowed, nested = _projection_plan(declared)
+    if not (value.keys() <= allowed):
         import os
 
         from rebrew.config import STRICT_REPLIES_ENV, parse_env_bool
 
+        dropped = sorted(value.keys() - allowed)
         strict = os.environ.get(STRICT_REPLIES_ENV, "")
         if parse_env_bool(STRICT_REPLIES_ENV, strict, default=False):
             raise ValueError(f"{where}: undeclared reply members {', '.join(dropped)}")
         _project_log("%s: dropped undeclared reply members %s", where, ", ".join(dropped))
-    out: dict[str, Any] = {}
-    for name, item in value.items():
-        if name not in members:
+        out = {name: item for name, item in value.items() if name in allowed}
+    else:
+        out = dict(value)
+    if not nested:
+        return out
+    for name, kind, sub_declared in nested:
+        if name not in out:
             continue
-        member = members[name]
-        inner, _nullable = _optional_inner(
-            get_args(member)[0] if get_origin(member) is Annotated else member
-        )
-        if is_typeddict(inner) and isinstance(item, dict):
-            item = project(item, inner, f"{where}.{name}")
-        elif get_origin(inner) is list and isinstance(item, (list, tuple)):
-            # Tuples ride along in handler answers and ``json`` encodes them
-            # as arrays: project their rows too, or undeclared members reach
-            # the decoded schema check and refuse the whole reply.
-            (element,) = get_args(inner)
-            if is_typeddict(element):
-                item = [
-                    project(row, element, f"{where}.{name}") if isinstance(row, dict) else row
+        item = out[name]
+        if kind == 1:
+            if isinstance(item, dict):
+                out[name] = project(item, sub_declared, f"{where}.{name}")
+        elif kind == 2:
+            if isinstance(item, (list, tuple)):
+                # Tuples ride along in handler answers and ``json`` encodes them
+                # as arrays: project their rows too, or undeclared members reach
+                # the decoded schema check and refuse the whole reply.
+                sub_where = f"{where}.{name}"
+                out[name] = [
+                    project(row, sub_declared, sub_where) if isinstance(row, dict) else row
                     for row in item
                 ]
-        elif get_origin(inner) is dict and isinstance(item, dict):
-            value_type = get_args(inner)[1]
-            if is_typeddict(value_type):
-                item = {
-                    key: project(row, value_type, f"{where}.{name}")
-                    if isinstance(row, dict)
-                    else row
-                    for key, row in item.items()
-                }
-        out[name] = item
+        elif isinstance(item, dict):
+            sub_where = f"{where}.{name}"
+            out[name] = {
+                key: project(row, sub_declared, sub_where) if isinstance(row, dict) else row
+                for key, row in item.items()
+            }
     return out

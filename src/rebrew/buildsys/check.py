@@ -19,6 +19,7 @@ import logging
 import re
 from pathlib import Path
 lazy import contextlib
+lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import threading
@@ -105,7 +106,14 @@ def _recorded_in_order(flags_text: str) -> dict[str, dict[str, None]]:
     """
     recorded: dict[str, dict[str, None]] = {}
     for match in _RECORDED.finditer(flags_text):
-        recorded.setdefault(match.group(1), {}).update(dict.fromkeys(match.group(2).split()))
+        obj = match.group(1)
+        tokens = match.group(2).split()
+        bucket = recorded.get(obj)
+        if bucket is None:
+            recorded[obj] = dict.fromkeys(tokens)
+        else:
+            for tok in tokens:
+                bucket[tok] = None
     return recorded
 
 
@@ -132,7 +140,8 @@ def _real_compile_lines(build_text: str) -> Iterator[str]:
     ``.s`` and are not what produces the linked object.
     """
     for line in build_text.splitlines():
-        if "cl " not in line.lower() and "cl.exe" not in line.lower():
+        low = line.lower()
+        if "cl " not in low and "cl.exe" not in low:
             continue
         if "/FAs" in line or "cl  /nologo /E " in line:
             continue
@@ -149,22 +158,33 @@ def parse_compile_lines(build_text: str) -> list[tuple[str, str]]:
     return out
 
 
+_EXTRACT_PIN_SKIP_EXACT = frozenset({"/D", "-D", "/U", "-U", "/I", "-I"})
+_EXTRACT_PIN_SKIP_PREFIXES = (
+    "/REBREW_TOOLCHAIN",
+    "/F",
+    "/Y",
+    "/Z",
+    "/D",
+    "-D",
+    "/U",
+    "-U",
+    "/I",
+    "-I",
+)
+
+
 def _extract_pin(tokens: Iterable[str]) -> tuple[str | None, str]:
     """Split a flag token list into ``(rebrew_toolchain, remaining_codegen_flags)``."""
-    toks = list(tokens)
-    toolchain = next(
-        (tok.split(":", 1)[1] for tok in reversed(toks) if tok.startswith("/REBREW_TOOLCHAIN:")),
-        None,
-    )
-    flags = " ".join(
-        t
-        for t in toks
-        if t not in ("/D", "-D", "/U", "-U", "/I", "-I")
-        and not t.startswith(
-            ("/REBREW_TOOLCHAIN", "/F", "/Y", "/Z", "/D", "-D", "/U", "-U", "/I", "-I")
-        )
-    )
-    return toolchain, flags
+    toks = tokens if isinstance(tokens, (list, tuple)) else list(tokens)
+    toolchain: str | None = None
+    kept: list[str] = []
+    for tok in toks:
+        if tok.startswith("/REBREW_TOOLCHAIN:"):
+            toolchain = tok.split(":", 1)[1]
+            continue
+        if tok not in _EXTRACT_PIN_SKIP_EXACT and not tok.startswith(_EXTRACT_PIN_SKIP_PREFIXES):
+            kept.append(tok)
+    return toolchain, " ".join(kept)
 
 
 def _codegen_flags(tokens: Iterable[str]) -> list[str]:
@@ -172,7 +192,11 @@ def _codegen_flags(tokens: Iterable[str]) -> list[str]:
     return [
         token
         for token in tokens
-        if _FLAG.match(token) and token not in BOILERPLATE and not token.startswith(PREFIX_SKIP)
+        if len(token) >= 2
+        and token[0] == "/"
+        and "A" <= token[1] <= "Z"
+        and token not in BOILERPLATE
+        and not token.startswith(PREFIX_SKIP)
     ]
 
 
@@ -243,6 +267,8 @@ def _groups_exact_index(
     groups: dict[str, list[list[str]]],
     root: Path | None,
     identity: tuple[tuple[str, int, int, int], ...] | None,
+    *,
+    copy: bool = True,
 ) -> _SourceKeyIndex:
     """Exact-match index over *groups* keys, cached against the reply identity.
 
@@ -250,36 +276,39 @@ def _groups_exact_index(
     every source path on each call. *identity* must be the stamp that pairs
     with *groups* (from :func:`_cmake_source_groups`): re-statting the reply
     dir here would let a mid-flight reconfigure publish an index built from
-    older groups under the newer stamp. Each call returns a copy: handing out
-    the memoized dicts by identity let one caller mutate a key that every
-    later pin (and a concurrent ``check``) treated as recorded.
+    older groups under the newer stamp. Each public/default call returns a copy:
+    handing out the memoized dicts by identity let one caller mutate a key that
+    every later pin (and a concurrent ``check``) treated as recorded.
     """
     key = (str(build_dir), "" if artifact is None else str(artifact))
     if identity is not None:
         with _GROUPS_INDEX_CACHE_LOCK:
             hit = _GROUPS_INDEX_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            return _copy_source_key_index(hit[1])
+            return _copy_source_key_index(hit[1]) if copy else hit[1]
     index = _source_key_index(groups, root)
     if identity is not None:
+        stored = _copy_source_key_index(index) if copy else index
         with _GROUPS_INDEX_CACHE_LOCK:
             if key not in _GROUPS_INDEX_CACHE and len(_GROUPS_INDEX_CACHE) >= _GROUPS_CACHE_MAX:
                 _GROUPS_INDEX_CACHE.pop(next(iter(_GROUPS_INDEX_CACHE)))
-            _GROUPS_INDEX_CACHE[key] = (identity, _copy_source_key_index(index))
+            _GROUPS_INDEX_CACHE[key] = (identity, stored)
     return index
 
 
 def _reply_identity(reply_dir: Path) -> tuple[tuple[str, int, int, int], ...] | None:
     """Stat identity of every reply JSON; None when the reply dir is absent."""
-    if not reply_dir.is_dir():
-        return None
     identity: list[tuple[str, int, int, int]] = []
     try:
-        for path in sorted(reply_dir.glob("*.json")):
-            st = path.stat()
-            identity.append((path.name, st.st_mtime_ns, st.st_size, st.st_ino))
+        with os.scandir(reply_dir) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".json"):
+                    st = entry.stat()
+                    identity.append((name, st.st_mtime_ns, st.st_size, st.st_ino))
     except OSError:
         return None
+    identity.sort()
     return tuple(identity)
 
 
@@ -289,7 +318,7 @@ def _reply_identity_is_racy(identity: tuple[tuple[str, int, int, int], ...]) -> 
 
 
 def _cmake_source_groups(
-    build_dir: Path, artifact: Path | None = None
+    build_dir: Path, artifact: Path | None = None, *, copy: bool = True
 ) -> tuple[
     tuple[tuple[str, int, int, int], ...] | None,
     tuple[Path | None, dict[str, list[list[str]]]] | None,
@@ -316,7 +345,7 @@ def _cmake_source_groups(
         with _GROUPS_CACHE_LOCK:
             hit = _GROUPS_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            return identity, _copy_groups_model(hit[1])
+            return identity, (_copy_groups_model(hit[1]) if copy else hit[1])
     model = _build_cmake_source_groups(build_dir, artifact)
     # A reconfigure while the File API was read must not publish the new
     # bytes under the pre-parse stamp (or the reverse): restoring the old
@@ -326,11 +355,12 @@ def _cmake_source_groups(
         return None, model
     if racy or _reply_identity_is_racy(after):
         return None, model
+    stored = _copy_groups_model(model) if copy else model
     with _GROUPS_CACHE_LOCK:
         if key not in _GROUPS_CACHE and len(_GROUPS_CACHE) >= _GROUPS_CACHE_MAX:
             _GROUPS_CACHE.pop(next(iter(_GROUPS_CACHE)))
-        _GROUPS_CACHE[key] = (identity, _copy_groups_model(model))
-    return identity, _copy_groups_model(model)
+        _GROUPS_CACHE[key] = (identity, stored)
+    return identity, (_copy_groups_model(model) if copy else model)
 
 
 def _build_cmake_source_groups(
@@ -448,12 +478,48 @@ def _build_cmake_source_groups(
 
 def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
     """Read source order and flag sets from a CMake File API codemodel-v2 reply."""
-    _identity, model = _cmake_source_groups(build_dir)
+    _identity, model = _cmake_source_groups(build_dir, copy=False)
     if model is None:
         return None
     root, groups = model
     sources = {path: set().union(*tokens) for path, tokens in groups.items()}
     return {"source_root": root, "sources": sources, "order": list(groups)}
+
+
+def _parse_compile_commands_cached(
+    build_dir: Path, *, copy: bool = True
+) -> list[dict[str, Any]] | None:
+    cc_path = build_dir / "compile_commands.json"
+    try:
+        st = cc_path.stat()
+    except OSError:
+        return None
+    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
+    key = str(cc_path)
+    if not racy:
+        with _CC_CACHE_LOCK:
+            hit = _CC_CACHE.get(key)
+        if hit is not None and hit[0] == identity:
+            return _copy_cc_entries(hit[1]) if copy else hit[1]
+    entries = _parse_compile_commands_uncached(cc_path)
+    try:
+        st_after = cc_path.stat()
+    except OSError:
+        return _copy_cc_entries(entries) if copy else entries
+    after = (st_after.st_mtime_ns, st_after.st_size, st_after.st_ino, st_after.st_dev)
+    if after != identity:
+        # Bytes moved while reading: returning the parse is fine, caching it
+        # under the old stamp would replay it after a restore of those bytes.
+        return _copy_cc_entries(entries) if copy else entries
+    if racy or is_racy_stat(st_after.st_mtime_ns) or is_racy_stat(st_after.st_ctime_ns):
+        return _copy_cc_entries(entries) if copy else entries
+    stored = _copy_cc_entries(entries) if copy else entries
+    with _CC_CACHE_LOCK:
+        if key not in _CC_CACHE and len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
+            _CC_CACHE.pop(next(iter(_CC_CACHE)))
+        _CC_CACHE[key] = (identity, stored)
+    return _copy_cc_entries(entries) if copy else entries
 
 
 def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
@@ -471,36 +537,7 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     looked up nor published: a same-stat rewrite in that window would otherwise
     replay the wrong tokens (same hazard as the File API groups memo).
     """
-    cc_path = build_dir / "compile_commands.json"
-    try:
-        st = cc_path.stat()
-    except OSError:
-        return None
-    identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
-    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
-    key = str(cc_path)
-    if not racy:
-        with _CC_CACHE_LOCK:
-            hit = _CC_CACHE.get(key)
-        if hit is not None and hit[0] == identity:
-            return _copy_cc_entries(hit[1])
-    entries = _parse_compile_commands_uncached(cc_path)
-    try:
-        st_after = cc_path.stat()
-    except OSError:
-        return _copy_cc_entries(entries)
-    after = (st_after.st_mtime_ns, st_after.st_size, st_after.st_ino, st_after.st_dev)
-    if after != identity:
-        # Bytes moved while reading: returning the parse is fine, caching it
-        # under the old stamp would replay it after a restore of those bytes.
-        return _copy_cc_entries(entries)
-    if racy or is_racy_stat(st_after.st_mtime_ns) or is_racy_stat(st_after.st_ctime_ns):
-        return _copy_cc_entries(entries)
-    with _CC_CACHE_LOCK:
-        if key not in _CC_CACHE and len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
-            _CC_CACHE.pop(next(iter(_CC_CACHE)))
-        _CC_CACHE[key] = (identity, _copy_cc_entries(entries))
-    return _copy_cc_entries(entries)
+    return _parse_compile_commands_cached(build_dir, copy=True)
 
 
 def _copy_cc_entries(
@@ -624,8 +661,8 @@ def _lookup_source_key(index: _SourceKeyIndex, source_path: Path) -> str | None:
 
 
 def _cc_pin_index(
-    build_dir: Path, cc: list[dict[str, Any]]
-) -> tuple[dict[str, tuple[str | None, str]], _SourceKeyIndex]:
+    build_dir: Path, cc: list[dict[str, Any]] | None, *, copy: bool = True
+) -> tuple[dict[str, tuple[str | None, str]], _SourceKeyIndex] | None:
     """Per-file pins + source-key index for *cc*, memoized on the cc file's stat.
 
     ``per_file_pin`` runs per function; rebuilding ``_source_key_index``
@@ -637,7 +674,7 @@ def _cc_pin_index(
     try:
         st = cc_path.stat()
     except OSError:
-        return {}, ({}, {}, {})
+        return None
     identity = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
     racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
     key = str(cc_path)
@@ -645,16 +682,22 @@ def _cc_pin_index(
         with _CC_PIN_CACHE_LOCK:
             hit = _CC_PIN_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            return dict(hit[1]), _copy_source_key_index(hit[2])
+            return (dict(hit[1]), _copy_source_key_index(hit[2])) if copy else (hit[1], hit[2])
+    if cc is None:
+        cc = _parse_compile_commands_cached(build_dir, copy=False)
+        if cc is None:
+            return None
     pins: dict[str, tuple[str | None, str]] = {}
     for entry in cc:
         pins[entry["file"]] = _extract_pin(_codegen_flags(entry["tokens"]))
     index = _source_key_index(pins, build_dir.parent)
     if not racy:
+        stored_pins = dict(pins) if copy else pins
+        stored_index = _copy_source_key_index(index) if copy else index
         with _CC_PIN_CACHE_LOCK:
             if key not in _CC_PIN_CACHE and len(_CC_PIN_CACHE) >= _GROUPS_CACHE_MAX:
                 _CC_PIN_CACHE.pop(next(iter(_CC_PIN_CACHE)))
-            _CC_PIN_CACHE[key] = (identity, dict(pins), _copy_source_key_index(index))
+            _CC_PIN_CACHE[key] = (identity, stored_pins, stored_index)
     return pins, index
 
 
@@ -844,11 +887,13 @@ def per_file_pin(
     An absent pin is ``(None, "")``. An unreadable legacy build tree can
     raise ``OSError``.
     """
-    identity, model = _cmake_source_groups(build_dir, resolved_path(artifact) if artifact else None)
+    identity, model = _cmake_source_groups(
+        build_dir, resolved_path(artifact) if artifact else None, copy=False
+    )
     if model is not None and model[1]:
         root, groups = model
         key = _exact_in_index(
-            _groups_exact_index(build_dir, artifact, groups, root, identity),
+            _groups_exact_index(build_dir, artifact, groups, root, identity, copy=False),
             source_path,
         )
         if key is not None:
@@ -859,9 +904,9 @@ def per_file_pin(
     if artifact is not None:
         return None, ""
 
-    cc = parse_compile_commands(build_dir)
-    if cc is not None:
-        pins_by_source, index = _cc_pin_index(build_dir, cc)
+    cc_indexed = _cc_pin_index(build_dir, None, copy=False)
+    if cc_indexed is not None:
+        pins_by_source, index = cc_indexed
         key = _exact_in_index(index, source_path)
         if key is not None:
             return pins_by_source[key]
@@ -895,7 +940,7 @@ def per_file_pin(
         with _LEGACY_PIN_CACHE_LOCK:
             hit = _LEGACY_PIN_CACHE.get(key)
         if hit is not None and hit[0] == identity:
-            pins = dict(hit[1])
+            pins = hit[1]
     if pins is None:
         recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
         # Keys embed relative source paths, e.g. ``CMakeFiles/dir/src/a/one.c.obj``
@@ -918,7 +963,7 @@ def per_file_pin(
             with _LEGACY_PIN_CACHE_LOCK:
                 if key not in _LEGACY_PIN_CACHE and len(_LEGACY_PIN_CACHE) >= _GROUPS_CACHE_MAX:
                     _LEGACY_PIN_CACHE.pop(next(iter(_LEGACY_PIN_CACHE)))
-                _LEGACY_PIN_CACHE[key] = (identity, dict(pins))
+                _LEGACY_PIN_CACHE[key] = (identity, pins)
     return pins.get(source_path.name + ".obj", (None, ""))
 
 
@@ -989,7 +1034,6 @@ def _check_file_api(
     checked = 0
     build_ninja = build_dir / "build.ninja"
     has_build_ninja = build_ninja.is_file()
-    cc = parse_compile_commands(build_dir)
 
     # Cross-check generated compile rules against the authoritative File API record.
     # With neither record present there is nothing to agree with: fabricating
@@ -998,7 +1042,7 @@ def _check_file_api(
     # the legacy build.make/flags.make comparison instead.
     if has_build_ninja:
         checked, drift = _ninja_flag_drift(build_ninja, sources_map, root)
-    elif cc is not None:
+    elif (cc := _parse_compile_commands_cached(build_dir, copy=False)) is not None:
         index = _source_key_index(sources_map, root)
         for entry in cc:
             src = entry["file"]
@@ -1218,24 +1262,28 @@ def check(
     the silent-pass failure this command exists to catch.
     """
     api = parse_cmake_file_api(build_dir)
+    target_dirs: list[Path] | None = None
     if api is not None:
         # A Makefile tree carries File API reply files too, but its compile
         # rules live in build.make/flags.make, not build.ninja or
         # compile_commands.json. Route it there rather than refusing: the
         # File API path can only cross-check records this tree does not have.
-        has_flags_make = any(
-            (d / "flags.make").is_file() for d in sorted((build_dir / "CMakeFiles").glob("*.dir"))
+        if (build_dir / "build.ninja").is_file():
+            return _check_file_api(build_dir, api, project_root, objects=objects)
+        target_dirs = sorted(
+            d for d in (build_dir / "CMakeFiles").glob("*.dir") if (d / "flags.make").is_file()
         )
-        if not (has_flags_make and not (build_dir / "build.ninja").is_file()):
+        if not target_dirs:
             return _check_file_api(build_dir, api, project_root, objects=objects)
 
     # Every compile target of the Makefile generator has a flags.make; utility
     # targets have only build.make.
-    target_dirs = sorted(
-        d for d in (build_dir / "CMakeFiles").glob("*.dir") if (d / "flags.make").is_file()
-    )
+    if target_dirs is None:
+        target_dirs = sorted(
+            d for d in (build_dir / "CMakeFiles").glob("*.dir") if (d / "flags.make").is_file()
+        )
     if not target_dirs:
-        cc = parse_compile_commands(build_dir)
+        cc = _parse_compile_commands_cached(build_dir, copy=False)
         if cc is not None:
             return _check_compile_commands(build_dir, cc, project_root, objects=objects)
         return _check_result(
@@ -1262,15 +1310,28 @@ def check(
         # Windows, etc.): a non-ASCII path in build.make would mojibake or raise.
         build_text = build_make.read_text(encoding="utf-8", errors="replace")
 
+        # Scan real compile lines once to extract both source paths and compile rules.
+        sources_in_order: list[str] = []
+        seen_sources: set[str] = set()
+        compile_lines: list[tuple[str, str]] = []
+        for line in _real_compile_lines(build_text):
+            for match in _SOURCE_IN_LINE.finditer(line):
+                src = match.group(1)
+                if src not in seen_sources:
+                    seen_sources.add(src)
+                    sources_in_order.append(src)
+            mo = _OBJ_IN_LINE.search(line)
+            if mo:
+                compile_lines.append((mo.group(1), line))
+
         # A source renamed or deleted since configure leaves stale build rules.
         # Check before comparing flags: missing objects are absent from `recorded`,
         # so the flag check would silently skip them.
-        absent = _absent_sources(parse_sources(build_text), root)
+        absent = _absent_sources(sources_in_order, root)
         if absent:
             return _missing_sources_result(absent, recorded_in="build.make", build_dir=build_dir)
 
         recorded = parse_recorded(flags_make.read_text(encoding="utf-8", errors="replace"))
-        compile_lines = parse_compile_lines(build_text)
         targets.append((build_make, build_text, compile_lines))
         for obj, line in compile_lines:
             # No Custom comment means no per-file flags: the object compiles with the

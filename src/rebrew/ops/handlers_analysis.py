@@ -177,14 +177,19 @@ def _asm_listing(
     from rebrew.binary.cfg_ged import listing_items, table_label
 
     listing = listing_items(code, va, cs_arch, cs_mode, read_image)
+    undecoded = listing.undecoded
+    table_starts = listing.table_starts
     lines: list[str] = []
+    append = lines.append
     for row in listing.rows:
-        if row.va in listing.undecoded:
+        row_va = row.va
+        if row_va in undecoded:
             continue
-        if row.va in listing.table_starts:
-            lines.append(f"{table_label(row.va)}:")
-        lines.append(f"{row.mnemonic} {row.op_str}".rstrip())
-    return "".join(line + "\n" for line in lines)
+        if row_va in table_starts:
+            append(f"{table_label(row_va)}:")
+        op_str = row.op_str
+        append(f"{row.mnemonic} {op_str}".rstrip() if op_str else row.mnemonic.rstrip())
+    return ("\n".join(lines) + "\n") if lines else ""
 
 
 def disassemble(config: WorkerConfig, req: DisassembleRequest) -> dict[str, Any]:
@@ -334,6 +339,9 @@ def _scan_in_child(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, An
     )
 
 
+_CALL_REF_KINDS = frozenset({"call", "jmp", "iat_call", "iat_jmp"})
+
+
 def scan_calls(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
     """The ``call_references`` scan of *req*'s binary, as its supervised child runs it."""
     from rebrew.binary.analysis import scan_references
@@ -342,14 +350,13 @@ def scan_calls(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
 
     binary = Path(target_config(project_root(config, req.project_dir), "").target_binary)
     references = scan_references(load_binary(binary))
-    calls = sorted(
-        (
-            {"kind": ref.kind, "from_va": ref.from_va, "to_va": ref.to_va}
-            for ref in references
-            if ref.kind in {"call", "jmp", "iat_call", "iat_jmp"}
-        ),
-        key=lambda ref: (ref["from_va"], ref["to_va"], ref["kind"]),
-    )
+    raw_calls = [
+        (ref.from_va, ref.to_va, ref.kind) for ref in references if ref.kind in _CALL_REF_KINDS
+    ]
+    raw_calls.sort()
+    calls = [
+        {"kind": kind, "from_va": from_va, "to_va": to_va} for from_va, to_va, kind in raw_calls
+    ]
     imports = parse_import_table(binary)
     return {
         "references": calls,
@@ -491,20 +498,17 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
     from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 
-    if not 1 <= len(req.functions) <= ops_binding("OPERAND_MAX_FUNCTIONS", OPERAND_MAX_FUNCTIONS):
-        raise invalid_request(
-            f"functions must hold 1 to {ops_binding('OPERAND_MAX_FUNCTIONS', OPERAND_MAX_FUNCTIONS)} entries"
-        )
+    max_functions = ops_binding("OPERAND_MAX_FUNCTIONS", OPERAND_MAX_FUNCTIONS)
+    if not 1 <= len(req.functions) <= max_functions:
+        raise invalid_request(f"functions must hold 1 to {max_functions} entries")
+    max_func_bytes = ops_binding("OPERAND_MAX_FUNCTION_BYTES", OPERAND_MAX_FUNCTION_BYTES)
+    max_locations = ops_binding("OPERAND_MAX_LOCATIONS", OPERAND_MAX_LOCATIONS)
+    max_index = ops_binding("OPERAND_MAX_INDEX", OPERAND_MAX_INDEX)
     for function in req.functions:
-        if function.va < 0 or not 1 <= function.size <= ops_binding(
-            "OPERAND_MAX_FUNCTION_BYTES", OPERAND_MAX_FUNCTION_BYTES
-        ):
+        if function.va < 0 or not 1 <= function.size <= max_func_bytes:
             raise invalid_request("function extent is outside its bounds")
-        if len(function.locations) > ops_binding(
-            "OPERAND_MAX_LOCATIONS", OPERAND_MAX_LOCATIONS
-        ) or any(
-            not 0 <= offset < function.size
-            or not 0 <= index <= ops_binding("OPERAND_MAX_INDEX", OPERAND_MAX_INDEX)
+        if len(function.locations) > max_locations or any(
+            not 0 <= offset < function.size or not 0 <= index <= max_index
             for offset, index in function.locations
         ):
             raise invalid_request("operand locations are outside their bounds")
@@ -518,33 +522,43 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
             code = extract_bytes_at_va(info, function.va, function.size, trim_padding=False)
             if code is None or len(code) != function.size:
                 raise invalid_request("operand extent is not file backed")
-            wanted = set(function.locations)
-            if not wanted:
+            if not function.locations:
                 results.append([])
                 continue
-            wanted_offs = {off for off, _idx in wanted}
-            max_off = max(wanted_offs)
+            wanted_by_off: dict[int, set[int]] = {}
+            wanted_total = 0
+            for off, idx in function.locations:
+                bucket = wanted_by_off.get(off)
+                if bucket is None:
+                    wanted_by_off[off] = {idx}
+                    wanted_total += 1
+                elif idx not in bucket:
+                    bucket.add(idx)
+                    wanted_total += 1
+            max_off = max(wanted_by_off)
             mv = memoryview(code)
-            valid: set[tuple[int, int]] = set()
-            for addr, size, _mnem, _op_str in lite.disasm_lite(mv, function.va):
+            valid: list[tuple[int, int]] = []
+            func_va = function.va
+            for addr, size, _mnem, _op_str in lite.disasm_lite(mv, func_va):
                 # Capstone returns plain ints; bare int() would truncate a float
                 # mock (2.9 -> 2) or treat True as 1 and probe the wrong bytes.
                 if type(addr) is not int or type(size) is not int or size <= 0:
                     continue
-                offset = addr - function.va
+                offset = addr - func_va
                 if offset > max_off:
                     break
-                if offset in wanted_offs:
+                indices = wanted_by_off.get(offset)
+                if indices is not None:
                     for instruction in detail.disasm(mv[offset : offset + size], addr, count=1):
-                        valid.update(
-                            (offset, index)
-                            for index in range(len(instruction.operands))
-                            if (offset, index) in wanted
-                        )
+                        n_ops = len(instruction.operands)
+                        for index in indices:
+                            if index < n_ops:
+                                valid.append((offset, index))
                         break
-                    if valid == wanted:
+                    if len(valid) == wanted_total:
                         break
-            results.append([list(location) for location in sorted(valid)])
+            valid.sort()
+            results.append([[off, idx] for off, idx in valid])
     return {"locations": results}
 
 
@@ -560,14 +574,12 @@ def binary_function_digests(config: WorkerConfig, req: FunctionDigestsRequest) -
     from rebrew.formats.relocations import relocation_spans, spans_in_range
     from rebrew.matcher.scoring import normalize_with_reloc_offsets
 
-    if not 1 <= len(req.functions) <= ops_binding("DIGEST_MAX_FUNCTIONS", DIGEST_MAX_FUNCTIONS):
-        raise invalid_request(
-            f"functions must hold 1 to {ops_binding('DIGEST_MAX_FUNCTIONS', DIGEST_MAX_FUNCTIONS)} entries"
-        )
+    max_functions = ops_binding("DIGEST_MAX_FUNCTIONS", DIGEST_MAX_FUNCTIONS)
+    if not 1 <= len(req.functions) <= max_functions:
+        raise invalid_request(f"functions must hold 1 to {max_functions} entries")
+    max_func_bytes = ops_binding("DIGEST_MAX_FUNCTION_BYTES", DIGEST_MAX_FUNCTION_BYTES)
     for extent in req.functions:
-        if extent.va < 0 or not 1 <= extent.size <= ops_binding(
-            "DIGEST_MAX_FUNCTION_BYTES", DIGEST_MAX_FUNCTION_BYTES
-        ):
+        if extent.va < 0 or not 1 <= extent.size <= max_func_bytes:
             raise invalid_request("function extent is outside its bounds")
     with binary_file(config, req.file, req.url, req.sha256, "file") as path:
         info = load_binary(path)
@@ -703,14 +715,19 @@ def library_functions(config: WorkerConfig, req: StoredFile) -> dict[str, Any]:
             members = list(parse_archive(str(path)))
         except ValueError:
             raise invalid_request("the file is not an ar archive") from None
+        cs_cache: dict[tuple[str, str], tuple[int, int]] = {}
         for _member, obj in members:
             machine = object_arch(obj)
             if machine is None:
                 continue
             arch, endian = machine
-            cs_arch, cs_mode = capstone_config_for(
-                BinaryInfo(path=path, format="", arch=arch, endian=endian)
-            )
+            cs_pair = cs_cache.get(machine)
+            if cs_pair is None:
+                cs_pair = capstone_config_for(
+                    BinaryInfo(path=path, format="", arch=arch, endian=endian)
+                )
+                cs_cache[machine] = cs_pair
+            cs_arch, cs_mode = cs_pair
             symbols = (
                 parse_elf_obj(obj, include_local=True)
                 if obj.startswith(b"\x7fELF")
@@ -1229,13 +1246,23 @@ def capture_project(
     entries = sorted(
         by_path.values(), key=lambda entry: entry["path"].encode("utf-8", errors="surrogateescape")
     )
+
+    def _has_symlink_within_root(target_path: Path) -> bool:
+        if not target_path.is_relative_to(root):
+            return False
+        cur = target_path
+        while cur != root:
+            if cur.is_symlink():
+                return True
+            parent = cur.parent
+            if parent == cur:
+                break
+            cur = parent
+        return False
+
     for captured in entries:
         path = on_disk_paths.get(captured["path"], root / captured["path"])
-        if any(
-            part.is_symlink()
-            for part in (path, *path.parents)
-            if part != root and part.is_relative_to(root)
-        ):
+        if _has_symlink_within_root(path):
             raise capture_failed(f"{what} input changed during reporting")
         if captured["kind"] == "absent":
             if path.exists():
@@ -1251,21 +1278,15 @@ def capture_project(
         relative_inventory = inventory.relative_to(root).as_posix()
         if not relative_inventory.isascii():
             relative_inventory = unicodedata.normalize("NFC", relative_inventory)
-        selected = next((entry for entry in entries if entry["path"] == relative_inventory), None)
+        selected = by_path.get(relative_inventory)
     if selected is not None and selected["kind"] == "file" and selected.get("role") == "analysis":
-        project_config = next(
-            (entry for entry in entries if entry["path"] == "rebrew-project.toml"), None
-        )
+        project_config = by_path.get("rebrew-project.toml")
         if project_config is None or project_config["kind"] != "file":
             raise capture_failed(f"{what} configuration is not captured")
         for captured in (project_config, selected):
             path = on_disk_paths.get(captured["path"], root / captured["path"])
             if (
-                any(
-                    part.is_symlink()
-                    for part in (path, *path.parents)
-                    if part != root and part.is_relative_to(root)
-                )
+                _has_symlink_within_root(path)
                 or not path.is_file()
                 or path.stat().st_size != captured["size"]
                 or sha256_file(path) != captured["digest"]
@@ -1328,12 +1349,8 @@ def capture_project(
         report_location = root / report_path
         if (
             report_location.exists()
-            or any(
-                part.is_symlink()
-                for part in (report_location, *report_location.parents)
-                if part != root and part.is_relative_to(root)
-            )
-            or any(e["path"] == report_path for e in entries)
+            or _has_symlink_within_root(report_location)
+            or report_path in by_path
         ):
             raise capture_failed(f"{what} report path already exists")
         normalized = json.dumps(
@@ -1963,8 +1980,21 @@ def project_report(
             project_root: Path = resolved_root,
             resolved_files: dict[str, str | None] = _resolved_files,
         ) -> str:
+            files = row.files
+            if not files:
+                return ""
+            if len(files) == 1:
+                value = files[0]
+                if value not in resolved_files:
+                    path = (source_dir / value).resolve()
+                    resolved_files[value] = (
+                        path.relative_to(project_root).as_posix()
+                        if path.is_relative_to(project_root) and path.is_file()
+                        else None
+                    )
+                return resolved_files[value] or ""
             paths: set[str] = set()
-            for value in row.files:
+            for value in files:
                 if value not in resolved_files:
                     path = (source_dir / value).resolve()
                     resolved_files[value] = (
@@ -1985,39 +2015,40 @@ def project_report(
             if binary is not None
             else {}
         )
+        import_stubs: dict[int, str] = find_import_stubs(binary) if binary is not None else {}
         functions: list[dict[str, Any]] = []
+        # An import thunk that is also a function row is one identity.  A row
+        # nobody worked on (generated name, STUB) is an import: older discovery
+        # documented stubs as functions.  Any other row wins, taking the import
+        # name when it only has the generated one.
         for row in sorted(coverage[name].functions, key=lambda row: row.va):
             if row.markerType in DATA_MARKERS:
                 continue
+            va = row.va
+            stripped = row.name.strip()
+            placeholder = f"fcn_{va:08x}"
+            if stripped == placeholder:
+                sym_entry = symbol_names.get(va)
+                fn_name = sym_entry[1] if sym_entry is not None else stripped
+                fn_size = (sym_entry[0] if sym_entry is not None else 0) or max(0, row.size or 0)
+            else:
+                fn_name = stripped or f"sub_{va:x}"
+                fn_size = max(0, row.size or 0)
+            if va in import_stubs:
+                if fn_name == placeholder and row.status == "STUB":
+                    continue
+                stub_name = import_stubs.pop(va)
+                if fn_name == placeholder:
+                    fn_name = stub_name
             item = {
-                "va": row.va,
-                "name": symbol_names.get(row.va, (0, row.name.strip()))[1]
-                if row.name.strip() == f"fcn_{row.va:08x}"
-                else row.name.strip() or f"sub_{row.va:x}",
-                "size": (symbol_names.get(row.va, (0, ""))[0] or max(0, row.size or 0))
-                if row.name.strip() == f"fcn_{row.va:08x}"
-                else max(0, row.size or 0),
+                "va": va,
+                "name": fn_name,
+                "size": fn_size,
                 "status": row.status,
             }
             if include_source and (source := source_path(row)):
                 item["source_path"] = source
             functions.append(item)
-        import_stubs: dict[int, str] = find_import_stubs(binary) if binary is not None else {}
-        # An import thunk that is also a function row is one identity.  A row
-        # nobody worked on (generated name, STUB) is an import: older discovery
-        # documented stubs as functions.  Any other row wins, taking the import
-        # name when it only has the generated one.
-        functions = [
-            row
-            for row in functions
-            if row["va"] not in import_stubs
-            or row["name"] != f"fcn_{row['va']:08x}"
-            or row["status"] != "STUB"
-        ]
-        for function in functions:
-            stub = import_stubs.pop(function["va"], None)
-            if stub is not None and function["name"] == f"fcn_{function['va']:08x}":
-                function["name"] = stub
         stubs = sorted(import_stubs.items())
         targets.append(
             {

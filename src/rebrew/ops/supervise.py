@@ -49,6 +49,7 @@ lazy import select
 lazy import signal
 lazy import sys
 lazy import tempfile
+lazy import time
 lazy from collections.abc import Callable, Mapping
 
 lazy from rebrew import telemetry
@@ -498,8 +499,6 @@ def capabilities() -> Supervision:
 
 
 def _monotonic() -> float:
-    import time
-
     return time.monotonic()
 
 
@@ -866,11 +865,14 @@ def _call_processes(marker: bytes) -> list[int]:
     except OSError:
         return []
     with entries:
-        return [
-            int(entry.name)
-            for entry in entries
-            if entry.name.isascii() and entry.name.isdigit() and _holds(int(entry.name), marker)
-        ]
+        pids: list[int] = []
+        for entry in entries:
+            name = entry.name
+            if name.isascii() and name.isdigit():
+                pid = int(name)
+                if _holds(pid, marker):
+                    pids.append(pid)
+        return pids
 
 
 def _holds(pid: int, marker: bytes) -> bool:
@@ -879,6 +881,8 @@ def _holds(pid: int, marker: bytes) -> bool:
     try:
         environment = Path(f"/proc/{pid}/environ").read_bytes()
     except OSError:
+        return False
+    if marker not in environment:
         return False
     return marker in environment.split(b"\0")
 
@@ -1096,6 +1100,7 @@ class _Records(logging.Handler):
     def __init__(self) -> None:
         super().__init__()
         self.taken: list[logging.LogRecord] = []
+        self._exc_formatter = logging.Formatter()
 
     @override
     def emit(self, record: logging.LogRecord) -> None:
@@ -1107,7 +1112,7 @@ class _Records(logging.Handler):
         record.args = None
         if record.exc_info:
             record.exc_text = redact_log_personal_data(
-                logging.Formatter().formatException(record.exc_info)
+                self._exc_formatter.formatException(record.exc_info)
             )
             record.exc_info = None
         # Capture correlation here, while the child's span is open: the
