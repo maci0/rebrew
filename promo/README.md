@@ -22,6 +22,8 @@ The SVG includes all artwork and uses system monospace lettering for the hopper 
 
 Play [rebrew.mp4](rebrew.mp4) for the finished 10-second spot at 1280 × 720, 24 fps. The silent cartoon's companion [espresso-cartoon.mp4](espresso-cartoon.mp4) is the same 10-second timing with sound; it carries the same bt709/tv colour tags (retag through a staged, ffprobe-validated rename; `-c copy -color_*` alone only rewrites the container tags, not the H.264 VUI players read, so add `-bsf:v h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1`, never in place).
 
+The spot has no speech: the soundtrack is music and effects, so there is no captions track to carry (WCAG 1.2.2). Its visual action, for viewers who cannot see it (WCAG 1.2.3), is the cartoon above: the barista pulls a shot of espresso into the 0x cup, and the edit dissolves at 6.5 seconds into the end card, which holds to 10 seconds. The on-screen text is the tagline shown in the [poster](espresso-poster.png).
+
 Open espresso.blend in Blender 5.3.1 for the animated shots. Render frames 1–168 to frames/frame-######.png. The end card and soundtrack are separate so the text and timing can change without rendering the scene again.
 
 Run these commands from this directory with Blender and FFmpeg on PATH. `encode.sh` requires every frame 1–168, encodes to a staged temp file tagged bt709/tv, validates it with ffprobe (1280×720, 24 fps, 240 frames, 10 s, 48 kHz mono AAC), and only then replaces rebrew.mp4 by rename; a refusal exits nonzero and leaves the shipped video untouched.

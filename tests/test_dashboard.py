@@ -3305,7 +3305,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11656), ("br", 10356), ("gzip", None)],
+        [("zstd", 11668), ("br", 10369), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3456,6 +3456,9 @@ class TestEncodingNegotiation:
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
             INDEX_HTML
         )
+        # The Reload button sits on the ink h1 band, where the brass accent
+        # alone is 2.88:1 (WCAG 1.4.11); the band needs the brass-soft ring.
+        assert f"h1 :focus-visible{{outline-color:{TOKENS['accent-soft']}}}" in INDEX_HTML
 
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
         """A busy table's "Loading…" sits where the reader is, not mid-table.
@@ -3487,6 +3490,9 @@ class TestEncodingNegotiation:
         scroll = INDEX_HTML.split(".table-scroll{")[1].split("}")[0]
         assert "max-height:60vh" in scroll
         assert "overflow-y:auto" in scroll
+        # Focused disclosures inside the cap land under the sticky th on Tab;
+        # the base rule clears the header row (WCAG 2.4.11), not only phones.
+        assert "scroll-padding-top:2.75rem" in scroll
         # Margin/padding and sticky share one phone-width ``h1`` rule (a second
         # ``h1{`` block cost a cold-flight repeat of the selector).
         assert (

@@ -105,6 +105,11 @@ INDEX_HTML = """<!doctype html>
     background: var(--rb-surface); color: inherit; }
   input::placeholder { color: var(--rb-faint); opacity: 1; }
   :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
+  /* The brass accent on the ink h1 band is only 2.88:1, under the 3:1
+     UI-component floor (WCAG 1.4.11): a keyboard user tabbing to the Reload
+     button in the band cannot find the ring. accent-soft clears it, the
+     same fix the report header-nav focus rule uses. */
+  h1 :focus-visible { outline-color: var(--rb-accent-soft); }
   h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
@@ -132,8 +137,11 @@ __STATUS_CSS__
   /* Cap height on every viewport so content-visibility can skip offscreen
      rows against a real scrollport and Show more stays on screen as the
      table grows (desktop used to grow unbounded; phone already capped). */
+  /* The sticky th covers the top of this scrollport, so a focused row's
+     disclosure lands under it on Tab (WCAG 2.4.11); scroll-padding keeps
+     the focused row clear, desktop and phone alike. */
   .table-scroll { overflow-x: auto; overflow-y: auto; position: relative;
-    min-height: 6rem; max-height: 60vh; }
+    min-height: 6rem; max-height: 60vh; scroll-padding-top: 2.75rem; }
   .table-scroll[aria-busy="true"]::after {
     content: "Loading…"; position: fixed; inset: auto 1rem 1rem auto; padding: .5rem 1rem;
     border-radius: var(--rb-radius); background: var(--rb-veil);

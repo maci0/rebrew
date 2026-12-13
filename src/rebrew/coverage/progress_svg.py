@@ -187,6 +187,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
             '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
             f'height="{height}" viewBox="0 0 715 {height}" role="img" '
             'style="max-width:100%;height:auto" aria-labelledby="title description">'
+            "<style>@media (forced-colors: active) { rect, text { fill: CanvasText; } }</style>"
         ),
         '<title id="title">Address-ordered function map</title>',
         f'<desc id="description">{_svg_text(map_description)}</desc>',
@@ -532,6 +533,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
         'style="max-width:100%;height:auto" aria-labelledby="title description">'
+        "<style>@media (forced-colors: active) { rect, text { fill: CanvasText; } }</style>"
     )
     parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
     parts[3] = f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>'
