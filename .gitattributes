@@ -59,10 +59,12 @@ tests/fixtures/http_body/* binary
 # NUL-bearing fixtures whose bytes a CRLF checkout or text normalization
 # would rewrite if the text=auto sniff ever missed them (NUL past the
 # sniff window, heuristic change): the .eh_frame section dump, the
-# qualified-name NUL Pascal seed, the garbage-YAML seed, and the UTF-16
+# qualified-name NUL Pascal seed, the garbage-YAML seed, the UTF-16
 # source-encoding seed (every second byte is NUL; CRLF expansion would
-# corrupt the encoding under test).
+# corrupt the encoding under test), and the NUL-bearing decomp.me reply
+# captures (raw post/stream bodies, pinned as a whole tree).
 tests/fixtures/eh_frame/x86_64.eh_frame binary
 tests/fixtures/pascal_syntax/qualified_name_nul.pas binary
 tests/fixtures/review_fixes/garbage.yaml binary
 tests/fixtures/source_encoding/utf16.c binary
+tests/fixtures/decompme/* binary
