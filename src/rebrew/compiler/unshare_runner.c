@@ -879,9 +879,13 @@ static int init_child(void *opaque) {
   json_object *env = field(field(c->cfg, "process"), "env");
   for (size_t i = 0; i < json_object_array_length(env); i++) {
     const char *entry = string(json_object_array_get_idx(env, i));
-    wine_prefix |= !strcmp(entry, "WINEPREFIX=/opt/wineprefix");
-    other_runner |= !strncmp(entry, "REBREW_RUNNER=", 14) &&
-                    strcmp(entry, "REBREW_RUNNER=wine");
+    if (strcmp(entry, "WINEPREFIX=/opt/wineprefix") == 0) {
+      wine_prefix = true;
+    }
+    if (strncmp(entry, "REBREW_RUNNER=", 14) == 0 &&
+        strcmp(entry, "REBREW_RUNNER=wine") != 0) {
+      other_runner = true;
+    }
   }
   const char *overlay_options =
       wine_prefix && !other_runner ? "size=2g,mode=700" : "size=512m,mode=700";

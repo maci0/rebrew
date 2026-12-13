@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.154.1] - 2026-12-14
+
+- **Fixed:** Increase the bounded unshare overlay for Wine prefix initialization so MSVC can link without running out of space. Wibo keeps its existing limit.
+
 ## [6.154.0] - 2026-12-13
 
 - **Fixed:** Preserve commas and quotes when reading rich-format symbol exports.
