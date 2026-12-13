@@ -1307,6 +1307,23 @@ _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
 _CALL_HEADER_STATS_CACHE: ContextVar[dict[str, tuple[int, int, int, int, str]] | None] = ContextVar(
     "_CALL_HEADER_STATS_CACHE", default=None
 )
+_CALL_DEP_HASH_CACHE: ContextVar[
+    dict[
+        tuple[tuple[tuple[str, str], ...], str | None, tuple[str, ...], str | None],
+        tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]],
+    ]
+    | None
+] = ContextVar("_CALL_DEP_HASH_CACHE", default=None)
+_CALL_FORCED_FP_CACHE: ContextVar[
+    dict[
+        tuple[tuple[str, ...], str | None, tuple[str, ...]],
+        tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]],
+    ]
+    | None
+] = ContextVar("_CALL_FORCED_FP_CACHE", default=None)
+_CALL_FORCED_TIME_MACRO_CACHE: ContextVar[
+    dict[tuple[tuple[str, ...], str | None, tuple[str, ...], bool], bool] | None
+] = ContextVar("_CALL_FORCED_TIME_MACRO_CACHE", default=None)
 _IN_INCLUDE_CACHE_SCOPE: ContextVar[bool] = ContextVar("_IN_INCLUDE_CACHE_SCOPE", default=False)
 #: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
 #: create+``utime``-restore (same directory identity, new children) is seen.
@@ -1348,12 +1365,25 @@ def include_cache_scope() -> Generator[None]:
     stats_token = (
         _CALL_HEADER_STATS_CACHE.set({}) if _CALL_HEADER_STATS_CACHE.get() is None else None
     )
+    dep_token = _CALL_DEP_HASH_CACHE.set({}) if _CALL_DEP_HASH_CACHE.get() is None else None
+    forced_token = _CALL_FORCED_FP_CACHE.set({}) if _CALL_FORCED_FP_CACHE.get() is None else None
+    forced_tm_token = (
+        _CALL_FORCED_TIME_MACRO_CACHE.set({})
+        if _CALL_FORCED_TIME_MACRO_CACHE.get() is None
+        else None
+    )
     scope_token = _IN_INCLUDE_CACHE_SCOPE.set(True) if not _IN_INCLUDE_CACHE_SCOPE.get() else None
     try:
         yield
     finally:
         if scope_token is not None:
             _IN_INCLUDE_CACHE_SCOPE.reset(scope_token)
+        if forced_tm_token is not None:
+            _CALL_FORCED_TIME_MACRO_CACHE.reset(forced_tm_token)
+        if forced_token is not None:
+            _CALL_FORCED_FP_CACHE.reset(forced_token)
+        if dep_token is not None:
+            _CALL_DEP_HASH_CACHE.reset(dep_token)
         if stats_token is not None:
             _CALL_HEADER_STATS_CACHE.reset(stats_token)
         if rp_token is not None:
@@ -3131,13 +3161,30 @@ def _closure_carries_time_macros(
         return True
     if not directives:
         return False
-    return _resolved_carries_time_macros(
+    ftm_cache = _CALL_FORCED_TIME_MACRO_CACHE.get()
+    ftm_key = (tuple(directives), source_dir, inc_tuple, check_msvc)
+    if ftm_cache is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            hit = ftm_cache.get(ftm_key)
+        if hit is not None:
+            return hit
+    result = _resolved_carries_time_macros(
         "\n".join(directives),
         source_dir,
         inc_tuple,
         pre_resolved=pre_resolved_forced if not check_msvc else None,
         check_msvc=check_msvc,
     )
+    if ftm_cache is not None and not result and pre_resolved_forced is not None:
+        fb_f, obs_f = pre_resolved_forced
+        if (
+            not fb_f
+            and obs_f is not None
+            and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in obs_f)
+        ):
+            with _CALL_WALK_CACHE_LOCK:
+                ftm_cache[ftm_key] = False
+    return result
 
 
 #: Flag prefixes that inject a header the source never ``#include``s:
@@ -3262,26 +3309,57 @@ def _header_dependency_hash_with_closure(
     flags_style: str | None = None,
 ) -> tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]]:
     """Compute :func:`header_dependency_hash` and return ``(digest, (fallback, observed))``."""
+    inc_tuple = tuple(include_dirs)
+    dep_cache = _CALL_DEP_HASH_CACHE.get()
+    dep_key: tuple[tuple[tuple[str, str], ...], str | None, tuple[str, ...], str | None] | None = (
+        None
+    )
+    if dep_cache is not None:
+        specs = tuple(include_specs(source_content))
+        if not any(kind == "nonliteral" for kind, _ in specs):
+            dep_key = (specs, source_dir, inc_tuple, flags_style)
+            with _CALL_WALK_CACHE_LOCK:
+                hit = dep_cache.get(dep_key)
+            if hit is not None:
+                return hit
     check_msvc = flags_style != "posix"
     paths, fallback, observed = _resolve_include_paths_with_stats(
-        source_content, source_dir, tuple(include_dirs), check_msvc=check_msvc
+        source_content, source_dir, inc_tuple, check_msvc=check_msvc
     )
     if fallback:
         return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
     if not paths:
-        return _NO_DEPS_HASH, (False, observed)
+        res_empty: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
+            _NO_DEPS_HASH,
+            (False, observed),
+        )
+        if dep_cache is not None and dep_key is not None:
+            with _CALL_WALK_CACHE_LOCK:
+                dep_cache[dep_key] = res_empty
+        return res_empty
     stats = observed if observed is not None else _header_stats(paths)
     ident = (
         paths,
         source_dir,
-        tuple(include_dirs),
+        inc_tuple,
         None if source_dir is None else _path_stat_id(source_dir),
-        tuple(_path_stat_id(directory) for directory in include_dirs),
+        tuple(_path_stat_id(directory) for directory in inc_tuple),
         stats,
     )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
-        return cached, (False, stats)
+        res_hit: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
+            cached,
+            (False, stats),
+        )
+        if (
+            dep_cache is not None
+            and dep_key is not None
+            and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in stats)
+        ):
+            with _CALL_WALK_CACHE_LOCK:
+                dep_cache[dep_key] = res_hit
+        return res_hit
     # Reuse the digests just read for the identity: re-reading each header in
     # _header_key_entries hashed the same bytes twice on every cache miss.
     # The trailing-stat guard below still confirms nothing moved.
@@ -3292,10 +3370,21 @@ def _header_dependency_hash_with_closure(
     # validated moments earlier: re-hashing every header to confirm nothing
     # moved costs a full read pass per digest miss for a window the
     # validation already bracketed.
-    if observed is None and _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
+    if observed is None and _header_digest_ident(paths, source_dir, inc_tuple) != ident:
         return digest, (False, stats)
     _HEADER_DIGESTS.put(ident, digest)
-    return digest, (False, stats)
+    res_new: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
+        digest,
+        (False, stats),
+    )
+    if (
+        dep_cache is not None
+        and dep_key is not None
+        and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in stats)
+    ):
+        with _CALL_WALK_CACHE_LOCK:
+            dep_cache[dep_key] = res_new
+    return res_new
 
 
 def _forced_include_fingerprint_with_closure(
@@ -3317,6 +3406,15 @@ def _forced_include_fingerprint_with_closure(
     # A header absent on the host (<windows.h> in the toolchain image) is
     # pinned by the toolchain id, as in header_dependency_hash.
     inc_tuple = tuple(include_dirs)
+    forced_cache = _CALL_FORCED_FP_CACHE.get()
+    fc_key = (tuple(directives), source_dir, inc_tuple)
+    if forced_cache is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            fc_hit = forced_cache.get(fc_key)
+        if fc_hit is not None:
+            if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
+                return os.urandom(32).hex(), directives, fc_hit[1]
+            return fc_hit[0], directives, fc_hit[1]
     paths, fallback, observed = _resolve_include_paths_with_stats(
         "\n".join(directives), source_dir, inc_tuple, check_msvc=False
     )
@@ -3330,6 +3428,9 @@ def _forced_include_fingerprint_with_closure(
     if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
         return os.urandom(32).hex(), directives, obs_pair
     if not paths:
+        if forced_cache is not None:
+            with _CALL_WALK_CACHE_LOCK:
+                forced_cache[fc_key] = (_NO_DEPS_HASH, obs_pair)
         return _NO_DEPS_HASH, directives, obs_pair
     ident = (
         paths,
@@ -3341,9 +3442,19 @@ def _forced_include_fingerprint_with_closure(
     )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
+        if forced_cache is not None and all(
+            obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in observed
+        ):
+            with _CALL_WALK_CACHE_LOCK:
+                forced_cache[fc_key] = (cached, obs_pair)
         return cached, directives, obs_pair
     digest = _hash_header_entries(paths, observed, source_dir, include_dirs)
     _HEADER_DIGESTS.put(ident, digest)
+    if forced_cache is not None and all(
+        obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in observed
+    ):
+        with _CALL_WALK_CACHE_LOCK:
+            forced_cache[fc_key] = (digest, obs_pair)
     return digest, directives, obs_pair
 
 

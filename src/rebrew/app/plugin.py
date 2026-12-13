@@ -36,12 +36,11 @@ built: a CLI process composes once and has no module to swap.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
-from typing import Any, NamedTuple, Protocol, override, runtime_checkable
+from typing import Any, Protocol, dataclass_transform, override, runtime_checkable
 lazy import inspect
 lazy import os
 lazy import sys
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from functools import partial
 lazy from types import FunctionType, MethodType
 
@@ -400,12 +399,24 @@ class Component(Protocol):
         """Install this component's effects on *ctx*."""
 
 
-class _Entry(NamedTuple):
+class _Entry:
     """A registered component whose specification is not yet satisfied."""
 
-    component: Component
-    needs: tuple[str, ...]
-    provides: tuple[str, ...]
+    __slots__ = ("component", "needs", "provides")
+
+    def __init__(
+        self,
+        component: Component,
+        needs: tuple[str, ...],
+        provides: tuple[str, ...],
+    ) -> None:
+        self.component = component
+        self.needs = needs
+        self.provides = provides
+
+    def satisfied(self, services: dict[str, Any]) -> bool:
+        """True when every declared dependency is bound in *services*."""
+        return all(key in services for key in self.needs)
 
 
 class CoeffectScope:
@@ -511,7 +522,7 @@ class CoeffectScope:
                 for entry in list(self._waiting):
                     if self._closed:
                         break
-                    if not all(key in self._ctx._services for key in entry.needs):
+                    if not entry.satisfied(self._ctx._services):
                         continue
                     remove_identity(self._waiting, entry)
                     changed = True
@@ -635,7 +646,72 @@ def _app_help(app: typer.Typer, fallback: str) -> str:
     return help_text or fallback
 
 
-@dataclass(frozen=True, slots=True)
+_CLI_COMPONENT_DEFAULTS: dict[str, Any] = {
+    "is_group": False,
+    "attr": "",
+    "origin": "builtin",
+    "needs": (CLI_SERVICE, CONSOLE_SERVICE),
+    "provides": (),
+    "epilog": None,
+}
+_CLI_COMPONENT_FIELDS: tuple[str, ...] = (
+    "name",
+    "module",
+    "help",
+    "panel",
+    "is_group",
+    "attr",
+    "origin",
+    "needs",
+    "provides",
+    "epilog",
+)
+
+
+@dataclass_transform(frozen_default=True)
+def _frozen_cli_component[T](cls: type[T]) -> type[T]:
+    """Attach a fast frozen ``__init__`` to ``CliComponent`` without importing ``dataclasses``."""
+    defaults = _CLI_COMPONENT_DEFAULTS
+    fields = _CLI_COMPONENT_FIELDS
+    obj_setattr = object.__setattr__
+
+    def _init(self: Any, *args: Any, **kwargs: Any) -> None:
+        n_pos = len(args)
+        if n_pos > 10:
+            raise TypeError(f"CliComponent() takes at most 10 positional arguments ({n_pos} given)")
+        for idx, val in enumerate(args):
+            fname = fields[idx]
+            if fname in kwargs:
+                raise TypeError(f"CliComponent() got multiple values for argument {fname!r}")
+            obj_setattr(self, fname, val)
+        for idx in range(n_pos, 10):
+            fname = fields[idx]
+            if fname in kwargs:
+                obj_setattr(self, fname, kwargs.pop(fname))
+            elif fname in defaults:
+                obj_setattr(self, fname, defaults[fname])
+            else:
+                raise TypeError(f"CliComponent() missing required argument: {fname!r}")
+        if kwargs:
+            bad = next(iter(kwargs))
+            raise TypeError(f"CliComponent() got an unexpected keyword argument {bad!r}")
+
+    def _setattr(self: Any, name: str, value: Any) -> None:
+        del self, value
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def _delattr(self: Any, name: str) -> None:
+        del self
+        raise AttributeError(f"cannot delete field {name!r}")
+
+    target: Any = cls
+    target.__init__ = _init
+    target.__setattr__ = _setattr
+    target.__delattr__ = _delattr
+    return cls
+
+
+@_frozen_cli_component
 class CliComponent(Component):
     """One CLI tool, mounted as a Typer command or group.
 
@@ -656,6 +732,39 @@ class CliComponent(Component):
     needs: tuple[str, ...] = (CLI_SERVICE, CONSOLE_SERVICE)
     provides: tuple[str, ...] = ()
     epilog: str | None = None
+
+    def _fields_tuple(self) -> tuple[Any, ...]:
+        return (
+            self.name,
+            self.module,
+            self.help,
+            self.panel,
+            self.is_group,
+            self.attr,
+            self.origin,
+            self.needs,
+            self.provides,
+            self.epilog,
+        )
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not CliComponent:
+            return NotImplemented
+        return self._fields_tuple() == other._fields_tuple()
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self._fields_tuple())
+
+    @override
+    def __repr__(self) -> str:
+        return (
+            f"CliComponent(name={self.name!r}, module={self.module!r}, help={self.help!r}, "
+            f"panel={self.panel!r}, is_group={self.is_group!r}, attr={self.attr!r}, "
+            f"origin={self.origin!r}, needs={self.needs!r}, provides={self.provides!r}, "
+            f"epilog={self.epilog!r})"
+        )
 
     @property
     def group(self) -> str:

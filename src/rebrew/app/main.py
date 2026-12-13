@@ -1547,13 +1547,196 @@ def _plain_help_width() -> int:
     return 80
 
 
+_SHARED_OPTION_SPECS: dict[str, tuple[str, str, str, str, str]] = {
+    "TargetOption": (
+        "--target",
+        "-t",
+        "<str>",
+        (
+            "Target name from rebrew-project.toml (default: project default target); "
+            "a final --target lists targets."
+        ),
+        "Project options",
+    ),
+    "AllTargetsOption": (
+        "--all-targets",
+        "",
+        "",
+        (
+            "Repeat this command for every configured target. "
+            "Does not change which items each target selects. Excludes --target."
+        ),
+        "Project options",
+    ),
+    "SourceTargetsOption": (
+        "--source-targets",
+        "",
+        "",
+        (
+            "Repeat this command for every configured target that owns the given source file. "
+            "Excludes --target and --all-targets."
+        ),
+        "Project options",
+    ),
+}
+
+
+def _ast_str_value(node: Any, str_consts: dict[str, str]) -> str | None:
+    """Resolve a string literal or top-level string constant name from an AST node."""
+    import ast
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return str_consts.get(node.id)
+    return None
+
+
+def _extract_static_subcommand_help(
+    module_name: str, fallback_help: str
+) -> tuple[str, str, list[tuple[str, str, str, str, str | None]]] | None:
+    """Extract ``(help_text, epilog_raw, option_specs)`` from a command's source AST.
+
+    Avoids importing ``typer``, ``rebrew.cli``, ``rebrew.utils``, and ``rich``
+    for simple single-command built-ins (such as ``rebrew status --help``).
+    Returns ``None`` on any non-literal expression or unsupported option shape
+    so the caller falls back to live module inspection.
+    """
+    import ast
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or not spec.origin or not spec.origin.endswith(".py"):
+        return None
+    try:
+        tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
+    except OSError, SyntaxError:
+        return None
+
+    str_consts: dict[str, str] = {}
+    app_call: Any = None
+    main_def: Any = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+            if isinstance(target, ast.Name):
+                if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                    str_consts[target.id] = stmt.value.value
+                elif target.id == "app" and isinstance(stmt.value, ast.Call):
+                    app_call = stmt.value
+        elif isinstance(stmt, ast.FunctionDef) and stmt.name == "main":
+            main_def = stmt
+
+    if app_call is None or main_def is None:
+        return None
+    func = app_call.func
+    if not (
+        isinstance(func, ast.Attribute)
+        and func.attr == "Typer"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "typer"
+    ):
+        return None
+
+    help_text = fallback_help
+    epilog_raw = ""
+    for kw in app_call.keywords:
+        if kw.arg == "help":
+            val = _ast_str_value(kw.value, str_consts)
+            if val is None:
+                return None
+            help_text = val
+        elif kw.arg == "epilog":
+            val = _ast_str_value(kw.value, str_consts)
+            if val is None:
+                return None
+            epilog_raw = val
+
+    args = main_def.args
+    if args.posonlyargs or args.kwonlyargs or args.vararg or args.kwarg:
+        return None
+    if len(args.defaults) != len(args.args):
+        return None
+
+    option_specs: list[tuple[str, str, str, str, str | None]] = []
+    for arg, default_node in zip(args.args, args.defaults, strict=True):
+        if isinstance(default_node, ast.Name) and default_node.id in _SHARED_OPTION_SPECS:
+            option_specs.append(_SHARED_OPTION_SPECS[default_node.id])
+            continue
+        if not isinstance(default_node, ast.Call):
+            return None
+        dfunc = default_node.func
+        if not (
+            isinstance(dfunc, ast.Attribute)
+            and dfunc.attr == "Option"
+            and isinstance(dfunc.value, ast.Name)
+            and dfunc.value.id == "typer"
+        ):
+            return None
+        if not default_node.args:
+            return None
+        first_arg = default_node.args[0]
+        if not (isinstance(first_arg, ast.Constant) and first_arg.value in (None, False)):
+            return None
+        decls: list[str] = []
+        for decl_node in default_node.args[1:]:
+            if not (isinstance(decl_node, ast.Constant) and isinstance(decl_node.value, str)):
+                return None
+            decls.append(decl_node.value)
+        if not decls:
+            decls = [f"--{arg.arg.replace('_', '-')}"]
+        opt_help = ""
+        panel: str | None = None
+        for kw in default_node.keywords:
+            if kw.arg == "help":
+                val = _ast_str_value(kw.value, str_consts)
+                if val is None:
+                    return None
+                opt_help = val
+            elif kw.arg == "rich_help_panel":
+                val = _ast_str_value(kw.value, str_consts)
+                if val is None:
+                    return None
+                panel = val
+            else:
+                return None
+        if arg.annotation is None:
+            return None
+        ann_key = ast.unparse(arg.annotation)
+        meta = _FAST_SCALAR_METAVARS.get(ann_key)
+        if meta is None or "[" in opt_help:
+            return None
+        long_opt = ""
+        short_opt = ""
+        for decl in decls:
+            if "/" in decl:
+                return None
+            if decl.startswith("--"):
+                if long_opt:
+                    return None
+                long_opt = decl
+            elif decl.startswith("-"):
+                if short_opt:
+                    return None
+                short_opt = decl
+            else:
+                return None
+        if not long_opt:
+            return None
+        option_specs.append((long_opt, short_opt, meta, opt_help, panel))
+
+    return help_text.strip(), epilog_raw, option_specs
+
+
 def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bool:
     """Render plain help for a single-command built-in without ``typer._adapters`` or ``rich``.
 
     Handles ``rebrew [valid-root-opts] <cmd> --help|-h`` when color is off,
-    inspecting the command module's ``app`` and ``main`` signature directly.
-    Falls back to the full Typer/Rich pipeline for any complex option shape,
-    positional argument, custom markup, or color output.
+    preferring static AST extraction (zero ``typer``/``rebrew.cli``/``rich``
+    imports) and falling back to live module inspection or the full Typer/Rich
+    pipeline for any complex option shape, positional argument, custom markup,
+    or color output.
     """
     if component.is_group or component.attr:
         return False
@@ -1576,91 +1759,116 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
         if not _only_root_options(prefix):
             return False
 
-    import importlib
-
-    try:
-        mod = importlib.import_module(component.module)
-    except Exception:
-        return False
-    module_app = getattr(mod, "app", None)
-    main_fn = getattr(mod, "main", None)
-    if not isinstance(module_app, typer.Typer) or not callable(main_fn):
-        return False
-
-    help_text = (getattr(module_app.info, "help", None) or component.help or "").strip()
-    if "[" in help_text:
-        return False
-    epilog_raw = getattr(module_app.info, "epilog", None) or ""
-    epilog_plain = (
-        epilog_raw.replace("[bold]", "")
-        .replace("[/bold]", "")
-        .replace("[dim]", "")
-        .replace("[/dim]", "")
-    )
-    if "[" in epilog_plain:
-        return False
-
-    from typer.models import OptionInfo
-
-    sig = inspect.signature(main_fn)
+    static = _extract_static_subcommand_help(component.module, component.help or "")
     panel_rows: dict[str, list[tuple[str, str, str, str]]] = {
         "Options": [("--help", "-h", "", "Show this message and exit.")]
     }
     declared_flags: set[str] = {"--help", "-h"}
 
-    for param in sig.parameters.values():
-        default = param.default
-        if not isinstance(default, OptionInfo):
+    if static is not None:
+        help_text, epilog_raw, raw_specs = static
+        if "[" in help_text:
             return False
-        if (
-            default.hidden
-            or default.min is not None
-            or default.max is not None
-            or default.metavar is not None
-            or default.envvar is not None
-            or default.callback is not None
-            or default.is_eager
-            or default.prompt is not False
-            or default.default not in (None, False)
-        ):
+        epilog_plain = (
+            epilog_raw.replace("[bold]", "")
+            .replace("[/bold]", "")
+            .replace("[dim]", "")
+            .replace("[/dim]", "")
+        )
+        if "[" in epilog_plain:
             return False
-        ann = param.annotation
-        ann_key = ann if isinstance(ann, str) else getattr(ann, "__name__", "")
-        meta = _FAST_SCALAR_METAVARS.get(ann_key)
-        if meta is None:
+        for long_opt, short_opt, meta, opt_help, panel in raw_specs:
+            flags = {d for d in (long_opt, short_opt) if d}
+            declared_flags.update(flags)
+            if panel is None:
+                if flags & {"--root", "--target", "--all-targets"}:
+                    panel = "Project options"
+                elif flags & {"--json", "--output", "--dry-run", "--apply"}:
+                    panel = "Output options"
+                else:
+                    panel = "Options"
+            panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+    else:
+        import importlib
+
+        try:
+            mod = importlib.import_module(component.module)
+        except Exception:
             return False
-        opt_help = default.help or ""
-        if "[" in opt_help:
+        module_app = getattr(mod, "app", None)
+        main_fn = getattr(mod, "main", None)
+        if not isinstance(module_app, typer.Typer) or not callable(main_fn):
             return False
-        decls = default.param_decls or (f"--{param.name.replace('_', '-')}",)
-        long_opt = ""
-        short_opt = ""
-        for decl in decls:
-            if "/" in decl:
+
+        help_text = (getattr(module_app.info, "help", None) or component.help or "").strip()
+        if "[" in help_text:
+            return False
+        epilog_raw = getattr(module_app.info, "epilog", None) or ""
+        epilog_plain = (
+            epilog_raw.replace("[bold]", "")
+            .replace("[/bold]", "")
+            .replace("[dim]", "")
+            .replace("[/dim]", "")
+        )
+        if "[" in epilog_plain:
+            return False
+
+        from typer.models import OptionInfo
+
+        sig = inspect.signature(main_fn)
+        for param in sig.parameters.values():
+            default = param.default
+            if not isinstance(default, OptionInfo):
                 return False
-            if decl.startswith("--"):
-                if long_opt:
-                    return False
-                long_opt = decl
-            elif decl.startswith("-"):
-                if short_opt:
-                    return False
-                short_opt = decl
-            else:
+            if (
+                default.hidden
+                or default.min is not None
+                or default.max is not None
+                or default.metavar is not None
+                or default.envvar is not None
+                or default.callback is not None
+                or default.is_eager
+                or default.prompt is not False
+                or default.default not in (None, False)
+            ):
                 return False
-        if not long_opt:
-            return False
-        flags = {d for d in (long_opt, short_opt) if d}
-        declared_flags.update(flags)
-        panel = default.rich_help_panel
-        if panel is None:
-            if flags & {"--root", "--target", "--all-targets"}:
-                panel = "Project options"
-            elif flags & {"--json", "--output", "--dry-run", "--apply"}:
-                panel = "Output options"
-            else:
-                panel = "Options"
-        panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+            ann = param.annotation
+            ann_key = ann if isinstance(ann, str) else getattr(ann, "__name__", "")
+            meta = _FAST_SCALAR_METAVARS.get(ann_key)
+            if meta is None:
+                return False
+            opt_help = default.help or ""
+            if "[" in opt_help:
+                return False
+            decls = default.param_decls or (f"--{param.name.replace('_', '-')}",)
+            long_opt = ""
+            short_opt = ""
+            for decl in decls:
+                if "/" in decl:
+                    return False
+                if decl.startswith("--"):
+                    if long_opt:
+                        return False
+                    long_opt = decl
+                elif decl.startswith("-"):
+                    if short_opt:
+                        return False
+                    short_opt = decl
+                else:
+                    return False
+            if not long_opt:
+                return False
+            flags = {d for d in (long_opt, short_opt) if d}
+            declared_flags.update(flags)
+            panel = default.rich_help_panel
+            if panel is None:
+                if flags & {"--root", "--target", "--all-targets"}:
+                    panel = "Project options"
+                elif flags & {"--json", "--output", "--dry-run", "--apply"}:
+                    panel = "Output options"
+                else:
+                    panel = "Options"
+            panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
 
     global_specs = [
         ("--version", "-V", "", "Show version and exit."),
@@ -1712,6 +1920,8 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
 
     if "Exit codes:" not in epilog_plain:
         epilog_plain = (epilog_plain.rstrip() + "\n\n" + _LEAF_EXIT_CODES_LINE).lstrip("\n")
+    else:
+        epilog_plain = epilog_plain.rstrip()
     epilog_blocks = epilog_plain.split("\n\n")
     epilog_joined = "\n\n".join(block.rstrip() for block in epilog_blocks)
     lines.append(" " * width)

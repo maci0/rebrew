@@ -2435,6 +2435,7 @@ def compile_to_obj(
     ]
     | None = None,
     cache_source_dir: Path | None = None,
+    extra_ro_mounts: list[Path] | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2502,6 +2503,9 @@ def compile_to_obj(
         cache_source_dir: Optional directory to resolve relative includes and
             key the compile cache against instead of ``source_path.parent``
             (for callers compiling a staged temp copy of a real source file).
+        extra_ro_mounts: Optional trusted host directories to bind-mount
+            read-only at their same host paths when not already under
+            ``cfg.root`` (e.g. a search-only GA precompiled header directory).
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2812,11 +2816,18 @@ def compile_to_obj(
             # flags + the root mount can reach the original tree).
             root_dir = getattr(cfg, "root", None)
             allowed: list[Path] = [workdir]
+            root_p: Path | None = None
             if root_dir is not None:
                 root_p = Path(root_dir).resolve()
                 if root_p.exists():
                     mounts.append((str(root_p), str(root_p)))
                     allowed.append(root_p)
+            for ro_dir in extra_ro_mounts or ():
+                ro_p = Path(ro_dir).resolve()
+                if ro_p.is_dir():
+                    allowed.append(ro_p)
+                    if root_p is None or not ro_p.is_relative_to(root_p):
+                        mounts.append((str(ro_p), str(ro_p)))
             all_flags, extra_mounts = _docker_include_rewrite(
                 all_flags, workdir, allowed_roots=allowed
             )
