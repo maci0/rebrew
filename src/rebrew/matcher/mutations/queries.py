@@ -16,6 +16,7 @@ lazy import tree_sitter as ts
 from rebrew.matcher.ast_engine import C_LANGUAGE
 
 _PRED_EQ_RE = re.compile(r'\(#eq\?\s+@\w+\s+"([^"\\]+)"\)')
+_PRED_MATCH_ALT_RE = re.compile(r'\(#match\?\s+@\w+\s+"\^\(([A-Za-z0-9_| ]+)\)\$"\)')
 _NODE_HEAD_RE = re.compile(r"\(([a-z_]+)\b")
 _NODE_REQUIRED_TOKENS: dict[str, bytes] = {
     "for_statement": b"for",
@@ -35,6 +36,10 @@ _NODE_REQUIRED_TOKENS: dict[str, bytes] = {
     "continue_statement": b"continue",
     "pointer_declarator": b"*",
     "ms_call_modifier": b"__",
+    "assignment_expression": b"=",
+    "init_declarator": b"=",
+    "call_expression": b"(",
+    "cast_expression": b"(",
 }
 
 
@@ -203,6 +208,120 @@ def _extract_required_tokens(source: str) -> tuple[bytes, ...]:
     return tuple(sorted(set(tokens), key=lambda x: (-len(x), x)))
 
 
+def _extract_any_of_groups(source: str) -> tuple[tuple[bytes, ...], ...]:
+    """Extract required disjunction groups (each group requires at least one token in source).
+
+    Recognizes non-optional literal alternations like ``["==" "!="]`` and
+    anchored literal ``(#match? @cap "^(BYTE|WORD|char)$")`` predicates inside
+    single-pattern queries.
+    """
+    s = source.strip()
+    if not s.startswith("("):
+        return ()
+    pdepth = 0
+    bdepth = 0
+    opt_depth = -1
+    in_pred_depth = -1
+    top_patterns = 0
+    groups: list[tuple[bytes, ...]] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == ";":
+            while i < n and s[i] != "\n":
+                i += 1
+            continue
+        if ch == '"':
+            i += 1
+            while i < n:
+                if s[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if s[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "(":
+            if pdepth == 0 and bdepth == 0:
+                top_patterns += 1
+                if top_patterns > 1:
+                    return ()
+            pdepth += 1
+            if opt_depth < 0 and _matching_paren_is_optional(s, i):
+                opt_depth = pdepth
+            elif i + 1 < n and s[i + 1] == "#":
+                in_pred_depth = pdepth
+                if bdepth == 0 and opt_depth < 0:
+                    m = _PRED_MATCH_ALT_RE.match(s, i)
+                    if m is not None:
+                        alts = tuple(
+                            sorted(
+                                {
+                                    part.strip().encode("ascii")
+                                    for part in m.group(1).split("|")
+                                    if part.strip()
+                                }
+                            )
+                        )
+                        if alts:
+                            groups.append(alts)
+            i += 1
+            continue
+        if ch == ")":
+            if pdepth == in_pred_depth:
+                in_pred_depth = -1
+            if pdepth == opt_depth:
+                opt_depth = -1
+            pdepth -= 1
+            i += 1
+            continue
+        if ch == "[":
+            if bdepth == 0 and opt_depth < 0 and in_pred_depth < 0:
+                # Try parsing a pure string-literal alternation: ``["a" "b" ...]``.
+                j = i + 1
+                lits: list[bytes] = []
+                only_lits = True
+                while j < n and s[j] != "]":
+                    c = s[j]
+                    if c in " \t\r\n":
+                        j += 1
+                        continue
+                    if c != '"':
+                        only_lits = False
+                        break
+                    k = j + 1
+                    buf: list[str] = []
+                    while k < n:
+                        sc = s[k]
+                        if sc == "\\" and k + 1 < n:
+                            buf.append(s[k + 1])
+                            k += 2
+                            continue
+                        if sc == '"':
+                            break
+                        buf.append(sc)
+                        k += 1
+                    tok = "".join(buf).encode("ascii", errors="ignore")
+                    if not tok:
+                        only_lits = False
+                        break
+                    lits.append(tok)
+                    j = k + 1
+                if only_lits and lits and j < n and s[j] == "]":
+                    optional = j + 1 < n and s[j + 1] in "?*"
+                    if not optional:
+                        groups.append(tuple(sorted(set(lits), key=lambda x: (len(x), x))))
+                    i = j + 1
+                    continue
+            bdepth += 1
+        elif ch == "]":
+            bdepth -= 1
+        i += 1
+    return tuple(groups)
+
+
 class LazyQuery:
     """Defer tree-sitter query compilation until first use.
 
@@ -217,23 +336,31 @@ class LazyQuery:
     query body is visible (same shape as :func:`rebrew.utils.numpy_module`).
     """
 
-    __slots__ = ("_lang", "_lock", "_query", "_required", "_source")
+    __slots__ = ("_any_of", "_lang", "_lock", "_query", "_required", "_source")
 
     def __init__(self, lang: ts.Language, source: str) -> None:
         self._lang = lang
         self._source = source
         self._query: ts.Query | None = None
         self._required: tuple[bytes, ...] = _extract_required_tokens(source)
+        self._any_of: tuple[tuple[bytes, ...], ...] = _extract_any_of_groups(source)
         self._lock = threading.Lock()
 
     def may_match(self, source: bytes) -> bool:
         """Fast byte prefilter; False guarantees this query cannot match *source*."""
         req = self._required
-        if not req:
-            return True
-        if len(req) == 1:
-            return req[0] in source
-        return all(tok in source for tok in req)
+        if req:
+            if len(req) == 1:
+                if req[0] not in source:
+                    return False
+            elif not all(tok in source for tok in req):
+                return False
+        any_of = self._any_of
+        if any_of:
+            for group in any_of:
+                if not any(tok in source for tok in group):
+                    return False
+        return True
 
     def get(self) -> Any:
         """Return the compiled query, compiling on first use.
