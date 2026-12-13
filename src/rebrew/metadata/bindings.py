@@ -2004,7 +2004,10 @@ _BH_VERIF_WRITERS = frozenset({"test", "verify"})
 _BH_CACHE_LOCK = threading.Lock()
 _BH_CACHE_OWNER_ID: int = 0
 _BH_CACHE_OWNER_REF: Any = None
-_BH_CACHE_ROWS: dict[int, tuple[tuple[int, int, int, int], list[dict[str, Any]]]] = {}
+_BH_CACHE_ROWS: dict[
+    int, tuple[tuple[int, int, int, int], list[dict[str, Any]], dict[str, Any]]
+] = {}
+_BH_CACHE_ROWS_MAX = 4096
 _BH_ALL_VERIF_STATUSES: frozenset[str] | None = None
 #: Guards the lazy status set below: lint / match / verify workers call
 #: :func:`_bh_fast_valid` concurrently. Publish and warm-path load share this
@@ -2140,7 +2143,13 @@ def _fast_binding_history_for_anchor(
         with _BH_CACHE_LOCK:
             if fn_id == _BH_CACHE_OWNER_ID and _BH_CACHE_OWNER_REF is functions:
                 cached = _BH_CACHE_ROWS.get(row_id)
-                if cached is not None and cached[0] == fingerprint:
+                # ``id(stored)`` alone is not identity: a row freed since the
+                # memo store lets CPython reuse the address for a different
+                # row, and a fingerprint collision (both histories empty ->
+                # (1, id(empty-list)...)) — the id is freed/reused too —
+                # could serve the dead row's validated history. Require the
+                # cached entry to still name this exact row object.
+                if cached is not None and cached[0] == fingerprint and cached[2] is stored:
                     return list(cached[1])
     if isinstance(raw_hist, list) and _bh_fast_valid(raw_hist):
         result: list[dict[str, Any]] = list(raw_hist)
@@ -2153,7 +2162,12 @@ def _fast_binding_history_for_anchor(
                 _BH_CACHE_ROWS.clear()
                 _BH_CACHE_OWNER_ID = fn_id
                 _BH_CACHE_OWNER_REF = functions
-            _BH_CACHE_ROWS[row_id] = (fingerprint, result)
+            # Holding ``stored`` in the entry keeps its ``id`` from being
+            # reused while cached; without a bound this map grows with every
+            # distinct row ever validated in a long-lived host (ops server).
+            if row_id not in _BH_CACHE_ROWS and len(_BH_CACHE_ROWS) >= _BH_CACHE_ROWS_MAX:
+                _BH_CACHE_ROWS.pop(next(iter(_BH_CACHE_ROWS)), None)
+            _BH_CACHE_ROWS[row_id] = (fingerprint, result, stored)
     return list(result)
 
 

@@ -88,11 +88,21 @@ _SOURCE_LAYOUTS: dict[str, SourceLayout] = {
 SOURCE_LAYOUTS: Mapping[str, SourceLayout] = MappingProxyType(_SOURCE_LAYOUTS)
 
 
+def _manifest_stat_key(path: Path) -> tuple[int, int, int, int]:
+    """Stat identity of *path* for manifest memo keys (all zeros when unreadable)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return (0, 0, 0, 0)
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+
+
 @lru_cache(maxsize=8)
-def _toolchains_manifest(path: Path) -> dict[str, Any]:
+def _toolchains_manifest(path: Path, _stat_key: tuple[int, int, int, int]) -> dict[str, Any]:
     """Parsed manifest at *path*, cached against re-reading and re-hashing the
-    280 KB file; keyed on path so a swapped file (tests monkeypatch
-    :data:`TOOLCHAINS_MANIFEST`) re-verifies."""
+    280 KB file; keyed on path plus stat identity so an in-place rewrite at the
+    same path (re-vendored bytes, a test swapping the file's contents) re-parses
+    and re-verifies instead of serving the prior parse for the process life."""
     from rebrew.compiler.toolchain import ToolchainError
 
     data = path.read_bytes()
@@ -106,6 +116,10 @@ def _toolchains_manifest(path: Path) -> dict[str, Any]:
     return manifest
 
 
+def _cached_toolchains_manifest(path: Path) -> dict[str, Any]:
+    return _toolchains_manifest(path, _manifest_stat_key(path))
+
+
 def _shared_toolchains_manifest() -> dict[str, Any]:
     """The cached master manifest, for read-only internal iteration.
 
@@ -116,13 +130,17 @@ def _shared_toolchains_manifest() -> dict[str, Any]:
     full 347-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
     call — for a read-only scan.
     """
-    return _toolchains_manifest(TOOLCHAINS_MANIFEST)
+    return _cached_toolchains_manifest(TOOLCHAINS_MANIFEST)
 
 
 @lru_cache(maxsize=8)
-def _manifest_by_id(path: Path) -> dict[str, Any]:
+def _manifest_by_id(path: Path, _stat_key: tuple[int, int, int, int]) -> dict[str, Any]:
     """Index of manifest rows by ``id`` for read-only per-profile lookups."""
-    return {entry["id"]: entry for entry in _toolchains_manifest(path)["toolchains"]}
+    return {entry["id"]: entry for entry in _cached_toolchains_manifest(path)["toolchains"]}
+
+
+def _cached_manifest_by_id(path: Path) -> dict[str, Any]:
+    return _manifest_by_id(path, _manifest_stat_key(path))
 
 
 def manifest_entry(profile_id: str) -> dict[str, Any] | None:
@@ -134,7 +152,7 @@ def manifest_entry(profile_id: str) -> dict[str, Any] | None:
     :func:`toolchains_manifest` already copies against. Keyed by the
     current :data:`TOOLCHAINS_MANIFEST` path so a swapped file re-reads.
     """
-    row = _manifest_by_id(TOOLCHAINS_MANIFEST).get(profile_id)
+    row = _cached_manifest_by_id(TOOLCHAINS_MANIFEST).get(profile_id)
     return deepcopy(row) if row is not None else None
 
 
@@ -158,13 +176,15 @@ def manifest_sources() -> Mapping[str, ToolchainSource]:
     ``update``) verify built images' pins. ``layout`` and ``host_dir`` stay
     empty: images unpack in the recompile-toolchains Dockerfile.
     """
-    return _manifest_sources(TOOLCHAINS_MANIFEST)
+    return _manifest_sources(TOOLCHAINS_MANIFEST, _manifest_stat_key(TOOLCHAINS_MANIFEST))
 
 
 @lru_cache(maxsize=8)
-def _manifest_sources(path: Path) -> Mapping[str, ToolchainSource]:
+def _manifest_sources(
+    path: Path, _stat_key: tuple[int, int, int, int]
+) -> Mapping[str, ToolchainSource]:
     sources: dict[str, ToolchainSource] = {}
-    for entry in _toolchains_manifest(path)["toolchains"]:
+    for entry in _cached_toolchains_manifest(path)["toolchains"]:
         pin = entry["source"]
         sources[entry["id"]] = ToolchainSource(
             url=pin["url"],
@@ -182,14 +202,16 @@ def pinned_sources() -> Mapping[str, ToolchainSource]:
     directory: ``rebrew/<family>:<dir>`` builds from ``<family>/<dir>``
     (``build.sh`` tag rule).
     """
-    return _pinned_sources(TOOLCHAINS_MANIFEST)
+    return _pinned_sources(TOOLCHAINS_MANIFEST, _manifest_stat_key(TOOLCHAINS_MANIFEST))
 
 
 @lru_cache(maxsize=8)
-def _pinned_sources(path: Path) -> Mapping[str, ToolchainSource]:
+def _pinned_sources(
+    path: Path, _stat_key: tuple[int, int, int, int]
+) -> Mapping[str, ToolchainSource]:
     from rebrew.compiler.toolchain import ToolchainError
 
-    published = _manifest_by_id(path)
+    published = _cached_manifest_by_id(path)
     sources: dict[str, ToolchainSource] = {}
     for name, layout in SOURCE_LAYOUTS.items():
         entry = published.get(name)
