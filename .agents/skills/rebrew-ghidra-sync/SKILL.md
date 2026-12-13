@@ -10,8 +10,8 @@ description: >-
   "BinSync", "ReVa", "what changed in Ghidra", "names only in Ghidra",
   "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state",
   "pull data labels from Ghidra", "create functions in Ghidra",
-  "Ghidra bookmarks", "rebrew sync", "rebrew binsync", "binsync overlay",
-  "borrow names from sibling target".
+  "Ghidra bookmarks", "rebrew sync watch", "rebrew sync", "rebrew binsync",
+  "binsync overlay", "borrow names from sibling target".
   Already-onboarded targets only; use rebrew-intake for first-time
   onboarding, rebrew-workflow for local C edits.
 license: MIT

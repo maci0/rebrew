@@ -104,6 +104,25 @@ def _referenced(skill: str, text: str) -> set[str]:
     }
 
 
+_LINK_RE = re.compile(r"\]\(([^)]+)\)")
+_HEADING_RE = re.compile(r"^#{1,6} (.+)$", re.MULTILINE)
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def _headings(text: str) -> set[str]:
+    seen: dict[str, int] = {}
+    slugs: set[str] = set()
+    for match in _HEADING_RE.finditer(text):
+        slug = _slug(match.group(1))
+        n = seen.get(slug, 0)
+        seen[slug] = n + 1
+        slugs.add(slug if n == 0 else f"{slug}-{n}")
+    return slugs
+
+
 class TestSkillsSync:
     def test_canonical_tree_exists(self) -> None:
         assert (_SRC / "rebrew-workflow" / "SKILL.md").is_file()
@@ -196,6 +215,30 @@ class TestSkillLinks:
             rel for rel in _files(_SRC) if "/references/" in rel and rel not in all_refs
         )
         assert orphaned == [], f"{orphaned} are shipped but no SKILL.md points at them"
+
+    def test_anchor_links_resolve(self) -> None:
+        texts = _texts(_SRC)
+        headings = {rel: _headings(text) for rel, text in texts.items()}
+        broken: list[str] = []
+        for rel, text in texts.items():
+            for target in _LINK_RE.findall(text):
+                if target.startswith(("http://", "https://")):
+                    continue
+                path_part, _, frag = target.partition("#")
+                if path_part:
+                    dest = (_SRC / rel).parent / path_part
+                    try:
+                        dest_rel = dest.resolve().relative_to(_SRC.resolve()).as_posix()
+                    except ValueError:
+                        continue
+                    if not dest.is_file():
+                        broken.append(f"{rel}: {target} (missing file)")
+                        continue
+                else:
+                    dest_rel = rel
+                if frag and frag not in headings.get(dest_rel, set()):
+                    broken.append(f"{rel}: {target} (no such heading in {dest_rel})")
+        assert broken == [], f"broken skill links: {broken}"
 
 
 class TestPrinciplesSync:
@@ -356,6 +399,65 @@ class TestSkillFacts:
             values = [v for v in typing.get_args(literal) if v is not None]
             missing = [v for v in values if v not in text]
             assert missing == [], f"{func_name} {param} values {missing} absent from matching skill"
+
+    def test_data_annotations_list_every_verdict(self) -> None:
+        from rebrew.metadata.data import DATA_STATUSES
+
+        text = _texts(_SRC)["rebrew-data-analysis/references/data-annotations.md"]
+        missing = sorted(s for s in DATA_STATUSES if f"`{s}`" not in text)
+        assert missing == [], f"data-annotations.md status list lacks {missing}"
+
+    def test_ghidra_sync_lists_every_backend(self) -> None:
+        text = _skills()["rebrew-ghidra-sync"]
+        for backend in ("reva", "cli"):
+            assert f"`{backend}`" in text, f"rebrew-ghidra-sync SKILL.md lacks backend {backend}"
+
+    def test_data_analysis_dispatch_defaults_match(self) -> None:
+        import inspect
+        import typing
+
+        from rebrew.data import cli as data_cli
+
+        text = _skills()["rebrew-data-analysis"]
+        hints = typing.get_type_hints(data_cli.dispatch)
+        sig = inspect.signature(data_cli.dispatch)
+        for param, flag in (
+            ("min_table_len", "--min-table-len"),
+            ("max_pointer_stride", "--max-pointer-stride"),
+        ):
+            assert param in hints, param
+            default = sig.parameters[param].default
+            value = getattr(default, "default", default)
+            assert flag in text, f"rebrew-data-analysis SKILL.md lacks {flag}"
+            assert f"(default {value})" in text, (
+                f"rebrew-data-analysis SKILL.md dispatch default for {flag} is not {value}"
+            )
+
+    def test_workflow_seed_cap_matches(self) -> None:
+        from rebrew.matching.llm_seed import MAX_SEED_CHARS
+
+        text = _skills()["rebrew-workflow"]
+        assert f"{MAX_SEED_CHARS:,}" in text, (
+            "rebrew-workflow SKILL.md seed-character budget drifted from MAX_SEED_CHARS"
+        )
+
+    def test_intake_coverage_port_matches(self) -> None:
+        import inspect
+        import typing
+
+        from rebrew.coverage import dashboard
+
+        hints = typing.get_type_hints(dashboard.main)
+        assert "port" in hints
+        sig = inspect.signature(dashboard.main)
+        default = sig.parameters["port"].default
+        value = getattr(default, "default", default)
+        host_default = sig.parameters["host"].default
+        host_value = getattr(host_default, "default", host_default)
+        text = _skills()["rebrew-intake"]
+        assert f"http://{host_value}:{value}" in text, (
+            "rebrew-intake SKILL.md coverage serve default URL drifted from the CLI default"
+        )
 
     def test_skills_carry_no_em_dash(self) -> None:
         """Packaged skills carry no em dashes (CHANGELOG 2.17.1).
