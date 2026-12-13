@@ -12,7 +12,7 @@ from __future__ import annotations
 import struct
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.omf16 import (
@@ -108,6 +108,11 @@ class TestParseOmf16Robust:
             assert isinstance(mod, Omf16Module)
 
     @given(_omf_stream())
+    @example(
+        data=_record(0x96, b"\x00" + _name_list([b"_TEXT"]))
+        + _record(0x96, _name_list([b"func"]))
+        + _record(0xC2, b"\xaa" * _NEAR_C2_HEADER + b"\x90\xc3")
+    )
     def test_record_stream_decode_or_raise_omf16error(self, data: bytes) -> None:  # type: ignore[misc]
         mod = _parse_or_none(data)
         assert (mod is not None) == is_omf16(data)
@@ -123,7 +128,19 @@ class TestParseOmf16Robust:
     # deadline on a loaded host while bounded by the 16-bit segment size.
     @settings(deadline=None)
     @given(_omf_stream(), _ascii_name)
+    @example(
+        data=_record(0x96, b"\x00" + _name_list([b"_TEXT"]))
+        + _record(0x96, _name_list([b"func"]))
+        + _record(0xC2, b"\xaa" * _NEAR_C2_HEADER + b"\x90\xc3"),
+        symbol=b"func",
+    )
     def test_symbol_lookup_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
+        """Symbol lookup surfaces only shaped hits/misses.
+
+        The ``@example`` pin keeps the parse-success arm non-vacuous:
+        without it a parser rejecting every stream passed on the
+        ``mod is None: return`` arm.
+        """
         from pathlib import Path
 
         mod = _parse_or_none(data)
@@ -159,9 +176,22 @@ class TestParseOmf16Decode:
 
     @settings(deadline=None)
     @given(_omf_stream(), _ascii_name)
+    @example(
+        data=_record(0x96, b"\x00" + _name_list([b"_TEXT"]))
+        + _record(0x96, _name_list([b"func"]))
+        + _record(0xC2, b"\xaa" * _NEAR_C2_HEADER + b"\x90\xc3"),
+        symbol=b"func",
+    )
     def test_parse_obj_omf16_never_crashes(self, data: bytes, symbol: bytes) -> None:  # type: ignore[misc]
         """The file-path entry point (with data=) must surface only
-        Omf16Error, and a hit's reloc offsets lie inside the returned code."""
+        Omf16Error, and a hit's reloc offsets lie inside the returned code.
+
+        The ``@example`` pin (a built valid stream naming ``func``)
+        keeps the accepted arm non-vacuous: random record streams
+        almost never name the drawn symbol, so without it a parser
+        that always raised ``Omf16Error`` passed on the
+        ``except: return`` arm alone.
+        """
         from pathlib import Path
 
         name = symbol.decode()

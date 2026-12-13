@@ -113,6 +113,11 @@ class TestLoadCoffFuzz:
         st.binary(max_size=256, min_size=1),
         st.integers(min_value=0, max_value=64),
     )
+    # Flipping bytes in the header almost always makes load_coff refuse,
+    # so the accepted-arm contract asserts rarely run; pin a draw that
+    # keeps the object loadable (noise[0]=1 skips truncation, flips=0
+    # flips one body byte) as the sibling lanes above do.
+    @example(noise=b"\x01", flips=0)
     def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:  # type: ignore[misc]
         seed = bytearray(_MINI_OBJ_BYTES)
         # Flip a handful of bytes at deterministic pseudo-random offsets

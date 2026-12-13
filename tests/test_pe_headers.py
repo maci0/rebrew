@@ -5,7 +5,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.pe_headers import (
@@ -492,16 +492,31 @@ def _exercise_pe_headers(blob: bytes) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=768))
+@example(blob=_fixture())
 def test_pe_headers_random_bytes_no_crash(blob: bytes) -> None:
     """Arbitrary bytes: pe_headers returns shaped data or None — never
-    IndexError/struct.error/UnicodeDecodeError."""
+    IndexError/struct.error/UnicodeDecodeError.
+
+    The ``@example`` pin (the valid fixture) keeps the accepted arm
+    non-vacuous: random bytes almost never carry a fitting PE table,
+    so without it an always-``None`` ``pe_layout`` passed the
+    ``layout is None`` guards in ``_exercise_pe_headers`` without ever
+    checking a decoded layout.
+    """
     _exercise_pe_headers(blob)
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=64))
+@example(noise=b"\x00")
 def test_pe_headers_fixture_mutation_no_crash(noise: bytes) -> None:
-    """Byte-flip / splice mutations of mini_pe.exe must degrade cleanly."""
+    """Byte-flip / splice mutations of mini_pe.exe must degrade cleanly.
+
+    The ``@example`` pin keeps a mutation that leaves the fixture
+    loadable (verified: ``b"\\x00"`` splices at offset 25 and the
+    layout still parses) in the run, so a ``pe_layout`` that refused
+    every mutated input cannot pass on the ``None`` arm alone.
+    """
     base = bytearray(_fixture())
     rng = random.Random(len(noise) * 31 + noise[0])
     at = rng.randrange(0, max(1, len(base)))

@@ -85,7 +85,24 @@ _AR_MEMBER_NAME = st.sampled_from(
 class TestParseArchiveRobust:
     @settings(max_examples=50, deadline=None)
     @given(st.binary(max_size=512))
+    @example(
+        data=b"!<arch>\n"
+        b"a.obj/          "
+        + b"0".ljust(12, b" ")
+        + b"0".ljust(6, b" ")
+        + b"0".ljust(6, b" ")
+        + b"100644".ljust(8, b" ")
+        + b"5".ljust(10, b" ")
+        + b"`\n"
+        + b"hello"
+    )
     def test_raw_bytes_never_crashes_archive(self, data: bytes) -> None:  # type: ignore[misc]
+        """Raw bytes decode or raise ``ValueError`` only.
+
+        The ``@example`` pin keeps the accepted arm non-vacuous:
+        random bytes almost never start with the ar magic, so without
+        it an always-rejecting parser passed on ``except: return``.
+        """
         try:
             members = _parse_archive_bytes(data)
         except ValueError:
@@ -147,7 +164,26 @@ class TestParseArchiveRobust:
         return out
 
     @given(_ar_stream())
+    @example(
+        data=b"!<arch>\n"
+        b"a.obj/          "
+        + b"0".ljust(12, b" ")
+        + b"0".ljust(6, b" ")
+        + b"0".ljust(6, b" ")
+        + b"100644".ljust(8, b" ")
+        + b"5".ljust(10, b" ")
+        + b"`\n"
+        + b"hello"
+    )
     def test_structured_archive_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
+        """Structured ar bytes decode or raise ``ValueError`` only.
+
+        The ``@example`` pin (a valid one-member archive) keeps the
+        accepted arm non-vacuous: forged size fields and truncation
+        make most drawn streams raise, so without it a parser that
+        rejected every archive passed on the ``except: return`` arm
+        without ever exercising the walker-agreement check below.
+        """
         try:
             members = _parse_archive_bytes(data)
         except ValueError:
