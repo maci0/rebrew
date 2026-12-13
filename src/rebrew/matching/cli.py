@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 lazy import functools
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -198,11 +199,17 @@ def execute_search(
     json_output: bool = False,
     target: str | None = None,
     count_only: bool = False,
+    clock: Callable[[], float] | None = None,
 ) -> None:
     """Search source mutations, compiler flags, and toolchains for byte matches.
 
     *count_only* (a single-function GA, flag or toolchain search) prints how many
     compiles the search would make, a ceiling, and compiles nothing.
+
+    *clock* is not a CLI option: the single-function replay seam. An injected
+    virtual clock bounds ``--mutation-focus auto``'s live classification and
+    every sweep/GA compile by virtual time (see ``run_single_ga``), so one
+    seed replays byte-for-byte; the default is the real monotonic clock.
     """
     if option_default(watch, False) and option_default(json_output, False):
         error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
@@ -488,7 +495,7 @@ def execute_search(
                 break
         mutation_weights = mutation_focus_weights(mutation_focus, blocker_text)
         if mutation_weights is None and mutation_focus == "auto" and not blocker_text:
-            mutation_weights = live_mutation_weights(params)
+            mutation_weights = live_mutation_weights(params, clock=clock)
         if mutation_weights and not json_output:
             console.print(
                 f"[dim]mutation focus:[/dim] {len(mutation_weights)} operator(s) "
@@ -535,16 +542,19 @@ def execute_search(
             sweep_toolchains,
             sweep_exclude_toolchains,
             timeout_min=timeout_min,
+            clock=clock,
         )
         return
 
     if flag_sweep_only:
-        run_single_flag_sweep(params, tier, jobs, json_output, timeout_min=timeout_min)
+        run_single_flag_sweep(params, tier, jobs, json_output, timeout_min=timeout_min, clock=clock)
         return
 
     # Either profile filter selects a toolchain sweep on its own.
     if flag_sweep_toolchains or sweep_toolchains or sweep_exclude_toolchains:
-        run_single_toolchain_sweep(params, json_output, sweep_toolchains, sweep_exclude_toolchains)
+        run_single_toolchain_sweep(
+            params, json_output, sweep_toolchains, sweep_exclude_toolchains, clock=clock
+        )
         return
 
     run_single_ga(
@@ -566,6 +576,7 @@ def execute_search(
         dry_run=dry_run,
         mutation_weights=mutation_weights,
         link=link,
+        clock=clock,
     )
 
 

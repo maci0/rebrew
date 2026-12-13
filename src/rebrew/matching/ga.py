@@ -25,6 +25,7 @@ lazy import msgspec
 
 lazy from rebrew.compiler.cache import CacheBackend, header_dependency_hash, source_digest
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matcher import compiler as compile_seam
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD, BuildResult, GACheckpoint
@@ -252,7 +253,9 @@ def mutation_focus_weights(
     return dict.fromkeys(ops, MUTATION_FOCUS_WEIGHT)
 
 
-def live_mutation_weights(params: BuildParams) -> dict[str, float] | None:
+def live_mutation_weights(
+    params: BuildParams, *, clock: Callable[[], float] | None = None
+) -> dict[str, float] | None:
     """Diagnose near category of the CURRENT implementation, for auto focus.
 
     ``--mutation-focus auto`` normally derives its category from a verdict
@@ -261,9 +264,16 @@ def live_mutation_weights(params: BuildParams) -> dict[str, float] | None:
     GA's first generations already sample the category's operators.  Returns
     None (uniform sampling) when the seed does not compile or the delta is
     not cleanly classifiable (reloc-masked, compiler-version encoding).
+
+    *clock* signals replay (its value is never read): an injected virtual
+    clock raises the per-compile bound exactly like the GA candidates and
+    flag sweeps, so a slow replay machine cannot flip this classification
+    to ``None`` by timing the seed compile out and silently sampling
+    mutations uniformly instead of from the recorded weights.
     """
     if not params.seed_src:
         return None
+    replay = clock is not None
     try:
         from rebrew.compare.near_analysis import analyze
 
@@ -275,7 +285,8 @@ def live_mutation_weights(params: BuildParams) -> dict[str, float] | None:
             params.symbol,
             env=params.msvc_env,
             cache=params.cc,
-            timeout=getattr(params.cfg, "compile_timeout", 60),
+            timeout=MAX_COMPILE_TIMEOUT if replay else getattr(params.cfg, "compile_timeout", 60),
+            timeout_override=MAX_COMPILE_TIMEOUT if replay else None,
             extra_include_dirs=[str(params.seed_c.parent.resolve())],
             posix_style=getattr(params.cfg, "posix_style", False),
             profile=getattr(params.cfg, "compiler_profile", ""),

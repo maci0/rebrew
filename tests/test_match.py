@@ -3125,6 +3125,37 @@ class TestLiveMutationFocus:
         )
         assert live_mutation_weights(self._params(tmp_path)) is None
 
+    def test_replay_clock_raises_per_compile_timeout(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A virtual clock signals replay: the seed compile must carry the
+        raised bound (``timeout`` + docker ``timeout_override``) like the GA
+        candidates, so a slow replay machine cannot flip the live weights
+        to ``None`` (uniform sampling) by wall-clock speed. Without a clock
+        the cfg bound stands and no override is forced."""
+        from rebrew.config.constants import MAX_COMPILE_TIMEOUT
+        from rebrew.matching.cli import live_mutation_weights
+
+        seen: list[dict[str, Any]] = []
+
+        def _fake(*a: Any, **k: Any) -> Any:
+            seen.append(k)
+            return self._fake_build(b"\x55\x8b\xec")
+
+        monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake)
+        monkeypatch.setattr(
+            "rebrew.compare.near_analysis.analyze",
+            lambda *a, **k: {"mutations": ["mut_inject_dummy_var"]},
+        )
+        assert live_mutation_weights(self._params(tmp_path), clock=lambda: 0.0) == {
+            "mut_inject_dummy_var": 6.0
+        }
+        assert seen[-1]["timeout"] == MAX_COMPILE_TIMEOUT
+        assert seen[-1]["timeout_override"] == MAX_COMPILE_TIMEOUT
+        assert live_mutation_weights(self._params(tmp_path)) == {"mut_inject_dummy_var": 6.0}
+        assert seen[-1]["timeout"] == 60
+        assert seen[-1]["timeout_override"] is None
+
 
 def _increment_counter_child(lock_dir: str, n: int) -> None:
     """Child-process worker: bump count.txt *n* times under match's write lock.
