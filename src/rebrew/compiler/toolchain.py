@@ -972,6 +972,15 @@ def warm_session_scope(*, workers: int = 1) -> Generator[None]:
         yield
 
 
+@contextlib.contextmanager
+def include_cache_scope() -> Generator[None]:
+    """Delegate to :func:`rebrew.compiler.cache.include_cache_scope` for layering-clean callers."""
+    from rebrew.compiler.cache import include_cache_scope as _cache_include_cache_scope
+
+    with _cache_include_cache_scope():
+        yield
+
+
 def invalidate_toolchain_digest(image: str | None = None) -> None:
     """Drop cached docker content ids used in compile-cache keys.
 
@@ -2704,6 +2713,7 @@ __all__ = [
     "image_present",
     "image_runner_override",
     "image_uses_wine",
+    "include_cache_scope",
     "invalidate_toolchain_digest",
     "kill_container",
     "list_toolchains",

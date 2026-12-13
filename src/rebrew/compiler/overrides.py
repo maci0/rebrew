@@ -23,24 +23,30 @@ lazy from rebrew.utils import preset_module_key
 _BATCH_LIB_FP: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar(
     "_BATCH_LIB_FP", default=None
 )
-#: Guards the per-batch fingerprint map :data:`_BATCH_LIB_FP` holds. The
-#: ContextVar copies into ``ThreadPoolExecutor`` workers as the same dict
-#: object (``verify -j N`` / a shared :class:`~rebrew.verify.hash._SimilarityChecker`),
-#: so check-then-store without this lock races under free-threaded builds.
+_BATCH_RESOLVED: ContextVar[dict[tuple[Any, ...], tuple[str | None, str]] | None] = ContextVar(
+    "_BATCH_RESOLVED", default=None
+)
+#: Guards the per-batch fingerprint and resolved-override maps :data:`_BATCH_LIB_FP`
+#: and :data:`_BATCH_RESOLVED` hold. ContextVars copy into ``ThreadPoolExecutor``
+#: workers as the same dict objects (``verify -j N`` / a shared
+#: :class:`~rebrew.verify.hash._SimilarityChecker`), so check-then-store without
+#: this lock races under free-threaded builds.
 _BATCH_LIB_FP_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
 def batch_override_scope() -> Generator[None]:
-    """Memoize ``library_override_fingerprint`` per directory for a read-only batch."""
+    """Memoize ``library_override_fingerprint`` and resolved overrides for a read-only batch."""
     if _BATCH_LIB_FP.get() is not None:
         yield
         return
-    token = _BATCH_LIB_FP.set({})
+    fp_token = _BATCH_LIB_FP.set({})
+    res_token = _BATCH_RESOLVED.set({})
     try:
         yield
     finally:
-        _BATCH_LIB_FP.reset(token)
+        _BATCH_RESOLVED.reset(res_token)
+        _BATCH_LIB_FP.reset(fp_token)
 
 
 def resolve_cflags(
@@ -225,6 +231,8 @@ def _override_memo_key(
                         batch[bkey] = lib_fp
         else:
             lib_fp = library_override_fingerprint(source_dir, root)
+    presets = getattr(cfg, "cflags_presets", None)
+    preset_val = str(presets.get(preset_module_key(module), "")) if presets else ""
     return (
         str(getattr(cfg, "root", "")),
         str(getattr(cfg, "target_name", "")),
@@ -236,7 +244,7 @@ def _override_memo_key(
         str(getattr(cfg, "cflags", "")),
         bool(getattr(cfg, "cflags_explicit", False)),
         bool(getattr(cfg, "posix_style", False)),
-        str(getattr(cfg, "cflags_presets", {}).get(preset_module_key(module), "")),
+        preset_val,
         lib_fp,
         library_presets_generation(),
     )
@@ -285,6 +293,21 @@ def resolve_compile_overrides_cached(
     """
     tc_in = per_function_toolchain or ""
     cf_in = per_function_cflags or ""
+    batch_res = _BATCH_RESOLVED.get()
+    if batch_res is not None:
+        rkey = (id(cfg), str(source_dir), tc_in, cf_in, module)
+        with _BATCH_LIB_FP_LOCK:
+            hit = batch_res.get(rkey)
+        if hit is not None:
+            return hit
+        key = _override_memo_key(cfg, source_dir, tc_in, cf_in, module)
+        hit = _override_memo.get(key)
+        if hit is None:
+            hit = _resolve_from_lib_fp(cfg, tc_in, cf_in, module, key[11])
+            _override_memo.put(key, hit)
+        with _BATCH_LIB_FP_LOCK:
+            batch_res[rkey] = hit
+        return hit
     key = _override_memo_key(cfg, source_dir, tc_in, cf_in, module)
     hit = _override_memo.get(key)
     if hit is not None:
