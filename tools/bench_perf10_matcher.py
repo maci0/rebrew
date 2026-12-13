@@ -512,12 +512,23 @@ def main(argv: list[str] | None = None) -> int:
     if saved is not None:
 
         def flat(row: dict[str, Any]) -> dict[str, Any]:
-            return {
+            # Carry the work labels beside the timing keys: stripping
+            # ``dimensions``/``cache_state`` here left
+            # ``apply_compare_verdicts`` comparing two label-less rows,
+            # so an edited baseline stating shrunken dimensions (or a
+            # cold claim over warm timings) verdicted as the same
+            # workload while timing smaller work. The label check
+            # needs both sides' claims in hand.
+            fields: dict[str, Any] = {
                 "cpu_median": row["cpu_ns"]["median"],
                 "cpu_samples": row["cpu_ns"]["samples"],
                 "wall_median": row["wall_ns"]["median"],
                 "wall_samples": row["wall_ns"]["samples"],
             }
+            for label in ("cache_state", "dimensions"):
+                if label in row:
+                    fields[label] = row[label]
+            return fields
 
         _flat_results = {
             name: flat(row) | {"output_sha256": row["output_sha256"]}

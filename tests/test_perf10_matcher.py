@@ -667,9 +667,69 @@ class TestMatcherBenchmarkWindow:
                 }
             )
 
+    def test_compare_refuses_edited_baseline_dimensions(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The matcher's flat adaptation stripped ``dimensions`` /
+        # ``cache_state`` before ``apply_compare_verdicts``, so its
+        # label check compared two label-less rows: an edited baseline
+        # stating shrunken dimensions (smaller timed work) read as the
+        # same workload and credited a speedup over the current run
+        # (reproduced: baseline n=10 vs current n=100, 2x speedup, exit
+        # 0). Carry both labels through the adaptation and refuse.
+        import argparse
+        import inspect
+
+        import tools.bench_hotpaths as hotpaths
+        import tools.bench_perf10_matcher as bench
+
+        def shaped(cpu: float, dims: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "cpu_ns": {"median": cpu, "samples": [cpu] * 5},
+                "wall_ns": {"median": cpu, "samples": [cpu] * 5},
+                "child_cpu_ns": {"median": 0.0, "samples": [0.0] * 5},
+                "output_sha256": "x" * 64,
+                "dimensions": dims,
+                "cache_state": "warm: x",
+            }
+
+        # The runner's adaptation lives inside ``main``; pin its label
+        # carry by source, then exercise the verdict helper with the
+        # carried shape (a label-stripping flat would pass silently).
+        src = inspect.getsource(bench.main)
+        assert '"cache_state", "dimensions"' in src, (
+            "matcher flat adaptation must carry work labels into the verdict"
+        )
+
+        def flat(row: dict[str, Any]) -> dict[str, Any]:
+            fields: dict[str, Any] = {
+                "cpu_median": row["cpu_ns"]["median"],
+                "cpu_samples": row["cpu_ns"]["samples"],
+                "wall_median": row["wall_ns"]["median"],
+                "wall_samples": row["wall_ns"]["samples"],
+            }
+            for label in ("cache_state", "dimensions"):
+                if label in row:
+                    fields[label] = row[label]
+            return fields
+
+        parser = argparse.ArgumentParser()
+        saved_row = shaped(2.0, {"n": 10})
+        current_row = shaped(1.0, {"n": 100})
+        with pytest.raises(SystemExit) as exc:
+            hotpaths.apply_compare_verdicts(
+                parser,
+                {"w": flat(saved_row) | {"output_sha256": saved_row["output_sha256"]}},
+                {"w": flat(current_row) | {"output_sha256": current_row["output_sha256"]}},
+                cpu_median=lambda r: r["cpu_median"],
+                verdict_keys=("cpu_median", "cpu_samples", "wall_median", "wall_samples"),
+            )
+        assert exc.value.code == 2
+        assert "dimensions" in capsys.readouterr().err
+
     def test_digest_keys_match_workload_names(self) -> None:
-        # A digest-only or name-only drift lets a dropped scenario pass a
-        # plain run (validate_current would only see the measured subset).
+        # A digest-only or name-only drift lets a dropped scenario pass
+        # a plain run (validate_current would only see the measured subset).
         assert set(matcher_bench.EXPECTED_DIGEST) == set(matcher_bench.WORKLOAD_NAMES)
         names = [build()["name"] for build in matcher_bench.WORKLOADS]
         assert set(names) == set(matcher_bench.WORKLOAD_NAMES)
