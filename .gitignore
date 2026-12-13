@@ -4,6 +4,12 @@ __pycache__/
 *.pyo
 .venv/
 .venv*/
+# Repo-local uv data dir the `ensure-uv` probe (Makefile) and CONTRIBUTING
+# tell a builder with an unwritable HOME to use (`XDG_DATA_HOME=$PWD/.uv-data`).
+# It holds the managed interpreter, not source; left untracked-visible it
+# dirties the tree, so `make build-repro` would refuse a checkout whose only
+# "change" is the toolchain cache the build itself was told to create there.
+.uv-data/
 # Commit .python-version so local uv/python match CI's default (3.15).
 # Do not ignore it: an untracked pin cannot be shared or enforced.
 

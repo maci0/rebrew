@@ -5101,6 +5101,16 @@ class TestCiPins:
         for line in _makefile_text().splitlines():
             if "-u PYTHONPATH" in line:
                 assert "-u XDG_DATA_HOME" not in line, line.strip()[:120]
+        # The repo-local remedy dir must stay gitignored: `.uv-data/` left
+        # visible dirties the tree, so `make build-repro` (which refuses any
+        # `git status --porcelain` output) would reject a checkout whose only
+        # change is the managed interpreter the build was told to create there.
+        assert ".uv-data/" in _repo_text(ROOT / ".gitignore").splitlines()
+        # .gitignore is a build input on the same terms as .gitattributes:
+        # an edit there changes what the tree accepts as clean, so dist/
+        # must rebuild rather than stay current under the old rules.
+        build_inputs = _makefile_text().split("BUILD_INPUTS :=", 1)[1].split("\n\n", 1)[0]
+        assert ".gitignore" in build_inputs
 
     def test_makefile_add_dep_caps_new_floors(self) -> None:
         """`uv add` default writes an uncapped floor (`name>=X`), which
