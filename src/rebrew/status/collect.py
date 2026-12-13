@@ -1573,6 +1573,20 @@ def _trusted_status_map(
 _VERIFY_CACHE_UNSET: Any = object()
 
 
+_FAST_STATUSES = frozenset(
+    {
+        "EXACT",
+        "RELOC",
+        "PROVEN",
+        "NEAR_MATCHING",
+        "STUB",
+        "SKIP",
+        "COMPILE_ERROR",
+        "EXTRACT_ERROR",
+    }
+)
+
+
 def collect_status(
     cfg: ProjectConfig,
     *,
@@ -1685,13 +1699,23 @@ def collect_status(
         attach_file_similarity(report, cfg)
         return report
 
-    # type() rejects bool: isinstance(True, int) would count VA 1 as inventory.
-    ghidra_vas = {f.va for f in ghidra_funcs if type(f.va) is int}
+    # type() rejects bool: isinstance(True, int) would store size 1 and move
+    # matched_bytes; a float size would poison integer byte totals. Same rule
+    # as naming._clip_to_next_start for inventory extents. A bool VA would
+    # key the map at 1 and invent a span at the image base.
+    size_by_va: dict[int, int] = {
+        f.va: f.size if type(f.size) is int and f.size >= 0 else 0
+        for f in ghidra_funcs
+        if type(f.va) is int
+    }
+    ghidra_vas = size_by_va.keys()
 
     # Count FUNCTION rows and inventory entries, excluding recorded library
     # attributions. Vendored library code tracked as FUNCTION still counts;
     # this classification describes tracked work, not the code's origin.
-    function_vas = {va for va in existing if va not in library_vas}
+    function_vas = (
+        {va for va in existing if va not in library_vas} if library_vas else set(existing)
+    )
     # Switch arms and split bodies inside an annotated function are not
     # functions (the same rule `rebrew todo` applies).
     pseudo_vas = inside_annotated_vas(ghidra_funcs, existing) if trusted is None else set()
@@ -1726,15 +1750,6 @@ def collect_status(
     similarity_values: dict[str, list[float]] = {}
     # Single pass: status breakdown + byte-level coverage.
     status_counts: dict[str, int] = {}
-    # type() rejects bool: isinstance(True, int) would store size 1 and move
-    # matched_bytes; a float size would poison integer byte totals. Same rule
-    # as naming._clip_to_next_start for inventory extents. A bool VA would
-    # key the map at 1 and invent a span at the image base.
-    size_by_va: dict[int, int] = {
-        f.va: f.size if type(f.size) is int and f.size >= 0 else 0
-        for f in ghidra_funcs
-        if type(f.va) is int
-    }
     loaded = target_binary(cfg)
     text_section = loaded[1].sections.get(".text") if loaded is not None else None
     # Pseudo-functions (switch arms inside an annotated function) are not
@@ -1768,8 +1783,10 @@ def collect_status(
         # (``try_parse_int(-5) or 0`` keeps -5), so a corrupt size reads as
         # unknown instead of moving matched_bytes the wrong way.
         raw_size = info.get("size")
-        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            annotated = _size_from_string(raw_size)
+        if type(raw_size) is int and raw_size >= 0:
+            annotated = raw_size
+        elif type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+            annotated = int(raw_size) if len(raw_size) <= 4000 else _size_from_string(raw_size)
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory = size_by_va.get(va, 0)
@@ -1798,18 +1815,8 @@ def collect_status(
     has_verify_statuses = bool(verify_statuses)
     has_verify_details = bool(verify_details)
     has_text_section = text_section is not None
-    fast_statuses = frozenset(
-        {
-            "EXACT",
-            "RELOC",
-            "PROVEN",
-            "NEAR_MATCHING",
-            "STUB",
-            "SKIP",
-            "COMPILE_ERROR",
-            "EXTRACT_ERROR",
-        }
-    )
+    has_library_vas = bool(library_vas)
+    fast_statuses = _FAST_STATUSES
     matched_statuses = MATCHED_STATUSES
     status_bytes = report.status_bytes
     module_status = report.module_status
@@ -1825,7 +1832,7 @@ def collect_status(
         # them apart. They DO count toward .text byte coverage: the deliverable
         # reproduces the whole image, stock-linked library bytes included. The
         # row's STATUS is ignored: the attribution is the identification.
-        if va in library_vas:
+        if has_library_vas and va in library_vas:
             library_identified += 1
             span_va, size = _span(va, info)
             if size == 0:
@@ -1893,8 +1900,10 @@ def collect_status(
                 similarity_values.setdefault(effective, []).append(score_value)
 
         raw_size = info_get("size")
-        if type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
-            annotated = _size_from_string(raw_size)
+        if type(raw_size) is int and raw_size >= 0:
+            annotated = raw_size
+        elif type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
+            annotated = int(raw_size) if len(raw_size) <= 4000 else _size_from_string(raw_size)
         else:
             annotated = _nonneg_int(raw_size) or 0
         inventory_size = size_by_va_get(va, 0)

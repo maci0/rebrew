@@ -347,12 +347,14 @@ def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[
         except ValueError:
             continue
         line = int(found_keys.get("_LINE", "1"))
-        between = lines[prev_line : line - 1] if prev_line >= 0 else ["code"]
-        separate = (
-            definition != prev_definition
-            if definition and prev_definition
-            else any(t.strip() and not t.lstrip().startswith("//") for t in between)
-        )
+        if definition and prev_definition:
+            separate = definition != prev_definition
+        elif prev_line >= 0:
+            separate = any(
+                t.strip() and not t.lstrip().startswith("//") for t in lines[prev_line : line - 1]
+            )
+        else:
+            separate = True
         if not groups or separate:
             groups.append({})
         mod = found_keys.get("MODULE", "")
@@ -1105,7 +1107,7 @@ def check_W022_zero_init_bss(
         else:
             if not _needs_w022_parse(source):
                 return
-            if len(source) > 1024:
+            if len(source) > 256 and "{" in source:
                 sk = blank_top_level_bodies(source)
                 text = sk if isinstance(sk, str) else source
             else:
@@ -1421,6 +1423,25 @@ def lint_file(
         return result
     is_retired_leftover = retired_leftover_fn or retired_leftover
     try:
+        # Load per-directory metadata once per lint_file call (shared across
+        # source_bindings, header checks, and check_W037_data_definition) when the
+        # caller did not preload them for a batch. Kept inside try: so a
+        # ValueError from corrupt metadata is still caught and reported as E001.
+        _metadata_dir = (
+            None
+            if preloaded_metadata is not None and preloaded_data_metadata is not None
+            else directory
+        )
+        _metadata_entries = (
+            preloaded_metadata
+            if preloaded_metadata is not None
+            else load_metadata(_metadata_dir, deepcopy=False, slim=True)
+        )
+        _data_metadata_entries = (
+            preloaded_data_metadata
+            if preloaded_data_metadata is not None
+            else load_data_metadata(_metadata_dir, deepcopy=False)
+        )
         file_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
         if preloaded_data_index is not None:
             if (
@@ -1446,9 +1467,9 @@ def lint_file(
                 directory,
                 project_root=getattr(cfg, "root", None),
                 with_prototypes=False,
-                function_entries=preloaded_metadata,
+                function_entries=_metadata_entries,
                 preloaded_data_rows=file_data_rows,
-                data_entries=preloaded_data_metadata,
+                data_entries=_data_metadata_entries,
                 syntax=syntax,
                 check_forbidden_comments=bool(forbidden_comments),
                 include_evidence=False,
@@ -1603,26 +1624,6 @@ def lint_file(
         result.error(1, "E001", str(exc))
         return result
 
-    # Load per-directory metadata (keys: (module, va_int) -> {toml_field: value}).
-    # Accept pre-loaded dicts from callers that process many files in the same directory
-    # (avoids repeated I/O for the common batch-lint case).
-    # metadata_dir walks the tree upward per access, so resolve it only when a
-    # preload does not already answer for this directory.
-    _metadata_dir = (
-        None
-        if preloaded_metadata is not None and preloaded_data_metadata is not None
-        else directory
-    )
-    _metadata_entries = (
-        preloaded_metadata
-        if preloaded_metadata is not None
-        else load_metadata(_metadata_dir, deepcopy=False, slim=True)
-    )
-    _data_metadata_entries = (
-        preloaded_data_metadata
-        if preloaded_data_metadata is not None
-        else load_data_metadata(_metadata_dir, deepcopy=False)
-    )
     if not all_headers:
         from rebrew.metadata.binding_history import historical_source_paths
         from rebrew.metadata.functions import resolve_metadata_dir
@@ -1972,7 +1973,7 @@ def lint_file(
             filepath,
             cfg,
             directory,
-            data_entries=preloaded_data_metadata,
+            data_entries=_data_metadata_entries,
             data_index=preloaded_data_index,
             extern_variables=_extern_vars,
             relative_path=relative,

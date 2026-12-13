@@ -254,35 +254,105 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
     """
     from rebrew.data.layout import estimate_type_size
 
-    per_section: dict[str, dict[str, Any]] = {}
+    # Typed per-section accumulators: counts = [globals, annotated, declared_bytes]
+    sec_counts: dict[str, list[int]] = {}
+    sec_ranges: dict[str, list[tuple[int, int]]] = {}
+    sec_counts_get = sec_counts.get
+    type_sizes: dict[str, int] = {}
+    type_sizes_get = type_sizes.get
+    unpatched_est = (
+        getattr(getattr(estimate_type_size, "__wrapped__", estimate_type_size), "__module__", "")
+        == "rebrew.data.layout"
+    )
     for entry in scan.globals.values():
         # A declaration with no address is not in a section. Counting it as
         # "unknown" invented a fourth section for link stand-ins whose bytes
         # already belong to a named global. A VA that misses every section
         # still lands in unknown.
-        if not entry.has_address and not entry.section:
+        has_addr = entry.has_address
+        sec_name = entry.section
+        if not has_addr and not sec_name:
             continue
-        sec_name = entry.section or "unknown"
-        s = per_section.setdefault(
-            sec_name,
-            {"name": sec_name, "globals": 0, "annotated": 0, "declared_bytes": 0, "ranges": []},
-        )
-        s["globals"] += 1
+        if not sec_name:
+            sec_name = "unknown"
+        counts = sec_counts_get(sec_name)
+        if counts is None:
+            counts = [0, 0, 0]
+            sec_counts[sec_name] = counts
+            sec_ranges[sec_name] = []
+        counts[0] += 1
         if entry.annotated:
-            s["annotated"] += 1
-            size_hint = estimate_type_size(entry.type_str) if entry.type_str else 4
-            s["declared_bytes"] += size_hint
-            if entry.has_address and size_hint > 0:
-                s["ranges"].append((entry.va, entry.va + size_hint))
+            counts[1] += 1
+            tstr = entry.type_str
+            if tstr:
+                size_hint = type_sizes_get(tstr)
+                if size_hint is None:
+                    if (
+                        unpatched_est
+                        and "[" in tstr
+                        and tstr[-1] == "]"
+                        and "(" not in tstr
+                        and ")" not in tstr
+                    ):
+                        b_idx = tstr.find("[")
+                        base = tstr[:b_idx].strip()
+                        pos = b_idx
+                        n_tstr = len(tstr)
+                        count = 1
+                        ok = bool(base)
+                        while ok and pos < n_tstr:
+                            ch = tstr[pos]
+                            if ch in (" ", "\t"):
+                                pos += 1
+                                continue
+                            if ch != "[":
+                                ok = False
+                                break
+                            close = tstr.find("]", pos + 1)
+                            if close < 0:
+                                ok = False
+                                break
+                            dim_s = tstr[pos + 1 : close].strip()
+                            if (
+                                not dim_s
+                                or dim_s[0] == "0"
+                                or len(dim_s) > 9
+                                or not (dim_s.isascii() and dim_s.isdigit())
+                            ):
+                                ok = False
+                                break
+                            count *= int(dim_s)
+                            if count > 0x7FFFFFFF:
+                                ok = False
+                                break
+                            pos = close + 1
+                        if ok:
+                            elem = type_sizes_get(base)
+                            if elem is None:
+                                elem = estimate_type_size(base)
+                                type_sizes[base] = elem
+                            prod = elem * count
+                            if prod <= 0x7FFFFFFF:
+                                size_hint = prod
+                    if size_hint is None:
+                        size_hint = estimate_type_size(tstr)
+                    type_sizes[tstr] = size_hint
+            else:
+                size_hint = 4
+            counts[2] += size_hint
+            if has_addr and size_hint > 0:
+                va = entry.va
+                sec_ranges[sec_name].append((va, va + size_hint))
 
     out: list[dict[str, Any]] = []
     # The four canonical names lead, in a fixed order; any other section the
     # loader reported (an NE target's SEG0/SEG3, say) follows sorted, so a
     # global in it still reaches the table instead of only the `total`.
-    known = [".data", ".rdata", ".bss", "unknown"]
-    for sec_name in known + sorted(set(per_section) - set(known)):
-        sec_data = per_section.get(sec_name)
-        if sec_data is None:
+    known = (".data", ".rdata", ".bss", "unknown")
+    extra = sorted(sec for sec in sec_counts if sec not in known)
+    for sec_name in (*known, *extra):
+        counts = sec_counts_get(sec_name)
+        if counts is None:
             continue
         sec = sections.get(sec_name)
         # clamped_nonneg_int, not bare int(): int(100.9) truncates a
@@ -298,14 +368,14 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # keeps the raw sum of the declared type sizes.
         parsed_va = try_parse_int(sec.get("va", 0)) if sec else None
         sec_va = parsed_va if parsed_va is not None else 0
-        covered = merged_span_bytes(sec_data["ranges"], (sec_va, size) if size else None)
+        covered = merged_span_bytes(sec_ranges[sec_name], (sec_va, size) if size else None)
         out.append(
             {
                 "name": sec_name,
-                "globals": sec_data["globals"],
-                "annotated": sec_data["annotated"],
+                "globals": counts[0],
+                "annotated": counts[1],
                 "annotated_bytes": covered,
-                "declared_bytes": sec_data["declared_bytes"],
+                "declared_bytes": counts[2],
                 "section_size": size,
                 "coverage_pct": floor_pct(covered, size),
             }
