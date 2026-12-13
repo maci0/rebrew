@@ -227,16 +227,27 @@ def _built_va(name: str, fields: dict[str, Any], built_symbols: dict[str, int]) 
     return built_symbols.get(f"_{name}", built_symbols.get(name))
 
 
-def link_map_symbols(text: str, *, image: Path | None = None) -> dict[str, int]:
+def link_map_symbols(
+    text: str | None = None,
+    *,
+    image: Path | None = None,
+    rows: list[Any] | None = None,
+) -> dict[str, int]:
     """Unambiguous data symbol names and VAs from an MSVC or TLINK32 link map.
 
     Functions are left out: a data row never names code. Import slots are
     included for placement, independently of static archive storage ownership.
+    *rows* reuses an already-parsed map (same parse, ``include_imports=True``
+    rows) so a caller that also needs the rows parses once, not twice.
     """
-    from rebrew.data.ownership import parse_link_map
+    if rows is None:
+        if text is None:
+            raise ValueError("link_map_symbols needs map text or parsed rows")
+        from rebrew.data.ownership import parse_link_map
 
+        rows = parse_link_map(text, include_imports=True, image=image)
     values: dict[str, set[int]] = {}
-    for sym in parse_link_map(text, include_imports=True, image=image):
+    for sym in rows:
         if not sym.is_function:
             values.setdefault(sym.name, set()).add(sym.va)
     return {name: next(iter(v)) for name, v in values.items() if len(v) == 1}

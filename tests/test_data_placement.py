@@ -187,10 +187,42 @@ def test_span_placement_is_a_section_interval_not_an_allocation(
 
 
 def test_map_name_collision_cannot_place_a_private_symbol() -> None:
+    from rebrew.data.ownership import parse_link_map
     from rebrew.data.verify import link_map_symbols
 
     text = " 0003:00000000 _local 00403000 one.obj\n 0003:00000004 _local 00403004 two.obj\n"
     assert "_local" not in link_map_symbols(text)
+    # Pre-parsed rows give the same verdict without re-parsing the map text.
+    assert "_local" not in link_map_symbols(rows=parse_link_map(text, include_imports=True))
+
+
+def test_private_data_symbols_reuse_parsed_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from rebrew.data.placement import private_data_symbols
+
+    obj = tmp_path / "one.obj"
+    obj.write_bytes(b"object")
+    (tmp_path / "compile_commands.json").write_text(
+        json.dumps([{"output": str(obj)}]), encoding="utf-8"
+    )
+    rows = [SimpleNamespace(object="one.obj", member="", library="", name="_entry", va=0x1000)]
+    monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {})
+    monkeypatch.setattr(
+        "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
+    )
+    seen = []
+
+    def recover(body: bytes, anchors: dict, read: Any) -> dict:
+        seen.append(body)
+        return {"private": 10}
+
+    monkeypatch.setattr("rebrew.data.placement.coff_data_symbols", recover)
+    # No map_path: rows alone drive the lookup, so no second map read/parse.
+    assert private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", rows=rows) == {
+        "private": 10
+    }
+    assert seen == [b"object"]
 
 
 def test_private_symbol_selection_keeps_map_order_and_collisions(

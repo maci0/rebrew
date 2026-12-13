@@ -129,7 +129,13 @@ def coff_data_symbols(
     return result
 
 
-def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dict[str, int]:
+def private_data_symbols(
+    cfg: ProjectConfig,
+    built: Path,
+    map_path: Path | None = None,
+    *,
+    rows: list[LinkSymbol] | None = None,
+) -> dict[str, int]:
     """Read selected project objects and cached archives, without compiling."""
     from rebrew.data.ownership import (
         cached_data_archives,
@@ -144,12 +150,19 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     image = load_binary(built)
     if image.format != "pe":
         return {}
-    rows = parse_link_map(decode_link_map(map_path.read_bytes()), image=built)
+    if rows is None:
+        if map_path is None:
+            raise ValueError("private_data_symbols needs a link map or parsed rows")
+        rows = parse_link_map(decode_link_map(map_path.read_bytes()), image=built)
     by_object: dict[str, list[LinkSymbol]] = defaultdict(list)
     by_library_member: dict[str, dict[str, list[LinkSymbol]]] = defaultdict(
         lambda: defaultdict(list)
     )
     for row in rows:
+        # Import-inclusive shared rows carry DLL slots the standalone parse
+        # dropped; they name no project object or archive member here.
+        if row.member.casefold().endswith(".dll"):
+            continue
         by_object[PureWindowsPath(row.object or row.member).name].append(row)
         by_library_member[library_key(row.library)][fold_ident(row.member)].append(row)
 
@@ -173,7 +186,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
 
     from rebrew.utils import read_json_text
 
-    commands = map_path.parent / "compile_commands.json"
+    commands = (map_path or built).parent / "compile_commands.json"
     if commands.is_file():
         import msgspec
 

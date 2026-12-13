@@ -1309,9 +1309,11 @@ def main(
                 )
 
     data_report: dict[str, Any] | None = None
-    # Shared link-map read for the data and text blocks below; defined here
+    # Shared link-map rows for the data and text blocks below; defined here
     # so a text-only run (no data block) does not hit an unbound name.
-    _map_text: str | None = None
+    # ``_map_rows`` holds the include_imports parse; ``_map_path`` its source.
+    _map_rows: list[Any] | None = None
+    _map_path: Path | None = None
     map_path: Path | None = None
     if data:
         from rebrew.data.verify import (
@@ -1334,15 +1336,23 @@ def main(
         map_path = link_map or built_path.with_suffix(".map")
         built_symbols = None
         if map_path.is_file():
-            from rebrew.data.ownership import decode_link_map
+            from rebrew.data.ownership import decode_link_map, parse_link_map
             from rebrew.data.verify import link_map_symbols
 
-            _map_text = decode_link_map(map_path.read_bytes())
-            built_symbols = link_map_symbols(_map_text, image=built_path)
+            # One parse serves both consumers: link_map_symbols keeps imports
+            # (include_imports=True), private_data_symbols drops them via its
+            # member/object filters, so the import-inclusive rows are safe to share.
+            _map_rows = parse_link_map(
+                decode_link_map(map_path.read_bytes()), include_imports=True, image=built_path
+            )
+            _map_path = map_path
+            built_symbols = link_map_symbols(rows=_map_rows)
             if getattr(cfg, "arch", "x86_32") == "x86_32":
                 from rebrew.data.placement import private_data_symbols
 
-                for name, address in private_data_symbols(cfg, built_path, map_path).items():
+                for name, address in private_data_symbols(
+                    cfg, built_path, rows=_map_rows
+                ).items():
                     built_symbols.setdefault(name, address)
         elif link_map is not None:
             error_exit(f"link map not found: {link_map}", json_mode=json_output)
@@ -1543,12 +1553,16 @@ def main(
         if text_map.is_file():
             from rebrew.data.ownership import decode_link_map, parse_link_map
 
-            if _map_text is not None and text_map == map_path:
-                # Data block already read this map; one parse only.
-                symbols = parse_link_map(_map_text, image=built_path)
+            if _map_rows is not None and text_map == _map_path:
+                # Data block already parsed this map (import-inclusive rows
+                # carry the same functions); reuse, no second read+parse.
+                symbols = _map_rows
             else:
-                _map_text = decode_link_map(text_map.read_bytes())
-                symbols = parse_link_map(_map_text, image=built_path)
+                symbols = parse_link_map(
+                    decode_link_map(text_map.read_bytes()), image=built_path
+                )
+                _map_rows = symbols
+                _map_path = text_map
                 map_path = text_map
             text_mapped = {(s.name, s.va) for s in symbols if s.is_function}
             actual = map_function_vas(symbols)
