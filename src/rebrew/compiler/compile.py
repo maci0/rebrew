@@ -1147,7 +1147,10 @@ def _ledger_append_lock(path: Path) -> Generator[None]:
 def _ledger_has_end(path: Path, call: str) -> bool:
     """Whether *path*'s ledger already holds an end line for *call*."""
     try:
-        text = path.read_text(encoding="ascii")
+        # errors="replace": a corrupt non-ASCII byte in one line must not
+        # crash the dedup check for every other call (the line regexes
+        # simply fail to match that line, as for any corrupt ledger line).
+        text = path.read_text(encoding="ascii", errors="replace")
     except OSError:
         return False
     return any(
@@ -1284,13 +1287,13 @@ class RemoteCompiles:
         # totals were read: a billed call silently dropped from the reply.
         with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
             if not self.ledger.exists() and closed.exists():
-                return _ledger_totals(closed.read_text(encoding="ascii"))
+                return _ledger_totals(closed.read_text(encoding="ascii", errors="replace"))
             # ``os.replace``, not ``Path.rename``: rename refuses an existing
             # destination on Windows (a recreated ledger closed twice raises
             # ``FileExistsError`` there, and silently discards the first
             # ledger's totals on POSIX). Replace makes both hosts agree.
             Path(self.ledger).replace(closed)
-            return _ledger_totals(closed.read_text(encoding="ascii"))
+            return _ledger_totals(closed.read_text(encoding="ascii", errors="replace"))
 
     def totals(self) -> dict[str, int]:
         """``{"count", "billed_undelivered", "unsettled", "wait_ms"}`` over every recorded call.
@@ -1300,7 +1303,7 @@ class RemoteCompiles:
         settled, a call begun and never ended among them; each call is in at most one
         of them.  ``wait_ms`` is the total wait of the calls that ended.
         """
-        return _ledger_totals(self.ledger.read_text(encoding="ascii"))
+        return _ledger_totals(self.ledger.read_text(encoding="ascii", errors="replace"))
 
 
 #: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.

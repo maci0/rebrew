@@ -121,7 +121,12 @@ def find_link_cmd(
         except (ConfigError, ValueError) as exc:
             error_exit(f"cannot pick the link to calibrate: {exc}", json_mode=json_mode)
     try:
-        txt = link_command_template(link_txt.read_text(encoding="utf-8").strip())
+        # surrogateescape: CMake writes link.txt in the host locale encoding,
+        # so a non-UTF-8 path byte (e.g. cp1252) round-trips losslessly to
+        # the re-spawned link command instead of failing the decode.
+        txt = link_command_template(
+            link_txt.read_text(encoding="utf-8", errors="surrogateescape").strip()
+        )
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_mode)
     return root / "build", txt, link_txt.parent

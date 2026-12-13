@@ -129,6 +129,11 @@ class TestCheckpoint:
         else:
             raise AssertionError("expected ValueError")
 
+    def test_bom_exceptions_file_keys_first_module_cleanly(self, tmp_path: Path) -> None:
+        path = tmp_path / "exc.txt"
+        path.write_bytes(b"\xef\xbb\xbfSERVER 0x1000 reason\n")
+        assert checkpoint._exceptions(path) == {("SERVER", 0x1000): "reason"}
+
 
 class TestCheckpointUnmeasuredFailsClosed:
     def test_unmeasured_rows_are_a_mismatch_not_a_pass(

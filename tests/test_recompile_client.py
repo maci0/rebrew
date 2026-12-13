@@ -2542,6 +2542,15 @@ class TestCountedOnlyWhenStored:
         remote.record(call, outcome="verdict", wait_ms=10)
         assert remote.totals() == totals
 
+    def test_corrupt_non_ascii_byte_does_not_crash_totals(self, tmp_path: Path) -> None:
+        """A non-ASCII byte in one ledger line reads as a corrupt line, not a crash."""
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.write_bytes(b"+ 0123456789abcdef\n\xffbad\n1 5 0123456789abcdef\n")
+        remote = RemoteCompiles(ledger)
+        assert remote.totals()["count"] == 1
+
     def test_ledger_append_fsyncs_before_return(
         self, tmp_path: Path, monkeypatch: Any, caplog: pytest.LogCaptureFixture
     ) -> None:

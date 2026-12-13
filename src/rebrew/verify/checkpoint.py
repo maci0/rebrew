@@ -100,7 +100,9 @@ def _exceptions(path: Path | None) -> dict[Key, str]:
     if path is None:
         return result
     try:
-        lines = split_source_lines(path.read_text(encoding="utf-8"))
+        # utf-8-sig: a BOM-prefixed exceptions file (editor default on
+        # Windows) must not glue U+FEFF onto the first MODULE identity.
+        lines = split_source_lines(path.read_text(encoding="utf-8-sig"))
     except UnicodeDecodeError as exc:
         raise ValueError(f"{path}: exceptions file is not valid UTF-8: {exc}") from exc
     for number, line in enumerate(lines, 1):

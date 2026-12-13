@@ -122,7 +122,11 @@ def _discover_link_cmd() -> tuple[Path, str] | None:
         hits = sorted(Path("build").glob("CMakeFiles/*/link.txt"))
     if not hits:
         return None
-    txt = link_command_template(hits[0].read_text(encoding="utf-8").strip())
+    # surrogateescape matches the calibrate_bss reader: CMake link.txt bytes
+    # in the host locale round-trip to the re-spawned command losslessly.
+    txt = link_command_template(
+        hits[0].read_text(encoding="utf-8", errors="surrogateescape").strip()
+    )
     return Path("build"), txt
 
 

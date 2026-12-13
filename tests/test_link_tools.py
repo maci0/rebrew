@@ -294,6 +294,16 @@ def test_find_link_cmd(tmp_path: Path) -> None:
     assert "{options}" in tpl
 
 
+def test_find_link_cmd_reads_locale_bytes(tmp_path: Path) -> None:
+    """A cp1252 path byte in CMake's link.txt round-trips via surrogateescape."""
+    build = tmp_path / "build" / "CMakeFiles" / "server_dll.dir"
+    build.mkdir(parents=True)
+    (build / "link.txt").write_bytes(b"/nologo /out:C:\\srv\\server.dll C:\\caf\xe9\\a.obj\n")
+    _link_cwd, tpl, _target_dir = find_link_cmd(tmp_path)
+    assert "/out:{out}" in tpl
+    assert tpl.encode("utf-8", errors="surrogateescape").count(b"\xe9") == 1
+
+
 def test_find_link_cmd_refuses_foreign_placeholders(tmp_path: Path) -> None:
     """A cloned tree's link.txt must not reach ``str.format`` with other fields.
 
