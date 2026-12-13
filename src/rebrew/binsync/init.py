@@ -155,15 +155,21 @@ def main(
     if is_binsync_repo(resolved):
         # Converge instead of erroring: a rerun after a crash past the root
         # commit, or a second user joining, only needs the user branch.
-        root_hash = run_git(resolved, "show", f"{ROOT_BRANCH}:binary_hash")
+        root_hash = run_git(resolved, "show", "--end-of-options", f"{ROOT_BRANCH}:binary_hash")
         if root_hash.returncode != 0 or root_hash.stdout.strip() != digest:
             error_exit(
                 f"{ROOT_BRANCH} binary_hash does not match the target binary", json_mode=json_output
             )
         if not dry_run:
-            has_branch = run_git(resolved, "rev-parse", "--verify", "--quiet", branch)
-            args = (branch,) if has_branch.returncode == 0 else ("-b", branch, ROOT_BRANCH)
-            _checked(run_git(resolved, "checkout", "-q", *args), json_mode=json_output)
+            has_branch = run_git(
+                resolved, "rev-parse", "--verify", "--quiet", "--end-of-options", branch
+            )
+            args = (
+                ("switch", "-q", "--end-of-options", branch)
+                if has_branch.returncode == 0
+                else ("switch", "-q", "-c", branch, "--end-of-options", ROOT_BRANCH)
+            )
+            _checked(run_git(resolved, *args), json_mode=json_output)
             _checked(
                 run_git(resolved, "config", "--local", USER_CONFIG_KEY, user_name),
                 json_mode=json_output,
@@ -204,7 +210,10 @@ def main(
     _write_root_files(resolved, digest)
     _checked(run_git(resolved, "add", "--", ".gitignore", "binary_hash"), json_mode=json_output)
     _checked(run_git(resolved, "commit", "-q", "-m", "Root commit"), json_mode=json_output)
-    _checked(run_git(resolved, "checkout", "-q", "-b", branch), json_mode=json_output)
+    _checked(
+        run_git(resolved, "switch", "-q", "-c", branch, "--end-of-options", ROOT_BRANCH),
+        json_mode=json_output,
+    )
 
     _report(resolved, cfg.target_name, user_name, digest, dry_run=False, json_output=json_output)
 

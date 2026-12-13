@@ -151,10 +151,20 @@ class Discovery:
     sources: dict[str, int] = field(default_factory=dict)  # strategy -> count
 
 
+#: The only rizin ``-c`` commands this module may join into one string.
+#: The join is a command-language sink: a future caller passing binary- or
+#: config-derived text would inject rizin commands (``;``, ``#!``), so the
+#: sink admits only these literal analysis verbs.
+_RIZIN_CMDS = frozenset({"aaa", "aa", "aap"})
+
+
 def _rizin_functions(binary: Path, cmds: list[str]) -> list[tuple[int, int, str]]:
     """Run rizin with *cmds* and parse ``afl`` output (3- or 4-column)."""
     from rebrew.catalog import parse_rizin_afl
 
+    if not cmds or not set(cmds) <= _RIZIN_CMDS:
+        logger.warning("rizin %s refused: not an allowed analysis command", cmds)
+        return []
     try:
         # Group kill: rizin's analysis helpers must not outlive the timeout.
         r = run_process_group(

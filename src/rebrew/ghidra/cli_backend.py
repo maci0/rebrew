@@ -159,10 +159,14 @@ def apply_commands_via_cli(
             console.print(f"[yellow]warning:[/yellow] no argv for sync op: {op.get('tool')!r}")
             continue
         full = [ghidra_cli, *argv]
+        # ``--opt=value`` form, not ``--opt value``: a dash-led program or
+        # project value (from ``ghidra_program_path`` in project config)
+        # must stay the flag's value, never parse as a new ghidra-cli flag
+        # (the CLI parses options anywhere; see ``_op_to_args``).
         if program:
-            full += ["--program", program]
+            full.append(f"--program={program}")
         if project:
-            full += ["--project", project]
+            full.append(f"--project={project}")
         try:
             # Group kill: ghidra-cli launches a JVM that would outlive a timeout.
             proc = run_process_group(

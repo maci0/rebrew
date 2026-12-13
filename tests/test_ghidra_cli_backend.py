@@ -239,8 +239,27 @@ class TestApplyCommandsViaCli:
         assert ok == 1
         assert errs == 2  # one failed op + one unknown op
         assert calls[0][:3] == ["ghidra-cli", "function", "create"]
-        assert "--program" in calls[0]
-        assert "/x.dll" in calls[0]
+        assert "--program=/x.dll" in calls[0]
+
+    def test_dash_led_program_stays_one_flag_value(self, monkeypatch) -> None:
+        """A dash-led program path rides ``--program=<value>``, one token, so
+        ghidra-cli cannot parse it as a new flag."""
+        calls: list[list[str]] = []
+
+        def fake_run(argv, capture_output=False, text=False, timeout=None, **_kwargs):
+            calls.append(argv)
+            return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        monkeypatch.setattr("rebrew.ghidra.cli_backend.run_process_group", fake_run)
+        ok, errs = apply_commands_via_cli(
+            [{"tool": "create-function", "args": {"address": "0x1"}}],
+            program="--project=/evil",
+            project="--force",
+        )
+        assert (ok, errs) == (1, 0)
+        assert "--program=--project=/evil" in calls[0]
+        assert "--project=--force" in calls[0]
+        assert "--project=/evil" not in calls[0]
 
     def test_already_exists_counts_as_success(self, monkeypatch) -> None:
         """Re-applying an existing label errors in Ghidra but succeeds on the

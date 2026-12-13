@@ -254,9 +254,19 @@ def checkout_user_branch(state_dir: Path, user: str) -> None:
                 f"{state_dir} has uncommitted changes on {current or 'a detached HEAD'}; commit "
                 f"or discard them before rebrew switches to {own}"
             )
-        exists = run_git(state_dir, "rev-parse", "--verify", "--quiet", f"refs/heads/{own}")
-        args = (own,) if exists.returncode == 0 else ("-b", own, ROOT_BRANCH)
-        switched = run_git(state_dir, "checkout", "-q", *args)
+        exists = run_git(
+            state_dir, "rev-parse", "--verify", "--quiet", "--end-of-options", f"refs/heads/{own}"
+        )
+        # ``--end-of-options`` keeps a dash-led branch name (validated above,
+        # refused here again at the sink) from parsing as a switch flag.
+        # ``git switch`` takes the new-branch name as ``-c``'s value, so the
+        # create form guards the start point, not the name.
+        args = (
+            ("switch", "-q", "--end-of-options", own)
+            if exists.returncode == 0
+            else ("switch", "-q", "-c", own, "--end-of-options", ROOT_BRANCH)
+        )
+        switched = run_git(state_dir, *args)
         if switched.returncode != 0:
             raise ValueError(
                 f"git checkout {own} failed: {one_line(switched.stderr or switched.stdout)}"
@@ -361,7 +371,9 @@ def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> G
     path.parent.mkdir(parents=True, exist_ok=True)
     with repo_git_locked(state_dir):
         _remove_worktree(state_dir, path)
-        added = run_git(state_dir, "worktree", "add", "--detach", "--force", str(path), ref)
+        added = run_git(
+            state_dir, "worktree", "add", "--detach", "--force", str(path), "--end-of-options", ref
+        )
         if added.returncode != 0:
             raise ValueError(
                 f"git worktree add {ref} failed: {one_line(added.stderr or added.stdout)}"

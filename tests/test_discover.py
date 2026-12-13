@@ -11,7 +11,16 @@ import pytest
 from cli_json import cli_payload
 
 from rebrew.binary.analysis import x86_multibyte_nop_len
-from rebrew.binary.discover import _is_padding, discover_functions
+from rebrew.binary.discover import _is_padding, _rizin_functions, discover_functions
+
+
+class TestRizinFunctions:
+    def test_disallowed_command_refused_at_sink(self, tmp_path: Path) -> None:
+        # The rizin -c join is a command-language sink: caller text must never reach it.
+        binary = tmp_path / "app.exe"
+        binary.write_bytes(b"MZ")
+        assert _rizin_functions(binary, ["aaa;evil"]) == []
+        assert _rizin_functions(binary, []) == []
 
 
 class TestIsPadding:
