@@ -759,7 +759,14 @@ def main() -> int:
     # ubuntu. ``discover_test_files`` keeps it for the collection audits;
     # the junit proof below takes this same filtered list as ``expected``,
     # so the exclusion is visible, not a silent skip.
-    files = [p for p in discover_test_files(root / "tests") if p.name != "test_platforms.py"]
+    discovered = discover_test_files(root / "tests")
+    files = [p for p in discovered if p.name != "test_platforms.py"]
+    if len(files) != len(discovered):
+        print(
+            "SKIPPED-test-platforms: tests/test_platforms.py excluded from coverage shards"
+            " (runs under 'make platforms' / CI platforms job only; see module docstring)",
+            file=sys.stderr,
+        )
     shards = partition(files, args.shards, weights or None)
     if weights:
         covered = sum(1 for path in files if path in weights)

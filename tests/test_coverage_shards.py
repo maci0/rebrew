@@ -1181,6 +1181,70 @@ def test_every_declared_test_is_collectable() -> None:
     assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
 
 
+def test_main_names_excluded_test_platforms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # test_platforms.py is dropped from the shard list by design (it runs
+    # under `make platforms` only); the gate log must name the exclusion
+    # rather than read as a full-suite run.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    names = ("test_alpha.py", "test_platforms.py")
+    for name in names:
+        (root / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_shards.py", "--fail-under", "0", "--shards", "1", "--out-dir", str(out_dir)],
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "discover_test_files",
+        lambda _d: [root / "tests" / name for name in names],
+    )
+    monkeypatch.setattr(shards_mod, "recorded_weights", lambda _root, _dir: {})
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    seen: list[str] = []
+
+    def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
+        seen.extend(arg for arg in command if arg.endswith(".py"))
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        Path(junit.split("=", 1)[1]).write_text(
+            '<testsuites><testsuite><properties><property name="build_mode" value="standard"/>'
+            '</properties><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+            "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        return _Proc()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    assert shards_mod.main() == 0
+    captured = capsys.readouterr()
+    assert "SKIPPED-test-platforms: tests/test_platforms.py excluded from coverage shards" in (
+        captured.err
+    )
+    assert not any(arg.endswith("test_platforms.py") for arg in seen)
+    # `make test` names the same exclusion beside its `--ignore`.
+    makefile = (Path(__file__).resolve().parent.parent / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\ntest:", 1)[1].split("\n\n", 1)[0]
+    assert "SKIPPED-test-platforms:" in recipe and "--ignore=tests/test_platforms.py" in recipe
+
+
 def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> None:
     # Parent -O strips driver asserts and mixes timing modes; shards
     # spawn bare sys.executable (standard), so refusal is explicit.
