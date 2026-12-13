@@ -2904,12 +2904,14 @@ def _fast_walk_up_project_root(start: Any) -> Any:
 def _fast_rewrite_cl_args(args: list[str], cwd_str: str) -> list[str] | None:
     """Translate POSIX host paths to Wine ``Z:\\`` paths for MSVC ``cl`` without importing ``cmake_tc``.
 
-    Returns ``None`` if any argument uses a response file (``@``) or glob pattern
-    so the caller falls back to ``cmake_tc.driver_main``.
+    Returns ``None`` if any argument uses a response file (``@``) or a source-file
+    glob pattern so the caller falls back to ``cmake_tc.driver_main``.
     """
     out: list[str] = []
     for arg in args:
-        if arg.startswith("@") or "*" in arg or "?" in arg:
+        if arg.startswith("@"):
+            return None
+        if ("*" in arg or "?" in arg) and arg.lower().endswith((".c", ".cpp", ".cc", ".cxx")):
             return None
         if arg.startswith("/I") and len(arg) > 2:
             d = arg[2:]
@@ -2948,6 +2950,19 @@ def _fast_rewrite_cl_args(args: list[str], cwd_str: str) -> list[str] | None:
     return out
 
 
+def _fast_driver_error_exit(msg: str) -> bool:
+    """Emit a plain ``error: <msg>`` on stderr and exit 2 when color is off; else return False."""
+    try:
+        is_tty = sys.stderr.isatty()
+    except OSError:
+        is_tty = False
+    if is_tty or os.environ.get("FORCE_COLOR"):
+        return False
+    sys.stderr.write(f"error: {msg}\n")
+    sys.stderr.flush()
+    sys.exit(2)
+
+
 def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     """Zero-Typer fast path for ``rebrew build driver <cl|link|lib> -- <args>``.
 
@@ -2962,18 +2977,10 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     cwd_path = Path.cwd()
     root_path = _fast_walk_up_project_root(cwd_path)
     if root_path is None:
-        try:
-            is_tty = sys.stderr.isatty()
-        except OSError:
-            is_tty = False
-        if not is_tty and not os.environ.get("FORCE_COLOR"):
-            sys.stderr.write(
-                "error: rebrew build driver: no rebrew-project.toml found above the cwd — run "
-                "CMake from inside the project (build dir under the project root)\n"
-            )
-            sys.stderr.flush()
-            sys.exit(2)
-        return False
+        return _fast_driver_error_exit(
+            "rebrew build driver: no rebrew-project.toml found above the cwd — run "
+            "CMake from inside the project (build dir under the project root)"
+        )
 
     if mode_str != "cl" or os.environ.get("SOURCE_DATE_EPOCH"):
         return False
@@ -3058,6 +3065,7 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
         sys.stdout.flush()
         return int(res.returncode)
 
+    errors_mod = _import_mod("rebrew.errors")
     try:
         if wine:
             cmake_cache_mod = _import_mod("rebrew.buildsys.cmake_cache")
@@ -3069,6 +3077,8 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
             )
         else:
             rc = _run_unshare()
+    except (errors_mod.ConfigError, tc_mod.ToolchainError) as exc:
+        return _fast_driver_error_exit(str(exc))
     except Exception:
         return False
     sys.exit(rc)

@@ -51,7 +51,6 @@ is shared here.
 import contextlib
 import contextvars
 import functools
-import logging
 lazy import bisect
 lazy import codecs
 lazy import concurrent.futures
@@ -59,6 +58,7 @@ lazy import copy
 lazy import datetime as dt
 lazy import hashlib
 lazy import ipaddress
+lazy import logging
 lazy import math
 lazy import os
 
@@ -97,7 +97,28 @@ lazy from tomlkit.exceptions import InternalParserError, ParseError
 lazy from rebrew.errors import ConfigError
 lazy from rebrew.theme import RICH_STYLES
 
-logger = logging.getLogger(__name__)
+
+class _LazyLogger:
+    """Defer ``logging`` import (and ``traceback``) until a log record is actually emitted."""
+
+    __slots__ = ("_inner", "_lock", "_name")
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._inner: Any = None
+        self._lock = threading.Lock()
+
+    def _get(self) -> Any:
+        with self._lock:
+            if self._inner is None:
+                self._inner = logging.getLogger(self._name)
+            return self._inner
+
+    def __getattr__(self, attr: str) -> Any:
+        return getattr(self._get(), attr)
+
+
+logger: Any = _LazyLogger(__name__)
 
 _NUMPY_CHECKED = False
 _NUMPY_MOD: Any = None
