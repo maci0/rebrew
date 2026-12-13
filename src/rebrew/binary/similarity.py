@@ -59,7 +59,7 @@ from rebrew.cli import (
     require_non_negative,
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
-lazy from rebrew.compare.similar import clean_count, disasm_signature
+lazy from rebrew.compare.similar import MAX_SAFE_INT, clean_count, disasm_signature
 lazy from rebrew.config import inventory_path_for
 
 log = logging.getLogger(__name__)
@@ -130,7 +130,6 @@ def _prepare_score_inputs(
     vmap = {m: i for i, m in enumerate(vocab)}
 
     dim = len(vocab)
-    max_safe_int = 1 << 1000  # well below float64 overflow (~1.8e308)
 
     def _hist_rows(sigs: list[dict[str, Any]]) -> np.ndarray:
         n_sigs = len(sigs)
@@ -143,7 +142,7 @@ def _prepare_score_inputs(
         for s in sigs:
             for m, c in s["histogram"].items():
                 if type(c) is int:
-                    if 0 < c < max_safe_int:
+                    if 0 < c < MAX_SAFE_INT:
                         mv[base + vmap_get(m)] = c
                     elif c > 0:
                         mv[base + vmap_get(m)] = clean_count(c)
@@ -167,7 +166,7 @@ def _prepare_score_inputs(
     def _count_vec(sigs: list[dict[str, Any]], key: str) -> np.ndarray:
         return np.array(
             [
-                float(v) if type(v := s[key]) is int and 0 < v < max_safe_int else clean_count(v)
+                float(v) if type(v := s[key]) is int and 0 < v < MAX_SAFE_INT else clean_count(v)
                 for s in sigs
             ],
             dtype=float,

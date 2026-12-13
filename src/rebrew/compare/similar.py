@@ -250,7 +250,30 @@ def clean_count(value: Any) -> float:
     return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
 
 
-_MAX_SAFE_INT = 1 << 1000
+# Ints below this convert to float exactly enough for a cosine ratio and
+# well below float64 overflow (~1.8e308); past it, ``clean_count`` decides.
+MAX_SAFE_INT = 1 << 1000
+
+
+def _clean_histogram(hist: dict[str, int]) -> dict[str, float]:
+    """Positive counts of *hist* as floats, via :func:`clean_count`.
+
+    Plain ints inside the exact-float window keep the ``float(v)`` fast
+    path; every other value (huge int, float, non-numeric) goes through
+    ``clean_count`` so the scalar lane cleans exactly like ``score_matrix``.
+    """
+    clean: dict[str, float] = {}
+    for m, v in hist.items():
+        if type(v) is int:
+            if 0 < v < MAX_SAFE_INT:
+                clean[m] = float(v)
+            elif v > 0:
+                c = clean_count(v)
+                if c > 0:
+                    clean[m] = c
+        elif (c := clean_count(v)) > 0:
+            clean[m] = c
+    return clean
 
 
 def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
@@ -264,31 +287,10 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     cleaning, its per-row max scale (which cancels in the cosine and keeps
     huge counts finite), and its zero-norm -> 0.0 rule.
     """
-    max_safe = _MAX_SAFE_INT
-    clean_a: dict[str, float] = {}
-    for m, v in hist_a.items():
-        if type(v) is int:
-            if 0 < v < max_safe:
-                clean_a[m] = float(v)
-            elif v > 0:
-                c = clean_count(v)
-                if c > 0:
-                    clean_a[m] = c
-        elif (c := clean_count(v)) > 0:
-            clean_a[m] = c
+    clean_a = _clean_histogram(hist_a)
     if not clean_a:
         return 0.0
-    clean_b: dict[str, float] = {}
-    for m, v in hist_b.items():
-        if type(v) is int:
-            if 0 < v < max_safe:
-                clean_b[m] = float(v)
-            elif v > 0:
-                c = clean_count(v)
-                if c > 0:
-                    clean_b[m] = c
-        elif (c := clean_count(v)) > 0:
-            clean_b[m] = c
+    clean_b = _clean_histogram(hist_b)
     if not clean_b:
         return 0.0
     # Scale by each side's max like score_matrix: an unscaled 1e308 count

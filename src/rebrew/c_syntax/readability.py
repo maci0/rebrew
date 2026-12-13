@@ -139,6 +139,7 @@ def findings(
     ``value``/``expression`` for a raw address. *configs* must be non-empty;
     the first config's root resolves relative ``file`` paths.
     """
+    assert configs, "findings requires at least one config (its root resolves file paths)"
     reports = (
         {
             cfg.target_name: audit_contracts(
