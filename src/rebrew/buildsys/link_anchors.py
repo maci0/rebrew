@@ -34,6 +34,7 @@ def anchor_symbols(
     explicit *symbols*. Keep the first occurrence of each symbol.
     """
     target_module_name = target_module(cfg)
+    target_key = preset_module_key(target_module_name or "")
     rows: dict[int, str] = {}
     for _path, annotations in iter_source_bindings(
         list(iter_sources(cfg)),
@@ -45,7 +46,7 @@ def anchor_symbols(
         for ann in annotations:
             if ann.kind not in FUNCTION_KINDS or ann.kind == "LIBRARY":
                 continue
-            if preset_module_key(ann.module) != preset_module_key(target_module_name or ""):
+            if preset_module_key(ann.module) != target_key:
                 continue
             if not ann.symbol:
                 raise ValueError(f"function 0x{ann.va:x} has no native symbol")

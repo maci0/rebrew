@@ -1179,6 +1179,17 @@ class TestCLIModules:
         doc, _ = load_toml(tmp_path)
         assert "ZLIB" not in doc["targets"]["server.dll"]["origins"]
 
+    def test_remove_module_removes_every_duplicate(self, tmp_path: Path, monkeypatch) -> None:
+        _make_project(
+            tmp_path,
+            SAMPLE_TOML.replace('origins = ["GAME", "ZLIB"]', 'origins = ["GAME", "ZLIB", "ZLIB"]'),
+        )
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(cfg_app, ["module", "remove", "ZLIB", "--force"])
+        assert result.exit_code == 0
+        doc, _ = load_toml(tmp_path)
+        assert list(doc["targets"]["server.dll"]["origins"]) == ["GAME"]
+
     def test_remove_module_dry_run(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

@@ -1428,8 +1428,8 @@ def _remove_module_locked(
                 hint="Pass --force to skip the prompt.",
             )
         confirm_abort(f"Remove module '{module_upper}' from target '{target}'?")
-    for item in [o for o in list(origins) if preset_module_key(str(o)) == module_upper]:
-        origins.remove(item)
+    origins.clear()
+    origins.extend(remaining)
     save_toml(doc, toml_path, json_mode=json_mode)
     _emit_cfg_result(
         json_mode,
