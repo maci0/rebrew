@@ -58,8 +58,8 @@ TOKENS = MappingProxyType(
         "veil": "rgba(37,24,20,.65)",
         "note-bg": "#fff7ed",
         # lines
-        "line": "#767676",
-        "line-hi": "#444",
+        "line": "#6f6259",
+        "line-hi": "#3b322b",
         # interaction
         "accent": "#005fcc",
         "accent-hi": "#003e85",

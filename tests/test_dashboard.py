@@ -1206,7 +1206,7 @@ class TestHandle:
         loaded = re.search(r"viewLoaded:\{([^}]+)\}", js)
         assert loaded, "viewLoaded object literal not found"
         assert views == sorted(re.findall(r"(\w+):", loaded.group(1)))
-        assert "border:1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
+        assert "border:1px solid #6f6259" in body  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
         assert STATUS_HEX["STUB"] in html
@@ -3318,7 +3318,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11744), ("br", 10450), ("gzip", None)],
+        [("zstd", 11744), ("br", 10443), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
