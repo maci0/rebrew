@@ -376,6 +376,25 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
 
     cmd_str = cfg.compiler_command
     if not cmd_str:
+        if _spec is not None and _spec.runtime == "native" and _spec.host_path is not None:
+            from rebrew.compiler.toolchain import vendored_binary
+
+            hit = vendored_binary(_spec, project_root=cfg.root)
+            if hit is not None:
+                return CheckResult(
+                    name="Compiler",
+                    status=OK,
+                    message=f"{_profile} native binary: {hit}",
+                )
+            return CheckResult(
+                name="Compiler",
+                status=FAIL,
+                message=f"{_profile} native binary ({_spec.binary}) not found under {_spec.host_path}",
+                fix=(
+                    f"Ensure {_spec.binary!r} exists under {_spec.host_path} "
+                    "or set compiler.command in rebrew-project.toml."
+                ),
+            )
         return CheckResult(
             name="Compiler",
             status=FAIL,

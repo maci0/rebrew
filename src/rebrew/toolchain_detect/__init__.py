@@ -269,9 +269,12 @@ def _detect_toolchain_core(
     # String signals run FIRST — they decide the family for formats
     # load_binary cannot parse (e.g. 16-bit NE Delphi), where the
     # section/import/codegen signals below are unavailable.
-    strings = scan_strings(raw)
+    # ELF binaries (e.g. ARM32 Qt4/C++ binaries containing ClassType/MethodAddress)
+    # are never Borland Delphi/Windows CRT targets; skip Windows/DOS marker scans.
+    is_elf_raw = raw.startswith(b"\x7fELF")
+    strings = [] if is_elf_raw else scan_strings(raw)
     delphi_hits = [s for s in strings if s in DELPHI_MARKER_SET]
-    if not delphi_hits:
+    if not is_elf_raw and not delphi_hits:
         # The capped string list can miss markers beyond the first 256
         # strings (16-bit NE files carry long header/name tables first).
         # The full bytes caught above find them regardless of position.
@@ -487,9 +490,14 @@ def _detect_toolchain_core(
             info.add(f"{mz_cg['fp_prologue']} push bp frame prologues (16-bit codegen)")
         return info
 
-    # The loader reads the arch from the image header (a PE's Machine field).
+    # The loader reads the arch from the image header (a PE's Machine field or ELF e_machine).
     if info.arch is None:
         info.arch = getattr(binfo, "arch", "") or None
+    if getattr(binfo, "format", "") == "elf":
+        # The section, import, x86 nop/codegen, and Delphi/Borland/MSVC/MinGW
+        # heuristics below are Windows PE/x86-specific and must not run on ELF
+        # targets (e.g. ARM32 Qt4 binaries).
+        return info
     sections = {s.name for s in binfo.sections.values()}
     imports: set[str] = set()
     # binfo.imports is not populated by every loader — use the dedicated
