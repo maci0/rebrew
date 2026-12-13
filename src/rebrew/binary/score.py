@@ -326,3 +326,14 @@ def main(
     )
     for name, row in result["sections"].items():
         console.print(f"  {name:7} {row['same']:>9,} of {row['compared']:>9,}")
+
+
+def main_entry() -> None:
+    """Run the Typer CLI application."""
+    from rebrew.cli import run_standalone
+
+    run_standalone(main)
+
+
+if __name__ == "__main__":
+    main_entry()
