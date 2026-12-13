@@ -16,6 +16,7 @@ from rebrew.cli import (
     require_config,
     run_cli,
 )
+from rebrew.verify.checkpoint import VERIFY_TIMEOUT_SECONDS
 lazy from rebrew.metadata_transfer import migrate_metadata
 lazy from rebrew.utils import untrusted_ident
 
@@ -33,7 +34,7 @@ def main() -> None:
 
 @app.command(
     "checkpoint",
-    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata checkpoint --base HEAD~1 --jobs 2 --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata checkpoint --base HEAD~1 --jobs 2 --json\n\n  rebrew metadata checkpoint --base HEAD~1 --timeout 14400",
 )
 def checkpoint_cmd(
     base: str = typer.Option("HEAD", "--base", help="Git revision holding the baseline metadata"),
@@ -41,6 +42,12 @@ def checkpoint_cmd(
         None, "--exceptions", help="Reviewed exceptions with one MODULE 0xVA reason per line"
     ),
     jobs: int | None = typer.Option(None, "--jobs", "-j", min=1, help=JOBS_HELP),
+    timeout: int = typer.Option(
+        VERIFY_TIMEOUT_SECONDS,
+        "--timeout",
+        min=1,
+        help="Seconds the child verify may run before the checkpoint fails",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Detect stored function verdict regressions and overclaims on all targets."""
@@ -48,7 +55,7 @@ def checkpoint_cmd(
 
     cfg = require_config(json_mode=json_output)
     try:
-        report = check_checkpoint(cfg, base, exceptions, jobs)
+        report = check_checkpoint(cfg, base, exceptions, jobs, timeout)
     except (OSError, ValueError, TimeoutExpired) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
