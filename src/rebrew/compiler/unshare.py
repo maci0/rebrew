@@ -1606,7 +1606,19 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             accept_thread.join(timeout=5)
             raise
         try:
-            rc = child.wait()
+            # Poll so a SIGTERM/SystemExit from ``exit_for_signal`` (which
+            # Python only delivers to this thread) is not deferred until the
+            # wrapped command exits on its own: an unbounded ``wait()``
+            # would park teardown past any supervisor kill grace, leaving
+            # the child and its warm sandboxes running after the parent is
+            # gone. Polling keeps Ctrl+C responsive too; both interrupt
+            # branches below then bound the reap the same way.
+            while True:
+                try:
+                    rc = child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
         except KeyboardInterrupt:
             # The terminal interrupted the command too; let it finish exiting,
             # but bound the wait: a wedged wrapped command must not park

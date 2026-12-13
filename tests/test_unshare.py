@@ -2389,9 +2389,13 @@ class TestServeSessionsAcceptThread:
                 pass
 
         class _FakeChild:
+            def __init__(self) -> None:
+                self.calls = 0
+
             def wait(self, timeout: float | None = None) -> int:
                 waits.append(timeout)
-                if timeout is None:
+                self.calls += 1
+                if self.calls == 1:
                     raise KeyboardInterrupt
                 raise subprocess.TimeoutExpired(["wrapped"], timeout)
 
@@ -2403,7 +2407,7 @@ class TestServeSessionsAcceptThread:
         monkeypatch.setattr(unshare, "_SESSION_STOP_TIMEOUT_S", 7)
         with pytest.raises(KeyboardInterrupt):
             unshare.serve_sessions([str(Path("wrapped"))], workers=1)
-        assert waits == [None, 7, 7]
+        assert waits == [7, 7, 7]
         assert killed == [True]
 
     def test_control_socket_is_owner_only(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -3791,6 +3791,47 @@ class TestW031Cli:
         assert overlapped_w031 == inline_w031
         assert overlapped_w031 != inline_w031[1:]
 
+    def test_overlapped_w031_crash_fails_lint_loud(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A W031 helper-thread crash must fail lint, never a clean pass."""
+        from unittest.mock import patch
+
+        from typer.testing import CliRunner
+
+        import rebrew.lint as lint_mod
+        from rebrew.lint import app
+
+        cfg = self._cfg(tmp_path)
+        write_store_fixture(
+            tmp_path / "rebrew-data.toml",
+            'format = 2\n["SERVER.0x1000"]\nstatus = "TYPO"\nsize = -1\n',
+            encoding="utf-8",
+        )
+        sources: list[Path] = []
+        for i in range(lint_mod._FILE_LINT_CACHE_MIN_FILES):
+            va = 0x10010000 + i * 0x10
+            path = cfg.reversed_dir / f"f{i:03d}.c"
+            write_source(
+                path,
+                f"/* ADDRESS: SERVER 0x{va:08x} */\nint f{i}(void) {{ return {i}; }}\n",
+                encoding="utf-8",
+                metadata_fields={
+                    f"SERVER.0x{va:08x}": {"kind": "FUNCTION", "status": "EXACT", "size": 8}
+                },
+            )
+            sources.append(path)
+
+        def _crashing_check(cfg: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("synthetic store crash")
+
+        monkeypatch.setattr("rebrew.lint.check_W031_metadata_store", _crashing_check)
+        with patch("rebrew.lint.load_config", return_value=cfg):
+            crashed = CliRunner().invoke(app, ["--json", *map(str, sources)])
+        assert crashed.exit_code != 0, crashed.output
+        exc = crashed.exception
+        assert exc is not None and "W031 metadata store check failed" in str(exc)
+
 
 class TestW033AgentScaffold:
     """W033: the rendered workflow instructions vs the installed rebrew."""

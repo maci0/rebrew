@@ -919,7 +919,18 @@ def main(
                 clear_parse_caches_fn()
             _record_result(result)
         if w031_future is not None:
-            w031_store_results = w031_future.result()
+            try:
+                w031_store_results = w031_future.result()
+            except Exception as exc:
+                # The overlapped W031 ran on a helper thread. Re-raise with
+                # context instead of a bare thread traceback, so lint fails
+                # loud (never a clean pass over unchecked metadata) and the
+                # operator can tell the store check crashed, not which line
+                # of the file walk did.
+                log.exception(
+                    "overlapped W031 metadata store check failed; lint results are incomplete"
+                )
+                raise RuntimeError(f"W031 metadata store check failed: {exc}") from exc
             # The helper filled only its private copies; fold them back after
             # the join so W034 reads the same docs the inline path would.
             if w031_raw_docs is not None:

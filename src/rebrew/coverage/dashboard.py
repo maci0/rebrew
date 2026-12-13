@@ -1227,7 +1227,13 @@ class Dashboard:
                     with self._snapshot_scope():
                         self.targets()
                         self.failures()
-                except Exception:
+                except Exception as exc:
+                    # No representation: the caller must not answer 304 for a
+                    # read that would now 500. Log so the unreadable source is
+                    # debuggable; a silent False hides why revalidation broke.
+                    log.warning(
+                        "dashboard revalidation read failed for %s: %s", path, exc, exc_info=True
+                    )
                     return False
             return True
         target = _opt_query(query, "target") or ""
