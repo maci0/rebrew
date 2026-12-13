@@ -47,6 +47,19 @@ def _make_fake_cfg(tmp_path: Path) -> SimpleNamespace:
     )
 
 
+def _myfunc(cfg: SimpleNamespace) -> SimpleNamespace:
+    """The one spliced ``_myfunc`` row the splice-pipeline tests share."""
+    return SimpleNamespace(
+        symbol="_myfunc",
+        va=0x10000100,
+        size=5,
+        status="EXACT",
+        path=cfg.reversed_dir / "myfunc.c",
+        module="FAKE",
+        cflags=["/O2"],
+    )
+
+
 class TestSplicePipeline:
     def test_empty_project_round_trip_is_clean(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -70,15 +83,7 @@ class TestSplicePipeline:
         """A function in the splice set whose compile result fails must be
         reported and exit non-zero."""
         cfg = _make_fake_cfg(tmp_path)
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -143,15 +148,7 @@ class TestSplicePipeline:
         naked sources (round-trip only)."""
         cfg = _make_fake_cfg(tmp_path)
         cfg.posix_style = False
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -191,15 +188,7 @@ class TestSplicePipeline:
         """Overlapping and section-overrunning spans cannot push coverage past 100%."""
         cfg = _make_fake_cfg(tmp_path)
         cfg.posix_style = False
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         # A PROVEN entry whose SIZE overlaps the spliced one and runs past .text.
         proven = SimpleNamespace(
             symbol="_proven", va=0x10000102, size=0x400, status="PROVEN", path=Path("p.c")
@@ -239,15 +228,7 @@ class TestSplicePipeline:
     ) -> None:
         """Identical compile bytes + correct file offset → reasm hash equals original."""
         cfg = _make_fake_cfg(tmp_path)
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -292,15 +273,7 @@ class TestSplicePipeline:
         from rebrew.matcher.parsers import CoffRelocRecord
 
         cfg = _make_fake_cfg(tmp_path)
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         original_slice = cfg.target_binary.read_bytes()[0x100:0x105]
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
@@ -342,15 +315,7 @@ class TestSplicePipeline:
     ) -> None:
         """Patched bytes that diverge from the PE original must fail the run."""
         cfg = _make_fake_cfg(tmp_path)
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         # Compile returns different bytes than the PE slice at 0x100.
         drifted = b"\xde\xad\xbe\xef\x00"
         monkeypatch.setattr(
@@ -904,15 +869,7 @@ class TestPaddingInclusiveSize:
             image_base=0x10000000,
             dll_exports={},
         )
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,  # 1 byte real code + 4 NOP padding
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)  # size=5: 1 byte real code + 4 NOP padding
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -951,15 +908,7 @@ class TestPaddingInclusiveSize:
             image_base=0x10000000,
             dll_exports={},
         )
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -999,15 +948,7 @@ class TestPaddingInclusiveSize:
             image_base=0x10000000,
             dll_exports={},
         )
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)
         )
@@ -1069,15 +1010,7 @@ class TestDriftDetail:
             image_base=0x10000000,
             dll_exports={},
         )
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         from rebrew.matcher.parsers import CoffRelocRecord
 
         reloc = CoffRelocRecord(offset=1, type=0x14, symbol="_callee")
@@ -1156,15 +1089,7 @@ class TestReasonCounts:
         from rebrew.matcher.parsers import CoffRelocRecord
 
         cfg = _make_fake_cfg(tmp_path)
-        fn = SimpleNamespace(
-            symbol="_myfunc",
-            va=0x10000100,
-            size=5,
-            status="EXACT",
-            path=cfg.reversed_dir / "myfunc.c",
-            module="FAKE",
-            cflags=["/O2"],
-        )
+        fn = _myfunc(cfg)
         monkeypatch.setattr("rebrew.matching.round_trip.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
             "rebrew.matching.round_trip._collect_splice_set", lambda cfg, f: ([fn], [], 0)

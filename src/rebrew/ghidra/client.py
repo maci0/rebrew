@@ -203,8 +203,17 @@ MCP_REQUEST_TIMEOUT_S = 30
 #: so a stalled server must not hold up the caller for a full request timeout.
 MCP_SESSION_END_TIMEOUT_S = 5
 
+
+def _elapsed_s(started: float) -> float:
+    """Seconds since *started*, clamped so a backwards/non-finite clock step
+    (fake clocks in tests, exotic platforms) never logs ``nans``/``-1.0s``."""
+    elapsed_s = time.perf_counter() - started
+    return elapsed_s if math.isfinite(elapsed_s) and elapsed_s >= 0 else 0.0
+
+
 #: Op failures printed inline; later ones are counted and reported once in the
-#: run summary instead of hundreds of near-identical lines.
+#: run summary instead of hundreds of near-identical lines. Shared with the
+#: ``ghidra-cli`` backend, which tallies suppressed failures the same way.
 MCP_ERROR_PRINT_LIMIT = 30
 #: Retry passes for ``parse-c-structure`` ops, whose ordering is a dependency
 #: graph the server resolves across pushes.
@@ -816,9 +825,7 @@ def _paginate_mcp_list(
     def finish(outcome: str) -> list[dict[str, Any]]:
         """Log the one record this walk produces, then hand back its items."""
         record = logger.warning if outcome != "complete" else logger.info
-        elapsed_s = time.perf_counter() - started
-        if not math.isfinite(elapsed_s) or elapsed_s < 0:
-            elapsed_s = 0.0
+        elapsed_s = _elapsed_s(started)
         record(
             "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs) trace_id=%s",
             tool_name,
@@ -1261,9 +1268,7 @@ def apply_commands_via_mcp(
                 if success > 0:
                     # Earlier ops landed (this one may have too): a fallback
                     # rerun would duplicate them. Report progress instead.
-                    elapsed_s = time.perf_counter() - started
-                    if not math.isfinite(elapsed_s) or elapsed_s < 0:
-                        elapsed_s = 0.0
+                    elapsed_s = _elapsed_s(started)
                     logger.exception(
                         "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, "
                         "%d error(s) trace_id=%s",
@@ -1337,11 +1342,7 @@ def apply_commands_via_mcp(
     console.print()  # newline after progress
     # One greppable log record per run: apply duration, failed op count, and
     # the op class and reason where console printing stopped.
-    elapsed_s = time.perf_counter() - started
-    # A backwards/non-finite clock step (fake clocks in tests, exotic
-    # platforms) must not log "nans"/"-1.0s" as the run duration.
-    if not math.isfinite(elapsed_s) or elapsed_s < 0:
-        elapsed_s = 0.0
+    elapsed_s = _elapsed_s(started)
     if errors:
         logger.error(
             "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs trace_id=%s",

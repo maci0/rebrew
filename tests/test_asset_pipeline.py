@@ -157,24 +157,24 @@ def _png_raw_length(
     return total
 
 
+def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(payload))
+        + tag
+        + payload
+        + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+    )
+
+
 def _hand_png(width: int, height: int) -> bytes:
     """One hand-written 8-bit RGBA PNG fixture (independent of any encoder)."""
-
-    def chunk(tag: bytes, payload: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(payload))
-            + tag
-            + payload
-            + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-        )
-
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     raw = b"".join(b"\x00" + b"\x00\x00\x00\xff" * width for _ in range(height))
     return (
         _PNG_SIGNATURE
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw))
+        + _png_chunk(b"IEND", b"")
     )
 
 
@@ -614,88 +614,56 @@ class TestPngStructure:
             _assert_png_conventions(_hand_png(3, 2), "fixture.png")
 
     def test_author_path_fixture_is_refused(self) -> None:
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
         raw = b"\x00\x00\x00\x00\xff"
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
-            + chunk(b"tEXt", b"File\x00/home/someone/project/scene.blend")
-            + chunk(b"IDAT", zlib.compress(raw))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
+            + _png_chunk(b"tEXt", b"File\x00/home/someone/project/scene.blend")
+            + _png_chunk(b"IDAT", zlib.compress(raw))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="author-path"):
             _assert_png_conventions(data, "fixture.png")
 
     def test_wrong_srgb_intent_fixture_is_refused(self) -> None:
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"sRGB", b"\x00")
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"sRGB", b"\x00")
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="rendering intent"):
             _assert_png_conventions(data, "fixture.png")
 
     def test_non_srgb_iccp_profile_fixture_is_refused(self) -> None:
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
         bogus_profile = b"bogus-not-an-icc-profile"
         iccp = b"Embedded Profile\x00\x00" + zlib.compress(bogus_profile)
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"iCCP", iccp)
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"iCCP", iccp)
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="iCCP profile"):
             _assert_png_conventions(data, "fixture.png")
 
     def test_late_colour_chunk_fixture_is_refused(self) -> None:
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-            + chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"gAMA", struct.pack(">I", _SRGB_GAMA))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="follows IDAT"):
             _assert_png_conventions(data, "fixture.png")
@@ -704,52 +672,38 @@ class TestPngStructure:
         # zTXt/iTXt carry the same author-path keys as tEXt, compressed or
         # UTF-8: a zTXt ``File`` naming /home/... must refuse like the tEXt
         # control, and a benign zTXt Comment must pass.
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         def text_png(extra: bytes) -> bytes:
             ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
             return (
                 _PNG_SIGNATURE
-                + chunk(b"IHDR", ihdr)
-                + chunk(b"sRGB", b"\x03")
+                + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"sRGB", b"\x03")
                 + extra
-                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-                + chunk(b"IEND", b"")
+                + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + _png_chunk(b"IEND", b"")
             )
 
-        ztxt_file = chunk(b"zTXt", b"File\x00\x00" + zlib.compress(b"/home/someone/scene.blend"))
+        ztxt_file = _png_chunk(
+            b"zTXt", b"File\x00\x00" + zlib.compress(b"/home/someone/scene.blend")
+        )
         with pytest.raises(AssertionError, match="author-path"):
             _assert_png_conventions(text_png(ztxt_file), "fixture.png")
-        itxt_file = chunk(b"iTXt", b"File\x00\x00\x00\x00\x00/home/someone/scene.blend")
+        itxt_file = _png_chunk(b"iTXt", b"File\x00\x00\x00\x00\x00/home/someone/scene.blend")
         with pytest.raises(AssertionError, match="author-path"):
             _assert_png_conventions(text_png(itxt_file), "fixture.png")
-        ztxt_ok = chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"rendered in Blender"))
+        ztxt_ok = _png_chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"rendered in Blender"))
         _assert_png_conventions(text_png(ztxt_ok), "fixture.png")
 
     def test_zip_bomb_hand_fixture_refuses_without_unbounded_inflate(self) -> None:
         # A 1x1 IHDR over an IDAT inflating to far more than its geometry:
         # the bounded inflate refuses by exact length instead of allocating
         # the whole bomb first.
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
         bomb = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(b"\x00" * 1_000_000))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00" * 1_000_000))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(ValueError, match="IDAT does not inflate|inflated IDAT|exceeds IHDR"):
             _png_info(bomb)
@@ -759,23 +713,15 @@ class TestPngStructure:
         # docs/mascot.png shape the RGBA-only check used to skip), index 1 is
         # opaque red. The fringed fixture must count 1; making index 0 opaque
         # must count 0 (same colour, visible, no halo to refuse).
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         def palette_png(transparency: bytes) -> bytes:
             ihdr = struct.pack(">IIBBBBB", 2, 1, 8, 3, 0, 0, 0)
             return (
                 _PNG_SIGNATURE
-                + chunk(b"IHDR", ihdr)
-                + chunk(b"PLTE", bytes([255, 255, 255, 255, 0, 0]))
-                + chunk(b"tRNS", transparency)
-                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x01"))
-                + chunk(b"IEND", b"")
+                + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"PLTE", bytes([255, 255, 255, 255, 0, 0]))
+                + _png_chunk(b"tRNS", transparency)
+                + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x01"))
+                + _png_chunk(b"IEND", b"")
             )
 
         assert _palette_fringed(palette_png(bytes([0, 255]))) == 1
@@ -786,21 +732,13 @@ class TestPngStructure:
         # a bright tRNS colour (the texel a decoder makes transparent)
         # and a bright grey under alpha 0 in grey+alpha both fringed
         # unchecked. Hand-written 2x1 fixtures for each shape.
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         def typed_png(color_type: int, raw: bytes, trns: bytes | None = None) -> bytes:
             ihdr = struct.pack(">IIBBBBB", 2, 1, 8, color_type, 0, 0, 0)
-            parts = [_PNG_SIGNATURE, chunk(b"IHDR", ihdr), chunk(b"sRGB", b"\x03")]
+            parts = [_PNG_SIGNATURE, _png_chunk(b"IHDR", ihdr), _png_chunk(b"sRGB", b"\x03")]
             if trns is not None:
-                parts.append(chunk(b"tRNS", trns))
-            parts.append(chunk(b"IDAT", zlib.compress(raw)))
-            parts.append(chunk(b"IEND", b""))
+                parts.append(_png_chunk(b"tRNS", trns))
+            parts.append(_png_chunk(b"IDAT", zlib.compress(raw)))
+            parts.append(_png_chunk(b"IEND", b""))
             return b"".join(parts)
 
         # RGB: red is the transparent colour, second texel is green.
@@ -831,108 +769,96 @@ class TestPngStructure:
         # palette raster (the fringe helper alone would have read it),
         # a PLTE past 256 entries, and a short gAMA (a bare struct error
         # before, a named refusal now). A benign ancillary chunk passes.
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         def base(extra_before: bytes = b"", extra_after: bytes = b"") -> bytes:
             ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
             return (
                 _PNG_SIGNATURE
-                + chunk(b"IHDR", ihdr)
-                + chunk(b"sRGB", b"\x03")
+                + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"sRGB", b"\x03")
                 + extra_before
-                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
                 + extra_after
-                + chunk(b"IEND", b"")
+                + _png_chunk(b"IEND", b"")
             )
 
         with pytest.raises(AssertionError, match="unknown critical"):
-            _assert_png_conventions(base(chunk(b"ABCD", b"\x00")), "fixture.png")
+            _assert_png_conventions(base(_png_chunk(b"ABCD", b"\x00")), "fixture.png")
         with pytest.raises(AssertionError, match=r"duplicate b'PLTE'"):
             # Second PLTE before IDAT on an RGBA raster (suggested palette).
             _assert_png_conventions(
-                base(chunk(b"PLTE", b"\xff\x00\x00") + chunk(b"PLTE", b"\x00\xff\x00")),
+                base(_png_chunk(b"PLTE", b"\xff\x00\x00") + _png_chunk(b"PLTE", b"\x00\xff\x00")),
                 "fixture.png",
             )
         with pytest.raises(AssertionError, match="follows IDAT"):
             _assert_png_conventions(
-                base(extra_after=chunk(b"tEXt", b"Comment\x00hi")), "fixture.png"
+                base(extra_after=_png_chunk(b"tEXt", b"Comment\x00hi")), "fixture.png"
             )
         # Palette tRNS after IDAT: decoders ignore it, so the helper must
         # not be the only reader -- the conventions gate refuses it.
         ihdr3 = struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0)
         late_trns = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr3)
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"PLTE", bytes([255, 255, 255]))
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
-            + chunk(b"tRNS", b"\x00")
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr3)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"PLTE", bytes([255, 255, 255]))
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+            + _png_chunk(b"tRNS", b"\x00")
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="follows IDAT"):
             _assert_png_conventions(late_trns, "fixture.png")
         # Short gAMA beside the shipped sRGB declaration.
         short_gama = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"gAMA", b"\x00\x01")
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"gAMA", b"\x00\x01")
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(AssertionError, match="gAMA length"):
             _assert_png_conventions(short_gama, "fixture.png")
         # A PLTE of 257 entries names an index no byte can hold.
         big_palette = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr3)
-            + chunk(b"sRGB", b"\x03")
-            + chunk(b"PLTE", bytes([255, 255, 255]) * 257)
-            + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr3)
+            + _png_chunk(b"sRGB", b"\x03")
+            + _png_chunk(b"PLTE", bytes([255, 255, 255]) * 257)
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(ValueError, match="past the 256"):
             _palette_fringed(big_palette)
         # Unknown ancillary chunks are skipped by decoders and pass.
-        _assert_png_conventions(base(chunk(b"abCD", b"\x00\x01")), "fixture.png")
+        _assert_png_conventions(base(_png_chunk(b"abCD", b"\x00\x01")), "fixture.png")
 
     def test_text_and_iccp_inflate_bounds_refuse_by_name(self) -> None:
         # A small zTXt inflating past the text cap and an iCCP inflating
         # past the profile cap refuse by name instead of expanding to
         # megabytes while the scan runs (the IDAT zip-bomb twin).
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         def with_extra(extra: bytes) -> bytes:
             ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
             return (
                 _PNG_SIGNATURE
-                + chunk(b"IHDR", ihdr)
-                + chunk(b"sRGB", b"\x03")
+                + _png_chunk(b"IHDR", ihdr)
+                + _png_chunk(b"sRGB", b"\x03")
                 + extra
-                + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
-                + chunk(b"IEND", b"")
+                + _png_chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+                + _png_chunk(b"IEND", b"")
             )
 
-        bulky = chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(b"A" * (_TEXT_CHUNK_MAX + 1)))
+        bulky = _png_chunk(
+            b"zTXt", b"Comment\x00\x00" + zlib.compress(b"A" * (_TEXT_CHUNK_MAX + 1))
+        )
         with pytest.raises(AssertionError, match="inflates past"):
             _assert_png_conventions(with_extra(bulky), "fixture.png")
-        bulky_iccp = chunk(b"iCCP", b"p\x00\x00" + zlib.compress(b"\x00" * (_ICC_PROFILE_MAX + 1)))
+        bulky_iccp = _png_chunk(
+            b"iCCP", b"p\x00\x00" + zlib.compress(b"\x00" * (_ICC_PROFILE_MAX + 1))
+        )
         with pytest.raises(AssertionError, match="iCCP profile"):
             _assert_png_conventions(with_extra(bulky_iccp), "fixture.png")
         # An iTXt compression method other than 0 is a malformed chunk.
-        bad_method = chunk(b"iTXt", b"K\x00\x01\x02\x00\x00hi")
+        bad_method = _png_chunk(b"iTXt", b"K\x00\x01\x02\x00\x00hi")
         with pytest.raises(AssertionError, match="compression flag/method"):
             _assert_png_conventions(with_extra(bad_method), "fixture.png")
 
@@ -952,21 +878,13 @@ class TestPngStructure:
     def test_short_pixel_data_is_refused(self) -> None:
         # IHDR promises 3x2 but the IDAT inflates to a single scanline: the
         # old inflate-only check passed this file a decoder cannot rasterize.
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0)
         short = b"\x00" + b"\x00\x00\x00\xff" * 3
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(short))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(short))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(ValueError, match="inflated IDAT"):
             _png_info(data)
@@ -976,20 +894,12 @@ class TestPngStructure:
             _png_info(_hand_png(3, 2) + b"junk")
 
     def test_zero_width_ihdr_is_refused(self) -> None:
-        def chunk(tag: bytes, payload: bytes) -> bytes:
-            return (
-                struct.pack(">I", len(payload))
-                + tag
-                + payload
-                + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
-            )
-
         ihdr = struct.pack(">IIBBBBB", 0, 2, 8, 6, 0, 0, 0)
         data = (
             _PNG_SIGNATURE
-            + chunk(b"IHDR", ihdr)
-            + chunk(b"IDAT", zlib.compress(b""))
-            + chunk(b"IEND", b"")
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(b""))
+            + _png_chunk(b"IEND", b"")
         )
         with pytest.raises(ValueError, match="zero-size"):
             _png_info(data)

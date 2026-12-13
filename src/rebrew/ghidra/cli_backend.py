@@ -9,24 +9,20 @@ bridge across calls. Data-label pulls use ReVa MCP.
 from __future__ import annotations
 
 import logging
-lazy import math
 lazy import os
 lazy import shutil
 lazy import subprocess
 lazy import time
 lazy from typing import Any
 
+lazy from rebrew.ghidra.client import (
+    MCP_ERROR_PRINT_LIMIT,
+    MCP_SUMMARY_REASON_CHARS,
+    _elapsed_s,
+)
 lazy from rebrew.utils import console, run_process_group
 
 log = logging.getLogger(__name__)
-
-
-#: Op failures printed inline before the stream is suppressed; the rest are
-#: counted by op tool and reported once in the run summary.
-ERROR_PRINT_LIMIT = 30
-#: Longest failure text kept in the run summary; ghidra-cli prints stack
-#: traces, which would break the one-record-per-line log format.
-SUMMARY_REASON_CHARS = 200
 
 
 def _op_args(op: dict[str, Any]) -> dict[str, Any] | None:
@@ -140,14 +136,14 @@ def apply_commands_via_cli(
 
     def _report_failure(tool: str, addr: object, reason: object) -> None:
         """Print the first failures inline, count the rest for the run summary."""
-        if errors <= ERROR_PRINT_LIMIT:
+        if errors <= MCP_ERROR_PRINT_LIMIT:
             console.print(
                 f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {reason}"
             )
-        elif errors == ERROR_PRINT_LIMIT + 1:
+        elif errors == MCP_ERROR_PRINT_LIMIT + 1:
             console.print("[yellow]warning:[/yellow] ... suppressing further errors")
         key = f"{tool}: {str(reason).splitlines()[0] if str(reason).strip() else reason}"
-        key = key[:SUMMARY_REASON_CHARS]
+        key = key[:MCP_SUMMARY_REASON_CHARS]
         unreported[key] = unreported.get(key, 0) + 1
 
     for op in commands:
@@ -209,9 +205,7 @@ def apply_commands_via_cli(
             _report_failure(str(op.get("tool")), addr, f"rc={proc.returncode}: {last}")
     # One record per run on the logging stream: how long the apply took, how
     # many ops failed, and which op class and reason the console suppressed.
-    elapsed_s = time.perf_counter() - started
-    if not math.isfinite(elapsed_s) or elapsed_s < 0:
-        elapsed_s = 0.0
+    elapsed_s = _elapsed_s(started)
     if errors:
         log.error(
             "ghidra-cli apply: %d of %d op(s) failed, %d applied, %.1fs",
