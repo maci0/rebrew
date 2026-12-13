@@ -1044,7 +1044,7 @@ jobs:
           export RUSTC_WRAPPER=
           export RUSTC_WORKSPACE_WRAPPER=
           export RUSTDOCFLAGS=
-          uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
+          uv run --frozen --offline --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist

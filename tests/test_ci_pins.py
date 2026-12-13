@@ -3783,7 +3783,7 @@ class TestCiPins:
             "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
         )
         assert step["run"].index("export RUSTFLAGS=") < step["run"].index(
-            "uv run --frozen --managed-python"
+            "uv run --frozen --offline --managed-python"
         )
 
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
@@ -8043,7 +8043,9 @@ unshare() {
         assert sync.index("unset LDFLAGS CXXFLAGS CCACHE_DISABLE") < sync.index(
             "export CCACHE_DISABLE=1 SCCACHE_DISABLE=1"
         )
-        assert sync.index("export RUSTFLAGS=") < sync.index("uv run --frozen --managed-python")
+        assert sync.index("export RUSTFLAGS=") < sync.index(
+            "uv run --frozen --offline --managed-python"
+        )
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.
@@ -9530,7 +9532,7 @@ class TestToolchainSync:
             stub_path = Path(scratch) / "uv"
             stub_path.write_text(
                 "#!/bin/sh\n"
-                "[ \"$*\" = 'run --frozen --managed-python --python 3.15.2 rebrew toolchain check-updates --json' ] || exit 99\n"
+                "[ \"$*\" = 'run --frozen --offline --managed-python --python 3.15.2 rebrew toolchain check-updates --json' ] || exit 99\n"
                 "printf 'source check invoked\\n' >&2\n"
                 "printf '%s\\n' \"$CHECK_RESULT\"\n",
                 encoding="utf-8",

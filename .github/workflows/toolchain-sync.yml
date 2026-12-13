@@ -180,7 +180,7 @@ jobs:
           # literal copy drifts silently on a patch bump, so the nightly
           # verdict would run a different interpreter than CI built with.
           python_pin="$(cat .python-version)"
-          result=$(uv run --frozen --managed-python \
+          result=$(uv run --frozen --offline --managed-python \
             --python "$python_pin" rebrew toolchain check-updates --json || true)
           # `jq .` alone exits 0 on empty input (no output objects),
           # turning a crashed check-updates (exit 1 swallowed above,
