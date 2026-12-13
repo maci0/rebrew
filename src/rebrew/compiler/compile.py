@@ -3752,12 +3752,17 @@ def precompile_batch(
             if tree_snapshot(rev_paths) != staged_snapshot:
                 return group_out
             if err and not objs:
-                log.debug("batch group failed, falling back per file: %s", err[:120])
+                log.debug("batch group failed, falling back per file: %s", truncate_text(err, 120))
                 return group_out
             if err:
                 # Partial group: keep the good objects, fall back per file
                 # for the rest (their errors are in the log).
-                log.debug("batch group partial (%d/%d): %s", len(objs), len(staged), err[:120])
+                log.debug(
+                    "batch group partial (%d/%d): %s",
+                    len(objs),
+                    len(staged),
+                    truncate_text(err, 120),
+                )
             # Defend cache publication if a member's flags changed during staging.
             union_includes = set(member_includes)
             for name, obj in objs.items():

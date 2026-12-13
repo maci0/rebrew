@@ -906,7 +906,10 @@ def load_symbols(cfg_splat: SplatConfig) -> SymbolSet:
             if not path.is_file():
                 missing.append(path)
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            # Strict, not lossy: these are stored text files, and a stray
+            # non-UTF-8 byte in a symbol name must fail loudly instead of
+            # silently becoming U+FFFD in the generated config.
+            text = path.read_text(encoding="utf-8-sig")
             note_lines += sum(1 for line in text.splitlines() if line.strip().startswith("//"))
             files.append(path)
             target.extend(parse_symbol_addrs(text))

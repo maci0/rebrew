@@ -3601,10 +3601,41 @@ def fold_host(value: str) -> str:
         host_part, suffix = host.rstrip("."), sep + port
     else:
         host_part, suffix = folded.rstrip("."), ""
+    return _canonical_idna_host(host_part) + suffix
+
+
+def _canonical_idna_host(host_part: str) -> str:
+    """``host_part`` IDNA-encoded, with ``xn--`` labels decoded first.
+
+    The stdlib ``idna`` codec passes an all-ASCII ``xn--`` label through
+    verbatim, so the A-label spelling of a nameprep-mapped label never
+    meets its U-label fold: ``"faß.de"`` encodes to ``"fass.de"``
+    (IDNA2003 maps sharp s to ``ss``) while ``"xn--fa-hia.de"`` stays
+    punycode. Decoding each ``xn--`` label to its U-label (raw punycode,
+    not the codec's round-trip check, which refuses exactly those
+    mapped labels) and re-encoding folds both spellings to one form.
+    A label that is not valid punycode, or whose U-label will not
+    encode, keeps its ``xn--`` spelling so a bad value simply fails to
+    match instead of raising.
+    """
     try:
-        return host_part.encode("idna").decode("ascii") + suffix
+        encoded = host_part.encode("idna").decode("ascii")
     except UnicodeError:
-        return host_part + suffix
+        return host_part
+    if "xn--" not in host_part:
+        return encoded
+    labels: list[str] = []
+    for label in encoded.split("."):
+        if not label.startswith("xn--"):
+            labels.append(label)
+            continue
+        try:
+            unicode_label = label[4:].encode("ascii").decode("punycode")
+            folded_label = unicode_label.encode("idna").decode("ascii") if unicode_label else ""
+        except UnicodeError:
+            folded_label = ""
+        labels.append(folded_label or label)
+    return ".".join(labels)
 
 
 def parse_header_q(parameters: Sequence[str], default: float = 1.0) -> float:

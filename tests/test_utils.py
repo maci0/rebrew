@@ -794,6 +794,20 @@ class TestFoldHost:
         assert fold_host("[::1]:8080") == "[::1]:8080"
         assert fold_host("stra\u00dfe.de") == fold_host("STRASSE.de")
 
+    def test_punycode_label_matches_unicode_label(self) -> None:
+        """The A-label and U-label spellings fold together, sharp s included.
+
+        The stdlib ``idna`` codec maps sharp s to ``ss`` for the U-label
+        but passes an all-ASCII ``xn--`` label through verbatim, so
+        ``xn--fa-hia.de`` (punycode for ``faß.de``) must decode and
+        re-encode to ``fass.de`` rather than stay distinct.
+        """
+        from rebrew.utils import fold_host
+
+        assert fold_host("fa\u00df.de") == fold_host("xn--fa-hia.de") == "fass.de"
+        assert fold_host("stra\u00dfe.de") == fold_host("xn--strae-oqa.de")
+        assert fold_host("m\u00fcnchen.de") == fold_host("XN--MNCHEN-3YA.DE")
+
     def test_unicode_digit_port_is_not_an_ascii_port(self) -> None:
         """Arabic-Indic digits pass ``isdigit()`` but are not a port: IDNA must
         not mangle ``example.com:١٢٣`` into a punycode label."""

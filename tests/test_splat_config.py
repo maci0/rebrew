@@ -573,6 +573,14 @@ class TestSymbols:
         # lines (including its forwarded-export note) show up as a count.
         assert symbols.note_lines == 3
 
+    def test_non_utf8_symbol_file_fails_loudly(self, tmp_path: Path) -> None:
+        """A stray non-UTF-8 byte must not silently become U+FFFD in a name."""
+        cfg = parse_splat_config(_stage_splat(tmp_path))
+        sym = cfg.symbol_addrs_paths[0]
+        sym.write_bytes(sym.read_bytes() + b"caf\xe9 = 0x401000;\n")
+        with pytest.raises(UnicodeDecodeError):
+            load_symbols(cfg)
+
     def test_missing_symbol_file_is_reported(self, tmp_path: Path) -> None:
         yaml_path = _stage_splat(tmp_path)
         (yaml_path.parent / "undefined_funcs_auto.txt").unlink()
