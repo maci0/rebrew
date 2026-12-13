@@ -323,6 +323,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "errors",
             "formats.binary_loader",
             "formats.pe_headers",
+            "metadata.files",
             "metadata.storage",
             "registry",
             "utils",

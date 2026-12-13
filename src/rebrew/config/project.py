@@ -97,6 +97,7 @@ lazy from rebrew.errors import (
     ConfigKeyError,
     ConfigNotFoundError,
 )
+lazy from rebrew.metadata.files import metadata_fingerprint
 lazy from rebrew.metadata.storage import backend_routes, metadata_store
 lazy from rebrew.utils import (
     BYTES_PER_MIB,
@@ -141,19 +142,25 @@ def _content_window(value: Any, target: str) -> int:
 
 
 #: Memoized ``ProjectConfig.metadata_dir`` walks, keyed by ``(root, reversed_dir,
-#: target, candidate-existence tuple)``.
+#: target, candidate stamp)``.
 #: The walk stats every ancestor until ``root`` (measured ~0.6ms per access)
 #: and callers probe it per file throughout a command. Bounded: one pair per
 #: target in practice; a long-lived ops worker clears rather than growing
-#: past imported-snapshot pairs. The existence tuple is re-probed per access
-#: (one ``exists()`` per ancestor, no walk), so a store created or removed
-#: mid-process re-resolves instead of pinning the pre-creation directory for
-#: the process life — a long-lived worker would otherwise keep reading and
-#: writing metadata in the wrong project directory after the first store
-#: appears. Locked: parallel probes clear-then-store as one
-#: check-then-act, so an unlocked clear can drop a peer's just-stored entry
-#: (and races the dict itself on free-threaded builds).
-_METADATA_DIR_CACHE: dict[tuple[Path, Path, str, tuple[bool, ...]], Path] = {}
+#: past imported-snapshot pairs. The stamp is re-probed per access, so a store
+#: created or removed mid-process re-resolves instead of pinning the
+#: pre-creation directory for the process life — a long-lived worker would
+#: otherwise keep reading and writing metadata in the wrong project directory
+#: after the first store appears. For a missing store the stamp is the
+#: candidate directory's own identity: creating the store is a directory
+#: entry change, so the identity moves, while a project-config rewrite (which
+#: can reroute the backend) does not touch it. For a present store the stamp
+#: is its backend fingerprint, which moves on creation, removal, and
+#: content/revision changes alike. One stat per ancestor per access, never a
+#: store resolution (project-root walks, config reads) per ancestor. Locked:
+#: parallel probes clear-then-store as one check-then-act, so an unlocked
+#: clear can drop a peer's just-stored entry (and races the dict itself on
+#: free-threaded builds).
+_METADATA_DIR_CACHE: dict[tuple[Path, Path, str, tuple[Any, ...]], Path] = {}
 _METADATA_DIR_CACHE_LOCK = threading.Lock()
 
 #: Memoized ``ProjectConfig.capstone_*`` resolves, keyed by the inputs that
@@ -492,14 +499,27 @@ class ProjectConfig:
             _METADATA_DIR_CACHE[key] = resolved
             return resolved
 
-    def _metadata_candidate_stamp(self) -> tuple[bool, ...]:
-        """Existence of a store at every directory :meth:`_resolve_metadata_dir` probes.
+    def _metadata_candidate_stamp(self) -> tuple[Any, ...]:
+        """Change token for the store at every directory :meth:`_resolve_metadata_dir` probes.
 
         The memo key carries this per-access probe, so a store appearing or
         disappearing mid-process (first ``rebrew init``/``register`` in a
         long-lived worker, an external ``rm``) changes the key and the walk
         re-runs, instead of the immortal pre-creation answer routing every
         later metadata read/write to the wrong directory.
+
+        A present store contributes its backend fingerprint (empty when the
+        backend reports the document absent). A missing store contributes
+        the candidate directory's own stat identity: creating or removing
+        the store changes that directory's entry set, hence its identity on
+        every backend — a TOML file appears beside it, a SQLite database
+        file appears beside it, a shard directory (``.d``) appears beside
+        it — while a project-config rewrite, which can reroute the backend
+        and thus the answer, moves only the config file and so does not
+        spuriously re-resolve. One stat per ancestor: resolving a store
+        just to ask whether it exists re-walks the project-root search and
+        re-reads the routing config per ancestor, which dominated every
+        per-file ``metadata_dir`` probe.
         """
         candidates: list[Path] = []
         candidate = (
@@ -517,7 +537,51 @@ class ProjectConfig:
             candidate = candidate.parent
         if self.reversed_dir != candidate and self.reversed_dir not in candidates:
             candidates.insert(0, self.reversed_dir)
-        return tuple(metadata_store(c / METADATA_FILENAME).exists() for c in candidates)
+        stamp: list[Any] = []
+        toml_only = self.metadata_read_backends == ("toml",) and self.metadata_write_backends == (
+            "toml",
+        )
+        for c in candidates:
+            # Fast path for the default TOML backend: the store's own
+            # fingerprint is a stat of the main file plus a scandir of the
+            # shard directory, with no backend routing at all. Only a
+            # candidate with no TOML store can be a non-TOML store (a routed
+            # backend is selected by the one project config, so its members
+            # share one backend; a directory holding only the SQLite/PGSQL
+            # form has no TOML members), and only then is the routed store
+            # resolved and fingerprinted.
+            toml_fp = metadata_fingerprint(c / METADATA_FILENAME)
+            if toml_fp:
+                stamp.append(toml_fp)
+                continue
+            if toml_only:
+                # TOML-only routing: no non-TOML store can exist at this
+                # candidate, and the TOML fingerprint above already says
+                # absent. Skip the routed resolution entirely.
+                try:
+                    st = c.stat()
+                except OSError:
+                    stamp.append(None)
+                else:
+                    stamp.append((st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_size))
+                continue
+            store = metadata_store(c / METADATA_FILENAME, root=self.root)
+            if store.exists():
+                # Existence alone is the token for a non-TOML store: its
+                # appearance/disappearance re-resolves (the correctness the
+                # stamp exists for), and fingerprinting it here would open
+                # the backend (a PGSQL connection) on every probe, which
+                # exists() avoids for an absent document. Content edits to
+                # an existing store do not move the outermost directory.
+                stamp.append(True)
+            else:
+                try:
+                    st = c.stat()
+                except OSError:
+                    stamp.append(None)
+                else:
+                    stamp.append((st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_size))
+        return tuple(stamp)
 
     def _resolve_metadata_dir(self) -> Path:
         parent = self.reversed_dir.parent
