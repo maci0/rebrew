@@ -2668,6 +2668,30 @@ class TestReleaseCheck:
         )
         assert self._check(tmp_path, monkeypatch, patched) == 1
 
+    def test_marker_drop_named_before_a_flag_target_does_not_force_a_major(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A verb in one clause must not pair with a noun in the next.
+
+        ``NON_TARGET_MARKERS`` dropping a marker, then ``rebrew todo`` later
+        suggesting a ``flag-sweep`` target, scored as a flag removal under the
+        old unbounded bridge (it crossed ``;``/``:`` and whole sentences), so a
+        minor-level Python break forced a major bump. The bridge now stops at a
+        clause boundary. A real flag removal in the same 1.3.0 shape still fails.
+        """
+        minor = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** `NON_TARGET_MARKERS` dropped `'not reproducible'` since `v1.2.2`: "
+            "a STUB blocked only for that reason is no longer a documented non-target, so "
+            "`rebrew todo` may now suggest it as a fix-delta quick-win or flag-sweep target.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, minor, version="1.3.0") == 0
+        flag = (
+            "## [Unreleased]\n\n## [1.3.0] - 2026-01-02\n\n### Changed\n"
+            "- **Breaking:** the `--old` flag is removed; use `--new` instead.\n"
+        )
+        assert self._check(tmp_path, monkeypatch, flag, version="1.3.0") == 1
+
 
 class TestInstalledWheelAssetRuntime:
     """Proves the built wheel provides working runtime behaviors for packaged assets.

@@ -218,15 +218,27 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
     # bridge crosses backtick spans because a dotted key name
     # (``config key `toolchains.dir` is renamed``) puts a period between the
     # noun and its verb, but it stops at a period outside backticks so two
-    # sentences cannot pair up.
+    # sentences cannot pair up. It also stops at a clause boundary
+    # (``;``/``:``) and at a sentence end, and spans at most six words: a
+    # verb in one clause must not pair with a noun in the next, or
+    # ``NON_TARGET_MARKERS`` dropping a marker and later ``rebrew todo``
+    # suggesting a ``flag-sweep`` target scores as a flag removal and
+    # forces a major on a minor-level change. The word bound follows the
+    # same nouns; a removal named further away than that is not the
+    # phrasing these breaks use.
+    bridge = r"(?:`[^`]*`|[^\s.`;:])+(?:\s+(?:`[^`]*`|[^\s.`;:])+){0,5}?"
     cli_config = [
         line
         for line in breaking
         if re.search(
-            r"\b(?:command|flag|config key)\b(?:`[^`]*`|[^.`])*\b(?:removed|renamed|gone|dropped|no longer)\b"
-            r"|\b(?:removed|renamed|gone|dropped)\b(?:`[^`]*`|[^.`])*\b(?:command|flag|config key)\b"
-            r"|\bconfig key\b(?:`[^`]*`|[^.`])*\b(?:renamed|meaning|means)\b"
-            r"|\b(?:renamed|meaning changed|meaning)\b(?:`[^`]*`|[^.`])*\bconfig key\b",
+            r"\b(?:command|flag|config key)\b\s+"
+            + bridge
+            + r"\s*\b(?:removed|renamed|gone|dropped|no longer)\b"
+            r"|\b(?:removed|renamed|gone|dropped)\b\s+"
+            + bridge
+            + r"\s*\b(?:command|flag|config key)\b"
+            r"|\bconfig key\b\s+" + bridge + r"\s*\b(?:renamed|meaning|means)\b"
+            r"|\b(?:renamed|meaning changed|meaning)\b\s+" + bridge + r"\s*\bconfig key\b",
             line,
             re.IGNORECASE,
         )
