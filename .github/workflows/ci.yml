@@ -800,7 +800,12 @@ jobs:
           else
             echo "COVERAGE_TIMINGS_DIR unset (shards balanced by byte size alone)"
           fi
-          make coverage
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make coverage || _rc=$?
+          printf 'coverage\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/test-steps.tsv
+          printf 'coverage: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
         # times) even for a failed shard; without this the gate's only timing
@@ -996,7 +1001,7 @@ jobs:
           PYTHONHASHSEED: "0"
         run: |
           set -euo pipefail
-          mkdir -p build/coverage
+          mkdir -p build/coverage build/ci-timings
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
@@ -1044,10 +1049,14 @@ jobs:
           export RUSTC_WRAPPER=
           export RUSTC_WORKSPACE_WRAPPER=
           export RUSTDOCFLAGS=
-          uv run --frozen --offline --managed-python --python 3.15.2 --no-default-groups --group dev \
+          _t0=$SECONDS
+          _rc=0; uv run --frozen --offline --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
-            --junitxml=build/coverage/junit-platforms.xml -p no:xdist
+            --junitxml=build/coverage/junit-platforms.xml -p no:xdist || _rc=$?
+          printf 'platforms-tests\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/platform-steps.tsv
+          printf 'platforms-tests: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Upload per-test timings (platforms)
         # junit-platforms.xml is per-test times, but no CI step kept it past
         # the runner, so a growing platform test was invisible until the
@@ -1058,6 +1067,16 @@ jobs:
           name: junit-platforms-${{ matrix.os }}
           path: build/coverage/junit-platforms.xml
           if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
+      - name: Upload platform step timings
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-step-timings-${{ matrix.os }}
+          path: build/ci-timings/platform-steps.tsv
+          if-no-files-found: warn
           overwrite: true
           compression-level: 0
           retention-days: 14
@@ -1391,7 +1410,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make smoke-wheel
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make smoke-wheel || _rc=$?
+          printf 'package-smoke-wheel\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
+          printf 'package-smoke-wheel: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Verify the sdist ships what the wheel ships
         # Build a wheel from the sdist with the same pinned constraints and
         # compare its members and payloads with the source-tree wheel. This
@@ -1399,7 +1423,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make sdist-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make sdist-check || _rc=$?
+          printf 'package-sdist-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
+          printf 'package-sdist-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Generate CycloneDX SBOM from uv.lock
         # Offline inventory for consumers/scanners.  `make sbom` owns the
         # command line (`uv run --no-project --offline`): no prior
@@ -1422,9 +1451,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make sbom
-          test -s dist/rebrew.cdx.json
-          make verify-dist
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; { make sbom && test -s dist/rebrew.cdx.json && make verify-dist; } || _rc=$?
+          printf 'package-sbom\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/package-steps.tsv
+          printf 'package-sbom: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       # Attest before upload: an upload-first order published the dist/
       # bytes under rebrew-dist-<sha> even when the Sigstore attestation
       # then failed, so the release steps could fetch an unsigned artifact
@@ -1603,7 +1635,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make gen-skills-check
+          mkdir -p build/ci-timings
+          _t0=$SECONDS
+          _rc=0; make gen-skills-check || _rc=$?
+          printf 'skills-sync-check\t%s\t%s\n' "$((SECONDS - _t0))" "$_rc" >> build/ci-timings/cli-steps.tsv
+          printf 'skills-sync-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$_rc"
       - name: Report skills sync skipped
         # The runner skips the gated step above and prints nothing for
         # it; name the skip so a failed sync cannot read as having run

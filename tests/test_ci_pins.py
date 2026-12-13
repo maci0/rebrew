@@ -987,11 +987,12 @@ class TestCiPins:
                             path.name,
                             step.get("name"),
                         )
-        # Both files carry upload steps (ci.yml: 10, sync: 0 today); without a
+        # Both files carry upload steps (ci.yml: 11, sync: 1 today); without a
         # count, deleting every step (or renaming the uses: prefix) passes
-        # vacuously. Sync starts at 0, so pin only ci.yml > 0 / total == 10.
-        assert counts[CI_YML.name] == 10, counts
-        assert sum(counts.values()) == 10, counts
+        # vacuously. Pin each file's count so a deleted step fails here.
+        assert counts[CI_YML.name] == 11, counts
+        assert counts[SYNC_YML.name] == 1, counts
+        assert sum(counts.values()) == 12, counts
 
     def test_checkouts_do_not_persist_credentials(self) -> None:
         """actions/checkout defaults to persisting GITHUB_TOKEN in .git/config.
@@ -1687,7 +1688,7 @@ class TestCiPins:
         coverage = next(
             i
             for i, step in enumerate(steps)
-            if (step.get("run") or "").strip().endswith("make coverage")
+            if step.get("name") == "Run tests under the coverage floor"
         )
         assert steps.index(upload) > coverage
 
@@ -1766,7 +1767,7 @@ class TestCiPins:
         assert upload["with"]["name"] == "coverage-timings"
         report = next(step for step in steps if step["name"] == "Report coverage timings restored")
         coverage = next(
-            step for step in steps if (step.get("run") or "").strip().endswith("make coverage")
+            step for step in steps if step.get("name") == "Run tests under the coverage floor"
         )
         assert (
             steps.index(restore) < steps.index(report) < steps.index(coverage) < steps.index(upload)
@@ -5964,7 +5965,7 @@ class TestCiPins:
         assert steps.index(setup) < next(
             i
             for i, step in enumerate(steps)
-            if (step.get("run") or "").strip().endswith(("make test", "make coverage"))
+            if step.get("name") == "Run tests under the coverage floor"
         )
         stubs = """
 sysctl() {
@@ -7370,6 +7371,7 @@ unshare() {
             "test-steps.tsv",
             "package-steps.tsv",
             "cli-steps.tsv",
+            "platform-steps.tsv",
         ):
             assert step_tsv in ci, step_tsv
         for record_name in (
@@ -7377,15 +7379,22 @@ unshare() {
             "name: test-step-timings",
             "name: package-step-timings",
             "name: cli-step-timings",
+            "name: Upload platform step timings",
         ):
             assert record_name in ci, record_name
         assert "printf 'pre-commit-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'coverage\\t%s\\t%s\\n'" in ci
         assert "printf 'gen-fixtures-check\\t%s\\t%s\\n'" in ci
         assert "printf 'gen-dispatch-schema-check\\t%s\\t%s\\n'" in ci
         assert "printf 'idempotency-check\\t%s\\t%s\\n'" in ci
         assert "printf 'package-build\\t%s\\t%s\\n'" in ci
         assert "printf 'package-build-repro\\t%s\\t%s\\n'" in ci
+        assert "printf 'package-smoke-wheel\\t%s\\t%s\\n'" in ci
+        assert "printf 'package-sdist-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'package-sbom\\t%s\\t%s\\n'" in ci
         assert "printf 'cli-contract\\t%s\\t%s\\n'" in ci
+        assert "printf 'skills-sync-check\\t%s\\t%s\\n'" in ci
+        assert "printf 'platforms-tests\\t%s\\t%s\\n'" in ci
         # Package build must still verify dist and list it: the timed
         # block wraps all three commands (an `exit` before them would
         # silently drop the verify).
@@ -9497,7 +9506,8 @@ class TestToolchainSync:
         assert '"static (' not in drift.split("ok='", 1)[1].split("'", 1)[1], drift
         # check-updates exits 1 on drift/failure; the gate re-checks the
         # JSON below, so the capture must not die under set -e first.
-        assert "check-updates --json || true" in drift, drift
+        assert "check-updates --json" in drift, drift
+        assert "|| _rc=$?" in drift, drift
 
     def test_drift_gate_names_the_failing_sources(self) -> None:
         """A red nightly must say which source failed, not just exit 1."""
@@ -9521,7 +9531,8 @@ class TestToolchainSync:
     def test_drift_gate(self, status: str | None, drifted: list[str], expected: int) -> None:
         if not shutil.which("jq"):
             pytest.skip("jq is required by the Ubuntu workflow")
-        script = textwrap.dedent(_sync_yml_text().rsplit("run: |\n", 1)[1])
+        drift_block = _sync_yml_text().split("name: Check toolchain source drift\n", 1)[1]
+        script = textwrap.dedent(drift_block.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
         # The workflow wraps the call in `env -u PYTHONOPTIMIZE uv ...`,
         # and `env` runs an executable, not a shell function (an exported
         # function does not survive `env` either): shadow uv with a stub
