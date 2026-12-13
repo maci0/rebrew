@@ -1753,12 +1753,6 @@ def _cache_doc_if_fresh(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] 
         # tell a same-size, same-mtime rewrite apart from the bytes the
         # entry was computed from, so an unstamped entry is a miss.
         return None
-    try:
-        import time as _time
-
-        now_ns = _time.time_ns()
-    except Exception:
-        return None
     # ``stamp`` is the newest watched-input stamp at compute time (for
     # extra_stats files; status-class keys carry their file stats in
     # the key itself, scanned below).  An entry computed from inputs
@@ -1782,8 +1776,17 @@ def _cache_doc_if_fresh(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] 
                 and type(_row[2]) is int
             ):
                 key_stamp = max(key_stamp, _row[1], _row[2])
-    if key_stamp and now_ns - key_stamp < 2_000_000_000:
-        return None
+    # Wall-clock age alone certifies a same-tick rewrite after a forward
+    # NTP/manual step (+1h ages a fresh stamp past the window);
+    # ``is_racy_stat``'s monotonic anchor keeps post-step stamps racy
+    # and fails closed on a broken clock, like the digest memo in
+    # ``metadata/files.py``.
+    if key_stamp:
+        try:
+            if _load_cmd_main("rebrew.utils", "is_racy_stat")(key_stamp):
+                return None
+        except Exception:
+            return None
     extra_stats = doc.get("extra_stats")
     if not isinstance(extra_stats, list):
         return None

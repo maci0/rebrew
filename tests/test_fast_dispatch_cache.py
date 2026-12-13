@@ -157,3 +157,38 @@ class TestFastDispatchCaches:
         assert app_main._fast_status_json(None) is True
         s2 = json.loads(capsys.readouterr().out)
         assert s2 == s1
+
+    def test_forward_wall_step_does_not_certify_fresh_cache_entry(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A +1h wall step must not age a same-tick stamp past the racy window.
+
+        The entry's stamp is the watched files' mtime at compute time; a
+        same-size/same-mtime rewrite inside the window is invisible to the
+        stat checks, so the racy window is the only guard. Wall-clock age
+        alone (+1h step) read as an hour of stability and served the stale
+        entry; ``is_racy_stat``'s monotonic anchor keeps it a miss.
+        """
+        import time
+
+        import rebrew.app.main as app_main
+        from rebrew import utils
+
+        base_wall = time.time_ns()
+        base_mono = time.monotonic_ns()
+        monkeypatch.setattr(utils, "_RACY_ANCHOR", (base_wall, base_mono))
+        cache_path = tmp_path / "cache.json"
+        cache_path.write_text(
+            json.dumps(
+                {
+                    "key": {"a": 1},
+                    "stamp": base_wall - 1_000_000_000,
+                    "extra_stats": [],
+                    "text": "hello",
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert app_main._cache_doc_if_fresh(cache_path, {"a": 1}) is None
+        monkeypatch.setattr(time, "time_ns", lambda: base_wall + 3600 * 10**9)
+        assert app_main._cache_doc_if_fresh(cache_path, {"a": 1}) is None
