@@ -129,17 +129,19 @@ def _merge_candidates(
     A pair qualifies when it shares a call edge (``"call"``) or a referenced
     string (``"string"``); a pair sharing both reports ``"call+string"``.
     """
+    if len(partition) < 2 or (not call_map and not func_strings):
+        return []
+    cluster_sets = [set(cluster) for cluster in partition]
     out: list[tuple[int, int, str]] = []
-    for i, (left_items, right_items) in enumerate(pairwise(partition)):
-        left = set(left_items)
-        right = set(right_items)
-        reasons: list[str] = []
-        if _shared_call_edge(left, right, call_map):
-            reasons.append("call")
-        if _shared_string(left, right, func_strings):
-            reasons.append("string")
-        if reasons:
-            out.append((i, i + 1, "+".join(reasons)))
+    for i, (left, right) in enumerate(pairwise(cluster_sets)):
+        has_call = bool(call_map) and _shared_call_edge(left, right, call_map)
+        has_str = bool(func_strings) and _shared_string(left, right, func_strings)
+        if has_call and has_str:
+            out.append((i, i + 1, "call+string"))
+        elif has_call:
+            out.append((i, i + 1, "call"))
+        elif has_str:
+            out.append((i, i + 1, "string"))
     return out
 
 
@@ -213,7 +215,9 @@ def search_partitions(
 
     def scored(partition: list[list[int]]) -> int:
         nonlocal compiles
-        key = _partition_key(partition)
+        # Every cluster in current and in _apply_merge/_apply_split candidates
+        # is already sorted, so avoid re-sorting every cluster per evaluation.
+        key = tuple(tuple(cluster) for cluster in partition)
         hit = memo.get(key)
         if hit is not None:
             return hit
@@ -228,7 +232,7 @@ def search_partitions(
     # The initial score is the fallback result, so it is never budget-aborted.
     current = [sorted(cluster) for cluster in initial]
     best, compiles = score_fn(current)
-    memo[_partition_key(current)] = best
+    memo[tuple(tuple(cluster) for cluster in current)] = best
     try:
         for sweep in range(max(1, max_passes)):
             changed = False
@@ -454,6 +458,24 @@ class _PartitionScorer:
         # re-reads and re-parses member files on every neighbour re-score.
         self._cluster_texts: dict[tuple[int, ...], str | None] = {}
         self._source_dirs: dict[int, Path] = {}
+        self._resolved_files: dict[str, Path | None] = {}
+        self._file_layouts: dict[str, tuple[bytes, list[Any]]] = {}
+        self._iat_region_loaded = False
+        self._iat_region: Any = None
+        self._target_bytes_cache: dict[tuple[int, int], bytes] = {}
+
+    def _resolve_member_path(self, raw_filepath: str) -> Path | None:
+        if raw_filepath in self._resolved_files:
+            return self._resolved_files[raw_filepath]
+        resolved = contained_path(self._source_roots, raw_filepath)
+        if resolved is None:
+            path = Path(raw_filepath)
+            if path.is_absolute():
+                path = resolved_path(path)
+                if path.is_relative_to(self._root_resolved):
+                    resolved = path
+        self._resolved_files[raw_filepath] = resolved
+        return resolved
 
     def _cluster_text(self, cluster: list[int]) -> str | None:
         """Merged TU text for *cluster*, or None when no source covers it."""
@@ -476,8 +498,6 @@ class _PartitionScorer:
             if name not in name_to_va:
                 name_to_va[name] = v
             names_by_filepath.setdefault(str(member.filepath), set()).add(name)
-        roots = self._source_roots
-        root_resolved = self._root_resolved
         empty_names: set[str] = set()
         for va in cluster:
             ann = self._annotations.get(va)
@@ -486,28 +506,25 @@ class _PartitionScorer:
             # The stored path is a display form (``../``-prefixed for shared
             # sources; an older absolute value resolves as itself). Re-root and
             # refuse anything outside the project's source trees.
-            resolved = contained_path(roots, ann.filepath)
-            if resolved is None:
-                path = Path(ann.filepath)
-                if not path.is_absolute():
-                    continue
-                path = resolved_path(path)
-                if not path.is_relative_to(root_resolved):
-                    continue
-            else:
-                path = resolved
+            path = self._resolve_member_path(str(ann.filepath))
+            if path is None:
+                continue
             key = str(path)
             if key not in seen_files:
                 seen_files.add(key)
-                try:
-                    text = read_compile_source(path)
-                except OSError as exc:
-                    # A dropped member scores the partial TU as complete:
-                    # a merge hiding the unreadable member reads like a
-                    # converged partition. Refuse; the run decided nothing
-                    # for this cluster.
-                    raise ValueError(f"merge-sweep: unreadable source {path}: {exc}") from exc
-                raw, spans = source_layout(text)
+                layout = self._file_layouts.get(key)
+                if layout is None:
+                    try:
+                        text = read_compile_source(path)
+                    except OSError as exc:
+                        # A dropped member scores the partial TU as complete:
+                        # a merge hiding the unreadable member reads like a
+                        # converged partition. Refuse; the run decided nothing
+                        # for this cluster.
+                        raise ValueError(f"merge-sweep: unreadable source {path}: {exc}") from exc
+                    layout = source_layout(text)
+                    self._file_layouts[key] = layout
+                raw, spans = layout
                 selected_names = names_by_filepath.get(str(ann.filepath), empty_names)
                 selected = [
                     span
@@ -641,7 +658,10 @@ class _PartitionScorer:
         )
         if obj_path is None:
             return 0, 1
-        iat_region = build_iat_region(self._cfg)
+        if not self._iat_region_loaded:
+            self._iat_region = build_iat_region(self._cfg)
+            self._iat_region_loaded = True
+        iat_region = self._iat_region
         scored: list[tuple[int, Any, str]] = []
         for va in members:
             ann = self._annotations[va]
@@ -664,18 +684,23 @@ class _PartitionScorer:
         )
         requests = [(va, ann.size) for va, ann, _symbol in scored]
         if unpatched:
-            try:
-                target_blobs = extract_bytes_many(self._cfg.target_binary, requests)
-            except ValueError:
-                # One member past the loader's per-read cap (a corrupt
-                # stored size) reads as no bytes for that member only,
-                # scored 0 below, instead of aborting the cluster score.
-                target_blobs = []
-                for va, size in requests:
-                    try:
-                        target_blobs.append(extract_raw_bytes(self._cfg.target_binary, va, size))
-                    except ValueError:
-                        target_blobs.append(b"")
+            missing = [req for req in requests if req not in self._target_bytes_cache]
+            if missing:
+                try:
+                    fetched = extract_bytes_many(self._cfg.target_binary, missing)
+                except ValueError:
+                    # One member past the loader's per-read cap (a corrupt
+                    # stored size) reads as no bytes for that member only,
+                    # scored 0 below, instead of aborting the cluster score.
+                    fetched = []
+                    for va, size in missing:
+                        try:
+                            fetched.append(extract_raw_bytes(self._cfg.target_binary, va, size))
+                        except ValueError:
+                            fetched.append(b"")
+                for req, blob in zip(missing, fetched, strict=True):
+                    self._target_bytes_cache[req] = blob
+            target_blobs = [self._target_bytes_cache[req] for req in requests]
         else:
             target_blobs = [extract_fn(self._cfg.target_binary, va, size) for va, size in requests]
         total = 0

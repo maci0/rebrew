@@ -175,22 +175,17 @@ class ParsedSource:
     text: str
     data: bytes
     tree: Any
-    #: Byte offset of every line start, built once so a rename over a large
-    #: file bisects per occurrence instead of rescanning from byte zero.
-    _line_starts: list[int] = field(init=False, repr=False, compare=False)
+    #: Byte offset of every line start, built lazily on first ``line_col`` call.
+    _line_starts: list[int] | None = field(init=False, repr=False, compare=False, default=None)
     #: Each macro body's comment and literal ranges (:func:`_opaque_spans`), by the body's byte
     #: range: a body holding a name many times (an X-macro table) is parsed once per rename.
     _macro_bodies: dict[tuple[int, int], tuple[_Spans, _Spans]] = field(
         init=False, repr=False, compare=False, default_factory=dict
     )
-
-    def __post_init__(self) -> None:
-        starts = [0]
-        pos = self.data.find(b"\n")
-        while pos >= 0:
-            starts.append(pos + 1)
-            pos = self.data.find(b"\n", pos + 1)
-        self._line_starts = starts
+    #: Cached ``_declaration_tokens`` lookups scoped to this immutable parse.
+    _decl_cache: dict[tuple[int, str, str, int | None, bool], list[tuple[int, str | None]]] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     @classmethod
     def parse(cls, text: str) -> ParsedSource:
@@ -204,8 +199,17 @@ class ParsedSource:
 
     def line_col(self, offset: int) -> tuple[int, int]:
         """1-based ``(line, column)`` for byte *offset*; column counts characters."""
-        index = bisect.bisect_right(self._line_starts, offset) - 1
-        line_start = self._line_starts[index]
+        starts = self._line_starts
+        if starts is None:
+            starts = [0]
+            data = self.data
+            pos = data.find(b"\n")
+            while pos >= 0:
+                starts.append(pos + 1)
+                pos = data.find(b"\n", pos + 1)
+            self._line_starts = starts
+        index = bisect.bisect_right(starts, offset) - 1
+        line_start = starts[index]
         return index + 1, len(self.data[line_start:offset].decode("utf-8", errors="replace")) + 1
 
 
@@ -321,6 +325,8 @@ def classify(src: ParsedSource, start: int, end: int, name: str) -> str:
 
 def occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
     """Every whole-word occurrence of *name* in *src*, classified."""
+    if not name or name.encode("utf-8", errors="surrogateescape") not in src.data:
+        return []
     out: list[Occurrence] = []
     for match in name_regex(name).finditer(src.data):
         start, end = match.span()
@@ -421,7 +427,8 @@ def _walk(node: Any) -> Iterator[Any]:
     while stack:
         current = stack.pop()
         yield current
-        stack.extend(reversed(current.children))
+        if current.named_child_count:
+            stack.extend(reversed(current.named_children))
 
 
 def _definitely_inactive(src: ParsedSource, node: Any) -> bool:
@@ -441,14 +448,25 @@ def _definitely_inactive(src: ParsedSource, node: Any) -> bool:
     return False
 
 
+_NON_FILE_SCOPE_CONTAINERS = frozenset(
+    {"function_definition", "compound_statement", "struct_specifier"}
+)
+
+
 def _iter_file_definitions(
     src: ParsedSource, target_name: str | None = None
 ) -> list[tuple[str, Definition]]:
     found: list[tuple[str, Definition]] = []
-    if target_name is not None and not name_regex(target_name).search(src.data):
+    if target_name is not None and (
+        target_name.encode("utf-8", errors="surrogateescape") not in src.data
+        or not name_regex(target_name).search(src.data)
+    ):
         return found
-    for node in _walk(src.tree.root_node):
-        if node.type == "function_definition":
+    stack = [src.tree.root_node]
+    while stack:
+        node = stack.pop()
+        ntype = node.type
+        if ntype == "function_definition":
             decl_name = declarator_name(node.child_by_field_name("declarator"), src)
             if decl_name and (target_name is None or decl_name == target_name):
                 found.append(
@@ -462,24 +480,33 @@ def _iter_file_definitions(
                         ),
                     )
                 )
-        elif node.type == "declaration" and _at_file_scope(node):
-            storage = _storage_classes(node, src)
-            is_static = "static" in storage
-            is_extern = "extern" in storage
-            line_no: int | None = None
-            inactive: bool | None = None
-            for declarator in node.children_by_field_name("declarator"):
-                if (is_extern and declarator.type != "init_declarator") or _declares_function(
-                    declarator
-                ):
-                    continue
-                decl_name = declarator_name(declarator, src)
-                if decl_name and (target_name is None or decl_name == target_name):
-                    if line_no is None:
-                        line_no = src.line_col(node.start_byte)[0]
-                    if inactive is None:
-                        inactive = _definitely_inactive(src, node)
-                    found.append((decl_name, Definition("variable", is_static, line_no, inactive)))
+            continue
+        if ntype == "declaration":
+            if _at_file_scope(node):
+                storage = _storage_classes(node, src)
+                is_static = "static" in storage
+                is_extern = "extern" in storage
+                line_no: int | None = None
+                inactive: bool | None = None
+                for declarator in node.children_by_field_name("declarator"):
+                    if (is_extern and declarator.type != "init_declarator") or _declares_function(
+                        declarator
+                    ):
+                        continue
+                    decl_name = declarator_name(declarator, src)
+                    if decl_name and (target_name is None or decl_name == target_name):
+                        if line_no is None:
+                            line_no = src.line_col(node.start_byte)[0]
+                        if inactive is None:
+                            inactive = _definitely_inactive(src, node)
+                        found.append(
+                            (decl_name, Definition("variable", is_static, line_no, inactive))
+                        )
+            continue
+        if ntype in _NON_FILE_SCOPE_CONTAINERS:
+            continue
+        if node.named_child_count:
+            stack.extend(reversed(node.named_children))
     return found
 
 
@@ -517,6 +544,8 @@ def declares_ordinary(src: ParsedSource, name: str) -> list[int]:
 
 def non_external_function_declarations(src: ParsedSource, name: str) -> list[int]:
     """Lines declaring *name* as anything except an external function, at any scope."""
+    if not name or name.encode("utf-8", errors="surrogateescape") not in src.data:
+        return []
     return [
         src.line_col(declarator.start_byte)[0]
         for node in _walk(src.tree.root_node)
@@ -542,7 +571,8 @@ def _declarator_name_span(declarator: Any, src: ParsedSource, name: str) -> tupl
             continue
         if node.type == "identifier" and src.node_text(node) == name:
             return node.start_byte, node.end_byte
-        stack.extend(node.children)
+        if node.named_child_count:
+            stack.extend(node.named_children)
     return None
 
 
@@ -556,8 +586,8 @@ def _collect_parameter_names(declarator: Any, src: ParsedSource, local: set[str]
             parameter = declarator_name(part.child_by_field_name("declarator"), src)
             if parameter:
                 local.add(parameter)
-        else:
-            stack.extend(part.children)
+        elif part.named_child_count:
+            stack.extend(part.named_children)
 
 
 def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]]:
@@ -568,6 +598,8 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
     file still names that function. The walk matches ``find_variable_roles``.
     """
     spans: set[tuple[int, int]] = set()
+    if not name or name.encode("utf-8", errors="surrogateescape") not in src.data:
+        return spans
     # Entries run in source order: a node with its scope's shadows, or a declared name (a str)
     # that turns local there. A stack, not a recursion: an expression chain is one tree level
     # per operator.
@@ -577,19 +609,21 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
         if isinstance(node, str):
             shadows.add(node)
             continue
-        if node.type.startswith("preproc_"):
-            if node.type in PREPROC_BRANCH_TYPES:
+        ntype = node.type
+        if ntype.startswith("preproc_"):
+            if ntype in PREPROC_BRANCH_TYPES:
                 blocked = {
                     node.child_by_field_name("condition"),
                     node.child_by_field_name("name"),
                 }
-                stack.extend(
-                    (child, shadows)
-                    for child in reversed(node.named_children)
-                    if child not in blocked
-                )
+                if node.named_child_count:
+                    stack.extend(
+                        (child, shadows)
+                        for child in reversed(node.named_children)
+                        if child not in blocked
+                    )
             continue
-        if node.type == "function_definition":
+        if ntype == "function_definition":
             local = set(shadows)
             declarator = node.child_by_field_name("declarator")
             _collect_parameter_names(declarator, src, local)
@@ -601,11 +635,12 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
             if body is not None:
                 stack.append((body, local))
             continue
-        if node.type in {"compound_statement", "for_statement"}:
-            local = set(shadows)
-            stack.extend((child, local) for child in reversed(node.named_children))
+        if ntype in {"compound_statement", "for_statement"}:
+            if node.named_child_count:
+                local = set(shadows)
+                stack.extend((child, local) for child in reversed(node.named_children))
             continue
-        if node.type == "declaration":
+        if ntype == "declaration":
             storage = _storage_classes(node, src)
             steps: list[tuple[Any, set[str]]] = []
             for declarator in node.children_by_field_name("declarator"):
@@ -622,10 +657,12 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                     steps.append((value, shadows))
             stack.extend(reversed(steps))
             continue
-        if node.type == "identifier" and src.node_text(node) == name and name not in shadows:
-            spans.add((node.start_byte, node.end_byte))
+        if ntype == "identifier":
+            if src.node_text(node) == name and name not in shadows:
+                spans.add((node.start_byte, node.end_byte))
             continue
-        stack.extend((child, shadows) for child in reversed(node.named_children))
+        if node.named_child_count:
+            stack.extend((child, shadows) for child in reversed(node.named_children))
     return spans
 
 
@@ -765,21 +802,41 @@ def _declaration_tokens(
     *,
     before: int | None = None,
     file_scope: bool = False,
+    path: str = "",
 ) -> list[tuple[int, str | None]]:
     """``(offset, type token)`` of each declaration of *name* under *scope*."""
+    cache_key = (scope.id, path, name, before, file_scope)
+    cached = src._decl_cache.get(cache_key)
+    if cached is not None:
+        return cached
     found: list[tuple[int, str | None]] = []
-    for node in _walk(scope):
-        if node.type not in ("declaration", "parameter_declaration"):
-            continue
+    name_bytes = name.encode("utf-8", errors="surrogateescape")
+    if name_bytes not in src.data[scope.start_byte : scope.end_byte]:
+        src._decl_cache[cache_key] = found
+        return found
+    stack = [scope]
+    while stack:
+        node = stack.pop()
         if before is not None and node.start_byte > before:
             continue
-        if file_scope and not _at_file_scope(node):
+        ntype = node.type
+        if ntype in ("declaration", "parameter_declaration"):
+            if not file_scope or _at_file_scope(node):
+                for declarator in node.children_by_field_name("declarator"):
+                    if declarator_name(declarator, src) == name:
+                        found.append(
+                            (
+                                node.start_byte,
+                                type_token(node.child_by_field_name("type"), src, anon_key),
+                            )
+                        )
+            if file_scope:
+                continue
+        elif file_scope and ntype in _NON_FILE_SCOPE_CONTAINERS:
             continue
-        for declarator in node.children_by_field_name("declarator"):
-            if declarator_name(declarator, src) == name:
-                found.append(
-                    (node.start_byte, type_token(node.child_by_field_name("type"), src, anon_key))
-                )
+        if node.named_child_count:
+            stack.extend(reversed(node.named_children))
+    src._decl_cache[cache_key] = found
     return found
 
 
@@ -799,15 +856,18 @@ def _identifier_record(
     name = src.node_text(ident)
     function = next((a for a in _ancestors(ident) if a.type == "function_definition"), None)
     if function is not None:
-        local = _declaration_tokens(function, name, src, anon_key, before=ident.start_byte)
+        local = _declaration_tokens(
+            function, name, src, anon_key, before=ident.start_byte, path=path
+        )
         if local:
             return index.resolve(max(local, key=lambda item: item[0])[1], path)
     root = src.tree.root_node
-    file_level = _declaration_tokens(root, name, src, anon_key, file_scope=True)
+    file_level = _declaration_tokens(root, name, src, anon_key, file_scope=True, path=path)
     if file_level:
         return index.resolve(max(file_level, key=lambda item: item[0])[1], path)
     anywhere = {
-        index.resolve(token, path) for _off, token in _declaration_tokens(root, name, src, anon_key)
+        index.resolve(token, path)
+        for _off, token in _declaration_tokens(root, name, src, anon_key, path=path)
     }
     if len(anywhere) == 1:
         return next(iter(anywhere))
@@ -976,19 +1036,31 @@ def _designated_record(node: Any, path: str, src: ParsedSource, index: TypeIndex
 
 def file_scope_type(src: ParsedSource, path: str, name: str) -> list[str | None]:
     """Type tokens of every file-scope declaration or definition of *name*."""
+    if not name or name.encode("utf-8", errors="surrogateescape") not in src.data:
+        return []
 
     def anon_key(n: Any) -> str:
         return f"anon:{path}:{n.start_byte}"
 
     tokens: list[str | None] = []
-    for node in _walk(src.tree.root_node):
-        if node.type == "function_definition":
+    stack = [src.tree.root_node]
+    while stack:
+        node = stack.pop()
+        ntype = node.type
+        if ntype == "function_definition":
             if declarator_name(node.child_by_field_name("declarator"), src) == name:
                 tokens.append(type_token(node.child_by_field_name("type"), src, anon_key))
-        elif node.type == "declaration" and _at_file_scope(node):
-            for declarator in node.children_by_field_name("declarator"):
-                if declarator_name(declarator, src) == name:
-                    tokens.append(type_token(node.child_by_field_name("type"), src, anon_key))
+            continue
+        if ntype == "declaration":
+            if _at_file_scope(node):
+                for declarator in node.children_by_field_name("declarator"):
+                    if declarator_name(declarator, src) == name:
+                        tokens.append(type_token(node.child_by_field_name("type"), src, anon_key))
+            continue
+        if ntype in _NON_FILE_SCOPE_CONTAINERS:
+            continue
+        if node.named_child_count:
+            stack.extend(reversed(node.named_children))
     return tokens
 
 
@@ -1024,11 +1096,18 @@ def _captured_by_macro_parameter(
 
     The renamed use would then read the parameter, changing every expansion.
     """
+    if (
+        not spans
+        or b"define" not in src.data
+        or new_name.encode("utf-8", errors="surrogateescape") not in src.data
+    ):
+        return False
     pending = [src.tree.root_node]
     while pending:
         node = pending.pop()
         if node.type != "preproc_function_def":
-            pending.extend(node.children)
+            if node.named_child_count:
+                pending.extend(node.named_children)
             continue
         params, body = node.child_by_field_name("parameters"), node.child_by_field_name("value")
         if (
@@ -1036,7 +1115,7 @@ def _captured_by_macro_parameter(
             and body is not None
             and any(
                 child.type == "identifier" and src.node_text(child) == new_name
-                for child in params.children
+                for child in params.named_children
             )
             and any(body.start_byte <= start < body.end_byte for start, _end in spans)
         ):

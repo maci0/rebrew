@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 lazy import hashlib
 lazy import json
 lazy import os
@@ -75,12 +75,36 @@ class ContractSite:
     conditional: bool
 
 
+_CONDITIONAL_PREPROC_TYPES = frozenset(
+    {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}
+)
+_UNSET_GUARD: Any = object()
+
+
+def _site_dict(site: ContractSite) -> dict[str, Any]:
+    return {
+        "name": site.name,
+        "kind": site.kind,
+        "file": site.file,
+        "context": site.context,
+        "line": site.line,
+        "start": site.start,
+        "end": site.end,
+        "prototype": site.prototype,
+        "key": site.key,
+        "definition": site.definition,
+        "static": site.static,
+        "conditional": site.conditional,
+    }
+
+
 def _nodes(node: Any) -> Any:
     pending = [node]
     while pending:
         current = pending.pop()
         yield current
-        pending.extend(reversed(current.named_children))
+        if current.named_child_count:
+            pending.extend(reversed(current.named_children))
 
 
 def _header_guard(node: Any, path: Path) -> bool:
@@ -104,66 +128,125 @@ def _header_guard(node: Any, path: Path) -> bool:
     )
 
 
-def _conditional(node: Any, path: Path) -> bool:
+def _header_guard_id(root_node: Any, path: Path) -> int | None:
+    """Return the node id of *path*'s single outer header guard, or None."""
+    if not is_folded_suffix(path, ".h"):
+        return None
+    roots = [child for child in root_node.named_children if child.type != "comment"]
+    if len(roots) != 1:
+        return None
+    node = roots[0]
+    if (
+        node.type != "preproc_ifdef"
+        or not node.text.startswith(b"#ifndef")
+        or node.child_by_field_name("alternative") is not None
+    ):
+        return None
+    name = node.child_by_field_name("name")
+    if name is None:
+        return None
+    for child in node.named_children:
+        if child.type == "preproc_def":
+            def_name = child.child_by_field_name("name")
+            return node.id if def_name is not None and def_name.text == name.text else None
+    return None
+
+
+def _conditional(node: Any, path: Path, *, guard_id: Any = _UNSET_GUARD) -> bool:
     parent = node.parent
+    if guard_id is _UNSET_GUARD:
+        while parent is not None:
+            if parent.type in _CONDITIONAL_PREPROC_TYPES and not _header_guard(parent, path):
+                return True
+            parent = parent.parent
+        return False
     while parent is not None:
-        if parent.type in {
-            "preproc_if",
-            "preproc_ifdef",
-            "preproc_else",
-            "preproc_elif",
-        } and not _header_guard(parent, path):
+        if parent.type in _CONDITIONAL_PREPROC_TYPES and parent.id != guard_id:
             return True
         parent = parent.parent
     return False
 
 
+def _extract_function_site(
+    node: Any,
+    path: Path,
+    path_str: str,
+    context_str: str,
+    parsed: ParsedSource,
+    guard_id: int | None,
+) -> ContractSite | None:
+    declarators = node.children_by_field_name("declarator")
+    if len(declarators) != 1 or not declares_function(declarators[0]):
+        return None
+    name = declarator_name(declarators[0], parsed)
+    if not name:
+        return None
+    body = node.child_by_field_name("body")
+    end = body.start_byte if body is not None else node.end_byte
+    proto = (
+        parsed.data[node.start_byte : end]
+        .decode("utf-8", errors="surrogateescape")
+        .strip()
+        .rstrip(";")
+    )
+    key = prototype_type_key(proto)
+    if not key:
+        return None
+    for storage in ("extern ", "static ", "inline "):
+        key = key.removeprefix(storage)
+    return ContractSite(
+        name,
+        "function",
+        path_str,
+        context_str,
+        node.start_point[0] + 1,
+        node.start_byte,
+        end,
+        proto,
+        key,
+        body is not None,
+        any(
+            c.type == "storage_class_specifier" and parsed.node_text(c) == "static"
+            for c in node.named_children
+        ),
+        _conditional(node, path, guard_id=guard_id),
+    )
+
+
 def _functions(
-    path: Path, context: Path, text: str, parsed: ParsedSource | None = None
+    path: Path,
+    context: Path,
+    text: str,
+    parsed: ParsedSource | None = None,
+    *,
+    fn_nodes: list[Any] | None = None,
+    guard_id: Any = _UNSET_GUARD,
+    target_name: str | None = None,
 ) -> list[ContractSite]:
     # Whole-tree callers already parsed *text* for include/call extraction;
     # re-parsing here cost one extra tree-sitter parse per file.
     if parsed is None:
         parsed = ParsedSource.parse(text)
-    sites = []
-    for node in _nodes(parsed.tree.root_node):
-        if node.type not in {"function_definition", "declaration"}:
-            continue
-        declarators = node.children_by_field_name("declarator")
-        if len(declarators) != 1 or not declares_function(declarators[0]):
-            continue
-        name = declarator_name(declarators[0], parsed)
-        body = node.child_by_field_name("body")
-        end = body.start_byte if body is not None else node.end_byte
-        proto = (
-            parsed.data[node.start_byte : end]
-            .decode("utf-8", errors="surrogateescape")
-            .strip()
-            .rstrip(";")
-        )
-        key = prototype_type_key(proto)
-        if name and key:
-            for storage in ("extern ", "static ", "inline "):
-                key = key.removeprefix(storage)
-            sites.append(
-                ContractSite(
-                    name,
-                    "function",
-                    str(path),
-                    str(context),
-                    node.start_point[0] + 1,
-                    node.start_byte,
-                    end,
-                    proto,
-                    key,
-                    body is not None,
-                    any(
-                        c.type == "storage_class_specifier" and parsed.node_text(c) == "static"
-                        for c in node.named_children
-                    ),
-                    _conditional(node, path),
-                )
-            )
+    root = parsed.tree.root_node
+    resolved_guard = _header_guard_id(root, path) if guard_id is _UNSET_GUARD else guard_id
+    path_str = str(path)
+    context_str = str(context)
+    sites: list[ContractSite] = []
+    candidates = (
+        fn_nodes
+        if fn_nodes is not None
+        else (n for n in _nodes(root) if n.type in {"function_definition", "declaration"})
+    )
+    for node in candidates:
+        if target_name is not None:
+            declarators = node.children_by_field_name("declarator")
+            if len(declarators) != 1 or not declares_function(declarators[0]):
+                continue
+            if declarator_name(declarators[0], parsed) != target_name:
+                continue
+        site = _extract_function_site(node, path, path_str, context_str, parsed, resolved_guard)
+        if site is not None:
+            sites.append(site)
     return sites
 
 
@@ -419,73 +502,149 @@ _RECORD_SPECIFIERS = frozenset({"struct_specifier", "union_specifier", "enum_spe
 
 
 def _resolved_contract_sites(
-    sites: list[ContractSite], contexts: dict[Path, set[Path]], texts: dict[Path, str]
+    sites: list[ContractSite],
+    contexts: dict[Path, set[Path]],
+    texts: dict[Path, str],
+    *,
+    parsed_by_path: dict[Path, ParsedSource] | None = None,
 ) -> tuple[list[ContractSite], list[dict[str, Any]]]:
     aliases: dict[str, dict[str, set[str]]] = {}
     callbacks: dict[tuple[str, str, str], tuple[bytes, int, int]] = {}
     selected_units = {site.context for site in sites}
     for path, units in contexts.items():
-        units = {unit for unit in units if str(unit) in selected_units}
-        if not units:
+        unit_strs = [str(unit) for unit in units if str(unit) in selected_units]
+        if not unit_strs:
             continue
-        parsed = ParsedSource.parse(texts[path])
-        for node in _nodes(parsed.tree.root_node):
-            if node.type != "type_definition":
+        text = texts[path]
+        if "typedef" not in text:
+            continue
+        parsed = parsed_by_path.get(path) if parsed_by_path is not None else None
+        if parsed is None:
+            parsed = ParsedSource.parse(text)
+        root = parsed.tree.root_node
+        guard_id = _header_guard_id(root, path)
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            ntype = node.type
+            if ntype == "function_definition":
+                continue
+            if ntype == "type_definition":
+                for declarator in node.children_by_field_name("declarator"):
+                    name = declarator_name(declarator, parsed)
+                    if not name:
+                        continue
+                    declaration = (
+                        parsed.node_text(node).removeprefix("typedef").lstrip().rstrip(";")
+                    )
+                    value = type_from_declaration(declaration, name) or ""
+                    callback = None
+                    kind = node.child_by_field_name("type")
+                    if kind is not None and kind.type in _RECORD_SPECIFIERS:
+                        tag = kind.child_by_field_name("name")
+                        if tag is not None:
+                            record = (
+                                kind.type.removesuffix("_specifier") + " " + parsed.node_text(tag)
+                            )
+                            declaration = (
+                                parsed.data[node.start_byte : kind.start_byte]
+                                + record.encode("utf-8", errors="surrogateescape")
+                                + parsed.data[kind.end_byte : node.end_byte]
+                            ).decode("utf-8", errors="surrogateescape")
+                            declaration = declaration.removeprefix("typedef").lstrip().rstrip(";")
+                            value = type_from_declaration(declaration, name) or ""
+                        else:
+                            value = ""
+                    if "(" in value:
+                        span = prototype_name_span(declaration)
+                        key = prototype_type_key(f"void callback_type({declaration});")
+                        if (
+                            span is not None
+                            and span[0] == name
+                            and key is not None
+                            and not declares_function(declarator)
+                            and any(n.type == "pointer_declarator" for n in _nodes(declarator))
+                        ):
+                            value = key[len("void(") : -1]
+                            callback = (
+                                declaration.encode("utf-8", errors="surrogateescape"),
+                                span[1],
+                                span[2],
+                            )
+                        else:
+                            value = ""
+                    if _conditional(node, path, guard_id=guard_id) or any(
+                        token in value for token in ("[", "{")
+                    ):
+                        value = ""
+                    for unit_str in unit_strs:
+                        aliases.setdefault(unit_str, {}).setdefault(name, set()).add(value)
+                        if callback is not None and value:
+                            callbacks.setdefault((unit_str, name, value), callback)
+                continue
+            if node.named_child_count:
+                pending.extend(reversed(node.named_children))
+
+    # Memoize ParsedSource + type_identifier extraction per unique prototype string
+    # so a header declaration seen across N translation units is parsed once, not N times.
+    proto_idents_cache: dict[
+        str, tuple[bytes, list[tuple[str, int, int, bool, int, int, bytes]]]
+    ] = {}
+    key_cache: dict[tuple[str, str, str], str | None] = {}
+    empty_aliases: dict[str, set[str]] = {}
+    empty_set: set[str] = set()
+
+    def _get_proto_idents(
+        src_text: str,
+    ) -> tuple[bytes, list[tuple[str, int, int, bool, int, int, bytes]]]:
+        hit = proto_idents_cache.get(src_text)
+        if hit is not None:
+            return hit
+        parsed_proto = ParsedSource.parse(src_text.rstrip(";") + ";")
+        idents: list[tuple[str, int, int, bool, int, int, bytes]] = []
+        for node in _nodes(parsed_proto.tree.root_node):
+            if node.type != "type_identifier":
                 continue
             parent = node.parent
-            while parent is not None and parent.type != "function_definition":
-                parent = parent.parent
-            if parent is not None:
+            if parent.type in _RECORD_SPECIFIERS:
                 continue
-            for declarator in node.children_by_field_name("declarator"):
-                name = declarator_name(declarator, parsed)
-                if not name:
-                    continue
-                declaration = parsed.node_text(node).removeprefix("typedef").lstrip().rstrip(";")
-                value = type_from_declaration(declaration, name) or ""
-                callback = None
-                kind = node.child_by_field_name("type")
-                if kind is not None and kind.type in _RECORD_SPECIFIERS:
-                    tag = kind.child_by_field_name("name")
-                    if tag is not None:
-                        record = kind.type.removesuffix("_specifier") + " " + parsed.node_text(tag)
-                        declaration = (
-                            parsed.data[node.start_byte : kind.start_byte]
-                            + record.encode("utf-8", errors="surrogateescape")
-                            + parsed.data[kind.end_byte : node.end_byte]
-                        ).decode("utf-8", errors="surrogateescape")
-                        declaration = declaration.removeprefix("typedef").lstrip().rstrip(";")
-                        value = type_from_declaration(declaration, name) or ""
-                    else:
-                        value = ""
-                if "(" in value:
-                    span = prototype_name_span(declaration)
-                    key = prototype_type_key(f"void callback_type({declaration});")
-                    if (
-                        span is not None
-                        and span[0] == name
-                        and key is not None
-                        and not declares_function(declarator)
-                        and any(n.type == "pointer_declarator" for n in _nodes(declarator))
-                    ):
-                        value = key[len("void(") : -1]
-                        callback = (
-                            declaration.encode("utf-8", errors="surrogateescape"),
-                            span[1],
-                            span[2],
-                        )
-                    else:
-                        value = ""
-                if _conditional(node, path) or any(token in value for token in ("[", "{")):
-                    value = ""
-                for unit in units:
-                    aliases.setdefault(str(unit), {}).setdefault(name, set()).add(value)
-                    if callback is not None and value:
-                        callbacks.setdefault((str(unit), name, value), callback)
-    resolved = []
-    unknown = []
+            ident_name = parsed_proto.node_text(node)
+            is_cb_param = False
+            p_start = 0
+            p_end = 0
+            decl_bytes = b""
+            if parent.type == "parameter_declaration":
+                declarator = parent.child_by_field_name("declarator")
+                if (
+                    declarator is not None
+                    and declarator.type == "identifier"
+                    and not any(c.type == "type_qualifier" for c in parent.named_children)
+                ):
+                    is_cb_param = True
+                    p_start = parent.start_byte
+                    p_end = parent.end_byte
+                    decl_bytes = declarator.text
+            idents.append(
+                (
+                    ident_name,
+                    node.start_byte,
+                    node.end_byte,
+                    is_cb_param,
+                    p_start,
+                    p_end,
+                    decl_bytes,
+                )
+            )
+        entry = (parsed_proto.data, idents)
+        proto_idents_cache[src_text] = entry
+        return entry
+
+    resolved: list[ContractSite] = []
+    unknown: list[dict[str, Any]] = []
     for site in sites:
         source = site.prototype
+        ctx = site.context
+        ctx_aliases = aliases.get(ctx, empty_aliases)
         seen: set[str] = set()
         uncertain: set[str] = set()
         for _depth in range(16):
@@ -493,43 +652,45 @@ def _resolved_contract_sites(
                 uncertain.add("cyclic typedef")
                 break
             seen.add(source)
-            parsed = ParsedSource.parse(source.rstrip(";") + ";")
-            edits = []
-            for node in _nodes(parsed.tree.root_node):
-                if node.type != "type_identifier" or node.parent.type in _RECORD_SPECIFIERS:
-                    continue
-                name = parsed.node_text(node)
-                values = aliases.get(site.context, {}).get(name, set())
-                if len(values) != 1 or not next(iter(values), ""):
-                    uncertain.add(name)
+            raw, idents = _get_proto_idents(source)
+            if not idents:
+                break
+            edits: list[tuple[int, int, bytes]] = []
+            for (
+                ident_name,
+                n_start,
+                n_end,
+                is_cb_param,
+                p_start,
+                p_end,
+                decl_bytes,
+            ) in idents:
+                values = ctx_aliases.get(ident_name, empty_set)
+                if len(values) != 1:
+                    uncertain.add(ident_name)
                     continue
                 value = next(iter(values))
-                callback = callbacks.get((site.context, name, value))
+                if not value:
+                    uncertain.add(ident_name)
+                    continue
+                callback = callbacks.get((ctx, ident_name, value))
                 if callback is not None:
-                    parent = node.parent
-                    declarator = parent.child_by_field_name("declarator")
-                    if (
-                        parent.type != "parameter_declaration"
-                        or declarator is None
-                        or declarator.type != "identifier"
-                        or any(c.type == "type_qualifier" for c in parent.named_children)
-                    ):
-                        uncertain.add(name)
+                    if not is_cb_param:
+                        uncertain.add(ident_name)
                         continue
                     template, start, end = callback
-                    replacement = template[:start] + declarator.text + template[end:]
-                    edits.append((parent.start_byte, parent.end_byte, replacement))
+                    replacement = template[:start] + decl_bytes + template[end:]
+                    edits.append((p_start, p_end, replacement))
                 else:
                     edits.append(
                         (
-                            node.start_byte,
-                            node.end_byte,
+                            n_start,
+                            n_end,
                             value.encode("utf-8", errors="surrogateescape"),
                         )
                     )
             if not edits:
                 break
-            raw = parsed.data
             parts_td: list[bytes] = []
             pos = 0
             for start, end, replacement_bytes in sorted(edits):
@@ -545,22 +706,47 @@ def _resolved_contract_sites(
         if uncertain:
             unknown.append(
                 {
-                    "context": site.context,
+                    "context": ctx,
                     "file": site.file,
                     "name": site.name,
                     "reason": "unresolved context-specific typedef",
                     "types": sorted(uncertain),
                 }
             )
-        key = (
-            prototype_type_key(source)
-            if site.kind == "function"
-            else type_from_declaration(source, site.name)
-        )
-        if key:
-            for storage in ("extern ", "static ", "inline "):
-                key = key.removeprefix(storage)
-            site = replace(site, key="".join(key.split()) if site.kind == "object" else key)
+        if source == site.prototype and site.kind == "function":
+            resolved.append(site)
+            continue
+        cache_key = (site.kind, site.name, source)
+        if cache_key in key_cache:
+            resolved_key = key_cache[cache_key]
+        else:
+            raw_key = (
+                prototype_type_key(source)
+                if site.kind == "function"
+                else type_from_declaration(source, site.name)
+            )
+            if raw_key:
+                for storage in ("extern ", "static ", "inline "):
+                    raw_key = raw_key.removeprefix(storage)
+                resolved_key = "".join(raw_key.split()) if site.kind == "object" else raw_key
+            else:
+                resolved_key = None
+            key_cache[cache_key] = resolved_key
+        if resolved_key and resolved_key != site.key:
+            site = ContractSite(
+                site.name,
+                site.kind,
+                site.file,
+                site.context,
+                site.line,
+                site.start,
+                site.end,
+                site.prototype,
+                resolved_key,
+                site.definition,
+                site.static,
+                site.conditional,
+            )
         resolved.append(site)
     return resolved, unknown
 
@@ -649,26 +835,32 @@ def _audit_contracts(
     sites: list[ContractSite] = []
     calls: list[dict[str, Any]] = []
     source_texts: dict[Path, str] = {}
+    parsed_by_path: dict[Path, ParsedSource] = {}
     direct_includes: dict[tuple[str, str], int] = {}
     for path, units in contexts.items():
         before, text, _encoding = read_source_bytes_text(path)
-        input_hashes[str(path)] = hashlib.sha256(before).hexdigest()
+        path_str = str(path)
+        input_hashes[path_str] = hashlib.sha256(before).hexdigest()
         source_texts[path] = text
         parsed = ParsedSource.parse(text)
-        if parsed.tree.root_node.has_error:
+        parsed_by_path[path] = parsed
+        root = parsed.tree.root_node
+        sorted_units = sorted(units)
+        unit_strs = [str(unit) for unit in sorted_units]
+        if root.has_error:
             unknown.extend(
                 {
-                    "context": str(unit),
-                    "file": str(path),
+                    "context": unit_str,
+                    "file": path_str,
                     "reason": "C syntax contains parse errors or missing tokens",
                 }
-                for unit in sorted(units)
+                for unit_str in unit_strs
             )
         # Absence skips extraction only: closure, parse, typedef and snapshot checks stay.
         if name is not None and name not in text:
             continue
         if path in units:
-            for node in parsed.tree.root_node.named_children:
+            for node in root.named_children:
                 if node.type != "preproc_include":
                     continue
                 include = node.child_by_field_name("path")
@@ -677,108 +869,156 @@ def _audit_contracts(
                     included = resolved_path(path.parent / spelling)
                     if included in contexts and path in contexts[included]:
                         direct_includes.setdefault(
-                            (str(path), str(included)), node.start_point[0] + 1
+                            (path_str, str(included)), node.start_point[0] + 1
                         )
-        function_sites = _functions(path, path, text, parsed)
-        if name is not None:
-            function_sites = [site for site in function_sites if site.name == name]
+        guard_id = _header_guard_id(root, path)
+        fn_nodes: list[Any] = []
+        declarations_by_line: dict[int, list[Any]] = {}
+        multiple_count = 0
+        call_templates: list[dict[str, Any]] = []
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            ntype = node.type
+            if ntype == "function_definition":
+                fn_nodes.append(node)
+            elif ntype == "declaration":
+                declarations_by_line.setdefault(node.start_point[0] + 1, []).append(node)
+                declarators = node.children_by_field_name("declarator")
+                n_decl = len(declarators)
+                if n_decl == 1:
+                    fn_nodes.append(node)
+                elif (
+                    n_decl > 1
+                    and any(declares_function(d) for d in declarators)
+                    and (
+                        name is None or any(declarator_name(d, parsed) == name for d in declarators)
+                    )
+                ):
+                    multiple_count += 1
+            elif ntype == "call_expression":
+                callee = node.child_by_field_name("function")
+                if callee is not None and callee.type == "identifier":
+                    symbol = parsed.node_text(callee)
+                    if name is None or symbol == name:
+                        arguments = node.child_by_field_name("arguments")
+                        parent = node.parent
+                        while parent is not None and parent.type == "parenthesized_expression":
+                            parent = parent.parent
+                        if arguments is not None:
+                            arg_children = arguments.named_children
+                            arg_texts = [parsed.node_text(arg) for arg in arg_children]
+                            arg_kinds = [arg.type for arg in arg_children]
+                        else:
+                            arg_texts = []
+                            arg_kinds = []
+                        call_templates.append(
+                            {
+                                "name": symbol,
+                                "file": path_str,
+                                "line": node.start_point[0] + 1,
+                                "return_used": parent is not None
+                                and parent.type != "expression_statement",
+                                "arguments": arg_texts,
+                                "argument_kinds": arg_kinds,
+                                "conditional": _conditional(node, path, guard_id=guard_id),
+                            }
+                        )
+            if node.named_child_count:
+                pending.extend(reversed(node.named_children))
+        function_sites = _functions(
+            path, path, text, parsed, fn_nodes=fn_nodes, guard_id=guard_id, target_name=name
+        )
         variables = list(find_extern_variables(text, include_definitions=True))
         if name is not None:
             variables = [variable for variable in variables if variable.name == name]
-        nodes = list(_nodes(parsed.tree.root_node))
-        declarations = [n for n in nodes if n.type == "declaration"]
         non_external = bool(name and non_external_function_declarations(parsed, name))
-        multiple = [
-            declaration
-            for declaration in declarations
-            if len(declaration.children_by_field_name("declarator")) > 1
-            and any(declares_function(d) for d in declaration.children_by_field_name("declarator"))
-            and (
-                name is None
-                or any(
-                    declarator_name(d, parsed) == name
-                    for d in declaration.children_by_field_name("declarator")
+        variable_templates: list[ContractSite] = []
+        for variable in variables:
+            candidates = declarations_by_line.get(variable.line, [])
+            static = bool(
+                candidates
+                and any(
+                    c.type == "storage_class_specifier" and parsed.node_text(c) == "static"
+                    for c in candidates[0].named_children
                 )
             )
-        ]
-        call_templates = []
-        for node in nodes:
-            if node.type != "call_expression":
-                continue
-            callee = node.child_by_field_name("function")
-            arguments = node.child_by_field_name("arguments")
-            if callee is None or callee.type != "identifier":
-                continue
-            symbol = parsed.node_text(callee)
-            if name is not None and symbol != name:
-                continue
-            parent = node.parent
-            while parent is not None and parent.type == "parenthesized_expression":
-                parent = parent.parent
-            call_templates.append(
-                {
-                    "name": symbol,
-                    "file": str(path),
-                    "line": node.start_point[0] + 1,
-                    "return_used": parent is not None and parent.type != "expression_statement",
-                    "arguments": [parsed.node_text(arg) for arg in arguments.named_children]
-                    if arguments
-                    else [],
-                    "argument_kinds": [arg.type for arg in arguments.named_children]
-                    if arguments
-                    else [],
-                    "conditional": _conditional(node, path),
-                }
+            variable_templates.append(
+                ContractSite(
+                    variable.name,
+                    "object",
+                    path_str,
+                    path_str,
+                    variable.line,
+                    0,
+                    0,
+                    variable.declaration,
+                    "".join(variable.type_str.split()),
+                    variable.is_definition,
+                    static,
+                    _conditional(candidates[0], path, guard_id=guard_id) if candidates else True,
+                )
             )
-        declarations_by_line: dict[int, list[Any]] = {}
-        for declaration in declarations:
-            declarations_by_line.setdefault(declaration.start_point[0] + 1, []).append(declaration)
-        for unit in sorted(units):
-            sites.extend(replace(site, context=str(unit)) for site in function_sites)
+        for unit_str in unit_strs:
+            for site in function_sites:
+                sites.append(
+                    site
+                    if site.context == unit_str
+                    else ContractSite(
+                        site.name,
+                        site.kind,
+                        site.file,
+                        unit_str,
+                        site.line,
+                        site.start,
+                        site.end,
+                        site.prototype,
+                        site.key,
+                        site.definition,
+                        site.static,
+                        site.conditional,
+                    )
+                )
             if non_external:
                 unknown.append(
                     {
-                        "context": str(unit),
-                        "file": str(path),
+                        "context": unit_str,
+                        "file": path_str,
                         "reason": "selected name has a non-external-function declaration",
                     }
                 )
-            for _declaration in multiple:
+            for _ in range(multiple_count):
                 unknown.append(
                     {
-                        "context": str(unit),
-                        "file": str(path),
+                        "context": unit_str,
+                        "file": path_str,
                         "reason": "multi-declarator function declaration requires explicit review",
                     }
                 )
-            for variable in variables:
-                candidates = declarations_by_line.get(variable.line, [])
-                static = bool(
-                    candidates
-                    and any(
-                        c.type == "storage_class_specifier" and parsed.node_text(c) == "static"
-                        for c in candidates[0].named_children
-                    )
-                )
+            for vsite in variable_templates:
                 sites.append(
-                    ContractSite(
-                        variable.name,
-                        "object",
-                        str(path),
-                        str(unit),
-                        variable.line,
-                        0,
-                        0,
-                        variable.declaration,
-                        "".join(variable.type_str.split()),
-                        variable.is_definition,
-                        static,
-                        _conditional(candidates[0], path) if candidates else True,
+                    vsite
+                    if vsite.context == unit_str
+                    else ContractSite(
+                        vsite.name,
+                        vsite.kind,
+                        vsite.file,
+                        unit_str,
+                        vsite.line,
+                        vsite.start,
+                        vsite.end,
+                        vsite.prototype,
+                        vsite.key,
+                        vsite.definition,
+                        vsite.static,
+                        vsite.conditional,
                     )
                 )
-            calls.extend({**call, "context": str(unit)} for call in call_templates)
+            calls.extend({**call, "context": unit_str} for call in call_templates)
     selected_sites = [site for site in sites if name is None or site.name == name]
-    sites, unresolved = _resolved_contract_sites(selected_sites, contexts, source_texts)
+    sites, unresolved = _resolved_contract_sites(
+        selected_sites, contexts, source_texts, parsed_by_path=parsed_by_path
+    )
     unknown.extend(unresolved)
     groups: dict[tuple[str, str, str], list[ContractSite]] = {}
     internal = {(site.kind, site.name, site.context) for site in sites if site.static}
@@ -812,7 +1052,7 @@ def _audit_contracts(
                     "name": symbol,
                     "differences": ["linkage"],
                     "severity": "error",
-                    "sites": [asdict(site) for site in claims],
+                    "sites": [_site_dict(site) for site in claims],
                 }
             )
     for (kind, symbol, _scope), claims in sorted(groups.items()):
@@ -841,7 +1081,7 @@ def _audit_contracts(
                     for d in differences
                 )
                 else "error",
-                "sites": [asdict(site) for site in claims],
+                "sites": [_site_dict(site) for site in claims],
             }
         )
     if any(input_digest(Path(path)) != digest for path, digest in input_hashes.items()):
@@ -851,7 +1091,7 @@ def _audit_contracts(
         "source_units": source_units,
         "target": cfg.target_name,
         "findings": findings,
-        "sites": [asdict(site) for site in sites if name is None or site.name == name],
+        "sites": [_site_dict(site) for site in sites if name is None or site.name == name],
         "header_duplicates": _header_duplicates(sites, unknown, direct_includes),
         "calls": [call for call in calls if name is None or call["name"] == name],
         "unknown": unknown,

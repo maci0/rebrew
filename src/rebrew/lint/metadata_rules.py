@@ -688,6 +688,8 @@ def check_W031_metadata_store(
     _win_reserved_search = _WIN_RESERVED_SEARCH
 
     _safe_file_seen: set[str] = set()
+    _valid_stamps: set[str] = set()
+    _valid_ident_mods: set[str] = set()
 
     def _is_safe_ident_file(v: str) -> bool:
         if v in _safe_file_seen:
@@ -702,6 +704,14 @@ def check_W031_metadata_store(
             return True
         return False
 
+    def _is_valid_utc_stamp(v: str) -> bool:
+        if v in _valid_stamps:
+            return True
+        if _utc_safe_stamp_match(v) is not None:
+            _valid_stamps.add(v)
+            return True
+        return False
+
     _history_event_keys = frozenset({"old_status", "new_status", "changed_at", "updated_by"})
     _history_statuses = frozenset(KNOWN_STATUSES) | {"UNKNOWN", ""}
     _all_verif_statuses = frozenset(KNOWN_STATUSES) | frozenset(DATA_STATUSES)
@@ -709,6 +719,10 @@ def check_W031_metadata_store(
     _verif_non_str = frozenset(
         {"similarity", "aligned_pairs", "target_instructions", "candidate_instructions", "hunks"}
     )
+    _verif_common_str_keys = frozenset(
+        {"status", "writer", "input_hash", "measured_at", "linked_image"}
+    )
+    _verif_common_with_sim_keys = _verif_common_str_keys | {"similarity"}
     _bh_event_keys = frozenset(
         {"action", "reason", "changed_at", "previous", "replacement", "counterpart_va"}
     )
@@ -764,10 +778,15 @@ def check_W031_metadata_store(
         {"aligned_pairs", "target_instructions", "candidate_instructions", "hunks"}
     )
 
+    _type = type
+    _str = str
+    _int = int
+    _float = float
+    _list = list
+    _dict = dict
+
     def _fast_verification_ok(val: Any) -> bool:
-        _type = type
-        _str = str
-        if _type(val) is not dict:
+        if _type(val) is not _dict:
             return False
         raw_status = val.get("status")
         writer = val.get("writer")
@@ -782,46 +801,48 @@ def check_W031_metadata_store(
         ):
             return False
         measured_at = val.get("measured_at")
-        if measured_at is not None and (
-            _type(measured_at) is not _str or _utc_safe_stamp_match(measured_at) is None
-        ):
+        if measured_at is not None:
+            if _type(measured_at) is not _str or not _is_valid_utc_stamp(measured_at):
+                return False
+        elif "measured_at" in val:
             return False
         linked_image = val.get("linked_image")
-        if linked_image is not None and (
-            _type(linked_image) is not _str or not _is_safe_ident_file(linked_image)
-        ):
+        if linked_image is not None:
+            if _type(linked_image) is not _str or not _is_safe_ident_file(linked_image):
+                return False
+        elif "linked_image" in val:
             return False
+        vkeys = val.keys()
+        if vkeys <= _verif_common_str_keys:
+            return True
+        if vkeys <= _verif_common_with_sim_keys:
+            sim = val.get("similarity")
+            return (_type(sim) is _float or _type(sim) is _int) and 0.0 <= sim <= 100.0
         if _verif_count_fields.isdisjoint(val):
             sim = val.get("similarity")
             if sim is None:
                 if "similarity" in val:
                     return False
                 return all(_type(v) is _str for v in val.values())
-            if not ((_type(sim) is float or _type(sim) is int) and 0.0 <= sim <= 100.0):
+            if not ((_type(sim) is _float or _type(sim) is _int) and 0.0 <= sim <= 100.0):
                 return False
             return all(_type(v) is _str or k == "similarity" for k, v in val.items())
         for k, v in val.items():
             if k in _verif_non_str:
                 if k == "similarity":
-                    if not ((_type(v) is float or _type(v) is int) and 0.0 <= v <= 100.0):
+                    if not ((_type(v) is _float or _type(v) is _int) and 0.0 <= v <= 100.0):
                         return False
-                elif _type(v) is not int or v < 0:
+                elif _type(v) is not _int or v < 0:
                     return False
             elif _type(v) is not _str:
                 return False
         return True
 
     def _fast_status_history_ok(val: Any) -> bool:
-        _type = type
-        _dict = dict
-        _str = str
-        if _type(val) is not list:
+        if _type(val) is not _list:
             return False
-        h_keys = _history_event_keys
-        h_statuses = _history_statuses
-        utc_match = _utc_safe_stamp_match
         for row in val:
-            if _type(row) is not _dict or row.keys() != h_keys:
+            if _type(row) is not _dict or row.keys() != _history_event_keys:
                 return False
             old_s = row["old_status"]
             new_s = row["new_status"]
@@ -832,65 +853,70 @@ def check_W031_metadata_store(
                 or _type(new_s) is not _str
                 or _type(changed_at) is not _str
                 or _type(updated_by) is not _str
-                or old_s not in h_statuses
-                or new_s not in h_statuses
-                or utc_match(changed_at) is None
+                or old_s not in _history_statuses
+                or new_s not in _history_statuses
+                or not _is_valid_utc_stamp(changed_at)
             ):
                 return False
         return True
 
     def _fast_origins_ok(val: Any) -> bool:
-        if type(val) is not dict:
+        if _type(val) is not _dict:
             return False
         for origin_field, origin in val.items():
             if (
-                type(origin_field) is not str
+                _type(origin_field) is not _str
                 or origin_field not in _origin_allowed
-                or type(origin) is not dict
+                or _type(origin) is not _dict
             ):
                 return False
             for k, v in origin.items():
-                if type(k) is not str or type(v) is not str:
+                if _type(k) is not _str or _type(v) is not _str:
                     return False
         return True
 
     def _fast_binding_history_ok(val: Any) -> bool:
-        if type(val) is not list:
+        if _type(val) is not _list:
             return False
         for ev in val:
-            if type(ev) is not dict or ev.keys() != _bh_event_keys:
+            if _type(ev) is not _dict or ev.keys() != _bh_event_keys:
                 return False
             if ev["action"] not in _bh_actions:
                 return False
             reason = ev["reason"]
-            if type(reason) is not str or not reason.strip() or not within_char_limit(reason, 2000):
+            if (
+                _type(reason) is not _str
+                or not reason.strip()
+                or not within_char_limit(reason, 2000)
+            ):
                 return False
             changed_at = ev["changed_at"]
-            if type(changed_at) is not str or _utc_safe_stamp_match(changed_at) is None:
+            if _type(changed_at) is not _str or not _is_valid_utc_stamp(changed_at):
                 return False
             counterpart = ev["counterpart_va"]
-            if type(counterpart) is not int or counterpart < 0:
+            if _type(counterpart) is not _int or counterpart < 0:
                 return False
             prev = ev["previous"]
             repl = ev["replacement"]
-            if type(prev) is not dict or not (prev.keys() <= _bh_prev_fields):
+            if _type(prev) is not _dict or not (prev.keys() <= _bh_prev_fields):
                 return False
             if "verification" in prev and not _fast_verification_ok(prev["verification"]):
                 return False
-            if type(repl) is not dict or not (repl.keys() <= _bh_repl_fields):
+            if _type(repl) is not _dict or not (repl.keys() <= _bh_repl_fields):
                 return False
             for claim in (prev, repl):
                 for k in _ident_fields:
-                    if k in claim and type(claim[k]) is not str:
+                    if k in claim and _type(claim[k]) is not _str:
                         return False
                 fval = claim.get("file")
-                if fval and (type(fval) is not str or not _is_safe_ident_file(fval)):
+                if fval and (_type(fval) is not _str or not _is_safe_ident_file(fval)):
                     return False
         return True
 
     results: list[LintResult] = []
 
     def check_store(path: Path, fields: frozenset[str], *, data_store: bool) -> None:
+        from rebrew.metadata.functions import validate_identity_file
         from rebrew.metadata.storage import metadata_store
 
         store: Any = None
@@ -927,6 +953,8 @@ def check_W031_metadata_store(
             results.append(res)
             return
         problems: list[str] = []
+        collect_w034 = store is not None
+        w034_problems: list[str] = []
         expected_format = FORMAT_VERSION if data_store else FUNCTION_FORMAT_VERSION
         stamp = doc.get(FORMAT_KEY)
         if stamp is None:
@@ -943,6 +971,16 @@ def check_W031_metadata_store(
         for key, entry in doc.items():
             if key == FORMAT_KEY:
                 continue
+            if collect_w034 and isinstance(entry, dict):
+                raw_file = entry.get("file")
+                if raw_file:
+                    fvalue = raw_file if _type(raw_file) is _str else _str(raw_file)
+                    if not _is_safe_ident_file(fvalue):
+                        try:
+                            validate_identity_file(fvalue)
+                            _safe_file_seen.add(fvalue)
+                        except ValueError as exc:
+                            w034_problems.append(f"{key}: {exc}")
             if key == "source" and not data_store:
                 try:
                     validate_source_metadata(entry)
@@ -955,16 +993,25 @@ def check_W031_metadata_store(
                 )
                 continue
             dot = key.rfind(".")
-            if (
-                dot > 0
-                and key.isascii()
-                and key[:dot].isidentifier()
-                and key.startswith("0x", dot + 1)
-                and key[dot + 3 :].isalnum()
-            ):
-                try:
-                    identity: tuple[str, int] | None = (key[:dot], int(key[dot + 1 :], 16))
-                except ValueError:
+            identity: tuple[str, int] | None = None
+            if dot > 0 and key.startswith("0x", dot + 1):
+                mod_part = key[:dot]
+                if mod_part in _valid_ident_mods:
+                    va_hex = key[dot + 3 :]
+                    if va_hex.isalnum() and va_hex.isascii():
+                        try:
+                            identity = (mod_part, _int(va_hex, 16))
+                        except ValueError:
+                            identity = parse_metadata_key(key)
+                    else:
+                        identity = parse_metadata_key(key)
+                elif key.isascii() and mod_part.isidentifier() and key[dot + 3 :].isalnum():
+                    _valid_ident_mods.add(mod_part)
+                    try:
+                        identity = (mod_part, _int(key[dot + 3 :], 16))
+                    except ValueError:
+                        identity = parse_metadata_key(key)
+                else:
                     identity = parse_metadata_key(key)
             else:
                 identity = parse_metadata_key(key)
@@ -977,28 +1024,81 @@ def check_W031_metadata_store(
                 )
             else:
                 identities[identity] = key
-            # One loop for both spelling cases: the fast path (every key
-            # already lower-case) only skips the unknown-field report.
             all_known = entry.keys() <= known_fields_lower
             has_similarity = False
             has_updated_by = False
             has_updated_at = False
             updated_by_val: Any = None
-            _type = type
-            _str = str
-            _int = int
-            _float = float
-            _list = list
-            _dict = dict
-            for name, value in entry.items():
-                name_str = name if type(name) is str else str(name)
-                if name_str in known_fields_lower:
-                    name_lower = name_str
-                    canonical_key = True
-                else:
-                    canonical_key = False
-                    name_lower = name_str.lower()
-                    if not all_known:
+            if all_known:
+                for name, value in entry.items():
+                    if name == "similarity":
+                        has_similarity = True
+                    elif name == "updated_by":
+                        has_updated_by = True
+                        updated_by_val = value
+                    elif name == "updated_at":
+                        has_updated_at = True
+                    vtype = _type(value)
+                    if vtype is _str:
+                        if name in plain_str_fields:
+                            continue
+                        if name == "updated_at" and (not value or _is_valid_utc_stamp(value)):
+                            continue
+                        if data_store:
+                            if (
+                                (name == "storage_kind" and value in DATA_STORAGE_KINDS)
+                                or (name == "status" and value in DATA_STATUSES)
+                                or (name == "kind" and value in DATA_KINDS)
+                            ):
+                                continue
+                        elif name == "status" and value in KNOWN_STATUSES:
+                            continue
+                    elif vtype is _int:
+                        if name == "size" and value >= 0:
+                            continue
+                        if not data_store and name == "similarity" and 0 <= value <= 100:
+                            continue
+                    elif (
+                        vtype is _float
+                        and not data_store
+                        and name == "similarity"
+                        and 0 <= value <= 100
+                    ):
+                        continue
+                    elif vtype is _list and not data_store:
+                        if name == "status_history" and _fast_status_history_ok(value):
+                            continue
+                        if name == "binding_history" and _fast_binding_history_ok(value):
+                            continue
+                    elif vtype is _dict:
+                        if name == "verification" and _fast_verification_ok(value):
+                            continue
+                        if name == "origins" and _fast_origins_ok(value):
+                            continue
+                    try:
+                        if data_store:
+                            validate_data_field(name, value)
+                        elif name in meta_fields_lower:
+                            validate_metadata_field(name, value, validate_only=True)
+                            if (
+                                name == "status"
+                                and value not in KNOWN_STATUSES
+                                and canonical_status(value) not in KNOWN_STATUSES
+                            ):
+                                raise ValueError(f"unknown STATUS {value!r}")
+                        elif not isinstance(value, _str):
+                            raise ValueError(f"{name} must be a string, got {value!r}")
+                    except (TypeError, ValueError) as exc:
+                        problems.append(f"{key}: {exc}")
+            else:
+                for name, value in entry.items():
+                    name_str = name if _type(name) is _str else _str(name)
+                    if name_str in known_fields_lower:
+                        name_lower = name_str
+                        canonical_key = True
+                    else:
+                        canonical_key = False
+                        name_lower = name_str.lower()
                         if name_str.upper() not in known_fields_upper:
                             problems.append(
                                 f"{key}: unknown field {name!r} (every reader ignores it)"
@@ -1006,75 +1106,74 @@ def check_W031_metadata_store(
                             continue
                         if name_str != name_lower:
                             problems.append(f"{key}: field {name!r} must use lower-case spelling")
-                if name_lower == "similarity":
-                    has_similarity = True
-                elif name_lower == "updated_by":
-                    has_updated_by = True
-                    updated_by_val = value
-                elif name_lower == "updated_at":
-                    has_updated_at = True
-                if canonical_key:
-                    vtype = _type(value)
-                    if vtype is _str:
-                        if name_lower in plain_str_fields:
-                            continue
-                        if name_lower == "updated_at" and (
-                            not value or _utc_safe_stamp_match(value) is not None
-                        ):
-                            continue
-                        if data_store:
-                            if (
-                                (name_lower == "storage_kind" and value in DATA_STORAGE_KINDS)
-                                or (name_lower == "status" and value in DATA_STATUSES)
-                                or (name_lower == "kind" and value in DATA_KINDS)
+                    if name_lower == "similarity":
+                        has_similarity = True
+                    elif name_lower == "updated_by":
+                        has_updated_by = True
+                        updated_by_val = value
+                    elif name_lower == "updated_at":
+                        has_updated_at = True
+                    if canonical_key:
+                        vtype = _type(value)
+                        if vtype is _str:
+                            if name_lower in plain_str_fields:
+                                continue
+                            if name_lower == "updated_at" and (
+                                not value or _is_valid_utc_stamp(value)
                             ):
                                 continue
-                        elif name_lower == "status" and value in KNOWN_STATUSES:
-                            continue
-                    elif vtype is _int:
-                        if name_lower == "size" and value >= 0:
-                            continue
-                        if not data_store and name_lower == "similarity" and 0 <= value <= 100:
-                            continue
-                    elif (
-                        vtype is _float
-                        and not data_store
-                        and name_lower == "similarity"
-                        and 0 <= value <= 100
-                    ):
-                        continue
-                    elif vtype is _list and not data_store:
-                        if name_lower == "status_history" and _fast_status_history_ok(value):
-                            continue
-                        if name_lower == "binding_history" and _fast_binding_history_ok(value):
-                            continue
-                    elif vtype is _dict:
-                        if name_lower == "verification" and _fast_verification_ok(value):
-                            continue
-                        if name_lower == "origins" and _fast_origins_ok(value):
-                            continue
-                try:
-                    if data_store:
-                        validate_data_field(name_str, value)
-                    elif name_lower in meta_fields_lower:
-                        validate_metadata_field(name_str, value, validate_only=True)
-                        if (
-                            name_lower == "status"
-                            and value not in KNOWN_STATUSES
-                            and canonical_status(value) not in KNOWN_STATUSES
+                            if data_store:
+                                if (
+                                    (name_lower == "storage_kind" and value in DATA_STORAGE_KINDS)
+                                    or (name_lower == "status" and value in DATA_STATUSES)
+                                    or (name_lower == "kind" and value in DATA_KINDS)
+                                ):
+                                    continue
+                            elif name_lower == "status" and value in KNOWN_STATUSES:
+                                continue
+                        elif vtype is _int:
+                            if name_lower == "size" and value >= 0:
+                                continue
+                            if not data_store and name_lower == "similarity" and 0 <= value <= 100:
+                                continue
+                        elif (
+                            vtype is _float
+                            and not data_store
+                            and name_lower == "similarity"
+                            and 0 <= value <= 100
                         ):
-                            raise ValueError(f"unknown STATUS {value!r}")
-                    elif not isinstance(value, str):
-                        error_name = name_lower if all_known else name
-                        raise ValueError(f"{error_name} must be a string, got {value!r}")
-                except (TypeError, ValueError) as exc:
-                    problems.append(f"{key}: {exc}")
+                            continue
+                        elif vtype is _list and not data_store:
+                            if name_lower == "status_history" and _fast_status_history_ok(value):
+                                continue
+                            if name_lower == "binding_history" and _fast_binding_history_ok(value):
+                                continue
+                        elif vtype is _dict:
+                            if name_lower == "verification" and _fast_verification_ok(value):
+                                continue
+                            if name_lower == "origins" and _fast_origins_ok(value):
+                                continue
+                    try:
+                        if data_store:
+                            validate_data_field(name_str, value)
+                        elif name_lower in meta_fields_lower:
+                            validate_metadata_field(name_str, value, validate_only=True)
+                            if (
+                                name_lower == "status"
+                                and value not in KNOWN_STATUSES
+                                and canonical_status(value) not in KNOWN_STATUSES
+                            ):
+                                raise ValueError(f"unknown STATUS {value!r}")
+                        elif not isinstance(value, _str):
+                            raise ValueError(f"{name} must be a string, got {value!r}")
+                    except (TypeError, ValueError) as exc:
+                        problems.append(f"{key}: {exc}")
             if (
                 not data_store
                 and has_similarity
                 and (
                     not entry.get("status")
-                    or not isinstance(entry.get("verification"), dict)
+                    or not isinstance(entry.get("verification"), _dict)
                     or entry.get("status") != entry.get("verification", {}).get("status")
                 )
             ):
@@ -1084,11 +1183,10 @@ def check_W031_metadata_store(
                     f"{key}: half a provenance pair (updated_by / updated_at are written together)"
                 )
             if has_updated_by:
-                tag = str(updated_by_val or "")
+                tag = _str(updated_by_val or "")
                 if tag and tag not in PROVENANCE_TAGS:
                     problems.append(f"{key}: unknown provenance tag {tag!r}")
         if store is not None:
-            w034_problems = _w034_problems_for_doc(doc)
             if store_lint_cache is not None:
                 store_lint_cache[path] = (problems, w034_problems)
             _save_cached_store_lint(path, store, problems, w034_problems)
@@ -1198,9 +1296,8 @@ def check_W035_unknown_modules(
         if preloaded_metadata is not None
         else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     )
-    unknown = sorted(
-        {str(module) for (module, _va) in entries if preset_module_key(str(module)) not in known}
-    )
+    distinct_modules = {str(module) for module, _va in entries}
+    unknown = sorted(m for m in distinct_modules if preset_module_key(m) not in known)
     if not unknown:
         return []
     res = LintResult(Path("rebrew-functions.toml"))
@@ -1521,15 +1618,33 @@ def check_W038_data_row_overlap(
         if preloaded_data_metadata is not None
         else load_data_metadata(cfg.metadata_dir, deepcopy=False)
     )
+    _int = int
+    _str = str
+    type_size_cache: dict[str, int] = {}
     for (module, va), entry in entries.items():
-        name = str(entry.get("name") or "")
-        if not name:
+        name_raw = entry.get("name")
+        if not name_raw:
             continue
+        name = name_raw if type(name_raw) is _str else _str(name_raw)
         if entry.get("storage_kind") == "alias" and entry.get("backing"):
             continue
-        size = data_symbol_size(entry, arch=arch)
+        raw_size = entry.get("size")
+        if type(raw_size) is _int and raw_size > 0:
+            size = raw_size
+        elif raw_size is None or (type(raw_size) is _int and raw_size == 0):
+            type_raw = entry.get("type")
+            if not type_raw or not isinstance(type_raw, _str):
+                continue
+            cached_sz = type_size_cache.get(type_raw)
+            if cached_sz is None:
+                cached_sz = data_symbol_size({"type": type_raw}, arch=arch)
+                type_size_cache[type_raw] = cached_sz
+            size = cached_sz
+        else:
+            size = data_symbol_size(entry, arch=arch)
         if size > 0:
-            by_module.setdefault(str(module), []).append((va, va + size, name))
+            mod_str = module if type(module) is _str else _str(module)
+            by_module.setdefault(mod_str, []).append((va, va + size, name))
     problems: list[str] = []
     for module, spans in sorted(by_module.items()):
         spans.sort()
