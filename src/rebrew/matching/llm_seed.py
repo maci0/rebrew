@@ -460,9 +460,22 @@ def seed_usage_total() -> SeedUsage | None:
     means no request ever left the process on this thread (no endpoint, budget
     exhausted, unparseable source), not "this function was free".  The slot is
     thread-local, so a parallel batch worker never reports a sibling stub's
-    spend as its own.
+    spend as its own.  The total is a scalar fold
+    (:func:`merge_usage` sums counts, never appends records), so it cannot
+    grow without bound in a watch loop.
     """
     return getattr(_usage_tls, "value", None)
+
+
+def _clear_usage_total() -> None:
+    """Drop this thread's accumulated usage total.
+
+    The fold itself is O(1), but the slot pins one record per pool thread
+    for that thread's lifetime; a caller handing a thread unrelated work
+    (a reused pool worker) clears between tasks so spend from one task is
+    never reported as the next one's.
+    """
+    _usage_tls.value = None
 
 
 _SYSTEM_PROMPT = """\

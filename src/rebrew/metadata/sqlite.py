@@ -4,6 +4,7 @@ import contextlib
 import logging
 import threading
 from collections import OrderedDict
+lazy import atexit
 lazy import hashlib
 lazy import os
 lazy import sqlite3
@@ -65,6 +66,7 @@ __all__ = [
     "backup_receipt_age",
     "backup_receipt_bundle",
     "binsync_state_relpaths",
+    "close_all_connections",
     "extra_durable_sources",
     "metadata_database_documents",
     "metadata_paths",
@@ -441,6 +443,54 @@ _LEGACY_DDL = (
     "revision INTEGER NOT NULL CHECK (revision > 0), content TEXT NOT NULL)"
 )
 _CONNECTIONS = threading.local()
+#: Every live writer/reader connection opened by this module, so
+#: :func:`close_all_connections` can release them at process exit.  Keyed by
+#: ``id(connection)``; entries drop in ``transaction``/``reading`` finally
+#: blocks, so the registry holds only connections actually in use.  Without
+#: it a long-lived worker's thread-local connections pin their fds for the
+#: process lifetime (``reading()`` already closes its readers; the writer
+#: connections in ``_connections()`` had no such bound).
+_ALL_CONNECTIONS: dict[int, sqlite3.Connection] = {}
+_ALL_CONNECTIONS_LOCK = threading.Lock()
+_ALL_CONNECTIONS_ATEXIT_REGISTERED = False
+
+
+def _track_connection(connection: sqlite3.Connection) -> None:
+    global _ALL_CONNECTIONS_ATEXIT_REGISTERED
+    with _ALL_CONNECTIONS_LOCK:
+        _ALL_CONNECTIONS[id(connection)] = connection
+        if not _ALL_CONNECTIONS_ATEXIT_REGISTERED:
+            # Register before publishing further: a failed registration
+            # (interpreter shutting down) must not strand later connections.
+            try:
+                atexit.register(close_all_connections)
+            except BaseException:
+                _ALL_CONNECTIONS.pop(id(connection), None)
+                raise
+            _ALL_CONNECTIONS_ATEXIT_REGISTERED = True
+
+
+def _untrack_connection(connection: sqlite3.Connection) -> None:
+    with _ALL_CONNECTIONS_LOCK:
+        _ALL_CONNECTIONS.pop(id(connection), None)
+
+
+def close_all_connections() -> None:
+    """Close every tracked SQLite connection (atexit / worker shutdown).
+
+    A connection still inside a transaction is rolled back by ``close``
+    (CPython sqlite3: a pending transaction is not committed on close), so
+    this is safe to call from atexit.  Threads other than the closer may
+    still hold their (now closed) handle in a thread-local; sqlite3 raises
+    ``ProgrammingError`` on reuse, so callers must not use this mid-flight
+    outside shutdown.  Idempotent: the registry empties on the first call.
+    """
+    with _ALL_CONNECTIONS_LOCK:
+        connections = list(_ALL_CONNECTIONS.values())
+        _ALL_CONNECTIONS.clear()
+    for connection in connections:
+        with contextlib.suppress(Exception):
+            connection.close()
 
 
 _BACKUP_TABLES = frozenset(
@@ -1325,6 +1375,7 @@ def reading() -> Generator[None]:
         for connection, _identity, _documents in readers.values():
             # One failed close must not strand the rest: in a long-lived
             # worker each pins its fd and shm/wal pair for the process lifetime.
+            _untrack_connection(connection)
             with contextlib.suppress(OSError):
                 connection.close()
 
@@ -1372,6 +1423,7 @@ class SqliteStore:
             stat = self.location.stat()
         except FileNotFoundError:
             if readers is not None and (kept := readers.pop(self.location, None)) is not None:
+                _untrack_connection(kept[0])
                 kept[0].close()
             yield None, None, None
             return
@@ -1379,17 +1431,24 @@ class SqliteStore:
         with self._sqlite_errors():
             if readers is None:
                 connection = self._open_reader()
-                with (
-                    contextlib.closing(connection)
-                    if connection is not None
-                    else contextlib.nullcontext()
-                ):
-                    yield connection, None, None
+                if connection is not None:
+                    _track_connection(connection)
+                try:
+                    with (
+                        contextlib.closing(connection)
+                        if connection is not None
+                        else contextlib.nullcontext()
+                    ):
+                        yield connection, None, None
+                finally:
+                    if connection is not None:
+                        _untrack_connection(connection)
                 return
             kept = readers.get(self.location)
             if kept is not None and kept[1] != identity:
                 # The file was replaced (a restore renames over it): check the new one.
                 del readers[self.location]
+                _untrack_connection(kept[0])
                 kept[0].close()
                 kept = None
             if kept is None:
@@ -1399,6 +1458,7 @@ class SqliteStore:
                     return
                 empty_cache: _NamedCache = {}
                 kept = (connection, identity, empty_cache)
+                _track_connection(connection)
                 readers[self.location] = kept
             yield kept[0], stat, kept[2]
 
@@ -1882,6 +1942,7 @@ class SqliteStore:
                     else:
                         _upgrade_schema(connection, self.location, version)
                     self._check_schema(connection)
+                    _track_connection(connection)
                     connections[self.location] = connection
                     try:
                         yield
@@ -1899,6 +1960,7 @@ class SqliteStore:
                         raise
                     finally:
                         connections.pop(self.location, None)
+                        _untrack_connection(connection)
             finally:
                 # Cleanup must not mask the body's outcome: a chmod failure
                 # here would replace the caller's error (or falsely fail a

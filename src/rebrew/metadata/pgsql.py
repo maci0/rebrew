@@ -4,6 +4,7 @@ import contextlib
 import threading
 from collections import OrderedDict
 from typing import TYPE_CHECKING, LiteralString, NamedTuple, cast
+lazy import atexit
 lazy import hashlib
 lazy import tomllib
 lazy from collections.abc import Generator
@@ -30,6 +31,51 @@ lazy from rebrew.utils import (
 )
 
 _CONNECTIONS = threading.local()
+#: Every pooled reader/writer connection opened by this module, so
+#: :func:`close_all_connections` can release them at process exit.  Keyed by
+#: ``id(connection)``; entries drop when ``reading()``/``transaction`` close
+#: theirs, so the registry holds only connections actually in use.  Without
+#: it a long-lived worker's thread-local connections pin their sockets for
+#: the process lifetime.
+_ALL_CONNECTIONS: dict[int, Any] = {}
+_ALL_CONNECTIONS_LOCK = threading.Lock()
+_ALL_CONNECTIONS_ATEXIT_REGISTERED = False
+
+
+def _track_connection(connection: Any) -> None:
+    global _ALL_CONNECTIONS_ATEXIT_REGISTERED
+    with _ALL_CONNECTIONS_LOCK:
+        _ALL_CONNECTIONS[id(connection)] = connection
+        if not _ALL_CONNECTIONS_ATEXIT_REGISTERED:
+            try:
+                atexit.register(close_all_connections)
+            except BaseException:
+                _ALL_CONNECTIONS.pop(id(connection), None)
+                raise
+            _ALL_CONNECTIONS_ATEXIT_REGISTERED = True
+
+
+def _untrack_connection(connection: Any) -> None:
+    with _ALL_CONNECTIONS_LOCK:
+        _ALL_CONNECTIONS.pop(id(connection), None)
+
+
+def close_all_connections() -> None:
+    """Close every tracked PostgreSQL connection (atexit / worker shutdown).
+
+    ``reading()`` already closes its readers on the outermost exit; this
+    covers a ``reading()`` block a thread never exited (its thread-local
+    readers outlive the request) and any in-flight writer.  Idempotent:
+    the registry empties on the first call.
+    """
+    with _ALL_CONNECTIONS_LOCK:
+        connections = list(_ALL_CONNECTIONS.values())
+        _ALL_CONNECTIONS.clear()
+    for connection in connections:
+        with contextlib.suppress(Exception):
+            connection.close()
+
+
 #: Keyed by ``(DSN digest, project)``: the raw DSN (with its password) must
 #: not linger in a long-lived map key.
 _PGSQL_PARSED_DOCS: OrderedDict[tuple[str, str, int, str], dict[str, Any]] = OrderedDict()
@@ -532,6 +578,7 @@ def reading() -> Generator[None]:
     finally:
         _CONNECTIONS.readers = None
         for conn in readers.values():
+            _untrack_connection(conn)
             with contextlib.suppress(Exception):
                 conn.close()
 
@@ -597,6 +644,7 @@ class PgsqlStore:
                     # in this thread/``reading()`` block with the same
                     # wedged handle; drop it so the block reconnects once.
                     readers.pop(self.identity, None)
+                    _untrack_connection(pooled)
                     with contextlib.suppress(Exception):
                         pooled.close()
                     pooled = None
@@ -615,6 +663,7 @@ class PgsqlStore:
                         with contextlib.suppress(Exception):
                             pooled.close()
                         raise
+                    _track_connection(pooled)
                     readers[self.identity] = pooled
                 yield cast("Connection[tuple[str | int, ...]]", pooled)
                 return
@@ -1028,11 +1077,13 @@ class PgsqlStore:
                     hashlib.sha256(self.project.encode("utf-8")).digest()[:8], "big", signed=True
                 )
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (lock,))
+                _track_connection(connection)
                 _connections()[self.identity] = connection
                 try:
                     yield
                 finally:
                     _connections().pop(self.identity, None)
+                    _untrack_connection(connection)
 
     def remove(self) -> None:
         """Delete this document without affecting other projects or documents."""
