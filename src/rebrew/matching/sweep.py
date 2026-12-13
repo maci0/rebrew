@@ -20,6 +20,7 @@ lazy import typer
 lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
+lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
@@ -635,28 +636,29 @@ def run_flag_sweep(
     # loses later prints (incl. the --json report).  flag_sweep logs via
     # logging, not stdout.
     try:
-        results = flag_sweep(
-            source,
-            target_bytes,
-            cl_cmd,
-            inc_dir,
-            cflags,
-            symbol,
-            n_jobs=jobs,
-            tier=tier,
-            env=msvc_env,
-            cache=cc,
-            extra_include_dirs=[str(filepath.parent.resolve())],
-            timeout=MAX_COMPILE_TIMEOUT if clock is not None else cfg.compile_timeout,
-            posix_style=bool(getattr(cfg, "posix_style", False)),
-            profile=str(toolchain_name or getattr(cfg, "compiler_profile", "") or ""),
-            cfg=cfg,
-            deadline=deadline,
-            clock=clock,
-            section_va=va_int,
-            name_to_va=name_to_va,
-            iat_region=iat_region,
-        )
+        with batch_image_admission(), warm_session_scope(workers=jobs):
+            results = flag_sweep(
+                source,
+                target_bytes,
+                cl_cmd,
+                inc_dir,
+                cflags,
+                symbol,
+                n_jobs=jobs,
+                tier=tier,
+                env=msvc_env,
+                cache=cc,
+                extra_include_dirs=[str(filepath.parent.resolve())],
+                timeout=MAX_COMPILE_TIMEOUT if clock is not None else cfg.compile_timeout,
+                posix_style=bool(getattr(cfg, "posix_style", False)),
+                profile=str(toolchain_name or getattr(cfg, "compiler_profile", "") or ""),
+                cfg=cfg,
+                deadline=deadline,
+                clock=clock,
+                section_va=va_int,
+                name_to_va=name_to_va,
+                iat_region=iat_region,
+            )
     except ValueError as exc:
         # A POSIX profile without a registered flag set has no safe axes to
         # sweep; surface the refusal as a per-function failure.
