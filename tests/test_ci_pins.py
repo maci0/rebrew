@@ -1479,6 +1479,12 @@ class TestCiPins:
         assert notice["if"] == "runner.os != 'Linux'", notice
         assert "SKIPPED-rust:" in notice["run"], notice["run"]
         assert "macos/windows legs take flirt" in notice["run"], notice["run"]
+        # The notice must also name the Linux-gated Rust cache and its
+        # report, not only the install: the runner skips all three
+        # steps before a non-Linux leg starts, so naming only the
+        # install left the cache skip (and its never-hit verdict)
+        # invisible in the leg log.
+        assert "cache, its report and install" in notice["run"], notice["run"]
         install = next(s for s in steps if s["name"] == "Install pinned Rust (Linux leg)")
         assert install["if"] == "runner.os == 'Linux'", install
         assert steps.index(install) < steps.index(notice)
