@@ -510,6 +510,7 @@ ignore = ["E501"]
 "tests/fuzz_binary_loader.py" = ["PT017"]
 "tests/fuzz_binsync_serial.py" = ["PTH108"]
 "tests/fuzz_coverage_toml.py" = ["PT017"]
+"tests/fuzz_decompme.py" = ["PT017"]
 "tests/fuzz_flirt_pat.py" = ["PTH108"]
 "tests/fuzz_layout_meta.py" = ["PT017"]
 "tests/fuzz_lzexe_dfm.py" = ["PTH108"]
@@ -1444,6 +1445,8 @@ include = [
     "tests/test_fuzz_pascal_syntax.py",
     "tests/fuzz_http_body.py",
     "tests/test_fuzz_http_body.py",
+    "tests/fuzz_decompme.py",
+    "tests/test_fuzz_decompme.py",
     "tests/fuzz_verify_cache.py",
     "tests/test_fuzz_verify_cache.py",
     "tests/fuzz_checkpoint.py",
