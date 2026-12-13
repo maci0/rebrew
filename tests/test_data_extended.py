@@ -634,6 +634,22 @@ class TestGenGlobalsHeader:
         gen_globals_header(cfg, cfg.reversed_dir, force=True)
         assert out.read_text(encoding="utf-8") == first
 
+    def test_generated_stamp_honors_source_date_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # SOURCE_DATE_EPOCH pins the shipped header byte for byte.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        cfg = _cfg(tmp_path)
+        write_source(
+            cfg.reversed_dir / "globals.c",
+            "/* ADDRESS: SERVER 0x1000 */\nint g_counter;\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "DATA"}},
+        )
+        gen_globals_header(cfg, cfg.reversed_dir, force=True)
+        text = (cfg.reversed_dir / "rebrew_globals.h").read_text(encoding="utf-8")
+        assert " * Generated: 1970-01-01T00:00:00+00:00" in text
+
     def test_regeneration_without_force_is_idempotent(self, tmp_path: Path) -> None:
         """Re-running `rebrew data header` without `--force` succeeds when content is unchanged."""
         cfg = _cfg(tmp_path)

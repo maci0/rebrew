@@ -143,6 +143,24 @@ def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
     return moment.astimezone(UTC).isoformat(timespec=timespec)
 
 
+def generated_stamp(*, timespec: str = "seconds") -> str:
+    """Stamp a generated artifact, honoring ``SOURCE_DATE_EPOCH`` when set.
+
+    Header and figure generators embed this in shipped bytes, so a
+    validated build epoch pins it (the reproducible-builds convention the
+    verify report and the native compile paths already follow); without
+    one the wall clock stands, as :func:`stamp_now` renders it. History
+    stamps (``updated_at``, ``changed_at``) keep :func:`stamp_now` and are
+    never pinned.
+    """
+    from rebrew.config import source_date_epoch
+
+    epoch = source_date_epoch()
+    if epoch is None:
+        return stamp_now(None, timespec=timespec)
+    return stamp_now(datetime.fromtimestamp(int(epoch), UTC), timespec=timespec)
+
+
 def utc_from_epoch_ns(ns: int) -> datetime:
     """The aware UTC instant *ns* nanoseconds after the epoch, exactly.
 

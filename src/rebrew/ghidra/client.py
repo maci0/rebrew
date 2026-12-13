@@ -204,7 +204,7 @@ MCP_REQUEST_TIMEOUT_S = 30
 MCP_SESSION_END_TIMEOUT_S = 5
 
 
-def _elapsed_s(started: float) -> float:
+def elapsed_seconds(started: float) -> float:
     """Seconds since *started*, clamped so a backwards/non-finite clock step
     (fake clocks in tests, exotic platforms) never logs ``nans``/``-1.0s``."""
     elapsed_s = time.perf_counter() - started
@@ -825,7 +825,7 @@ def _paginate_mcp_list(
     def finish(outcome: str) -> list[dict[str, Any]]:
         """Log the one record this walk produces, then hand back its items."""
         record = logger.warning if outcome != "complete" else logger.info
-        elapsed_s = _elapsed_s(started)
+        elapsed_s = elapsed_seconds(started)
         record(
             "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs) trace_id=%s",
             tool_name,
@@ -1268,7 +1268,7 @@ def apply_commands_via_mcp(
                 if success > 0:
                     # Earlier ops landed (this one may have too): a fallback
                     # rerun would duplicate them. Report progress instead.
-                    elapsed_s = _elapsed_s(started)
+                    elapsed_s = elapsed_seconds(started)
                     logger.exception(
                         "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, "
                         "%d error(s) trace_id=%s",
@@ -1342,7 +1342,7 @@ def apply_commands_via_mcp(
     console.print()  # newline after progress
     # One greppable log record per run: apply duration, failed op count, and
     # the op class and reason where console printing stopped.
-    elapsed_s = _elapsed_s(started)
+    elapsed_s = elapsed_seconds(started)
     if errors:
         logger.error(
             "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs trace_id=%s",
@@ -1393,6 +1393,7 @@ __all__ = [
     "McpHttpClient",
     "McpResponse",
     "apply_commands_via_mcp",
+    "elapsed_seconds",
     "end_mcp_session",
     "fetch_all_functions",
     "fetch_all_symbols",

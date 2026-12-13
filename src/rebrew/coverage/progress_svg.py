@@ -545,7 +545,9 @@ def main(
     input_file: Path | None = typer.Argument(None, help="Status JSON file, or omit to read stdin"),
     mode: str = typer.Option("summary", "--mode", help="View to render: summary, map, or data"),
     date: str | None = typer.Option(
-        None, "--date", help="Snapshot label; defaults to current UTC time"
+        None,
+        "--date",
+        help="Snapshot label; defaults to current UTC time (SOURCE_DATE_EPOCH when set)",
     ),
     output: Path | None = typer.Option(None, "--output", "-o", help="SVG file; defaults to stdout"),
 ) -> None:
@@ -574,12 +576,9 @@ def main(
         if date is not None:
             stamp = date
         else:
-            from rebrew.metadata.document import stamp_now
+            from rebrew.metadata.document import generated_stamp
 
-            stamp = (
-                stamp_now(None, timespec="seconds").removesuffix("+00:00").replace("T", " ")
-                + " UTC"
-            )
+            stamp = generated_stamp().removesuffix("+00:00").replace("T", " ") + " UTC"
         svg = (
             render_map(collect_map(report), stamp)
             if mode == "map"

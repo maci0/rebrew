@@ -297,7 +297,10 @@ def partition(
     # each pick is O(log shards) instead of an O(shards) min+index scan.
     heap = [(0.0, index) for index in range(len(shards))]
     heapq.heapify(heap)
-    for path in sorted(files, key=lambda p: (-file_loads[p], p.name)):
+    # Tie-break on the full path, not the basename: two nested files sharing
+    # a name (a/test_x.py, b/test_x.py) would otherwise keep input order,
+    # so the same tree sharded from a different walk order split differently.
+    for path in sorted(files, key=lambda p: (-file_loads[p], p.as_posix())):
         load, lightest = heapq.heappop(heap)
         shards[lightest].append(path)
         heapq.heappush(heap, (load + file_loads[path], lightest))

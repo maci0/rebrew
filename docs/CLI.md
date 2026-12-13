@@ -5607,7 +5607,7 @@ sets a fixed snapshot label.
 | --- | --- | --- | --- |
 | `INPUT_FILE` | path | none | Status JSON file. Omit to read stdin. |
 | `--mode` | str | `summary` | Render summary, map or data |
-| `--date` | str | none | Snapshot label, defaults to the current UTC time |
+| `--date` | str | none | Snapshot label, defaults to the current UTC time (`SOURCE_DATE_EPOCH` when set) |
 | `--output` / `-o` | path | none | SVG file, defaults to stdout |
 
 ### `rebrew coverage report`

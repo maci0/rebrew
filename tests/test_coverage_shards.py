@@ -313,6 +313,24 @@ def test_more_shards_than_files_leaves_none_empty(tmp_path: Path) -> None:
     assert partition(files, 8) == [[files[0]], [files[1]]]
 
 
+def test_partition_tie_break_is_input_order_independent(tmp_path: Path) -> None:
+    # Equal loads and equal basenames in different dirs: a basename-only
+    # tie-break keeps the walker's input order, so the same tree sharded
+    # from a different enumeration splits differently.
+    files = []
+    for sub in ("a", "b"):
+        (tmp_path / sub).mkdir()
+        path = tmp_path / sub / "test_x.py"
+        path.write_bytes(b"x" * 10)
+        files.append(path)
+    for name in ("test_y.py", "test_z.py"):
+        path = tmp_path / name
+        path.write_bytes(b"x" * 10)
+        files.append(path)
+    weights = dict.fromkeys(files, 10.0)
+    assert partition(files, 2, weights) == partition(list(reversed(files)), 2, weights)
+
+
 def test_recorded_times_balance_rather_than_size(tmp_path: Path) -> None:
     # By size test_0/test_1 dominate; by recorded time the tiny files are
     # slow, so they must not share a shard.

@@ -164,6 +164,18 @@ def _figure(mode: str) -> ET.Element:
 
 
 class TestCliFigures:
+    def test_default_date_honors_source_date_epoch(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The SVG is a generated artifact: SOURCE_DATE_EPOCH pins its stamp
+        # so two builds of the same status JSON are byte-identical.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        result = CliRunner().invoke(
+            app, ["coverage", "progress-svg", "status.json", "-o", "epoch.svg"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "1970-01-01 00:00:00 UTC" in Path("epoch.svg").read_text(encoding="utf-8")
+
     def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
         """Two legend entries on one swatch make the map unreadable for both."""
         root = _figure("map")

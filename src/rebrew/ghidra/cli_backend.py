@@ -18,7 +18,7 @@ lazy from typing import Any
 lazy from rebrew.ghidra.client import (
     MCP_ERROR_PRINT_LIMIT,
     MCP_SUMMARY_REASON_CHARS,
-    _elapsed_s,
+    elapsed_seconds,
 )
 lazy from rebrew.utils import console, run_process_group
 
@@ -205,7 +205,7 @@ def apply_commands_via_cli(
             _report_failure(str(op.get("tool")), addr, f"rc={proc.returncode}: {last}")
     # One record per run on the logging stream: how long the apply took, how
     # many ops failed, and which op class and reason the console suppressed.
-    elapsed_s = _elapsed_s(started)
+    elapsed_s = elapsed_seconds(started)
     if errors:
         log.error(
             "ghidra-cli apply: %d of %d op(s) failed, %d applied, %.1fs",
