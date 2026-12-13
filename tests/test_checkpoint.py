@@ -166,21 +166,32 @@ class TestCheckpointUnmeasuredFailsClosed:
 class TestChildFailureDetail:
     """The verify child's JSON envelope message surfaces without its stderr noise."""
 
-    def test_measure_timeout_names_the_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A timed-out child verify is a named ValueError, not an empty verdict."""
-        import subprocess as _subprocess
+    @pytest.mark.parametrize(("args", "limit"), [([], 3600), (["--timeout", "7"], 7)])
+    def test_cli_timeout_bounds_the_child_and_names_the_limit(
+        self, monkeypatch: pytest.MonkeyPatch, args: list[str], limit: int
+    ) -> None:
+        """--timeout reaches the child verify; expiry is a named error, not an empty verdict."""
+        seen: list[object] = []
 
-        def _timeout(*_a: object, **_k: object) -> None:
-            raise _subprocess.TimeoutExpired(cmd=["verify"], timeout=3600)
+        def _timeout(*_a: object, **kwargs: object) -> None:
+            seen.append(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(cmd=["verify"], timeout=limit)
 
         monkeypatch.setattr(checkpoint, "run_process_group", _timeout)
-        cfg = SimpleNamespace(root=Path("."))
-        try:
-            checkpoint._measure(cfg, None)  # ty: ignore[invalid-argument-type]
-        except ValueError as exc:
-            assert "timed out after 3600" in str(exc)
-        else:
-            raise AssertionError("expected ValueError")
+        monkeypatch.setattr(checkpoint, "git_text", lambda *_a: ".")
+        monkeypatch.setattr(checkpoint, "_base_rows", lambda *_a: {})
+        monkeypatch.setattr(checkpoint, "load_metadata", lambda *_a, **_k: {})
+        cfg = SimpleNamespace(root=Path("."), metadata_dir=Path("."))
+        monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **_: cfg)
+        result = CliRunner().invoke(app, ["checkpoint", *args, "--json"])
+        assert result.exit_code == 2, result.output
+        assert seen == [limit]
+        message = json.loads(result.stderr)["error"]["message"]
+        assert f"timed out after {limit} seconds" in message
+
+    def test_timeout_below_one_is_rejected(self) -> None:
+        result = CliRunner().invoke(app, ["checkpoint", "--timeout", "0"])
+        assert result.exit_code == 2
 
     def test_extracts_envelope_message(self) -> None:
         stderr = (

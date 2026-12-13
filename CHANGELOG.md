@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Added:** `rebrew metadata checkpoint --timeout SECONDS` sets the child verify time limit (default 3600 seconds).
 ## [6.154.2] - 2026-12-14
 
 - **Fixed:** Give Wine prefix initialization enough unshare overlay space for MSVC linking. Wibo keeps its existing limit.

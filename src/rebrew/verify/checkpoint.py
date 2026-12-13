@@ -1,9 +1,10 @@
 """Compare committed function evidence with the current store and verifier.
 
-The child verify is bounded by ``_VERIFY_TIMEOUT_SECONDS`` (3600 seconds).
-On expiry, ``_measure`` raises ``ValueError`` naming the timeout; no verdict
-is written. Checkpointing a cold cache under a slow runner (for example
-Wine) therefore fails clearly instead of returning an empty verdict.
+The child verify is bounded by the caller's timeout (default
+``VERIFY_TIMEOUT_SECONDS``, 3600 seconds). On expiry, ``_measure`` raises
+``ValueError`` naming the timeout; no verdict is written. Checkpointing a cold
+cache under a slow runner (for example Wine) therefore fails clearly instead
+of returning an empty verdict.
 """
 
 from __future__ import annotations
@@ -126,10 +127,10 @@ def _exceptions(path: Path | None) -> dict[Key, str]:
     return result
 
 
-_VERIFY_TIMEOUT_SECONDS = 3600
+VERIFY_TIMEOUT_SECONDS = 3600
 
 
-def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
+def _measure(cfg: ProjectConfig, jobs: int | None, timeout: int) -> Rows:
     """Run the child verify; a timeout is a named refusal, not an empty verdict."""
     # -P keeps the project cwd off sys.path so a rebrew/ tree inside the
     # project cannot shadow the installed rebrew.app.main (code exec).
@@ -151,12 +152,11 @@ def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
             cwd=cfg.root,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=_VERIFY_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(
-            f"verification timed out after {_VERIFY_TIMEOUT_SECONDS} seconds; "
-            "no verdict was measured"
+            f"verification timed out after {timeout} seconds; no verdict was measured"
         ) from exc
     if proc.returncode not in (0, 1):
         detail = _child_failure_detail(proc.stderr.decode("utf-8", errors="replace"))
@@ -223,7 +223,11 @@ def _findings(
 
 
 def check_checkpoint(
-    cfg: ProjectConfig, base: str, exceptions: Path | None, jobs: int | None
+    cfg: ProjectConfig,
+    base: str,
+    exceptions: Path | None,
+    jobs: int | None,
+    timeout: int = VERIFY_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """Check stored verdicts against a Git revision and current measurements."""
     root = cfg.root.resolve()
@@ -234,7 +238,7 @@ def check_checkpoint(
     reviewed = _exceptions(exceptions)
     old = _base_rows(git_root, Path(cfg.metadata_dir).resolve(), revision)
     current = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    measured = _measure(cfg, jobs)
+    measured = _measure(cfg, jobs, timeout)
     items = _findings(old, current, measured, reviewed)
     return {
         "base": revision,

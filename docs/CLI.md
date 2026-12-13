@@ -4007,15 +4007,15 @@ rebrew metadata restore --file "$backup_path"
 
 ### `rebrew metadata checkpoint`
 
-`rebrew metadata checkpoint [--base REV] [--exceptions FILE] [--jobs N] [--json]`
+`rebrew metadata checkpoint [--base REV] [--exceptions FILE] [--jobs N] [--timeout SECONDS] [--json]`
 
 Compare active function rows with the tracked function store and its drop-ins
 at `REV` (default `HEAD`), and measure every configured target with
 `verify --no-promote`, which checks linked EXACT evidence against current
-inputs. No verdicts are written. The child verify runs for at most 3600
-seconds; on expiry the command fails naming the timeout and writes no
-verdict. A slow verify therefore needs a warm compile cache or the faster
-runner before checkpointing.
+inputs. No verdicts are written. The child verify runs for at most `--timeout`
+seconds (default 3600); on expiry the command fails naming the timeout and
+writes no verdict. A cold compile cache under a slow runner needs a warm
+cache, a faster runner, or a longer `--timeout`.
 
 Findings: a lower stored status or lost binding, a stored status above the
 measured verdict, and a STUB whose compiled size matches the target. Rank:
@@ -4030,6 +4030,7 @@ commit), `items`, `total`, `failed`, and `unmeasured`.
 | `--base` | str | `HEAD` | Git revision containing baseline function rows |
 | `--exceptions` | path | none | Reviewed exceptions |
 | `--jobs` / `-j` | positive int | project jobs | Workers per target |
+| `--timeout` | positive int | `3600` | Seconds the child verify may run |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew metadata split-functions`
