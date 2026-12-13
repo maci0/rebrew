@@ -357,7 +357,10 @@ _PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int], str], dict[st
 
 def clear_parsed_members() -> None:
     """Drop every retained parsed TOML member; the next load re-parses."""
+    from rebrew.metadata.lazydoc import clear_caches as clear_lazydoc_caches
+
     _PARSED_MEMBERS.clear()
+    clear_lazydoc_caches()
 
 
 def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
@@ -480,26 +483,42 @@ def load_metadata_collection(
         if validate is not None:
             validate(doc)
         return doc
+    if not paths:
+        return {}
     # Split .d/ collections: write_metadata_collection diffs against
     # original_records and opens only modified drop-ins via _roundtrip_member,
     # so no eager tomlkit.parse here.
     merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
+    has_format = False
+    first_format: Any = None
+    first_doc: dict[str, Any] | None = None
     for member in paths:
         stat = member.stat()
         fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
         doc = _parsed_member(member, fingerprint, clone=clone_member)
-        if validate is not None:
+        if "format" in doc:
+            member_format = doc["format"]
+            if has_format and member_format != first_format:
+                if validate is not None:
+                    if first_doc is not None:
+                        validate(first_doc)
+                    validate(doc)
+                raise ValueError(f"{member}: inconsistent metadata format")
+            if not has_format:
+                has_format = True
+                first_format = member_format
+                first_doc = doc
+            merged["format"] = member_format
+        elif validate is not None:
             validate(doc)
         for container in ("definitions", "files", "types"):
             if container in doc and container not in merged:
                 merged[container] = {}
         if "source" in doc:
+            if not isinstance(doc["source"], dict) and validate is not None:
+                validate(doc)
             merged.setdefault("source", {"definitions": {}, "files": {}})
-        if "format" in doc:
-            if "format" in merged and merged["format"] != doc["format"]:
-                raise ValueError(f"{member}: inconsistent metadata format")
-            merged["format"] = doc["format"]
         for keys, value in metadata_records(doc, path):
             if keys in owners:
                 raise ValueError(
@@ -510,6 +529,8 @@ def load_metadata_collection(
                 merged[keys[0]] = value
             else:
                 _set_record(merged, keys, value, clone=False)
+    if validate is not None:
+        validate(merged)
     return merged
 
 
@@ -864,13 +885,10 @@ class TomlStore:
         roundtrip: bool = False,
         clone: bool = True,
     ) -> dict[str, Any]:
-        """Read the current document, validating every fragment and the combined view."""
-        doc = load_metadata_collection(
+        """Read the current document, validating fragments and the combined view."""
+        return load_metadata_collection(
             self.path, description, validate=validate, roundtrip=roundtrip, clone=clone
         )
-        if validate is not None and len(metadata_paths(self.path)) > 1:
-            validate(doc)
-        return doc
 
     def write(self, doc: dict[str, Any], description: str) -> None:
         """Publish a document under the collection transaction."""

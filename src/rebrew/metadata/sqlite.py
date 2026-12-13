@@ -1545,52 +1545,9 @@ class SqliteStore:
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
         if not roundtrip:
-            cache_key: tuple[str, str, int, str] | None = None
             with self._reader() as (connection, _stat, _reader_cache):
                 if connection is None:
                     return {}
-                try:
-                    meta = connection.execute(
-                        "SELECT revision, content_sha256 FROM metadata_documents WHERE path = ?",
-                        (self.key,),
-                    ).fetchone()
-                except sqlite3.OperationalError:
-                    meta = None
-                else:
-                    if meta is None:
-                        return {}
-                    rev, sha = meta
-                    # Only a lowercase-hex digest is a stable cache identity;
-                    # length-64 garbage (v8 CHECK) must re-hash ``content``.
-                    if isinstance(rev, int) and _is_stored_sha256(sha):
-                        cache_key = (str(self.location), self.key, rev, str(sha))
-                        with _SQLITE_PARSED_LOCK:
-                            hit = _SQLITE_PARSED_DOCS.get(cache_key)
-                            if hit is not None:
-                                _SQLITE_PARSED_DOCS.move_to_end(cache_key)
-                        if hit is not None:
-                            # Stored digest alone is not proof: a hand UPDATE
-                            # can pair new content with the old digest (the
-                            # trigger fires only when the digest is unchanged).
-                            # Verify against content before serving the parse;
-                            # on mismatch fall through and re-hash, or a decoy
-                            # would keep serving the stale parse indefinitely.
-                            probe = connection.execute(
-                                "SELECT content FROM metadata_documents WHERE path = ?",
-                                (self.key,),
-                            ).fetchone()
-                            if (
-                                probe is not None
-                                and isinstance(probe[0], str)
-                                and hashlib.sha256(probe[0].encode("utf-8")).hexdigest() == str(sha)
-                            ):
-                                # Never hand out the cached parse: a reader
-                                # mutating it would corrupt others' entry.
-                                doc = cast("dict[str, Any]", clone_plain(hit))
-                                if validate is not None:
-                                    validate(doc)
-                                return doc
-                            cache_key = None
                 row = connection.execute(
                     "SELECT content, revision FROM metadata_documents WHERE path = ?",
                     (self.key,),
@@ -1599,14 +1556,28 @@ class SqliteStore:
                     return {}
                 if not isinstance(row[0], str) or not isinstance(row[1], int):
                     raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
-                content = row[0]
-            if (
-                cache_key is not None
-                and clone
-                and hashlib.sha256(content.encode("utf-8")).hexdigest() != cache_key[3]
-            ):
-                # A commit landed between the probe and the content read.
-                cache_key = None
+                content, rev = row[0], row[1]
+            with _SQLITE_PARSED_LOCK:
+                cache_populated = bool(_SQLITE_PARSED_DOCS)
+            cache_key: tuple[str, str, int, str] | None = None
+            if cache_populated or clone:
+                # Hash content directly rather than trusting a stored
+                # content_sha256: a hand UPDATE can pair new content with an
+                # old digest, and one SELECT avoids the extra probe query.
+                actual_sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                cache_key = (str(self.location), self.key, rev, actual_sha)
+                if cache_populated:
+                    with _SQLITE_PARSED_LOCK:
+                        hit = _SQLITE_PARSED_DOCS.get(cache_key)
+                        if hit is not None:
+                            _SQLITE_PARSED_DOCS.move_to_end(cache_key)
+                    if hit is not None:
+                        # Never hand out the cached parse: a reader mutating
+                        # it would corrupt others' entry.
+                        doc = cast("dict[str, Any]", clone_plain(hit))
+                        if validate is not None:
+                            validate(doc)
+                        return doc
             try:
                 parsed = lazydoc.loads(content)
             except (tomllib.TOMLDecodeError, ParseError) as exc:

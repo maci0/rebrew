@@ -986,6 +986,64 @@ def _insert_definition_text(
     return _with(join_source_lines(text, lines))
 
 
+def _apply_batch_definitions(
+    text: str,
+    items: Sequence[tuple[str, str, int, str | None, bool, str]],
+) -> str:
+    """Insert or replace many distinct definitions in *text* with at most one AST parse.
+
+    Each item is ``(name, ctype, size, init_text, is_array, array_suffix)``.
+    Matches :func:`_insert_definition_text` semantics while avoiding O(K * L)
+    re-parses and string copies when one TU absorbs many globals or pads.
+    """
+    if not items:
+        return text
+    need_spans = any(name in text for name, *_rest in items)
+    extern_spans, definitions, plain_spans = _insertion_spans(text) if need_spans else ({}, {}, {})
+    replacements: list[tuple[int, int, str]] = []
+    appends: list[str] = []
+    for name, ctype, size, init_text, is_array, array_suffix in items:
+        suffix = (array_suffix or f"[{size}]") if is_array else ""
+        def_line = f"{ctype} {name}{suffix}"
+        if init_text:
+            def_line += f" = {init_text}"
+        def_line += ";"
+        span: tuple[int, int] | None = None
+        if need_spans and name in text:
+            span = extern_spans.get((name, is_array))
+            if span is None:
+                found = definitions.get(name)
+                if found is not None:
+                    span = (found[0], found[1])
+                else:
+                    span = plain_spans.get((name, is_array))
+        if span is not None:
+            start, end = span
+            indent_m = _INDENT_RE.match(text[start:])
+            indent = indent_m.group(0) if indent_m else ""
+            replacement = indent + def_line
+            if text[start:end] != replacement:
+                replacements.append((start, end, replacement))
+        else:
+            appends.append(def_line)
+    if replacements:
+        parts: list[str] = []
+        pos = 0
+        for start, end, repl in sorted(replacements):
+            if start < pos:
+                continue
+            parts.append(text[pos:start])
+            parts.append(repl)
+            pos = end
+        parts.append(text[pos:])
+        text = "".join(parts)
+    if appends:
+        lines = split_source_lines(text)
+        lines.extend(appends)
+        text = join_source_lines(text, lines)
+    return text
+
+
 # ---------------------------------------------------------------------------
 # layout-audit
 # ---------------------------------------------------------------------------
@@ -1177,29 +1235,15 @@ def fill_data(
     # after earlier owners landed leaves the same partial state the
     # per-pad writes left; no span survives across pads (each pad re-derives
     # spans from the buffered text).
-    owner_buffer: dict[Path, tuple[str, str]] = {}
-    dirty_owners: set[Path] = set()
+    pending_by_owner: dict[Path, list[tuple[str, str, int, str | None, bool, str]]] = {}
 
     def emit_pad(owner: Path, name: str, size: int, init: str | None) -> bool:
         if name in known_pads:
             return False
-        buffered = owner_buffer.get(owner)
-        if buffered is None:
-            buffered = read_source_text(owner)
-            owner_buffer[owner] = buffered
-        changed, new_text = _insert_definition_text(
-            owner,
-            name,
-            "unsigned char",
-            size,
-            init,
-            dry_run,
-            is_array=True,
-            _text=buffered,
-        )
-        if changed:
-            owner_buffer[owner] = (new_text, buffered[1])
-            dirty_owners.add(owner)
+        if not dry_run:
+            pending_by_owner.setdefault(owner, []).append(
+                (name, "unsigned char", size, init, True, "")
+            )
         known_pads.add(name)
         return True
 
@@ -1231,9 +1275,11 @@ def fill_data(
             start = stop
             previous = name
     if not dry_run:
-        for path in dirty_owners:
-            text, encoding = owner_buffer[path]
-            atomic_write_text(path, text, encoding=encoding)
+        for path, items in pending_by_owner.items():
+            text, encoding = read_source_text(path)
+            new_text = _apply_batch_definitions(text, items)
+            if new_text != text:
+                atomic_write_text(path, new_text, encoding=encoding)
     return {"init_pads": n_pad, "bss_pads": n_bss}
 
 
@@ -1854,7 +1900,7 @@ def own_data_globals(
     # once per insert (each prior insert re-read and re-parsed it).
     declared_by_owner: dict[Path, dict[str, set[str]]] = {}
     owner_buffer: dict[Path, tuple[str, str]] = {}
-    dirty_owners: set[Path] = set()
+    pending_by_owner: dict[Path, list[tuple[str, str, int, str | None, bool, str]]] = {}
     for name, (ctype, decl_n, array_suffix) in sorted(stubs.items()):
         if name not in toml:
             skipped.append(name)
@@ -1930,27 +1976,17 @@ def own_data_globals(
             # in this TU would redeclare the symbol with conflicting types.
             skipped.append(name)
             continue
-        if buffered is None:  # pragma: no cover - set above with declared_map
-            buffered = read_source_text(owner)
-        changed, new_text = _insert_definition_text(
-            owner,
-            name,
-            ctype,
-            dim,
-            value,
-            dry_run,
-            is_array=is_array,
-            array_suffix=array_suffix,
-            _text=buffered,
-        )
         owned += 1
-        if changed:
-            owner_buffer[owner] = (new_text, buffered[1])
-            dirty_owners.add(owner)
+        if not dry_run:
+            pending_by_owner.setdefault(owner, []).append(
+                (name, ctype, dim, value, is_array, array_suffix)
+            )
     if not dry_run:
-        for path in dirty_owners:
+        for path, items in pending_by_owner.items():
             text, encoding = owner_buffer[path]
-            atomic_write_text(path, text, encoding=encoding)
+            new_text = _apply_batch_definitions(text, items)
+            if new_text != text:
+                atomic_write_text(path, new_text, encoding=encoding)
     return {"owned": owned, "skipped": skipped}
 
 

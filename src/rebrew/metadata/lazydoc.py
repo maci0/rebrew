@@ -12,6 +12,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any, cast, override
+lazy import hashlib
 lazy import tomllib
 
 lazy import rtoml
@@ -47,10 +48,24 @@ _RECORDS: OrderedDict[str, tuple[str, Any]] = OrderedDict()
 _RECORDS_CHARS = 0
 _RECORDS_MAX_CHARS = 64 * 1024 * 1024
 _RECORDS_LOCK = threading.Lock()
-#: Last documents split, by full text: a write splits its new text for the
-#: replication digest, and later reads and writes of that version reuse it.
-_SPLITS: OrderedDict[str, Split] = OrderedDict()
+#: Last documents split, keyed by ``(len, blake2b-128)`` rather than pinning
+#: full multi-megabyte document strings as dict keys.
+_SPLITS: OrderedDict[tuple[int, str], Split] = OrderedDict()
 _SPLITS_MAX = 4
+
+
+def _split_key(text: str) -> tuple[int, str]:
+    """Compact cache key for a full document text without retaining it."""
+    return (len(text), hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest())
+
+
+def clear_caches() -> None:
+    """Drop retained record and split caches to release memory."""
+    global _RECORDS_CHARS
+    with _RECORDS_LOCK:
+        _RECORDS.clear()
+        _RECORDS_CHARS = 0
+        _SPLITS.clear()
 
 
 class _Chunk:
@@ -336,15 +351,16 @@ def split_records(text: str) -> Split | None:
     piece unterminated), a record parses to other keys, or the preamble defines
     a record's key.
     """
+    key = _split_key(text)
     with _RECORDS_LOCK:
-        split = _SPLITS.get(text)
+        split = _SPLITS.get(key)
         if split is not None:
-            _SPLITS.move_to_end(text)
+            _SPLITS.move_to_end(key)
             return split
     segmented = _segment(text)
     split = None if segmented is None else _records(*segmented)
     if split is not None:
-        _remember_split(text, split)
+        _remember_split(text, split, key=key)
     return split
 
 
@@ -361,10 +377,11 @@ def segment_records(text: str) -> tuple[str, list[tuple[str, str]]] | None:
     return preamble, [(chunk.keys[0], chunk.raw) for chunk in chunks]
 
 
-def _remember_split(text: str, split: Split) -> None:
+def _remember_split(text: str, split: Split, *, key: tuple[int, str] | None = None) -> None:
+    split_key = _split_key(text) if key is None else key
     with _RECORDS_LOCK:
-        _SPLITS[text] = split
-        _SPLITS.move_to_end(text)
+        _SPLITS[split_key] = split
+        _SPLITS.move_to_end(split_key)
         while len(_SPLITS) > _SPLITS_MAX:
             _SPLITS.popitem(last=False)
 
@@ -446,10 +463,11 @@ def loads(text: str) -> dict[str, Any]:
     """
     split = None
     if len(text) >= LAZY_MIN_CHARS:
+        key = _split_key(text)
         with _RECORDS_LOCK:
-            split = _SPLITS.get(text)
+            split = _SPLITS.get(key)
             if split is not None:
-                _SPLITS.move_to_end(text)
+                _SPLITS.move_to_end(key)
     if split is None:
         return rendered_toml.loads(text)
     _preamble, head, records = split

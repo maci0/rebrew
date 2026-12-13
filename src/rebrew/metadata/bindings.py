@@ -1259,6 +1259,7 @@ def _function_annotations_from_metadata(
     library_only: bool = False,
     include_evidence: bool = True,
     relative_path: str | None = None,
+    display_path: str | None = None,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata
@@ -1293,7 +1294,11 @@ def _function_annotations_from_metadata(
                     rows.append(row)
                     seen.add((row[0], row[1]))
 
-    rel = filepath.name if base_dir is None else rel_display_path(filepath, base_dir)
+    rel = (
+        display_path
+        if display_path is not None
+        else (filepath.name if base_dir is None else rel_display_path(filepath, base_dir))
+    )
     results: list[SourceBinding] = []
     prototypes: _DefinitionPrototypes | None = None
     # The target spelling is fixed for this file; folding it once keeps a
@@ -1401,6 +1406,7 @@ def _data_annotations_from_metadata(
     metadata_dir: Path,
     *,
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+    display_path: str | None = None,
 ) -> list[SourceBinding]:
     """Data rows from ``rebrew-data.toml`` whose ``file`` matches.
 
@@ -1414,7 +1420,7 @@ def _data_annotations_from_metadata(
 
     if rows is None:
         rows = data_rows_for_path(metadata_dir, filepath)
-    rel = rel_display_path(filepath, base_dir)
+    rel = display_path if display_path is not None else rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
     # Match the function synthesis filter: skip the fold when the raw
     # spelling already equals the target name.
@@ -1515,6 +1521,8 @@ def _check_stored_rows(
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
         raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
+    if not anchors:
+        return annos
     # preset_module_key is lru-cached in utils, so rows, data-name, and keep
     # passes share one fold without a per-call dict.
     _mod_key = preset_module_key
@@ -1671,11 +1679,25 @@ def iter_source_bindings(
         ):
             if function_index is None:
                 function_index = _metadata_file_index(function_entries, copy=False)
-            rows = _indexed_function_rows(src, metadata_dir, project_root, function_index)
+            rows = _indexed_function_rows(
+                src, metadata_dir, project_root, function_index, relative_path=store_rel
+            )
             data_rows = data_index.get(store_rel, [])
             # The full read fills a stored function row's empty symbol from its anchor.
             needs_symbol = check_sources and any(not entry.get("symbol") for *_, entry in rows)
             if (rows or data_rows) and not needs_symbol:
+                display_rel = (
+                    src.name
+                    if base_dir is None
+                    else (
+                        store_rel
+                        if metadata_root is not None
+                        and base_dir == metadata_root
+                        and store_rel
+                        and store_rel != "."
+                        else rel_display_path(src, base_dir)
+                    )
+                )
                 annos = _function_annotations_from_metadata(
                     src,
                     target,
@@ -1685,10 +1707,16 @@ def iter_source_bindings(
                     prototypes_needed=False,
                     rows=rows,
                     include_evidence=include_evidence,
+                    display_path=display_rel,
                 )
                 annos.extend(
                     _data_annotations_from_metadata(
-                        src, target, base_dir, metadata_dir, rows=data_rows
+                        src,
+                        target,
+                        base_dir,
+                        metadata_dir,
+                        rows=data_rows,
+                        display_path=display_rel,
                     )
                 )
                 annos.sort(key=lambda ann: ann.va)

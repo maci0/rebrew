@@ -73,6 +73,13 @@ _RECORD_JSON_MAX_CHARS = 96 * 1024 * 1024
 _RECORD_JSON: LRUCache[str, str] = LRUCache(maxsize=_RECORD_JSON_MAX_CHARS, getsizeof=len)
 
 
+def clear_caches() -> None:
+    """Drop retained replication digest and per-record JSON caches."""
+    with _DIGEST_LOCK:
+        _DIGESTS.clear()
+        _RECORD_JSON.clear()
+
+
 def _content_sha256(content: str) -> str:
     """Raw SHA-256 of a replicated document's text (no parse)."""
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -108,7 +115,7 @@ def _record_items(content: str) -> list[tuple[str, str]] | None:
     """Per-record normalized JSON in key order; ``None`` for a small document.
 
     A large document is assembled from the JSON of each top-level record, cached
-    by the record's text: a dict normalizes to its items sorted by key, so the
+    by the record's digest: a dict normalizes to its items sorted by key, so the
     document's JSON is the records' JSON in key order.
     """
     split = lazydoc.split_records(content) if len(content) >= lazydoc.LAZY_MIN_CHARS else None
@@ -117,19 +124,23 @@ def _record_items(content: str) -> list[tuple[str, str]] | None:
     _preamble, head, records = split
     enc = json.encoder.encode_basestring_ascii
     items = [(key, f"[{enc(key)}, {_normalized(value, enc)}]") for key, value in head.items()]
+    raw_keys = [
+        hashlib.blake2b(raw.encode("utf-8"), digest_size=16).hexdigest()
+        for _key, raw, _value in records
+    ]
     with _DIGEST_LOCK:
-        known = [_RECORD_JSON.get(raw) for _key, raw, _value in records]
+        known = [_RECORD_JSON.get(raw_key) for raw_key in raw_keys]
     computed: list[tuple[str, str]] = []
-    for (key, raw, value), item in zip(records, known, strict=True):
+    for (key, _raw, value), raw_key, item in zip(records, raw_keys, known, strict=True):
         if item is None:
             item = f"[{enc(key)}, {_normalized(value, enc)}]"
-            computed.append((raw, item))
+            computed.append((raw_key, item))
         items.append((key, item))
     if computed:
         with _DIGEST_LOCK:
-            for raw, item in computed:
-                if raw not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
-                    _RECORD_JSON[raw] = item
+            for raw_key, item in computed:
+                if raw_key not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
+                    _RECORD_JSON[raw_key] = item
     items.sort(key=lambda pair: pair[0])
     return items
 

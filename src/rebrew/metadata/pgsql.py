@@ -860,19 +860,22 @@ class PgsqlStore:
     ) -> dict[str, Any]:
         """Read and validate without creating tables or rows."""
         if not roundtrip:
+            row = self._row()
+            if row is None:
+                return {}
+            content, rev = row
             cache_key: tuple[str, str, int, str] | None = None
             # Use the cross-call cache only outside a transaction, so
-            # uncommitted writes are never served or cached.
+            # uncommitted writes are never served or cached. Keying on the
+            # fetched body's SHA-256 verifies against hand-paired digests and
+            # avoids the extra _revision() + duplicate _row() round-trips.
             if self.identity not in _connections():
-                meta = self._revision()
-                if meta is None:
-                    return {}
-                rev, sha = meta
+                actual_sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
                 cache_key = (
                     _dsn_digest(str(self.identity)),
                     self.key,
                     rev,
-                    sha,
+                    actual_sha,
                 )
                 with _PGSQL_PARSED_LOCK:
                     hit = _PGSQL_PARSED_DOCS.get(cache_key)
@@ -881,36 +884,17 @@ class PgsqlStore:
                 if hit is not None:
                     # Never hand out the cached parse (as in SQLite): a
                     # reader mutating it would corrupt others' entry.
-                    # Verify the fetched body against the probe digest
-                    # before trusting the cache, as ``digest()`` and
-                    # ``read()`` do below: the cached parse is keyed by
-                    # the probe row, so a hand UPDATE pairing new content
-                    # with the old generated digest (or a probe/read race
-                    # committing between them) must re-parse the fresh
-                    # body, never serve the stale parse.
-                    body = self._row()
-                    if body is not None and (
-                        hashlib.sha256(body[0].encode("utf-8")).hexdigest() == cache_key[3]
-                    ):
-                        doc = cast("dict[str, Any]", clone_plain(hit))
-                        if validate is not None:
-                            validate(doc)
-                        return doc
-            row = self._row()
-            if row is None:
-                return {}
+                    doc = cast("dict[str, Any]", clone_plain(hit))
+                    if validate is not None:
+                        validate(doc)
+                    return doc
             try:
                 from rebrew.metadata import lazydoc
 
-                parsed = lazydoc.loads(row[0])
+                parsed = lazydoc.loads(content)
             except (tomllib.TOMLDecodeError, ParseError) as exc:
                 raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
-            # Do not cache under the probe's key if a commit landed between
-            # probe and read (delete + recreate can reuse the revision).
-            if (
-                cache_key is not None
-                and hashlib.sha256(row[0].encode("utf-8")).hexdigest() == cache_key[3]
-            ):
+            if cache_key is not None:
                 with _PGSQL_PARSED_LOCK:
                     # A peer may have stored this key meanwhile; keep one
                     # cache-owned object, as SQLite does.
