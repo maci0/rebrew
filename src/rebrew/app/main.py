@@ -538,6 +538,39 @@ def _bundled_root_short_flags(token: str) -> bool:
     )
 
 
+_GLOBAL_SHORT_FLAGS = frozenset("vqhV")
+
+
+def _bundled_short_fast(token: str) -> tuple[bool, str | None, bool]:
+    """Pure-Python twin of ``rebrew.cli.bundled_short`` that avoids importing ``rebrew.cli``."""
+    if len(token) < 3 or token[0] != "-" or token[1] == "-":
+        return (False, None, False)
+    attached: str | None = None
+    consumes_next = False
+    chars = token[1:]
+    for position, char in enumerate(chars):
+        if char == "o":
+            rest = chars[position + 1 :]
+            if rest:
+                attached = rest.removeprefix("=")
+            else:
+                consumes_next = True
+            break
+        if char not in _GLOBAL_SHORT_FLAGS:
+            return (False, None, False)
+        if char in "hV":
+            break
+    return (True, attached, consumes_next)
+
+
+def _attached_output_value_fast(token: str) -> str | None:
+    """Pure-Python twin of ``rebrew.cli.attached_output_value``."""
+    if token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
+        return token[2:].removeprefix("=")
+    known, attached, _ = _bundled_short_fast(token)
+    return attached if known else None
+
+
 def _before_command(args: list[str]) -> str | None:
     """First token that is not a root option: ``--``, a command, or None.
 
@@ -546,7 +579,11 @@ def _before_command(args: list[str]) -> str | None:
     """
     tokens = iter(args)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short_fast(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
         elif _inline_root_option(token) or _output_inline_form(token):
             continue
@@ -562,8 +599,8 @@ def _inline_root_option(token: str) -> bool:
         or token in _ATTACHED_OUTPUT_OPTIONS
         or token.startswith("--output=")
         or _is_verbose_flag(token)
-        or attached_output_value(token) in _OUTPUT_FORMATS
-        or bundled_short(token)[0]
+        or _attached_output_value_fast(token) in _OUTPUT_FORMATS
+        or _bundled_short_fast(token)[0]
         or _bundled_root_short_flags(token)
     )
 
@@ -619,18 +656,19 @@ def _root_option_ok(token: str, tokens: Iterator[str]) -> bool:
     accepts count; a following value token is consumed for the forms
     that take one.
     """
-    if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
+    if (
+        token in _ROOT_VALUE_OPTIONS
+        or _bundled_short_fast(token)[2]
+        or _bundled_before_output(token)
+    ):
         return next(tokens, None) in _OUTPUT_FORMATS
     if token.startswith("--output="):
         return token.removeprefix("--output=") in _OUTPUT_FORMATS
     if _output_inline_form(token):
         return True
+    attached = _attached_output_value_fast(token)
     return not (
-        (
-            attached_output_value(token) is not None
-            and attached_output_value(token) not in _OUTPUT_FORMATS
-        )
-        or not _inline_root_option(token)
+        (attached is not None and attached not in _OUTPUT_FORMATS) or not _inline_root_option(token)
     )
 
 
@@ -648,7 +686,11 @@ def _only_root_options(argv: list[str]) -> bool:
 def _root_command_index(argv: list[str]) -> int | None:
     tokens = iter(enumerate(argv))
     for index, token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short_fast(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
         elif _inline_root_option(token) or _output_inline_form(token):
             continue
@@ -682,7 +724,11 @@ def _asks_only_version(argv: list[str]) -> bool:
     asked = False
     tokens = iter(argv)
     for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS or bundled_short(token)[2] or _bundled_before_output(token):
+        if (
+            token in _ROOT_VALUE_OPTIONS
+            or _bundled_short_fast(token)[2]
+            or _bundled_before_output(token)
+        ):
             next(tokens, None)
         elif token in ("--version", "-V") or (
             token.startswith("-")
@@ -1170,9 +1216,9 @@ def _render_root_help_fast(argv: list[str]) -> bool:
         # Bare int() reads ``1_20``/non-ASCII digits as a width nobody set;
         # only a plain ASCII decimal counts. Cap keeps a forged huge width
         # from allocating a giant help line.
-        if cols_env and cols_env.isascii() and cols_env.isdigit():
-            parsed_w = try_parse_int(cols_env)
-            if parsed_w is not None and 0 < parsed_w <= 10000:
+        if cols_env and cols_env.isascii() and cols_env.isdigit() and len(cols_env) <= 5:
+            parsed_w = int(cols_env)
+            if 0 < parsed_w <= 10000:
                 width = parsed_w
         if width >= 40:
             try:

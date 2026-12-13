@@ -386,6 +386,7 @@ def _target_view(
     trusted: Any = None,
     *,
     scans: dict[Path, tuple[Path, ...]] | None = None,
+    initial_fingerprint: Any = None,
 ) -> _Target:
     # Never publish a frame assembled across an input change. One retry covers
     # an ordinary atomic metadata replacement; a busy writer stays explicit.
@@ -404,11 +405,31 @@ def _target_view(
         # The poll's memoized metadata file list is only good for the first
         # read; the retry and every after-build read list the stores afresh,
         # or a store created during the build goes unseen until publication.
-        with contextlib.nullcontext() if attempt == 0 else _meta_inputs_scope():
-            before = _inputs(cfg, scans if attempt == 0 else None)
+        if attempt == 0 and initial_fingerprint is not None and _inputs is coverage_inputs:
+            before = initial_fingerprint
+        else:
+            with contextlib.nullcontext() if attempt == 0 else _meta_inputs_scope():
+                before = _inputs(cfg, scans if attempt == 0 else None)
+        # Reuse the already-walked reversed_dir file list on attempt 0 so
+        # build_catalog_data -> scan_reversed_dir skips a redundant directory walk.
+        rev_scanned: list[Path] | None = None
+        if attempt == 0:
+            rev_dir = Path(cfg.reversed_dir)
+            resolved_cache = getattr(_META_INPUTS_TLS, "resolved", None)
+            rev_resolved = (
+                resolved_cache.get(rev_dir) if resolved_cache is not None else None
+            ) or rev_dir.resolve()
+            if scans is not None and rev_resolved in scans:
+                rev_scanned = list(scans[rev_resolved])
+            else:
+                scan_strs_cache = getattr(_META_INPUTS_TLS, "scan_strs", None)
+                if scan_strs_cache is not None and rev_resolved in scan_strs_cache:
+                    rev_scanned = [Path(s) for s in scan_strs_cache[rev_resolved]]
         # Parse once; the catalog build would otherwise re-parse for text_size and the grid.
         bin_info = load_binary(cfg.target_binary)
-        data = build_catalog_data(cfg, progress=False, trusted=trusted, bin_info=bin_info)["data"]
+        data = build_catalog_data(
+            cfg, progress=False, trusted=trusted, bin_info=bin_info, scanned=rev_scanned
+        )["data"]
         previous = old.baseline if old is not None else {}
         rows = (
             import_verify_rows(
@@ -541,7 +562,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     if cfg is None:
                         cfg = load_config(root, target=target)
                     state.configs[target] = cfg
-                    current = _target_view(cfg, old, scans=scans)
+                    current = _target_view(cfg, old, scans=scans, initial_fingerprint=fingerprint)
                     state.targets[target] = current
                     failures.pop(target, None)
                     refused.pop(target, None)
@@ -562,8 +583,9 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     if is_new_failure:
                         log.warning("coverage_project: target %s failed: %s", target, exc)
         # A shared input can change after an earlier target finished: validate
-        # the whole frame before publishing any target.
-        if changed:
+        # the whole frame before publishing any target. A single-target project
+        # already verified its own before==after inside _target_view.
+        if changed and len(state.targets) > 1:
             final_scans: dict[Path, tuple[Path, ...]] = {}
             with _meta_inputs_scope():
                 for target, item in list(state.targets.items()):

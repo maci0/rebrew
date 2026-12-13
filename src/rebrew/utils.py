@@ -50,13 +50,13 @@ is shared here.
 
 import contextlib
 import contextvars
-import datetime as dt
 import functools
 import logging
 lazy import bisect
 lazy import codecs
 lazy import concurrent.futures
 lazy import copy
+lazy import datetime as dt
 lazy import hashlib
 lazy import ipaddress
 lazy import math
@@ -407,6 +407,7 @@ def html_safe_text(value: str) -> str:
 _LOG_CONTROL_CHARS = {code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7F, 0xA0))}
 _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 
+
 #: Personal data in retained log/error text: an email address, a URL query or
 #: fragment (search terms, tokens), or a home-directory path naming the user.
 #: A bare ``user@host`` (no dotted TLD) is an address too: ``alice@localhost``
@@ -415,50 +416,40 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: fastcall ``@f@8``, also before a ``.`` or ``-`` ending the token) or a name
 #: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``). A chained ``a@b@evil`` tail
 #: (folded into the pattern below) and a ``user@[ipv6]`` literal stay personal too.
-_LOG_EMAIL_RE = re.compile(
-    # An ``@+`` run (``alice@@example.com``) and a leading ``@``
-    # (``@alice@example.com``) are the same address with fused separators:
-    # the single-``@`` form left ``alice`` verbatim in both spellings.
-    # Decorated symbols stay safe: ``@f@8`` is digit-host-blocked below and
-    # ``?f@@YAHH@Z`` is lookbehind-blocked on the ``?``/word char before it.
-    r"(?<![A-Za-z0-9._%+\-?@])@?[A-Za-z0-9._%+\-]+@+(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
-    r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
-    r"(?:@+[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
-)
-# Schemes are case-insensitive (RFC 3986 section 3.1), so ``HTTP://`` must
-# take the same query/userinfo stripping as ``http://``.
-_LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+", re.IGNORECASE)
-# ``home``/``Users`` match case-insensitively: Windows paths vary the case
-# (``C:\users\<user>``, ``/USERS/<user>``) and a case-sensitive segment rule
-# kept that user name verbatim in a retained log. ``users`` joins ``home``
-# only in the anchored (root / drive / ``~/``-relative) forms below: a
-# mid-path ``/users/<name>/`` segment names a person in a URL (handled by
-# :data:`_LOG_URL_HOME_RE`), but bare relative ``users/<word>`` is too
-# common to strip on suspicion alone.
-_LOG_HOME_PATH_RE = re.compile(
-    # Separator runs tolerate empty and ``.`` segments between the home
-    # segment and the user name (``/home//alice``, ``/home/./alice``,
-    # ``//home/alice``, ``C:/Users//alice``): tools and hand-built strings
-    # emit those spellings verbatim, and the single-separator form kept
-    # the user name in the retained log.
-    r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
-    # ``~/``-relative home segment: ``~/home/<user>/...``. Ordered before the
-    # bare ``~`` forms so its tail capture wins; a plain ``~/notes.txt``
-    # (no home segment) falls through to them and keeps its tail.
-    r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
-    r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
-    # Prefixed absolute home segment: ``/var/home/<user>/...``,
-    # ``/export/home/...`` — the anchored rules above look behind for a
-    # non-separator, so a home segment after ``/var/`` never matched and
-    # the user name survived verbatim. Anchored at a token boundary so a
-    # bare relative ``home/<word>`` (``docs/home/guide.md``) is not
-    # stripped on suspicion alone; the prefix segment falls with the match.
-    r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
-    re.IGNORECASE,
-)
+@functools.lru_cache(maxsize=1)
+def _log_personal_regexes() -> tuple[
+    re.Pattern[str],
+    re.Pattern[str],
+    re.Pattern[str],
+    re.Pattern[str],
+    re.Pattern[str],
+]:
+    """Compile URL/email log-redaction patterns lazily on first use."""
+    email_re = re.compile(
+        r"(?<![A-Za-z0-9._%+\-?@])@?[A-Za-z0-9._%+\-]+@+(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
+        r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
+        r"(?:@+[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
+    )
+    url_re = re.compile(r"https?://[^\s'\"<>\\]+", re.IGNORECASE)
+    mailto_re = re.compile(r"mailto:[^\s'\"<>\\]+", re.IGNORECASE)
+    any_url_re = re.compile(r"(?<=://)[^\s'\"<>]*")
+    email_bracket_re = re.compile(r"[A-Za-z0-9._%+\-]+@\[[^\]\s'\"]+\]")
+    return (url_re, any_url_re, mailto_re, email_bracket_re, email_re)
+
+
+@functools.lru_cache(maxsize=1)
+def _log_home_path_re() -> re.Pattern[str]:
+    """Compile the home-path log-redaction regex lazily on first use."""
+    return re.compile(
+        r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+        r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+        r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+        r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+        r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
+        re.IGNORECASE,
+    )
 
 
 def _bare_url(match: re.Match[str]) -> str:
@@ -495,54 +486,37 @@ def _home_repl(match: re.Match[str]) -> str:
     )
 
 
-_LOG_URL_HOME_RE = re.compile(r"/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\?#]+", re.IGNORECASE)
-_LOG_URL_HOME_WIN_RE = re.compile(r"\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+", re.IGNORECASE)
-# Percent-encoded URL spellings of the same segments: a log reader or a
-# downstream that percent-decodes the path recovers ``/home/alice`` from
-# ``/%68ome/alice`` and from ``/home%2falice`` verbatim, so the encoded
-# separator (``%2f``/``%5c``) and encoded letters (``%68`` = ``h``) drop
-# with the segment, as the ``%7e`` tilde form already did. Each letter
-# alternates plain and both ASCII-hex spellings (``h`` = ``%48``/``%68``);
-# ``re.IGNORECASE`` covers the hex-letter case.
 _URL_SEP_PCT = r"(?:/|%2[fF]|%5[cC]|\\\\)"
 _PCT_HOME_WORD = (
     r"(?:h|%48|%68)(?:o|%4[fF]|%6[fF])(?:m|%4[dD]|%6[dD])(?:e|%45|%65)"
     r"|(?:u|%55|%75)(?:s|%53|%73)(?:e|%45|%65)(?:r|%52|%72)(?:s|%53|%73)"
 )
-_LOG_URL_HOME_PCT_RE = re.compile(
-    _URL_SEP_PCT + r"+(?:" + _PCT_HOME_WORD + r")(?:" + _URL_SEP_PCT + r"+\.?)+[^/\s'\"\\?#]+",
-    re.IGNORECASE,
-)
-_LOG_URL_TILDE_RE = re.compile(r"/(?:~|%7[eE])[^/\s'\"\\?#]+")
-# A ``mailto:`` URI carries no ``://``, so the query/fragment pass never
-# reached it: ``mailto:alice@host?subject=Bob`` kept the subject (personal
-# data) in a retained log. Strip its query like every other scheme's.
-_LOG_MAILTO_RE = re.compile(r"mailto:[^\s'\"<>\\]+", re.IGNORECASE)
-_LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
-# A ``user@[ipv6]`` literal host has no valid host chars after ``@`` for the
-# email pattern, so ``bob@[127.0.0.1]`` kept the personal half verbatim.
-_LOG_EMAIL_BRACKET_RE = re.compile(r"[A-Za-z0-9._%+\-]+@\[[^\]\s'\"]+\]")
+
+
+@functools.lru_cache(maxsize=1)
+def _log_url_home_regexes() -> tuple[
+    re.Pattern[str], re.Pattern[str], re.Pattern[str], re.Pattern[str]
+]:
+    """Compile URL home-segment redaction patterns lazily on first use."""
+    return (
+        re.compile(r"/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\?#]+", re.IGNORECASE),
+        re.compile(
+            _URL_SEP_PCT
+            + r"+(?:"
+            + _PCT_HOME_WORD
+            + r")(?:"
+            + _URL_SEP_PCT
+            + r"+\.?)+[^/\s'\"\\?#]+",
+            re.IGNORECASE,
+        ),
+        re.compile(r"/(?:~|%7[eE])[^/\s'\"\\?#]+"),
+        re.compile(r"\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+", re.IGNORECASE),
+    )
 
 
 def _redact_home_in_url(match: re.Match[str] | str) -> str:
     url = match if isinstance(match, str) else match.group(0)
-    # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
-    # lookbehind path rules miss a home segment preceded by ``/``. A
-    # ``/users/<name>/`` profile segment and a ``/~<name>/`` segment name a
-    # person the same way, so they drop with the home segment; a bare
-    # ``/users/`` with nothing after it names nobody and stays. Trailing
-    # ``?query``/``#fragment`` text (personal data, e.g. a search term) drops
-    # here too, for every scheme, not only http(s).
     url = url.split("?", 1)[0].split("#", 1)[0]
-    # Userinfo (``scheme://user[:pass]@host``) names the caller on every
-    # scheme, not only http(s): ``ssh://alice@host/x`` and
-    # ``ftp://alice:secret@host/x`` reached the retained log with the user
-    # (and password) verbatim, because :data:`_LOG_URL_RE` matches only
-    # http(s) and :data:`_LOG_ANY_URL_RE` matches only the authority tail
-    # (no ``://`` in the matched text), so the email pass also split
-    # ``alice:secret@host`` in half. Drop the whole userinfo here, as
-    # :func:`_bare_url` does for http(s); on the tail form the authority
-    # runs to the first ``/``.
     scheme_end = url.find("://")
     authority_at = scheme_end + 3 if scheme_end != -1 else 0
     authority_end = url.find("/", authority_at)
@@ -550,10 +524,11 @@ def _redact_home_in_url(match: re.Match[str] | str) -> str:
     if "@" in authority:
         host = authority.rsplit("@", 1)[-1]
         url = url[:authority_at] + host + ("" if authority_end == -1 else url[authority_end:])
-    url = _LOG_URL_HOME_RE.sub("", url)
-    url = _LOG_URL_HOME_PCT_RE.sub("", url)
-    url = _LOG_URL_TILDE_RE.sub("", url)
-    return _LOG_URL_HOME_WIN_RE.sub("", url)
+    home_re, home_pct_re, tilde_re, home_win_re = _log_url_home_regexes()
+    url = home_re.sub("", url)
+    url = home_pct_re.sub("", url)
+    url = tilde_re.sub("", url)
+    return home_win_re.sub("", url)
 
 
 def redact_log_personal_data(text: str) -> str:
@@ -569,19 +544,20 @@ def redact_log_personal_data(text: str) -> str:
     # regex scans below cost more than the rest of the formatting combined.
     # Each guard names a literal every pattern it skips requires.
     if "://" in text or "@" in text:
+        url_re, any_url_re, mailto_re, email_bracket_re, email_re = _log_personal_regexes()
         # URLs first: a non-http(s) URL's userinfo (``ssh://alice@host``)
         # contains ``@``, so the email pass running first split it into
         # halves and left the user name verbatim (``ssh://alice:``).
-        text = _LOG_URL_RE.sub(_bare_url, text)
-        text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        text = url_re.sub(_bare_url, text)
+        text = url_re.sub(lambda m: _redact_home_in_url(m.group(0)), text)
         # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
         # only through the same substitution.
-        text = _LOG_ANY_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
-        text = _LOG_MAILTO_RE.sub(lambda m: m.group(0).split("?", 1)[0].split("#", 1)[0], text)
-        text = _LOG_EMAIL_BRACKET_RE.sub("[redacted-email]", text)
-        text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
+        text = any_url_re.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        text = mailto_re.sub(lambda m: m.group(0).split("?", 1)[0].split("#", 1)[0], text)
+        text = email_bracket_re.sub("[redacted-email]", text)
+        text = email_re.sub("[redacted-email]", text)
     if "/" in text or "\\" in text or "~" in text:
-        text = _LOG_HOME_PATH_RE.sub(_home_repl, text)
+        text = _log_home_path_re().sub(_home_repl, text)
     return text
 
 
@@ -2440,11 +2416,14 @@ _UTF_BOMS = (
     (codecs.BOM_UTF16_BE, "utf-16"),
 )
 
+
 #: Japanese ranges a Shift-JIS decode can yield, including half-width
 #: katakana (U+FF61–U+FF9F, from single bytes 0xA1–0xDF), checked in C by
 #: the regex engine instead of a per-character Python scan: this ran over
 #: every non-UTF-8 file read, so a copy with no Japanese paid a full scan.
-_SHIFT_JIS_MARK_RE = re.compile(r"[぀-ヿ一-鿿豈-﫿＀-￯。、〜「」]")
+@functools.lru_cache(maxsize=1)
+def _shift_jis_mark_re() -> re.Pattern[str]:
+    return re.compile(r"[぀-ヿ一-鿿豈-﫿＀-￯。、〜「」]")
 
 
 def _looks_shift_jis(text: str) -> bool:
@@ -2454,31 +2433,27 @@ def _looks_shift_jis(text: str) -> bool:
     favors Shift-JIS when the decoded text contains Japanese script,
     punctuation, or width forms.
     """
-    return _SHIFT_JIS_MARK_RE.search(text) is not None
+    return _shift_jis_mark_re().search(text) is not None
 
 
-#: NEC special characters (①, Ⅰ, ㈱, …) exist only in cp932: strict
-#: ``shift_jis`` rejects their leader bytes (0x87-0x9F), so a Windows
-#: Japanese source using one fell through to cp1252 mojibake (``‡@``).
-#: Preferring cp932 only when the decode yields such a character keeps
-#: strict-shift_jis files named exactly as before.
-_NEC_SPECIAL_RE = re.compile(r"[①-⓿Ⅰ-ⅿ㌀-㍿㈀-㏿]")
-
-
-#: Byte gate for the cp932 decode above: every NEC-special char encodes
-#: with a 0x87-0x9F leader byte, so its absence proves no decode can hit.
-_CP932_NEC_LEADER_RE = re.compile(rb"[\x87-\x9f][\x40-\x7e\x80-\xfc]")
+@functools.lru_cache(maxsize=1)
+def _cp932_nec_regexes() -> tuple[re.Pattern[bytes], re.Pattern[str]]:
+    return (
+        re.compile(rb"[\x87-\x9f][\x40-\x7e\x80-\xfc]"),
+        re.compile(r"[①-⓿Ⅰ-ⅿ㌀-㍿㈀-㏿]"),
+    )
 
 
 def _maybe_cp932_nec(data: bytes) -> str | None:
     """``"cp932"`` when *data* decodes to an NEC special, else None."""
-    if _CP932_NEC_LEADER_RE.search(data) is None:
+    leader_re, special_re = _cp932_nec_regexes()
+    if leader_re.search(data) is None:
         return None
     try:
         decoded932 = data.decode("cp932")
     except UnicodeDecodeError:
         return None
-    return "cp932" if _NEC_SPECIAL_RE.search(decoded932) else None
+    return "cp932" if special_re.search(decoded932) else None
 
 
 def _decodes_strictly(data: bytes, encoding: str) -> bool:
@@ -2490,9 +2465,9 @@ def _decodes_strictly(data: bytes, encoding: str) -> bool:
     return True
 
 
-#: Bytes undefined in CP1252: a file holding one cannot decode as cp1252,
-#: so the latin-1 fallback is the only strict decode left for it.
-_CP1252_UNDEFINED = re.compile(rb"[\x81\x8d\x8f\x90\x9d]")
+@functools.lru_cache(maxsize=1)
+def _cp1252_undefined_re() -> re.Pattern[bytes]:
+    return re.compile(rb"[\x81\x8d\x8f\x90\x9d]")
 
 
 def detect_source_encoding(data: bytes) -> str:
@@ -2564,7 +2539,7 @@ def detect_source_encoding(data: bytes) -> str:
                     continue
             if _decodes_strictly(data, enc):
                 return enc
-        if _CP1252_UNDEFINED.search(payload) is None:
+        if _cp1252_undefined_re().search(payload) is None:
             return "cp1252"
         return "latin-1"
     for enc in _SOURCE_ENCODINGS:

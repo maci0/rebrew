@@ -31,6 +31,7 @@ def build_catalog_data(
     progress: bool = True,
     trusted: TrustedCoverage | None = None,
     bin_info: Any = None,
+    scanned: Any = None,
 ) -> dict[str, Any]:
     """Build scan, registry, and coverage-grid data without changing canonical metadata.
 
@@ -46,8 +47,21 @@ def build_catalog_data(
 
     if progress:
         console.print(f"Scanning {reversed_dir}...", style="dim")
-    entries = scan_reversed_dir(
-        reversed_dir, cfg=cfg, inventory_only=True, similarity=(trusted is None)
+    entries = (
+        scan_reversed_dir(
+            reversed_dir,
+            cfg=cfg,
+            inventory_only=True,
+            similarity=(trusted is None),
+            scanned=scanned,
+        )
+        if scanned is not None
+        else scan_reversed_dir(
+            reversed_dir,
+            cfg=cfg,
+            inventory_only=True,
+            similarity=(trusted is None),
+        )
     )
 
     funcs = cached_function_list(cfg) if trusted is None else trusted_function_list(cfg)
