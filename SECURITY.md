@@ -373,14 +373,19 @@ channel) by hand; the attestation identifies what CI built. See the
   instead of falling back to the project TOML endpoint.
 - No claim that the project tree cannot redirect outbound traffic. A
   project's `[compiler] recompile_url` applies unless `REBREW_RECOMPILE_URL`
-  is set, and its `[llm] endpoint` overrides `REBREW_LLM_ENDPOINT`, so a
-  cloned project chooses where function **source** goes (`recompile_url` in
+  is set, and (when no env endpoint overrides it) its `[llm] endpoint`
+  chooses where function **source** goes (`recompile_url` in
   `src/rebrew/compiler/compile.py`, `llm_config` in
   `src/rebrew/matching/llm_seed.py`). One operator override: a
-  present-but-blank `REBREW_LLM_ENDPOINT` disables LLM seeding for the run
-  even when the TOML names an endpoint (commit 2debf249c,
-  `src/rebrew/config/project.py`), and the `cfg effective` validator
-  accepts it (`_llm_endpoint` in `src/rebrew/config/env.py`). The project
+  a present `REBREW_LLM_ENDPOINT` wins over the TOML (empty disables
+  seeding for the run; commit 3b8d1311f, `src/rebrew/config/project.py`
+  `load_config`, `src/rebrew/matching/llm_seed.py` `llm_config`), and the
+  `cfg effective` validator accepts a blank (`_llm_endpoint` in
+  `src/rebrew/config/env.py`). A present `REBREW_LLM_MODEL` likewise wins
+  over `[llm] model`, empty clearing the TOML pin to the built-in default
+  (same commit). An env-named endpoint is the operator's own, so
+  `llm_endpoint_from_project` stays `False` there and the env key needs no
+  project-endpoint opt-in for that host. The project
   cannot take the operator's **environment** key: `llm_config` refuses to
   send `REBREW_LLM_API_KEY` to a non-loopback `[llm].endpoint` unless
   `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` (`_project_endpoint_allowed` in
@@ -1023,7 +1028,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **Untrusted terminal names.** One-line table cells/verdicts render
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
-  `\xNN`, line breaks escaped so a name cannot fake an extra line); block
+  `\xNN`, line breaks escaped so a name cannot fake an extra line; since
+  commit 0d6e6683e also the binary-derived `cDefinition` on the MCP
+  permanent-fail lines in `src/rebrew/ghidra/client.py` and the
+  object-path/symbol detail in `src/rebrew/library/presence.py`); block
   text uses `untrusted_text`/`untrusted_literal`; the CLI logging root handler escapes every record the same way (`_RedactingFormatter` runs `escape_log_text` in `src/rebrew/cli.py`, commit 86871c118), including on the fast-dispatch path, where `_fast_write_error` in `src/rebrew/app/main.py` redacts message/hint via `redact_log_personal_data` before writing (commit b8f79ef41) rather than falling back to logging's bare `lastResort` handler (commit d612b39bc, `_fast_prepare_run`), so a warning interpolating a binary- or remote-derived name cannot forge a log line or drive the terminal. The `PERMANENT FAIL` definition/error lines in `src/rebrew/ghidra/client.py` and the library-presence header/detail lines in `src/rebrew/library/presence.py` also render binary-derived names through `untrusted_ident`/`untrusted_text` (commit 0d6e6683e); a new print site interpolating such a name raw is the recur shape to refuse in review.
 - **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
   must be exactly `/run/rebrew-job/owner.sock`, checked in `cfg effective`
@@ -1274,6 +1282,26 @@ These are checked behaviors, not guarantees beyond their stated scope.
   freshness (`make gen-dispatch-schema-check`, commit 33b05ae32).
   `tests/fuzz_checked_cflags.py` (commit 4c8ccba49) fuzzes the caller-supplied
   cflags gate described above; see
+  [the threat model](docs/THREAT_MODEL.md#9-review-ledger).
+- **Post-sync hardening (2026-12-13, commits since 8dd4aff7e).**
+  A present `REBREW_LLM_ENDPOINT`/`REBREW_LLM_MODEL` wins over `[llm]` TOML
+  (empty disables/clears; commit 3b8d1311f, `load_config` in
+  `src/rebrew/config/project.py`, `llm_config` in
+  `src/rebrew/matching/llm_seed.py`); `NO_COLOR=0`/`false`/`no`/`off` is
+  reported by `rebrew cfg effective` (`check_env_no_color` in
+  `src/rebrew/config/env.py`, same commit) because presence alone disables
+  color, and `cfg effective` now names every configured knob present, not
+  only `REBREW_*` (`env_vars_present` in `src/rebrew/binary/cfg.py`).
+  Dashboard `/api/summary` and `/api/sections` refuse unknown query names
+  with 400 `invalid_status` (`_SUMMARY_QUERY_PARAMS`/`_SECTION_QUERY_PARAMS`
+  in `src/rebrew/coverage/dashboard.py`, commit 20dbef74a). A damaged sync
+  baseline (deep nesting, bool/negative struct sizes) is refused on load
+  (`load_sync_baseline` in `src/rebrew/binsync/state.py`, commit 4b2e4f111;
+  `tests/fuzz_sync_baseline.py`). Source identities are NFC-normalized at
+  binding so an NFD on-disk spelling still binds the NFC record (commit
+  e01a727ef), and non-UTF-8 names hash via `surrogatepass` instead of
+  crashing (commits df68e7134/e01a727ef). Post-sync CI uv runs pass
+  `--offline` (commit d9da9e35a); see
   [the threat model](docs/THREAT_MODEL.md#9-review-ledger).
 - **Post-sync hardening (2026-12-12).** Toolchain pin lookup
   (`live_commit_sha` in `src/rebrew/toolchain_cli/updates.py`, commit
