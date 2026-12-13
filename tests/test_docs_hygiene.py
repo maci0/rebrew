@@ -17,8 +17,10 @@ Pins the docs to the code so drift is caught in CI:
   target the Makefile defines is in ``.PHONY``;
 - the architecture diagram's format pointer names a doc that exists;
 - every repo path, ``rebrew <command>``, and make target a rule file cites
-  resolves, in the repo's own ``AGENTS.md``, each subpackage's, and the
-  ``AGENTS.md.template`` that ``rebrew init`` renders into a user project.
+  resolves, in the repo's own ``AGENTS.md`` (and its ``CLAUDE.md``,
+  ``.cursorrules``, and copilot-instructions forwards), each subpackage's,
+  and the ``AGENTS.md.template`` that ``rebrew init`` renders into a user
+  project.
 """
 
 from __future__ import annotations
@@ -73,12 +75,16 @@ _SKILL_REF_RE = re.compile(r"`(references/[\w./-]+\.md)`")
 _WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 _WORD_OR_HYPHEN = _WORD_CHARS | frozenset("-")
 
-#: Rule files loaded into an agent session on every visit: the repo's own, each
-#: subpackage's, and the template ``rebrew init`` renders into a user project.
-#: The template is the one that drifts furthest from the CLI, because nothing
-#: in this repo runs its command table.
+#: Rule files loaded into an agent session on every visit: the repo's own
+#: (including the one-line forwards other agents read instead of
+#: ``AGENTS.md``), each subpackage's, and the template ``rebrew init`` renders
+#: into a user project. The template is the one that drifts furthest from the
+#: CLI, because nothing in this repo runs its command table.
 RULE_FILES = (
     ROOT / "AGENTS.md",
+    ROOT / "CLAUDE.md",
+    ROOT / ".cursorrules",
+    ROOT / ".github" / "copilot-instructions.md",
     PACKAGE_ROOT / "AGENTS.md.template",
     *sorted(PACKAGE_ROOT.glob("*/AGENTS.md")),
 )

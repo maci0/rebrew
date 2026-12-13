@@ -69,7 +69,7 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 ### Domain rules
 
 - **Identity can share a STATUS write.** `update_statuses_batch` accepts `identity` (keys and empty-value rules as in `record_function_rows`) in that locked edit. `overwrite_name` defaults off: a verdict replaces a stored name only on request.
-- **Commands live outside.** Metadata-editing commands (`rebrew.source.register`, `rebrew.source.blocker`) write through the owning store APIs (`source.register` exposes `register_source`/`update_source_status`; `source.blocker` writes `BLOCKER` via `update_field`/`remove_field`).
+- **Commands live outside.** Metadata-editing commands (`rebrew.source.register`, `rebrew.blocker`) write through the owning store APIs (`source.register` writes via `record_function_rows`/`record_data_rows`/`set_source_file`; `rebrew.blocker` writes `BLOCKER` via `set_fields`/`remove_fields_batch`).
 - **`rebrew.c_syntax.type_metadata` stays outside.** The type store compiles probes and hashes headers, importing the compile path this package must not.
 - **Current format only.** Functions require format 3, data format 2. No inline metadata block parser or ordinary legacy reader; `source consolidate` explicitly migrates reviewed format-2 function metadata and the retired format-2 `rebrew-source.toml` evidence (not format-2 `rebrew-data.toml`, which stays current) with a digest. All state, including reconstruction source, STRUCT/CALLERS and support purposes, lives in the stores.
 - **History is comparison evidence.** Accepted STATUS transitions append
