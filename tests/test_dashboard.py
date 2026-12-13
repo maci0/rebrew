@@ -2989,6 +2989,35 @@ class TestEncodingNegotiation:
             if expected == 406:
                 assert json.loads(handler.wfile.getvalue())["code"] == "not_acceptable", accept
 
+    def test_metrics_without_totals_keeps_its_404_under_refused_encoding(
+        self, dashboard: Dashboard
+    ) -> None:
+        """Routing precedes encoding on the one conditional route.
+
+        A dashboard built without server totals answers ``not_found`` on
+        ``/api/metrics`` (the spec's NotFound case); refusing identity must
+        not mask that resource outcome with 406. The page aliases are routed
+        shell spellings, so they do take the 406 gate like ``/``.
+        """
+        from io import BytesIO
+        from unittest.mock import Mock
+
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        refused = {"Host": "127.0.0.1:8000", "Accept-Encoding": "identity;q=0"}
+        for path, expected in (("/api/metrics", 404), ("/index.html", 406), ("/favicon.ico", 406)):
+            handler = _Handler.__new__(_Handler)
+            handler.headers = refused
+            handler.path = path
+            handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+            handler.dashboard = dashboard
+            handler.send_response = Mock()
+            handler.send_header = Mock()
+            handler.end_headers = Mock()
+            handler.wfile = BytesIO()
+            handler._respond("GET")
+            assert handler.send_response.call_args_list[-1].args[0] == expected, path
+
     def test_zstd_preferred_over_gzip_when_both_listed(self, dashboard: Dashboard) -> None:
         """Modern browsers list zstd; prefer it for the smaller wire body."""
         from compression.zstd import decompress as zstd_decompress

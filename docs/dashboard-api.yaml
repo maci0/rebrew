@@ -8,9 +8,14 @@ info:
     `--snapshots`, it reads one exported `coverage-<target>.toml` per target.
     Routes accept GET and HEAD. An unknown path returns 404 `not_found` for
     any method. On a known path an unsupported method returns 405 with
-    `Allow: GET, HEAD`. A client that refuses every encoding this server
+    `Allow: GET, HEAD`. The page-like spellings `/index.html` and
+    `/favicon.ico` serve the shell like `/` (GET/HEAD, else 405); they are
+    not declared as paths below, since no client branches on their codes.
+    A client that refuses every encoding this server
     can send (`identity;q=0` with neither gzip nor zstd nor br accepted) gets 406
-    `not_acceptable` on any routed GET/HEAD. Routed HEAD responses carry the
+    `not_acceptable` on any routed GET/HEAD, after routing: an unknown path
+    still answers 404 and a wrong method 405, and `/api/metrics` without
+    server totals answers its `not_found`. Routed HEAD responses carry the
     corresponding GET
     headers without a body. Admission failures return 503 before the server
     reads the request method.

@@ -7715,7 +7715,7 @@ fields or wrong JSON types are rejected. Refusals carry
 | `host-not-allowed` | 403 | `serve` only: the request `Host` is not one the server answers (DNS-rebinding guard; runs before bearer auth). |
 | `cross-origin` | 403 | `serve` only: a browser-shaped POST carrying `Origin`/`Referer`. |
 | `method-not-allowed` | 405 | `serve` only: an authenticated request with the wrong method for the path (`Allow` names the method to use). |
-| `not-acceptable` | 406 | `serve` only: `Accept-Encoding` refused identity (the only coding `serve` sends), before any op runs. |
+| `not-acceptable` | 406 | `serve` only: `Accept-Encoding` refused identity (the only coding `serve` sends), before any op runs; routing comes first, so a POST to `/health`/`/metrics` still answers 405 and an unknown op 404. |
 | `coverage-input-unverified` | 409 | A retained coverage input whose files or verification records do not match what it names. |
 | `analysis-capture-failed` | 500 | `rebrew.analyse` generated a report site it will not retain (over the file/byte caps, empty, or holding a symlink). |
 | `idempotency-key-reused` | 409 | `serve` only: an `Idempotency-Key` reused with a different request body. |

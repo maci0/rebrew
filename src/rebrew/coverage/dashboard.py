@@ -2129,10 +2129,21 @@ class _Handler(BaseHTTPRequestHandler):
 
         # A client refusing identity, zstd, br and gzip gets 406 in the error
         # envelope. Checked after routing, so unknown paths still 404 and
-        # wrong methods 405.
+        # wrong methods 405. Two routed paths share that routing-first rule:
+        # page aliases serve the shell (a representation the encoding gate
+        # applies to, like ``/``), and ``/api/metrics`` on a dashboard built
+        # without server totals is the ``not_found`` resource, not a metrics
+        # representation an encoding refusal can precede.
+        _route_path = urlparse(self.path).path
         if (
             method in ("GET", "HEAD")
-            and urlparse(self.path).path in _KNOWN_ROUTES
+            and (
+                (
+                    _route_path in _KNOWN_ROUTES
+                    and not (_route_path == "/api/metrics" and self.dashboard.served is None)
+                )
+                or _route_path in _PAGE_ALIASES
+            )
             and _identity_refused(self.headers.get("Accept-Encoding", ""))
             and _negotiate_encoding(self.headers.get("Accept-Encoding", "")) is None
         ):

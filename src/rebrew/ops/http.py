@@ -1319,6 +1319,22 @@ class OpsHandler(BaseHTTPRequestHandler):
         # stays first, as it was for POST ops.
         if not self._require_bearer(server):
             return
+        # Routing before encoding, like the dashboard and this server's own
+        # non-POST lane: /health and /metrics are GET/HEAD resources (405 on
+        # POST), and a name outside the ops has no resource at all (404).
+        # An encoding refusal must not mask either outcome.
+        _path = urlsplit(self.path).path
+        if _path in ("/health", "/metrics"):
+            self._send(
+                405,
+                error_body(METHOD_NOT_ALLOWED, "health and metrics are served with GET, HEAD", 405),
+                {"Allow": "GET, HEAD"},
+            )
+            return
+        _name = _path.removeprefix("/")
+        if _name not in server.ops:
+            self._refuse(UNKNOWN_OP, f"unknown op: {bounded(_name)}", 404)
+            return
         # Identity refused: this server sends identity only, so a caller
         # that refused it has no representation here (406, like the
         # dashboard).  Checked before admission/dispatch: no slot taken,
@@ -1329,17 +1345,6 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "no acceptable encoding (identity refused)",
                 406,
                 {"Vary": "Accept-Encoding"},
-            )
-            return
-        # /health and /metrics are GET/HEAD on this server: a POST is a
-        # wrong method for a served resource (405), not an unknown op (404).
-        # Other paths fall through to the server's answer, which refuses a name
-        # outside its ops (dispatch: 404).
-        if urlsplit(self.path).path in ("/health", "/metrics"):
-            self._send(
-                405,
-                error_body(METHOD_NOT_ALLOWED, "health and metrics are served with GET, HEAD", 405),
-                {"Allow": "GET, HEAD"},
             )
             return
         with server._idle:

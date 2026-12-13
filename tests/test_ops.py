@@ -7933,6 +7933,29 @@ class TestHttpTransport:
                 assert response.status == 200, encoding
             finally:
                 connection.close()
+        # Routing precedes encoding: a POST to a GET resource answers 405
+        # and an unknown op 404 even when identity is refused, matching the
+        # non-POST lane (and the dashboard) instead of masking the outcome
+        # with 406.
+        for method, path, expected_status, expected_code in (
+            ("POST", "/health", 405, "method-not-allowed"),
+            ("POST", "/metrics", 405, "method-not-allowed"),
+            ("POST", "/rebrew.nope", 404, "unknown-op"),
+        ):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(
+                    method,
+                    path,
+                    body=b"{}",
+                    headers={**refused, "Content-Type": "application/json"},
+                )
+                response = connection.getresponse()
+                payload = json.loads(response.read())
+                assert response.status == expected_status, (method, path)
+                assert payload["error"] == expected_code, (method, path)
+            finally:
+                connection.close()
 
     @pytest.mark.parametrize(
         ("headers", "expected"),
