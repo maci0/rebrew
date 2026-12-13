@@ -1147,6 +1147,12 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
         is_group=True,
     ),
     CliComponent(
+        name="match-lib",
+        module="rebrew.match_lib",
+        help="Match prebuilt archives, objects, or library sources against the target binary.",
+        panel=Panel.MATCHING,
+    ),
+    CliComponent(
         name="similarity",
         module="rebrew.app.builtins",
         attr="similarity_app",
