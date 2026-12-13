@@ -21,7 +21,7 @@ Editable checkouts require explicit tooling-development opt-in.
 Before implementing a function, check library attribution with `rebrew library scan-signatures`,
 `rebrew library crt-match` and whole-body `rebrew library match` against the linked archive
 when available. Signature misses are inconclusive. Unverified library bytes count toward
-accounted `.text` only; trusted library verdicts also credit `matched_bytes` (see `docs/CLI.md#rebrew-status`).
+accounted `.text` only; trusted library verdicts also credit `matched_bytes` (see [status accounting](https://github.com/maci0/rebrew/blob/main/docs/CLI.md#rebrew-status)).
 For masked wrappers, use `rebrew library match --va 0x<VA> --resolve-callees --json`
 with the same archive or build database. See the [wrapper verification rules](.agents/skills/rebrew-workflow/references/tool-selection.md#masked-library-wrappers).
 

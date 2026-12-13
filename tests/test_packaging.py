@@ -2173,6 +2173,34 @@ class TestUserFacingDocPointers:
         assert list(self._user_facing_strings(plain)) == []
         assert parses == 1
 
+    def test_shipped_markdown_doc_pointers_name_the_repo(self) -> None:
+        """Shipped skill/template markdown cannot use bare ``docs/…`` paths.
+
+        ``docs/`` is pruned from the sdist and never enters the wheel, so a
+        bare pointer in a packaged skill names a file the install does not
+        carry (and a downstream project has no ``docs/`` at all). Absolute
+        GitHub URLs and "rebrew repo" qualifications name the same file
+        without pretending it sits beside the skill.
+        """
+        shipped = [
+            path
+            for path in PKG.rglob("*.md")
+            if path.name != "AGENTS.md" and "__pycache__" not in path.parts
+        ] + [PKG / "AGENTS.md.template"]
+        unqualified: list[str] = []
+        for path in shipped:
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for match in self._POINTER.finditer(line):
+                    if "rebrew repo" in line[: match.start()]:
+                        continue
+                    if "http://" in line or "https://" in line:
+                        continue
+                    unqualified.append(f"{path.relative_to(ROOT)}:{lineno}:{match.group(0)}")
+        assert unqualified == [], (
+            "shipped markdown points at a docs/ file the install does not ship; "
+            f"use an absolute URL or qualify it as the rebrew repo's docs/…: {unqualified}"
+        )
+
 
 class TestSdistManifest:
     def test_prunes_dev_trees(self) -> None:
