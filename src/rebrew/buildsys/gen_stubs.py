@@ -2601,6 +2601,7 @@ def main(
                 f"{', '.join(conflicting)} cannot be combined with {selector}"
                 " (selected updates take only --specials and the output TU)",
                 json_mode=json_output,
+                kind="usage",
             )
         target = output if output.is_absolute() else root / output
         try:

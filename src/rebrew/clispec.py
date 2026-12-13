@@ -142,6 +142,9 @@ _CONFIRMATION = {
     "cache clear": "--force",
     "cfg target remove": "--force",
     "cfg module remove": "--force",
+    # ``export decompme`` prompts for consent before anything leaves the
+    # machine; ``--publish`` is that consent (``--dry-run`` never uploads).
+    "export decompme": "--publish",
 }
 
 # ``coverage catalog`` prompts only for its opt-in ``--fix-sizes`` metadata

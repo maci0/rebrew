@@ -920,7 +920,7 @@ def main(
             binary = cfg.target_binary
 
     if json_output and output is not None:
-        error_exit("--output cannot be combined with --json", json_mode=True)
+        error_exit("--output cannot be combined with --json", json_mode=True, kind="usage")
 
     fn_dossier: dict[str, Any] | None = None
     try:

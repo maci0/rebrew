@@ -502,7 +502,7 @@ def main(
 ) -> None:
     """Preview, check, or apply VA order to the CMake source list."""
     if check and apply:
-        error_exit("--check cannot be combined with --apply", json_mode=json_output)
+        error_exit("--check cannot be combined with --apply", json_mode=json_output, kind="usage")
     cfg = require_config(target=target, json_mode=json_output)
     files = iter_sources(cfg.reversed_dir, cfg)
     if not files:

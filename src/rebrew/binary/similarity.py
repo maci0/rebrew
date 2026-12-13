@@ -758,11 +758,13 @@ def main(
         error_exit(
             "--other-target cannot be combined with a positional binary",
             json_mode=json_output,
+            kind="usage",
         )
     if other_target and other_list:
         error_exit(
             "--other-target cannot be combined with --other-list",
             json_mode=json_output,
+            kind="usage",
         )
 
     if other_target:

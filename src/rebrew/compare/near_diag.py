@@ -467,9 +467,13 @@ def main(
 
     if all_funcs:
         if source:
-            error_exit("A SOURCE argument cannot be combined with --all", json_mode=json_output)
+            error_exit(
+                "A SOURCE argument cannot be combined with --all",
+                json_mode=json_output,
+                kind="usage",
+            )
         if va:
-            error_exit("--va cannot be combined with --all", json_mode=json_output)
+            error_exit("--va cannot be combined with --all", json_mode=json_output, kind="usage")
         _run_all_batch(cfg, fix_blocker, json_output, dry_run)
         return
 

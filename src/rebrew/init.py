@@ -1474,6 +1474,8 @@ def main(
             error_exit(
                 f"A rebrew-project.toml already exists in {cwd} and does not match: {mismatch}",
                 json_mode=json_output,
+                kind="conflict",
+                hint="Re-run with the existing target, binary, and toolchain, or initialize a different directory.",
             )
         if json_output:
             json_print(

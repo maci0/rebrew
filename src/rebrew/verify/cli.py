@@ -1129,6 +1129,7 @@ def main(
             error_exit(
                 "--experimental-unshare cannot be combined with the remote recompile backend",
                 json_mode=json_output,
+                kind="usage",
             )
         spec = TOOLCHAINS.get(cfg.compiler_profile)
         if spec is None:

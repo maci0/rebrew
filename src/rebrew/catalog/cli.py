@@ -295,6 +295,7 @@ def main(
                 "--export-ghidra prints instructions and produces no data — "
                 "it cannot be combined with --json",
                 json_mode=True,
+                kind="usage",
             )
         console.print(
             "To export Ghidra functions, run this in the MCP console:\n"

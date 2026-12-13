@@ -255,14 +255,20 @@ def execute_search(
         )
 
     if watch and all_mode:
-        error_exit("--watch cannot be combined with --all", json_mode=json_output)
+        error_exit("--watch cannot be combined with --all", json_mode=json_output, kind="usage")
     if all_targets and all_mode:
-        error_exit("--all-targets cannot be combined with --all", json_mode=json_output)
+        error_exit(
+            "--all-targets cannot be combined with --all", json_mode=json_output, kind="usage"
+        )
     if watch and all_targets:
-        error_exit("--watch cannot be combined with --all-targets", json_mode=json_output)
+        error_exit(
+            "--watch cannot be combined with --all-targets", json_mode=json_output, kind="usage"
+        )
     if (all_mode or all_targets) and out_dir != "output/ga_runs":
         # Batch runs use the project output directory. --output selects the directory for a single run.
-        error_exit("--output only applies to single-function mode", json_mode=json_output)
+        error_exit(
+            "--output only applies to single-function mode", json_mode=json_output, kind="usage"
+        )
     if llm_seed and (all_mode or all_targets):
         # Batch mode seeds only from the run log and extra files, so the flag
         # would be silently dropped, indistinguishable from "the endpoint
@@ -270,6 +276,7 @@ def execute_search(
         error_exit(
             "--seed-llm is single-function only; use rebrew match run for one target",
             json_mode=json_output,
+            kind="usage",
         )
 
     # --mutation-focus in batch mode applies one explicit category to every

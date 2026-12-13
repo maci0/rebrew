@@ -1654,7 +1654,7 @@ def main(
 
     if all_sources:
         if watch:
-            error_exit("--watch cannot be combined with --all", json_mode=json_output)
+            error_exit("--watch cannot be combined with --all", json_mode=json_output, kind="usage")
         _run_all_batch(
             cfg,
             timeout,
