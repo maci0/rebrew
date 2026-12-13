@@ -1883,19 +1883,27 @@ class TestCfgWriteCommandsJson:
             "path": str(tmp_path / "rebrew-project.toml"),
         }
 
-    def test_set_cflags_dry_run_json_writes_nothing(
-        self, tmp_path: Path, monkeypatch: object
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            pytest.param(
+                ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"],
+                id="set_cflags",
+            ),
+            pytest.param(
+                ["target", "set-compiler", "main", "msvc-6.0", "--dry-run", "--json"],
+                id="set_compiler",
+            ),
+        ],
+    )
+    def test_dry_run_json_writes_nothing(
+        self, tmp_path: Path, monkeypatch: object, argv: list[str]
     ) -> None:
         toml = (
             '[project]\ndefault_target = "main"\n\n'
             '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
         )
-        result = _invoke_cfg(
-            tmp_path,
-            monkeypatch,
-            ["module", "set-cflags", "ZLIB", "/O2", "--dry-run", "--json"],
-            toml=toml,
-        )
+        result = _invoke_cfg(tmp_path, monkeypatch, argv, toml=toml)
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["dry_run"] is True
@@ -1915,24 +1923,6 @@ class TestCfgWriteCommandsJson:
             "includes": "toolchain/msvc/6.0-win32/source/VC98/Include",
             "libs": "toolchain/msvc/6.0-win32/source/VC98/Lib",
         }
-
-    def test_set_compiler_dry_run_json_writes_nothing(
-        self, tmp_path: Path, monkeypatch: object
-    ) -> None:
-        toml = (
-            '[project]\ndefault_target = "main"\n\n'
-            '[targets.main]\nbinary = "test.exe"\ncompiler_command = "cl"\n'
-        )
-        result = _invoke_cfg(
-            tmp_path,
-            monkeypatch,
-            ["target", "set-compiler", "main", "msvc-6.0", "--dry-run", "--json"],
-            toml=toml,
-        )
-        assert result.exit_code == 0
-        data = cli_payload(result)
-        assert data["dry_run"] is True
-        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == toml
 
     def test_set_compiler_unknown_profile_json(self, tmp_path: Path, monkeypatch: object) -> None:
         result = _invoke_cfg(

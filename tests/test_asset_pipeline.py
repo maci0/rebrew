@@ -2029,7 +2029,7 @@ class TestSvg:
                     )
                     # The script element itself is the carve-out: strip
                     # it, then every other reference check runs unchanged.
-                    text = re.sub(r"<script>.*?</script>", "", text, flags=re.S)
+                    text = re.sub(r"<script>.*?</script>", "", text, flags=re.DOTALL)
                     ids, refs, external = _svg_references(text)
                     assert refs <= ids, f"{path}: dangling internal references {sorted(refs - ids)}"
                 else:

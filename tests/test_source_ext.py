@@ -203,70 +203,32 @@ def _detect_with_mock(mock_binary: SimpleNamespace) -> tuple[str, str]:
         return detect_source_language(Path("/fake/test.bin"))
 
 
-def test_detect_cpp_msvc() -> None:
-    """Symbols starting with ? → C++."""
-    mock = SimpleNamespace(
-        sections=[],
-        symbols=[SimpleNamespace(name=f"?func{i}@@YAXXZ") for i in range(5)],
-    )
+@pytest.mark.parametrize(
+    ("symbols", "expected"),
+    [
+        pytest.param([f"?func{i}@@YAXXZ" for i in range(5)], ("C++", ".cpp"), id="cpp_msvc"),
+        pytest.param([f"_Z{i}funcv" for i in range(5)], ("C++", ".cpp"), id="cpp_itanium"),
+        pytest.param([f"_RNvC{i}_4core" for i in range(5)], ("Rust", ".rs"), id="rust"),
+        pytest.param([f"_D3std{i}" for i in range(5)], ("D", ".d"), id="d"),
+    ],
+)
+def test_detect_by_symbol_prefix(symbols: list[str], expected: tuple[str, str]) -> None:
+    mock = SimpleNamespace(sections=[], symbols=[SimpleNamespace(name=n) for n in symbols])
     lang, ext = _detect_with_mock(mock)
-    assert ext == ".cpp"
-    assert lang == "C++"
+    assert (lang, ext) == expected
 
 
-def test_detect_cpp_itanium() -> None:
-    """Symbols starting with _Z → C++."""
-    mock = SimpleNamespace(
-        sections=[],
-        symbols=[SimpleNamespace(name=f"_Z{i}funcv") for i in range(5)],
-    )
+@pytest.mark.parametrize(
+    ("section", "expected"),
+    [
+        pytest.param(".gopclntab", ("Go", ".go"), id="go_section"),
+        pytest.param("__objc_methnames", ("Objective-C", ".m"), id="objc_section"),
+    ],
+)
+def test_detect_by_section(section: str, expected: tuple[str, str]) -> None:
+    mock = SimpleNamespace(sections=[SimpleNamespace(name=section)], symbols=[])
     lang, ext = _detect_with_mock(mock)
-    assert ext == ".cpp"
-    assert lang == "C++"
-
-
-def test_detect_rust() -> None:
-    """Symbols starting with _R + alpha → Rust."""
-    mock = SimpleNamespace(
-        sections=[],
-        symbols=[SimpleNamespace(name=f"_RNvC{i}_4core") for i in range(5)],
-    )
-    lang, ext = _detect_with_mock(mock)
-    assert ext == ".rs"
-    assert lang == "Rust"
-
-
-def test_detect_go_section() -> None:
-    """Section named .gopclntab → Go."""
-    mock = SimpleNamespace(
-        sections=[SimpleNamespace(name=".gopclntab")],
-        symbols=[],
-    )
-    lang, ext = _detect_with_mock(mock)
-    assert ext == ".go"
-    assert lang == "Go"
-
-
-def test_detect_objc_section() -> None:
-    """Section named __objc_methnames → Objective-C."""
-    mock = SimpleNamespace(
-        sections=[SimpleNamespace(name="__objc_methnames")],
-        symbols=[],
-    )
-    lang, ext = _detect_with_mock(mock)
-    assert ext == ".m"
-    assert lang == "Objective-C"
-
-
-def test_detect_d() -> None:
-    """Symbols starting with _D + digit → D."""
-    mock = SimpleNamespace(
-        sections=[],
-        symbols=[SimpleNamespace(name=f"_D3std{i}") for i in range(5)],
-    )
-    lang, ext = _detect_with_mock(mock)
-    assert ext == ".d"
-    assert lang == "D"
+    assert (lang, ext) == expected
 
 
 def test_detect_threshold_not_met() -> None:
