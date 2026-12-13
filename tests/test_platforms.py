@@ -606,6 +606,29 @@ def test_shell_quote_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None
     assert shell_quote("plain") == "plain"
 
 
+def test_shell_join_matches_host_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A multi-word pasted hint (init wizard reruns, coverage history) must
+    quote per argv word for the host shell, not POSIX ``shlex.join``.
+
+    On Windows ``shlex.join`` single-quotes a spaced value; cmd splits the
+    pasted line at the space.  ``shell_join`` double-quotes instead.
+    """
+    from rebrew.utils import shell_join
+
+    monkeypatch.setattr("rebrew.utils.os.name", "nt")
+    assert shell_join(["rebrew", "init", "--target", "my game"]) == (
+        'rebrew init --target "my game"'
+    )
+    assert shell_join(["rebrew", "intake", "original/my game.exe"]) == (
+        'rebrew intake "original/my game.exe"'
+    )
+    assert shell_join(["rebrew", "init", "--binary", 'a"b']) == r'rebrew init --binary a\"b'
+    monkeypatch.setattr("rebrew.utils.os.name", "posix")
+    assert shell_join(["rebrew", "init", "--target", "my game"]) == (
+        "rebrew init --target 'my game'"
+    )
+
+
 def test_kill_process_group_windows_kills_the_tree(monkeypatch: pytest.MonkeyPatch) -> None:
     """On Windows, ``Popen.kill`` reaches only the direct child.
 

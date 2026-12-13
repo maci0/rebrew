@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 lazy import hashlib
 lazy import json
 lazy import re
-lazy import shlex
 lazy import shutil
 lazy import subprocess
 lazy from collections.abc import Mapping
@@ -74,6 +73,7 @@ lazy from rebrew.utils import (
     read_json_text,
     resolved_path,
     sha256_file,
+    shell_join,
     untrusted_ident,
 )
 
@@ -872,7 +872,7 @@ def _run_wizard(
         # to the shared interrupted report, which names no next step.
         console.print(
             "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
-            + shlex.join(
+            + shell_join(
                 [
                     "rebrew",
                     "init",
@@ -1003,7 +1003,7 @@ def _wizard_questions(
             flags.append("--write-completions")
         console.print(
             "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
-            + shlex.join(flags)
+            + shell_join(flags)
         )
         raise typer.Exit(code=EXIT_OK)
 
@@ -1832,7 +1832,7 @@ def main(
         if wizard_ran:
             console.print("5. Run 'rebrew doctor' to check project health and toolchain setup")
             console.print(
-                f"6. Run 'rebrew intake {markup_escape(shlex.join(['original/' + binary_name]))}' to onboard the binary"
+                f"6. Run 'rebrew intake {markup_escape(shell_join(['original/' + binary_name]))}' to onboard the binary"
             )
         if write_completion_scripts:
             console.print("\n[bold cyan]Shell completion:[/]")

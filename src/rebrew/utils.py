@@ -4274,6 +4274,18 @@ def shell_quote(text: str) -> str:
     return shlex.quote(text)
 
 
+def shell_join(argv: list[str]) -> str:
+    """*argv* spelled as one pasted host-shell line (see :func:`shell_quote`).
+
+    The multi-word form of :func:`shell_quote` for hints a user copies into
+    their shell: ``shlex.join`` single-quotes a spaced value, which cmd
+    treats as literal characters, so the pasted line splits at the space on
+    a claimed-Windows host.  Per-argument :func:`shell_quote` joining keeps
+    the POSIX ``shlex.join`` spelling off Windows and the same result.
+    """
+    return " ".join(shell_quote(arg) for arg in argv)
+
+
 def argv_operand(path: Path | str) -> str:
     """*path* spelled so a tool's option parser reads it as a file operand.
 

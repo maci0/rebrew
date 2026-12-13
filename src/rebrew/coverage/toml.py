@@ -54,6 +54,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_lock,
     floor_pct,
+    shell_join,
     toml_safe,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -852,7 +853,18 @@ def write_coverage_toml(
                 ):
                     raise CoverageTomlError(
                         f"{path}: history has not been imported; run "
-                        f"rebrew coverage import-history --snapshots '{db_directory}' --target '{target_name}' first"
+                        + shell_join(
+                            [
+                                "rebrew",
+                                "coverage",
+                                "import-history",
+                                "--snapshots",
+                                str(db_directory),
+                                "--target",
+                                target_name,
+                            ]
+                        )
+                        + " first"
                     )
             # Read the verify cache here so render stays a pure function.
             verify_rows = import_verify_rows(
