@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Wave 16 optimizations across remaining untouched subsystems (`21ba6940..afa784e6`): 6.6x faster `audit_contracts` on `guild-rebrew` (30.6s -> 4.6s), 23x `c_rename` reference scans, 4.6x `check_W038_data_row_overlap`, 2.2x `check_W031_metadata_store`; 14.7x batched NumPy `cross_import.matching.rank_source_candidates`, 4.5x `similar.disasm_signature`, 1.5x `pdb_export.build_plan`; 26x `ops.replies.project`, 9.2x compiled response schema validation, 14.8x in-place `postlink._fix_pe_metadata`, 7x `build_check.per_file_pin`; 41x `source_provenance._source_paths` (and fixed 19k-row `consolidate_source_metadata` `RLock` deepcopy crash), 9.2x fresh / 15.9x rerun `intake.classify_all`, 9.5x `solutions.find_similar`, 4.4x `load_solutions`, and 4.9x `clispec.command_names`.
 - **Fixed:** `rebrew match run FILE --va` writes its `GA_CEILING` blocker under the run target's module. For a function anchored in several modules it picked the first binding with the same symbol, creating a blocker-only row for a twin module at the wrong VA.
 - **Added:** `rebrew metadata checkpoint --timeout SECONDS` sets how long the child verify may run (default 3600), so a cold compile cache under a slow runner such as Wine can finish instead of failing at the hour.
 
