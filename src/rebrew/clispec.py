@@ -126,6 +126,11 @@ _IDEMPOTENT = frozenset(
         "cfg module remove",
         "source rehome",
         "types apply",
+        "source rename",
+        "binary repair-extents",
+        "data move",
+        "library remove",
+        "orphans drop",
     }
 )
 

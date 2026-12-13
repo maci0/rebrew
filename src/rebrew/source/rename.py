@@ -424,7 +424,15 @@ def _report(
 ) -> None:
     root = getattr(cfg, "root", None)
     if json_output:
-        json_print({**plan.as_dict(root), **extra, "files_updated": updated, "dry_run": dry_run})
+        json_print(
+            {
+                **plan.as_dict(root),
+                **extra,
+                "files_updated": updated,
+                "changed": updated > 0,
+                "dry_run": dry_run,
+            }
+        )
         return
     verb = "Would rename" if dry_run else "Renamed"
     console.print(

@@ -833,6 +833,7 @@ class TestSupportFileOrphans:
             "module": "SERVER",
             "purpose": "native link layout",
             "dropped": 1,
+            "changed": True,
             "dry_run": False,
         }
         assert self._purposes(tmp_path) == before - {("reversed/shim.c", "SERVER")}

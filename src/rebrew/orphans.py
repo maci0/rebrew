@@ -784,6 +784,9 @@ def drop(
                 "va": f"0x{va_int:x}",
                 "stores": stores_str,
                 "dropped": dropped_val,
+                "changed": dropped_val is True
+                or (isinstance(dropped_val, int) and dropped_val > 0)
+                or include_dry_run,
             }
             if include_dry_run:
                 payload["dry_run"] = True
@@ -848,7 +851,14 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
             )
         if json_output:
             json_print(
-                {"file": stored, "module": module, "purpose": "", "dropped": 0, "dry_run": dry_run}
+                {
+                    "file": stored,
+                    "module": module,
+                    "purpose": "",
+                    "dropped": 0,
+                    "changed": False,
+                    "dry_run": dry_run,
+                }
             )
         else:
             lead = "  " if dry_run else ""
@@ -870,6 +880,7 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
                 "module": record.module,
                 "purpose": record.purpose,
                 "dropped": dropped,
+                "changed": not dry_run and dropped > 0,
                 "dry_run": dry_run,
             }
         )

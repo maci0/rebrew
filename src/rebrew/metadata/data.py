@@ -1051,6 +1051,7 @@ def move_data_entry(
                         "to": f"0x{new_va:x}",
                         "name": dest.get("name"),
                         "status_was": dest.get("status"),
+                        "changed": False,
                     }
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
         if new_key is not None and new_key in doc:
@@ -1081,6 +1082,7 @@ def move_data_entry(
             "to": f"0x{new_va:x}",
             "name": entry.get("name"),
             "status_was": entry.get("status"),
+            "changed": True,
         }
         if dry_run:
             return moved

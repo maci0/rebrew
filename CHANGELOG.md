@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** The idempotency write sweep (`tools/check_idempotency.py`) now also runs `source rename`, `binary repair-extents`, `data move`, `orphans drop` and `library remove` twice, and each command's JSON now reports `changed` (false on a converged rerun), so the clispec declares all five `idempotent`; previously a rerun appended risk was only verified for the other 28 mutators. Pinned in `tests/test_check_idempotency.py` and `tests/test_clispec.py`.
+
 - **Fixed:** Root `--help`'s fast path no longer renders the stock Rich rainbow (`bold cyan`/`green`/`magenta`); options, switches, and command names now take the shared `RICH_STYLES` tokens every other Rebrew surface uses, so the recognisable-help path reads as Rebrew rather than a generic Typer demo. Pinned in `tests/test_theme.py`.
 - **Fixed:** `assets/index.html` now ships its social preview metadata (`og:image`/`twitter:card` naming the shipped `social-light.png`, plus type/title/description) instead of falling back to the auto-generated/absent preview browsers and crawlers fill from the page body. Pinned in `tests/test_asset_pipeline.py`.
 - **Fixed:** CI's platforms step now derives its managed-Python pin from `.python-version` at run time instead of spelling the `3.15.2` literal, so an interpreter bump cannot leave the platforms gate running a stale pin while every other spelling follows `.python-version`. Pinned in `tests/test_ci_pins.py::TestCiPins::test_platforms_spellings_agree_on_the_pinned_interpreter`.

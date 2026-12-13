@@ -1815,6 +1815,7 @@ class TestDataMove:
             "to": "0x1004",
             "name": "g_before_x",
             "status_was": "EXACT",
+            "changed": True,
         }
         doc = tomllib.loads(meta.read_text(encoding="utf-8"))
         assert "SERVER.0x1000" not in doc
@@ -1827,6 +1828,23 @@ class TestDataMove:
         assert row["verification"]["input_hash"] == "a" * 64
         assert row["updated_by"] == "data"
         assert doc["SERVER.0x2000"]["name"] == "g_other"
+
+    def test_second_move_of_the_same_row_converges_without_churn(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A rerun finds the row at the destination via its ``moved_from`` stamp.
+
+        The replay exits 0, reports ``changed: false``, and leaves the store
+        byte-identical instead of refusing the occupied target.
+        """
+        result, meta = self._invoke(tmp_path, monkeypatch, ["0x1000", "0x1004", "--json"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["moved"]["changed"] is True
+        stored = meta.read_bytes()
+        replay, _ = self._invoke(tmp_path, monkeypatch, ["0x1000", "0x1004", "--json"])
+        assert replay.exit_code == 0, replay.output
+        assert cli_payload(replay)["moved"]["changed"] is False
+        assert meta.read_bytes() == stored
 
     def test_dry_run_writes_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result, meta = self._invoke(tmp_path, monkeypatch, ["0x1000", "0x1004", "--dry-run"])

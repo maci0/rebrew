@@ -616,6 +616,11 @@ def repair_inventory_extents(
             "inventory": str(inventory.resolve()),
             "binary_hash": binary_hash,
             "measurements_changed": False,
+            "changed": bool(
+                changed
+                or any(not m.get("already_applied") for m in merged)
+                or any(not r.get("already_applied") for r in retired)
+            ),
         }
 
     document, report = prepare()

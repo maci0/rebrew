@@ -477,6 +477,25 @@ WRITE_COMMANDS = [
     # that appended a stub each run would grow the tree, and a prune that
     # rewrote rows on a second pass would churn the metadata.
     "orphans prune",
+    # Re-renames the same symbol: the second run reports ``already_named``
+    # and must not rewrite the source or the metadata row again.
+    "source rename 0x00401000 _func1x",
+    # Re-applies the same extent repair: the second run finds the size
+    # already in place and must not append a second extent-history row.
+    "binary repair-extents --reason probe 0x00401000=12",
+    # Re-moves the same row: the ``moved_from`` stamp is the dedup token, so
+    # the second run converges on the destination row instead of refusing
+    # or moving it again. The row is seeded by ``_DATA_METADATA_COMMANDS``
+    # at the project root (``data annotate``'s spelling).
+    "data move 0x00403000 0x00404000",
+    # Drops the row ``source document-unmatched`` seeded (see
+    # ``_write_sweep_dir``): the second run reports ``dropped: 0`` and must
+    # not rewrite the store.
+    "orphans drop 0x00401010",
+    # Removes the override ``library set`` wrote (seeded by
+    # ``_write_sweep_dir``): the second run reports ``removed: false`` and
+    # must not recreate the file.
+    "library remove .",
     # ``inline-strings`` is deliberately absent: it reads the layout package
     # that ``rebrew build layout`` writes, and that needs a reference binary the
     # read-only fixture does not ship.  It exited 2 on every run, which the
@@ -497,6 +516,7 @@ _DATA_METADATA_COMMANDS = (
     "data set --section",
     "data annotate",
     "blocker clear",
+    "data move",
 )
 
 
@@ -509,11 +529,12 @@ def _write_sweep_dir(base: Path, index: int, cmd: str) -> Path:
     project_dir = write_fixture_project(base / f"write{index}")
     if any(cmd.startswith(c) for c in _DATA_METADATA_COMMANDS):
         (project_dir / "src" / "rebrew-data.toml").write_text(_DATA_TOML, encoding="utf-8")
-    if cmd.startswith("data annotate"):
+    if cmd.startswith(("data annotate", "data move")):
         # The row above is named but unbound; its declaration in fcn.c is
         # what ``annotate`` binds ``file`` from, so the first run mutates.
         # ``annotate`` reads the root store (``metadata_dir``), unlike the
-        # ``data set`` forms above, so seed that spelling too.
+        # ``data set`` forms above, so seed that spelling too. ``data move``
+        # reads the same root store.
         (project_dir / "rebrew-data.toml").write_text(_DATA_TOML, encoding="utf-8")
         fcn = project_dir / "src" / "SERVER" / "fcn.c"
         fcn.write_text(fcn.read_text(encoding="utf-8") + "\nint g_player = 0;\n", encoding="utf-8")
@@ -523,6 +544,32 @@ def _write_sweep_dir(base: Path, index: int, cmd: str) -> Path:
 
         _run_group(
             ["rebrew", "blocker", "set", "0x00401000", "probe"],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
+    if cmd.startswith("orphans drop"):
+        # Seed the auto-stub row the drop removes, so its first run mutates.
+        from rebrew.utils import run_process_group as _run_group
+
+        _run_group(
+            ["rebrew", "source", "document-unmatched"],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
+    if cmd.startswith("library remove"):
+        # Seed the override the removal deletes, so its first run mutates.
+        from rebrew.utils import run_process_group as _run_group
+
+        _run_group(
+            ["rebrew", "library", "set", ".", "--toolchain", "msvc-6.0"],
             cwd=str(project_dir),
             capture_output=True,
             text=True,

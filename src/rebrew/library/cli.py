@@ -663,13 +663,13 @@ def rm_cmd(
     if not metadata_store(path).exists():
         msg = f"no {LIBRARY_METADATA_FILE} at {path.parent}"
         if json_output:
-            json_print({"removed": False, "file": str(path)})
+            json_print({"removed": False, "changed": False, "file": str(path)})
         else:
             console.print(f"[yellow]{msg}[/yellow]")
         return
     if dry_run:
         if json_output:
-            json_print({"removed": False, "file": str(path), "dry_run": True})
+            json_print({"removed": False, "changed": True, "file": str(path), "dry_run": True})
         else:
             console.print(f"[yellow]would remove {path}[/yellow]")
         return
@@ -679,7 +679,7 @@ def rm_cmd(
         metadata_store(path).remove()
     clear_library_override_cache()
     if json_output:
-        json_print({"removed": True, "file": str(path)})
+        json_print({"removed": True, "changed": True, "file": str(path)})
     else:
         console.print(f"[green]removed {path}[/green]")
 
