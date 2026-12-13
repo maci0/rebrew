@@ -24,6 +24,7 @@ lazy from rich.text import Text
 
 from rebrew.errors import RebrewError
 from rebrew.utils import floor_places
+lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.utils import (
     TerminalTable,
     numpy_module,
@@ -693,7 +694,7 @@ def _normalize_and_mnems_x86_32(
         if md is None:
             md = get_cs(cs_arch, cs_mode, detail=False)
             md_det = get_cs(cs_arch, cs_mode, detail=True)
-        insn_slice = code[pos : pos + 15]
+        insn_slice = code[pos : pos + X86_MAX_INSN_BYTES]
         decoded = next(md.disasm_lite(insn_slice, pos, count=1), None)
         if decoded is None:
             break
@@ -1559,7 +1560,7 @@ def _disasm_and_norm_summary_x86_32(
             md = get_cs(_DEFAULT_CS_ARCH, _DEFAULT_CS_MODE, detail=False)
             if out is not None:
                 md_det = get_cs(_DEFAULT_CS_ARCH, _DEFAULT_CS_MODE, detail=True)
-        decoded = next(md.disasm_lite(code[pos : pos + 15], pos, count=1), None)
+        decoded = next(md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], pos, count=1), None)
         if decoded is None:
             break
         addr, size, mnem, _op = decoded

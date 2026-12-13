@@ -196,6 +196,7 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
 
     from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import (
+        X86_MAX_INSN_BYTES,
         capstone_config_for,
         load_binary,
         parse_branch_immediate,
@@ -267,7 +268,7 @@ def _scan_call_targets(binary: Path) -> tuple[frozenset[int], int] | None:
             carried = False
             for addr, size, mnem, op_str in md.disasm_lite(mv[pos:end], section.va + pos):
                 off = int(addr) - section.va
-                if not is_final and off + 15 > end:
+                if not is_final and off + X86_MAX_INSN_BYTES > end:
                     # Re-decode this instruction at the start of the next chunk.
                     carried = True
                     break

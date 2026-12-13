@@ -43,7 +43,11 @@ lazy from rebrew.binary.analysis import (
     iter_instructions,
     scan_references,
 )
-lazy from rebrew.formats.binary_loader import load_binary, parse_branch_immediate
+lazy from rebrew.formats.binary_loader import (
+    X86_MAX_INSN_BYTES,
+    load_binary,
+    parse_branch_immediate,
+)
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
 lazy from rebrew.utils import TerminalTable
@@ -112,7 +116,7 @@ def _insn_text_by_va(info: BinaryInfo, wanted: set[int]) -> dict[int, str]:
             off = va - text.va
             if 0 <= off < raw_len:
                 for _addr, _size, mnem, op_str in md.disasm_lite(
-                    mv[off : min(off + 15, raw_len)], va, count=1
+                    mv[off : min(off + X86_MAX_INSN_BYTES, raw_len)], va, count=1
                 ):
                     out[va] = f"{mnem} {op_str}".strip() if op_str else mnem
                     break

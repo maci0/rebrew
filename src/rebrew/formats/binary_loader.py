@@ -72,6 +72,10 @@ _LIEF_LOGGING_LOCK = threading.Lock()
 _extent_disassemblers = threading.local()
 _CAPSTONE_HANDLE_MAX = 16
 
+#: Longest x86 instruction encoding; a chunk ending inside that tail owes the
+#: instruction to the next chunk instead of truncating its decode.
+X86_MAX_INSN_BYTES = 15
+
 
 def __getattr__(name: str) -> Any:
     """Lazily import LIEF on first attribute use.
@@ -1456,7 +1460,7 @@ def function_extent_from_bytes(
                 insn_addr = int(insn_addr_raw)
                 insn_size = int(insn_size_raw)
                 offset = insn_addr - va
-                if not is_final and not is_fixed_width and offset + 15 > chunk_end:
+                if not is_final and not is_fixed_width and offset + X86_MAX_INSN_BYTES > chunk_end:
                     next_pos = offset
                     stopped_at_boundary = True
                     break
@@ -1502,7 +1506,7 @@ def function_extent_from_bytes(
                 if is_fixed_width:
                     if chunk_end - next_pos >= fixed_step:
                         return None
-                elif next_pos + 15 <= chunk_end:
+                elif next_pos + X86_MAX_INSN_BYTES <= chunk_end:
                     return None
             pos = next_pos
         return None

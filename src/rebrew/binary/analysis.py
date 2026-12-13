@@ -37,6 +37,7 @@ lazy import capstone
 
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
+    X86_MAX_INSN_BYTES,
     capstone_config_for,
     iat_slot_vas,
     parse_branch_immediate,
@@ -1251,7 +1252,7 @@ def reachable_code(
                     break
                 off = addr - va
                 if mnem == "db":
-                    if win_end < raw_len and off + _X86_MAX_INSN_BYTES > win_end:
+                    if win_end < raw_len and off + X86_MAX_INSN_BYTES > win_end:
                         break
                     raise ValueError(f"cannot decode reachable instruction at 0x{addr:x}")
                 if 1 in covered[off : off + insn_size]:
@@ -1537,9 +1538,6 @@ _REGISTER_WALK_LIMIT = 4096
 _POINTER_TABLE_MAX_ENTRIES = 256
 _X86_32_POINTER_BYTES = 4
 
-#: Longest x86 instruction encoding.
-_X86_MAX_INSN_BYTES = 15
-
 
 class _RegisterImportCalls:
     """Import slots behind ``call reg`` / ``jmp reg`` in one x86-32 code section.
@@ -1752,7 +1750,7 @@ class _RegisterImportCalls:
             return cached
         va = self._vas[index]
         offset = va - self._base
-        code = self._raw[offset : offset + _X86_MAX_INSN_BYTES]
+        code = self._raw[offset : offset + X86_MAX_INSN_BYTES]
         insn = next(self._md.disasm(code, va, count=1), None)
         effect = (0, 0, _ALL_GPRS)
         if insn is not None and insn.mnemonic != "db" and not insn.group(capstone.CS_GRP_INT):

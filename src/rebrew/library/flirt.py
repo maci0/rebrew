@@ -1140,6 +1140,7 @@ def _find_func_size_uncached(
 ) -> int:
     try:
         from rebrew.binary.analysis import capstone_handle
+        from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 
         cs_arch, mode = _capstone_for_arch(arch, endian)
         # skipdata keeps an undecodable byte as a `.byte` pseudo-instruction
@@ -1176,7 +1177,11 @@ def _find_func_size_uncached(
             for insn_addr, insn_size, mnemonic, operands in md.disasm_lite(
                 code_data[pos:chunk_end], pos
             ):
-                if not is_final and not is_fixed_width and insn_addr + 15 > chunk_end:
+                if (
+                    not is_final
+                    and not is_fixed_width
+                    and insn_addr + X86_MAX_INSN_BYTES > chunk_end
+                ):
                     next_pos = insn_addr
                     break
                 if is_x86:

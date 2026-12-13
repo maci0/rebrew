@@ -33,7 +33,7 @@ lazy from pathlib import Path
 lazy import capstone
 
 from rebrew.errors import RebrewError
-lazy from rebrew.formats.binary_loader import capstone_handle
+lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES, capstone_handle
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 logger = logging.getLogger(__name__)
@@ -230,7 +230,7 @@ def probe_is_code(data: bytes, file_offset: int, length: int, index: int = 0) ->
         if use_lite:
             if _stream_has_mnems(
                 md.disasm_lite(
-                    mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * 15],
+                    mv[offset : offset + PROBE_DECODE_INSTRUCTIONS * X86_MAX_INSN_BYTES],
                     0,
                     count=PROBE_DECODE_INSTRUCTIONS,
                 ),

@@ -37,6 +37,7 @@ from rebrew.compare.instruction_clones import (
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.matcher.scoring import (
     X86_32_GRP1_MNEMS,
     X86_32_JCC_MNEMS,
@@ -180,7 +181,9 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
                 mnemonics["jmp"] = mnem_get("jmp", 0) + 1
                 pos += 6
                 continue
-        decoded = next(md.disasm_lite(code[pos : pos + 15], va + pos, count=1), None)
+        decoded = next(
+            md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], va + pos, count=1), None
+        )
         if decoded is None:
             break
         _, size, mnemonic, _ = decoded

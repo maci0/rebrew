@@ -67,6 +67,7 @@ from rebrew.binary.analysis import (
     normalized_operands,
     resolve_capstone,
 )
+lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.matcher.scoring import X86_32_GRP1_MNEMS, X86_32_JCC_MNEMS
 lazy from rebrew.utils import try_parse_int
 
@@ -369,7 +370,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                 pos += 6
                 continue
 
-        decoded = next(md.disasm_lite(code[pos : pos + 15], cur_va, count=1), None)
+        decoded = next(md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], cur_va, count=1), None)
         if decoded is None:
             break
         address, size, mnemonic, op_str = decoded
