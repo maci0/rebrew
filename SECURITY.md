@@ -1413,3 +1413,25 @@ These are checked behaviors, not guarantees beyond their stated scope.
   exceptions). Metadata names fold by the path parser's case rules
   (`_is_src_dir`/`_is_functions_store`, commit 6c55900c7).
   See the dated ledger in [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+- **Post-sync hardening (2026-12-13, commits since 6d639b3bd).**
+  Restored junit records are capped and DTD-refused before parse
+  (commit 3b8e747e8: `_parse_junit` in `tools/coverage_shards.py`
+  reads at most 64 MiB + 1 and refuses a DTD/entity declaration;
+  the inline twin in .github/workflows/ci.yml does the same, so a
+  huge or entity-bearing artifact record cannot balloon the
+  coverage gate DOM to gigabytes). Ops per-op metrics series are
+  bound at the recording choke point (commit d256bd4e0,
+  record_request in src/rebrew/ops/http.py folds any label
+  outside the served ops plus probes to /unknown, so direct callers
+  cannot mint unbounded Prometheus series). Wibo release metadata
+  is fuzzed (commit 96830fefd, tests/fuzz_wibo_metadata.py:
+  arbitrary api.github.com bytes surface only as WiboError,
+  tag/asset/digest shape-checked before any fetch). Link-map
+  parses are memoized by stat fingerprint with racy-window reparse
+  (commit 02b5a931b, cached_parse_link_map in
+  src/rebrew/data/ownership.py); library match probes bucket by
+  head bytes (commit 0758098f2, src/rebrew/library/match.py).
+  A broken racy-stat clock now fails closed on the fast-dispatch
+  CMake path (commit 3c0c6a041, _cmake_stat_tuple in
+  src/rebrew/app/main.py), and failed extern parses warn instead
+  of vanishing at DEBUG (src/rebrew/data/annotate.py).
