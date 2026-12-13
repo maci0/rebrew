@@ -54,7 +54,15 @@ def _collect_documented_addresses(
     if offset < 0 or (limit is not None and limit < 0):
         raise ValueError("offset and limit must be non-negative")
     lo, hi = min(addresses) - window, max(addresses) + window
-    paths = documents if documents is not None else sorted((root / "docs").rglob("*.md"))
+    if documents is not None:
+        paths = documents
+    else:
+        from rebrew.source.discovery import fold_suffix
+
+        # A casefold walk, not rglob("*.md"): the glob misses NOTES.MD on
+        # case-sensitive filesystems, the same miss files_with_ext fixes
+        # for sources.
+        paths = sorted(p for p in (root / "docs").rglob("*") if fold_suffix(p.suffix) == ".md")
     hits: list[dict[str, Any]] = []
     total = 0
     end = None if limit is None else offset + limit

@@ -74,6 +74,7 @@ lazy from rebrew.utils import (
     resolved_path,
     sha256_file,
     shell_join,
+    shell_quote,
     untrusted_ident,
 )
 
@@ -1832,7 +1833,7 @@ def main(
         if wizard_ran:
             console.print("5. Run 'rebrew doctor' to check project health and toolchain setup")
             console.print(
-                f"6. Run 'rebrew intake {markup_escape(shell_join(['original/' + binary_name]))}' to onboard the binary"
+                f"6. Run 'rebrew intake {markup_escape(shell_quote('original/' + binary_name))}' to onboard the binary"
             )
         if write_completion_scripts:
             console.print("\n[bold cyan]Shell completion:[/]")

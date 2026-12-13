@@ -27,6 +27,15 @@ class TestFindings:
         assert [row["line"] for row in hits[0]["context"]] == [4, 5, 6]
         assert len(find_documented_addresses(tmp_path, [0x10, 0x25])) == 2
 
+    def test_uppercase_md_extension_is_scanned(self, tmp_path: Path) -> None:
+        # rglob("*.md") misses NOTES.MD on case-sensitive filesystems; the
+        # docs walk folds suffix case like the source discovery does.
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "NOTES.MD").write_text("# Notes\nmeasured 0x1000\n")
+        hits = find_documented_addresses(tmp_path, [0x1000])
+        assert [hit["doc"] for hit in hits] == ["docs/NOTES.MD"]
+
     def test_explicit_document_and_missing_document(self, tmp_path: Path) -> None:
         path = tmp_path / "goal.md"
         path.write_text("0x1000 measured\n")
