@@ -7,9 +7,32 @@ that a sub-floor sample count is refused before timing is identical.
 
 from __future__ import annotations
 
+import platform
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tools.bench_hotpaths import runner_fingerprint
+
+
+def compare_baseline(bench: Any, workloads: dict[str, Any]) -> dict[str, Any]:
+    """One validate_compare_baseline-shaped baseline for *bench*'s runner."""
+    return {
+        "benchmark_sha256": runner_fingerprint(Path(bench.__file__ or "")),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
+        "hash_seed": bench.HASH_SEED,
+        "revision": "a" * 40,
+        "diff_sha256": "b" * 64,
+        "child_cpu_counted": bench._child_cpu_counted(),
+        "clock": bench.CLOCK,
+        "platform": platform.platform(),
+        "python": sys.version,
+        "workloads": workloads,
+    }
 
 
 def assert_measure_refuses_too_few_samples(bench: Any) -> None:

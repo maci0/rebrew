@@ -7,12 +7,11 @@ from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
-from perf10_util import assert_measure_refuses_too_few_samples
+from perf10_util import assert_measure_refuses_too_few_samples, compare_baseline
 from source_util import write_source
 
 from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
-from tools.bench_hotpaths import runner_fingerprint
 lazy from rebrew.config import ProjectConfig
 
 
@@ -102,44 +101,42 @@ def test_main_refuses_short_report_against_full_pins(
     assert "fewer results than cases" in capsys.readouterr().err
 
 
-def test_main_compare_exits_nonzero_on_planted_slowdown(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("current", "expected"),
+    [
+        # Planted slowdown: baseline tight at 1s, current tight at 2s must exit 1.
+        (([1.9, 2.0, 2.1], [1.9, 2.0, 2.1], 2.0, 2.0), 1),
+        # Same build both sides must exit 0 (inconclusive, not a regression).
+        (([0.9, 1.0, 1.1], [0.9, 1.0, 1.1], 1.0, 1.0), 0),
+        # Wall-only doubled: CPU alone must not mask a wall veto.
+        (([0.9, 1.0, 1.1], [1.9, 2.0, 2.1], 1.0, 2.0), 1),
+    ],
+)
+def test_main_compare_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    current: tuple[list[float], list[float], float, float],
+    expected: int,
 ) -> None:
-    # Planted slowdown: baseline tight at 1s, current row tight at 2s.
-    # ``--compare`` must exit 1, or a doubled median passes unseen. This
-    # runner shares the hotpaths verdict code but wires its own exit path.
-    import platform as _platform
-
+    cpu_new, wall_new, cpu_med, wall_med = current
     tight_old = [0.9, 1.0, 1.1]
-    tight_new = [1.9, 2.0, 2.1]
     output = bench.EXPECTED_DIGEST["depgraph_build"]
 
     def fake() -> dict[str, Any]:
         return {
-            "cpu_median_seconds": 2.0,
-            "cpu_samples": tight_new,
-            "wall_median_seconds": 2.0,
-            "wall_samples": tight_new,
-            "child_cpu_samples": [0.0] * len(tight_new),
+            "cpu_median_seconds": cpu_med,
+            "cpu_samples": cpu_new,
+            "wall_median_seconds": wall_med,
+            "wall_samples": wall_new,
+            "child_cpu_samples": [0.0] * len(cpu_new),
             "output_sha256": output,
         }
 
     monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
     monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
-    benchmark_sha256 = runner_fingerprint(Path(bench.__file__ or ""))
-    baseline = {
-        "benchmark_sha256": benchmark_sha256,
-        "build_mode": bench.BUILD_MODE,
-        "native_threads": 1,
-        "hash_randomization": bench.HASH_RANDOMIZATION,
-        "hash_seed": bench.HASH_SEED,
-        "revision": "a" * 40,
-        "diff_sha256": "b" * 64,
-        "child_cpu_counted": bench._child_cpu_counted(),
-        "clock": bench.CLOCK,
-        "platform": _platform.platform(),
-        "python": sys.version,
-        "workloads": {
+    baseline = compare_baseline(
+        bench,
+        {
             "depgraph_build": {
                 "cpu_median_seconds": 1.0,
                 "cpu_samples": tight_old,
@@ -149,120 +146,11 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
                 "output_sha256": output,
             }
         },
-    }
+    )
     report = tmp_path / "baseline.json"
     report.write_text(json.dumps(baseline), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
-    assert bench.main() == 1
-
-
-def test_main_compare_same_build_both_sides_exits_zero(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # A/A noise floor: the same build on both sides (identical tight
-    # samples) must exit 0 (inconclusive, never a regression), or a
-    # rerun-until-green loop chases machine noise. Mirrors the hotpaths
-    # A/A test; the planted-slowdown tests never cross-checked this side.
-    import platform as _platform
-
-    tight = [0.9, 1.0, 1.1]
-    output = bench.EXPECTED_DIGEST["depgraph_build"]
-
-    def fake() -> dict[str, Any]:
-        return {
-            "cpu_median_seconds": 1.0,
-            "cpu_samples": tight,
-            "wall_median_seconds": 1.0,
-            "wall_samples": tight,
-            "child_cpu_samples": [0.0] * len(tight),
-            "output_sha256": output,
-        }
-
-    monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
-    monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
-    benchmark_sha256 = runner_fingerprint(Path(bench.__file__ or ""))
-    baseline = {
-        "benchmark_sha256": benchmark_sha256,
-        "build_mode": bench.BUILD_MODE,
-        "native_threads": 1,
-        "hash_randomization": bench.HASH_RANDOMIZATION,
-        "hash_seed": bench.HASH_SEED,
-        "revision": "a" * 40,
-        "diff_sha256": "b" * 64,
-        "child_cpu_counted": bench._child_cpu_counted(),
-        "clock": bench.CLOCK,
-        "platform": _platform.platform(),
-        "python": sys.version,
-        "workloads": {
-            "depgraph_build": {
-                "cpu_median_seconds": 1.0,
-                "cpu_samples": tight,
-                "wall_median_seconds": 1.0,
-                "wall_samples": tight,
-                "child_cpu_samples": [0.0] * len(tight),
-                "output_sha256": output,
-            }
-        },
-    }
-    report = tmp_path / "baseline.json"
-    report.write_text(json.dumps(baseline), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
-    assert bench.main() == 0
-
-
-def test_main_compare_exits_nonzero_on_wall_only_slowdown(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # Planted sleep/lock shape: CPU tight flat at 1s, wall tight doubled
-    # at 2s. The CPU-doubled test above exits 1 on CPU alone, so a runner
-    # wiring its wall verdict keys to the CPU values passes it while a
-    # wall-only regression reads inconclusive (exit 0). Pin the veto here.
-    import platform as _platform
-
-    tight_old = [0.9, 1.0, 1.1]
-    tight_wall = [1.9, 2.0, 2.1]
-    output = bench.EXPECTED_DIGEST["depgraph_build"]
-
-    def fake() -> dict[str, Any]:
-        return {
-            "cpu_median_seconds": 1.0,
-            "cpu_samples": tight_old,
-            "wall_median_seconds": 2.0,
-            "wall_samples": tight_wall,
-            "child_cpu_samples": [0.0] * len(tight_wall),
-            "output_sha256": output,
-        }
-
-    monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
-    monkeypatch.setattr(bench, "EXPECTED_DIGEST", {"depgraph_build": output})
-    benchmark_sha256 = runner_fingerprint(Path(bench.__file__ or ""))
-    baseline = {
-        "benchmark_sha256": benchmark_sha256,
-        "build_mode": bench.BUILD_MODE,
-        "native_threads": 1,
-        "hash_randomization": bench.HASH_RANDOMIZATION,
-        "hash_seed": bench.HASH_SEED,
-        "revision": "a" * 40,
-        "diff_sha256": "b" * 64,
-        "child_cpu_counted": bench._child_cpu_counted(),
-        "clock": bench.CLOCK,
-        "platform": _platform.platform(),
-        "python": sys.version,
-        "workloads": {
-            "depgraph_build": {
-                "cpu_median_seconds": 1.0,
-                "cpu_samples": tight_old,
-                "wall_median_seconds": 1.0,
-                "wall_samples": tight_old,
-                "child_cpu_samples": [0.0] * len(tight_old),
-                "output_sha256": output,
-            }
-        },
-    }
-    report = tmp_path / "baseline.json"
-    report.write_text(json.dumps(baseline), encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
-    assert bench.main() == 1
+    assert bench.main() == expected
 
 
 def _once(

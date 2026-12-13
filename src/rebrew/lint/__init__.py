@@ -586,7 +586,7 @@ def main(
     batch_lint_kwargs: dict[str, Any] | None = None
     clear_parse_caches_fn: Any = None
 
-    def _ensure_batch_lint_kwargs() -> dict[str, Any]:
+    def _batch_lint_kwargs_dict() -> dict[str, Any]:
         nonlocal batch_lint_kwargs, clear_parse_caches_fn
         if batch_lint_kwargs is not None:
             return batch_lint_kwargs
@@ -833,7 +833,7 @@ def main(
                 seen_vas=seen_vas,
                 seen_va_defines=seen_va_defines,
                 seen_globals=seen_globals,
-                **_ensure_batch_lint_kwargs(),
+                **_batch_lint_kwargs_dict(),
                 section_hits=section_hits,
             )
             if (
