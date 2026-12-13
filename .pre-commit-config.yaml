@@ -29,20 +29,29 @@ repos:
         # http_body seeds: length-prefixed fuzz inputs whose bytes (no
         # trailing newline, CR, BOM) are the test data; appending "\n"
         # corrupts the drawn length prefix tests/test_fuzz_http_body.py reads.
-        # The empty vendor-manifest seed, the reply-schema seeds, the
-        # source-encoding seeds and brand/index.html carry exact bytes
+        # The empty vendor-manifest seed, the llm_seed corpus
+        # (tests/fuzz_llm_seed.py hunts malformed provider JSON, so its
+        # `\\`` escapes are fuzz input, not JSON), the reply-schema seeds,
+        # the source-encoding seeds and brand/index.html carry exact bytes
         # (empty file, length-prefixed replies, BOM/UTF-16 payloads,
         # a one-line generated page) the tests pin; appending "\n"
         # corrupts them the same way a clean `make check` would rewrite
-        # them on every run.
-        exclude: ^(tests/fixtures/http_body/.*|tests/fixtures/vendor_manifest/empty\.toml|tests/fixtures/reply_schema/.*|tests/fixtures/source_encoding/.*|brand/index\.html)$
+        # them on every run. The repo-root managed-metadata TOML files
+        # (mode 0444 at rest; write only via rebrew.metadata) are empty
+        # or writer-owned bytes the fixer cannot open for writing, so
+        # it crashes with PermissionError on a clean tree instead of
+        # checking anything.
+        exclude: ^(tests/fixtures/http_body/.*|tests/fixtures/llm_seed/.*|tests/fixtures/vendor_manifest/empty\.toml|tests/fixtures/reply_schema/.*|tests/fixtures/source_encoding/.*|brand/index\.html|rebrew-[a-z]+\.toml)$
       - id: check-merge-conflict
       - id: check-json
         # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
         # http_body .json seeds carry the same length prefix and BOM/UTF-16
         # encodings the decoder under test must handle, so they are not
-        # plain JSON documents either.
-        exclude: ^(tests/fixtures/pdb_catalog/ghidra_data_labels\.json|tests/fixtures/http_body/)
+        # plain JSON documents either. llm_seed .json seeds are the same
+        # corpus in provider-envelope form: the backtick escapes the
+        # provider emits are invalid JSON escapes, so check-json would
+        # fail them on every run.
+        exclude: ^(tests/fixtures/pdb_catalog/ghidra_data_labels\.json|tests/fixtures/http_body/|tests/fixtures/llm_seed/)
       - id: check-yaml
         # Binary fuzz seed (NUL/0xFF bytes), not YAML: both check-yaml and
         # yamllint crash on its UTF-8 decode instead of reporting a finding.
