@@ -111,16 +111,17 @@ class TestOmfArchive:
             raw = bytes([kind]) + (len(body) + 1).to_bytes(2, "little") + body
             return raw + bytes([-sum(raw) & 0xFF])
 
-        code = b"\xe8\x00\x00\x00\x00\xc3"
+        code = b"\xe8\x00\x00\x00\x00\xe8\x00\x00\x00\x00\xc3"
         module = b"".join(
             [
                 _record(0x80, b"\x05demo1"),
                 _record(0x96, b"\x04TEXT\x04CODE"),
-                _record(0x98, b"\x21\x06\x00\x01\x02\x00"),
+                _record(0x98, b"\x21\x0b\x00\x01\x02\x00"),
                 _record(0x90, b"\x00\x01\x05_demo\x00\x00\x00"),
                 _record(0xA0, b"\x01\x00\x00" + code),
                 _record(0x8C, b"\x07_callee\x00"),
                 _record(0x9D, b"\xa4\x01\x56\x01"),
+                _record(0x88, b"\x00\xa0\x01\x01\x04_imp\x05x.dll\x13\x00"),
                 _record(0x8A, b"\x00"),
             ]
         )
@@ -132,16 +133,26 @@ class TestOmfArchive:
         with pytest.raises(ValueError, match="OMF library unsupported"):
             list(parse_archive(str(path)))
         assert inspect_archive(path) == [
-            {"member": "demo1", "kind": "omf", "code_symbols": ["_demo"]}
+            {
+                "member": "demo1",
+                "kind": "omf",
+                "code_symbols": ["_demo"],
+                "imports": [{"symbol": "_imp", "dll": "x.dll", "import_name": None, "ordinal": 19}],
+            }
         ]
-        assert index_library(path)["_demo"] == [("borland.lib:demo1", code, {1, 2, 3, 4})]
+        assert index_library(path)["_demo"] == [
+            ("borland.lib:demo1", code, {1, 2, 3, 4, 6, 7, 8, 9})
+        ]
         obj = tmp_path / "demo.obj"
         obj.write_bytes(module)
         _, _, typed = parse_obj_symbol_and_relocs(obj, "_demo")
         unresolved = relocation_binding_evidence(code, code, typed, {})
         assert [
             (row["kind"], row["symbol"], row["typed"], row["status"]) for row in unresolved
-        ] == [("rel32", "_callee", True, "UNRESOLVED")]
+        ] == [
+            ("rel32", "_callee", True, "UNRESOLVED"),
+            ("rel32", "", False, "UNRESOLVED"),
+        ]
         bound = relocation_binding_evidence(
             code, code, typed, {"_callee": 0x401005}, section_va=0x401000
         )

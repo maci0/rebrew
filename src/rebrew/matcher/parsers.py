@@ -153,15 +153,17 @@ def parse_obj_symbol_and_relocs(
                 obj_path, symbol, data=data, external_fixups=external_fixups
             )
             if code is not None:
-                # Pass typed records only when they cover the complete mask.
                 types = {"disp32": 0x06, "rel32": 0x14}
                 omf_records = (
                     [
                         CoffRelocRecord(off, types[kind], external_fixups[off], "omf-i386")
+                        if off in external_fixups and kind in types
+                        else CoffRelocRecord(off, 0, kind, "omf-inferred")
                         for off, kind in reloc_dict.items()
                     ]
-                    if external_fixups.keys() == reloc_dict.keys()
-                    and all(kind in types for kind in reloc_dict.values())
+                    if any(
+                        off in external_fixups and kind in types for off, kind in reloc_dict.items()
+                    )
                     else []
                 )
                 return code, reloc_dict, omf_records

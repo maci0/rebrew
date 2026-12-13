@@ -181,6 +181,36 @@ def _fixup_slots(body: bytes, t: int, base: int, external_fixups: dict[int, int]
     return slots
 
 
+def omf_imports(data: bytes) -> list[tuple[str, str, str | None, int | None]]:
+    """Read (internal name, DLL, export name, ordinal) from OMF IMPDEF records."""
+    imports = []
+    pos = 0
+    while pos + 3 <= len(data):
+        size = int.from_bytes(data[pos + 1 : pos + 3], "little")
+        end = pos + 3 + size
+        if not size or end > len(data):
+            break
+        kind = data[pos]
+        body = data[pos + 3 : end - 1]
+        pos = end
+        if kind != 0x88 or len(body) < 7 or body[1:3] != b"\xa0\x01":
+            continue
+        symbol_end = 5 + body[4]
+        if symbol_end >= len(body):
+            continue
+        dll_end = symbol_end + 1 + body[symbol_end]
+        if dll_end >= len(body):
+            continue
+        symbol = body[5:symbol_end].decode("latin-1")
+        dll = body[symbol_end + 1 : dll_end].decode("latin-1")
+        entry = body[dll_end:]
+        if body[3] and len(entry) == 2:
+            imports.append((symbol, dll, None, int.from_bytes(entry, "little")))
+        elif not body[3] and len(entry) == 1 + entry[0]:
+            imports.append((symbol, dll, entry[1:].decode("latin-1") or symbol, None))
+    return imports
+
+
 def is_omf16(data: bytes) -> bool:
     """True when *data* looks like the MSVC 1.52 16-bit OMF dialect (an
     ``0xA0`` or ``0xC2`` code record present)."""
@@ -654,6 +684,7 @@ __all__ = [
     "clear_object_memo",
     "code_relocs",
     "is_omf16",
+    "omf_imports",
     "omf_symbols",
     "parse_obj_omf16",
     "parse_omf16",

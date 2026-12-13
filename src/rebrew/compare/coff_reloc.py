@@ -1247,6 +1247,21 @@ def relocation_binding_evidence(
     ):
         mips_lo16_after = _mips_lo16_after(cast("Sequence[CoffRelocRecord]", coff_relocs), obj_len)
     for idx, (offset, kind, symbol, record) in enumerate(records):
+        if record is not None and record.format == "omf-inferred":
+            evidence.append(
+                {
+                    "offset": offset,
+                    "symbol": "",
+                    "kind": symbol,
+                    "typed": False,
+                    "status": (
+                        "UNRESOLVED"
+                        if _slot_in_prefix(offset, min(obj_len, target_len))
+                        else "OUT_OF_EXTENT"
+                    ),
+                }
+            )
+            continue
         row: dict[str, Any] = {
             "offset": offset,
             "symbol": symbol,
@@ -1805,7 +1820,9 @@ def smart_reloc_compare(
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
                     own = rec.format if rec.format in {"elf-i386", "omf-i386"} else reloc_table
                     kind = (
-                        "abs32" if mips_elf or ppc else _RELOC_TABLES.get(own, table).get(rec.type)
+                        "abs32"
+                        if mips_elf or ppc or rec.format == "omf-inferred"
+                        else _RELOC_TABLES.get(own, table).get(rec.type)
                     )
                     if kind == "none":
                         # ABSOLUTE: a no-op reloc (alignment/terminator).  Do not

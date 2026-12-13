@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-- **Added:** Library inspect lists OMF modules and decoded code symbols. Library match can index supported OMF code records and account for fixup slots. Comparisons retain direct external names when every relocation slot in an OMF function is a supported 32-bit fixup.
+- **Added:** Library inspect lists OMF modules, decoded code symbols, and imports by name or ordinal. Library match can index supported OMF code records and account for fixup slots. Comparisons retain direct external names for supported 32-bit OMF fixups and distinguish inferred slots in the same function.
 - **Fixed:** Data placement checks accept Borland PE images with a `DATA` section, including when scoring a cut.
 - **Fixed:** Native overlays can omit `compiler.command` and use project-relative `host_path` values. Native compile cache entries track configured includes. Compiler detection skips Windows and DOS signatures for ELF binaries.
 

@@ -15,7 +15,7 @@ Short import members (the 20-byte ``0000 FFFF`` header of an import library)
 carry no sections; LINK synthesizes the thunk and IAT slot from the DLL name
 and imported name they hold, which are printed instead.
 
-OMF libraries list module names and the code symbols the built-in parser decodes.
+OMF libraries list module names, supported code symbols, and import definitions.
 
 Usage:
 
@@ -47,7 +47,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_symbols
+lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_imports, omf_symbols
 lazy from rebrew.utils import container_runtime, fold_ident
 
 # IMAGE_FILE_HEADER is 20 bytes; a short import header starts with Sig1=0, Sig2=0xFFFF.
@@ -210,7 +210,7 @@ def inspect_archive(
     LIEF.
     """
     rows = []
-    members = parse_archive(str(path), allow_omf=not imports_only)
+    members = parse_archive(str(path), allow_omf=True)
     try:
         for member, body in members:
             if wanted and not _member_selected(member, wanted):
@@ -218,11 +218,19 @@ def inspect_archive(
             if body[:4] == _IMPORT_SIGNATURE:
                 rows.append(inspect_import(member, body))
             elif body[:1] in {b"\x80", b"\x82"}:
+                imports = [
+                    {"symbol": symbol, "dll": dll, "import_name": name, "ordinal": ordinal}
+                    for symbol, dll, name, ordinal in omf_imports(body)
+                ]
+                if imports_only and not imports:
+                    continue
                 names: list[str] = []
-                if is_omf16(body):
+                if not imports_only and is_omf16(body):
                     with suppress(Omf16Error):
                         names = omf_symbols(member, data=body)
-                rows.append({"member": member, "kind": "omf", "code_symbols": names})
+                rows.append(
+                    {"member": member, "kind": "omf", "code_symbols": names, "imports": imports}
+                )
             elif not imports_only:
                 rows.append(inspect_coff(member, body))
     finally:
@@ -237,7 +245,10 @@ def definitions_of(row: dict[str, Any], symbol: str) -> list[str]:
     if row["kind"] == "import":
         return ["import"] if symbol in row["defines"] else []
     if row["kind"] == "omf":
-        return ["code"] if symbol in row["code_symbols"] else []
+        found = ["code"] if symbol in row["code_symbols"] else []
+        if any(entry["symbol"] == symbol for entry in row["imports"]):
+            found.append("import")
+        return found
     if row["kind"] != "coff":
         return []
     found = [
@@ -322,7 +333,11 @@ def _print_member(row: dict[str, Any]) -> None:
         return
     _say(row["member"])
     if row["kind"] == "omf":
-        _say("  OMF code symbols: " + (", ".join(row["code_symbols"]) or "(none decoded)"))
+        if row["code_symbols"]:
+            _say("  OMF code symbols: " + ", ".join(row["code_symbols"]))
+        for entry in row["imports"]:
+            target = entry["import_name"] or f"ordinal {entry['ordinal']}"
+            _say(f"  import {entry['symbol']} -> {entry['dll']}!{target}")
         return
     if row["kind"] != "coff":
         _say("  (not a COFF object LIEF can parse)")
