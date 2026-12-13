@@ -1860,7 +1860,10 @@ def _container_compile(
             name=spec.name,
             retryable=True,
         ) from exc
-    except KeyboardInterrupt:
+    except KeyboardInterrupt, SystemExit:
+        # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal): killing
+        # only the docker CLI leaves the named container running under
+        # dockerd, the same orphan the Ctrl+C branch exists to prevent.
         if cidfile is None:
             kill_container(container_name, runtime=runtime)
         raise

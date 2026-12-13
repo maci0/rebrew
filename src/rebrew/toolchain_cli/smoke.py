@@ -2737,7 +2737,7 @@ def run_smoke_container(
             errors="replace",
             timeout=SMOKE_TIMEOUT_S,
         )
-    except subprocess.TimeoutExpired, KeyboardInterrupt:
+    except subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit:
         kill_container(container, runtime=runtime)
         raise
 

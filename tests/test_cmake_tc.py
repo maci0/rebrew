@@ -450,6 +450,29 @@ def test_docker_run_timeout_kills_container(
     assert killed == [run_cmd[run_cmd.index("--name") + 1]]
 
 
+def test_wineprefix_init_sigterm_kills_container(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SIGTERM (SystemExit via exit_for_signal) kills the wineboot container."""
+    _chdir_project(monkeypatch, tmp_path)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        raise SystemExit(143)
+
+    monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    killed: list[str] = []
+    monkeypatch.setattr(
+        "rebrew.buildsys.cmake_tc.kill_container", lambda name, **kwargs: killed.append(name)
+    )
+
+    with pytest.raises(SystemExit):
+        _ensure_wineprefix(Path(os.environ["REBREW_WINEPREFIX"]), TOOLCHAINS["msvc-6.0"])
+
+    assert killed == [calls[0][calls[0].index("--name") + 1]]
+
+
 def test_wineprefix_init_timeout_kills_container(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

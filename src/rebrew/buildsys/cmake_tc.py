@@ -492,7 +492,9 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
         except subprocess.TimeoutExpired as exc:
             kill_container(name, runtime=runtime)
             error_exit(f"wineprefix init timed out after 300s ({prefix}): {exc}")
-        except KeyboardInterrupt:
+        except KeyboardInterrupt, SystemExit:
+            # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal);
+            # without the kill the wineboot container outlives this process.
             kill_container(name, runtime=runtime)
             raise
         if r.returncode != 0:
@@ -811,7 +813,9 @@ def _docker_run(
                     errors="replace",
                     timeout=3600,
                 )
-            except subprocess.TimeoutExpired, KeyboardInterrupt:
+            except subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit:
+                # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal):
+                # killing only the docker CLI orphans the named container.
                 kill_container(name, runtime=runtime)
                 raise
     sys.stdout.write((r.stdout + r.stderr).replace("\r", ""))

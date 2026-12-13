@@ -1068,18 +1068,26 @@ class TestRunToolchain:
         name = calls[0][calls[0].index("--name") + 1]
         assert calls[1:] == [[calls[0][0], "kill", name]]
 
-    def test_docker_interrupt_kills_named_container(self, tmp_path: Path, monkeypatch) -> None:
-        """Ctrl+C mid-compile kills only the docker CLI; the container is also
-        killed by name and the interrupt propagates."""
+    @pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit(143)])
+    def test_docker_interrupt_kills_named_container(
+        self, tmp_path: Path, monkeypatch, interrupt
+    ) -> None:
+        """Ctrl+C / SIGTERM (SystemExit) mid-compile kills only the docker
+        CLI; the container is also killed by name and the interrupt
+        propagates."""
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )
         calls: list[list[str]] = []
 
+        exc: BaseException = (
+            KeyboardInterrupt() if interrupt is KeyboardInterrupt else SystemExit(143)
+        )
+
         def _run(cmd, **kwargs):
             calls.append(list(cmd))
             if cmd[1] == "run":
-                raise KeyboardInterrupt
+                raise exc
             return _FakeProc(0, "", "")
 
         monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: True)
@@ -1087,7 +1095,7 @@ class TestRunToolchain:
         monkeypatch.setattr("rebrew.compiler.toolchain.cached_image_digest", lambda *a, **k: "")
         monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
 
-        with pytest.raises(KeyboardInterrupt):
+        with pytest.raises(type(exc)):
             run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path, timeout=1)
 
         name = calls[0][calls[0].index("--name") + 1]
@@ -3981,7 +3989,8 @@ class TestBuildPullPolicy:
 
 
 @pytest.mark.parametrize(
-    "interrupt", [subprocess.TimeoutExpired(["docker"], 1), KeyboardInterrupt()]
+    "interrupt",
+    [subprocess.TimeoutExpired(["docker"], 1), KeyboardInterrupt(), SystemExit(143)],
 )
 def test_smoke_container_is_killed_by_name_when_interrupted(
     interrupt: BaseException, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
