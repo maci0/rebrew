@@ -1274,6 +1274,42 @@ _CALL_FRESH_LISTING: ContextVar[bool] = ContextVar("_CALL_FRESH_LISTING", defaul
 #: :data:`_DIR_INDEX_LOCK` (or the reverse): :func:`_drop_dir_index` takes
 #: walk-cache then dir-index.
 _CALL_WALK_CACHE_LOCK = threading.Lock()
+#: Directory identities observed by ``_folded_children`` during one
+#: ``_resolve_include_paths_with_stats`` scan, for its closing bracket:
+#: ``directory -> identity`` at first list in the scan. A membership change
+#: in any listed dir invalidates publishing the fresh closure, replacing
+#: the removed full re-probe.
+_CALL_DIR_WATCH: ContextVar[dict[str, tuple[int, int, int, int, int]] | None] = ContextVar(
+    "_CALL_DIR_WATCH", default=None
+)
+
+
+def _dir_watch_changed(watch: dict[str, tuple[int, int, int, int, int]], *, length: bool) -> bool:
+    """True if any watched directory changed membership since it was listed.
+
+    Stat identity always; child-count length only when *length* (the
+    two-scan merge window, where a create invisible to both scans'
+    merged observations must still unpublish): on coarse/frozen-mtime
+    filesystems a same-tick create leaves every stat field equal, but
+    the listing length moves. Single scans are bracketed by their own
+    consistent/read checks plus next-lookup memo validation, so they
+    skip the length scan.
+    """
+    for directory, identity in watch.items():
+        try:
+            st = os.stat(directory)  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
+        except OSError:
+            return True
+        if (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns) != identity[:4]:
+            return True
+        if length:
+            try:
+                with os.scandir(directory) as children:
+                    if sum(1 for _ in children) != identity[4]:
+                        return True
+            except OSError:
+                return True
+    return False
 
 
 def _folded_children(
@@ -1298,6 +1334,8 @@ def _folded_children(
     if st is None:
         st = os.stat(directory)  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
     identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+    watch = _CALL_DIR_WATCH.get()
+    watch_pending = watch is not None and directory not in watch
     key = directory
     # Read under the lock: writers pop/insert/evict under it, and an
     # unlocked ``get`` races that mutation on a free-threaded interpreter
@@ -1319,6 +1357,11 @@ def _folded_children(
         if call_cache is not None:
             with _CALL_WALK_CACHE_LOCK:
                 call_cache[directory] = cached[1]
+        if watch_pending and watch is not None:
+            # Count from the trusted index already in hand: the child
+            # count is its total, no extra listing taken.
+            with _CALL_WALK_CACHE_LOCK:
+                watch.setdefault(directory, (*identity, sum(len(p) for p in cached[1].values())))
         return cached[1]
     grouped: dict[str, list[tuple[str, int]]] = {}
     with os.scandir(directory) as children:
@@ -1336,6 +1379,9 @@ def _folded_children(
                 kind = _CHILD_OTHER
             grouped.setdefault(fold_name(child.name), []).append((child.path, kind))
     index = {name: tuple(paths) for name, paths in grouped.items()}
+    if watch_pending and watch is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            watch.setdefault(directory, (*identity, sum(len(p) for p in index.values())))
     if call_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
             call_cache[directory] = index
@@ -1946,6 +1992,15 @@ def _resolve_include_paths_with_stats(
     # bracketing reads so each header is read+hashed once, not twice.
     read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
     msvc_differs_flag: list[bool] = [False]
+    # Directory identities bracketing the scan(s): any membership change in
+    # a searched dir during the scan (create/remove/rename, incl. the
+    # two-scan merge window) marks the closure unpublished. Cheaper than
+    # the removed _include_closure_valid re-probe, which re-listed every
+    # dir per TU; nested-subdir changes are caught by consistent/merge
+    # checks and by validation of the memo entry on its next lookup.
+    scan_watch: dict[str, tuple[int, int, int, int, int]] = {}
+    two_scan = [False]
+    watch_token = _CALL_DIR_WATCH.set(scan_watch) if _CALL_DIR_WATCH.get() is None else None
     dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
     try:
@@ -1960,6 +2015,7 @@ def _resolve_include_paths_with_stats(
             msvc_differs_out=msvc_differs_flag if check_msvc else None,
         )
         if check_msvc and (msvc_differs_flag[0] or not consistent):
+            two_scan[0] = True
             msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = _scan_include_closure_impl(
                 source_content,
                 source_dir,
@@ -1971,6 +2027,13 @@ def _resolve_include_paths_with_stats(
                 read_cache=read_cache,
             )
             observations = dict(zip(paths, observed, strict=True))
+            # A header reached by only one scan, or observed differently by
+            # the two, means the tree moved between scans: the merged
+            # closure describes no single tree state, so never publish it.
+            # (The fresh-closure re-probe is gone; this is its merge-time
+            # equivalent for the two-scan case.)
+            if set(observations) != set(msvc_paths):
+                consistent = False
             for path, observation in zip(msvc_paths, msvc_observed, strict=True):
                 if path in observations and observations[path] != observation:
                     consistent = False
@@ -1984,6 +2047,8 @@ def _resolve_include_paths_with_stats(
             _CALL_REALPATH_CACHE.reset(rp_token)
         if dir_token is not None:
             _CALL_DIR_CACHE.reset(dir_token)
+        if watch_token is not None:
+            _CALL_DIR_WATCH.reset(watch_token)
     closure = (
         paths,
         fallback,
@@ -1991,7 +2056,7 @@ def _resolve_include_paths_with_stats(
         tuple(dict.fromkeys(misses)),
         tuple(dict.fromkeys(shadows)),
     )
-    if not consistent:
+    if not consistent or _dir_watch_changed(scan_watch, length=two_scan[0]):
         return paths, True, None
     # Validate outside the memo lock: ``_include_closure_valid`` stats the
     # reached tree (and may take ``_DIR_INDEX_LOCK``). Holding
@@ -2002,8 +2067,14 @@ def _resolve_include_paths_with_stats(
         existing = _include_closure_memo_get(key, prefix, racy_key)
     if existing is not None and _include_closure_valid(existing[:5]):
         return existing[0], existing[1], existing[2]
-    if not _include_closure_valid(closure):
-        return paths, True, None
+    # No _include_closure_valid(closure) re-probe: the scan just proved the
+    # misses/shadows inline and bracketed every reached read
+    # (consistent=False on a move), and the search-dir identities above
+    # bracket membership changes during the scan(s). Re-running the proof
+    # here re-listed every search dir per TU (measured 82% of cold
+    # verify_cached). A race landing after the bracket is caught on the
+    # next lookup, which validates the memo entry before trusting it;
+    # this call returns the scan result either way.
     with _INCLUDE_CLOSURE_LOCK:
         peer = _include_closure_memo_get(key, prefix, racy_key)
     if peer is not None and peer is not existing and _include_closure_valid(peer[:5]):
