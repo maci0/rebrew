@@ -480,6 +480,11 @@ WRITE_COMMANDS = [
     # Re-renames the same symbol: the second run reports ``already_named``
     # and must not rewrite the source or the metadata row again.
     "source rename 0x00401000 _func1x",
+    # Re-retargets the same file: the ``moved_from`` stamp is the dedup
+    # token, so the second run converges on the rows at the destination
+    # instead of refusing (no row names the old file any more) or writing
+    # again. Seeded by ``_write_sweep_dir`` (register + destination file).
+    "source rehome --from src/SERVER/fcn.c --to src/SERVER/other.c",
     # Re-applies the same extent repair: the second run finds the size
     # already in place and must not append a second extent-history row.
     "binary repair-extents --reason probe 0x00401000=12",
@@ -538,6 +543,24 @@ def _write_sweep_dir(base: Path, index: int, cmd: str) -> Path:
         (project_dir / "rebrew-data.toml").write_text(_DATA_TOML, encoding="utf-8")
         fcn = project_dir / "src" / "SERVER" / "fcn.c"
         fcn.write_text(fcn.read_text(encoding="utf-8") + "\nint g_player = 0;\n", encoding="utf-8")
+    if cmd.startswith("source rehome"):
+        # Seed the row the rehome retargets: register binds _func1 to fcn.c,
+        # and other.c defines it so the bulk move's ownership check passes
+        # (and its second run converges via the ``moved_from`` stamp).
+        from rebrew.utils import run_process_group as _run_group
+
+        (project_dir / "src" / "SERVER" / "other.c").write_text(
+            "int __cdecl _func1(void) { return 0; }\n", encoding="utf-8"
+        )
+        _run_group(
+            ["rebrew", "source", "register"],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
     if cmd.startswith("blocker clear"):
         # Seed the blocker the clear removes, so its first run mutates.
         from rebrew.utils import run_process_group as _run_group

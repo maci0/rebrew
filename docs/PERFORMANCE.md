@@ -3145,11 +3145,11 @@ comparing exit codes and parsed JSON after recursively removing
 is compared verbatim. It neither proves raw byte identity nor covers
 invocations outside that list. See [CI.md](CI.md).
 
-It also runs each of its 33 mutating commands (`source register`,
+It also runs each of its 34 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,
 `build cmake-toolchain`, `source fix`, `export context`, both `blocker set` forms, both
 `library set` forms, `library remove`, `coverage report`, the five `data` forms: `header`,
-`set --type`, `set --section`, `annotate`, `move`, plus `blocker clear`, `source rename`, `binary repair-extents`, `orphans drop`, the five `cfg` forms that write
+`set --type`, `set --section`, `annotate`, `move`, plus `blocker clear`, `source rename`, `source rehome`, `binary repair-extents`, `orphans drop`, the five `cfg` forms that write
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
 `target add`, plus `metadata migrate` and `orphans prune`) twice, each against a fresh fixture project, and
 content-digests the tree after each run, excluding the `.rebrew` runtime

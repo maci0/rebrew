@@ -55,6 +55,8 @@ def test_points_row_at_defining_file(tmp_path: Path) -> None:
     row = tomllib.loads(meta.read_text(encoding="utf-8"))["SERVER.0x1000"]
     assert row["file"] == rows[0]["file"]
     assert row["updated_by"] == "rehome"
+    # The origin stamp a replayed bulk rehome from the old file checks.
+    assert row["moved_from"] == "src/a.c"
 
 
 @pytest.mark.parametrize("documented_destination", [False, True])
@@ -320,11 +322,11 @@ class TestRetargetFile:
         assert (root / "rebrew-functions.toml").read_text(encoding="utf-8") == _FUNCTIONS_TOML
         assert (root / "rebrew-data.toml").read_text(encoding="utf-8") == _DATA_TOML
 
-    def test_rerun_or_a_typo_onto_rows_already_at_the_destination_is_refused(
+    def test_rerun_converges_but_a_typo_onto_moved_rows_still_refuses(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Nothing records the path rows were moved from, so a finished rehome and a
-        mistyped ``--from`` look alike: both refuse, and nothing is written."""
+        """The ``moved_from`` stamp tells a replay from a mistype: the same
+        ``--from`` converges without writing, a typo'd one still refuses."""
         root = self._project(
             tmp_path, monkeypatch, "int g_count;\nint f(void)\n{\n\treturn 0;\n}\n"
         )
@@ -335,10 +337,27 @@ class TestRetargetFile:
             (root / "rebrew-functions.toml").read_bytes(),
             (root / "rebrew-data.toml").read_bytes(),
         )
-        for old in ("src/a/x.c", "src/a/typo.c"):
-            again = self._rehome("--from", old, "--to", "src/b/y.c", "--json")
-            assert again.exit_code == 2, again.output
-            assert f"no function or data row names {old}" in again.output
+        functions, data = self._stores(root)
+        for key in ("SERVER.0x1000", "CLIENT.0x5000"):
+            assert functions[key]["moved_from"] == "src/a/x.c"
+            assert functions[key]["file"] == "src/b/y.c"
+        assert data["SERVER.0x3000"]["moved_from"] == "src/a/x.c"
+        assert data["SERVER.0x3000"]["file"] == "src/b/y.c"
+
+        rerun = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--json")
+        assert rerun.exit_code == 0, rerun.output
+        payload = cli_payload(rerun)
+        assert payload["changed"] is False
+        assert {(r["module"], r["va"]) for r in payload["rows"]} == {
+            ("SERVER", "0x1000"),
+            ("CLIENT", "0x5000"),
+        }
+        assert all(r["old_file"] == "src/a/x.c" and r["changed"] is False for r in payload["rows"])
+        assert payload["data"][0]["va"] == "0x3000" and payload["data"][0]["changed"] is False
+
+        typo = self._rehome("--from", "src/a/typo.c", "--to", "src/b/y.c", "--json")
+        assert typo.exit_code == 2, typo.output
+        assert "no function or data row names src/a/typo.c" in typo.output
         assert stores == (
             (root / "rebrew-functions.toml").read_bytes(),
             (root / "rebrew-data.toml").read_bytes(),

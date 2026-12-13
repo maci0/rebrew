@@ -164,6 +164,12 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     its current name: the row's ``name`` becomes NAME and its ``symbol`` keeps
     its decoration around NAME. This is how a second module's row joins an
     existing shared definition.
+
+    A row whose file actually changes records ``moved_from`` naming the file
+    it left, the dedup token a replayed ``source rehome --from OLD`` checks
+    (see :func:`retarget_file`, which stamps the same token). A rerun naming
+    the file the row already names keeps the earlier stamp and writes no
+    stamp of its own, so the token still names the true origin.
     """
     from rebrew.config import target_module
     from rebrew.metadata.functions import (
@@ -228,6 +234,10 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
             "va": try_parse_int(r["va"], base=16) or 0,
             "identity": {"file": r["file"]}
             | ({"name": r["name"], "symbol": r["symbol"]} if "symbol" in r else {}),
+            # Dedup token for a replayed bulk rehome from the old file; a row
+            # already at its destination keeps the origin an earlier move
+            # stamped, so only an actual file change (re)stamps it.
+            "fields": {"moved_from": r["old_file"]} if r["old_file"] != r["file"] else {},
         }
         for r in rows
     ]
@@ -247,11 +257,19 @@ def retarget_file(
     *new* must exist and define each moved function by name; data rows only
     need *new* to exist. *old* may already be gone. Each store takes one
     locked write, functions first. Returns the function rows and data rows.
+
+    Every moved row records ``moved_from`` naming *old*: that stamp is the
+    dedup token (the same device ``rebrew data move`` uses), so a rerun
+    after the move already landed converges on the rows at *new* without
+    writing, while a mistyped *old* aimed at rows another move stamped
+    still refuses. A partial first pass (functions moved, data not yet)
+    still has rows naming *old* and completes normally.
     """
     from rebrew.metadata.data import set_data_fields_batch
     from rebrew.metadata.functions import (
         identity_file,
         record_function_rows,
+        stored_file_matches,
         validate_identity_file,
     )
 
@@ -263,9 +281,35 @@ def retarget_file(
         raise ValueError(f"--from and --to name the same file: {new_rel}")
     functions, data = _rows_naming(cfg, old_path)
     if not functions and not data:
-        # Nothing records where rows at *new* came from, so a finished
-        # rehome cannot be told from a mistyped *old*.  A partial first pass
-        # (functions moved, data not yet) still has rows naming *old*.
+        # Replay only when a row at *new* records this move as its origin;
+        # an unstamped (or differently stamped) occupant is a mistype.
+        landed_functions, landed_data = _rows_naming(cfg, new_path)
+        replay_functions = [
+            {
+                "module": module,
+                "va": f"0x{va:x}",
+                "name": _row_name(entry),
+                "old_file": old_rel,
+                "file": str(entry.get("file") or ""),
+                "changed": False,
+            }
+            for module, va, entry in landed_functions
+            if stored_file_matches(str(entry.get("moved_from") or ""), old_rel)
+        ]
+        replay_data = [
+            {
+                "module": module,
+                "va": f"0x{va:x}",
+                "name": str(entry.get("name") or ""),
+                "old_file": old_rel,
+                "file": str(entry.get("file") or ""),
+                "changed": False,
+            }
+            for module, va, entry in landed_data
+            if stored_file_matches(str(entry.get("moved_from") or ""), old_rel)
+        ]
+        if replay_functions or replay_data:
+            return replay_functions, replay_data
         raise ValueError(f"no function or data row names {old_rel}")
     defined = _defined_names(new_path)
     function_rows: list[dict[str, Any]] = []
@@ -300,6 +344,8 @@ def retarget_file(
             "module": row["module"],
             "va": try_parse_int(row["va"], base=16) or 0,
             "identity": {"file": row["file"]},
+            # Dedup token a replayed run checks; see the docstring.
+            "fields": {"moved_from": old_rel},
         }
         for row in function_rows
     ]
@@ -310,7 +356,12 @@ def retarget_file(
         set_data_fields_batch(
             cfg.metadata_dir,
             [
-                {"module": module, "va": va, "fields": {"file": new_rel}, "updated_by": "rehome"}
+                {
+                    "module": module,
+                    "va": va,
+                    "fields": {"file": new_rel, "moved_from": old_rel},
+                    "updated_by": "rehome",
+                }
                 for module, va, _entry in data
             ],
         )
@@ -381,7 +432,14 @@ def main(
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
-        payload: dict[str, Any] = {"rows": rows, "dry_run": dry_run, "changed": bool(rows or data)}
+        # A converged rerun reports the landed rows with ``changed: false``
+        # per row; live rows carry no such key and read as changed.
+        payload: dict[str, Any] = {
+            "rows": rows,
+            "dry_run": dry_run,
+            "changed": any(r.get("changed", True) for r in rows)
+            or any(r.get("changed", True) for r in data),
+        }
         if bulk:
             payload["data"] = data
         json_print(payload)

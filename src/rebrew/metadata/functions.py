@@ -415,6 +415,9 @@ METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "status_history": list,
     "binding_history": list,
     "native_identity": dict,
+    # Dedup token a replayed ``source rehome`` checks: the file the row named
+    # before its last rehome (see ``rebrew.source.rehome.retarget_file``).
+    "moved_from": str,
 }
 """Lower-case TOML key → accepted value type(s) for :func:`update_field`.
 

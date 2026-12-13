@@ -44,7 +44,9 @@ provider is verified separately. Function state includes `size`, `cflags`,
 `skip`, `source`, `struct`, `callers`, `globals`, `locals`, `comments`, and
 `prove_constraints`. Evidence and provenance fields (`verification`,
 `similarity`, `status_history`, `binding_history`, `native_identity`,
-`origins`, `updated_by`, `updated_at`) have their own writers.
+`moved_from`, `origins`, `updated_by`, `updated_at`) have their own writers.
+`moved_from` names the file a row's last `source rehome` left; no other
+writer sets it.
 `source = "naked"` records an assembly reconstruction, never a source comment.
 `METADATA_FIELD_TYPES` in `rebrew.metadata.functions` owns the field shapes.
 
