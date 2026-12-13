@@ -2008,6 +2008,10 @@ class TestHtmlReferences:
             assert (int(width.group(1)), int(height.group(1))) == (1280, 720), (
                 f"promo img reserves {width.group(1)}x{height.group(1)}, not 1280x720"
             )
+            # Same async decode the shipped preview pages declare: the
+            # 283 KB poster must not block the main thread decoding on
+            # the way to first paint.
+            assert 'decoding="async"' in img_tag, f"promo img decodes synchronously: {img_tag[:80]}"
         checked = 0
         for tag in re.findall(r'<object[^>]*data="[^"]*"[^>]*>', text):
             data = re.search(r'data="([^"]+)"', tag)
@@ -2083,6 +2087,12 @@ class TestHtmlReferences:
             f"README hero reserves {width_attr.group(1)}px for a {file_w}px file"
         )
         assert file_w == 1390 and file_h == 320, f"{rel}: hero is {file_w}x{file_h}, not 1390x320"
+        # The hero is the page's largest content image: high priority so
+        # it is not queued behind below-fold art, async decode so its
+        # 670 KB PNG does not block the main thread before first paint.
+        # Same hints the preview pages declare on their hero images.
+        assert 'fetchpriority="high"' in tag, "README hero is not prioritized for first paint"
+        assert 'decoding="async"' in tag, "README hero decodes synchronously"
 
     def test_brand_index_embeds_match_their_attributes(self) -> None:
         # brand/index.html is a self-contained preview: every image is a data
