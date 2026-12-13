@@ -1307,6 +1307,7 @@ _CALL_REALPATH_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
 _CALL_HEADER_STATS_CACHE: ContextVar[dict[str, tuple[int, int, int, int, str]] | None] = ContextVar(
     "_CALL_HEADER_STATS_CACHE", default=None
 )
+_IN_INCLUDE_CACHE_SCOPE: ContextVar[bool] = ContextVar("_IN_INCLUDE_CACHE_SCOPE", default=False)
 #: Set only by :func:`shadow_unchanged` probes: bypass the listing caches so a
 #: create+``utime``-restore (same directory identity, new children) is seen.
 #: A ContextVar, not a parameter, so the walk signature stays stable for
@@ -1331,16 +1332,45 @@ _CALL_DIR_WATCH: ContextVar[dict[str, tuple[int, int, int, int, int]] | None] = 
 )
 
 
+@contextlib.contextmanager
+def include_cache_scope() -> Generator[None]:
+    """Share directory listings, realpaths, and non-racy header stats across a batch.
+
+    Eliminates repeated ``os.stat``/``os.lstat``/``realpath``/``scandir``
+    overhead when hundreds of TUs in one ``verify``, ``precompile_batch``,
+    GA, or flag-sweep pass probe the same include directories and headers.
+    Nested scopes reuse the outer dicts. Racy-window headers and directories
+    are not cached across calls in the batch dicts so mid-batch edits within
+    the racy window remain visible.
+    """
+    dir_token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    stats_token = (
+        _CALL_HEADER_STATS_CACHE.set({}) if _CALL_HEADER_STATS_CACHE.get() is None else None
+    )
+    scope_token = _IN_INCLUDE_CACHE_SCOPE.set(True) if not _IN_INCLUDE_CACHE_SCOPE.get() else None
+    try:
+        yield
+    finally:
+        if scope_token is not None:
+            _IN_INCLUDE_CACHE_SCOPE.reset(scope_token)
+        if stats_token is not None:
+            _CALL_HEADER_STATS_CACHE.reset(stats_token)
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
+        if dir_token is not None:
+            _CALL_DIR_CACHE.reset(dir_token)
+
+
 def _dir_watch_changed(watch: dict[str, tuple[int, int, int, int, int]], *, length: bool) -> bool:
     """True if any watched directory changed membership since it was listed.
 
     Stat identity always; child-count length only when *length* (the
     two-scan merge window, where a create invisible to both scans'
-    merged observations must still unpublish): on coarse/frozen-mtime
-    filesystems a same-tick create leaves every stat field equal, but
-    the listing length moves. Single scans are bracketed by their own
-    consistent/read checks plus next-lookup memo validation, so they
-    skip the length scan.
+    merged observations must still unpublish) AND the directory is still
+    inside the racily-clean window: on aged-out directories any membership
+    change moves ``mtime``/``ctime`` and fails the stat-identity check
+    above without scanning thousands of files.
     """
     for directory, identity in watch.items():
         try:
@@ -1349,7 +1379,7 @@ def _dir_watch_changed(watch: dict[str, tuple[int, int, int, int, int]], *, leng
             return True
         if (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns) != identity[:4]:
             return True
-        if length:
+        if length and is_racy_stat(max(st.st_mtime_ns, st.st_ctime_ns)):
             try:
                 with os.scandir(directory) as children:
                     if sum(1 for _ in children) != identity[4]:
@@ -1404,7 +1434,9 @@ def _folded_children(
             with _CALL_WALK_CACHE_LOCK:
                 watch.setdefault(directory, (*identity[:4], cached[2]))
         return cached[1]
-    grouped: dict[str, list[tuple[str, int]]] = {}
+    index: dict[str, tuple[tuple[str, int], ...]] = {}
+    index_get = index.get
+    isascii = str.isascii
     size = 0
     with os.scandir(directory) as children:
         for child in children:
@@ -1420,12 +1452,18 @@ def _folded_children(
                     kind = _CHILD_OTHER
             except OSError:
                 kind = _CHILD_OTHER
-            grouped.setdefault(fold_name(child.name), []).append((child.path, kind))
-    index = {name: tuple(paths) for name, paths in grouped.items()}
+            cname = child.name
+            folded = cname.casefold() if isascii(cname) else fold_name(cname)
+            item = (child.path, kind)
+            prev = index_get(folded)
+            if prev is None:
+                index[folded] = (item,)
+            else:
+                index[folded] = (*prev, item)
     if watch_pending and watch is not None:
         with _CALL_WALK_CACHE_LOCK:
             watch.setdefault(directory, (*identity[:4], size))
-    if call_cache is not None:
+    if call_cache is not None and (not racy or not _IN_INCLUDE_CACHE_SCOPE.get()):
         with _CALL_WALK_CACHE_LOCK:
             call_cache[directory] = index
     if not racy:
@@ -1450,7 +1488,8 @@ def _walk_include_path_checked(
     # (141,697 times in one `rebrew status` on guild-rebrew), and Path objects
     # for every step cost more than the stats. Path.resolve(strict=True) is
     # os.path.realpath(strict=True).
-    candidate = os.fspath(directory)
+    base_candidate = os.fspath(directory)
+    candidate = base_candidate
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
     st: os.stat_result | None
@@ -1472,12 +1511,7 @@ def _walk_include_path_checked(
         if not stat.S_ISDIR(directory_st.st_mode):
             return None
         st = directory_st
-    if rp_cache is not None:
-        if real_base is None:
-            real_base = _realpath_cached(rp_cache, candidate)
-        all_canonical = real_base == candidate
-    else:
-        all_canonical = False
+    all_canonical = rp_cache is not None
     last = len(parts) - 1
     for index, part in enumerate(parts):
         if part == "..":
@@ -1485,7 +1519,7 @@ def _walk_include_path_checked(
             st = None
             all_canonical = False
             continue
-        folded = fold_name(part)
+        folded = part.casefold() if part.isascii() else fold_name(part)
         if index == 0 and first_listing is not None:
             matches = first_listing.get(folded, ())
         else:
@@ -1526,6 +1560,10 @@ def _walk_include_path_checked(
         if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
             return None
         candidate = child
+    if all_canonical and rp_cache is not None:
+        if real_base is None:
+            real_base = _realpath_cached(rp_cache, base_candidate)
+        all_canonical = real_base == base_candidate
     if all_canonical:
         resolved = candidate
     elif rp_cache is not None:
@@ -1895,6 +1933,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     # moves ctime_ns and forces a fresh scandir. Non-POSIX keeps fresh re-lists.
     fresh_token = _CALL_FRESH_LISTING.set(True) if os.name != "posix" else None
     try:
+        call_cache = _CALL_DIR_CACHE.get()
         rp_cache = _CALL_REALPATH_CACHE.get()
         # Local per-call caches of directory listings and canonical-base flags so
         # simple single-component probes (the 99% case) avoid repeated Path,
@@ -1907,6 +1946,31 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
         ) -> tuple[dict[str, tuple[tuple[str, int], ...]] | None, bool]:
             if d in dir_listings:
                 return dir_listings[d], dir_canonical[d]
+            cached_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
+            cached_real: str | None = None
+            if call_cache is not None or rp_cache is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    if call_cache is not None:
+                        cached_listing = call_cache.get(d)
+                    if rp_cache is not None:
+                        cached_real = rp_cache.get(d)
+            if cached_listing is not None:
+                listing = cached_listing
+                try:
+                    canon = (
+                        cached_real == d
+                        if cached_real is not None
+                        else (
+                            _realpath_cached(rp_cache, d) == d
+                            if rp_cache is not None
+                            else os.path.realpath(d, strict=True) == d
+                        )
+                    )
+                except OSError as exc:
+                    raise ValueError("cannot inspect an include search path") from exc
+                dir_listings[d] = listing
+                dir_canonical[d] = canon
+                return listing, canon
             try:
                 st = os.stat(d)  # ruff: ignore[os-stat] -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
@@ -1920,9 +1984,13 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
             try:
                 listing = _folded_children(d, st)
                 canon = (
-                    _realpath_cached(rp_cache, d) == d
-                    if rp_cache is not None
-                    else os.path.realpath(d, strict=True) == d
+                    cached_real == d
+                    if cached_real is not None
+                    else (
+                        _realpath_cached(rp_cache, d) == d
+                        if rp_cache is not None
+                        else os.path.realpath(d, strict=True) == d
+                    )
                 )
             except OSError as exc:
                 raise ValueError("cannot inspect an include search path") from exc
@@ -2338,12 +2406,23 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
     if not paths:
         return ()
     call_stats = _CALL_HEADER_STATS_CACHE.get()
-    # Fast stat pass over unique paths not already measured in this call, then
-    # one batched lock lookup into _HEADER_DIGEST_MEMO.
+    in_batch_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+    # Snapshot existing per-call/batch entries under the walk-cache lock so
+    # concurrent workers inheriting include_cache_scope() never race dict resize.
+    prefetched: dict[str, tuple[int, int, int, int, str]] = {}
+    if call_stats is not None:
+        with _CALL_WALK_CACHE_LOCK:
+            cs_get = call_stats.get
+            for p in paths:
+                hit = cs_get(p)
+                if hit is not None:
+                    prefetched[p] = hit
+    # Fast stat pass over unique paths not already measured in this call/scope,
+    # then one batched lock lookup into _HEADER_DIGEST_MEMO.
     unique_stats: dict[str, tuple[int, int, int, int, bool] | None] = {}
     lookup_keys: list[tuple[str, tuple[str, int, int, int, int]]] = []
     for p in paths:
-        if p in unique_stats or (call_stats is not None and p in call_stats):
+        if p in unique_stats or p in prefetched:
             continue
         try:
             st = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path, avoids Path per stat
@@ -2370,9 +2449,11 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
 
     out: list[tuple[int, int, int, int, str]] = []
     seen: dict[str, tuple[int, int, int, int, str]] = {}
+    to_publish: dict[str, tuple[int, int, int, int, str]] = {}
     for p in paths:
-        if call_stats is not None and p in call_stats:
-            out.append(call_stats[p])
+        pre = prefetched.get(p)
+        if pre is not None:
+            out.append(pre)
             continue
         resolved_entry = seen.get(p)
         if resolved_entry is not None:
@@ -2381,8 +2462,8 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
         info = unique_stats[p]
         if info is None:
             entry = (-1, -1, -1, -1, "unreadable")
-            if call_stats is not None:
-                call_stats[p] = entry
+            if call_stats is not None and not in_batch_scope:
+                to_publish[p] = entry
             out.append(entry)
             continue
         mtime_ns, size, ino, ctime_ns, racy = info
@@ -2391,7 +2472,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             entry = (mtime_ns, size, ino, ctime_ns, cached_digest)
             seen[p] = entry
             if call_stats is not None:
-                call_stats[p] = entry
+                to_publish[p] = entry
             out.append(entry)
             continue
         try:
@@ -2399,8 +2480,8 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             after = os.stat(p)  # ruff: ignore[os-stat] -- header-stat hot path
         except OSError:
             entry = (-1, -1, -1, -1, "unreadable")
-            if call_stats is not None:
-                call_stats[p] = entry
+            if call_stats is not None and not in_batch_scope:
+                to_publish[p] = entry
             out.append(entry)
             continue
         if (mtime_ns, size, ino, ctime_ns) != (
@@ -2427,9 +2508,12 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
                 _HEADER_DIGEST_MEMO[memo_key] = digest
         entry = (mtime_ns, size, ino, ctime_ns, digest)
         seen[p] = entry
-        if call_stats is not None:
-            call_stats[p] = entry
+        if call_stats is not None and (not racy or not in_batch_scope):
+            to_publish[p] = entry
         out.append(entry)
+    if call_stats is not None and to_publish:
+        with _CALL_WALK_CACHE_LOCK:
+            call_stats.update(to_publish)
     return tuple(out)
 
 
