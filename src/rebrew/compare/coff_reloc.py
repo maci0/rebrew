@@ -171,14 +171,32 @@ _RELOC_TABLES["elf-armeb"] = _RELOC_TABLES["elf-arm"]
 
 _ARM_FORMATS = frozenset({"elf-arm", "elf-armeb"})
 _ARM_MOV_FIELDS = {
-    43: 0x000F0FFF,
-    44: 0x000F0FFF,
-    45: 0x000F0FFF,
-    46: 0x000F0FFF,
-    47: 0x70FF040F,
-    48: 0x70FF040F,
-    49: 0x70FF040F,
-    50: 0x70FF040F,
+    1: 0x00FFFFFF,  # R_ARM_PC24 (ARM b/bl imm24)
+    3: 0xFFFFFFFF,  # R_ARM_REL32 (32-bit PC-relative data slot)
+    10: 0x3FFF07FF,  # R_ARM_THM_CALL (Thumb-2 bl/blx: hw1 S:imm10, hw2 J1:bl/blx:J2:imm11)
+    24: 0xFFFFFFFF,  # R_ARM_GOTOFF32
+    25: 0xFFFFFFFF,  # R_ARM_BASE_PREL
+    26: 0xFFFFFFFF,  # R_ARM_GOT_BREL
+    27: 0x00FFFFFF,  # R_ARM_PLT32 (ARM bl imm24)
+    28: 0x01FFFFFF,  # R_ARM_CALL (ARM bl/blx imm24 + H)
+    29: 0x00FFFFFF,  # R_ARM_JUMP24 (ARM b imm24)
+    30: 0x2FFF07FF,  # R_ARM_THM_JUMP24 (Thumb-2 b.w: hw1 S:imm10, hw2 J1:J2:imm11)
+    38: 0xFFFFFFFF,  # R_ARM_TARGET1 (32-bit init_array/data slot)
+    42: 0x7FFFFFFF,  # R_ARM_PREL31 (31-bit PC-relative .ARM.exidx slot)
+    43: 0x000F0FFF,  # R_ARM_MOVW_ABS_NC
+    44: 0x000F0FFF,  # R_ARM_MOVT_ABS
+    45: 0x000F0FFF,  # R_ARM_MOVW_PREL_NC
+    46: 0x000F0FFF,  # R_ARM_MOVT_PREL
+    47: 0x70FF040F,  # R_ARM_THM_MOVW_ABS_NC
+    48: 0x70FF040F,  # R_ARM_THM_MOVT_ABS
+    49: 0x70FF040F,  # R_ARM_THM_MOVW_PREL_NC
+    50: 0x70FF040F,  # R_ARM_THM_MOVT_PREL
+    51: 0x2FFF043F,  # R_ARM_THM_JUMP19 (Thumb-2 conditional b<cc>.w)
+    104: 0xFFFFFFFF,  # R_ARM_TLS_GD32
+    105: 0xFFFFFFFF,  # R_ARM_TLS_LDM32
+    106: 0xFFFFFFFF,  # R_ARM_TLS_LDO32
+    107: 0xFFFFFFFF,  # R_ARM_TLS_IE32
+    108: 0xFFFFFFFF,  # R_ARM_TLS_LE32
 }
 
 
