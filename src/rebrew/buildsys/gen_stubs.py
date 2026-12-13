@@ -398,7 +398,14 @@ def parse_unresolved_symbols(linker_output: str) -> set[str]:
     for line in linker_output.splitlines():
         m = _UNRESOLVED_SYMBOL_RE.search(line)
         if m:
-            symbols.add((m.group(1) or m.group(2)).strip('"'))
+            # MSVC quotes a symbol with spaces (``"name with space"``); the
+            # token runs to its closing quote, never past it. ``strip``
+            # alone kept a closing quote glued to following text when the
+            # space after it was lost.
+            token = (m.group(1) or m.group(2)).strip('"')
+            token = token.split('"', 1)[0].split("'", 1)[0]
+            if token:
+                symbols.add(token)
     return symbols
 
 
@@ -1554,7 +1561,7 @@ _STRUCT_RE = re.compile(r"struct\s+\w+")
 _UNRESOLVED_SYMBOL_RE = re.compile(
     r"error LNK20(?:01|19): unresolved external symbol (\S+)"
     # Borland TLINK32: Error: Unresolved external '_name' referenced from module a.c
-    r"|Error: Unresolved external '([^']+)'"
+    r"|Error: Unresolved external '([^'\s]+)'"
 )
 _TYPE_WORDS = _C_PRIMITIVES | {"volatile"}
 

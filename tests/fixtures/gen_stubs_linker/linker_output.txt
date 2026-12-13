@@ -1,0 +1,8 @@
+foo.obj : error LNK2019: unresolved external symbol _write_log referenced in function _main
+bar.obj : error LNK2001: unresolved external symbol _thread_proc@4
+baz.obj : error LNK2019: unresolved external symbol _g_counter referenced in function _main
+qux.obj : error LNK2019: unresolved external symbol s_D__foo_1002c748 referenced in function _foo
+mod.obj : error LNK2019: unresolved external symbol "__imp__WSAStartup@8" referenced in function _main
+bor.obj : Error: Unresolved external '_borland_fn' referenced from module a.c
+a|_malloc|malloc|library|0
+b|_myfn|myfn|game|1

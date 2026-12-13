@@ -50,6 +50,15 @@ class TestParseLinkerOutput:
     def test_no_matches(self) -> None:
         assert parse_unresolved_symbols("fatal error C1083") == set()
 
+    def test_quoted_symbol_ends_at_closing_quote(self) -> None:
+        """A lost space after the closing quote must not glue the next word in."""
+        line = 'a.obj : error LNK2019: unresolved external symbol "__imp__WSAStartup@8"referenced\n'
+        assert parse_unresolved_symbols(line) == {"__imp__WSAStartup@8"}
+
+    def test_borland_symbol_excludes_whitespace(self) -> None:
+        line = "bor.obj : Error: Unresolved external '_borland\u00a0fn' referenced\n"
+        assert parse_unresolved_symbols(line) == set()
+
 
 class TestDemangle:
     def test_cdecl(self) -> None:
