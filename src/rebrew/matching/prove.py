@@ -36,6 +36,7 @@ lazy import math
 lazy import struct
 lazy import time
 lazy import warnings
+lazy from bisect import bisect_left
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
@@ -274,10 +275,14 @@ def _apply_arg_constraints(
                 raise ValueError(f"struct_size must be non-negative, got {struct_size}")
             alloc_base = 0xA000_0000 + idx * 0x1000
             state.solver.add(arg == alloc_base)
-            # Fill the pointed-to region with symbolic bytes
-            for off in range(0, struct_size, 4):
-                sym_field = _sym(f"arg{idx}_field_{off:#x}", 32)
-                state.memory.store(alloc_base + off, sym_field, endness="Iend_LE")
+            # Fill the pointed-to region with symbolic bytes in one bulk store
+            # (reversed per LE dword matches per-dword endness="Iend_LE" stores).
+            if struct_size > 0:
+                dwords = [_sym(f"arg{idx}_field_{off:#x}", 32) for off in range(0, struct_size, 4)]
+                if len(dwords) == 1:
+                    state.memory.store(alloc_base, dwords[0], endness="Iend_LE")
+                else:
+                    state.memory.store(alloc_base, claripy.Concat(*(d.reversed for d in dwords)))
 
             # Deep field initialization: override specific offsets with
             # constrained symbolic values when a "fields" dict is present.
@@ -300,13 +305,22 @@ def _apply_arg_constraints(
                         nested_base = 0xB000_0000 + idx * 0x1000 + off * 0x100
                         p = claripy.BVV(nested_base, 32)
                         state.memory.store(addr, p, endness="Iend_LE")
-                        # Fill nested region with symbolic bytes
+                        # Fill nested region with symbolic bytes in one bulk store
                         nested_size = _constraint_int(field_spec.get("size", 32), "size", 32)
                         if nested_size < 0:
                             raise ValueError(f"size must be non-negative, got {nested_size}")
-                        for noff in range(0, nested_size, 4):
-                            sym_nested = _sym(f"arg{idx}_nested_{off:#x}_{noff:#x}", 32)
-                            state.memory.store(nested_base + noff, sym_nested, endness="Iend_LE")
+                        if nested_size > 0:
+                            nested_dwords = [
+                                _sym(f"arg{idx}_nested_{off:#x}_{noff:#x}", 32)
+                                for noff in range(0, nested_size, 4)
+                            ]
+                            if len(nested_dwords) == 1:
+                                state.memory.store(nested_base, nested_dwords[0], endness="Iend_LE")
+                            else:
+                                state.memory.store(
+                                    nested_base,
+                                    claripy.Concat(*(d.reversed for d in nested_dwords)),
+                                )
                     elif ftype == "word":
                         w = _sym(f"arg{idx}_word_{off:#x}", 16)
                         state.memory.store(addr, w.zero_extend(16), endness="Iend_LE")
@@ -447,9 +461,13 @@ class _Scalar:
 @dataclass(frozen=True, slots=True)
 class _Signature:
     cc: str
-    args: list[_Scalar]
+    args: tuple[_Scalar, ...]
     result: _Scalar | None
     implicit_this: bool
+
+
+_SIGNATURE_CACHE: dict[str, _Signature] = {}
+_SIGNATURE_CACHE_MAX = 256
 
 
 def _integer_type(text: str) -> _Scalar:
@@ -484,6 +502,9 @@ def _integer_type(text: str) -> _Scalar:
 
 
 def _proof_signature(proto: str) -> _Signature:
+    cached = _SIGNATURE_CACHE.get(proto)
+    if cached is not None:
+        return cached
     stripped = proto.strip()
     if not stripped:
         raise ValueError("missing or malformed function prototype")
@@ -567,7 +588,11 @@ def _proof_signature(proto: str) -> _Signature:
             args.append(_integer_type(text))
     if cc == "thiscall" and not scoped and (not args or not args[0].pointer):
         raise ValueError("unqualified thiscall requires an explicit receiver pointer")
-    return _Signature(cc, args, result, scoped)
+    sig = _Signature(cc, tuple(args), result, scoped)
+    if len(_SIGNATURE_CACHE) >= _SIGNATURE_CACHE_MAX:
+        _SIGNATURE_CACHE.pop(next(iter(_SIGNATURE_CACHE)))
+    _SIGNATURE_CACHE[proto] = sig
+    return sig
 
 
 def _mem_value(state: Any, va: int) -> Any:
@@ -625,17 +650,25 @@ def _compare_state_pairs(
     except _ProveError as exc:
         return False, str(exc)
 
+    comp_regs = [
+        (
+            getattr(s.regs, reg_name) if check_eax else None,
+            s.regs.edx if (check_eax and check_edx) else None,
+        )
+        for s in states_comp
+    ]
     paired_compiled: set[int] = set()
     for s_orig, mem_orig in zip(states_orig, orig_memory, strict=True):
         paired = False
         eax_orig = getattr(s_orig.regs, reg_name) if check_eax else None
-        edx_orig = s_orig.regs.edx if check_eax else None
+        edx_orig = s_orig.regs.edx if (check_eax and check_edx) else None
+        orig_constraints = s_orig.solver.constraints
         can_differ = False
         diff_desc = ""
         for comp_index, s_comp in enumerate(states_comp):
-            eax_comp = getattr(s_comp.regs, reg_name) if check_eax else None
-            edx_comp = s_comp.regs.edx if check_eax else None
+            eax_comp, edx_comp = comp_regs[comp_index]
             mem_comp = comp_memory[comp_index]
+            comp_constraints = s_comp.solver.constraints
 
             try:
                 diff_terms: list[Any] = []
@@ -652,22 +685,40 @@ def _compare_state_pairs(
                         break
                     diff_terms.append(m_orig != m_comp)
 
-                solver = claripy.Solver()
-                for expr in s_orig.solver.constraints:
-                    solver.add(expr)
-                for expr in s_comp.solver.constraints:
-                    solver.add(expr)
-                if (
-                    s_orig.solver.constraints or s_comp.solver.constraints
-                ) and not solver.satisfiable():
-                    continue
-                if not diff_terms:
-                    return False, "INCONCLUSIVE: no observable value on a feasible return path"
-                paired = True
-                paired_compiled.add(comp_index)
-                solver.add(claripy.Or(*diff_terms))
-
-                different = solver.satisfiable()
+                has_constraints = bool(orig_constraints or comp_constraints)
+                if not has_constraints:
+                    if not diff_terms:
+                        return False, "INCONCLUSIVE: no observable value on a feasible return path"
+                    diff_expr = diff_terms[0] if len(diff_terms) == 1 else claripy.Or(*diff_terms)
+                    paired = True
+                    paired_compiled.add(comp_index)
+                    is_false_fn = getattr(diff_expr, "is_false", None)
+                    if callable(is_false_fn) and is_false_fn():
+                        different = False
+                        solver = None
+                    else:
+                        solver = claripy.Solver()
+                        solver.add(diff_expr)
+                        different = solver.satisfiable()
+                else:
+                    solver = claripy.Solver()
+                    for expr in orig_constraints:
+                        solver.add(expr)
+                    for expr in comp_constraints:
+                        solver.add(expr)
+                    if not solver.satisfiable():
+                        continue
+                    if not diff_terms:
+                        return False, "INCONCLUSIVE: no observable value on a feasible return path"
+                    paired = True
+                    paired_compiled.add(comp_index)
+                    diff_expr = diff_terms[0] if len(diff_terms) == 1 else claripy.Or(*diff_terms)
+                    is_false_fn = getattr(diff_expr, "is_false", None)
+                    if callable(is_false_fn) and is_false_fn():
+                        different = False
+                    else:
+                        solver.add(diff_expr)
+                        different = solver.satisfiable()
             except claripy.ClaripyError as exc:
                 return False, f"Unable to compare terminal states ({both_label}): {exc}"
 
@@ -677,6 +728,7 @@ def _compare_state_pairs(
                     # One batch_eval call, one model: all counterexample values
                     # come from a single satisfying assignment, so the message
                     # is internally consistent (no independent solves).
+                    assert solver is not None
                     mem_pairs = list(zip(watched_vas, mem_orig, mem_comp, strict=True))
                     exprs: list[Any] = []
                     if check_eax:
@@ -741,6 +793,45 @@ def _compare_state_pairs(
     )
 
 
+def _blob_may_have_loop(blob: bytes) -> bool:
+    """Return False only when *blob* is a provably acyclic x86-32 DAG.
+
+    Skips angr's ``LoopSeer`` (and its expensive ``CFGFast`` + ``LoopFinder``
+    pass) for straight-line and strictly forward-branching functions. Any
+    undecodable byte, backward/out-of-blob branch, indirect jump, ``loop*``
+    instruction, intra-blob call, or missing Capstone returns True so
+    ``LoopSeer`` still runs conservatively.
+    """
+    if not blob:
+        return False
+    try:
+        from capstone import CS_ARCH_X86, CS_MODE_32
+    except ImportError:
+        return True
+    md = capstone_handle(CS_ARCH_X86, CS_MODE_32, detail=False)
+    blob_len = len(blob)
+    pos = 0
+    for addr, size, mnem, op_str in md.disasm_lite(blob, 0):
+        if addr != pos:
+            return True
+        pos = addr + size
+        if mnem.startswith("loop"):
+            return True
+        if mnem.startswith("j"):
+            try:
+                target = int(op_str, 0)
+            except ValueError:
+                return True
+            if target <= addr or target >= blob_len:
+                return True
+        elif mnem == "call" and size == 5 and blob[addr] == 0xE8:
+            disp = int.from_bytes(blob[addr + 1 : addr + 5], "little", signed=True)
+            target = (addr + 5 + disp) & 0xFFFFFFFF
+            if 0 <= target < blob_len:
+                return True
+    return pos != blob_len
+
+
 def _run_simulation(
     proj: angr.Project,
     state: angr.SimState[Any, Any],
@@ -748,6 +839,7 @@ def _run_simulation(
     loop_bound: int,
     timeout: int,
     clock: Callable[[], float] | None = None,
+    may_have_loop: bool = True,
 ) -> tuple[list[Any], str | None]:
     """Return confirmed function returns and any reason path coverage is incomplete."""
     import angr  # lazy import (angr is an optional extra)
@@ -771,7 +863,8 @@ def _run_simulation(
         action=_check_address_coverage,
     )
     sm = proj.factory.simgr(state, save_unconstrained=True)
-    sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))
+    if may_have_loop:
+        sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))
 
     # Step-based timeout: angr's broad except handlers swallow SIGALRM,
     # so we step manually and check the monotonic clock each iteration
@@ -960,19 +1053,61 @@ def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
     if written is None or state.regs.esp.symbolic:
         return None
     live = state.solver.eval(state.regs.esp) + 4
-    stored = {(address + i) & 0xFFFFFFFF for address, width in written for i in range(width)}
-    outside = [b for b in stored if b < _STACK_FLOOR]
-
-    may_reach_frame = any(state.solver.max(arg) >= live for arg in args)
-    frame = [b for b in stored if b >= live] if outside or may_reach_frame else []
-    runs: list[tuple[int, int]] = []
-    for b in sorted(outside + frame):
-        if runs and runs[-1][0] + runs[-1][1] == b:
-            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+    outside_iv: list[tuple[int, int]] = []
+    frame_iv: list[tuple[int, int]] = []
+    for address, width in written:
+        if width <= 0:
+            continue
+        start = address & 0xFFFFFFFF
+        end = start + width
+        if end <= 0x100000000:
+            spans = ((start, end),)
         else:
-            runs.append((b, 1))
+            spans = ((start, 0x100000000), (0, end & 0xFFFFFFFF))
+        for lo, hi in spans:
+            if lo < _STACK_FLOOR:
+                outside_iv.append((lo, min(hi, _STACK_FLOOR)))
+            if hi > live:
+                frame_iv.append((max(lo, live), hi))
+
+    intervals = outside_iv
+    if frame_iv and (outside_iv or any(state.solver.max(arg) >= live for arg in args)):
+        intervals = outside_iv + frame_iv
+    runs: list[tuple[int, int]] = []
+    if intervals:
+        intervals.sort()
+        cur_lo, cur_hi = intervals[0]
+        for lo, hi in intervals[1:]:
+            if lo <= cur_hi:
+                cur_hi = max(cur_hi, hi)
+            else:
+                runs.append((cur_lo, cur_hi - cur_lo))
+                cur_lo, cur_hi = lo, hi
+        runs.append((cur_lo, cur_hi - cur_lo))
     contents = tuple(state.memory.load(start, width) for start, width in runs)
     return f"{runs!r}:{_fingerprint_args(state.solver, contents)}"
+
+
+def _pack_iat_runs(iat_stub_map: dict[int, int]) -> list[tuple[int, bytes]]:
+    """Coalesce contiguous 4-byte IAT slots into packed little-endian byte runs."""
+    if not iat_stub_map:
+        return []
+    items = sorted(iat_stub_map.items())
+    runs: list[tuple[int, bytes]] = []
+    run_start, first_stub = items[0]
+    run_end = run_start + 4
+    buf = bytearray(struct.pack("<I", first_stub))
+    for iat_addr, stub_addr in items[1:]:
+        if iat_addr == run_end:
+            buf.extend(struct.pack("<I", stub_addr))
+            run_end += 4
+        else:
+            runs.append((run_start, bytes(buf)))
+            run_start = iat_addr
+            run_end = iat_addr + 4
+            buf = bytearray(struct.pack("<I", stub_addr))
+    runs.append((run_start, bytes(buf)))
+    return runs
 
 
 def prove_equivalence(
@@ -1289,9 +1424,11 @@ def prove_equivalence(
         # Stub hooks all point at the external STUB_BASE region (never inside
         # the blob), so none are sliced away: keep them all.
 
+    patched_orig_bytes = bytes(patched_orig)
+    patched_comp_bytes = bytes(patched_comp)
     try:
-        proj_orig = _make_project(bytes(patched_orig))
-        proj_comp = _make_project(bytes(patched_comp))
+        proj_orig = _make_project(patched_orig_bytes)
+        proj_comp = _make_project(patched_comp_bytes)
     except Exception as exc:
         return False, f"Failed to create angr projects: {exc}"
 
@@ -1365,50 +1502,48 @@ def prove_equivalence(
     # stays unproven.
     unshared_stubs = frozenset(s for s in stub_hooks if s not in stub_arg_words)
     win32_procs = get_win32_simprocs()
-    for stub_addr in stub_hooks:
-        api_name = iat_api_names.get(stub_addr, "")
-        if api_name and api_name in win32_procs:
-            if api_name in {"lstrlenA", "lstrlenW"}:
-                ret_proc_orig = win32_procs[api_name](
-                    cc=cc_mod.SimCCStdcall(proj_orig.arch), null_is_empty=True
+    _path_terminator = angr.SIM_PROCEDURES["stubs"]["PathTerminator"]
+    with warnings_filters_locked(), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for stub_addr in stub_hooks:
+            api_name = iat_api_names.get(stub_addr, "")
+            if api_name and api_name in win32_procs:
+                if api_name in {"lstrlenA", "lstrlenW"}:
+                    ret_proc_orig = win32_procs[api_name](
+                        cc=cc_mod.SimCCStdcall(proj_orig.arch), null_is_empty=True
+                    )
+                    ret_proc_comp = win32_procs[api_name](
+                        cc=cc_mod.SimCCStdcall(proj_comp.arch), null_is_empty=True
+                    )
+                elif api_name in CRITICAL_SECTION_STEPS:
+                    # The model reads its section argument, so it pops it as the import does.
+                    ret_proc_orig = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_orig.arch))
+                    ret_proc_comp = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_comp.arch))
+                else:
+                    ret_proc_orig = win32_procs[api_name]()
+                    ret_proc_comp = win32_procs[api_name]()
+            elif stub_addr in import_stubs:
+                refusal = type(
+                    "RefuseUnmodelledImport",
+                    (RefuseUnmodelledImport,),
+                    {"import_name": import_stubs[stub_addr]},
                 )
-                ret_proc_comp = win32_procs[api_name](
-                    cc=cc_mod.SimCCStdcall(proj_comp.arch), null_is_empty=True
-                )
-            elif api_name in CRITICAL_SECTION_STEPS:
-                # The model reads its section argument, so it pops it as the import does.
-                ret_proc_orig = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_orig.arch))
-                ret_proc_comp = win32_procs[api_name](cc=cc_mod.SimCCStdcall(proj_comp.arch))
+                ret_proc_orig = refusal()
+                ret_proc_comp = refusal()
+            elif stub_addr in unshared_stubs:
+                ret_proc_orig = UnsharedReturnStub()
+                ret_proc_comp = UnsharedReturnStub()
             else:
-                ret_proc_orig = win32_procs[api_name]()
-                ret_proc_comp = win32_procs[api_name]()
-        elif stub_addr in import_stubs:
-            refusal = type(
-                "RefuseUnmodelledImport",
-                (RefuseUnmodelledImport,),
-                {"import_name": import_stubs[stub_addr]},
-            )
-            ret_proc_orig = refusal()
-            ret_proc_comp = refusal()
-        elif stub_addr in unshared_stubs:
-            ret_proc_orig = UnsharedReturnStub()
-            ret_proc_comp = UnsharedReturnStub()
-        else:
-            ret_proc_orig = SharedReturnStub()
-            ret_proc_comp = SharedReturnStub()
-        with warnings_filters_locked(), warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+                ret_proc_orig = SharedReturnStub()
+                ret_proc_comp = SharedReturnStub()
             try:
                 proj_comp.hook(stub_addr, ret_proc_comp, length=1)
                 proj_orig.hook(stub_addr, ret_proc_orig, length=1)
             except Exception:
                 log.debug("Failed to hook stub at 0x%x (%s)", stub_addr, api_name, exc_info=True)
 
-    # Hook the return sentinel address so states that reach it land in
-    # deadended (clean termination) instead of unconstrained.
-    _path_terminator = angr.SIM_PROCEDURES["stubs"]["PathTerminator"]
-    with warnings_filters_locked(), warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+        # Hook the return sentinel address so states that reach it land in
+        # deadended (clean termination) instead of unconstrained.
         try:
             proj_comp.hook(_RETURN_SENTINEL, _path_terminator(), length=0)
             proj_orig.hook(_RETURN_SENTINEL, _path_terminator(), length=0)
@@ -1422,9 +1557,11 @@ def prove_equivalence(
     # and jumped to 0 → no terminal state ("No terminal states reached").
     state_orig = _setup_state(proj_orig)
     state_comp = _setup_state(proj_comp)
-    for state in (state_orig, state_comp):
-        for iat_addr, stub_addr in iat_stub_map_orig.items():
-            state.memory.store(iat_addr, claripy.BVV(stub_addr, 32), endness="Iend_LE")
+    if iat_stub_map_orig:
+        iat_runs = _pack_iat_runs(iat_stub_map_orig)
+        for state in (state_orig, state_comp):
+            for run_start, run_bytes in iat_runs:
+                state.memory.store(run_start, run_bytes)
 
     # Apply user-specified argument constraints to reduce path explosion.  ONE
     # symbol table for both states: fresh per-state field symbols made the two
@@ -1451,12 +1588,24 @@ def prove_equivalence(
                 action=_record_write,
             )
 
+    orig_has_loop = _blob_may_have_loop(patched_orig_bytes)
+    comp_has_loop = _blob_may_have_loop(patched_comp_bytes)
     try:
         states_orig, incomplete_orig = _run_simulation(
-            proj_orig, state_orig, loop_bound=loop_bound, timeout=timeout, clock=clock
+            proj_orig,
+            state_orig,
+            loop_bound=loop_bound,
+            timeout=timeout,
+            clock=clock,
+            may_have_loop=orig_has_loop,
         )
         states_comp, incomplete_comp = _run_simulation(
-            proj_comp, state_comp, loop_bound=loop_bound, timeout=timeout, clock=clock
+            proj_comp,
+            state_comp,
+            loop_bound=loop_bound,
+            timeout=timeout,
+            clock=clock,
+            may_have_loop=comp_has_loop,
         )
     except Exception as exc:
         return False, f"Symbolic execution failed: {exc}"
@@ -2214,8 +2363,6 @@ def _prepare_prove_inputs(
         elif watched_vas:
             # An interior watch still needs its allocation's DIR32 relocated.
             # Sorted watches once: each range used to probe every watch linearly.
-            from bisect import bisect_left
-
             watches = sorted(watched_vas)
             for base, (_, size) in (
                 known_globals if known_globals is not None else global_ranges(cfg)

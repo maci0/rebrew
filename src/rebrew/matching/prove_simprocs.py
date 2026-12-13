@@ -50,7 +50,9 @@ def _copy_length_or_none(solver: Any, n: Any) -> int | None:
     bytes that a shorter admissible length would leave untouched.
     """
     if not n.symbolic:
-        length = int(solver.eval(n, 1)[0])
+        length = (
+            int(n.concrete_value) if hasattr(n, "concrete_value") else int(solver.eval(n, 1)[0])
+        )
         # A negative length is not a copy size: honouring it as "copy
         # nothing" (``if length > 0`` below) would equate both sides on an
         # empty write while the real memcpy used a huge unsigned size.
@@ -216,30 +218,50 @@ def _build_win32_simprocs() -> dict[str, type]:
     class SimWcslen(SimStrlen):
         width = 2
 
-    def _string_bytes(state: Any, local: Any, ptr: Any) -> tuple[int, list[Any]]:
+    def _resolve_string_addr(state: Any, ptr: Any) -> int:
+        try:
+            addr = state.solver.eval_one(ptr)
+        except angr.errors.SimValueError as exc:
+            raise angr.errors.SimProcedureError(
+                "string pointer has multiple feasible values"
+            ) from exc
+        if addr == 0:
+            raise angr.errors.SimProcedureError("null CRT string pointer")
+        return int(addr)
+
+    def _string_bytes(state: Any, ptr: Any) -> tuple[int, list[Any]]:
         """Load bytes of *ptr* up to its definite NUL, returning ``(addr, bytes_before_nul)``."""
-        addr = state.solver.eval_one(checked_string(state, local, ptr))
+        addr = _resolve_string_addr(state, ptr)
         limit = min(
             state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
         )
         raw: list[Any] = []
+        mem_load = state.memory.load
+        is_true = state.solver.is_true
         for offset in range(limit):
-            unit = local.memory.load(addr + offset, 1)
-            if state.solver.is_true(unit == 0):
+            unit = mem_load(addr + offset, 1, fill_missing=False)
+            if not unit.symbolic:
+                if int(unit.concrete_value) == 0:
+                    return addr, raw
+            elif is_true(unit == 0):
                 return addr, raw
             raw.append(unit)
         raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
 
-    def _concrete_charset(state: Any, local: Any, ptr: Any) -> list[int]:
+    def _concrete_charset(state: Any, ptr: Any) -> list[int]:
         """Load concrete non-NUL byte values from *ptr*."""
-        addr = state.solver.eval_one(checked_string(state, local, ptr, concrete=True))
+        addr = _resolve_string_addr(state, ptr)
         limit = min(
             state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
         )
         chars: list[int] = []
         seen: set[int] = set()
+        mem_load = state.memory.load
         for offset in range(limit):
-            val = state.solver.eval_one(local.memory.load(addr + offset, 1))
+            unit = mem_load(addr + offset, 1, fill_missing=False)
+            if unit.symbolic:
+                raise angr.errors.SimProcedureError("string character set contains symbolic bytes")
+            val = int(unit.concrete_value)
             if val == 0:
                 return chars
             if val not in seen:
@@ -258,9 +280,8 @@ def _build_win32_simprocs() -> dict[str, type]:
 
         @override
         def run(self, ptr: Any, arg: Any) -> Any:
-            local = string_state(self.state)
             bits = self.state.arch.bits
-            addr, raw = _string_bytes(self.state, local, ptr)
+            addr, raw = _string_bytes(self.state, ptr)
             if self.function == "strrchr":
                 target = arg[7:0]
                 res = claripy.BVV(0, bits)
@@ -273,7 +294,7 @@ def _build_win32_simprocs() -> dict[str, type]:
                 for offset in range(len(raw) - 1, -1, -1):
                     end = claripy.If(raw[offset] == 0, claripy.BVV(addr + offset, bits), end)
                 return claripy.If(target == 0, end, res)
-            charset = _concrete_charset(self.state, local, arg)
+            charset = _concrete_charset(self.state, arg)
             res = claripy.BVV(0 if self.function == "strpbrk" else len(raw), bits)
             for offset in range(len(raw) - 1, -1, -1):
                 unit = raw[offset]
@@ -386,8 +407,14 @@ def _build_win32_simprocs() -> dict[str, type]:
                 _raise_unbounded_copy()
             if length > 0:
                 byte_val = claripy.Extract(7, 0, val)
-                for i in range(length):
-                    self.state.memory.store(dst + i, byte_val)
+                if length == 1:
+                    self.state.memory.store(dst, byte_val)
+                elif (
+                    not byte_val.symbolic and (concrete_byte := byte_val.concrete_value) is not None
+                ):
+                    self.state.memory.store(dst, bytes([int(concrete_byte)]) * length)
+                else:
+                    self.state.memory.store(dst, claripy.Concat(*([byte_val] * length)))
             return dst
 
     # Registry: map Win32/CRT names to SimProcedure classes

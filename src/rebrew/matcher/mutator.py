@@ -16,8 +16,10 @@ import logging
 import threading
 from collections import OrderedDict
 from typing import Any, Literal, overload
+lazy import itertools
 lazy import math
 lazy import random
+lazy from bisect import bisect_right
 lazy from collections.abc import Callable
 
 from rebrew.matcher.mutations.basic import (
@@ -372,14 +374,19 @@ _WEIGHT_MEMO: OrderedDict[tuple[int, tuple[tuple[Any, ...], ...]], tuple[float, 
     OrderedDict()
 )
 _WEIGHT_MEMO_POPULATION: list[Callable[..., str | None]] | None = None
+_WEIGHT_MEMO_LAST_KEY: tuple[int, tuple[tuple[Any, ...], ...]] | None = None
+_POPULATION_NAMES: tuple[str, ...] = ()
+_MISSING: Any = object()
 
 
 def _clear_weight_memo() -> None:
     """Drop the weight memo under :data:`_MUTATIONS_LOCK` (tests/refresh)."""
-    global _WEIGHT_MEMO_POPULATION
+    global _WEIGHT_MEMO_POPULATION, _WEIGHT_MEMO_LAST_KEY, _POPULATION_NAMES
     with _MUTATIONS_LOCK:
         _WEIGHT_MEMO.clear()
         _WEIGHT_MEMO_POPULATION = None
+        _WEIGHT_MEMO_LAST_KEY = None
+        _POPULATION_NAMES = ()
 
 
 def export_bindings(names: list[str]) -> dict[str, Any]:
@@ -399,7 +406,7 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
 
     Long-lived GA runs can pick up mutation plugins installed after startup
     without a restart."""
-    global ALL_MUTATIONS, _WEIGHT_MEMO_POPULATION
+    global ALL_MUTATIONS, _WEIGHT_MEMO_POPULATION, _WEIGHT_MEMO_LAST_KEY, _POPULATION_NAMES
     import sys
 
     merged = _merge_entry_point_mutations()
@@ -408,6 +415,8 @@ def refresh_mutations() -> list[Callable[..., str | None]]:
         # The weight memo is positional over ALL_MUTATIONS.
         _WEIGHT_MEMO.clear()
         _WEIGHT_MEMO_POPULATION = None
+        _WEIGHT_MEMO_LAST_KEY = None
+        _POPULATION_NAMES = ()
         # ``rebrew.matcher.__getattr__`` / ``_load_mutator_exports`` cache this
         # list on the package; leave it pointing at the new snapshot so a
         # concurrent ``from rebrew.matcher import ALL_MUTATIONS`` cannot keep
@@ -462,21 +471,47 @@ def _cum_weights_locked(
     :data:`ALL_MUTATIONS` snapshot it read under the same lock, so the
     positional result can never describe another population.
     """
-    global _WEIGHT_MEMO_POPULATION
+    global _WEIGHT_MEMO_POPULATION, _WEIGHT_MEMO_LAST_KEY, _POPULATION_NAMES
     key = _weights_key(mutation_weights)
     if population is not _WEIGHT_MEMO_POPULATION:
         # A rebound population (refresh) invalidates every positional entry.
         _WEIGHT_MEMO.clear()
         _WEIGHT_MEMO_POPULATION = population
+        _WEIGHT_MEMO_LAST_KEY = None
+        _POPULATION_NAMES = tuple(getattr(m, "__name__", type(m).__name__) for m in population)
     memo_key = (id(population), key)
-    if memo_key in _WEIGHT_MEMO:
-        _WEIGHT_MEMO.move_to_end(memo_key)
-        return _WEIGHT_MEMO[memo_key]
-    result = _mutation_weight_list(key, population)
+    cached = _WEIGHT_MEMO.get(memo_key, _MISSING)
+    if cached is not _MISSING:
+        if memo_key != _WEIGHT_MEMO_LAST_KEY:
+            _WEIGHT_MEMO.move_to_end(memo_key)
+            _WEIGHT_MEMO_LAST_KEY = memo_key
+        return cached
+    result = _build_cum_weights(mutation_weights, _POPULATION_NAMES)
     _WEIGHT_MEMO[memo_key] = result
+    _WEIGHT_MEMO_LAST_KEY = memo_key
     while len(_WEIGHT_MEMO) > _WEIGHT_MEMO_MAX:
         _WEIGHT_MEMO.popitem(last=False)
     return result
+
+
+def _build_cum_weights(
+    mapping: dict[str, float], names: tuple[str, ...]
+) -> tuple[float, ...] | None:
+    """Build cumulative weights from *mapping* aligned with *names*."""
+    # ``rng.choices`` rejects a non-finite total; negative weights poison the
+    # cumulative walk. NaN/inf/negative weights read as 0.0 (never drawn),
+    # like the all-zero fallback below.
+    get = mapping.get
+    weights = [w if _finite_positive_weight(w) else 0.0 for w in (get(name, 1.0) for name in names)]
+    peak = max(weights, default=0.0)
+    if peak <= 0.0:
+        return None
+    # Scale by the max weight before accumulating: two finite 1e308 weights
+    # sum to inf, and ``rng.choices`` rejects a non-finite total. Relative
+    # weights are unchanged by a common positive scale.
+    if peak > 1.0:
+        weights = [w / peak for w in weights]
+    return tuple(itertools.accumulate(weights))
 
 
 def _mutation_weight_list(
@@ -492,27 +527,10 @@ def _mutation_weight_list(
     positive (caller then falls back to uniform ``rng.choice``).
     Positional over ``ALL_MUTATIONS``: call under :data:`_MUTATIONS_LOCK`.
     """
-    import itertools
-
     if population is None:
         population = ALL_MUTATIONS
-    mapping = dict(weights_key)
-    # ``rng.choices`` rejects a non-finite total; negative weights poison the
-    # cumulative walk. NaN/inf/negative weights read as 0.0 (never drawn),
-    # like the all-zero fallback below.
-    weights = [
-        w if _finite_positive_weight(w) else 0.0
-        for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in population)
-    ]
-    if not any(w > 0 for w in weights):
-        return None
-    # Scale by the max weight before accumulating: two finite 1e308 weights
-    # sum to inf, and ``rng.choices`` rejects a non-finite total. Relative
-    # weights are unchanged by a common positive scale.
-    peak = max(weights)
-    if peak > 1.0:
-        weights = [w / peak for w in weights]
-    return tuple(itertools.accumulate(weights))
+    names = tuple(getattr(m, "__name__", type(m).__name__) for m in population)
+    return _build_cum_weights(dict(weights_key), names)
 
 
 # Test-reset seam: existing tests invalidated the old ``lru_cache`` via
@@ -529,6 +547,8 @@ def _finite_positive_weight(value: float) -> bool:
     float range (``10**400``) raises ``OverflowError``; compare in the
     input type first, as the GA score lanes do, and read it as unusable.
     """
+    if type(value) is float:
+        return math.isfinite(value) and value > 0.0
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
@@ -580,27 +600,44 @@ def mutate_code(
     # here, since cursor never sees the source text. Saved and restored around
     # the loop; a leftover narrowed range would silently scope later
     # mutations of other sources (e.g. crossover, which bypasses this).
-    body_offset = len(encode_source(preamble)) + 1 if preamble else 0
     saved_range = get_target_range()
     if saved_range is not None:
+        body_offset = len(encode_source(preamble)) + 1 if preamble else 0
         set_target_range(max(0, saved_range[0] - body_offset), max(0, saved_range[1] - body_offset))
 
     try:
-        cum_weights: tuple[float, ...] | None = None
-        with _MUTATIONS_LOCK:
-            population = ALL_MUTATIONS
-            if mutation_weights:
+        if mutation_weights:
+            with _MUTATIONS_LOCK:
+                population = ALL_MUTATIONS
                 cum_weights = _cum_weights_locked(mutation_weights, population)
+        else:
+            population = ALL_MUTATIONS
+            cum_weights = None
+
+        rng_type = type(rng)
+        use_fast_weighted = (
+            cum_weights is not None
+            and rng_type.__name__ == "Random"
+            and rng_type.__module__ == "random"
+        )
+        total = cum_weights[-1] + 0.0 if use_fast_weighted and cum_weights else 0.0
+        hi = len(population) - 1
+        rand = rng.random if use_fast_weighted else None
+        choice = rng.choice if cum_weights is None else None
 
         for _ in range(MUTATION_ATTEMPTS):
-            if cum_weights:
-                mut_func = rng.choices(population, cum_weights=cum_weights, k=1)[0]
+            if cum_weights is not None:
+                if rand is not None:
+                    mut_func = population[bisect_right(cum_weights, rand() * total, 0, hi)]
+                else:
+                    mut_func = rng.choices(population, cum_weights=cum_weights, k=1)[0]
             else:
-                mut_func = rng.choice(population)
-            mutation_name = getattr(mut_func, "__name__", type(mut_func).__name__)
+                assert choice is not None
+                mut_func = choice(population)
             try:
                 new_body = mut_func(body, rng)
             except Exception as exc:
+                mutation_name = getattr(mut_func, "__name__", type(mut_func).__name__)
                 # A raising plugin mutation is a failed attempt, not a GA abort.
                 with _MUTATIONS_LOCK:
                     first_failure = mutation_name not in _FAILED_MUTATIONS
@@ -620,12 +657,10 @@ def mutate_code(
                 new_source = preamble + "\n" + new_body if preamble else new_body
                 if quick_validate(new_body if clean_preamble else new_source):
                     if track_mutation:
-                        return new_source, mutation_name
+                        return new_source, getattr(mut_func, "__name__", type(mut_func).__name__)
                     return new_source
     finally:
-        if saved_range is None:
-            set_target_range(None, None)
-        else:
+        if saved_range is not None:
             set_target_range(*saved_range)
 
     if track_mutation:
@@ -647,7 +682,7 @@ class MutationLog:
     """
 
     def __init__(self) -> None:
-        self._stack: list[tuple[str, Callable[[], str]]] = []
+        self._stack: list[str] = []
         self._lock = threading.Lock()
 
     @property
@@ -669,7 +704,7 @@ class MutationLog:
         )
         if mutated != source:
             with self._lock:
-                self._stack.append((source, lambda: source))
+                self._stack.append(source)
         return mutated, name
 
     def undo(self) -> str | None:
@@ -681,20 +716,19 @@ class MutationLog:
         with self._lock:
             if not self._stack:
                 return None
-            _original, inverse = self._stack.pop()
-        return inverse()
+            return self._stack.pop()
 
     def undo_all(self) -> str | None:
         """Revert every mutation in LIFO order; returns the original source.
 
         Returns ``None`` when the log is empty.
         """
-        result: str | None = None
-        while True:
-            step = self.undo()
-            if step is None:
-                return result
-            result = step
+        with self._lock:
+            if not self._stack:
+                return None
+            oldest = self._stack[0]
+            self._stack.clear()
+            return oldest
 
 
 def mutate_chain(

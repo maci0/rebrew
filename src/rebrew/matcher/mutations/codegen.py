@@ -11,23 +11,22 @@ lazy import random
 
 lazy import tree_sitter as ts
 
-from rebrew.matcher.ast_engine import C_LANGUAGE, decode_source, encode_source, parse_c_ast
-from rebrew.matcher.mutations.queries import (
-    QUERY_ADJACENT_EXPR_STMTS,
-    QUERY_BODY,
-    QUERY_LOCAL_DECL,
-    LazyQuery,
-)
+from rebrew.matcher.ast_engine import C_LANGUAGE
+from rebrew.matcher.mutations.queries import QUERY_BODY, LazyQuery
+lazy from rebrew.matcher.ast_engine import decode_source, encode_source, parse_c_ast
+lazy from rebrew.matcher.mutations.queries import QUERY_ADJACENT_EXPR_STMTS, QUERY_LOCAL_DECL
 lazy from rebrew.matcher.mutations.runtime import (
     brace_block,
     capture,
     commute_operands,
-    find_function_body_insert_pos,
     first_caps,
     pick_match,
     query_cursor,
     statement_region_start,
     toggle_zero_assignment,
+)
+lazy from rebrew.matcher.mutations.runtime import (
+    find_function_body_insert_pos as find_function_body_insert_pos,
 )
 lazy from rebrew.matcher.mutations.runtime import (
     hoist_and_replace as _hoist_and_replace,
@@ -121,19 +120,15 @@ def mut_inject_block_register(s: str, rng: random.Random) -> str | None:
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
 
-    cursor = query_cursor(_QUERY_LOOP_BODY_BLOCK)
-    loop_matches = cursor.matches(tree.root_node)
+    candidates: list[tuple[str, dict[str, list[ts.Node]]]] = []
+    if b"while" in b_source or b"for" in b_source or b"do" in b_source:
+        cursor = query_cursor(_QUERY_LOOP_BODY_BLOCK)
+        for m in cursor.matches(tree.root_node):
+            candidates.append(("loop", m[1]))
 
     cursor2 = query_cursor(QUERY_ADJACENT_EXPR_STMTS)
-    adj_matches = cursor2.matches(tree.root_node)
-
-    candidates: list[tuple[str, dict[str, ts.Node]]] = []
-    for m in loop_matches:
-        caps = first_caps(m[1])
-        candidates.append(("loop", caps))
-    for m in adj_matches:
-        caps = first_caps(m[1])
-        candidates.append(("adj", caps))
+    for m in cursor2.matches(tree.root_node):
+        candidates.append(("adj", m[1]))
 
     if not candidates:
         return None
@@ -143,7 +138,8 @@ def mut_inject_block_register(s: str, rng: random.Random) -> str | None:
     if reg_name in b_source:
         return None
 
-    kind, caps = rng.choice(candidates)
+    kind, raw_caps = rng.choice(candidates)
+    caps = first_caps(raw_caps)
 
     if kind == "loop":
         body_node = caps["body"]
@@ -181,6 +177,7 @@ _EQUIV_TYPE_CYCLE: dict[bytes, bytes] = {
     b"unsigned int": b"ULONG",
     b"ULONG": b"unsigned int",
 }
+_EQUIV_TYPE_TOKENS: tuple[bytes, ...] = (b"int", b"DWORD", b"long", b"char", b"ULONG")
 
 
 def mut_retype_local_equiv(s: str, rng: random.Random) -> str | None:
@@ -194,6 +191,8 @@ def mut_retype_local_equiv(s: str, rng: random.Random) -> str | None:
     Also: unsigned int ↔ ULONG
     """
     b_source = encode_source(s)
+    if not any(tok in b_source for tok in _EQUIV_TYPE_TOKENS):
+        return None
     cursor = query_cursor(QUERY_LOCAL_DECL)
     tree = parse_c_ast(b_source)
     matches = cursor.matches(tree.root_node)
@@ -310,9 +309,10 @@ _QUERY_COMPLEX_ARG = LazyQuery(
 """,
 )
 
-_QUERY_DUMMY_STACK_VARS = LazyQuery(C_LANGUAGE, QUERY_BODY)
-_QUERY_INJECT_DUMMY_REGISTERS = LazyQuery(C_LANGUAGE, QUERY_BODY)
-_QUERY_HOIST_REPEATED_DEREF = LazyQuery(C_LANGUAGE, QUERY_BODY)
+_QUERY_FUNC_BODY = LazyQuery(C_LANGUAGE, QUERY_BODY)
+_QUERY_DUMMY_STACK_VARS = _QUERY_FUNC_BODY
+_QUERY_INJECT_DUMMY_REGISTERS = _QUERY_FUNC_BODY
+_QUERY_HOIST_REPEATED_DEREF = _QUERY_FUNC_BODY
 _DEREF_PTR_ADDR_RE = re.compile(rb"\*\s*\(\s*[^)]*\*\s*\)\s*0x[0-9a-fA-F]+")
 _HEX_ADDR_TAIL_RE = re.compile(rb"0x[0-9a-fA-F]+$")
 
@@ -417,12 +417,17 @@ def mut_dummy_stack_vars(s: str, rng: random.Random) -> str | None:
 
     # The array needs a write (a *statement*) to stay live; C89 rejects it
     # before the block's declarations. Declaration at top, write after the
-    # declaration region; apply the later offset first so it does not shift.
+    # declaration region; insert_pos <= write_pos lets us splice in one pass.
     array_decl = b"\n    volatile char " + pad_name + f"[{size}]".encode() + b";"
     write = b"\n    " + pad_name + b"[0] = 0;"
     write_pos = statement_region_start(body_node)
-    result = b_source[:write_pos] + write + b_source[write_pos:]
-    result = result[:insert_pos] + array_decl + result[insert_pos:]
+    result = (
+        b_source[:insert_pos]
+        + array_decl
+        + b_source[insert_pos:write_pos]
+        + write
+        + b_source[write_pos:]
+    )
     return decode_source(result)
 
 
@@ -484,31 +489,29 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
     (e.g. ``ptr + offset``).
     """
     b_source = encode_source(s)
+    if b"(" not in b_source:
+        return None
     tree = parse_c_ast(b_source)
 
-    candidates: list[tuple[ts.Node, ts.Node, bytes]] = []
+    candidates: list[tuple[ts.Node, ts.Node]] = []
 
     nc_cursor = query_cursor(_QUERY_NESTED_CALL_ARG)
     for m in nc_cursor.matches(tree.root_node):
-        caps = first_caps(m[1])
-        call_node = caps["stmt"]  # the OUTER call expression
-        inner_call_node = caps["inner_call"]
-        inner_text = b_source[inner_call_node.start_byte : inner_call_node.end_byte]
-        candidates.append((call_node, inner_call_node, inner_text))
+        caps_raw = m[1]
+        candidates.append((caps_raw["stmt"][0], caps_raw["inner_call"][0]))
 
     ca_cursor = query_cursor(_QUERY_COMPLEX_ARG)
     for m in ca_cursor.matches(tree.root_node):
-        caps = first_caps(m[1])
-        call_node = caps["stmt"]
-        arg_node = caps["arg"]
-        arg_text = b_source[arg_node.start_byte : arg_node.end_byte]
-        if len(arg_text) > 6:  # skip trivial like "a + 1"
-            candidates.append((call_node, arg_node, arg_text))
+        caps_raw = m[1]
+        arg_node = caps_raw["arg"][0]
+        if arg_node.end_byte - arg_node.start_byte > 6:  # skip trivial like "a + 1"
+            candidates.append((caps_raw["stmt"][0], arg_node))
 
     if not candidates:
         return None
 
-    call_node, extract_node, extract_text = rng.choice(candidates)
+    call_node, extract_node = rng.choice(candidates)
+    extract_text = b_source[extract_node.start_byte : extract_node.end_byte]
 
     # The query captures the call, but the temp assignment goes BEFORE the
     # enclosing statement: splicing at the call turns `return g(a, h(b, c));`
@@ -532,6 +535,17 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
     if var_name in b_source:
         return None
 
+    # Walk up from stmt directly (same AST) instead of re-parsing via find_function_body_insert_pos.
+    insert_pos: int | None = None
+    cur: ts.Node | None = stmt
+    while cur is not None:
+        if cur.type == "compound_statement":
+            cur_parent = cur.parent
+            if cur_parent is not None and cur_parent.type == "function_definition":
+                insert_pos = int(cur.start_byte) + 1
+                break
+        cur = cur.parent
+
     hoisted_decl = b"\n    int " + var_name + b";"
     new_stmt = (
         b_source[stmt.start_byte : extract_node.start_byte]
@@ -541,7 +555,7 @@ def mut_extract_complex_args(s: str, rng: random.Random) -> str | None:
     replacement = var_name + b" = " + extract_text + b";\n    " + new_stmt
     result = _hoist_and_replace(
         b_source,
-        find_function_body_insert_pos(b_source, stmt.start_byte),
+        insert_pos,
         hoisted_decl,
         stmt.start_byte,
         stmt.end_byte,
@@ -571,6 +585,8 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     # one index per earlier multibyte char, e.g. `é` in a comment, garbling
     # the splice).
     body_bytes = b_source[body_start:body_end]
+    if b"0x" not in body_bytes:
+        return None
 
     occurrences = list(_DEREF_PTR_ADDR_RE.finditer(body_bytes))
     if len(occurrences) < 2:
@@ -587,13 +603,18 @@ def mut_hoist_repeated_deref(s: str, rng: random.Random) -> str | None:
     if len(ms) < 2:
         return None
     first_expr = ms[0].group(0)
-    local_name = f"_ptr{rng.randint(0, 99)}"
-    decl = b"void *" + local_name.encode() + b" = " + first_expr + b";"
+    local_name_b = f"_ptr{rng.randint(0, 99)}".encode()
+    decl = b"void *" + local_name_b + b" = " + first_expr + b";"
     # Replace EVERY occurrence (including the first) with the local name:
     # the declaration above carries the original expression.
-    new_body = body_bytes
-    for m in reversed(ms):
-        new_body = new_body[: m.start()] + local_name.encode() + new_body[m.end() :]
+    parts: list[bytes] = []
+    pos = 0
+    for m in ms:
+        parts.append(body_bytes[pos : m.start()])
+        parts.append(local_name_b)
+        pos = m.end()
+    parts.append(body_bytes[pos:])
+    new_body = b"".join(parts)
     insert_at = new_body.find(b"{") + 1
     if insert_at <= 0:
         return None
