@@ -11,7 +11,7 @@ import re
 import threading
 from collections import OrderedDict
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 lazy import contextlib
 lazy import gc
@@ -49,7 +49,7 @@ SHARED_METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
 }
 
 
-def _is_src_dir(path: Path) -> bool:
+def _is_src_dir(path: PurePath) -> bool:
     """Whether *path* is named ``src``, under its parser's case rules.
 
     On a case-insensitive filesystem (Windows, default macOS) ``SRC`` is the
@@ -59,7 +59,7 @@ def _is_src_dir(path: Path) -> bool:
     return path.parser.normcase(path.name) == path.parser.normcase("src")
 
 
-def _is_functions_store(path: Path) -> bool:
+def _is_functions_store(path: PurePath) -> bool:
     """Whether *path* names the functions store, under its parser's case rules."""
     return path.parser.normcase(path.name) == path.parser.normcase("rebrew-functions.toml")
 

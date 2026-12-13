@@ -1209,7 +1209,9 @@ class TestHandle:
         loaded = re.search(r"viewLoaded:\{([^}]+)\}", js)
         assert loaded, "viewLoaded object literal not found"
         assert views == sorted(re.findall(r"(\w+):", loaded.group(1)))
-        assert "border:1px solid #6f6259" in body  # WCAG 1.4.11 non-text contrast; warm espresso line
+        assert (
+            "border:1px solid #6f6259" in body
+        )  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
         assert STATUS_HEX["STUB"] in html

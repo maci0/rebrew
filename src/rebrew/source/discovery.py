@@ -14,7 +14,7 @@ import logging
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Sequence
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePath
 lazy from typing import cast
 
 lazy from rebrew.config import ProjectConfig
@@ -37,7 +37,7 @@ def fold_suffix(suffix: str) -> str:
     return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).casefold()
 
 
-def is_folded_suffix(path: Path, *suffixes: str) -> bool:
+def is_folded_suffix(path: PurePath, *suffixes: str) -> bool:
     """Whether *path*'s suffix folds to one of *suffixes*.
 
     The ``fold_suffix``-correct replacement for ``path.suffix.lower() == ".h"``

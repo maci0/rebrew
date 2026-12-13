@@ -475,5 +475,9 @@ def abort_incomplete_vendor(extract_dir: Path, msg: str, *, json_mode: bool) -> 
         try:
             remove_tree(extract_dir)
         except OSError as exc:
-            logger.warning("could not remove incomplete vendor tree %s (%s); next vendor run may refuse to clobber it", extract_dir, exc)
+            logger.warning(
+                "could not remove incomplete vendor tree %s (%s); next vendor run may refuse to clobber it",
+                extract_dir,
+                exc,
+            )
     error_exit(msg, json_mode=json_mode)

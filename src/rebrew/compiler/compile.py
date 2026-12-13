@@ -2897,7 +2897,9 @@ def compile_to_obj(
                 try:
                     publish_obj_cache(cc, cache_key, obj_file.read_bytes(), fresh_key=fresh_key)
                 except OSError as exc:
-                    logging.getLogger(__name__).debug("obj cache publish failed for key %s: %s", cache_key, exc)
+                    logging.getLogger(__name__).debug(
+                        "obj cache publish failed for key %s: %s", cache_key, exc
+                    )
         return str(obj_file), ""
 
     # Unknown/unregistered profile: nothing to run.  Execution is docker-

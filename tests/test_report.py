@@ -166,7 +166,9 @@ class TestReportCli:
         assert STATUS_HEX["STUB"] in index  # the mark the call graph fills with
         assert "#94a3b8" not in index
         assert "min-height:2.75rem" in index  # nav link touch target (WCAG 2.5.8)
-        assert "border:1px solid #6f6259" in index  # WCAG 1.4.11 non-text contrast; warm espresso line
+        assert (
+            "border:1px solid #6f6259" in index
+        )  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "var(--rb-" not in index  # theme.TOKENS resolved at build time
         assert "#e2e8f0" not in index
         assert "#64748b" not in index  # no raw Tailwind slate chrome

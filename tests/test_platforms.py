@@ -900,11 +900,11 @@ def test_metadata_names_fold_under_case_insensitive_parser(tmp_path: Path) -> No
     )
 
     win_src = PureWindowsPath(r"C:\proj\SRC")
-    assert _is_src_dir(win_src)  # ty: ignore[invalid-argument-type]
+    assert _is_src_dir(win_src)
     assert not _is_src_dir(PurePosixPath("/proj/SRC"))
     assert _is_src_dir(PurePosixPath("/proj/src"))
     win_store = PureWindowsPath(r"C:\proj\REBREW-FUNCTIONS.TOML")
-    assert _is_functions_store(win_store)  # ty: ignore[invalid-argument-type]
+    assert _is_functions_store(win_store)
     assert not _is_functions_store(PurePosixPath("/proj/REBREW-FUNCTIONS.TOML"))
 
     # POSIX spelling still climbs from the real ``src``.

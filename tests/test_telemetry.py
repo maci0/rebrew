@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Self, override
+from typing import Any, Self, cast, override
 lazy import subprocess
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
@@ -710,7 +710,10 @@ def test_resource_attributes_redact_personal_data() -> None:
         )
     finally:
         telemetry.threading.Thread = original
-    attrs = {a["key"]: a["value"]["stringValue"] for a in built._resource["attributes"]}
+    attrs = {
+        a["key"]: a["value"]["stringValue"]
+        for a in cast("list[dict[str, Any]]", built._resource["attributes"])
+    }
     assert "john@example.com" not in attrs["service.name"]
     assert "alice" not in attrs["service.version"]
     assert started == [True]

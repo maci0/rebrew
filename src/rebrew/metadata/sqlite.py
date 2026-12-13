@@ -1388,7 +1388,9 @@ def reading() -> Generator[None]:
             try:
                 connection.close()
             except OSError as exc:
-                logger.debug("read-only connection close failed (%s); fd may leak until process exit", exc)
+                logger.debug(
+                    "read-only connection close failed (%s); fd may leak until process exit", exc
+                )
 
 
 class SqliteStore:
@@ -3363,9 +3365,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 if _kept(p)
                 and (
                     (fold_ident(p.name) == "best.c" or fold_ident(p.name).endswith(".best.c"))
-                    or (
-                        fold_ident(p.parent.name) == "checkpoints" and _suffix_folded(p, ".json")
-                    )
+                    or (fold_ident(p.parent.name) == "checkpoints" and _suffix_folded(p, ".json"))
                 )
             )
         )

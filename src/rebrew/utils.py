@@ -3153,7 +3153,9 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
         try:
             tmp_path.unlink()
         except OSError as exc:
-            logger.debug("could not remove temp file %s after failed atomic write: %s", tmp_path, exc)
+            logger.debug(
+                "could not remove temp file %s after failed atomic write: %s", tmp_path, exc
+            )
         raise
     if durable:
         fsync_path(filepath.parent)

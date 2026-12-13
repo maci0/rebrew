@@ -383,7 +383,9 @@ def _parsed_member(
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        logger.debug("metadata member %s unreadable (%s); treating as unreadable in cache key", path, exc)
+        logger.debug(
+            "metadata member %s unreadable (%s); treating as unreadable in cache key", path, exc
+        )
         raw = None
     content = hashlib.blake2b(raw, digest_size=16).hexdigest() if raw is not None else "unreadable"
     key = (path, fingerprint, content)

@@ -97,7 +97,7 @@ def _plant(root: Path, data: bytes) -> None:
 
 def _has_declib() -> bool:
     try:
-        import declib  # ruff: ignore[unused-import]
+        import declib  # ruff: ignore[unused-import] -- import is the optional-dependency probe itself
     except ImportError:
         return False
     return True
