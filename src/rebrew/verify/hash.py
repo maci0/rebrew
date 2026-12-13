@@ -1075,6 +1075,7 @@ def entry_headers_fp(
     from rebrew.compiler.cache import (
         forced_include_fingerprint,
         header_dependency_hash,
+        include_cache_scope,
     )
     from rebrew.compiler.compile import (
         extract_include_dirs,
@@ -1186,8 +1187,11 @@ def entry_headers_fp(
         content = source_bytes.decode("utf-8", errors="surrogateescape")
     except OSError:
         return ""
-    headers = header_dependency_hash(content, source_dir_str, include_dirs, flags_style=flags_style)
-    forced = forced_include_fingerprint(content, flags, source_dir_str, include_dirs)
+    with include_cache_scope():
+        headers = header_dependency_hash(
+            content, source_dir_str, include_dirs, flags_style=flags_style
+        )
+        forced = forced_include_fingerprint(content, flags, source_dir_str, include_dirs)
     if forced is None:
         return headers
     return hashlib.sha256(f"{headers}:{forced}".encode()).hexdigest()
