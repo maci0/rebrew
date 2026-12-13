@@ -5,6 +5,7 @@ lazy import sys
 lazy import textwrap
 lazy from collections import Counter
 lazy from html import escape
+lazy from operator import itemgetter
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -19,7 +20,8 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 def _svg_text(value: str) -> str:
     """Target/date text safe for an SVG text or desc node (WCAG 1.1.1)."""
-    return escape(html_safe_text(value))
+    safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+    return escape(safe)
 
 
 #: Shared chrome/status tokens; ``ASSEMBLY`` uses ``THUNK_HEX`` (no status
@@ -141,7 +143,7 @@ def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
             elif state in MATCHED_STATUSES and info.get("source") == "naked":
                 state = "ASSEMBLY"
             rows.append((va, state if state in MAP_COLORS else "PENDING"))
-        counts = Counter(state for _, state in rows)
+        counts = Counter(map(itemgetter(1), rows))
         matched = target["status"].get("EXACT", 0) + target["status"].get("RELOC", 0)
         if (
             len(rows) - counts["LIBRARY"] != target["functions"]["total"]
@@ -183,11 +185,12 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     )
     height = 150 + sum(heights.values()) + _NOTE_LEADING * (len(notes) - 1)
     # role="img" hides <text> from assistive tech; counts also live in <desc>.
+    state_of = itemgetter(1)
     detail = " ".join(
         f"{name}: {len(items):,} blocks including libraries"
         + "".join(
             f", {n:,} {MAP_COLORS[state][1].lower()}"
-            for state, n in Counter(state for _, state in items).most_common()
+            for state, n in Counter(map(state_of, items)).most_common()
         )
         + "."
         for name, items in rows.items()
@@ -217,6 +220,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         f'<text x="24" y="55" font-size="{_CAPTION}" fill="{_MUTED}">One block per function · left to right, in address order</text>',
     ]
     y = 76
+    col_limit = 24 + 133 * 5
     for name, items in rows.items():
         for index, line in enumerate(names[name]):
             parts.append(
@@ -229,16 +233,18 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         )
         top = y + 30 + _NAME_LEADING * (len(names[name]) - 1)
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
+        append_by_state = {state: paths[state].append for state in MAP_COLORS}
         # Stepped columns/rows replace a divmod per block: same ``index % 133``
         # and ``index // 133`` values, advanced one block at a time.
         col = 24
         cy = top
         for _, state in sorted(items):
-            paths[state].append(
-                f"M{col} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else "")
-            )
+            if state in _HOLLOW:
+                append_by_state[state](f"M{col} {cy}h4v4h-4zm1 1v2h2v-2z")
+            else:
+                append_by_state[state](f"M{col} {cy}h4v4h-4z")
             col += 5
-            if col >= 24 + 133 * 5:
+            if col >= col_limit:
                 col = 24
                 cy += 5
         for state, commands in paths.items():

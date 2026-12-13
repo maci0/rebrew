@@ -543,6 +543,30 @@ def _page_va_span(vas: list[int]) -> str:
     return start + "\u2013" + f"0x{hi:08x}"
 
 
+def _escape_html(value: str, cache: dict[str, str] | None = None) -> str:
+    """Scrub bidi/control characters and HTML-escape *value* (matching Jinja2 autoescape)."""
+    if cache is not None:
+        hit = cache.get(value)
+        if hit is not None:
+            return hit
+    safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+    if (
+        "&" not in safe
+        and "<" not in safe
+        and ">" not in safe
+        and '"' not in safe
+        and "'" not in safe
+    ):
+        escaped = safe
+    else:
+        from markupsafe import escape as html_escape
+
+        escaped = str(html_escape(safe))
+    if cache is not None:
+        cache[value] = escaped
+    return escaped
+
+
 def _pager_nav(
     stem: str,
     page: int,
@@ -566,50 +590,50 @@ def _pager_nav(
         return ""
     start = (page - 1) * _TABLE_PAGE_SIZE + 1
     end = min(page * _TABLE_PAGE_SIZE, total_rows)
-    items: list[dict[str, Any]] = []
+    stem_esc = _escape_html(stem)
+    noun_esc = _escape_html(noun)
+    label_esc = _escape_html(label)
+    span_part = f" ({_escape_html(span)})" if span else ""
+    parts: list[str] = []
 
-    def _link(target_page: int, aria: str, text: str) -> dict[str, Any]:
-        return {
-            "current": False,
-            "href": _paged_href(stem, target_page),
-            "aria_label": aria,
-            "text": text,
-        }
+    def _link(target_page: int, aria: str, text: str) -> str:
+        href = f"{stem_esc}.html" if target_page <= 1 else f"{stem_esc}-p{target_page}.html"
+        return f"<a href='{href}' aria-label='{aria}'>{text}</a>"
 
     if page > 2:
-        items.append(_link(1, f"First page of {noun}", "First"))
+        parts.append(_link(1, f"First page of {noun_esc}", "First"))
     if page > 1:
-        items.append(_link(page - 1, f"Previous page of {noun}", "Previous"))
+        parts.append(_link(page - 1, f"Previous page of {noun_esc}", "Previous"))
     # Two pages either side (wider wraps to a second nav row). First/Last
     # already link the ends, so those numbers are not repeated. An ellipsis
     # marks each skipped run, so "Previous · 3" on page 5 of 10 does not
     # read as consecutive.
-    window = range(max(1, page - 2), min(total_pages, page + 2) + 1)
-    if window.start > 2:
-        items.append({"current": False, "ellipsis": True, "text": "…"})
-    for number in window:
+    win_start = max(1, page - 2)
+    win_end = min(total_pages, page + 2)
+    if win_start > 2:
+        parts.append("<span class='gap'><span class='visually-hidden'>more pages, </span>…</span>")
+    for number in range(win_start, win_end + 1):
         if (number == 1 and page > 2) or (number == total_pages and page < total_pages - 1):
             continue
         if number == page:
-            items.append({"current": True, "text": f"Page {number} of {total_pages}"})
+            parts.append(
+                f"<span class='here' aria-current='page'>Page {number} of {total_pages}</span>"
+            )
         else:
-            items.append(_link(number, f"Page {number} of {total_pages} of {noun}", str(number)))
-    if window.stop - 1 < total_pages - 1:
-        items.append({"current": False, "ellipsis": True, "text": "…"})
+            parts.append(
+                _link(number, f"Page {number} of {total_pages} of {noun_esc}", str(number))
+            )
+    if win_end < total_pages - 1:
+        parts.append("<span class='gap'><span class='visually-hidden'>more pages, </span>…</span>")
     if page < total_pages:
-        items.append(_link(page + 1, f"Next page of {noun}", "Next"))
+        parts.append(_link(page + 1, f"Next page of {noun_esc}", "Next"))
     if page < total_pages - 1:
-        items.append(_link(total_pages, f"Last page of {noun}", "Last"))
-    return _render_template(
-        "pager.html.j2",
-        bottom=bottom,
-        label=label,
-        start=start,
-        end=end,
-        total_rows=total_rows,
-        noun=noun,
-        span=span,
-        items=items,
+        parts.append(_link(total_pages, f"Last page of {noun_esc}", "Last"))
+    cls = "pager pager-end" if bottom else "pager"
+    return _ScrubbedStr(
+        f"<div class='{cls}' aria-label='{label_esc}' role='group'>"
+        f"Showing {start}–{end} of {total_rows} {noun_esc}{span_part}. "
+        f"{' · '.join(parts)}</div>"
     )
 
 
@@ -617,19 +641,15 @@ def _pager_pair(
     stem: str, page: int, total_pages: int, total_rows: int, noun: str, span: str
 ) -> tuple[str, str]:
     """Top and bottom pagers for one slice of a multi-page report table."""
-    return (
-        _pager_nav(stem, page, total_pages, total_rows, noun, span=span),
-        _pager_nav(
-            stem,
-            page,
-            total_pages,
-            total_rows,
-            noun,
-            label="Table pages, bottom",
-            span=span,
-            bottom=True,
-        ),
+    if total_pages <= 1:
+        return "", ""
+    top = _pager_nav(stem, page, total_pages, total_rows, noun, span=span)
+    # Bottom pager differs only in class and aria-label; reuse the built nav body.
+    bottom = _ScrubbedStr(
+        "<div class='pager pager-end' aria-label='Table pages, bottom'"
+        + top.removeprefix("<div class='pager' aria-label='Table pages'")
     )
+    return top, bottom
 
 
 #: A file that carries none of the withheld kinds.
@@ -708,11 +728,12 @@ def _cards(pairs: list[tuple[str, str]]) -> str:
 
 def _data_table(caption: str, headers: list[str], rows_html: str) -> str:
     """Build a captioned data table with column scopes and a scroll region."""
-    return _render_template(
-        "data_table.html.j2",
-        caption=caption,
-        headers=headers,
-        rows_html=rows_html,
+    cap = _escape_html(caption)
+    ths = "".join(f"<th scope='col'>{_escape_html(h)}</th>" for h in headers)
+    return _ScrubbedStr(
+        f"<div class='table-scroll' tabindex='0' role='region' aria-label='{cap}'>"
+        f"<table><caption class='visually-hidden'>{cap}</caption>"
+        f"<thead><tr>{ths}</tr></thead><tbody>{rows_html}</tbody></table></div>"
     )
 
 
@@ -765,6 +786,41 @@ def _favicon_version() -> str:
     return hashlib.sha256(FAVICON_SVG.encode("utf-8")).hexdigest()[:16]
 
 
+@lru_cache(maxsize=32)
+def _page_chrome(target_esc: str, active: str, css: str) -> tuple[str, str, str]:
+    """Pre-built ``base.html.j2`` skeleton split around ``title`` and ``body``.
+
+    Inter-tag line breaks are already stripped, so paginated pages share the
+    exact same head/nav/footer strings without re-running Jinja2 or regexes.
+    """
+    nav = "".join(
+        f"<a href='{href}' class='active' aria-current='page'>{label}</a>"
+        if href == active
+        else f"<a href='{href}'>{label}</a>"
+        for href, label in _PAGES
+    )
+    prefix = (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
+        "style-src 'unsafe-inline'; img-src 'self' file:; frame-ancestors 'none'; "
+        "form-action 'none'; base-uri 'none';\">"
+        "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
+        f"<meta name='theme-color' content='{TOKENS['ink']}'>"
+        f"<meta name='description' content='{target_esc} - Rebrew report: byte-matched function verdicts.'>"
+        f"<link rel='icon' href='favicon.svg?v={_favicon_version()}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
+        "<title>"
+    )
+    mid = (
+        f" - {target_esc}</title><style>{css}</style></head>"
+        f"<body><a class='skip-link' href='#main'>Skip to content</a>"
+        f"<header><h1>{target_esc} - Rebrew report</h1>"
+        f"<nav aria-label='Report pages'>{nav}</nav></header>"
+        "<main id='main' tabindex='-1'>"
+    )
+    suffix = f"</main><footer><nav aria-label='Report pages, footer'>{nav}</nav></footer></body></html>\n"
+    return prefix, mid, suffix
+
+
 def _page(
     title: str,
     target: str,
@@ -786,28 +842,21 @@ def _page(
     those plus table and pager), ``continuation`` (index pages 2+: page-1-only
     card rules).
     """
-    page = _render_template(
-        "base.html.j2",
-        title=title,
-        target=target,
-        favicon_version=_favicon_version(),
-        theme_color=TOKENS["ink"],
-        active=active,
-        pages=_PAGES,
-        css=_ScrubbedStr(
-            _stylesheet(
-                graph_only=graph,
-                plain_table=plain_table,
-                note_only=note_only,
-                continuation=continuation,
-                imports_only=imports_only,
-            )
-        ),
-        body=body,
+    css = _stylesheet(
+        graph_only=graph,
+        plain_table=plain_table,
+        note_only=note_only,
+        continuation=continuation,
+        imports_only=imports_only,
     )
+    prefix, mid, suffix = _page_chrome(_escape_html(target), active, css)
+    title_esc = _escape_html(title)
     # Drop inter-tag line breaks (whitespace between ``>`` and ``<`` only,
     # never text) from every served page and sidecar; templates stay readable.
-    return _INTER_TAG_WS_RE.sub("><", page)
+    # Fast path: pre-rendered HTML bodies with no newlines need no regex scan.
+    if "\n" in body or not (body.startswith("<") and body.endswith(">")):
+        body = _INTER_TAG_WS_RE.sub("><", f">\n{body}\n<")[1:-1]
+    return f"{prefix}{title_esc}{mid}{body}{suffix}"
 
 
 _INTER_TAG_WS_RE = re.compile(r">\s*\n\s*<")
@@ -1135,31 +1184,23 @@ def _function_rows_html(
         cache[value] = hit
         return hit
 
-    def _esc_once(value: str) -> str:
-        # Memoized like ``_esc`` above via the shared *esc_cache* (one per
-        # report): names/blockers repeat across rows, so the
-        # isascii/isidentifier/isprintable probes run once per distinct
-        # value, not once per row. Pure function of *value*: same output.
-        # The identifier fast path only skips ``_esc``'s printable/special
-        # probes; an ASCII identifier passes them unchanged, so both agree.
-        hit = cache_get(value)
-        if hit is not None:
-            return hit
+    def _esc_name(value: str) -> str:
+        # Function names are almost all unique ASCII identifiers; avoid
+        # polluting *cache* with tens of thousands of single-use entries.
         if value.isascii() and value.isidentifier():
-            cache[value] = value
             return value
         return _esc(value)
 
     status_get = status_classes.get
     return _ScrubbedStr(
         "".join(
-            f"<tr><td class='mono'>{_esc_once(fn['name'])}</td>"
+            f"<tr><td class='mono'>{_esc_name(fn['name'])}</td>"
             f"<td class='mono'>0x{fn['va']:08x}</td>"
             f"<td class='file'>{_esc(fn['file'])}</td>"
             f"<td class='{status_get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
             f"<td class='mono'>{fn['size']}</td>"
             f"<td class='mono'>{_esc(fn['cflags'])}</td>"
-            f"<td class='blocker'>{_esc_once(b) if (b := fn['blocker']) else ''}</td></tr>"
+            f"<td class='blocker'>{_esc(b) if (b := fn['blocker']) else ''}</td></tr>"
             for fn in functions
         )
     )
@@ -1218,6 +1259,8 @@ def _render_index(
     if any(fn["status"] == "UNKNOWN" for fn in functions):
         shown.add("UNKNOWN")
     legend_html = _status_legend(shown)
+    if legend_html and "\n" in legend_html:
+        legend_html = _INTER_TAG_WS_RE.sub("><", legend_html).strip()
 
     ne_cards_html: str | None = None
     if ne:
@@ -1256,32 +1299,48 @@ def _render_index(
     intro = _count_phrase(total, "reversed function", "reversed functions")
     pages: list[tuple[str, str]] = []
     esc_cache: dict[str, str] = {"": ""}
+    index_headers = ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"]
+    cont_prefix = (
+        f"<h2>Function index (continued)</h2>"
+        f"<p><a href='index.html'>Back to Function index page 1 (summary cards)</a>.</p>"
+        f"{legend_html}<p>{intro}.</p>"
+    )
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = functions[start : start + _TABLE_PAGE_SIZE]
         table = _data_table(
             "Reversed functions",
-            ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"],
+            index_headers,
             _function_rows_html(chunk, esc_cache=esc_cache),
         )
-        span = _page_va_span([va for fn in chunk if (va := try_parse_int(fn["va"])) is not None])
+        vas: list[int] = []
+        for fn in chunk:
+            raw_va = fn["va"]
+            if type(raw_va) is int:
+                vas.append(raw_va)
+            elif (parsed_va := try_parse_int(raw_va)) is not None:
+                vas.append(parsed_va)
+        span = _page_va_span(vas)
         pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)
-        heading = "Function index" if page_num == 1 else "Function index (continued)"
-        title = "Function index" if page_num == 1 else f"Function index ({page_num}/{total_pages})"
-        body = _render_template(
-            "index_body.html.j2",
-            heading=heading,
-            page_num=page_num,
-            card_html=card_html,
-            legend_html=legend_html,
-            over_text=over_text,
-            ne_cards_html=ne_cards_html,
-            empty_note=None,
-            intro=intro,
-            pager=pager,
-            table=table,
-            pager_end=pager_end,
-        )
+        if page_num == 1:
+            body = _render_template(
+                "index_body.html.j2",
+                heading="Function index",
+                page_num=1,
+                card_html=card_html,
+                legend_html=legend_html,
+                over_text=over_text,
+                ne_cards_html=ne_cards_html,
+                empty_note=None,
+                intro=intro,
+                pager=pager,
+                table=table,
+                pager_end=pager_end,
+            )
+            title = "Function index"
+        else:
+            body = f"{cont_prefix}{pager}{table}{pager_end}"
+            title = f"Function index ({page_num}/{total_pages})"
         pages.append(
             (
                 _paged_href("index", page_num),
@@ -1370,29 +1429,31 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
         f"{_count_phrase(total, 'string', 'strings')} extracted from the binary's "
         "data sections (at least 4 printable characters)."
     )
+    refs_note = (
+        "<p class='note'>Code references to these strings could not be scanned; "
+        "the Refs columns read n/a.</p>"
+        if refs is None
+        else ""
+    )
+    intro_esc = _escape_html(intro)
+    first_prefix = f"<h2>Strings</h2><p>{intro_esc}</p>{refs_note}"
+    cont_prefix = f"<h2>Strings (continued)</h2><p>{intro_esc}</p>{refs_note}"
+    string_headers = ["VA", "Section", "Kind", "Text", "Refs", "Referenced from"]
+    esc_cache: dict[str, str] = {"": ""}
     # Refs/Referenced-from read n/a on every page, so every page carries the note why.
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = strings[start : start + _TABLE_PAGE_SIZE]
-        rows = _string_rows_html((s, None if refs is None else refs.get(s.va, [])) for s in chunk)
-        table = _data_table(
-            "Strings from data sections",
-            ["VA", "Section", "Kind", "Text", "Refs", "Referenced from"],
-            rows,
+        rows = _string_rows_html(
+            ((s, None if refs is None else refs.get(s.va, [])) for s in chunk),
+            esc_cache=esc_cache,
         )
+        table = _data_table("Strings from data sections", string_headers, rows)
         span = _page_va_span([s.va for s in chunk])
         pager, pager_end = _pager_pair("strings", page_num, total_pages, total, "strings", span)
-        heading = "Strings" if page_num == 1 else "Strings (continued)"
         title = "Strings" if page_num == 1 else f"Strings ({page_num}/{total_pages})"
-        body = _render_template(
-            "strings_body.html.j2",
-            heading=heading,
-            intro=intro,
-            refs_failed=refs is None,
-            pager=pager,
-            table=table,
-            pager_end=pager_end,
-        )
+        prefix = first_prefix if page_num == 1 else cont_prefix
+        body = f"{prefix}{pager}{table}{pager_end}"
         pages.append(
             (
                 _paged_href("strings", page_num),
@@ -1402,11 +1463,90 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     return pages
 
 
-def _string_rows_html(rows: Iterable[tuple[StringEntry, list[Xref] | None]]) -> str:
-    """Render one page of string rows in a shared template context."""
-    return _render_template(
-        "string_rows.html.j2", rows=[_string_cells(s, refs) for s, refs in rows]
-    )
+def _string_rows_html(
+    rows: Iterable[tuple[StringEntry, list[Xref] | None]],
+    *,
+    esc_cache: dict[str, str] | None = None,
+) -> str:
+    """Render one page of string rows matching ``string_rows.html.j2``."""
+    from markupsafe import escape as html_escape
+
+    cache = esc_cache if esc_cache is not None else {"": ""}
+    cache_get = cache.get
+
+    def _esc_cached(value: str) -> str:
+        hit = cache_get(value)
+        if hit is not None:
+            return hit
+        safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        hit = (
+            safe
+            if (
+                "&" not in safe
+                and "<" not in safe
+                and ">" not in safe
+                and '"' not in safe
+                and "'" not in safe
+            )
+            else str(html_escape(safe))
+        )
+        cache[value] = hit
+        return hit
+
+    def _esc_text(value: str) -> str:
+        safe = value if (value.isascii() and value.isprintable()) else html_safe_text(value)
+        if (
+            "&" not in safe
+            and "<" not in safe
+            and ">" not in safe
+            and '"' not in safe
+            and "'" not in safe
+        ):
+            return safe
+        return str(html_escape(safe))
+
+    out: list[str] = []
+    append = out.append
+    for s, xrefs in rows:
+        va_hex = f"0x{s.va:08x}"
+        sec_esc = _esc_cached(s.section)
+        kind_esc = _esc_cached(s.kind)
+        raw_text = s.text
+        text_full = _esc_text(raw_text)
+        if len(raw_text) > _STRING_CELL_CHARS:
+            text_short = _esc_text(truncate_text(raw_text, _STRING_CELL_CHARS) + "\u2026")
+            text_cell = (
+                f"<details><summary><span class='visually-hidden'>Show full string at {va_hex}: "
+                f"</span>{text_short}</summary>{text_full}</details>"
+            )
+        else:
+            text_cell = text_full
+        if xrefs is None:
+            count = "n/a"
+            refs_cell = "n/a"
+        elif not xrefs:
+            count = "0"
+            refs_cell = "none"
+        elif len(xrefs) > _REFS_CELL_COUNT:
+            n_xrefs = len(xrefs)
+            count = str(n_xrefs)
+            ref_list = [f"0x{x.from_va:08x}" for x in xrefs]
+            refs_full = ", ".join(ref_list)
+            first = ", ".join(ref_list[:_REFS_CELL_COUNT])
+            refs_cell = (
+                f"<details><summary><span class='visually-hidden'>Show all {count} references "
+                f"to string at {va_hex}: </span>{first} (+{n_xrefs - _REFS_CELL_COUNT} more)"
+                f"</summary>{refs_full}</details>"
+            )
+        else:
+            count = str(len(xrefs))
+            refs_cell = ", ".join(f"0x{x.from_va:08x}" for x in xrefs)
+        append(
+            f"<tr><td class='mono'>{va_hex}</td><td>{sec_esc}</td><td>{kind_esc}</td>"
+            f"<td class='mono'>{text_cell}</td><td>{count}</td>"
+            f"<td class='mono'>{refs_cell}</td></tr>"
+        )
+    return _ScrubbedStr("".join(out))
 
 
 def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None, ...]:
@@ -1421,6 +1561,9 @@ def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None,
     refs_short: str | None = None
     if xrefs is None:
         count = refs_full = "n/a"
+    elif not xrefs:
+        count = "0"
+        refs_full = "none"
     elif len(xrefs) > _REFS_CELL_COUNT:
         count = str(len(xrefs))
         # One pass builds the full list; the short cell is its first
@@ -1434,6 +1577,29 @@ def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None,
         # "none", not a dash, which would read like the failed scan's n/a.
         refs_full = ", ".join(f"0x{x.from_va:08x}" for x in xrefs) or "none"
     return f"0x{s.va:08x}", s.section, s.kind, text_short, s.text, count, refs_short, refs_full
+
+
+def _import_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
+    """Render import table rows matching ``import_rows.html.j2``."""
+    return _ScrubbedStr(
+        "".join(
+            f"<tr><td>{_escape_html(dll, esc_cache)}</td>"
+            f"<td class='mono'>{name if (name.isascii() and name.isidentifier()) else _escape_html(name, esc_cache)}</td>"
+            f"<td class='mono'>0x{va:08x}</td></tr>"
+            for va, dll, name in rows
+        )
+    )
+
+
+def _stub_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
+    """Render import-stub table rows matching ``stub_rows.html.j2``."""
+    return _ScrubbedStr(
+        "".join(
+            f"<tr><td class='mono'>0x{va:08x}</td>"
+            f"<td class='mono'>{name if (name.isascii() and name.isidentifier()) else _escape_html(name, esc_cache)}</td></tr>"
+            for va, name in rows
+        )
+    )
 
 
 def _paginate_rows(
@@ -1467,31 +1633,34 @@ def _paginate_rows(
         return []
     total_pages = _total_pages(total)
     pages: list[tuple[str, str]] = []
+    esc_cache: dict[str, str] = {"": ""}
+    intro_html = str(first_intro) if isinstance(first_intro, Markup) else _escape_html(first_intro)
+    first_prefix = f"<h2>{_escape_html(first_heading)}</h2><p>{intro_html}</p>"
+    cont_prefix = f"<h2>{_escape_html(continued_heading)}</h2><p>{intro_html}</p>"
+    nav_active = active if active is not None else f"{stem}.html"
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = rows[start : start + _TABLE_PAGE_SIZE]
-        table = _data_table(caption, headers, _render_template(row_template, rows=chunk))
+        if row_template == "import_rows.html.j2":
+            rows_html = _import_rows_html(chunk, esc_cache=esc_cache)
+        elif row_template == "stub_rows.html.j2":
+            rows_html = _stub_rows_html(chunk, esc_cache=esc_cache)
+        else:
+            rows_html = _render_template(row_template, rows=chunk)
+        table = _data_table(caption, headers, rows_html)
         span = _page_va_span([row[0] for row in chunk])
         pager, pager_end = _pager_pair(stem, page_num, total_pages, total, noun, span)
-        heading = first_heading if page_num == 1 else continued_heading
         page_title = title if page_num == 1 else f"{title} ({page_num}/{total_pages})"
-        body = _render_template(
-            "paginated_body.html.j2",
-            heading=heading,
-            intro=first_intro,
-            pager=pager,
-            table=table,
-            pager_end=pager_end,
-            extra_first=extra_first if page_num == 1 else "",
-            extra_all=extra_all,
-        )
+        prefix = first_prefix if page_num == 1 else cont_prefix
+        ef = extra_first if page_num == 1 else ""
+        body = f"{prefix}{pager}{table}{pager_end}{ef}{extra_all}"
         pages.append(
             (
                 _paged_href(stem, page_num),
                 _page(
                     page_title,
                     target,
-                    active if active is not None else f"{stem}.html",
+                    nav_active,
                     body,
                     imports_only=True,
                 ),
@@ -1829,10 +1998,16 @@ def _ne_ranges(info: Any) -> list[tuple[int, int, str]]:
 def _callees_by_source(edges: list[tuple[str, str]]) -> dict[str, list[str]]:
     """Map each source node to its sorted callee names."""
     by_source: dict[str, list[str]] = {}
+    by_source_get = by_source.get
     for source, callee in edges:
-        by_source.setdefault(source, []).append(callee)
+        bucket = by_source_get(source)
+        if bucket is None:
+            by_source[source] = [callee]
+        else:
+            bucket.append(callee)
     for names in by_source.values():
-        names.sort()
+        if len(names) > 1:
+            names.sort()
     return by_source
 
 
@@ -1843,8 +2018,10 @@ def _adjacency_list(
 ) -> str:
     """Plain-text adjacency list over *nodes*: ``name [status] va -> callees``."""
     lines = [f"{len(nodes)} nodes, {len(edges)} direct edges, {len(dispatch_edges)} dispatch edges"]
+    append = lines.append
     # Label by symbol, not node key (`va:0x…`/`sym:…`), like render_mermaid/render_dot.
     labels = {name: (info.get("symbol", "") or name) for name, info in nodes.items()}
+    labels_get = labels.get
     # Build callee sets once, not per node.
     callees_by_src = _callees_by_source(edges)
     dispatch_by_src = _callees_by_source(dispatch_edges)
@@ -1859,13 +2036,14 @@ def _adjacency_list(
         raw_callees = callees_get(name)
         raw_dispatch = dispatch_get(name)
         if not raw_callees and not raw_dispatch:
-            lines.append(f"{label} [{status}] {va_str}")
-            continue
-        callees = [labels.get(c, c) for c in raw_callees] if raw_callees else []
-        parts = [f"{label} [{status}] {va_str} ->", ", ".join(callees)]
-        if raw_dispatch:
-            parts.append(f"(dispatch: {', '.join(labels.get(c, c) for c in raw_dispatch)})")
-        lines.append(" ".join(parts))
+            append(f"{label} [{status}] {va_str}")
+        elif raw_dispatch:
+            callees_str = ", ".join([labels_get(c, c) for c in raw_callees]) if raw_callees else ""
+            disp_str = ", ".join([labels_get(c, c) for c in raw_dispatch])
+            append(f"{label} [{status}] {va_str} -> {callees_str} (dispatch: {disp_str})")
+        elif raw_callees:
+            callees_str = ", ".join([labels_get(c, c) for c in raw_callees])
+            append(f"{label} [{status}] {va_str} -> {callees_str}")
     return "\n".join(lines)
 
 
@@ -2292,37 +2470,49 @@ def decomp_dev_report(
         items: list[dict[str, Any]] = []
         unit_code = 0
         unit_matched = 0
+        unit_fuzzy_exact = 0
         unit_fuzzy_frac = Fraction(0)
         unit_fns = 0
         unit_matched_fns = 0
         for a in annos:
             if a.is_data:
                 continue
-            size = try_parse_int(a.size or 0) or 0
+            raw_size = a.size
+            size = raw_size if type(raw_size) is int else (try_parse_int(raw_size or 0) or 0)
             if size <= 0:
                 continue
-            va = try_parse_int(a.va)
+            raw_va = a.va
+            va = raw_va if type(raw_va) is int else try_parse_int(raw_va)
             if va is None:
                 continue
             fuzzy = fuzzy_for(a.status, va)
+            if fuzzy >= 100.0:
+                fuzzy_pct = 100.0
+                unit_fuzzy_exact += size
+            elif fuzzy <= 0.0:
+                fuzzy_pct = 0.0
+            else:
+                fuzzy_pct = floor_pct(fuzzy, 100, 2)
+                # Fraction: float ``size * fuzzy`` overflows on a huge-int size
+                # (corrupt metadata), and inf read as 0.0%.
+                unit_fuzzy_frac += size * _fuzzy_frac(fuzzy)
             items.append(
                 {
                     "name": a.name or a.symbol or f"func_{va:08x}",
                     "size": size,
-                    "fuzzy_match_percent": floor_pct(fuzzy, 100, 2),
+                    "fuzzy_match_percent": fuzzy_pct,
                     "address": va,
                 }
             )
             unit_code += size
-            # Fraction: float ``size * fuzzy`` overflows on a huge-int size
-            # (corrupt metadata), and inf read as 0.0%.
-            unit_fuzzy_frac += Fraction(size) * _fuzzy_frac(fuzzy)
             unit_fns += 1
             if a.status in matched_statuses:
                 unit_matched += size
                 unit_matched_fns += 1
         if not items:
             continue
+        if unit_fuzzy_exact:
+            unit_fuzzy_frac += unit_fuzzy_exact
         units.append(
             {
                 "name": file_rel,

@@ -10,6 +10,7 @@ lazy import json
 lazy import math
 lazy import unicodedata
 lazy from collections.abc import Mapping
+lazy from operator import itemgetter
 lazy from pathlib import Path
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -76,7 +77,12 @@ def _coerce_int(value: Any) -> int | None:
     ``1_0`` as ten), matching :func:`rebrew.utils.parse_int_literal` so a
     string has one meaning.
     """
-    if value is None or isinstance(value, bool):
+    if value is None:
+        return None
+    vtype = type(value)
+    if vtype is int:
+        return value if _SQLITE_INT_MIN <= value <= _SQLITE_INT_MAX else None
+    if vtype is bool or isinstance(value, bool):
         return None
     if isinstance(value, int):
         parsed = value
@@ -106,7 +112,9 @@ def parse_int(value: Any, default: int = 0) -> int:
 def clamp_nonneg_int(value: Any) -> int | None:
     """Return a non-negative int, or ``None`` when *value* is absent/unusable."""
     parsed = _coerce_int(value)
-    return None if parsed is None else max(0, parsed)
+    if parsed is None:
+        return None
+    return max(parsed, 0)
 
 
 def positive_int_or(value: Any, default: int) -> int:
@@ -115,6 +123,8 @@ def positive_int_or(value: Any, default: int) -> int:
     Rejects ``bool`` (``True`` would pass as a 1-byte grid cell) and values
     past the 64-bit ceiling, like :func:`parse_int`.
     """
+    if type(value) is int:
+        return value if 0 < value <= _SQLITE_INT_MAX else default
     if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= _SQLITE_INT_MAX:
         return default
     return value
@@ -125,7 +135,17 @@ def _as_finite_float(value: Any) -> float | None:
 
     Reject booleans and non-finite values before any score is clamped.
     """
-    if value is None or isinstance(value, bool):
+    if value is None:
+        return None
+    vtype = type(value)
+    if vtype is float:
+        return value if math.isfinite(value) else None
+    if vtype is int:
+        try:
+            return float(value)
+        except OverflowError:
+            return None
+    if vtype is bool or isinstance(value, bool):
         return None
     if isinstance(value, int | float):
         if isinstance(value, float) and not math.isfinite(value):
@@ -156,7 +176,9 @@ def clamp_unit_interval(value: Any) -> float | None:
     parsed = _as_finite_float(value)
     if parsed is None:
         return None
-    return max(0.0, min(1.0, parsed))
+    if parsed < 0.0:
+        return 0.0
+    return min(parsed, 1.0)
 
 
 def strict_unit_interval(value: Any) -> float | None:
@@ -184,13 +206,21 @@ def _clamp_verify_similarity(value: Any) -> float | None:
     parsed = _as_finite_float(value)
     if parsed is None or parsed > 100.0:
         return None
-    return max(0.0, min(1.0, parsed / 100.0))
+    if parsed <= 0.0:
+        return 0.0
+    scaled = parsed / 100.0
+    return min(scaled, 1.0)
 
 
 def _clamp_effective_match(value: Any) -> int | None:
     """Return ``0``, ``1``, or ``None`` for the effective-match flag column."""
     if value is None:
         return None
+    vtype = type(value)
+    if vtype is bool:
+        return int(value)
+    if vtype is int:
+        return value if value in (0, 1) else None
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):
@@ -272,10 +302,12 @@ def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) ->
         )
         state = "unknown"
     functions = cell_get("functions")
-    if not isinstance(functions, list) or not functions:
+    if not functions or (type(functions) is not list and not isinstance(functions, list)):
         funcs_json = "[]"
     elif len(functions) == 1 and type(functions[0]) is int:
         funcs_json = f"[{functions[0]}]"
+    elif all(type(fn_id) is int for fn_id in functions):
+        funcs_json = f"[{', '.join(map(str, functions))}]"
     else:
         funcs_json = json.dumps(functions)
     label = cell_get("label")
@@ -304,6 +336,19 @@ def dedupe_cell_rows(
     """Keep the last cell at each normalized start, in ascending start order."""
     if len(rows) < 2:
         return rows
+    # Common path: generated grids emit cells in strictly ascending start order
+    # with no duplicates. Verify in one pass without allocating a dict or sorting.
+    it = iter(rows)
+    prev = next(it)[2]
+    ordered = True
+    for row in it:
+        cur = row[2]
+        if cur <= prev:
+            ordered = False
+            break
+        prev = cur
+    if ordered:
+        return rows
     by_start = {row[2]: row for row in rows}
     dropped = len(rows) - len(by_start)
     if dropped:
@@ -315,7 +360,7 @@ def dedupe_cell_rows(
             sec_name,
             dropped,
         )
-    return sorted(by_start.values(), key=lambda r: r[2])
+    return sorted(by_start.values(), key=itemgetter(2))
 
 
 def dedupe_by_va(
@@ -475,16 +520,20 @@ def import_verify_rows(
         if not durable:
             return None
         entries = {}
-    else:
+    elif durable:
         entries = dict(entries)
-    keys_by_va = {}
-    for key, item in entries.items():
-        if isinstance(item, dict):
-            try:
-                keys_by_va[parse_int_literal(str(item.get("va", key)))] = key
-            except TypeError, ValueError:
-                continue
     if durable:
+        keys_by_va: dict[int, Any] = {}
+        for key, item in entries.items():
+            if isinstance(item, dict):
+                raw_va = item.get("va", key)
+                if type(raw_va) is int:
+                    keys_by_va[raw_va] = key
+                else:
+                    try:
+                        keys_by_va[parse_int_literal(str(raw_va))] = key
+                    except TypeError, ValueError:
+                        continue
         check_similarity = similarity_checker(cfg)
         for va, metadata_row in durable.items():
             score = check_similarity(metadata_row)
@@ -510,32 +559,38 @@ def import_verify_rows(
         log.warning("verify cache mtime unreadable for %s (%s); using read time", cache_path, exc)
 
     rows: list[tuple[Any, ...]] = []
+    append_row = rows.append
     for va_key, item in entries.items():
         if not isinstance(item, dict):
             continue
         # parse_int_literal, not parse_int: a negative VA clamps to 0 below
         # (parse_int would drop the row); a float VA is rejected as non-numeric.
-        try:
-            va_int = parse_int_literal(str(item.get("va", va_key)))
-        except (ValueError, TypeError) as exc:
-            # Warn: the whole-wipe guard below does not cover one dropped row.
-            log.warning(
-                "build_db: verify cache entry %r has an unusable va (%s); "
-                "its verdict is dropped from the coverage document",
-                va_key,
-                exc,
-            )
-            continue
-        rows.append(
+        raw_va = item.get("va", va_key)
+        if type(raw_va) is int:
+            va_int = raw_va
+        else:
+            try:
+                va_int = parse_int_literal(str(raw_va))
+            except (ValueError, TypeError) as exc:
+                # Warn: the whole-wipe guard below does not cover one dropped row.
+                log.warning(
+                    "build_db: verify cache entry %r has an unusable va (%s); "
+                    "its verdict is dropped from the coverage document",
+                    va_key,
+                    exc,
+                )
+                continue
+        item_get = item.get
+        append_row(
             (
                 target_name,
-                max(0, va_int),
-                item.get("measured_at", verified_at),
-                clamp_nonneg_int(item.get("delta")),
-                clamp_nonneg_int(item.get("diff_lines")),
-                _clamp_verify_similarity(item.get("similarity")),
-                clamp_nonneg_int(item.get("reg_delta")),
-                _clamp_effective_match(item.get("effective_match")),
+                max(va_int, 0),
+                item_get("measured_at", verified_at),
+                clamp_nonneg_int(item_get("delta")),
+                clamp_nonneg_int(item_get("diff_lines")),
+                _clamp_verify_similarity(item_get("similarity")),
+                clamp_nonneg_int(item_get("reg_delta")),
+                _clamp_effective_match(item_get("effective_match")),
             )
         )
     if not rows:
@@ -544,8 +599,10 @@ def import_verify_rows(
         return [] if not entries else None
     # The cache mtime moves on every verify run; an unchanged verdict keeps its
     # first measured time, so only changed or new verdicts get the new stamp.
-    for index, row in enumerate(rows):
-        known = previous_measured.get(row[1])
-        if known is not None and tuple(known[0]) == row[3:]:
-            rows[index] = (row[0], row[1], str(known[1]), *row[3:])
+    if previous_measured:
+        prev_get = previous_measured.get
+        for index, row in enumerate(rows):
+            known = prev_get(row[1])
+            if known is not None and tuple(known[0]) == row[3:]:
+                rows[index] = (row[0], row[1], str(known[1]), *row[3:])
     return rows

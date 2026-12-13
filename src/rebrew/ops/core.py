@@ -7,6 +7,7 @@ import logging
 import threading
 from contextvars import ContextVar
 from dataclasses import dataclass, fields, is_dataclass
+from functools import lru_cache
 from pathlib import Path
 lazy import dataclasses
 lazy import itertools
@@ -734,17 +735,26 @@ def apply_project_cflags(root: Path, target_name: str, flags: str) -> tuple[int,
     return path.stat().st_size, sha256_file(path)
 
 
-def checked_cflags(text: str) -> str:
-    """The flag string, normalized to single spaces, or a 400 naming the bad token."""
-    if not within_char_limit(text, CFLAGS_MAX_CHARS):
+@lru_cache(maxsize=256)
+def _checked_cflags_cached(text: str) -> str:
+    """Validate and normalize *text* (cached for repeated valid flag strings)."""
+    if len(text) > CFLAGS_MAX_CHARS and not within_char_limit(text, CFLAGS_MAX_CHARS):
         raise invalid_request(f"invalid-cflags: longer than {CFLAGS_MAX_CHARS} characters")
     tokens = text.split()
     for token in tokens:
         if not _CFLAGS_TOKEN.fullmatch(token):
             raise invalid_request(f"invalid-cflags: {token[:40]!r} is not a plain option token")
-        if _CFLAGS_REFUSED.match(token) or _CFLAGS_REFUSED_POSIX.match(token):
+        refused = (
+            _CFLAGS_REFUSED.match(token) if token[0] == "/" else _CFLAGS_REFUSED_POSIX.match(token)
+        )
+        if refused:
             raise invalid_request(f"invalid-cflags: {token!r} names a file or changes the command")
     return " ".join(tokens)
+
+
+def checked_cflags(text: str) -> str:
+    """The flag string, normalized to single spaces, or a 400 naming the bad token."""
+    return _checked_cflags_cached(text)
 
 
 #: Bounds of one captured readset or retained source manifest, shared by every
@@ -1049,6 +1059,19 @@ def not_run_detail(error: Any) -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _known_not_run_reasons() -> frozenset[str]:
+    """Flattened set of ``NotRunReason`` literal values, computed once."""
+    from typing import Literal, get_args, get_origin
+
+    from rebrew.ops.replies import NotRunReason
+
+    known: set[str] = set()
+    for arg in get_args(NotRunReason):
+        known.update(get_args(arg) if get_origin(arg) is Literal else (arg,))
+    return frozenset(known)
+
+
 def not_run_reason(verdict: dict[str, Any]) -> None:
     """Replace a ``NOT_RUN`` verdict's message with its closed-set ``not_run_reason``.
 
@@ -1056,10 +1079,6 @@ def not_run_reason(verdict: dict[str, Any]) -> None:
     URL, the service's body); the reason is the client's outcome kind
     (:data:`rebrew.ops.replies.NotRunReason`).
     """
-    from typing import Literal, get_args, get_origin
-
-    from rebrew.ops.replies import NotRunReason
-
     if verdict.get("status") != "NOT_RUN":
         return
     verdict.pop("message", None)
@@ -1075,11 +1094,7 @@ def not_run_reason(verdict: dict[str, Any]) -> None:
         if kind == "ToolchainError"
         else fields.get("kind")
     )
-    # ``NotRunReason`` is a union of Literals; flatten before checking.
-    _known: set[str] = set()
-    for _arg in get_args(NotRunReason):
-        _known.update(get_args(_arg) if get_origin(_arg) is Literal else (_arg,))
-    if reason not in _known:
+    if reason not in _known_not_run_reasons():
         raise ValueError(f"a NOT_RUN verdict without a known reason: {reason!r}")
     verdict["not_run_reason"] = reason
 
@@ -1236,6 +1251,10 @@ COMPILING_OPS = frozenset(
 )
 
 
+def _basename_match(match: re.Match[str]) -> str:
+    return match.group(0).replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def error_body(
     code: str,
     detail: str,
@@ -1257,7 +1276,8 @@ def error_body(
     same replacement :func:`rebrew.utils.toml_safe` uses).
     """
 
-    if has_lone_surrogate(detail):
+    is_ascii = detail.isascii()
+    if not is_ascii and has_lone_surrogate(detail):
         detail = "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in detail)
     # Every refusal leaves the worker here, so this is the one egress every
     # detail crosses: cut absolute host paths to their file names (relative
@@ -1265,21 +1285,28 @@ def error_body(
     # personal-data redaction, but several exception texts name the staged
     # database or config by its worker path; without this the workspace
     # layout and scratch ids ride the refusal to any bearer caller.
-    detail = _ABSOLUTE_PATH_TEXT.sub(
-        lambda match: match.group(0).replace("\\", "/").rsplit("/", 1)[-1], detail
-    )
-    if remote_compile is None and op in COMPILING_OPS:
-        remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
-    return msgspec.json.encode(
-        {
-            "error": code,
-            "detail": redact_log_personal_data(strip_bidi_format(detail)),
-            "status": status,
-            **({} if remote_compile is None else {"remote_compile": remote_compile}),
-            **({} if file is None else {"file": file}),
-            **({} if line is None else {"line": line}),
+    if "/" in detail or "\\" in detail:
+        detail = _ABSOLUTE_PATH_TEXT.sub(_basename_match, detail)
+    clean_detail = detail if is_ascii else strip_bidi_format(detail)
+    payload: dict[str, Any] = {
+        "error": code,
+        "detail": redact_log_personal_data(clean_detail),
+        "status": status,
+    }
+    if remote_compile is not None:
+        payload["remote_compile"] = remote_compile
+    elif op is not None and op in COMPILING_OPS:
+        payload["remote_compile"] = {
+            "count": 0,
+            "billed_undelivered": 0,
+            "unsettled": 0,
+            "wait_ms": 0,
         }
-    )
+    if file is not None:
+        payload["file"] = file
+    if line is not None:
+        payload["line"] = line
+    return msgspec.json.encode(payload)
 
 
 def bounded(text: str) -> str:
@@ -1608,8 +1635,7 @@ def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bo
     unknown-field rejection recurses into nested dataclasses without re-walking
     primitive hints. Two threads racing a first parse store equal entries.
     """
-    with _REQUEST_SCHEMA_LOCK:
-        found = _REQUEST_SCHEMA.get(cls)
+    found = _REQUEST_SCHEMA.get(cls)
     if found is not None:
         return found
     hints = typing.get_type_hints(cls)
@@ -1632,6 +1658,64 @@ def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bo
         return _REQUEST_SCHEMA.setdefault(cls, (known, nested))
 
 
+def _check_json_value_fast(value: Any) -> bool:
+    """Return False if *value* violates JSON wire bounds, without allocating path strings."""
+    t = type(value)
+    if t is str:
+        return value.isascii() or not has_lone_surrogate(value)
+    if t is int:
+        return INT64_MIN <= value <= INT64_MAX
+    if t is dict:
+        for key, entry in value.items():
+            if type(key) is str and not key.isascii() and has_lone_surrogate(key):
+                return False
+            et = type(entry)
+            if et is str:
+                if not entry.isascii() and has_lone_surrogate(entry):
+                    return False
+            elif et is int:
+                if not INT64_MIN <= entry <= INT64_MAX:
+                    return False
+            elif et is list or et is dict:
+                if not _check_json_value_fast(entry):
+                    return False
+            elif et is bytes:
+                return False
+        return True
+    if t is list:
+        for entry in value:
+            et = type(entry)
+            if et is dict:
+                for key, item in entry.items():
+                    if type(key) is str and not key.isascii() and has_lone_surrogate(key):
+                        return False
+                    it = type(item)
+                    if it is str:
+                        if not item.isascii() and has_lone_surrogate(item):
+                            return False
+                    elif it is int:
+                        if not INT64_MIN <= item <= INT64_MAX:
+                            return False
+                    elif it is list or it is dict:
+                        if not _check_json_value_fast(item):
+                            return False
+                    elif it is bytes:
+                        return False
+            elif et is str:
+                if not entry.isascii() and has_lone_surrogate(entry):
+                    return False
+            elif et is int:
+                if not INT64_MIN <= entry <= INT64_MAX:
+                    return False
+            elif et is list:
+                if not _check_json_value_fast(entry):
+                    return False
+            elif et is bytes:
+                return False
+        return True
+    return t is not bytes
+
+
 def _check_json_value(value: Any, where: str) -> None:
     """Enforce JSON wire bounds msgspec does not check on Python primitives.
 
@@ -1645,7 +1729,7 @@ def _check_json_value(value: Any, where: str) -> None:
         if not INT64_MIN <= value <= INT64_MAX:
             raise invalid_request(f"{where} must be a 64-bit integer")
     elif t is str:
-        if has_lone_surrogate(value):
+        if not value.isascii() and has_lone_surrogate(value):
             raise invalid_request(f"{where} contains an unpaired surrogate")
     elif t is bytes:
         raise invalid_request(f"{where} must be a base64 string")
@@ -1654,7 +1738,7 @@ def _check_json_value(value: Any, where: str) -> None:
             _check_json_value(entry, f"{where}[{index}]")
     elif t is dict:
         for key, entry in value.items():
-            if type(key) is str and has_lone_surrogate(key):
+            if type(key) is str and not key.isascii() and has_lone_surrogate(key):
                 raise invalid_request(f"{where} contains an unpaired surrogate")
             _check_json_value(entry, f"{where}.{key}")
 
@@ -1662,42 +1746,51 @@ def _check_json_value(value: Any, where: str) -> None:
 def _check_unknown_fields(cls: type, raw: dict[Any, Any], where: str) -> None:
     """Refuse keys *cls* (or any nested dataclass inside *cls*) does not declare."""
     known, nested = _request_schema(cls)
-    unknown = sorted(str(k) for k in raw if k not in known)
-    if unknown:
+    if not (raw.keys() <= known):
+        unknown = sorted(str(k) for k in raw if k not in known)
         raise invalid_request(f"{where} has unknown fields: {', '.join(unknown)}")
+    if not nested:
+        return
     for name, (sub_cls, is_list) in nested.items():
         if name not in raw:
             continue
         val = raw[name]
         if is_list:
             if type(val) is list:
-                for index, entry in enumerate(val):
-                    if type(entry) is dict:
-                        _check_unknown_fields(sub_cls, entry, f"{where}.{name}[{index}]")
+                sub_known, sub_nested = _request_schema(sub_cls)
+                if not sub_nested:
+                    for index, entry in enumerate(val):
+                        if type(entry) is dict and not (entry.keys() <= sub_known):
+                            unknown = sorted(str(k) for k in entry if k not in sub_known)
+                            raise invalid_request(
+                                f"{where}.{name}[{index}] has unknown fields: {', '.join(unknown)}"
+                            )
+                else:
+                    for index, entry in enumerate(val):
+                        if type(entry) is dict:
+                            _check_unknown_fields(sub_cls, entry, f"{where}.{name}[{index}]")
         elif type(val) is dict:
             _check_unknown_fields(sub_cls, val, f"{where}.{name}")
+
+
+_COVERAGE_INPUT_KEYS = frozenset(
+    {"coverage_input", "coverage_input_digest", "verification_records"}
+)
 
 
 def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
     """Build *cls* from a decoded JSON object, refusing unknown and missing fields."""
     if type(raw) is not dict:
         raise invalid_request(f"{where} must be a JSON object")
-    if (
-        cls in {ReportRequest, CoverageReportRequest, DataListRequest}
-        and not raw.get("files")
-        and {"coverage_input", "coverage_input_digest", "verification_records"} & raw.keys()
-    ):
-        raise invalid_request("coverage input requires a retained snapshot")
-    if (
-        cls in {ReportRequest, CoverageReportRequest, DataListRequest}
-        and raw.get("coverage_input")
-        and "verification_records" not in raw
-    ):
-        raise OpsError(
-            "coverage verification records are required",
-            code=COVERAGE_INPUT_UNVERIFIED,
-            status=409,
-        )
+    if cls is ReportRequest or cls is CoverageReportRequest or cls is DataListRequest:
+        if not raw.get("files") and (_COVERAGE_INPUT_KEYS & raw.keys()):
+            raise invalid_request("coverage input requires a retained snapshot")
+        if raw.get("coverage_input") and "verification_records" not in raw:
+            raise OpsError(
+                "coverage verification records are required",
+                code=COVERAGE_INPUT_UNVERIFIED,
+                status=409,
+            )
     _check_unknown_fields(cls, raw, where)
     if (
         cls is AnalyseRequest
@@ -1707,7 +1800,8 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
         raise invalid_request(f"{where}.project_id must not be empty")
     if cls is SnapshotMutationRequest:
         _check_decompme_context(raw)
-    _check_json_value(raw, where)
+    if not _check_json_value_fast(raw):
+        _check_json_value(raw, where)
     try:
         return msgspec.convert(raw, cls, strict=True)
     except msgspec.ValidationError as exc:

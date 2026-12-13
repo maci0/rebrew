@@ -105,6 +105,9 @@ _AUTH_MAX_PEERS = 4096
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 
+_MAX_FAST_INT_MS = 10**308
+_MAX_FAST_NS = 10**300
+
 
 def _finite_count(value: Any) -> int:
     """Counter as int, or 0 when corrupt: ``int(2.9)`` truncates, ``int(inf)`` raises.
@@ -112,16 +115,17 @@ def _finite_count(value: Any) -> int:
     Negatives read as 0: a torn or hand-edited per-op map must not export a
     negative Prometheus counter (monotonic counters only increase).
     """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    vtype = type(value)
+    if vtype is int:
+        return max(value, 0)
+    if vtype is bool or isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     if isinstance(value, float):
         # Past 2**53 a float cannot name every integer (``int(float(2**60 + 1))``
         # invents ``2**60``), like ``utils.try_parse_int``; a corrupt counter
         # there reads as 0 rather than exporting an invented count.
         return (
-            int(value)
-            if math.isfinite(value) and value.is_integer() and value >= 0 and value <= 2**53
-            else 0
+            int(value) if math.isfinite(value) and value.is_integer() and 0 <= value <= 2**53 else 0
         )
     return max(value, 0)
 
@@ -135,7 +139,10 @@ def _finite_latency_ms(value: Any) -> float:
     silently decides. 0.0 here is a labelled stand-in like
     ``_finite_count``'s, never a measured instant sample.
     """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    vtype = type(value)
+    if vtype is float:
+        return value if (math.isfinite(value) and value >= 0.0) else 0.0
+    if vtype is bool or isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0.0
     # Check floats in their own type first: ``math.isfinite`` coerces an
     # int to float and raises OverflowError past float range (a corrupt
@@ -236,8 +243,16 @@ class OpsServer(ThreadingHTTPServer):
                 answer = ops_binding("dispatch", None)
             self.config = config
             self.ops = frozenset(ops)
+            self._valid_routes_ops = self.ops
+            self._valid_routes: frozenset[str] = frozenset(f"/{name}" for name in self.ops) | {
+                "/health",
+                "/metrics",
+                "/unknown",
+            }
             self.answer = answer
             self.token = token
+            self._bearer_token = token
+            self._bearer_expected = f"Bearer {token}".encode("utf-8", errors="surrogateescape")
             self.slots = threading.BoundedSemaphore(concurrency)
             self._active = 0
             self._connections = 0
@@ -564,7 +579,11 @@ class OpsServer(ThreadingHTTPServer):
         # or ``/unknown`` (:meth:`OpsHandler._route`), but a direct caller
         # (an embedded engine, a test stand-in) passing a raw path would
         # otherwise mint one unbounded series per distinct label forever.
-        if op not in ("/health", "/metrics", "/unknown") and op.removeprefix("/") not in self.ops:
+        valid_routes = getattr(self, "_valid_routes", None)
+        if valid_routes is not None and getattr(self, "_valid_routes_ops", None) is self.ops:
+            if op not in valid_routes:
+                op = "/unknown"
+        elif op not in ("/health", "/metrics", "/unknown") and op.removeprefix("/") not in self.ops:
             op = "/unknown"
         # A non-finite or negative latency poisons every aggregate (NaN
         # average is invalid JSON and Prometheus text, ``max`` keeps NaN
@@ -578,29 +597,41 @@ class OpsServer(ThreadingHTTPServer):
         # huge-int/bool elapsed would crash the answer path or land a
         # phantom measured sample (bool max, first bucket) beside real
         # ones. Non-numeric reads unmeasured like every other lane.
-        unmeasured = (
-            isinstance(elapsed_ms, bool)
-            or not isinstance(elapsed_ms, int | float)
-            or (isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms))
-            or elapsed_ms < 0
-        )
-        if (
-            isinstance(elapsed_ms, int)
-            and not isinstance(elapsed_ms, bool)
-            and elapsed_ms > 10**308
-        ):
-            # Past float range: isfinite(converted) would overflow; the
-            # ns converter saturates, but max/buckets must not carry the
-            # huge int. Reading it as unmeasured loses no finite sample.
-            unmeasured = True
-        if unmeasured:
-            elapsed_ms = 0.0
-        elif isinstance(elapsed_ms, int):
-            elapsed_ms = float(elapsed_ms)
+        etype = type(elapsed_ms)
+        if etype is float:
+            if math.isfinite(elapsed_ms) and elapsed_ms >= 0.0:
+                unmeasured = False
+            else:
+                unmeasured = True
+                elapsed_ms = 0.0
+        elif etype is int:
+            if 0 <= elapsed_ms <= _MAX_FAST_INT_MS:
+                unmeasured = False
+                elapsed_ms = float(elapsed_ms)
+            else:
+                unmeasured = True
+                elapsed_ms = 0.0
+        else:
+            unmeasured = (
+                isinstance(elapsed_ms, bool)
+                or not isinstance(elapsed_ms, (int, float))
+                or (isinstance(elapsed_ms, float) and not math.isfinite(elapsed_ms))
+                or elapsed_ms < 0
+                or (isinstance(elapsed_ms, int) and elapsed_ms > _MAX_FAST_INT_MS)
+            )
+            if unmeasured:
+                elapsed_ms = 0.0
+            elif isinstance(elapsed_ms, int):
+                elapsed_ms = float(elapsed_ms)
         # Accumulate in integer nanoseconds: a float running sum drifts
         # (each add rounds) on a long-lived server; integer ns sums
         # exactly and the snapshot converts to float ms once.
-        elapsed_ns = telemetry.latency_ns_from_ms(elapsed_ms)
+        if unmeasured or elapsed_ms <= 0.0:
+            elapsed_ns = 0
+        elif elapsed_ms <= 1e302:
+            elapsed_ns = round(elapsed_ms * 1_000_000)
+        else:
+            elapsed_ns = telemetry.latency_ns_from_ms(elapsed_ms)
         with self._metrics_lock:
             self._request_count += 1
             if unmeasured:
@@ -608,9 +639,9 @@ class OpsServer(ThreadingHTTPServer):
             # Integer counters: float ``count += 1`` stops advancing past
             # 2**53 on a long-lived serve, so Prometheus/JSON under-count
             # while the top-level int totals keep growing.
-            entry = self._per_op.setdefault(
-                op,
-                {
+            entry = self._per_op.get(op)
+            if entry is None:
+                entry = {
                     "count": 0,
                     "server_errors": 0,
                     "client_errors": 0,
@@ -618,8 +649,8 @@ class OpsServer(ThreadingHTTPServer):
                     "latency_ms_max": 0.0,
                     "slow_requests": 0,
                     "unmeasured_latency": 0,
-                },
-            )
+                }
+                self._per_op[op] = entry
             entry["count"] += 1
             if unmeasured:
                 entry["unmeasured_latency"] = entry.get("unmeasured_latency", 0) + 1
@@ -632,23 +663,26 @@ class OpsServer(ThreadingHTTPServer):
                 self._latency_ns_total += elapsed_ns
                 if elapsed_ms > self._latency_ms_max:
                     self._slowest_exemplar = exemplar
-                self._latency_ms_max = max(self._latency_ms_max, elapsed_ms)
-                for index, bound in enumerate(LATENCY_BUCKETS_MS):
-                    if elapsed_ms <= bound:
-                        self._latency_ms_buckets[index] += 1
-                        break
+                    self._latency_ms_max = elapsed_ms
+                buckets = self._latency_ms_buckets
+                if elapsed_ms <= 100.0:
+                    buckets[0] += 1
+                elif elapsed_ms <= 1000.0:
+                    buckets[1] += 1
+                elif elapsed_ms <= 10000.0:
+                    buckets[2] += 1
+                elif elapsed_ms <= 60000.0:
+                    buckets[3] += 1
                 else:
-                    self._latency_ms_buckets[-1] += 1
-            if code >= 500:
-                entry["server_errors"] += 1
-            elif code >= 400:
-                entry["client_errors"] += 1
-            if code >= 500:
-                self._server_error_count += 1
+                    buckets[4] += 1
+            if code >= 400:
                 self._error_count += 1
-            elif code >= 400:
-                self._client_error_count += 1
-                self._error_count += 1
+                if code >= 500:
+                    entry["server_errors"] += 1
+                    self._server_error_count += 1
+                else:
+                    entry["client_errors"] += 1
+                    self._client_error_count += 1
 
     def record_unhandled(self) -> None:
         """Count a handler fault that escaped before a response was written."""
@@ -750,18 +784,29 @@ class OpsServer(ThreadingHTTPServer):
             uptime_unreliable = not math.isfinite(uptime) or uptime < 0
             if uptime_unreliable:
                 uptime = 0.0
-            latency_ms_total = telemetry.latency_ms_from_ns(self._latency_ns_total)
+            total_ns = self._latency_ns_total
+            latency_ms_total = (
+                total_ns / 1_000_000
+                if type(total_ns) is int and 0 <= total_ns <= _MAX_FAST_NS
+                else telemetry.latency_ms_from_ns(total_ns)
+            )
             # Mean over timed samples only, like the dashboard: dividing
             # by _request_count dilutes it with unmeasured 0.0 stand-ins
             # (and timeouts/unhandled never reach record_request).
             measured_samples = sum(self._latency_ms_buckets)
+            max_latency = self._latency_ms_max
+            max_latency_clean = (
+                max_latency
+                if type(max_latency) is float and math.isfinite(max_latency) and max_latency >= 0.0
+                else _finite_latency_ms(max_latency)
+            )
             snapshot: dict[str, Any] = {
                 "request_count": self._request_count,
                 "error_count": self._error_count,
                 "server_error_count": self._server_error_count,
                 "client_error_count": self._client_error_count,
                 "latency_ms_total": latency_ms_total,
-                "latency_ms_max": _finite_latency_ms(self._latency_ms_max),
+                "latency_ms_max": max_latency_clean,
                 "latency_ms_avg": (latency_ms_total / measured_samples)
                 if isinstance(measured_samples, int) and measured_samples > 0
                 else 0.0,
@@ -792,21 +837,29 @@ class OpsServer(ThreadingHTTPServer):
                 snapshot["unmeasured_latency_count"] = (
                     self._unmeasured_latency_count + self._timeouts + self._unhandled_errors
                 )
-            return (
-                snapshot,
-                list(self._latency_ms_buckets),
-                {
-                    op: {
-                        **entry,
-                        "latency_ms_max": _finite_latency_ms(entry.get("latency_ms_max", 0.0)),
-                        "latency_ms": telemetry.latency_ms_from_ns(entry["latency_ns"]),
-                        "latency_figures_decide_nothing": 1
-                        if _finite_count(entry.get("unmeasured_latency", 0))
-                        else 0,
-                    }
-                    for op, entry in self._per_op.items()
-                },
-            )
+            buckets_copy = list(self._latency_ms_buckets)
+            per_op_out: dict[str, dict[str, float]] = {}
+            isfinite = math.isfinite
+            max_fast_ns = _MAX_FAST_NS
+            for op, entry in self._per_op.items():
+                op_copy = entry.copy()
+                op_max = op_copy.get("latency_ms_max", 0.0)
+                if not (type(op_max) is float and isfinite(op_max) and op_max >= 0.0):
+                    op_copy["latency_ms_max"] = _finite_latency_ms(op_max)
+                op_ns = op_copy["latency_ns"]
+                op_copy["latency_ms"] = (
+                    op_ns / 1_000_000
+                    if type(op_ns) is int and 0 <= op_ns <= max_fast_ns
+                    else telemetry.latency_ms_from_ns(op_ns)
+                )
+                op_unm = op_copy.get("unmeasured_latency", 0)
+                op_copy["latency_figures_decide_nothing"] = (
+                    (1 if op_unm > 0 else 0)
+                    if type(op_unm) is int
+                    else (1 if _finite_count(op_unm) else 0)
+                )
+                per_op_out[op] = op_copy
+            return snapshot, buckets_copy, per_op_out
 
 
 def accepts_progress(accept: str) -> bool:
@@ -817,6 +870,8 @@ def accepts_progress(accept: str) -> bool:
     stream gets the plain JSON answer instead of an NDJSON one it cannot
     parse.  An unparsable or out-of-range weight reads as a refusal.
     """
+    if not accept:
+        return False
     wildcard = 0.0
     for part in accept.split(","):
         media, *parameters = part.split(";")
@@ -839,6 +894,8 @@ def identity_refused(accept_encoding: str) -> bool:
     answers 406 like the dashboard does.  An unparsable or out-of-range
     weight reads as a refusal, as in :func:`accepts_progress`.
     """
+    if not accept_encoding:
+        return False
     identity: float | None = None
     wildcard: float | None = None
     for part in accept_encoding.split(","):
@@ -1201,9 +1258,19 @@ class OpsHandler(BaseHTTPRequestHandler):
         typing.cast("OpsServer", self.server)._idempotency_abandon(key, entry)
         self._idempotency_claim = None
 
+    def _url_path(self) -> str:
+        """Parsed URL path for ``self.path``, cached for the lifetime of this request."""
+        raw = self.path
+        if getattr(self, "_cached_path_raw", None) == raw:
+            return self._cached_url_path
+        parsed = urlsplit(raw).path if ("?" in raw or "#" in raw or ":" in raw) else raw
+        self._cached_path_raw = raw
+        self._cached_url_path = parsed
+        return parsed
+
     def _request_error_body(self, code: str, detail: str, status: int) -> bytes:
         served = typing.cast("OpsServer", self.server).ops
-        name = urlsplit(self.path).path.removeprefix("/")
+        name = self._url_path().removeprefix("/")
         if name not in served:
             # A parse refusal (505/400) can arrive before ``http.server``
             # stores the path, leaving it empty: the request line still
@@ -1239,7 +1306,7 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     def _route(self) -> str:
         """The bounded route label for this request's path (op, health/metrics, /unknown)."""
-        name = urlsplit(self.path).path.removeprefix("/")
+        name = self._url_path().removeprefix("/")
         if name in typing.cast("OpsServer", self.server).ops:
             return f"/{name}"
         return f"/{name}" if name in ("health", "metrics") else "/unknown"
@@ -1301,9 +1368,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
             )
         given = self.headers.get("Authorization", "").encode("utf-8", errors="surrogateescape")
-        if not hmac.compare_digest(
-            given, f"Bearer {server.token}".encode("utf-8", errors="surrogateescape")
-        ):
+        expected = (
+            server._bearer_expected
+            if getattr(server, "_bearer_token", None) == server.token
+            else f"Bearer {server.token}".encode("utf-8", errors="surrogateescape")
+        )
+        if not hmac.compare_digest(given, expected):
             server._record_auth_failure(peer)
             return _reject_unauth(UNAUTHORIZED, "a valid bearer token is required", 401)
         # A success must not erase the peer's failure count: peer is the
@@ -1343,7 +1413,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         # non-POST lane: /health and /metrics are GET/HEAD resources (405 on
         # POST), and a name outside the ops has no resource at all (404).
         # An encoding refusal must not mask either outcome.
-        _path = urlsplit(self.path).path
+        _path = self._url_path()
         if _path in ("/health", "/metrics"):
             self._send(
                 405,
@@ -1597,8 +1667,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 return
             chunks.append(chunk)
             remaining -= len(chunk)
-        body = b"".join(chunks)
-        if not self._idempotency_gate(server, urlsplit(self.path).path.removeprefix("/"), body):
+        body = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+        op_name = self._url_path().removeprefix("/")
+        if not self._idempotency_gate(server, op_name, body):
             return
         answered = threading.Event()
         watcher = threading.Thread(
@@ -1615,9 +1686,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         replied = REPLY_HEADERS_VAR.set(headers)
         watcher.start()
         try:
-            status, reply = server.answer(
-                server.config, urlsplit(self.path).path.removeprefix("/"), body
-            )
+            status, reply = server.answer(server.config, op_name, body)
         except _EXITS:
             self._abandon_idempotency()
             raise
@@ -1673,11 +1742,10 @@ class OpsHandler(BaseHTTPRequestHandler):
         # probe and ``_record_answer`` failed only the inner one, leaving
         # the outer 5xx probe green.  Reuse it like _traced does.
         server = typing.cast("OpsServer", self.server)
-        name = urlsplit(self.path).path.removeprefix("/")
+        url_path = self._url_path()
+        name = url_path.removeprefix("/")
         route = (
-            f"/{name}"
-            if name in server.ops or urlsplit(self.path).path in ("/health", "/metrics")
-            else "/unknown"
+            f"/{name}" if name in server.ops or url_path in ("/health", "/metrics") else "/unknown"
         )
         method = self.command or "GET"
         self._traced(method, lambda: self._not_post_inner(server), route=route)
@@ -1693,9 +1761,10 @@ class OpsHandler(BaseHTTPRequestHandler):
         # Identity refused (406): only /health and /metrics have a GET/HEAD
         # representation; an unknown path keeps its 404 and a wrong method
         # on a served op keeps its 405, like the dashboard's routing.
+        path = self._url_path()
         if (
             self.command in ("GET", "HEAD")
-            and urlsplit(self.path).path in ("/health", "/metrics")
+            and path in ("/health", "/metrics")
             and identity_refused(self.headers.get("Accept-Encoding", ""))
         ):
             self._refuse(
@@ -1705,7 +1774,6 @@ class OpsHandler(BaseHTTPRequestHandler):
                 {"Vary": "Accept-Encoding"},
             )
             return
-        path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
             _export_stats = telemetry.export_stats()
