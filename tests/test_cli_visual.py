@@ -91,6 +91,26 @@ def test_configure_rich_utils_wraps_once_under_concurrency(
     monkeypatch.setattr(cli, "_rich_utils_configured", True)
 
 
+def test_configure_rich_utils_reentrant_on_configuring_thread() -> None:
+    # _configure_rich_utils holds _invocation_lock while publishing the
+    # rich_show hook; the hook's context-less branch re-acquires the same
+    # lock on that thread. A plain Lock self-deadlocks there.
+    import threading
+
+    import rebrew.cli as cli
+
+    done = threading.Event()
+
+    def run() -> None:
+        with cli._invocation_lock:
+            cli._configure_rich_utils()
+        done.set()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    assert done.wait(timeout=10), "_configure_rich_utils deadlocked on its configuring thread"
+
+
 def _console(monkeypatch: pytest.MonkeyPatch, module: object) -> StringIO:
     buf = StringIO()
     monkeypatch.setattr(

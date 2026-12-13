@@ -779,7 +779,16 @@ _invocation_no_input = False
 #: and unserialized ``sys.stderr.write`` tears the JSON envelope. Also guards
 #: the rich globals below (``_configure_rich_utils`` runs on whichever
 #: thread formats help/errors first).
-_invocation_lock = threading.Lock()
+#:
+#: Reentrant: ``_configure_rich_utils`` holds this lock while it publishes
+#: ``rich_show``, and that hook re-acquires it to read
+#: ``_invocation_leaf_ctx`` when it formats a context-less error on the same
+#: thread — a plain ``Lock`` self-deadlocks that interleaving (the hook is
+#: installed with the lock held, so the first context-less error on the
+#: configuring thread hangs). Every holder is a save/restore or
+#: check-then-write on invocation globals for its own thread's invocation,
+#: so same-thread re-entry is the intended nesting, not a second owner.
+_invocation_lock = threading.RLock()
 
 
 def _help_unknown_is_json_invocation() -> bool:
