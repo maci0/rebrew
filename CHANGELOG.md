@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.154.0] - 2026-12-13
+
 - **Fixed:** Preserve commas and quotes when reading rich-format symbol exports.
 
 - **Perf:** Full-stack CPU, memory, CLI startup, and `unshare`/`wibo` compilation pipeline optimizations across Waves 3–12 (`6cf6c979..cbd4fa73`, benchmarked against `guild-rebrew` 5,291-TU repo): private bounded `tmpfs` overlay in `unshare_runner.c` (unlocking overlayfs hosts), zero-bundle `--config-fd` `memfd` + `posix_spawn` warm `--serve` (1.39ms min / 1.58ms median), 38x `prepare_backend` memo, in-process `warm_session_scope` + `batch_image_admission` + `include_cache_scope` wired across `verify`/`test`/`match`/`GA`/`sweep`/`climb`/`qual_sweep`, 165x warm-session image admission RPC (46.5ms -> 0.28ms), direct `/usr/local/bin/wibo` exec for MSVC & Borland, zero-Typer `rebrew build driver` fast dispatch + 3.94x lighter `toolchain` import (0 `typer`/`metadata.bindings` modules, saving ~22+ min on 5,291-TU CMake/Ninja builds), 64-TU `precompile_batch` flat staging + 12-TU GA batch compile + search-only MSVC PCH (`/Yc`/`/Yu`) with clean winner re-verify, `CompileCache` reader-count lock + `ServiceGate` `httpx` pooling, 7.2x–10.6x faster `guild-rebrew` scoped compile prep (0.177–0.185 ms/TU), 12.1x `catalog_grid`, 10.3x `cfg_blocks`, 4.7x `rebrew --help` (43ms), 6.7x `rebrew status --help` (55ms, -66% RSS), 4.1x `scan_files(5291)`, and 1.71–2.06x 35.5MB `RBM1` MessagePack slim metadata loads.
