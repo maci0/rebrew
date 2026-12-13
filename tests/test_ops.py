@@ -3690,7 +3690,12 @@ class TestReconstructionOps:
         kinds = {entry["path"]: entry["kinds"] for entry in manifest}
         assert all(value and set(value) <= set(SITE_DATA_KINDS) for value in kinds.values())
         for path, value in kinds.items():
-            base = path.removesuffix(".gz").removesuffix(".br").removesuffix(".zst")
+            base = (
+                path.removesuffix(".gz")
+                .removesuffix(".br")
+                .removesuffix(".zst")
+                .removesuffix(".deflate")
+            )
             expected = (
                 ["call_graph"]
                 if base in {"graph.html", "adjacency.txt", "callgraph.mmd"}
