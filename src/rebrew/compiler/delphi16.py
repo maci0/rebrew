@@ -91,9 +91,10 @@ _SANDBOX_KEEP = 4
 def _sweep_stale_sandboxes(base: Path, *, keep: Path) -> None:
     """Remove older ``delphi16-build-*`` siblings of *keep* below *base*.
 
-    Only the default reused base is swept (``workdir=None``): an explicit
-    *workdir* is caller-owned and its retained results are that caller's
-    to remove. *keep* is the newest result and is never removed here.
+    Both the default reused base and an explicit *workdir* are swept:
+    a long-lived caller looping ``compile_ne`` over either retains one
+    tree per call otherwise. *keep* is the newest result and is never
+    removed here.
     """
     try:
         siblings = [p for p in base.glob("delphi16-build-*") if p.is_dir() and p != keep]
@@ -142,8 +143,8 @@ def compile_ne(
     Each call gets a fresh input/output directory below workdir, so old
     executables, maps and compiled units cannot satisfy a failed build. The
     returned paths lie in that directory and stay until the caller removes
-    it (the default reused base keeps only the newest few results, then
-    sweeps older ones; pass workdir to retain a result indefinitely).
+    it (only the newest few results under either base are kept, then older
+    ones are swept; the just-returned result is never swept).
     -B always rebuilds source units. map_file adds -GS to the same invocation,
     preserving every other switch and requiring a newly produced map.
 
@@ -238,8 +239,12 @@ def compile_ne(
     except BaseException:
         _discard_sandbox(sandbox)
         raise
-    if workdir is None:
-        _sweep_stale_sandboxes(base, keep=sandbox)
+    # Bound both bases: the default reused base and an explicit workdir a
+    # long-lived caller loops over (verify/ops) alike. Without this the
+    # explicit case retained one full sandbox per call for the process
+    # lifetime; only the newest _SANDBOX_KEEP results stay, and the one
+    # just returned is never swept from under its caller.
+    _sweep_stale_sandboxes(base, keep=sandbox)
     return Delphi16Result(executable, functions, log, map_path, [*flags, staged_name])
 
 

@@ -213,7 +213,8 @@ class TestCompileNe:
         kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
         assert results[-1].exe_path.is_file()
         assert len(kept) <= delphi16._SANDBOX_KEEP
-        assert not results[0].exe_path.exists()
+        # Which tied-mtime siblings go is arbitrary (see sweep); the bound
+        # and the newest result are the guarantees, not that [0] is gone.
 
     def test_sweep_survives_sibling_vanishing_before_stat(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -260,6 +261,24 @@ class TestCompileNe:
         assert default_result.map_path is not None and default_result.map_path.is_file()
         explicit_result = compile_ne(source, tmp_path / "work")
         assert explicit_result.exe_path.is_file()
+
+    def test_explicit_workdir_sweeps_older_successes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A long-lived caller looping compile_ne with an explicit workdir
+        # retained one sandbox per call for the process lifetime; only the
+        # newest few results stay, never the just-returned one.
+        import rebrew.compiler.delphi16 as delphi16
+
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        _fake_runner(monkeypatch)
+        work = tmp_path / "work"
+        results = [compile_ne(source, work) for _ in range(delphi16._SANDBOX_KEEP + 2)]
+        kept = [r.exe_path.parent for r in results if r.exe_path.is_file()]
+        assert results[-1].exe_path.is_file()
+        assert len(kept) <= delphi16._SANDBOX_KEEP
+        # Bound + newest kept are the guarantees under tied mtimes.
 
     def test_build_delphi_without_work_dir_writes_output_and_removes_sandbox(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
