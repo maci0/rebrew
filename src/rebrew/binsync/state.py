@@ -59,6 +59,14 @@ log = logging.getLogger(__name__)
 
 _NOTE_PREFIX = "[rebrew:note]"
 _GHIDRA_PREFIX = "[rebrew:ghidra]"
+_EMPTY_DICT: dict[str, Any] = {}
+
+
+def _fast_parse_int(value: Any) -> int | None:
+    """Fast-path exact ``int`` before falling back to :func:`try_parse_int`."""
+    if type(value) is int:
+        return value
+    return try_parse_int(value)
 
 
 def _sync_identity(key: str) -> tuple[str, str, int] | None:
@@ -105,19 +113,20 @@ def _sync_metadata_entry(
     copies had drifted on which store a kind reads.
     """
     if kind == "function":
-        if caches["function"] is None:
+        entries = caches["function"]
+        if entries is None:
             from rebrew.metadata.functions import load_metadata
 
-            caches["function"] = load_metadata(metadata_dir, deepcopy=False)
-        entries = caches["function"]
+            entries = load_metadata(metadata_dir, deepcopy=False)
+            caches["function"] = entries
     else:
-        if caches["data"] is None:
+        entries = caches["data"]
+        if entries is None:
             from rebrew.metadata.data import load_data_metadata
 
-            caches["data"] = load_data_metadata(metadata_dir, deepcopy=False)
-        entries = caches["data"]
-    assert entries is not None
-    return entries.get(metadata_key, {})
+            entries = load_data_metadata(metadata_dir, deepcopy=False)
+            caches["data"] = entries
+    return entries.get(metadata_key, _EMPTY_DICT)
 
 
 def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
@@ -128,10 +137,10 @@ def load_binsync_comments(state_dir: Path) -> dict[int, dict[str, Any]]:
     for comment in serial.load_many(state_dir / serial.COMMENTS_FILE, "comment"):
         if comment.addr is None:
             continue
-        addr = try_parse_int(comment.addr)
+        addr = _fast_parse_int(comment.addr)
         if addr is None:
             continue
-        func_addr = try_parse_int(comment.func_addr) if comment.func_addr is not None else None
+        func_addr = _fast_parse_int(comment.func_addr) if comment.func_addr is not None else None
         out[addr] = {
             "comment": comment.comment or "",
             "func_addr": func_addr,
@@ -161,7 +170,7 @@ def _fold_provenance_comments(
             else:
                 continue
         else:
-            parsed_func = try_parse_int(raw_func)
+            parsed_func = _fast_parse_int(raw_func)
             if parsed_func is None:
                 continue
             func_addr = parsed_func
@@ -204,17 +213,22 @@ def load_binsync_state(
             state_dir,
         )
     else:
-        for toml_path in sorted(funcs_dir.glob("*.toml")):
+        with os.scandir(funcs_dir) as entries_iter:
+            toml_names = sorted(
+                entry.name for entry in entries_iter if entry.name.endswith(".toml")
+            )
+        for name in toml_names:
+            toml_path = funcs_dir / name
             func = serial.load_artifact(toml_path, "function")
             if func is None:
                 continue
             addr = func.addr
             if addr is None:
                 try:
-                    addr = int(toml_path.stem, 16)
+                    addr = int(name[:-5], 16)
                 except ValueError:
                     continue
-            parsed_addr = try_parse_int(addr)
+            parsed_addr = _fast_parse_int(addr)
             if parsed_addr is None:
                 continue
             entry: dict[str, Any] = {}
@@ -225,21 +239,25 @@ def load_binsync_state(
                 entry["prototype"] = prototype.strip()
             # A negative size is sizeless, not an extent: ``or 0`` keeps
             # -3, which downstream size arithmetic reads as a real extent.
-            parsed_func_size = try_parse_int(func.size or 0)
+            raw_size = func.size
+            parsed_func_size = _fast_parse_int(raw_size) if raw_size else 0
             if parsed_func_size is not None and parsed_func_size > 0:
                 entry["size"] = str(parsed_func_size)
-            stack_vars: dict[str, dict[str, Any]] = {}
-            for offset, var in (func.stack_vars or {}).items():
-                parsed_var_size = try_parse_int(var.size or 0)
-                stack_vars[str(offset)] = {
-                    "name": var.name or "",
-                    "type": var.type or "",
-                    "size": parsed_var_size
-                    if parsed_var_size is not None and parsed_var_size >= 0
-                    else 0,
-                }
-            if stack_vars:
-                entry["stack_vars"] = stack_vars
+            raw_stack_vars = func.stack_vars
+            if raw_stack_vars:
+                stack_vars: dict[str, dict[str, Any]] = {}
+                for offset, var in raw_stack_vars.items():
+                    raw_var_size = var.size
+                    parsed_var_size = _fast_parse_int(raw_var_size) if raw_var_size else 0
+                    stack_vars[str(offset)] = {
+                        "name": var.name or "",
+                        "type": var.type or "",
+                        "size": parsed_var_size
+                        if parsed_var_size is not None and parsed_var_size >= 0
+                        else 0,
+                    }
+                if stack_vars:
+                    entry["stack_vars"] = stack_vars
             funcs[parsed_addr] = entry
 
     globals_map: dict[int, dict[str, Any]] = {}
@@ -247,7 +265,7 @@ def load_binsync_state(
         addr = gvar.addr
         if addr is None:
             continue
-        parsed_addr = try_parse_int(addr)
+        parsed_addr = _fast_parse_int(addr)
         if parsed_addr is None:
             continue
         record: dict[str, Any] = {}
@@ -255,7 +273,7 @@ def load_binsync_state(
             record["name"] = gvar.name
         if isinstance(gvar.type, str) and gvar.type.strip():
             record["type"] = gvar.type.strip()
-        parsed_global_size = try_parse_int(gvar.size) if gvar.size is not None else None
+        parsed_global_size = _fast_parse_int(gvar.size) if gvar.size is not None else None
         if parsed_global_size is not None and parsed_global_size >= 0:
             record["size"] = str(parsed_global_size)
         if gvar.size is not None and (parsed_global_size is None or parsed_global_size <= 0):
@@ -311,13 +329,16 @@ def load_binsync_structs(state_dir: Path) -> dict[str, dict[str, object]]:
     structs_dir = state_dir / serial.STRUCTS_DIR
     if not structs_dir.is_dir():
         return structs
-    for toml_path in sorted(structs_dir.glob("*.toml")):
+    with os.scandir(structs_dir) as entries_iter:
+        toml_names = sorted(entry.name for entry in entries_iter if entry.name.endswith(".toml"))
+    for filename in toml_names:
+        toml_path = structs_dir / filename
         struct = serial.load_artifact(toml_path, "struct")
         if struct is None:
             continue
         name = struct.name
         if not isinstance(name, str) or not name.strip():
-            name = toml_path.stem
+            name = filename[:-5]
         members: dict[int, Any] = dict(struct.members or {})
         fields: dict[str, dict[str, object]] = {}
         lines: list[str] = []
@@ -521,6 +542,7 @@ class DeclCache:
 
     files: dict[Path, _DeclFileCacheEntry] = dataclasses.field(default_factory=dict)
     source_paths: Sequence[Path] | None = None
+    _va_index: dict[Path, dict[int, list[SourceBinding]]] = dataclasses.field(default_factory=dict)
 
 
 def global_name_and_type(
@@ -539,7 +561,9 @@ def global_name_and_type(
     if directory is None:
         return None, None
     candidate = Path(directory) / filepath if filepath else None
-    if candidate is not None and candidate.is_file():
+    if candidate is not None and (
+        (cache is not None and candidate in cache.files) or candidate.is_file()
+    ):
         paths: Sequence[Path] = (candidate,)
     elif cache is not None:
         # Batch callers (resolve_global_names/types) share one cache dict
@@ -553,6 +577,7 @@ def global_name_and_type(
         paths = cache.source_paths
     else:
         paths = iter_sources(Path(directory), cfg)
+    cfg_module = getattr(cfg, "module", "")
     for path in paths:
         cached_entry = cache.files.get(path) if cache is not None else None
         if cached_entry is not None:
@@ -566,13 +591,28 @@ def global_name_and_type(
             variables = None
             if cache is not None:
                 cache.files[path] = (bindings, None)
-        matching = [
-            b
-            for b in bindings
-            if b.va == va
-            and b.kind in DATA_KINDS
-            and (not getattr(cfg, "module", "") or b.module == cfg.module)
-        ]
+        if cache is not None:
+            va_map = cache._va_index.get(path)
+            if va_map is None:
+                va_map = {}
+                for b in bindings:
+                    if b.kind in DATA_KINDS:
+                        va_map.setdefault(b.va, []).append(b)
+                cache._va_index[path] = va_map
+            candidates = va_map.get(va)
+            if not candidates:
+                continue
+            matching = (
+                [b for b in candidates if b.module == cfg_module] if cfg_module else candidates
+            )
+        else:
+            matching = [
+                b
+                for b in bindings
+                if b.va == va
+                and b.kind in DATA_KINDS
+                and (not cfg_module or b.module == cfg_module)
+            ]
         if not matching:
             continue
         if variables is None:
@@ -744,6 +784,12 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
         # the mantissa bound is not an exact byte count.
         if value in (None, ""):
             return 0
+        if type(value) is int:
+            if value < 0:
+                raise ValueError(f"expected non-negative size, got {value}")
+            return value
+        if type(value) is str and value.isascii() and value.isdigit():
+            return int(value)
         if isinstance(value, float) and (not value.is_integer() or abs(value) >= 1e15):
             raise ValueError(f"expected int size, got {value!r}")
         parsed = as_metadata_int(value)
@@ -753,25 +799,44 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     if field == "stack_vars":
         # ``try_parse_int(-3) or 0`` keeps -3; a negative stack-var size
         # corrupts frame layout on import.
+        if not value:
+            return {}
         normalized: dict[str, dict[str, Any]] = {}
-        for k, v in (value or {}).items():
+        for k, v in value.items():
             if not isinstance(v, dict):
                 continue
-            size = try_parse_int(v.get("size") or 0)
-            normalized[str(parse_int_literal(str(k)))] = {
+            raw_size = v.get("size")
+            if type(raw_size) is int:
+                size_int = max(raw_size, 0)
+            else:
+                size = try_parse_int(raw_size or 0)
+                size_int = size if size is not None and size >= 0 else 0
+            if type(k) is int:
+                key_str = str(k)
+            elif (
+                type(k) is str
+                and k.isascii()
+                and (k.isdigit() or (len(k) > 1 and k[0] == "-" and k[1:].isdigit()))
+            ):
+                key_str = str(int(k))
+            else:
+                key_str = str(parse_int_literal(str(k)))
+            normalized[key_str] = {
                 "name": v.get("name") or "",
                 "type": v.get("type") or "",
-                "size": size if size is not None and size >= 0 else 0,
+                "size": size_int,
             }
         return normalized
     if field == "comments":
+        if not value:
+            return {}
         return {
-            f"0x{parse_int_literal(str(k)):08x}": (
+            f"0x{(k if type(k) is int else parse_int_literal(str(k))):08x}": (
                 {**v, "comment": normalize_comment_text(v.get("comment"))}
                 if isinstance(v, dict)
                 else v
             )
-            for k, v in (value or {}).items()
+            for k, v in value.items()
         }
     if field == "note":
         return normalize_comment_text(value)
@@ -790,9 +855,10 @@ def sync_key(kind: str, module: str, va: int) -> str:
 def keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
     """``{va: sync key}`` for the *kind* records, the first key per VA."""
     keys: dict[int, str] = {}
+    prefix = f"{kind}."
     for key in records:
         _, _, va_text = key.rpartition(".")
-        if not key.startswith(f"{kind}.") or not va_text.startswith("0x"):
+        if not key.startswith(prefix) or not va_text.startswith("0x"):
             continue
         try:
             va = int(va_text, 16)
@@ -827,23 +893,36 @@ def local_sync_records(
     data_rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     function_rows = load_metadata(cfg.metadata_dir, deepcopy=False)
     default_module = target_module(cfg)
+    default_nfc = nfc_module(default_module)
+    default_mod_key = preset_module_key(default_module)
+    fn_rules = tuple(
+        (field, attr) for field, (attr, _direction) in SYNC_FIELD_RULES["function"].items()
+    )
+    gl_rules = tuple(
+        (field, attr) for field, (attr, _direction) in SYNC_FIELD_RULES["global"].items()
+    )
     records: dict[str, dict[str, Any]] = {}
     for entry in entries:
         address = getattr(entry, "va", None)
         if address is None:
             continue
-        parsed_va = try_parse_int(address)
+        parsed_va = _fast_parse_int(address)
         if parsed_va is None:
             continue
         va = parsed_va
-        kind = "global" if getattr(entry, "is_data", False) else "function"
+        is_data = bool(getattr(entry, "is_data", False))
+        kind = "global" if is_data else "function"
         module = getattr(entry, "module", "") or default_module
-        key = (nfc_module(module), va)
-        fields = {
-            field: getattr(entry, attr, "")
-            for field, (attr, _direction) in SYNC_FIELD_RULES[kind].items()
-        }
-        if kind == "global":
+        if module == default_module:
+            mod_nfc = default_nfc
+            mod_key = default_mod_key
+        else:
+            mod_nfc = nfc_module(module)
+            mod_key = preset_module_key(module)
+        key = (mod_nfc, va)
+        rules = gl_rules if is_data else fn_rules
+        fields = {field: getattr(entry, attr, "") for field, attr in rules}
+        if is_data:
             row = data_rows.get(key)
             if row:
                 for k in fields:
@@ -866,7 +945,8 @@ def local_sync_records(
                 # a symbol in Ghidra; export reports the prose case.
                 fields["name"] = f"func_{va:08x}"
             # A Ghidra name equal to the own name (decorated or not) is no alternate.
-            if normalize_sync_value("name", fields.get("ghidra")) == normalize_sync_value(
+            ghidra_val = fields.get("ghidra")
+            if ghidra_val and normalize_sync_value("name", ghidra_val) == normalize_sync_value(
                 "name", fields["name"]
             ):
                 fields["ghidra"] = ""
@@ -883,7 +963,7 @@ def local_sync_records(
             else:
                 fields["stack_vars"] = fields.get("stack_vars") or {}
                 fields["comments"] = fields.get("comments") or {}
-        records[sync_key(kind, module, va)] = fields
+        records[f"{kind}.{mod_key}.0x{va:x}"] = fields
     # Callers that already hold a type scan (export/import pass their
     # before-scan) reuse it instead of re-extracting every definition file.
     records.update(type_records if type_records is not None else type_sync_records(cfg))
@@ -911,22 +991,27 @@ def remote_sync_records(
         if comments is None:
             comments = load_binsync_comments(state_dir)
         funcs, globals_ = load_binsync_state(state_dir, comments=comments)
-    local = local or {}
+    local = local or _EMPTY_DICT
     local_keys: dict[tuple[str, str], str] = {}
     for key in local:
-        kind, _, _ = key.partition(".")
-        if kind in ("function", "global") and "." in key:
-            local_keys.setdefault((kind, key.rsplit(".", 1)[1]), key)
-    default_module = target_module(cfg)
+        kind, dot, rest = key.partition(".")
+        if dot and kind in ("function", "global"):
+            local_keys.setdefault((kind, rest.rpartition(".")[2]), key)
+    default_mod_key = preset_module_key(target_module(cfg))
     records: dict[str, dict[str, Any]] = {}
     for kind, source in (("function", funcs), ("global", globals_)):
+        allowed_fields = SYNC_FIELD_RULES[kind]
+        prefix = f"{kind}.{default_mod_key}."
         for va, entry in source.items():
-            key = local_keys.get((kind, f"0x{va:x}"), sync_key(kind, default_module, va))
-            records[key] = {k: v for k, v in entry.items() if k in SYNC_FIELD_RULES[kind]}
+            va_hex = f"0x{va:x}"
+            key = local_keys.get((kind, va_hex))
+            if key is None:
+                key = f"{prefix}{va_hex}"
+            records[key] = {k: v for k, v in entry.items() if k in allowed_fields}
     function_records: dict[str, list[dict[str, Any]]] = {}
     for key, fields in records.items():
         if key.startswith("function."):
-            function_records.setdefault(key.rsplit(".", 1)[1], []).append(fields)
+            function_records.setdefault(key.rpartition(".")[2], []).append(fields)
     loaded_comments = comments if comments is not None else load_binsync_comments(state_dir)
     for addr, comment in loaded_comments.items():
         text = str(comment.get("comment") or "")
@@ -934,13 +1019,16 @@ def remote_sync_records(
             continue
         owner = comment.get("func_addr")
         # bool is an int subclass; True must not attach a comment at VA 1.
-        if isinstance(owner, bool) or not isinstance(owner, int):
+        if type(owner) is not int:
             continue
-        for fields in function_records.get(f"0x{owner:x}", []):
-            fields.setdefault("comments", {})[f"0x{addr:08x}"] = {
-                "comment": text,
-                "func_addr": owner,
-            }
+        targets = function_records.get(f"0x{owner:x}")
+        if targets:
+            addr_key = f"0x{addr:08x}"
+            for fields in targets:
+                fields.setdefault("comments", {})[addr_key] = {
+                    "comment": text,
+                    "func_addr": owner,
+                }
     if structs is None and enums is None and typedefs is None:
         records.update(incoming_type_records(state_dir))
     else:
@@ -954,7 +1042,7 @@ def records_hash(records: dict[str, dict[str, Any]]) -> str:
     """Stable SHA256 of the canonical integration projection; excludes edit stamps."""
     normalized: dict[str, dict[str, Any]] = {}
     for key, fields in records.items():
-        kind = key.split(".", 1)[0]
+        kind = key.partition(".")[0]
         normalized[key] = {
             field: normalize_sync_value(field, value, kind=kind) for field, value in fields.items()
         }
@@ -969,28 +1057,37 @@ def artifact_hash(state_dir: Path) -> str:
     """Hash artifact paths and content, including removals, excluding sync bookkeeping."""
 
     digest = hashlib.sha256()
-    entries: list[tuple[Path, Path]] = []
+    entries: list[tuple[tuple[str, ...], str, str]] = []
     if state_dir.is_dir():
-        for dirpath, dirnames, filenames in os.walk(state_dir):
-            dirnames[:] = [d for d in dirnames if d != ".git"]
-            base = Path(dirpath)
-            for filename in filenames:
-                if filename.endswith(".toml") and filename != "manifest.toml":
-                    full = base / filename
-                    entries.append((full.relative_to(state_dir), full))
+        stack: list[tuple[str, tuple[str, ...], str]] = [(os.fspath(state_dir), (), "")]
+        while stack:
+            dirpath, rel_parts, rel_prefix = stack.pop()
+            try:
+                with os.scandir(dirpath) as it:
+                    for entry in it:
+                        name = entry.name
+                        if entry.is_dir(follow_symlinks=True):
+                            if name != ".git" and not entry.is_symlink():
+                                stack.append(
+                                    (entry.path, (*rel_parts, name), f"{rel_prefix}{name}/")
+                                )
+                        elif name.endswith(".toml") and name != "manifest.toml":
+                            entries.append(((*rel_parts, name), f"{rel_prefix}{name}", entry.path))
+            except OSError:
+                continue
     entries.sort(key=lambda item: item[0])
-    for relative, path in entries:
-        name = relative.as_posix().encode("utf-8", errors="surrogateescape")
-        digest.update(len(name).to_bytes(8, "big") + name)
+    for _rel_parts, rel_posix, full_path in entries:
+        name_bytes = rel_posix.encode("utf-8", errors="surrogateescape")
+        digest.update(len(name_bytes).to_bytes(8, "big") + name_bytes)
         try:
-            size = path.stat().st_size
-            digest.update(size.to_bytes(8, "big"))
             # Streamed: read_bytes() pinned each artifact whole only to hash it.
-            with path.open("rb") as stream:
+            with Path(full_path).open("rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                digest.update(size.to_bytes(8, "big"))
                 while chunk := stream.read(1024 * 1024):
                     digest.update(chunk)
         except OSError as exc:
-            raise OSError(f"cannot hash BinSync artifact {path}: {exc}") from exc
+            raise OSError(f"cannot hash BinSync artifact {full_path}: {exc}") from exc
     return digest.hexdigest()
 
 
@@ -1063,11 +1160,8 @@ def _dump_baseline_toml(doc: dict[str, Any]) -> str:
         return tomlkit.dumps(doc)
 
 
-def load_sync_baseline(
-    cfg: ProjectConfig, state_dir: Path, *, binary_hash: str | None = None
-) -> dict[str, dict[str, Any]]:
-    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
-    path = sync_baseline_path(cfg, state_dir)
+def _load_sync_baseline_at(path: Path, expected_hash: str) -> dict[str, dict[str, Any]]:
+    """Load acknowledged values from an already-resolved baseline *path*."""
     # read_toml_text (utf-8-sig): tomllib.load rejects a BOM a Windows
     # editor may have added to the baseline sidecar.
     try:
@@ -1083,7 +1177,6 @@ def load_sync_baseline(
             raise ValueError(f"invalid sync baseline {path}") from exc
     if doc.get("format") != 1 or not isinstance(doc.get("records"), dict):
         raise ValueError(f"invalid sync baseline {path}")
-    expected_hash = binary_identity(cfg) if binary_hash is None else binary_hash
     if doc.get("binary_hash", "") != expected_hash:
         return {}
     records = doc["records"]
@@ -1091,11 +1184,11 @@ def load_sync_baseline(
         raise ValueError(f"invalid sync baseline records in {path}")
     result = {str(k): dict(v) for k, v in records.items()}
     for key, fields in result.items():
+        if not key.startswith("struct."):
+            continue
         definition = fields.get("definition")
-        if (
-            key.startswith("struct.")
-            and isinstance(definition, dict)
-            and not (type(definition.get("size")) is int and definition["size"] >= 0)
+        if isinstance(definition, dict) and not (
+            type(definition.get("size")) is int and definition["size"] >= 0
         ):
             # Old baselines shared only the member extent, without tail padding.
             # A bool or negative size is damaged, not an extent: bool is an
@@ -1116,6 +1209,15 @@ def load_sync_baseline(
             )
             fields["definition"] = {"size": extent, "members": definition}
     return result
+
+
+def load_sync_baseline(
+    cfg: ProjectConfig, state_dir: Path, *, binary_hash: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """Load acknowledged values; reject damaged sidecars and discard a foreign binary."""
+    path = sync_baseline_path(cfg, state_dir)
+    expected_hash = binary_identity(cfg) if binary_hash is None else binary_hash
+    return _load_sync_baseline_at(path, expected_hash)
 
 
 def sync_action(
@@ -1192,12 +1294,13 @@ def acknowledge_sync(
     path.parent.mkdir(parents=True, exist_ok=True)
     binary = binary_identity(cfg)
     with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
-        baseline = load_sync_baseline(cfg, state_dir, binary_hash=binary)
+        baseline = _load_sync_baseline_at(path, binary)
         changed = False
         for key in local.keys() & remote.keys():
-            kind = key.split(".", 1)[0]
+            kind = key.partition(".")[0]
             local_fields = local[key]
             remote_fields = remote[key]
+            entry = baseline.get(key)
             for field, local_val in local_fields.items():
                 remote_val = remote_fields.get(field)
                 left = normalize_sync_value(field, local_val, kind=kind)
@@ -1206,9 +1309,9 @@ def acknowledge_sync(
                     or (type(local_val) is type(remote_val) and local_val == remote_val)
                     or left == normalize_sync_value(field, remote_val, kind=kind)
                 ):
-                    entry = baseline.get(key)
                     if entry is None:
-                        baseline[key] = {field: left}
+                        entry = {field: left}
+                        baseline[key] = entry
                         changed = True
                     elif field not in entry or entry[field] != left:
                         entry[field] = left
@@ -1237,11 +1340,12 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
     path = sync_baseline_path(cfg, peer_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _sync_baseline_thread_lock(path), file_lock(path.with_suffix(".lock")):
-        baseline = load_sync_baseline(cfg, peer_dir, binary_hash=binary)
+        baseline = _load_sync_baseline_at(path, binary)
         changed = False
         for key in present & own.keys():
-            merged = {**own[key], **baseline.get(key, {})}
-            if baseline.get(key) != merged:
+            existing = baseline.get(key)
+            merged = {**own[key], **(existing or _EMPTY_DICT)}
+            if existing != merged:
                 baseline[key] = merged
                 changed = True
         if changed:
@@ -1249,15 +1353,22 @@ def seed_peer_baseline(cfg: ProjectConfig, state_dir: Path, peer_dir: Path) -> N
             atomic_write_locked(path, _dump_baseline_toml(doc))
 
 
+def _dir_has_toml(directory: Path) -> bool:
+    """True when *directory* exists and contains at least one ``*.toml`` entry."""
+    try:
+        with os.scandir(directory) as it:
+            return any(entry.name.endswith(".toml") for entry in it)
+    except OSError:
+        return False
+
+
 def has_state_data(state_dir: Path) -> bool:
     """True when *state_dir* carries any artifact beyond ``metadata.toml``."""
     from rebrew.binsync import serial
 
-    funcs = state_dir / serial.FUNCTIONS_DIR
-    structs = state_dir / serial.STRUCTS_DIR
     return (
-        (funcs.is_dir() and any(funcs.glob("*.toml")))
-        or (structs.is_dir() and any(structs.glob("*.toml")))
+        _dir_has_toml(state_dir / serial.FUNCTIONS_DIR)
+        or _dir_has_toml(state_dir / serial.STRUCTS_DIR)
         or any(
             (state_dir / name).is_file()
             for name in (
@@ -1324,17 +1435,20 @@ def sync_health(
     local_hash = records_hash(local)
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
-    baseline = load_sync_baseline(cfg, state_dir, binary_hash=binary)
+    baseline_path = sync_baseline_path(cfg, state_dir)
+    baseline = _load_sync_baseline_at(baseline_path, binary)
     counts = dict.fromkeys(("push", "pull", "conflict", "unbased", "deletion_required"), 0)
     items: list[dict[str, Any]] = []
-    for key in sorted(local.keys() | remote.keys()):
-        if peer and key not in remote:
-            continue
-        kind = key.split(".", 1)[0]
-        left, right = local.get(key, {}), remote.get(key, {})
-        base = baseline.get(key, {})
+    all_keys = sorted(remote.keys()) if peer else sorted(local.keys() | remote.keys())
+    for key in all_keys:
+        kind = key.partition(".")[0]
+        left = local.get(key, _EMPTY_DICT)
+        right = remote.get(key, _EMPTY_DICT)
+        base = baseline.get(key, _EMPTY_DICT)
         for field, (_attr, direction) in SYNC_FIELD_RULES[kind].items():
-            action = sync_action(field, left.get(field), right.get(field), base, kind=kind)
+            left_val = left.get(field)
+            right_val = right.get(field)
+            action = sync_action(field, left_val, right_val, base, kind=kind)
             if action == "same":
                 continue
             if direction == "push":
@@ -1347,8 +1461,8 @@ def sync_health(
                     "field": field,
                     "action": action,
                     "direction": direction,
-                    "local": left.get(field),
-                    "remote": right.get(field),
+                    "local": left_val,
+                    "remote": right_val,
                 }
             )
     stale_verification: list[str] = []
@@ -1375,13 +1489,18 @@ def sync_health(
                 continue
             kind, module, va = parsed
             entry = _sync_metadata_entry(kind, (module, va), metadata_dir, caches)
-            for field, origin in (entry.get("origins") or {}).items():
-                if (
-                    isinstance(origin, dict)
-                    and origin.get("value_hash")
-                    and origin["value_hash"] != sync_value_hash(field, values.get(field), kind=kind)
-                ):
-                    stale_origins.append({"identity": key, "field": field})
+            if not entry:
+                continue
+            origins = entry.get("origins")
+            if origins:
+                for field, origin in origins.items():
+                    if (
+                        isinstance(origin, dict)
+                        and origin.get("value_hash")
+                        and origin["value_hash"]
+                        != sync_value_hash(field, values.get(field), kind=kind)
+                    ):
+                        stale_origins.append({"identity": key, "field": field})
             evidence = entry.get("verification")
             if not isinstance(evidence, dict) or not evidence:
                 continue
@@ -1441,7 +1560,7 @@ def sync_health(
         "stale_origins": stale_origins,
         "pending": counts,
         "items": items,
-        "baseline": str(sync_baseline_path(cfg, state_dir)),
+        "baseline": str(baseline_path),
         "input_hash": local_hash,
         "metadata_schema": FORMAT_VERSION,
         "binary_hash": binary,
@@ -1509,20 +1628,22 @@ def prepare_sync_import(
     safe: set[tuple[int, str]] = set()
     conflicts: list[dict[str, str]] = []
     for key, fields in remote.items():
-        kind, _module_va = key.split(".", 1)
+        kind, _dot, rest = key.partition(".")
         if kind not in {"function", "global"}:
             continue
-        va = int(key.rsplit(".", 1)[1], 16)
+        va = int(rest.rpartition(".")[2], 16)
         target = prepared[0 if kind == "function" else 1][va]
         if "comments" in fields:
             target["comments"] = fields["comments"]
+        rules = SYNC_FIELD_RULES[kind]
+        local_fields = local.get(key, _EMPTY_DICT)
+        base_fields = baseline.get(key, _EMPTY_DICT)
         for field, value in fields.items():
-            if SYNC_FIELD_RULES[kind][field][1] == "push":
+            if rules[field][1] == "push":
                 target.pop(field, None)
                 continue
-            action = sync_action(
-                field, local.get(key, {}).get(field), value, baseline.get(key, {}), kind=kind
-            )
+            local_val = local_fields.get(field)
+            action = sync_action(field, local_val, value, base_fields, kind=kind)
             if action == "pull":
                 safe.add((va, field))
             elif action == "push" or (action == "conflict" and not accept_binsync):
@@ -1531,7 +1652,7 @@ def prepare_sync_import(
                         {
                             "va": f"0x{va:08x}",
                             "field": field,
-                            "local": str(local.get(key, {}).get(field, "")),
+                            "local": str(local_fields.get(field, "")),
                             "binsync": str(value),
                             "action": "conflict",
                         }
@@ -1539,8 +1660,8 @@ def prepare_sync_import(
                 target.pop(field, None)
         # Keep the local label when its incoming name was filtered, so unrelated
         # global type/size changes still reach the existing writer.
-        if "name" not in target and local.get(key, {}).get("name"):
-            target["name"] = local[key]["name"]
+        if "name" not in target and local_fields.get("name"):
+            target["name"] = local_fields["name"]
     return *prepared, safe, conflicts
 
 
@@ -1567,21 +1688,24 @@ def record_sync_origins(
         if parsed is None:
             continue
         kind, module, va = parsed
+        after_fields = after[key]
+        before_fields = before.get(key, _EMPTY_DICT)
         accepted = {}
         for field, value in remote[key].items():
             normalized = normalize_sync_value(field, value, kind=kind)
             if normalized == normalize_sync_value(
-                field, after[key].get(field), kind=kind
-            ) and normalized != normalize_sync_value(
-                field, before.get(key, {}).get(field), kind=kind
-            ):
-                accepted[field] = {**origin, "value_hash": sync_value_hash(field, value, kind=kind)}
+                field, after_fields.get(field), kind=kind
+            ) and normalized != normalize_sync_value(field, before_fields.get(field), kind=kind):
+                value_hash = hashlib.sha256(
+                    json.dumps(normalized, sort_keys=True, ensure_ascii=True).encode("utf-8")
+                ).hexdigest()
+                accepted[field] = {**origin, "value_hash": value_hash}
         if not accepted:
             continue
         # One read-only snapshot per store for the whole reconciliation, not a
         # per-identity getter (re-fingerprint plus row copy each).
         entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
-        origins = dict(entry.get("origins") or {})
+        origins = dict(entry.get("origins") or _EMPTY_DICT)
         if all(origins.get(field) == value for field, value in accepted.items()):
             continue
         origins.update(accepted)
@@ -1601,17 +1725,19 @@ def merge_sync_record(
 ) -> dict[str, Any]:
     """Push local changes while retaining incoming/conflicting native field values."""
 
-    kind = key.split(".", 1)[0]
+    kind = key.partition(".")[0]
+    rules = SYNC_FIELD_RULES[kind]
+    base = baseline.get(key, _EMPTY_DICT)
     result = dict(local)
     for field in local.keys() | remote.keys():
-        if SYNC_FIELD_RULES[kind][field][1] == "push":
+        if rules[field][1] == "push":
             continue
         action = sync_action(
             field,
             local.get(field),
             remote.get(field),
-            baseline.get(key, {}),
-            kind=key.split(".", 1)[0],
+            base,
+            kind=kind,
         )
         if action in {"pull", "conflict", "unbased", "deletion_required"}:
             if field in remote:

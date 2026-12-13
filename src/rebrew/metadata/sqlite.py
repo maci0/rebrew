@@ -516,8 +516,8 @@ _BACKUP_TABLES = frozenset(
 )
 
 
-def _allowed_schema_objects() -> set[tuple[str, str]]:
-    return {
+_ALLOWED_SCHEMA_OBJECTS: frozenset[tuple[str, str]] = frozenset(
+    {
         ("table", "metadata_documents"),
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
         ("index", _ROOT_INDEX_NAME),
@@ -526,13 +526,21 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
         ("index", "sqlite_autoindex_metadata_documents_1"),
         ("trigger", _SHA256_TRIGGER_NAME),
     }
+)
+
+
+def _allowed_schema_objects() -> set[tuple[str, str]]:
+    return set(_ALLOWED_SCHEMA_OBJECTS)
 
 
 def _table_ddl_matches(connection: sqlite3.Connection, expected_ddl: str) -> bool:
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
     ).fetchone()
-    return row is not None and " ".join(str(row[0]).split()) == expected_ddl
+    if row is None:
+        return False
+    sql = row[0]
+    return sql == expected_ddl or " ".join(str(sql).split()) == expected_ddl
 
 
 def _schema_objects(connection: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -545,12 +553,15 @@ def _schema_objects(connection: sqlite3.Connection) -> list[tuple[str, str]]:
 
 def _indexes_match(connection: sqlite3.Connection, expected: dict[str, str]) -> bool:
     indexes = {
-        str(name): " ".join(str(sql).split())
+        str(name): sql
         for name, sql in connection.execute(
             "SELECT name, sql FROM sqlite_master WHERE type='index'"
         ).fetchall()
     }
-    return all(indexes.get(name) == ddl for name, ddl in expected.items())
+    return all(
+        (raw := indexes.get(name)) == ddl or " ".join(str(raw).split()) == ddl
+        for name, ddl in expected.items()
+    )
 
 
 def _expected_indexes(
@@ -571,6 +582,116 @@ def _expected_indexes(
     return expected
 
 
+_CURRENT_EXPECTED_INDEXES: dict[str, str] = _expected_indexes(
+    with_root=True, with_null_sha=True, with_path_sha=True
+)
+
+#: Exact file + SQLite header identity for DELETE-journal databases at rest:
+#: ``(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns, change_counter,
+#: schema_cookie, user_version)``.  SQLite increments ``header[24:28]`` on
+#: every commit (even within one mtime tick) and ``header[40:44]`` on every
+#: DDL; stat fields catch raw file overwrites and replacements.
+type _SqliteFileToken = tuple[int, int, int, int, int, bytes, bytes, bytes]
+#: Schema-only subset excluding ``st_ctime_ns`` (``chmod(0o644)`` updates ctime
+#: without changing file contents or SQLite header cookies).
+type _SqliteSchemaToken = tuple[int, int, int, int, bytes, bytes, bytes]
+
+
+def _sqlite_file_token(location: Path) -> _SqliteFileToken | None:
+    """Read stat + 64-byte SQLite header for a DELETE-mode DB with no hot journal."""
+    try:
+        fd = os.open(location, os.O_RDONLY)
+        try:
+            st = os.fstat(fd)
+            header = os.read(fd, 64)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    if len(header) != 64 or header[:16] != b"SQLite format 3\x00" or header[18:20] != b"\x01\x01":
+        return None
+    journal = location.with_name(location.name + "-journal")
+    try:
+        if journal.stat().st_size != 0:
+            return None
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    return (
+        st.st_dev,
+        st.st_ino,
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+        header[24:28],
+        header[40:44],
+        header[60:64],
+    )
+
+
+def _schema_token_from_file_token(token: _SqliteFileToken) -> _SqliteSchemaToken:
+    return (token[0], token[1], token[2], token[3], token[5], token[6], token[7])
+
+
+_VERIFIED_SCHEMAS: OrderedDict[str, _SqliteSchemaToken] = OrderedDict()
+_VERIFIED_SCHEMAS_MAX = 16
+_VERIFIED_SCHEMAS_LOCK = threading.Lock()
+
+
+def _schema_token_is_verified(location_str: str, schema_token: _SqliteSchemaToken) -> bool:
+    with _VERIFIED_SCHEMAS_LOCK:
+        cached = _VERIFIED_SCHEMAS.get(location_str)
+        if cached == schema_token:
+            _VERIFIED_SCHEMAS.move_to_end(location_str)
+            return True
+    return False
+
+
+def _record_verified_schema(location_str: str, schema_token: _SqliteSchemaToken) -> None:
+    with _VERIFIED_SCHEMAS_LOCK:
+        _VERIFIED_SCHEMAS[location_str] = schema_token
+        _VERIFIED_SCHEMAS.move_to_end(location_str)
+        while len(_VERIFIED_SCHEMAS) > _VERIFIED_SCHEMAS_MAX:
+            _VERIFIED_SCHEMAS.popitem(last=False)
+
+
+class _StatCacheEntry:
+    __slots__ = ("digests", "doc_keys", "named", "token")
+
+    def __init__(self, token: _SqliteFileToken) -> None:
+        self.token = token
+        self.digests: dict[str, str | None] = {}
+        self.named: dict[str, Any] = {}
+        self.doc_keys: dict[str, tuple[int, str] | None] = {}
+
+
+_SQLITE_STAT_CACHE: OrderedDict[str, _StatCacheEntry] = OrderedDict()
+_SQLITE_STAT_CACHE_MAX = 8
+_SQLITE_STAT_CACHE_LOCK = threading.Lock()
+
+
+def _get_stat_cache_entry(location_str: str, token: _SqliteFileToken) -> _StatCacheEntry | None:
+    with _SQLITE_STAT_CACHE_LOCK:
+        entry = _SQLITE_STAT_CACHE.get(location_str)
+        if entry is not None and entry.token == token:
+            _SQLITE_STAT_CACHE.move_to_end(location_str)
+            return entry
+    return None
+
+
+def _ensure_stat_cache_entry(location_str: str, token: _SqliteFileToken) -> _StatCacheEntry:
+    with _SQLITE_STAT_CACHE_LOCK:
+        entry = _SQLITE_STAT_CACHE.get(location_str)
+        if entry is None or entry.token != token:
+            entry = _StatCacheEntry(token)
+            _SQLITE_STAT_CACHE[location_str] = entry
+        _SQLITE_STAT_CACHE.move_to_end(location_str)
+        while len(_SQLITE_STAT_CACHE) > _SQLITE_STAT_CACHE_MAX:
+            _SQLITE_STAT_CACHE.popitem(last=False)
+        return entry
+
+
 def _allowed_v6_objects() -> set[tuple[str, str]]:
     return {
         ("table", "metadata_documents"),
@@ -584,16 +705,20 @@ def _reject_extra_schema_objects(
 ) -> None:
     # ``_schema_objects`` compares the prefix literally (see there).
     objects = _schema_objects(connection)
-    allowed = _allowed_schema_objects()
-    if [obj for obj in objects if obj not in allowed]:
+    if [obj for obj in objects if obj not in _ALLOWED_SCHEMA_OBJECTS]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
 
 
 def _check_database_schema(
-    connection: sqlite3.Connection, location: Path, *, allow_unprovisioned: bool = False
+    connection: sqlite3.Connection,
+    location: Path,
+    *,
+    allow_unprovisioned: bool = False,
+    version: int | None = None,
 ) -> bool:
     """Validate the Rebrew schema, or return False for an allowed empty database."""
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version is None:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
     if allow_unprovisioned and version == 0:
         # A first writer can commit between statements. Read both values from
         # the same snapshot before deciding whether this file is unprovisioned.
@@ -609,27 +734,26 @@ def _check_database_schema(
     rows = connection.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
     table_ddl: str | None = None
     trigger_ddl: str | None = None
-    indexes: dict[str, str] = {}
-    allowed = _allowed_schema_objects()
+    indexes: dict[str, str | None] = {}
     for obj_type, name, sql in rows:
-        name_str = str(name)
-        if not name_str.startswith("sqlite_") and (obj_type, name_str) not in allowed:
+        name_str = name if type(name) is str else str(name)
+        if (
+            not name_str.startswith("sqlite_")
+            and (obj_type, name_str) not in _ALLOWED_SCHEMA_OBJECTS
+        ):
             raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
         if obj_type == "table" and name_str == "metadata_documents":
-            table_ddl = " ".join(str(sql).split())
+            table_ddl = sql if sql == _EXPECTED_DDL else " ".join(str(sql).split())
         elif obj_type == "index":
-            indexes[name_str] = " ".join(str(sql).split())
+            indexes[name_str] = sql
         elif obj_type == "trigger" and name_str == _SHA256_TRIGGER_NAME:
-            trigger_ddl = " ".join(str(sql).split())
+            trigger_ddl = sql if sql == _SHA256_TRIGGER_DDL else " ".join(str(sql).split())
     if table_ddl != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    if not all(
-        indexes.get(name) == ddl
-        for name, ddl in _expected_indexes(
-            with_root=True, with_null_sha=True, with_path_sha=True
-        ).items()
-    ):
-        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    for name, ddl in _CURRENT_EXPECTED_INDEXES.items():
+        raw = indexes.get(name)
+        if raw != ddl and " ".join(str(raw).split()) != ddl:
+            raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     if trigger_ddl != _SHA256_TRIGGER_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
@@ -1477,6 +1601,8 @@ class SqliteStore:
 
     def _open_reader(self) -> sqlite3.Connection | None:
         """Open a checked read-only connection, or return None before the first commit."""
+        location_str = str(self.location)
+        pre_token = _sqlite_file_token(self.location)
         connection = sqlite3.connect(_sqlite_ro_uri(self.location), uri=True, timeout=30)
         try:
             try:
@@ -1490,30 +1616,58 @@ class SqliteStore:
                 with self.transaction():
                     pass
                 apply_connection_pragmas(connection)
-            try:
-                if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
-                    connection.close()
-                    return None
-            except sqlite3.OperationalError as exc:
-                # A writer killed mid-transaction left a hot journal, which only
-                # a read-write connection can roll back.
-                if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
-                    raise
-                with self.transaction():
-                    pass
-                self._check_schema(connection)
-            except MetadataStorageError:
-                # 6.24.0 (user_version 1, legacy DDL), v2 (no path-tail
-                # index), v3 (no canonical-key CHECK), v4 (no trailing-segment
-                # tests) and v5 (no type guards) databases upgrade in place on
-                # first access, even reads: the read-only check rejects them,
-                # so upgrade via the write path and retry the read.
-                if not _is_upgradable(self.location):
-                    raise
-                with self.transaction():
-                    pass
-                connection.execute("PRAGMA busy_timeout = 30000")
-                self._check_schema(connection)
+            schema_already_ok = False
+            if pre_token is not None and _schema_token_is_verified(
+                location_str, _schema_token_from_file_token(pre_token)
+            ):
+                try:
+                    ver, sver = connection.execute(
+                        "SELECT user_version, schema_version "
+                        "FROM pragma_user_version, pragma_schema_version"
+                    ).fetchone()
+                    schema_already_ok = ver == _SCHEMA_VERSION and sver == int.from_bytes(
+                        pre_token[6], "big"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                        raise
+                    with self.transaction():
+                        pass
+                    self._check_schema(connection)
+                    schema_already_ok = True
+            if not schema_already_ok:
+                try:
+                    if not _check_database_schema(
+                        connection, self.location, allow_unprovisioned=True
+                    ):
+                        connection.close()
+                        return None
+                    if pre_token is not None and (
+                        int.from_bytes(pre_token[7], "big") == _SCHEMA_VERSION
+                    ):
+                        _record_verified_schema(
+                            location_str, _schema_token_from_file_token(pre_token)
+                        )
+                except sqlite3.OperationalError as exc:
+                    # A writer killed mid-transaction left a hot journal, which only
+                    # a read-write connection can roll back.
+                    if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                        raise
+                    with self.transaction():
+                        pass
+                    self._check_schema(connection)
+                except MetadataStorageError:
+                    # 6.24.0 (user_version 1, legacy DDL), v2 (no path-tail
+                    # index), v3 (no canonical-key CHECK), v4 (no trailing-segment
+                    # tests) and v5 (no type guards) databases upgrade in place on
+                    # first access, even reads: the read-only check rejects them,
+                    # so upgrade via the write path and retry the read.
+                    if not _is_upgradable(self.location):
+                        raise
+                    with self.transaction():
+                        pass
+                    connection.execute("PRAGMA busy_timeout = 30000")
+                    self._check_schema(connection)
         except BaseException:
             connection.close()
             raise
@@ -1545,14 +1699,66 @@ class SqliteStore:
     ) -> dict[str, Any]:
         """Read a committed document without creating a missing database."""
         if not roundtrip:
-            with self._reader() as (connection, _stat, _reader_cache):
+            location_str = str(self.location)
+            in_reading = getattr(_CONNECTIONS, "readers", None) is not None
+            in_tx = self.location in _connections()
+            file_token: _SqliteFileToken | None = None
+            if not in_reading and not in_tx:
+                file_token = _sqlite_file_token(self.location)
+                if file_token is not None:
+                    stat_entry = _get_stat_cache_entry(location_str, file_token)
+                    if stat_entry is not None and self.key in stat_entry.doc_keys:
+                        rev_sha = stat_entry.doc_keys[self.key]
+                        if rev_sha is None:
+                            return {}
+                        hit_key = (location_str, self.key, rev_sha[0], rev_sha[1])
+                        with _SQLITE_PARSED_LOCK:
+                            hit = _SQLITE_PARSED_DOCS.get(hit_key)
+                            if hit is not None:
+                                _SQLITE_PARSED_DOCS.move_to_end(hit_key)
+                        if hit is not None:
+                            doc = cast("dict[str, Any]", clone_plain(hit))
+                            if validate is not None:
+                                validate(doc)
+                            return doc
+            reader_version: _DatabaseVersion | None = None
+            reader_cache_map: dict[str, Any] | None = None
+            read_cache_key = "\0read:" + self.key
+            with self._reader() as (connection, reader_stat, reader_cache):
                 if connection is None:
                     return {}
+                if reader_cache is not None and reader_stat is not None:
+                    reader_version = (
+                        int(connection.execute("PRAGMA data_version").fetchone()[0]),
+                        reader_stat.st_mtime_ns,
+                        reader_stat.st_ctime_ns,
+                        reader_stat.st_size,
+                    )
+                    reader_cache_map = cast("dict[str, Any]", reader_cache)
+                    cached_ref = reader_cache_map.get(read_cache_key)
+                    if cached_ref is not None and cached_ref[0] == reader_version:
+                        rev_sha = cached_ref[1]
+                        if rev_sha is None:
+                            return {}
+                        hit_key = (location_str, self.key, rev_sha[0], rev_sha[1])
+                        with _SQLITE_PARSED_LOCK:
+                            hit = _SQLITE_PARSED_DOCS.get(hit_key)
+                            if hit is not None:
+                                _SQLITE_PARSED_DOCS.move_to_end(hit_key)
+                        if hit is not None:
+                            doc = cast("dict[str, Any]", clone_plain(hit))
+                            if validate is not None:
+                                validate(doc)
+                            return doc
                 row = connection.execute(
                     "SELECT content, revision FROM metadata_documents WHERE path = ?",
                     (self.key,),
                 ).fetchone()
                 if row is None:
+                    if reader_cache_map is not None and reader_version is not None:
+                        reader_cache_map[read_cache_key] = (reader_version, None)
+                    elif file_token is not None:
+                        _ensure_stat_cache_entry(location_str, file_token).doc_keys[self.key] = None
                     return {}
                 if not isinstance(row[0], str) or not isinstance(row[1], int):
                     raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
@@ -1560,12 +1766,20 @@ class SqliteStore:
             with _SQLITE_PARSED_LOCK:
                 cache_populated = bool(_SQLITE_PARSED_DOCS)
             cache_key: tuple[str, str, int, str] | None = None
+            actual_sha: str | None = None
             if cache_populated or clone:
                 # Hash content directly rather than trusting a stored
                 # content_sha256: a hand UPDATE can pair new content with an
                 # old digest, and one SELECT avoids the extra probe query.
                 actual_sha = hashlib.sha256(content.encode("utf-8")).hexdigest()
-                cache_key = (str(self.location), self.key, rev, actual_sha)
+                cache_key = (location_str, self.key, rev, actual_sha)
+                if reader_cache_map is not None and reader_version is not None:
+                    reader_cache_map[read_cache_key] = (reader_version, (rev, actual_sha))
+                elif file_token is not None:
+                    _ensure_stat_cache_entry(location_str, file_token).doc_keys[self.key] = (
+                        rev,
+                        actual_sha,
+                    )
                 if cache_populated:
                     with _SQLITE_PARSED_LOCK:
                         hit = _SQLITE_PARSED_DOCS.get(cache_key)
@@ -1651,11 +1865,22 @@ class SqliteStore:
         A kept reader reuses these exact digests until another connection commits
         or the file changes. Active transactions read their own pending writes.
         """
+        location_str = str(self.location)
+        file_token: _SqliteFileToken | None = None
+        if getattr(_CONNECTIONS, "readers", None) is None and self.location not in _connections():
+            file_token = _sqlite_file_token(self.location)
+            if file_token is not None:
+                stat_entry = _get_stat_cache_entry(location_str, file_token)
+                if stat_entry is not None and name in stat_entry.named:
+                    return cast("_NamedDocuments | None", stat_entry.named[name])
         with self._reader() as (connection, stat, cache):
             if connection is None:
                 return None
             if cache is None or stat is None:
-                return self._read_provisioned_named_digests(connection, name)
+                documents = self._read_provisioned_named_digests(connection, name)
+                if file_token is not None and self.location not in _connections():
+                    _ensure_stat_cache_entry(location_str, file_token).named[name] = documents
+                return documents
             version = (
                 int(connection.execute("PRAGMA data_version").fetchone()[0]),
                 stat.st_mtime_ns,
@@ -1862,6 +2087,14 @@ class SqliteStore:
 
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""
+        location_str = str(self.location)
+        file_token: _SqliteFileToken | None = None
+        if getattr(_CONNECTIONS, "readers", None) is None and self.location not in _connections():
+            file_token = _sqlite_file_token(self.location)
+            if file_token is not None:
+                stat_entry = _get_stat_cache_entry(location_str, file_token)
+                if stat_entry is not None and self.key in stat_entry.digests:
+                    return stat_entry.digests[self.key]
         with self._reader() as (connection, stat, cache):
             if connection is None:
                 return None
@@ -1880,7 +2113,10 @@ class SqliteStore:
                 result = self._read_digest_from(connection)
                 cache_map[cache_key] = (version, result)
                 return result
-            return self._read_digest_from(connection)
+            result = self._read_digest_from(connection)
+            if file_token is not None and self.location not in _connections():
+                _ensure_stat_cache_entry(location_str, file_token).digests[self.key] = result
+            return result
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
@@ -1894,11 +2130,22 @@ class SqliteStore:
                 with self._sqlite_errors():
                     yield
                 return
-            self.location.parent.mkdir(parents=True, exist_ok=True)
-            existed = self.location.exists()
+            location_str = str(self.location)
+            pre_token: _SqliteFileToken | None = None
+            try:
+                st = self.location.stat()
+                existed = True
+            except FileNotFoundError:
+                st = None
+                existed = False
             committed = False
-            if existed:
-                self.location.chmod(0o644)
+            schema_unchanged = False
+            if existed and st is not None:
+                pre_token = _sqlite_file_token(self.location)
+                if (st.st_mode & 0o777) != 0o644:
+                    self.location.chmod(0o644)
+            else:
+                self.location.parent.mkdir(parents=True, exist_ok=True)
             try:
                 with (
                     self._sqlite_errors(),
@@ -1912,7 +2159,10 @@ class SqliteStore:
                     # apply_writer_pragmas).
                     apply_writer_pragmas(connection)
                     connection.execute("BEGIN IMMEDIATE")
-                    version = connection.execute("PRAGMA user_version").fetchone()[0]
+                    version, schema_ver = connection.execute(
+                        "SELECT user_version, schema_version "
+                        "FROM pragma_user_version, pragma_schema_version"
+                    ).fetchone()
                     if version == 0:
                         tables = connection.execute(
                             "SELECT name FROM sqlite_master WHERE type='table'"
@@ -1923,15 +2173,33 @@ class SqliteStore:
                             )
                         connection.execute(_EXPECTED_DDL)
                         _finalize_schema(connection, include_indexes=True)
+                        _check_database_schema(connection, self.location, version=_SCHEMA_VERSION)
+                        pre_schema_ver = connection.execute("PRAGMA schema_version").fetchone()[0]
+                    elif (
+                        version == _SCHEMA_VERSION
+                        and pre_token is not None
+                        and int.from_bytes(pre_token[6], "big") == schema_ver
+                        and _schema_token_is_verified(
+                            location_str, _schema_token_from_file_token(pre_token)
+                        )
+                    ):
+                        pre_schema_ver = schema_ver
                     else:
                         _upgrade_schema(connection, self.location, version)
-                    self._check_schema(connection)
+                        _check_database_schema(
+                            connection,
+                            self.location,
+                            version=version if version == _SCHEMA_VERSION else None,
+                        )
+                        pre_schema_ver = connection.execute("PRAGMA schema_version").fetchone()[0]
                     _track_connection(connection)
                     connections[self.location] = connection
                     try:
                         yield
                         connection.commit()
                         committed = True
+                        post_schema_ver = connection.execute("PRAGMA schema_version").fetchone()[0]
+                        schema_unchanged = post_schema_ver == pre_schema_ver
                     except BaseException:
                         # A rollback failure must not mask the caller's error
                         # (closing drops the transaction anyway); chain it.
@@ -1953,8 +2221,14 @@ class SqliteStore:
                 try:
                     if not existed and not committed:
                         self.location.unlink(missing_ok=True)
-                    elif self.location.exists():
-                        Path(self.location).chmod(0o444)
+                    elif existed or committed:
+                        self.location.chmod(0o444)
+                        if committed and schema_unchanged:
+                            post_token = _sqlite_file_token(self.location)
+                            if post_token is not None:
+                                _record_verified_schema(
+                                    location_str, _schema_token_from_file_token(post_token)
+                                )
                 except OSError as exc:
                     logger.warning(
                         "%s: transaction cleanup failed (committed=%s): %s: %s",

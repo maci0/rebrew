@@ -20,10 +20,13 @@ The layout matches ``binsync.core.state.State.dump``:
 from __future__ import annotations
 
 import logging
+lazy import os
 lazy import re
+lazy import stat
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy import rtoml
 lazy import tomlkit
 
 from rebrew import __version__
@@ -196,6 +199,26 @@ def new_comment(addr: int, func_addr: int, comment: str) -> Any:
 STATE_FILE_MODE = 0o644
 
 
+def _read_utf8_sig(path: Path) -> str:
+    """Read *path* as UTF-8, stripping a leading BOM and normalizing newlines."""
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
+
+
+def _try_rtoml_loads(text: str) -> dict[str, Any] | None:
+    """Fast-path TOML 1.0 parse via rtoml; return None to fall back to declib's parser."""
+    try:
+        parsed = rtoml.loads(text)
+    except rtoml.TomlParsingError, RecursionError, ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def write_state_text(path: Path, text: str) -> None:
     """Write a changed artifact only, preserving mtimes on identical re-exports.
 
@@ -204,18 +227,23 @@ def write_state_text(path: Path, text: str) -> None:
     writes the same files.  An identical file left read-only by an older
     rebrew is made writable without rewriting it.
     """
-    import stat
-
     from rebrew.utils import atomic_write_text
 
+    encoded = text.encode("utf-8")
+    encoded_len = len(encoded)
     try:
-        # newline="": a CRLF file differs from the LF canonical text, so it is rewritten.
-        if not path.is_symlink() and path.read_text(encoding="utf-8-sig", newline="") == text:
-            if not path.stat().st_mode & stat.S_IWUSR:
-                Path(path).chmod(STATE_FILE_MODE)
-            return
-    except FileNotFoundError, UnicodeDecodeError:
-        # Missing or corrupt: overwrite rather than abort the export.
+        st = os.lstat(path)
+        if not stat.S_ISLNK(st.st_mode) and st.st_size in (encoded_len, encoded_len + 3):
+            raw = path.read_bytes()
+            if raw.startswith(b"\xef\xbb\xbf"):
+                raw = raw[3:]
+            # Byte equality on LF-canonical UTF-8: a CRLF file differs and is rewritten.
+            if raw == encoded:
+                if not (st.st_mode & stat.S_IWUSR):
+                    path.chmod(STATE_FILE_MODE)
+                return
+    except FileNotFoundError:
+        # Missing: write a fresh file.
         pass
     atomic_write_text(path, text, encoding="utf-8", mode=STATE_FILE_MODE)
 
@@ -235,16 +263,27 @@ def load_artifact(path: Path, kind: str) -> Any | None:
         # utf-8-sig: Windows editors may prefix EF BB BF; plain utf-8 leaves
         # U+FEFF and declib's TOML loader then rejects the file.
         # Missing files return None from the open (one syscall), not exists()+read.
-        text = path.read_text(encoding="utf-8-sig")
+        text = _read_utf8_sig(path)
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise ValueError(f"unreadable BinSync {kind} at {path}: {exc}") from exc
     try:
-        artifact = _class_for(kind).loads(text)
+        cls = _class_for(kind)
+        dict_data = _try_rtoml_loads(text)
+        if dict_data is not None:
+            dict_data.pop(cls.ART_TYPE_STR, None)
+            artifact = cls()
+            artifact.__setstate__(dict_data)
+        else:
+            artifact = cls.loads(text)
     except Exception as exc:
         raise ValueError(f"unparseable BinSync {kind} at {path}: {exc}") from exc
-    return _encodable([artifact], path, kind, text=text)[0] if artifact is not None else None
+    if artifact is None:
+        return None
+    if _RAW_CTRL_OR_ESC_PATTERN.search(text) is None:
+        return artifact
+    return _encodable([artifact], path, kind, text=text)[0]
 
 
 def dump_many(path: Path, kind: str, artifacts: list[Any], *, key: str = "addr") -> None:
@@ -260,13 +299,22 @@ def load_many(path: Path, kind: str) -> list[Any]:
     :func:`load_artifact`.
     """
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = _read_utf8_sig(path)
     except FileNotFoundError:
         return []
     except OSError as exc:
         raise ValueError(f"unreadable BinSync {kind} at {path}: {exc}") from exc
     try:
-        artifacts = list(_class_for(kind).loads_many(text))
+        cls = _class_for(kind)
+        dict_data = _try_rtoml_loads(text)
+        if dict_data is not None:
+            artifacts = []
+            for v in dict_data.values():
+                art = cls()
+                art.__setstate__(v)
+                artifacts.append(art)
+        else:
+            artifacts = list(cls.loads_many(text))
     except Exception as exc:
         raise ValueError(f"unparseable BinSync {kind} at {path}: {exc}") from exc
     return _encodable(artifacts, path, kind, text=text)
