@@ -241,6 +241,29 @@ class TestFixupCli:
         text = fixed.read_text(encoding="utf-8")
         assert "first error: syntax error before ';'" in text
 
+    def test_compile_check_banner_rerun_does_not_stack(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A rerun on the previous output (source_file == --output) must not
+        stack a second failure banner: the fixed source is a fixed point."""
+        import rebrew.c_syntax.fixup as fixup
+
+        p = self._write(tmp_path, "undefined4 x;\n")
+        out = tmp_path / "out.fixed.c"
+        monkeypatch.setattr(
+            fixup, "require_config", lambda target=None, json_mode=False: SimpleNamespace()
+        )
+        monkeypatch.setattr(
+            fixup, "_compile_check", lambda cfg, text, hint: "syntax error before ';'\nline 3"
+        )
+        runner = CliRunner()
+        assert runner.invoke(app, ["--compile-check", "-o", str(out), str(p)]).exit_code == 2
+        once = out.read_text(encoding="utf-8")
+        assert runner.invoke(app, ["--compile-check", "-o", str(out), str(out)]).exit_code == 2
+        twice = out.read_text(encoding="utf-8")
+        assert twice == once
+        assert twice.count("still does not compile") == 1
+
     def test_compile_check_failure_json(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -30,6 +30,12 @@ from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
 lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_text
 
+#: First line of the ``--compile-check`` failure banner written into the
+#: output. A rerun whose input is the previous output (``source_file ==
+#: --output``) must not stack a second banner: the fixed source already
+#: carries it, so the banner is emitted only when absent.
+_COMPILE_CHECK_BANNER = "// fixup: --compile-check failed — the fixed source still does not compile."
+
 
 @dataclass(slots=True)
 class FixupResult:
@@ -148,13 +154,14 @@ def main(
     if compile_check:
         cfg = require_config(target=target, json_mode=json_output)
         compile_error = _compile_check(cfg, result.source, source_file)
-        if compile_error:
+        if compile_error and _COMPILE_CHECK_BANNER not in result.source:
             first_line = compile_error.splitlines()[0] if compile_error else "compile failed"
             # Never silently ship a fix that does not compile: banner the
-            # decisive error into the output and exit nonzero.
+            # decisive error into the output and exit nonzero. A rerun on
+            # the previous output already carries the banner; stacking a
+            # second one grows the file on every retry.
             result.source = (
-                "// fixup: --compile-check failed — the fixed source still does not compile.\n"
-                f"// first error: {first_line}\n"
+                _COMPILE_CHECK_BANNER + "\n" + f"// first error: {first_line}\n"
             ) + result.source
 
     if json_output:
