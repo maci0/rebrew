@@ -98,6 +98,40 @@ class TestGaRunsBackup:
         with pytest.raises(FileNotFoundError):
             backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+    def test_backup_writes_manifest_and_restore_verifies_it(self, tmp_path: Path) -> None:
+        # A truncated off-host copy is still valid JSONL — only the
+        # manifest beside the backup proves the bytes that published.
+        log = _seed_log(tmp_path)
+        handed_off = _off_tree(tmp_path, "off-tree")
+        dest = backup_ga_runs(tmp_path, handed_off)
+        manifest = handed_off / "ga_runs.backup.manifest.json"
+        assert manifest.is_file()
+        dest.chmod(0o644)
+        dest.write_text('{"ts": "truncated", "matched": true}\n', encoding="utf-8")
+        with pytest.raises(ValueError, match="manifest verification failed"):
+            restore_ga_runs(dest, tmp_path)
+        assert log.read_bytes()
+
+    def test_old_backup_without_manifest_warns_and_restores(self, tmp_path: Path) -> None:
+        log = _seed_log(tmp_path)
+        old = tmp_path / "old.jsonl"
+        old.write_text('{"ts": "old", "matched": true}\n', encoding="utf-8")
+        restore_ga_runs(old, tmp_path)
+        assert log.read_text(encoding="utf-8") == '{"ts": "old", "matched": true}\n'
+
+    def test_manifest_with_unsafe_path_is_refused(self, tmp_path: Path) -> None:
+        import json as _json
+
+        _seed_log(tmp_path)
+        handed_off = _off_tree(tmp_path, "off-tree")
+        dest = backup_ga_runs(tmp_path, handed_off)
+        manifest = handed_off / "ga_runs.backup.manifest.json"
+        doc = _json.loads(manifest.read_text(encoding="utf-8"))
+        doc["files"][0]["path"] = "../escape.jsonl"
+        manifest.write_text(_json.dumps(doc), encoding="utf-8")
+        with pytest.raises(ValueError, match="unsafe path"):
+            restore_ga_runs(dest, tmp_path)
+
     def test_tombstone_rides_along_and_restores(self, tmp_path: Path) -> None:
         # The pruned-key tombstone is what keeps a replayed batch from
         # re-appending pruned losses; a log-only restore resurrected them.
@@ -1627,6 +1661,43 @@ class TestBackupManifest:
         bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         (bundle / "rebrew-backup.manifest.json").unlink()
         with pytest.raises(MetadataStorageError, match="no manifest"):
+            restore_metadata_toml(bundle, tmp_path)
+
+    def test_restore_refuses_symlinked_payload(self, tmp_path: Path) -> None:
+        # A symlinked bundle payload verifies by following the link
+        # outside the bundle: bytes the operator never backed up would
+        # restore as if carried. A legitimate bundle holds no symlinks
+        # (staging writes regular files), so the manifest check refuses.
+        import hashlib
+        import json as _json
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        outside = tmp_path / "outside.toml"
+        outside.write_bytes(b'[functions."0x1000"]\nname="x"\n')
+        bad = bundle / "rebrew-functions.toml"
+        bad.chmod(0o644)
+        bad.unlink()
+        bad.symlink_to(outside)
+        data = outside.read_bytes()
+        manifest_path = bundle / "rebrew-backup.manifest.json"
+        manifest_path.chmod(0o644)
+        manifest_path.write_text(
+            _json.dumps(
+                {
+                    "version": 1,
+                    "files": [
+                        {
+                            "path": "rebrew-functions.toml",
+                            "size": len(data),
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(MetadataStorageError, match="symlinked"):
             restore_metadata_toml(bundle, tmp_path)
 
     def test_sqlite_backup_writes_manifest_and_restore_verifies_it(self, tmp_path: Path) -> None:

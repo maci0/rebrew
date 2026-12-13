@@ -1117,6 +1117,15 @@ def iter_ga_runs(project_root: Path, *, target: str = "") -> Generator[dict[str,
 
 GA_BACKUP_FILENAME = "ga_runs.backup.jsonl"
 GA_TOMBSTONE_BACKUP_FILENAME = "ga_runs.pruned-keys.backup"
+#: Integrity manifest beside a standalone GA-log backup: size+sha256 per
+#: shipped file (log, and the tombstone when present), mirroring
+#: ``rebrew.metadata.sqlite._write_backup_manifest`` for the bundle path.
+#: Without it a truncated or bit-rotted copy restored as a valid but
+#: shorter log — wins silently missing, no signal. Restore verifies the
+#: manifest when present; a backup made before the manifest shipped has
+#: none beside it and still restores (bytes carried as-is, warned).
+GA_BACKUP_MANIFEST_FILENAME = "ga_runs.backup.manifest.json"
+_GA_BACKUP_MANIFEST_VERSION = 1
 
 
 def _require_ga_backup_off_tree(project_root: Path, backup_dir: Path) -> None:
@@ -1162,6 +1171,9 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     ``ga_runs.pruned-keys.backup``: restoring the log alone would let a
     replayed batch re-append pruned losses (evicting newer live losses),
     the same failure the bundle backup already guards by carrying both.
+    A ``ga_runs.backup.manifest.json`` beside them lists size+sha256 per
+    shipped file so a later truncated or bit-rotted off-host copy is
+    refused at restore instead of installing silently shorter history.
     """
     source = _runs_path(project_root)
     if not source.is_file():
@@ -1185,7 +1197,74 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
                 tomb_dest.unlink(missing_ok=True)
             else:
                 _write_ga_backup_file(backup_dir / GA_TOMBSTONE_BACKUP_FILENAME, tombstone_payload)
+            shipped = [(GA_BACKUP_FILENAME, payload)]
+            if tombstone_payload is not None:
+                shipped.append((GA_TOMBSTONE_BACKUP_FILENAME, tombstone_payload))
+            _write_ga_backup_manifest(backup_dir / GA_BACKUP_MANIFEST_FILENAME, shipped)
     return dest
+
+
+def _write_ga_backup_manifest(dest: Path, shipped: list[tuple[str, bytes]]) -> None:
+    """Write the standalone GA backup manifest (size+sha256 per file)."""
+    entries = [
+        {"path": name, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        for name, payload in shipped
+    ]
+    document = {"version": _GA_BACKUP_MANIFEST_VERSION, "files": entries}
+    atomic_write_bytes(
+        dest, (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o644
+    )
+
+
+def _verify_ga_backup_manifest(backup: Path) -> None:
+    """Refuse a truncated/bit-rotted GA backup whose shipped manifest no longer matches.
+
+    A manifest beside *backup* hashes every shipped file; a missing,
+    size-mismatched or digest-mismatched listed file fails closed
+    naming it — the copy on the disaster host is not the backup that
+    published.  No manifest beside *backup* (a backup made before the
+    manifest shipped, or a hand-copied log) warns and carries the bytes
+    as-is: refusing the only surviving copy over a missing sidecar
+    would strand the history after exactly the crash that tore it.
+    Manifest entries naming paths outside the backup directory are
+    refused (an absolute or ``..`` entry must never steer restore).
+    """
+    manifest = backup.with_name(GA_BACKUP_MANIFEST_FILENAME)
+    if not manifest.is_file():
+        log.warning(
+            "GA log backup %s has no %s beside it; restoring unverified "
+            "(re-run match solutions --backup to mint a manifest)",
+            backup,
+            GA_BACKUP_MANIFEST_FILENAME,
+        )
+        return
+    try:
+        document = json.loads(manifest.read_bytes())
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"{manifest}: corrupt GA backup manifest: {exc}") from exc
+    if not isinstance(document, dict) or document.get("version") != _GA_BACKUP_MANIFEST_VERSION:
+        raise ValueError(f"{manifest}: unsupported GA backup manifest version")
+    entries = document.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"{manifest}: corrupt GA backup manifest: files is not a list")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{manifest}: corrupt GA backup manifest: entry is not an object")
+        rel = entry.get("path")
+        size = entry.get("size")
+        digest = entry.get("sha256")
+        if not isinstance(rel, str) or type(size) is not int or not isinstance(digest, str):
+            raise ValueError(f"{manifest}: corrupt GA backup manifest: entry is incomplete")
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts or len(rel_path.parts) != 1:
+            raise ValueError(f"{manifest}: corrupt GA backup manifest: unsafe path {rel!r}")
+        target = backup.parent / rel_path
+        try:
+            payload = target.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"{target}: GA backup manifest lists a missing file") from exc
+        if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
+            raise ValueError(f"{target}: GA backup manifest verification failed")
 
 
 def _write_ga_backup_file(dest: Path, payload: bytes) -> None:
@@ -1235,9 +1314,16 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
     live tombstones preserved the same way. A backup made before the
     sidecar rode along restores only the log, leaving live tombstones in
     place — a replayed pruned loss then re-appends, as before that pairing.
+
+    A ``ga_runs.backup.manifest.json`` beside *backup* (written by
+    :func:`backup_ga_runs`) is verified before anything installs: a
+    truncated or bit-rotted off-host copy refuses naming the mismatched
+    file instead of silently installing shorter history. No manifest
+    warns and installs as-is (see :func:`_verify_ga_backup_manifest`).
     """
     if not backup.is_file():
         raise FileNotFoundError(f"no GA run log backup at {backup}")
+    _verify_ga_backup_manifest(backup)
     raw = backup.read_bytes()
     bad_lines = 0
     for line in raw.decode("utf-8", errors="replace").splitlines():

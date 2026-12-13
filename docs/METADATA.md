@@ -404,7 +404,9 @@ retention: without it every changed backup publishes a new generation and the
 destination grows until it fills (the CLI warns once per run), so a scheduled
 job should always carry a keep count. An absolute `coverage export --output`
 outside the tree likewise warns at write time: its snapshots (the only copy of
-their status history) ride no bundle and no config records the path.
+their status history) ride no bundle; the writer records the resolved
+directory in `.rebrew/coverage-exports.json` (which rides in bundles) so
+`rebrew doctor` keeps naming it uncarried.
 
 A successful `rebrew metadata backup` also writes the in-tree receipt
 `.rebrew/backup-receipt.json` (publish instant, backend, file count; nothing
@@ -429,7 +431,12 @@ previous copy to a `ga_runs.backup.jsonl.1` sibling rather than overwrite the
 only earlier generation). The pruned-key tombstone sidecar rides beside it as
 `ga_runs.pruned-keys.backup` and restores with the log, displaced tombstones
 preserved like the log; a backup made before the pairing restores the log
-alone and leaves live tombstones in place. `restore_ga_runs` carries malformed lines as-is with a
+alone and leaves live tombstones in place. A `ga_runs.backup.manifest.json`
+(size+sha256 per shipped file) rides beside them: `restore_ga_runs` verifies
+it before installing, so a truncated or bit-rotted off-host copy refuses
+naming the mismatched file instead of installing silently shorter history;
+a backup made before the manifest shipped has none beside it and restores
+as-is with a warning. `restore_ga_runs` carries malformed lines as-is with a
 warning (a crash mid-append tears the tail; readers skip such lines) and keeps
 the displaced log as `.before-restore`, rotating an older sidecar to a numbered
 sibling (`.before-restore.1`, …) when a later restore displaces different bytes.

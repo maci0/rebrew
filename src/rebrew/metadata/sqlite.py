@@ -2818,6 +2818,18 @@ def _verify_backup_manifest(bundle: Path) -> tuple[list[str], list[Any]]:
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             raise MetadataStorageError(f"{manifest}: corrupt backup manifest: unsafe path {rel!r}")
         target = bundle / rel
+        # A symlinked payload is not bundle bytes: ``stat``/open would
+        # follow it outside the bundle, so a crafted bundle could verify
+        # (and restore) bytes the operator never backed up. Refuse a
+        # symlink at every component, like the staging refusal — a
+        # legitimate bundle holds no symlinks (staged writes reject
+        # them on the way in, `_stage_backup_file`).
+        if target.is_symlink() or any(
+            part.is_symlink()
+            for part in target.parents
+            if part != bundle and bundle in part.parents
+        ):
+            raise MetadataStorageError(f"{target}: backup manifest lists a symlinked file")
         try:
             st = target.stat()
         except OSError as exc:
