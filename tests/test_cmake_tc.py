@@ -20,6 +20,7 @@ import pytest
 from rebrew.buildsys import cmake_tc
 from rebrew.buildsys.cmake_tc import (
     ToolMode,
+    _borland_args,
     _docker_run,
     _docker_user_args,
     _ensure_wineprefix,
@@ -144,6 +145,21 @@ class TestRewriteArgsLib:
         out = _rewrite_args("lib", ["/OUT:/home/x.lib", "/home/maci/a.obj"])
         assert "/OUT:" + r"Z:\home\x.lib" in out
         assert r"Z:\home\maci\a.obj" in out
+
+
+class TestUnknownToolMode:
+    """An unknown mode must not fall through to the ``lib``/``link`` arms."""
+
+    @pytest.mark.parametrize("mode", ["bogus", "clx", "", "CL", "LIB"])
+    def test_rewrite_args_refuses_unknown_mode(self, mode: str) -> None:
+        with pytest.raises(Exception, match="unknown tool mode"):
+            _rewrite_args(mode, ["/OUT:/tmp/x.lib"])
+
+    @pytest.mark.parametrize("mode", ["lib", "bogus", ""])
+    def test_borland_args_refuses_non_link_mode(self, mode: str, tmp_path: Path) -> None:
+        spec = TOOLCHAINS["borland-5.0"]
+        with pytest.raises(Exception, match="Borland CMake bridge has no"):
+            _borland_args(spec, mode, ["/OUT:/tmp/x.lib"], tmp_path, tmp_path)
 
 
 def test_find_project_root(tmp_path: Path) -> None:

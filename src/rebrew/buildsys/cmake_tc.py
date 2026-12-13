@@ -312,6 +312,8 @@ def _is_host_path(arg: str) -> bool:
 
 
 def _rewrite_args(mode: str, args: list[str]) -> list[str]:
+    if mode not in ("cl", "link", "lib"):
+        raise ConfigError(f"unknown tool mode {mode!r}; expected 'cl', 'link' or 'lib'")
     out: list[str] = []
     # One cwd snapshot per rewrite: ``Path.cwd()`` (a getcwd syscall) is
     # invariant across the arg list, but ``/Fo``/``/Fd`` relative outputs
@@ -626,6 +628,8 @@ def _borland_args(
     object list for a long link) is expanded into that flat list first.
     """
     assert spec.tool_root is not None  # _resolve_spec validated it
+    if mode not in ("cl", "link"):
+        raise ConfigError(f"Borland CMake bridge has no {mode!r} tool; expected 'cl' or 'link'")
     install = PurePosixPath(spec.tool_root).parent
     cwd = Path.cwd()
     if mode == "cl":
