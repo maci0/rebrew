@@ -452,7 +452,13 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
                 calls[i] = (rel32, pre, suf, tb[i - 1])
 
     exp = binary.get_export()
-    export_stamp = (int(exp.export_flags), int(exp.timestamp)) if exp is not None else (0, 0)
+    # Both are DWORDs; mask a signed binding's high-bit view to unsigned
+    # so the package reader's [0, _U32_MAX] validation accepts the stamp.
+    export_stamp = (
+        (int(exp.export_flags) & 0xFFFFFFFF, int(exp.timestamp) & 0xFFFFFFFF)
+        if exp is not None
+        else (0, 0)
+    )
 
     imports = [
         ImportMeta(dll, name, ordinal, int(entry.iat_address))
@@ -484,7 +490,8 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     opt_header = binary.optional_header
     _link_pe = {
         "image_base": image_base,
-        "time_date_stamp": int(_hdr.time_date_stamps),
+        # DWORD: mask a signed binding's high-bit stamp, like layout_map.
+        "time_date_stamp": int(_hdr.time_date_stamps) & 0xFFFFFFFF,
         "machine": int(getattr(_hdr.machine, "value", _hdr.machine)),
         "characteristics": int(_hdr.characteristics),
         "section_alignment": int(opt_header.section_alignment),

@@ -83,7 +83,8 @@ def _read_fields(path: Path, data: bytes | None = None) -> dict[str, int]:
         "e_lfanew": int(dos.addressof_new_exeheader),
         "Machine": int(getattr(hdr.machine, "value", hdr.machine)),
         "NumberOfSections": int(hdr.numberof_sections),
-        "TimeDateStamp": int(hdr.time_date_stamps),
+        # DWORD: mask a signed binding's high-bit stamp, like layout_map.
+        "TimeDateStamp": int(hdr.time_date_stamps) & 0xFFFFFFFF,
         "Characteristics": int(hdr.characteristics),
         "Magic": int(getattr(opt.magic, "value", opt.magic)),
         "SizeOfCode": int(opt.sizeof_code),

@@ -458,6 +458,16 @@ def _mz_payload(path: Path, size: int, arch: str) -> dict[str, object]:
     }
 
 
+def _export_timestamp(pe: Any) -> int | None:
+    """Export-directory TimeDateStamp as an unsigned DWORD, or ``None``.
+
+    Mask a signed binding's high-bit view (post-2038), like
+    :func:`_pe_identity`'s timestamp, so the two stamps agree in sign.
+    """
+    stamp = _to_int(getattr(export_table(pe), "timestamp", None))
+    return (stamp & 0xFFFFFFFF) if stamp is not None else None
+
+
 def _pe_payload(pe: Any, path: Path, size: int, arch: str) -> dict[str, object]:
     """Full PE payload: identity, sections, security, exports, debug, Rich.
 
@@ -473,7 +483,7 @@ def _pe_payload(pe: Any, path: Path, size: int, arch: str) -> dict[str, object]:
     payload: dict[str, object] = {
         **_pe_identity(pe, size, arch),
         "binary": str(path),
-        "export_timestamp": _to_int(getattr(export_table(pe), "timestamp", None)),
+        "export_timestamp": _export_timestamp(pe),
         "sections": _pe_sections(pe),
         "security_flags": security,
         "security": checklist,

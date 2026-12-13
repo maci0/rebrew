@@ -185,11 +185,15 @@ def parse_pe(
         parsed = _lief_int(value)
         return default if parsed is None else parsed
 
+    # PE TimeDateStamp is a DWORD: mask a signed binding's high-bit view
+    # (post-2038) to unsigned, like pe_info / layout_map, instead of
+    # _header_int's negative-to-default-0 rule zeroing it.
+    _stamp = try_parse_int(hdr.time_date_stamps)
     pe = {
         "image_base": image_base,
         "e_lfanew": e,
         "header_size": header_size,
-        "time_date_stamp": _header_int(hdr.time_date_stamps),
+        "time_date_stamp": (_stamp & 0xFFFFFFFF) if _stamp is not None else 0,
         "checksum": _header_int(opt.checksum),
         "size_of_image": _header_int(opt.sizeof_image),
         "size_of_initialized_data": _header_int(opt.sizeof_initialized_data),
@@ -300,5 +304,6 @@ def derive_link_options(pe: dict[str, Any]) -> tuple[list[str], str]:
         link.append(f'stack_commit = "0x{stack_commit:x}"')
     if pe.get("dll_characteristics", 0) & 0x8000:
         link.append("tsaware = true")
-    link.append(f'timestamp = "0x{pe["time_date_stamp"]:x}"')
+    # DWORD mask: a caller-built dict may still carry the signed view.
+    link.append(f'timestamp = "0x{pe["time_date_stamp"] & 0xFFFFFFFF:x}"')
     return opts, "\n".join(link) + "\n"

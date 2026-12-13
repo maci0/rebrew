@@ -336,3 +336,12 @@ class TestPeHeaderTimestamp:
         assert _pe_header(pe)["timestamp"] == 0xFFFFFFFF  # ty: ignore[invalid-argument-type] -- duck-typed PE stub; _pe_header only int()s the fields
         pe.header.time_date_stamps = -2147483648  # signed 0x80000000
         assert _pe_header(pe)["timestamp"] == 0x80000000  # ty: ignore[invalid-argument-type] -- duck-typed PE stub; _pe_header only int()s the fields
+
+    def test_signed_high_bit_stamp_in_link_options(self) -> None:
+        """derive_link_options must mask a signed high-bit stamp: ``0x-1`` is corrupt."""
+        from rebrew.formats.pe_image import derive_link_options
+
+        _, toml = derive_link_options({"time_date_stamp": -1, "image_base": 0x400000})
+        assert 'timestamp = "0xffffffff"' in toml
+        _, toml = derive_link_options({"time_date_stamp": -2147483648, "image_base": 0x400000})
+        assert 'timestamp = "0x80000000"' in toml

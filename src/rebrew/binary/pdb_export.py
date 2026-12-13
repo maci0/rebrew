@@ -227,7 +227,12 @@ def read_debug_identity(pe: Any, image: bytes) -> DebugIdentity:
         if signature == lief.PE.CodeView.SIGNATURES.PDB_70:
             stamp = try_parse_int(getattr(pe.header, "time_date_stamps", None))
             age = try_parse_int(getattr(entry, "age", None))
-            if stamp is None or age is None or stamp < 0 or age < 0:
+            # The header stamp is a DWORD: mask a signed binding's
+            # high-bit view (post-2038) instead of rejecting the record;
+            # age keeps its non-negative guard.
+            if stamp is not None:
+                stamp &= 0xFFFFFFFF
+            if stamp is None or age is None or age < 0:
                 continue
             return DebugIdentity(
                 kind="rsds",
