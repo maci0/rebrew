@@ -3386,7 +3386,15 @@ def publish_new_file(source: Path, destination: Path) -> bool:
         import shutil
 
         try:
-            with source.open("rb") as src_fh, os.fdopen(fd, "wb") as dst_fh:
+            # os.fdopen owns *fd* only once it succeeds; a construction
+            # failure must close it here or the descriptor leaks (the
+            # except below unlinks the name but not the fd).
+            try:
+                dst_fh = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with source.open("rb") as src_fh, dst_fh:
                 shutil.copyfileobj(src_fh, dst_fh)
         except BaseException:
             # We created *destination* exclusively above, so the partial

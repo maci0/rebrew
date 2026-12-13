@@ -233,7 +233,14 @@ def _new_cookie(display: str) -> Path | None:
     except OSError:
         return None
     try:
-        with os.fdopen(fd, "wb") as fh:
+        # os.fdopen owns *fd* only once it succeeds; close it on a
+        # construction failure or it leaks alongside the dropped cookie.
+        try:
+            fh = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with fh:
             fh.write(record)
     except BaseException:
         # A short write leaves a cookie file that no display will ever read and

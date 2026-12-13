@@ -141,7 +141,14 @@ class CoordinatedStage(dict[Path, Path]):
         fd, temporary = tempfile.mkstemp(prefix=".rebrew-publish-", dir=path.parent)
         temp = Path(temporary)
         try:
-            with os.fdopen(fd, "wb") as output:
+            # os.fdopen owns *fd* only once it succeeds; close it on a
+            # construction failure or it leaks (finally below drops the name).
+            try:
+                output = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with output:
                 output.write(content)
                 output.flush()
                 # os.fchmod is Unix-only; Windows has only the read-only bit,

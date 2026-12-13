@@ -40,6 +40,7 @@ from rebrew.utils import (
     path_is_relative_to,
     portable_path_parts,
     preset_module_key,
+    publish_new_file,
     read_capped_body,
     read_compile_source,
     read_json_text,
@@ -275,6 +276,37 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     anchor = utils._RACY_ANCHOR
     assert anchor is not None
     assert abs((real_wall() - anchor[0]) - (real_mono() - anchor[1])) < 10**9
+
+
+class TestPublishNewFile:
+    """Fallback copy must release the raw fd when ``os.fdopen`` fails."""
+
+    def test_fdopen_failure_closes_fd_and_drops_partial(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = tmp_path / "src.txt"
+        source.write_bytes(b"hello")
+        destination = tmp_path / "dst.txt"
+        seen_fds: list[int] = []
+        real_close = os.close
+
+        def tracking_close(fd: int) -> None:
+            seen_fds.append(fd)
+            real_close(fd)
+
+        def failing_link(_src: object, _dst: object) -> None:
+            raise OSError("no hardlinks")
+
+        def failing_fdopen(fd: int, mode: str = "rb", *args: object, **kwargs: object) -> object:
+            raise OSError("fdopen boom")
+
+        monkeypatch.setattr(os, "link", failing_link)
+        monkeypatch.setattr(os, "fdopen", failing_fdopen)
+        monkeypatch.setattr(os, "close", tracking_close)
+        with pytest.raises(OSError, match="fdopen boom"):
+            publish_new_file(source, destination)
+        assert not destination.exists()
+        assert seen_fds, "fdopen failure must close the raw fd"
 
 
 def test_warnings_filters_locked_serializes_overlapping_blocks(

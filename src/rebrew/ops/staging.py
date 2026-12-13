@@ -566,7 +566,15 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
             # a concurrent reader (or a crash) between truncate and close.
             handle, name = tempfile.mkstemp(prefix=".stage-", dir=dest.parent)
             try:
-                with os.fdopen(handle, "wb") as out:
+                # os.fdopen owns *handle* only once it succeeds; close it
+                # on a construction failure or it leaks (the except below
+                # unlinks the name but not the fd).
+                try:
+                    out = os.fdopen(handle, "wb")
+                except BaseException:
+                    os.close(handle)
+                    raise
+                with out:
                     out.write(data)
                 Path(name).replace(dest)
             except BaseException:
