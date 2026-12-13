@@ -48,6 +48,7 @@ lazy from rebrew.formats.binary_loader import (
     detect_format_and_arch,
     parse_mz_header,
 )
+lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.pe_headers import PE32_PLUS_MAGIC
 lazy from rebrew.formats.pe_symbols import (
     PeDirectories,
@@ -330,13 +331,17 @@ _NE_TARGET_OS = {0: "unknown", 1: "os2", 2: "windows", 3: "dos4", 4: "windows386
 def _ne_payload(path: Path, size: int, arch: str) -> dict[str, object]:
     """Identity block of a 16-bit NE executable: module, segments, entry, imports, resources."""
     from rebrew.formats.ne_loader import (
+        NeParseError,
         parse_exports,
         parse_imports,
         parse_segments,
         read_ne_header,
     )
 
-    data = path.read_bytes()
+    try:
+        data = read_binary_capped(path, what="NE")
+    except ValueError as exc:
+        raise NeParseError(str(exc)) from exc
     ne_offset, header = read_ne_header(data)
     segments = parse_segments(data, ne_offset, header)
     names = parse_exports(data, ne_offset, header)

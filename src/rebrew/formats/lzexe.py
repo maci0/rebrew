@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_model import read_binary_capped
 
 #: Byte-identical decompressor stubs for LZEXE v0.90 and v0.91 (from
 #: unlzexe.c).  Detection reads this many bytes at the header's CS:IP entry.
@@ -404,7 +405,10 @@ def unpack_lzexe(path: str | Path) -> LzexeResult:
     Raises :class:`NotLzexeError` when *path* is not an LZEXE-packed MZ.
     """
     path = Path(path)
-    data = path.read_bytes()
+    try:
+        data = read_binary_capped(path, what="LZEXE")
+    except ValueError as exc:
+        raise NotLzexeError(str(exc)) from exc
     if len(data) < 0x40:
         raise NotLzexeError(f"not an LZEXE file (too small): {path}")
     # Classify from the bytes already in memory: lzexe_version(path) would

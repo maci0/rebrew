@@ -33,6 +33,38 @@ if TYPE_CHECKING:
 #: size field cannot pull a multi-gigabyte file into memory.
 MAX_BINARY_SIZE = 512 * BYTES_PER_MIB  # 512 MiB
 
+
+def read_binary_capped(path: Path, *, what: str = "Binary") -> bytes:
+    """The whole file at *path*, refused past :data:`MAX_BINARY_SIZE`.
+
+    The one capped whole-file read for format loaders that parse a complete
+    image in memory (NE, LZEXE, OMF, PDB targets): ``load_binary`` stats
+    before dispatch, but a direct call must not pull an unbounded file in
+    either. The opened size is checked before any byte is read, then the
+    file is read in bounded chunks so a file growing mid-read still stops
+    at the cap instead of reserving the whole file up front.
+    """
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > MAX_BINARY_SIZE:
+            mib = -(-size // BYTES_PER_MIB)
+            raise ValueError(f"{what} file too large ({mib} MiB): {path}")
+        # Read in bounded chunks: asking for ``size + 1`` reserves the
+        # whole requested size up front (see ``BinaryInfo.data``), and a
+        # file growing mid-read must still stop at the cap. The opened
+        # size is the reservation bound; the cap check on the joined
+        # length catches growth past it.
+        chunks: list[bytes] = []
+        total = 0
+        while chunk := stream.read(1 << 20):
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > MAX_BINARY_SIZE:
+                mib = -(-total // BYTES_PER_MIB)
+                raise ValueError(f"{what} file too large ({mib} MiB): {path}")
+    return b"".join(chunks)
+
+
 # Guards the lazy ``BinaryInfo.data`` fill. Global, not per-instance: the
 # cache holds at most _LOAD_BINARY_CACHE_MAX entries and a run touches one
 # target, so contention is negligible. Go per-instance if that changes.
@@ -312,5 +344,6 @@ __all__ = [
     "DataDirectory",
     "SectionInfo",
     "published_section_index",
+    "read_binary_capped",
     "section_at_va",
 ]

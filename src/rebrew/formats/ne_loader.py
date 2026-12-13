@@ -34,7 +34,7 @@ lazy import capstone
 
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES, capstone_handle
-lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, read_binary_capped
 
 logger = logging.getLogger(__name__)
 _NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
@@ -753,7 +753,10 @@ def load_ne_binary(path: Path) -> BinaryInfo:
     SEG_ITERATED) have no on-disk raw form; their raw_size is reported as 0.
     """
     path = Path(path)
-    data = path.read_bytes()
+    try:
+        data = read_binary_capped(path, what="NE")
+    except ValueError as exc:
+        raise NeParseError(str(exc)) from exc
     ne_offset, header = read_ne_header(data)
     segments = parse_segments(data, ne_offset, header)
 

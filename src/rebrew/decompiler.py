@@ -822,13 +822,14 @@ def _fetch_kuna_ne(
     kuna: str, binary: Path, va: int, root: Path, env: dict[str, str] | None
 ) -> str | None:
     """Decompile the NE function at flat address *va* from its relocated segment slice."""
+    from rebrew.formats.binary_model import read_binary_capped
     from rebrew.formats.ne_loader import NeParseError
     from rebrew.formats.ne_relocations import build_ne_slice
 
     segment, offset = (va >> _NE_SEGMENT_SHIFT) + 1, va & _NE_OFFSET_MASK
     try:
-        sliced = build_ne_slice(binary.read_bytes(), segment)
-    except (OSError, NeParseError) as exc:
+        sliced = build_ne_slice(read_binary_capped(binary, what="NE"), segment)
+    except (OSError, NeParseError, ValueError) as exc:
         warnings.warn(f"kuna cannot read NE segment {segment} for 0x{va:08x}: {exc}", stacklevel=3)
         return None
     if offset >= sliced.length:

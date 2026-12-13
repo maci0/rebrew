@@ -40,6 +40,7 @@ lazy from bisect import bisect_left, bisect_right
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_model import read_binary_capped
 
 _PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]*")
 # Legacy x86 prefix bytes that may precede a primary opcode.
@@ -526,6 +527,14 @@ def clear_object_memo() -> None:
         _OBJECT_MEMO.clear()
 
 
+def _read_capped(path: Path) -> bytes:
+    """Whole object bytes, refused past the binary cap as an OMF fault."""
+    try:
+        return read_binary_capped(path, what="OMF object")
+    except ValueError as exc:
+        raise Omf16Error(str(exc)) from exc
+
+
 def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
     """Decode *data* once per unchanged object; evict the oldest path past the cap."""
     key = str(path)
@@ -580,7 +589,7 @@ def omf_symbols(obj_path: str | Path, *, data: bytes | None = None) -> list[str]
     """
     path = Path(obj_path)
     if data is None:
-        data = path.read_bytes()
+        data = _read_capped(path)
     mod = _get_memo_entry(path, data).mod
     # ``mod.publics`` is a dict: membership is O(1), so this stays linear.
     return [*mod.publics, *(name for name in mod.names if name not in mod.publics)]
@@ -601,7 +610,7 @@ def parse_obj_omf16(
     """
     path = Path(obj_path)
     if data is None:
-        data = path.read_bytes()
+        data = _read_capped(path)
     entry = _get_memo_entry(path, data)
     return _match_symbol_entry(entry, symbol)
 

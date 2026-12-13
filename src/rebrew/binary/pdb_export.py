@@ -57,6 +57,7 @@ lazy import lief
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.pe_symbols import KIND_FUNC, pe_symbols
 lazy from rebrew.symbol_addrs import SymbolRow, function_symbol_rows, merge_pe_symbols
 lazy from rebrew.utils import argv_operand, run_process_group, try_parse_int, untrusted_ident
@@ -747,9 +748,11 @@ def read_back_identity(pdb: Path) -> tuple[str, int, int]:
 def _load_target(binary: Path) -> tuple[Any, bytes]:
 
     try:
-        image = binary.read_bytes()
+        image = read_binary_capped(binary, what="Target binary")
     except OSError as exc:
         raise PdbExportError(f"cannot read target binary {binary}: {exc}") from exc
+    except ValueError as exc:
+        raise PdbExportError(str(exc)) from exc
     pe = lief.PE.parse(io.BytesIO(image))
     if pe is None:
         raise PdbExportError(f"target binary is not a PE image: {binary}")

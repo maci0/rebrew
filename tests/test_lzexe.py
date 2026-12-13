@@ -148,6 +148,20 @@ class TestDecompress:
 
 
 class TestCorruption:
+    def test_oversized_file_refused_before_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Past the binary cap, unpack refuses by size instead of reading whole."""
+        from rebrew.formats import binary_model
+
+        monkeypatch.setattr(binary_model, "MAX_BINARY_SIZE", 4096)
+        f = tmp_path / "big.exe"
+        with f.open("wb") as fh:
+            fh.write(_PACKED_BYTES)
+            fh.truncate(8192)
+        with pytest.raises(NotLzexeError, match="too large"):
+            unpack_lzexe(f)
+
     def test_truncated_file_raises_cleanly(self, tmp_path: Path) -> None:
         """A truncated LZEXE file must raise NotLzexeError (not struct.error /
         IndexError / silent garbage) so the CLI reports a clean error."""
