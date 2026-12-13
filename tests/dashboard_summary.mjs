@@ -606,3 +606,12 @@ renderSummary({
 });
 assert.match(element("cards").innerHTML, /100\.0%/);
 assert.doesNotMatch(element("cards").innerHTML, /250/);
+// A computed-ratio double just below a tenth boundary (0.29 * 100) must
+// not drop a whole tenth through Math.floor(n * 10) on the binary product.
+renderSummary({
+	function_stats: { total: 1, by_status: {} },
+	coverage_pct: 0.29 * 100,
+	identified_pct: 0.57 * 100,
+});
+assert.match(element("cards").innerHTML, /29\.0%/);
+assert.match(element("cards").innerHTML, /57\.0%/);

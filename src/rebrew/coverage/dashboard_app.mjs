@@ -567,10 +567,13 @@ function renderSummary(s) {
   // else the same 0.0 the server reports for a missing .text. Floor to
   // 0.1 and clamp like the server (floor_pct): toFixed rounds to nearest,
   // so 99.99% would display as a false 100.0% and a negative or >100
-  // payload would print outside the percent domain.
+  // payload would print outside the percent domain. Floor the decimal
+  // text, not the binary product: Math.floor(28.999999999999996 * 10)
+  // drops a whole tenth (a computed 29% reads 28.9%).
   const coverageText = (v) => {
     const n = Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0;
-    return (Math.floor(n * 10) / 10).toFixed(1) + "%";
+    const tenths = Math.floor(Number(n.toFixed(10)) * 10 + 1e-9);
+    return (tenths / 10).toFixed(1) + "%";
   };
   const cards = [
     ["Functions", s.function_stats.total, null,
