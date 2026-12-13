@@ -1221,6 +1221,13 @@ class TestConventionStub:
         assert n == 2
         assert "fcn_01009c76@8" in callee
 
+        # A Unicode-digit tail is not an MSVC decoration: unresolved.
+        monkeypatch.setattr(
+            "rebrew.binary.asm.build_function_lookup",
+            lambda c: {0x1009C76: ("_foo@\u0661\u0662", "RELOC")},
+        )
+        assert _tail_call_arg_count(insns, cfg) == (0, "")  # type: ignore[arg-type]
+
     def test_tail_call_with_unresolved_callee_generic_note(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:

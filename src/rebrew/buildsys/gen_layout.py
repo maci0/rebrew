@@ -167,9 +167,9 @@ _WS2_32_ARGS: dict[str, int] = {
 # Fastcall ``@keeps@4`` is ``__imp_@keeps@4``.  A cdecl ``__imp__printf``
 # has no ``@N`` and stays out.  The image grep below matches the same three.
 _IMP_LIB_SYMBOL_RE = re.compile(
-    rb"__imp_(?:_[A-Za-z_][A-Za-z0-9_]*@\d+"
-    rb"|[A-Za-z_][A-Za-z0-9_]*@@\d+"
-    rb"|@[A-Za-z_][A-Za-z0-9_]*@\d+)"
+    rb"__imp_(?:_[A-Za-z_][A-Za-z0-9_]*@[0-9]+"
+    rb"|[A-Za-z_][A-Za-z0-9_]*@@[0-9]+"
+    rb"|@[A-Za-z_][A-Za-z0-9_]*@[0-9]+)"
 )
 
 

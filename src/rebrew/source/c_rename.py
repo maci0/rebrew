@@ -96,8 +96,10 @@ WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
 _NAME_REGEX_CACHE_MAX = 1024
 
 #: MSVC ``@N`` suffix. Vectorcall is ``name@@N`` and fastcall is ``@name@N``;
-#: stripping one ``@N`` is not enough to rebuild either spelling.
-_AT_DECORATION_RE = re.compile(r"@\d+$")
+#: stripping one ``@N`` is not enough to rebuild either spelling. ASCII
+#: digits only: MSVC writes ``[0-9]`` and ``\d`` would also strip a
+#: Unicode-digit tail that is not a decoration.
+_AT_DECORATION_RE = re.compile(r"@[0-9]+$")
 
 
 @lru_cache(maxsize=_NAME_REGEX_CACHE_MAX)

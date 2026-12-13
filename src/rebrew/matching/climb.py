@@ -204,8 +204,9 @@ def _statements(
 # scoring
 # ---------------------------------------------------------------------------
 
-#: MSVC stdcall decoration (`foo@8`); never appears in C source.
-_AT_DECORATION_RE = re.compile(r"@\d+$")
+#: MSVC stdcall decoration (`foo@8`); never appears in C source. ASCII
+#: digits only, as MSVC writes them (``\d`` would take a Unicode tail).
+_AT_DECORATION_RE = re.compile(r"@[0-9]+$")
 
 
 def _compile_candidate(

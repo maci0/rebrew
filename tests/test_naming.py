@@ -35,6 +35,8 @@ class TestNormalizeName:
         assert normalize_name("__imp__hook@@0") == "hook"
         assert normalize_name("@keeps@4") == "keeps"
         assert normalize_name("foo@bar") == "foo@bar"
+        # MSVC writes ASCII digits: a Unicode-digit tail is not decoration.
+        assert normalize_name("foo@\u0661\u0662") == "foo@\u0661\u0662"
 
     def test_double_underscore_untouched(self) -> None:
         # "__imp" lacks the trailing underscore, so the __imp_ prefix doesn't match.

@@ -142,11 +142,13 @@ def _build_root_thread_lock(root: Path) -> Generator[None]:
 
 # Symbol name helpers ----------------------------------------------------------
 
-_DEMANGLE_RE = re.compile(r"@\d+$")
+# ASCII digits only: ``\d`` also matches Unicode digits (and ``int`` reads
+# them), so ``_foo@\u0661\u0662`` would invent a 12-byte decoration.
+_DEMANGLE_RE = re.compile(r"@[0-9]+$")
 #: ``__imp__Name`` and ``__imp__Name@N`` are import-library slots, not game code.
 _IMPORT_PREFIX = "__imp_"
 #: MSVC stdcall decoration ``_Name@N``. The byte count is the stack contract.
-_STDCALL_DECORATION = re.compile(r"^_(?!_imp_)(?P<body>.+)@(?P<nbytes>\d+)$")
+_STDCALL_DECORATION = re.compile(r"^_(?!_imp_)(?P<body>.+)@(?P<nbytes>[0-9]+)$")
 #: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
 #: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
 #: callee also takes two register words. A larger ``@N`` is not a decoration.

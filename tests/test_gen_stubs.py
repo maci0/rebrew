@@ -77,6 +77,11 @@ class TestDemangle:
         assert gen_stubs.stdcall_arity("_foo@" + "9" * 5000) is None
         assert gen_stubs.stdcall_arity("@fast@8") is None
         assert gen_stubs.stdcall_arity("__imp__WSAStartup@8") is None
+        # MSVC writes ASCII digits: ``int`` reads Arabic-Indic ones, so a
+        # Unicode ``@N`` must not invent a decoration (normalize_name and
+        # the delta parser both refuse them).
+        assert gen_stubs.stdcall_arity("_foo@\u0661\u0662") is None
+        assert gen_stubs.fastcall_arity("@foo@\u0661\u0662") is None
         assert gen_stubs.is_import_symbol("__imp__WSAStartup@8") is True
         assert gen_stubs.is_import_symbol("_WinMain@16") is False
 
@@ -88,6 +93,8 @@ class TestDemangle:
         assert demangle_cdecl("hook@@12") == "hook"
         assert demangle_cdecl("none@@0") == "none"
         assert demangle_cdecl("@keeps@4") == "keeps"
+        # A Unicode-digit tail is not an MSVC decoration either.
+        assert demangle_cdecl("_foo@\u0661\u0662") == "foo@\u0661\u0662"
 
     def test_plain(self) -> None:
         assert demangle_cdecl("g_counter") == "g_counter"

@@ -365,7 +365,7 @@ def _convention_stub(
 FuncLookup = dict[int, tuple[str, str]]
 
 _HEX_ADDR_RE = re.compile(r"0x([0-9a-fA-F]+)")
-_DECOR_RE = re.compile(r"@(\d+)\s*$")
+_DECOR_RE = re.compile(r"@([0-9]+)\s*$")
 _ANY_NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 #: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
 #: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
