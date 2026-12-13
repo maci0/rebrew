@@ -1263,6 +1263,15 @@ class TestHtmlReferences:
         for img_tag in re.findall(r"<img[^>]*>", text):
             alt = re.search(r'\balt="([^"]+)"', img_tag)
             assert alt and alt.group(1).strip(), f"promo img without alt text: {img_tag[:80]}"
+            # The poster is the page's first (largest) image: its declared
+            # box must reserve the 1280x720 aspect before the PNG arrives,
+            # or GitHub shifts the text below it when the image loads.
+            width = re.search(r'\bwidth="(\d+)"', img_tag)
+            height = re.search(r'\bheight="(\d+)"', img_tag)
+            assert width and height, f"promo img declares no width/height: {img_tag[:80]}"
+            assert (int(width.group(1)), int(height.group(1))) == (1280, 720), (
+                f"promo img reserves {width.group(1)}x{height.group(1)}, not 1280x720"
+            )
         checked = 0
         for tag in re.findall(r'<object[^>]*data="[^"]*"[^>]*>', text):
             data = re.search(r'data="([^"]+)"', tag)
@@ -1319,11 +1328,17 @@ class TestHtmlReferences:
         assert src, "README hero img has no src"
         rel = src.group(1).split("/main/", 1)[1]
         width_attr = re.search(r'\bwidth="(\d+)"', tag)
-        assert width_attr, "README hero img reserves no width"
+        height_attr = re.search(r'\bheight="(\d+)"', tag)
+        assert width_attr and height_attr, "README hero img reserves no width/height"
         (file_w, file_h), _, _ = _png_info((ROOT / rel).read_bytes())
-        # The declared width is the displayed width of the 1390x320 hero;
-        # displayed height is not declared, so only the width ratio is
-        # pinned (display width must be under the natural width).
+        # The declared box is the displayed size of the 1390x320 hero
+        # (695x160, the file at half scale): pinning both dimensions
+        # reserves the aspect before the PNG arrives instead of shifting
+        # the first heading down when it loads.
+        assert int(width_attr.group(1)) * file_h == int(height_attr.group(1)) * file_w, (
+            f"README hero reserves {width_attr.group(1)}x{height_attr.group(1)} "
+            f"for a {file_w}x{file_h} file"
+        )
         assert int(width_attr.group(1)) <= file_w, (
             f"README hero reserves {width_attr.group(1)}px for a {file_w}px file"
         )

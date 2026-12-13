@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-dark.png">
-    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-light.png" alt="Rebrew, a Doberman brewing espresso into a 0x cup" width="695" />
+    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-light.png" alt="Rebrew, a Doberman brewing espresso into a 0x cup" width="695" height="160" />
   </picture>
 </p>
 

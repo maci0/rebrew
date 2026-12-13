@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="espresso-poster.png">
-  <img src="espresso-poster.png" alt="The Rebrew barista pulls a shot of espresso into a 0x cup.">
+  <img src="espresso-poster.png" width="1280" height="720" alt="The Rebrew barista pulls a shot of espresso into a 0x cup.">
 </picture>
 
 In a browser page, embed the animated SVG with `<object>` and a pause button

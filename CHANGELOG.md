@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** The root README hero and the promo poster now declare their rendered height alongside their width (695×160 for the 1390×320 hero, 1280×720 for the poster), so GitHub reserves each box before the PNG arrives instead of shifting the following text on load. Pinned in `tests/test_asset_pipeline.py`.
 - **Fixed:** The idempotency write sweep (`tools/check_idempotency.py`) now also runs `source rename`, `binary repair-extents`, `data move`, `orphans drop` and `library remove` twice, and each command's JSON now reports `changed` (false on a converged rerun), so the clispec declares all five `idempotent`; previously a rerun appended risk was only verified for the other 28 mutators. Pinned in `tests/test_check_idempotency.py` and `tests/test_clispec.py`.
 
 - **Fixed:** Root `--help`'s fast path no longer renders the stock Rich rainbow (`bold cyan`/`green`/`magenta`); options, switches, and command names now take the shared `RICH_STYLES` tokens every other Rebrew surface uses, so the recognisable-help path reads as Rebrew rather than a generic Typer demo. Pinned in `tests/test_theme.py`.
