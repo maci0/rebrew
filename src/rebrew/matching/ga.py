@@ -24,7 +24,11 @@ lazy from typing import TYPE_CHECKING, Any, Self, cast
 lazy import msgspec
 
 lazy from rebrew.compiler.cache import CacheBackend, header_dependency_hash, source_digest
-lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config
@@ -1284,10 +1288,11 @@ class BinaryMatchingGA:
         )
         batch_chunk_size = 12
 
-        # One executor, image-admission scope, and warm session pool for the whole run.
+        # One executor, image-admission scope, include-cache scope, and warm session pool for the whole run.
         with (
             batch_image_admission(),
             warm_session_scope(workers=self.num_jobs),
+            include_cache_scope(),
             interruptible_pool(self.num_jobs) as executor,
         ):
             for gen in range(self._start_generation, self.num_generations):

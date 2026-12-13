@@ -36,7 +36,11 @@ lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
-lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.metadata.storage import metadata_store
 
 if TYPE_CHECKING:
@@ -3059,7 +3063,7 @@ def prepare_entries(
     # Reuse the TU fingerprint while the file's stat identity still matches.
     tu_fps: dict[tuple[str, str, str, str], tuple[EntryFingerprint, tuple[int, int, int, int]]] = {}
 
-    with batch_override_scope():
+    with batch_override_scope(), include_cache_scope():
         for entry in unique_entries:
             va_key = f"0x{entry.va:08x}"
             cached_entry = entries_cache.get(va_key)
@@ -3370,7 +3374,7 @@ def run_verification(
     _batch_objs: dict[int, str] = {}
     batch_images: dict[str, str] = {}
     batch_dirs: list[Path] = []
-    with batch_image_admission(), warm_session_scope(workers=effective_jobs):
+    with batch_image_admission(), warm_session_scope(workers=effective_jobs), include_cache_scope():
         try:
             from rebrew.compiler.compile import precompile_batch
             from rebrew.compiler.overrides import batch_override_scope

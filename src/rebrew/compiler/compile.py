@@ -500,6 +500,19 @@ def _without_msvc_switches(flags: list[str]) -> list[str]:
     return [flag for flag in flags if _MSVC_SWITCH.fullmatch(flag) is None]
 
 
+_EFFECTIVE_FLAGS_CACHE_MAX = 512
+_EFFECTIVE_FLAGS_CACHE_LOCK = threading.Lock()
+_EFFECTIVE_FLAGS_CACHE: dict[tuple[Any, ...], tuple[str, ...]] = {}
+
+
+def _dir_stat_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_ino)
+    except OSError:
+        return None
+
+
 def effective_compile_flags(
     cfg: ProjectConfig,
     spec: ToolchainSpec | None,
@@ -518,23 +531,47 @@ def effective_compile_flags(
     share one key for the same inputs. Staged candidates inherit shared-root
     visibility from the original source directories in *extra_include_dirs*.
     """
+    flags_style = getattr(spec, "flags_style", None) if spec is not None else None
+    base_cflags_raw = getattr(cfg, "base_cflags", "") or ""
+    defines_t = tuple(getattr(cfg, "defines", None) or ())
+    shared = getattr(cfg, "shared_dir", None)
+    shared_s = str(shared) if shared is not None else ""
+    cflags_key: str | tuple[str, ...] = cflags if isinstance(cflags, str) else tuple(cflags)
+    extra_key = tuple(extra_include_dirs) if extra_include_dirs else ()
+    root_path = cfg.root
+    cache_key = (
+        str(root_path),
+        base_cflags_raw,
+        defines_t,
+        shared_s,
+        flags_style,
+        cflags_key,
+        str(src_parent),
+        extra_key,
+        _dir_stat_sig(src_parent),
+        _dir_stat_sig(root_path),
+    )
+    with _EFFECTIVE_FLAGS_CACHE_LOCK:
+        cached = _EFFECTIVE_FLAGS_CACHE.get(cache_key)
+    if cached is not None:
+        return list(cached)
+
     own = safe_shlex_split(cflags) if isinstance(cflags, str) else list(cflags)
     base_flags = resolve_include_flags(
-        safe_shlex_split(getattr(cfg, "base_cflags", "") or ""),
+        safe_shlex_split(base_cflags_raw),
         src_parent,
-        cfg.root,
+        root_path,
     )
-    resolved = resolve_include_flags(own, src_parent, cfg.root)
+    resolved = resolve_include_flags(own, src_parent, root_path)
     flags = base_flags + resolved
-    for define in getattr(cfg, "defines", None) or []:
-        prefix = "-D" if (spec is not None and spec.flags_style == "posix") else "/D"
+    for define in defines_t:
+        prefix = "-D" if flags_style == "posix" else "/D"
         flags.append(f"{prefix}{define}")
     # A shared source (`src/shared/...`) includes sibling shared headers by
     # bare name (`#include "game_structs.h"`); its own directory covers
     # same-dir headers, but a nested shared file including a ROOT-level shared
     # header needs the shared root itself on the path.  It joins the flags so
     # the cache key tracks it (same rule as defines above).
-    shared = getattr(cfg, "shared_dir", None)
     if shared is not None:
         try:
             # Resolve the shared root once: this runs per compile, and
@@ -548,10 +585,18 @@ def effective_compile_flags(
             is_shared = False
             shared_resolved = None
         if is_shared and shared_resolved is not None:
-            prefix = "-I" if (spec is not None and spec.flags_style == "posix") else "/I"
+            prefix = "-I" if flags_style == "posix" else "/I"
             flags.append(f"{prefix}{shared_resolved}")
-    if spec is not None and getattr(spec, "flags_style", None) == "posix":
+    if flags_style == "posix":
         flags = _without_msvc_switches(flags)
+    result_tuple = tuple(flags)
+    with _EFFECTIVE_FLAGS_CACHE_LOCK:
+        if (
+            cache_key not in _EFFECTIVE_FLAGS_CACHE
+            and len(_EFFECTIVE_FLAGS_CACHE) >= _EFFECTIVE_FLAGS_CACHE_MAX
+        ):
+            _EFFECTIVE_FLAGS_CACHE.pop(next(iter(_EFFECTIVE_FLAGS_CACHE)), None)
+        _EFFECTIVE_FLAGS_CACHE[cache_key] = result_tuple
     return flags
 
 
@@ -3466,7 +3511,11 @@ def precompile_batch(
     extracting symbol bytes so the lasting dir does not accumulate across
     verify runs in a long-lived process; an atexit hook is the backstop.
     """
-    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.compiler.cache import include_cache_scope
+    from rebrew.compiler.overrides import (
+        batch_override_scope,
+        resolve_compile_overrides_cached,
+    )
 
     log = logging.getLogger(__name__)
     if len(entries) < 2 or recompile_url(cfg) is not None:
@@ -3515,68 +3564,69 @@ def precompile_batch(
     # the cache-key probe instead of once per annotation.
     _text_by_path: dict[Path, str] = {}
     roots = source_roots(cfg)
-    for e in entries:
-        try:
-            cfile = contained_path(roots, e.filepath)
-            if cfile is None or not cfile.is_file():
-                # A ``file`` escaping the source trees is read below for the
-                # cache key and staged for the build; refuse the group.
-                continue
-            src_parent = resolved_path(cfile).parent
-            toolchain, cflags = resolve_compile_overrides(
-                cfg,
-                cfile.parent,
-                getattr(e, "toolchain", ""),
-                getattr(e, "cflags", ""),
-                getattr(e, "module", ""),
-            )
-            # Per-function toolchain override with an exotic style can't
-            # join the batch; leave it for the individual path.
-            if toolchain:
-                override = toolchain_registry.TOOLCHAINS.get(toolchain)
-                if override is None or override.effective_arg_style not in ("posix", "msvc"):
+    with batch_override_scope(), include_cache_scope():
+        for e in entries:
+            try:
+                cfile = contained_path(roots, e.filepath)
+                if cfile is None or not cfile.is_file():
+                    # A ``file`` escaping the source trees is read below for the
+                    # cache key and staged for the build; refuse the group.
                     continue
-            if context is not None:
-                continue  # merged units differ per file; not batchable
-            if cache is not None:
-                # Skip cache hits: the individual path serves them without
-                # compiling.  Key inputs mirror compile_to_obj exactly.
-                spec = toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
-                try:
-                    text = _text_by_path.get(cfile)
-                    if text is None:
-                        text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
-                        _text_by_path[cfile] = text
-                    flags = effective_compile_flags(cfg, spec, cflags, src_parent)
-                    key = _cache_key_for(
-                        cfg,
-                        spec,
-                        text,
-                        _cache_src_name(cfile.name),
-                        flags,
-                        src_parent,
-                        None,
-                        cfile.suffix or ".c",
-                        image_id=_admit_image(spec),
-                    )
-                    if key is not None and cache.get(key) is not None:
+                src_parent = resolved_path(cfile).parent
+                toolchain, cflags = resolve_compile_overrides_cached(
+                    cfg,
+                    cfile.parent,
+                    getattr(e, "toolchain", ""),
+                    getattr(e, "cflags", ""),
+                    getattr(e, "module", ""),
+                )
+                # Per-function toolchain override with an exotic style can't
+                # join the batch; leave it for the individual path.
+                if toolchain:
+                    override = toolchain_registry.TOOLCHAINS.get(toolchain)
+                    if override is None or override.effective_arg_style not in ("posix", "msvc"):
                         continue
-                except Exception as exc:
-                    log.warning(
-                        "batch cache check failed for %s (%s); compiling live",
-                        getattr(e, "name", "?"),
-                        exc,
-                        exc_info=True,
-                    )
-            tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
-            groups.setdefault((tc_key, flags_key, src_parent), []).append(e)
-        except Exception as exc:
-            log.warning(
-                "batch grouping failed for %s (%s); leaving it to the per-file path",
-                getattr(e, "name", "?"),
-                exc,
-                exc_info=True,
-            )
+                if context is not None:
+                    continue  # merged units differ per file; not batchable
+                if cache is not None:
+                    # Skip cache hits: the individual path serves them without
+                    # compiling.  Key inputs mirror compile_to_obj exactly.
+                    spec = toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
+                    try:
+                        text = _text_by_path.get(cfile)
+                        if text is None:
+                            text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
+                            _text_by_path[cfile] = text
+                        flags = effective_compile_flags(cfg, spec, cflags, src_parent)
+                        key = _cache_key_for(
+                            cfg,
+                            spec,
+                            text,
+                            _cache_src_name(cfile.name),
+                            flags,
+                            src_parent,
+                            None,
+                            cfile.suffix or ".c",
+                            image_id=_admit_image(spec),
+                        )
+                        if key is not None and cache.get(key) is not None:
+                            continue
+                    except Exception as exc:
+                        log.warning(
+                            "batch cache check failed for %s (%s); compiling live",
+                            getattr(e, "name", "?"),
+                            exc,
+                            exc_info=True,
+                        )
+                tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
+                groups.setdefault((tc_key, flags_key, src_parent), []).append(e)
+            except Exception as exc:
+                log.warning(
+                    "batch grouping failed for %s (%s); leaving it to the per-file path",
+                    getattr(e, "name", "?"),
+                    exc,
+                    exc_info=True,
+                )
 
     _skip_stage_exts = frozenset({".c", ".cc", ".cpp", ".cxx", ".s", ".asm", ".o", ".obj", ".pdb"})
 
@@ -3674,7 +3724,7 @@ def precompile_batch(
                         continue
                     staged[staged_name] = [e]
                 # Collect this member's own /I flags for the union below.
-                _, own_cflags = resolve_compile_overrides(
+                _, own_cflags = resolve_compile_overrides_cached(
                     cfg,
                     source.parent,
                     getattr(e, "toolchain", ""),
@@ -3914,16 +3964,27 @@ def precompile_batch(
         # Drain the busy queue (never lasting roots: this run is about to
         # publish into its own root, and a peer run may be extracting).
         cleanup_batch_obj_dirs()
-    batch_jobs = max(1, min(getattr(cfg, "default_jobs", 4) or 4, len(batchable)))
-    session_ctx: Any = (
-        toolchain_registry.warm_session_scope(workers=batch_jobs)
-        if getattr(cfg, "execution_backend", "") == "unshare"
-        else contextlib.nullcontext()
-    )
-    with session_ctx, interruptible_pool(batch_jobs) as pool:
+    max_workers = max(1, getattr(cfg, "default_jobs", 4) or 4)
+    batch_chunks: list[tuple[str, str, Path, list[Any]]] = []
+    for (tc, gf, sd), ms in batchable.items():
+        for chunk in _chunk_batch_members(ms, max_workers=max_workers):
+            batch_chunks.append((tc, gf, sd, chunk))
+    batch_jobs = max(1, min(max_workers, len(batch_chunks)))
+    session_ctx: Any
+    if getattr(cfg, "execution_backend", "") == "unshare":
+        from rebrew.compiler.unshare import warm_session_scope
+
+        session_ctx = warm_session_scope(workers=batch_jobs)
+    else:
+        session_ctx = contextlib.nullcontext()
+    with (
+        batch_override_scope(),
+        include_cache_scope(),
+        session_ctx,
+        interruptible_pool(batch_jobs) as pool,
+    ):
         future_map = {
-            pool.submit(_compile_group, tc, gf, sd, ms): (tc, gf)
-            for (tc, gf, sd), ms in batchable.items()
+            pool.submit(_compile_group, tc, gf, sd, ms): (tc, gf) for tc, gf, sd, ms in batch_chunks
         }
         # Collect in submission (group) order, not completion order: the
         # insertion order of *out* is observable -- verify reads
@@ -3943,6 +4004,37 @@ def precompile_batch(
                     exc_info=True,
                 )
     return out
+
+
+#: Max unique source files per ``compile_batch_objs`` chunk: keeps large
+#: same-directory projects (e.g. 2,295 files in one dir) parallelized across
+#: all workers while amortizing ``wibo``/``CL.EXE`` + ``unshare --serve``
+#: startup to <0.05 ms/TU.
+_BATCH_CHUNK_MAX = 64
+
+
+def _chunk_batch_members(
+    members: list[Any], *, max_workers: int, max_chunk: int = _BATCH_CHUNK_MAX
+) -> list[list[Any]]:
+    """Split *members* into balanced chunks of unique source files (keeping same-file entries together)."""
+    by_file: dict[str, list[Any]] = {}
+    for entry in members:
+        by_file.setdefault(str(getattr(entry, "filepath", "")), []).append(entry)
+    file_groups = list(by_file.values())
+    n_files = len(file_groups)
+    if n_files <= 1:
+        return [members]
+    if n_files <= max_chunk:
+        if max_workers <= 1 or n_files < 16:
+            return [members]
+        chunk_size = max(8, -(-n_files // max_workers))
+    else:
+        chunk_size = min(max_chunk, max(8, -(-n_files // max_workers)))
+    slices = [file_groups[i : i + chunk_size] for i in range(0, n_files, chunk_size)]
+    # Avoid a 1-file tail chunk (which _compile_group skips via len(staged) < 2).
+    if len(slices) >= 2 and len(slices[-1]) == 1 and len(slices[-2]) >= 3:
+        slices[-1].insert(0, slices[-2].pop())
+    return [[entry for group in sl for entry in group] for sl in slices]
 
 
 def _batch_group_key(toolchain: str, cflags: str | list[str]) -> tuple[str, str]:

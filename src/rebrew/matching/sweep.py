@@ -20,7 +20,11 @@ lazy import typer
 lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
-lazy from rebrew.compiler.toolchain import batch_image_admission, warm_session_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
@@ -636,7 +640,7 @@ def run_flag_sweep(
     # loses later prints (incl. the --json report).  flag_sweep logs via
     # logging, not stdout.
     try:
-        with batch_image_admission(), warm_session_scope(workers=jobs):
+        with batch_image_admission(), warm_session_scope(workers=jobs), include_cache_scope():
             results = flag_sweep(
                 source,
                 target_bytes,
