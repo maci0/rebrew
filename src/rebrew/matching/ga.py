@@ -828,7 +828,7 @@ class BinaryMatchingGA:
             table.pop(next(iter(table)))
         table[key] = value
 
-    def compile_source(self, src: str, *, use_memo: bool = True) -> BuildResult:
+    def compile_source(self, src: str, *, use_memo: bool = True, pch: Any = None) -> BuildResult:
         """Compile *src* to a build result; memo hits carry no ``obj_bytes``."""
         # Same-run memo (plain dict) for unchanged elites and resumed
         # populations. Only the native raw path persists across runs
@@ -847,6 +847,7 @@ class BinaryMatchingGA:
                 return cast("BuildResult", cached)
 
         if self.compare_obj:
+            extra_kw: dict[str, Any] = {"pch": pch} if pch is not None else {}
             res = compile_seam.build_candidate_obj_only(
                 src,
                 self.cl_cmd,
@@ -866,6 +867,7 @@ class BinaryMatchingGA:
                 posix_style=getattr(self, "posix_style", False),
                 profile=self.profile,
                 cfg=self.cfg,
+                **extra_kw,
             )
         else:
             if not self.lib_dir or not self.ldflags:
@@ -1278,15 +1280,43 @@ class BinaryMatchingGA:
                 if not math.isfinite(self.elapsed_sec):
                     self.elapsed_sec = 0.0
 
-        can_batch = (
+        unpatched_compile = (
             self.compare_obj
             and type(self).compile_source is BinaryMatchingGA.compile_source
             and "compile_source" not in self.__dict__
             and getattr(compile_seam.build_candidate_obj_only, "__module__", "")
             == "rebrew.matcher.compiler"
-            and compile_seam.can_batch_candidates(profile=self.profile, cfg=self.cfg)
+        )
+        can_batch = unpatched_compile and compile_seam.can_batch_candidates(
+            profile=self.profile, cfg=self.cfg
         )
         batch_chunk_size = 12
+        pch_session: Any = None
+        last_clean_verified_src: str | None = None
+
+        def _write_champion(champion: str) -> None:
+            atomic_write_text(
+                self.out_dir / f"{filename_component(self.symbol)}.best.c",
+                champion,
+                encoding="utf-8",
+                errors="surrogateescape",
+            )
+            atomic_write_text(
+                self.out_dir / "best.c",
+                champion,
+                encoding="utf-8",
+                errors="surrogateescape",
+            )
+
+        def _verify_clean(candidate_src: str) -> float:
+            """Re-compile *candidate_src* clean without PCH to guarantee byte-exact parity."""
+            nonlocal last_clean_verified_src
+            clean_res = self.compile_source(candidate_src, use_memo=False)
+            clean_score = self._compute_fitness(
+                clean_res, source_digest(candidate_src), candidate_src
+            )
+            last_clean_verified_src = candidate_src
+            return clean_score
 
         # One executor, image-admission scope, include-cache scope, and warm session pool for the whole run.
         with (
@@ -1295,68 +1325,119 @@ class BinaryMatchingGA:
             include_cache_scope(),
             interruptible_pool(self.num_jobs) as executor,
         ):
-            for gen in range(self._start_generation, self.num_generations):
-                if deadline is not None and now() > deadline:
-                    break
-                gen_start = now()
-                scored_pop = []
-                # Check the fitness memo BEFORE submitting: surviving members
-                # skip compile_source and its per-generation cache lookup.
-                # Full SHA-256 hex key: 32-bit truncation gives ~10 collision
-                # pairs at ~300k sources (birthday bound), mixing scores.
-                if can_batch:
-                    gen_entries: list[tuple[str, str, str, BuildResult | None]] = []
-                    uncached_order: list[tuple[str, str]] = []
-                    seen_uncached: set[str] = set()
-                    for src in self.population:
-                        src_hash = source_digest(src)
-                        with self._memo_lock:
-                            memoized = self._lru_get(self._fitness_memo, src_hash)
-                        if memoized is not None:
-                            scored_pop.append((memoized, src))
-                            continue
-                        cache_key = self._cache_key(src)
-                        with self._memo_lock:
-                            cached_res = self._lru_get(self.cache, cache_key)
-                        if cached_res is not None:
-                            gen_entries.append(
-                                (src, src_hash, cache_key, cast("BuildResult", cached_res))
-                            )
-                            continue
-                        gen_entries.append((src, src_hash, cache_key, None))
-                        if cache_key not in seen_uncached:
-                            seen_uncached.add(cache_key)
-                            uncached_order.append((cache_key, src))
+            if (
+                self.compare_obj
+                and self.population
+                and (
+                    unpatched_compile
+                    or getattr(compile_seam.create_msvc_pch_session, "__module__", "")
+                    != "rebrew.matcher.compiler"
+                )
+            ):
+                pch_session = compile_seam.create_msvc_pch_session(
+                    self.population[0],
+                    self.cflags,
+                    extra_include_dirs=self.extra_include_dirs,
+                    profile=self.profile,
+                    cfg=self.cfg,
+                    timeout=self.compile_timeout,
+                )
+            try:
+                for gen in range(self._start_generation, self.num_generations):
+                    if deadline is not None and now() > deadline:
+                        break
+                    gen_start = now()
+                    scored_pop = []
+                    # Check the fitness memo BEFORE submitting: surviving members
+                    # skip compile_source and its per-generation cache lookup.
+                    # Full SHA-256 hex key: 32-bit truncation gives ~10 collision
+                    # pairs at ~300k sources (birthday bound), mixing scores.
+                    if can_batch:
+                        gen_entries: list[tuple[str, str, str, BuildResult | None]] = []
+                        uncached_order: list[tuple[str, str]] = []
+                        seen_uncached: set[str] = set()
+                        for src in self.population:
+                            src_hash = source_digest(src)
+                            with self._memo_lock:
+                                memoized = self._lru_get(self._fitness_memo, src_hash)
+                            if memoized is not None:
+                                scored_pop.append((memoized, src))
+                                continue
+                            cache_key = self._cache_key(src)
+                            with self._memo_lock:
+                                cached_res = self._lru_get(self.cache, cache_key)
+                            if cached_res is not None:
+                                gen_entries.append(
+                                    (src, src_hash, cache_key, cast("BuildResult", cached_res))
+                                )
+                                continue
+                            gen_entries.append((src, src_hash, cache_key, None))
+                            if cache_key not in seen_uncached:
+                                seen_uncached.add(cache_key)
+                                uncached_order.append((cache_key, src))
 
-                    batch_results: dict[str, BuildResult] = {}
-                    if len(uncached_order) >= 2:
-                        chunk_futs: list[
-                            tuple[list[tuple[str, str]], Future[list[BuildResult]]]
-                        ] = []
-                        for start in range(0, len(uncached_order), batch_chunk_size):
-                            chunk = uncached_order[start : start + batch_chunk_size]
-                            chunk_srcs = [s for _, s in chunk]
-                            fut_batch = executor.submit(
-                                compile_seam.build_candidates_batch,
-                                chunk_srcs,
-                                self.cl_cmd,
-                                self.inc_dir,
-                                self.cflags,
-                                self.symbol,
-                                env=self.env,
-                                cache=self.compile_cache,
-                                timeout=self.compile_timeout,
-                                timeout_override=self.compile_timeout,
-                                extra_include_dirs=self.extra_include_dirs,
-                                posix_style=getattr(self, "posix_style", False),
-                                profile=self.profile,
-                                cfg=self.cfg,
-                                chunk_size=batch_chunk_size,
-                            )
-                            chunk_futs.append((chunk, fut_batch))
-                        for chunk, fut_batch in chunk_futs:
+                        batch_results: dict[str, BuildResult] = {}
+                        if len(uncached_order) >= 2:
+                            chunk_futs: list[
+                                tuple[list[tuple[str, str]], Future[list[BuildResult]]]
+                            ] = []
+                            for start in range(0, len(uncached_order), batch_chunk_size):
+                                chunk = uncached_order[start : start + batch_chunk_size]
+                                chunk_srcs = [s for _, s in chunk]
+                                batch_kw: dict[str, Any] = (
+                                    {"pch": pch_session} if pch_session is not None else {}
+                                )
+                                fut_batch = executor.submit(
+                                    compile_seam.build_candidates_batch,
+                                    chunk_srcs,
+                                    self.cl_cmd,
+                                    self.inc_dir,
+                                    self.cflags,
+                                    self.symbol,
+                                    env=self.env,
+                                    cache=self.compile_cache,
+                                    timeout=self.compile_timeout,
+                                    timeout_override=self.compile_timeout,
+                                    extra_include_dirs=self.extra_include_dirs,
+                                    posix_style=getattr(self, "posix_style", False),
+                                    profile=self.profile,
+                                    cfg=self.cfg,
+                                    chunk_size=batch_chunk_size,
+                                    **batch_kw,
+                                )
+                                chunk_futs.append((chunk, fut_batch))
+                            for chunk, fut_batch in chunk_futs:
+                                try:
+                                    built = fut_batch.result()
+                                except (
+                                    FileNotFoundError,
+                                    OSError,
+                                    ValueError,
+                                    RuntimeError,
+                                    subprocess.SubprocessError,
+                                ) as exc:
+                                    built = [
+                                        BuildResult(
+                                            ok=False,
+                                            error_msg=f"exception during compilation: {exc}",
+                                        )
+                                        for _ in chunk
+                                    ]
+                                for (ckey, _csrc), res in zip(chunk, built, strict=True):
+                                    batch_results[ckey] = res
+                                    if not res.ok:
+                                        with self._memo_lock:
+                                            existing = self.cache.get(ckey)
+                                            if existing is None or not existing.ok:
+                                                self._lru_put(self.cache, ckey, res)
+                        elif len(uncached_order) == 1:
+                            ckey, csrc = uncached_order[0]
                             try:
-                                built = fut_batch.result()
+                                batch_results[ckey] = (
+                                    self.compile_source(csrc, pch=pch_session)
+                                    if pch_session is not None
+                                    else self.compile_source(csrc)
+                                )
                             except (
                                 FileNotFoundError,
                                 OSError,
@@ -1364,194 +1445,180 @@ class BinaryMatchingGA:
                                 RuntimeError,
                                 subprocess.SubprocessError,
                             ) as exc:
-                                built = [
-                                    BuildResult(
-                                        ok=False, error_msg=f"exception during compilation: {exc}"
-                                    )
-                                    for _ in chunk
-                                ]
-                            for (ckey, _csrc), res in zip(chunk, built, strict=True):
-                                batch_results[ckey] = res
-                                if not res.ok:
-                                    with self._memo_lock:
-                                        existing = self.cache.get(ckey)
-                                        if existing is None or not existing.ok:
-                                            self._lru_put(self.cache, ckey, res)
-                    elif len(uncached_order) == 1:
-                        ckey, csrc = uncached_order[0]
-                        try:
-                            batch_results[ckey] = self.compile_source(csrc)
-                        except (
-                            FileNotFoundError,
-                            OSError,
-                            ValueError,
-                            RuntimeError,
-                            subprocess.SubprocessError,
-                        ) as exc:
-                            batch_results[ckey] = BuildResult(
-                                ok=False, error_msg=f"exception during compilation: {exc}"
-                            )
+                                batch_results[ckey] = BuildResult(
+                                    ok=False, error_msg=f"exception during compilation: {exc}"
+                                )
 
-                    for src, src_hash, cache_key, cached_res in gen_entries:
-                        res = cached_res if cached_res is not None else batch_results[cache_key]
-                        scored_pop.append((self._compute_fitness(res, src_hash, src), src))
-                else:
-                    submitted: dict[str, Future[BuildResult]] = {}
-                    pending: list[tuple[Future[BuildResult], str, str]] = []
-                    for src in self.population:
-                        src_hash = source_digest(src)
-                        with self._memo_lock:
-                            memoized = self._lru_get(self._fitness_memo, src_hash)
-                        if memoized is not None:
-                            scored_pop.append((memoized, src))
-                            continue
-                        fut = submitted.get(src_hash)
-                        if fut is None:
-                            fut = executor.submit(self.compile_source, src)
-                            submitted[src_hash] = fut
-                        pending.append((fut, src, src_hash))
-                    # Collect in submission order: scoring appends --collect-pairs
-                    # lines and updates the LRU memo, so thread timing must not
-                    # order them under one seed.
-                    for fut, src, src_hash in pending:
-                        try:
-                            res = fut.result()
-                        except (
-                            FileNotFoundError,
-                            OSError,
-                            ValueError,
-                            RuntimeError,
-                            subprocess.SubprocessError,
-                        ) as exc:
-                            res = BuildResult(
-                                ok=False, error_msg=f"exception during compilation: {exc}"
-                            )
-                        scored_pop.append((self._compute_fitness(res, src_hash, src), src))
+                        for src, src_hash, cache_key, cached_res in gen_entries:
+                            res = cached_res if cached_res is not None else batch_results[cache_key]
+                            scored_pop.append((self._compute_fitness(res, src_hash, src), src))
+                    else:
+                        submitted: dict[str, Future[BuildResult]] = {}
+                        pending: list[tuple[Future[BuildResult], str, str]] = []
+                        for src in self.population:
+                            src_hash = source_digest(src)
+                            with self._memo_lock:
+                                memoized = self._lru_get(self._fitness_memo, src_hash)
+                            if memoized is not None:
+                                scored_pop.append((memoized, src))
+                                continue
+                            fut = submitted.get(src_hash)
+                            if fut is None:
+                                fut = (
+                                    executor.submit(self.compile_source, src, pch=pch_session)
+                                    if pch_session is not None
+                                    else executor.submit(self.compile_source, src)
+                                )
+                                submitted[src_hash] = fut
+                            pending.append((fut, src, src_hash))
+                        # Collect in submission order: scoring appends --collect-pairs
+                        # lines and updates the LRU memo, so thread timing must not
+                        # order them under one seed.
+                        for fut, src, src_hash in pending:
+                            try:
+                                res = fut.result()
+                            except (
+                                FileNotFoundError,
+                                OSError,
+                                ValueError,
+                                RuntimeError,
+                                subprocess.SubprocessError,
+                            ) as exc:
+                                res = BuildResult(
+                                    ok=False, error_msg=f"exception during compilation: {exc}"
+                                )
+                            scored_pop.append((self._compute_fitness(res, src_hash, src), src))
 
-                scored_pop.sort()
-                if not scored_pop:
-                    # An empty population still cost a generation's
-                    # scheduling and dispatch; charge it to elapsed_sec.
-                    _charge_generation(gen_start)
-                    continue
-                best_score, best_src = scored_pop[0]
-                diversity = compute_population_diversity(self.population)
+                    scored_pop.sort()
+                    if not scored_pop:
+                        # An empty population still cost a generation's
+                        # scheduling and dispatch; charge it to elapsed_sec.
+                        _charge_generation(gen_start)
+                        continue
+                    best_score, best_src = scored_pop[0]
+                    diversity = compute_population_diversity(self.population)
 
-                if best_score < self.best_score:
-                    self.best_score = best_score
-                    self.best_source = best_src
-                    self.stagnant_gens = 0
-                    # Per-symbol champion: ``match batch -j N`` stubs that
-                    # share one ``out_dir`` (several functions in one .c)
-                    # must not overwrite each other's mid-run champion. The
-                    # unqualified ``best.c`` stays as the single-stub alias
-                    # (last writer under a parallel batch).
-                    champion = best_src
-                    atomic_write_text(
-                        self.out_dir / f"{filename_component(self.symbol)}.best.c",
-                        champion,
-                        encoding="utf-8",
-                        errors="surrogateescape",
-                    )
-                    atomic_write_text(
-                        self.out_dir / "best.c",
-                        champion,
-                        encoding="utf-8",
-                        errors="surrogateescape",
-                    )
-                else:
-                    self.stagnant_gens += 1
+                    # Search-only PCH invariant: before accepting an early-exit
+                    # EXACT match, re-compile clean without PCH.
+                    if pch_session is not None and best_score < EXACT_SCORE_THRESHOLD:
+                        best_score = _verify_clean(best_src)
 
-                if self.verbose:
-                    # Guard like run.py: an unscored/failed generation's
-                    # saturated fitness (float max) would flood the log with
-                    # a 300-digit number; non-finite would print verbatim.
-                    best_text = (
-                        f"{floor_places(best_score, 2):.2f}"
-                        if math.isfinite(best_score) and abs(best_score) < 1e15
-                        else "n/a"
-                    )
-                    console.print(
-                        f"gen={gen:03d} best={best_text} "
-                        f"div={floor_places(diversity, 2):.2f} stag={self.stagnant_gens}"
-                    )
+                    if best_score < self.best_score:
+                        self.best_score = best_score
+                        self.best_source = best_src
+                        self.stagnant_gens = 0
+                        # Per-symbol champion: ``match batch -j N`` stubs that
+                        # share one ``out_dir`` (several functions in one .c)
+                        # must not overwrite each other's mid-run champion. The
+                        # unqualified ``best.c`` stays as the single-stub alias
+                        # (last writer under a parallel batch).
+                        _write_champion(best_src)
+                    else:
+                        self.stagnant_gens += 1
 
-                if (
-                    best_score < EXACT_SCORE_THRESHOLD
-                    or self.stagnant_gens >= self.stagnation_limit
-                ):
-                    _charge_generation(gen_start)
-                    break
-
-                # Distinct sources only: an unchanged child is a clone of its
-                # parent, and clones of the best would fill every elite slot.
-                next_pop = list(dict.fromkeys(s for _, s in scored_pop))[: self.elitism]
-                next_pop_set = set(next_pop)
-
-                # Stagnation restart: after half the stagnation budget without
-                # a new best, reseed a quarter of the population from the seed
-                # (a flat search sits in a basin its mutants cannot leave).
-                # Bounded by _MAX_STAGNATION_RESTARTS so the run terminates.
-                restart_after = max(1, self.stagnation_limit // 2)
-                if (
-                    self.stagnant_gens >= restart_after
-                    and self.restarts < _MAX_STAGNATION_RESTARTS
-                    and self.pop_size > self.elitism
-                ):
-                    immigrants = self._reseed(next_pop)
                     if self.verbose:
+                        # Guard like run.py: an unscored/failed generation's
+                        # saturated fitness (float max) would flood the log with
+                        # a 300-digit number; non-finite would print verbatim.
+                        best_text = (
+                            f"{floor_places(best_score, 2):.2f}"
+                            if math.isfinite(best_score) and abs(best_score) < 1e15
+                            else "n/a"
+                        )
                         console.print(
-                            f"  restart #{self.restarts}: {immigrants} fresh "
-                            f"immigrant(s) after {restart_after}+ flat generations"
+                            f"gen={gen:03d} best={best_text} "
+                            f"div={floor_places(diversity, 2):.2f} stag={self.stagnant_gens}"
                         )
 
-                mutation_prob = self._effective_mutation_prob()
-                max_attempts = self.pop_size * 10
-                attempts = 0
-                while len(next_pop) < self.pop_size and attempts < max_attempts:
-                    attempts += 1
-                    p1 = self._tournament(scored_pop)
-                    child_validated = False
-                    if self.rng.random() < self.crossover_prob:
-                        p2 = self._tournament(scored_pop)
-                        child = crossover(p1, p2, self.rng)
-                        if child != p1:
-                            child_validated = True
-                    else:
-                        child = p1
+                    if (
+                        best_score < EXACT_SCORE_THRESHOLD
+                        or self.stagnant_gens >= self.stagnation_limit
+                    ):
+                        _charge_generation(gen_start)
+                        break
 
-                    if self.rng.random() < mutation_prob:
-                        # Multi-mutation: 35% chance of chaining 2-3 mutations for
-                        # bigger jumps in the search space.
-                        n_muts = 1
-                        if self.rng.random() < 0.35:
-                            n_muts = self.rng.randint(2, 3)
-                        for _ in range(n_muts):
-                            prev = child
-                            child = self._mutate(child)
-                            if child != prev:
+                    # Distinct sources only: an unchanged child is a clone of its
+                    # parent, and clones of the best would fill every elite slot.
+                    next_pop = list(dict.fromkeys(s for _, s in scored_pop))[: self.elitism]
+                    next_pop_set = set(next_pop)
+
+                    # Stagnation restart: after half the stagnation budget without
+                    # a new best, reseed a quarter of the population from the seed
+                    # (a flat search sits in a basin its mutants cannot leave).
+                    # Bounded by _MAX_STAGNATION_RESTARTS so the run terminates.
+                    restart_after = max(1, self.stagnation_limit // 2)
+                    if (
+                        self.stagnant_gens >= restart_after
+                        and self.restarts < _MAX_STAGNATION_RESTARTS
+                        and self.pop_size > self.elitism
+                    ):
+                        immigrants = self._reseed(next_pop)
+                        if self.verbose:
+                            console.print(
+                                f"  restart #{self.restarts}: {immigrants} fresh "
+                                f"immigrant(s) after {restart_after}+ flat generations"
+                            )
+
+                    mutation_prob = self._effective_mutation_prob()
+                    max_attempts = self.pop_size * 10
+                    attempts = 0
+                    while len(next_pop) < self.pop_size and attempts < max_attempts:
+                        attempts += 1
+                        p1 = self._tournament(scored_pop)
+                        child_validated = False
+                        if self.rng.random() < self.crossover_prob:
+                            p2 = self._tournament(scored_pop)
+                            child = crossover(p1, p2, self.rng)
+                            if child != p1:
                                 child_validated = True
+                        else:
+                            child = p1
 
-                    if child not in next_pop_set and (child_validated or quick_validate(child)):
-                        next_pop.append(child)
-                        next_pop_set.add(child)
+                        if self.rng.random() < mutation_prob:
+                            # Multi-mutation: 35% chance of chaining 2-3 mutations for
+                            # bigger jumps in the search space.
+                            n_muts = 1
+                            if self.rng.random() < 0.35:
+                                n_muts = self.rng.randint(2, 3)
+                            for _ in range(n_muts):
+                                prev = child
+                                child = self._mutate(child)
+                                if child != prev:
+                                    child_validated = True
 
-                while len(next_pop) < self.pop_size:
-                    next_pop.append(self._tournament(scored_pop))
+                        if child not in next_pop_set and (child_validated or quick_validate(child)):
+                            next_pop.append(child)
+                            next_pop_set.add(child)
 
-                self.population = next_pop
+                    while len(next_pop) < self.pop_size:
+                        next_pop.append(self._tournament(scored_pop))
 
-                # Charge the FULL generation (scoring + mutation + crossover);
-                # stopping at the break above under-reported cache-warm runs
-                # by ~99% (mutation dominates).
-                _charge_generation(gen_start)
+                    self.population = next_pop
 
-                # Checkpoint every _CHECKPOINT_INTERVAL generations (the
-                # full-population JSON write is not free) so an interrupted
-                # batch redoes only the generations since, not the stub.
-                if (gen + 1) % _CHECKPOINT_INTERVAL == 0:
-                    self._save_checkpoint(gen + 1)
-                last_generation = gen + 1
+                    # Charge the FULL generation (scoring + mutation + crossover);
+                    # stopping at the break above under-reported cache-warm runs
+                    # by ~99% (mutation dominates).
+                    _charge_generation(gen_start)
+
+                    # Checkpoint every _CHECKPOINT_INTERVAL generations (the
+                    # full-population JSON write is not free) so an interrupted
+                    # batch redoes only the generations since, not the stub.
+                    if (gen + 1) % _CHECKPOINT_INTERVAL == 0:
+                        self._save_checkpoint(gen + 1)
+                    last_generation = gen + 1
+
+                # Guarantee the final winning candidate is always verified clean
+                # WITHOUT PCH before returning or checkpointing.
+                if (
+                    pch_session is not None
+                    and self.best_source is not None
+                    and self.best_source != last_clean_verified_src
+                ):
+                    self.best_score = _verify_clean(self.best_source)
+                    _write_champion(self.best_source)
+            finally:
+                if pch_session is not None:
+                    pch_session.close()
 
         # Always leave a fresh checkpoint on orderly exit (converged,
         # stagnant, deadline, or completed) so resume sees final state.

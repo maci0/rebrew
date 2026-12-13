@@ -12,6 +12,7 @@ import logging
 import re
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass
 lazy import contextlib
 lazy import copy
 lazy import itertools
@@ -696,6 +697,227 @@ def generate_flag_combinations(
     return sorted(combos)
 
 
+# ---------------------------------------------------------------------------
+# Search-only MSVC Precompiled Header (/Yc /Yu) session for GA runs
+# ---------------------------------------------------------------------------
+
+_PCH_HEADER_NAME = "_rebrew_ga_pch.h"
+_PCH_FILE_NAME = "_rebrew_ga.pch"
+_PCH_LITERAL_INCLUDE_RE = re.compile(
+    r'^[ \t]*#[ \t]*include[ \t]+(?:"[^"\r\n]+"|<[^>\r\n]+>)[ \t]*(?://[^\r\n]*)?$'
+)
+_PCH_CONFLICT_FLAG_PREFIXES = ("/yc", "-yc", "/yu", "-yu", "/fp", "-fp", "/y-", "-y-")
+
+
+def extract_msvc_pch_preamble(source_code: str) -> tuple[str, str] | None:
+    """Return ``(preamble, remainder)`` when *source_code* starts with a pure ``#include`` preamble.
+
+    Only blank lines, comments, and literal ``#include "..."`` / ``#include <...>``
+    lines (no line continuations, no ``#define``/``#undef``/``#pragma``/``#if``)
+    are admitted. Returns ``None`` when no literal ``#include`` precedes the
+    first non-preamble line.
+    """
+    lines = source_code.splitlines(keepends=True)
+    in_block_comment = False
+    include_count = 0
+    end_idx = 0
+
+    for idx, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        if stripped.endswith("\\"):
+            break
+        s = stripped
+        if in_block_comment:
+            close = s.find("*/")
+            if close < 0:
+                end_idx = idx + 1
+                continue
+            in_block_comment = False
+            s = s[close + 2 :].strip()
+            if not s:
+                end_idx = idx + 1
+                continue
+            break
+
+        lead = s.lstrip(" \t")
+        if not lead or lead.startswith("//"):
+            end_idx = idx + 1
+            continue
+        if lead.startswith("/*"):
+            close = lead.find("*/", 2)
+            if close < 0:
+                in_block_comment = True
+                end_idx = idx + 1
+                continue
+            rest = lead[close + 2 :].strip()
+            if not rest or rest.startswith("//"):
+                end_idx = idx + 1
+                continue
+            break
+        if _PCH_LITERAL_INCLUDE_RE.match(s):
+            include_count += 1
+            end_idx = idx + 1
+            continue
+        break
+
+    if include_count == 0 or end_idx == 0:
+        return None
+    preamble = "".join(lines[:end_idx])
+    remainder = "".join(lines[end_idx:])
+    return preamble, remainder
+
+
+def msvc_pch_eligible_cflags(cflags: str) -> bool:
+    """True when *cflags* does not already specify conflicting MSVC PCH switches."""
+    for token in safe_shlex_split(cflags):
+        lower = token.lower()
+        if lower.startswith(_PCH_CONFLICT_FLAG_PREFIXES):
+            return False
+    return True
+
+
+@dataclass(slots=True)
+class MsvcPchSession:
+    """Search-only MSVC precompiled header (``/Yc`` + ``/Yu``) for one GA run."""
+
+    preamble: str
+    header_name: str
+    pch_dir: Path
+    pch_path: Path
+
+    def rewrite_source(self, source_code: str) -> str | None:
+        """Swap the static preamble for ``#include "_rebrew_ga_pch.h"``, or ``None``."""
+        if not source_code.startswith(self.preamble):
+            return None
+        return f'#include "{self.header_name}"\n' + source_code[len(self.preamble) :]
+
+    def yu_flags(self) -> list[str]:
+        """Compiler flags that consume this precompiled header."""
+        return [
+            f"/I{self.pch_dir}",
+            f"/Yu{self.header_name}",
+            f"/Fp{self.pch_path}",
+        ]
+
+    def close(self) -> None:
+        """Remove the temporary PCH directory."""
+        from rebrew.compiler.temp_dirs import remove_temp_dir
+
+        try:
+            remove_temp_dir(self.pch_dir)
+        except OSError as exc:
+            log.warning(
+                "could not remove GA PCH dir %s (leaving for stale sweep): %s", self.pch_dir, exc
+            )
+
+
+def create_msvc_pch_session(
+    seed_source: str,
+    cflags: str,
+    *,
+    extra_include_dirs: list[str] | None = None,
+    profile: str = "",
+    cfg: Any = None,
+    timeout: int = 60,
+    source_ext: str = ".c",
+) -> MsvcPchSession | None:
+    """Pre-build a search-only MSVC ``.pch`` for *seed_source*, or return ``None`` on fallback."""
+    if cfg is None:
+        return None
+    from rebrew.compiler.compile import compile_to_obj, compiler_not_offered, recompile_url
+    from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    resolved_profile = profile or getattr(cfg, "compiler_profile", "")
+    if not resolved_profile or resolved_profile not in docker_backed_profiles():
+        return None
+    if recompile_url(cfg) is not None:
+        return None
+    spec = TOOLCHAINS.get(resolved_profile)
+    if (
+        spec is None
+        or spec.image is None
+        or spec.family != "msvc"
+        or spec.flags_style != "msvc"
+        or spec.effective_arg_style != "msvc"
+    ):
+        return None
+    if compiler_not_offered(cfg, resolved_profile) is not None:
+        return None
+    if not msvc_pch_eligible_cflags(cflags):
+        return None
+    extracted = extract_msvc_pch_preamble(seed_source)
+    if extracted is None:
+        return None
+    preamble, _ = extracted
+
+    # Prefer a temp dir under ``<cfg.root>/.rebrew/ga-pch`` so it rides inside the
+    # already-present read-only project root mount (zero extra mounts, 100% warm
+    # unshare session key reuse). Fall back to ``writable_temp_dir`` if unwritable.
+    pch_dir: Path | None = None
+    cfg_root = getattr(cfg, "root", None)
+    if cfg_root is not None:
+        try:
+            pch_parent = Path(cfg_root) / ".rebrew" / "ga-pch"
+            pch_parent.mkdir(parents=True, exist_ok=True)
+            pch_dir = Path(tempfile.mkdtemp(prefix="matcher_pch_", dir=pch_parent))
+        except OSError:
+            pch_dir = None
+    if pch_dir is None:
+        try:
+            pch_dir = writable_temp_dir("matcher_pch_")
+        except OSError:
+            return None
+
+    pch_dir = resolved_path(pch_dir)
+    pch_path = pch_dir / _PCH_FILE_NAME
+    try:
+        (pch_dir / _PCH_HEADER_NAME).write_text(
+            preamble, encoding="utf-8", errors="surrogateescape", newline=""
+        )
+        pch_src = pch_dir / f"_rebrew_ga_pch{source_ext}"
+        pch_src.write_text(
+            f'#include "{_PCH_HEADER_NAME}"\n',
+            encoding="utf-8",
+            errors="surrogateescape",
+            newline="",
+        )
+        candidate_includes = list(extra_include_dirs or [])
+        shared = getattr(cfg, "shared_dir", None)
+        if shared is not None:
+            shared_path = Path(shared)
+            if shared_path.is_dir():
+                candidate_includes.append(str(resolved_path(shared_path)))
+        yc_flags = [*safe_shlex_split(cflags), f"/Yc{_PCH_HEADER_NAME}", f"/Fp{_PCH_FILE_NAME}"]
+        obj_file, err = compile_to_obj(
+            cast("_ProjectConfig", cfg),
+            pch_src,
+            yc_flags,
+            pch_dir,
+            use_cache=False,
+            obj_name="_rebrew_ga_pch.obj",
+            extra_include_dirs=candidate_includes,
+            toolchain=resolved_profile,
+            timeout=timeout,
+        )
+        if obj_file is None or not pch_path.is_file():
+            log.debug("GA MSVC PCH pre-build unavailable, falling back: %s", err)
+            with contextlib.suppress(OSError):
+                remove_temp_dir(pch_dir)
+            return None
+        return MsvcPchSession(
+            preamble=preamble,
+            header_name=_PCH_HEADER_NAME,
+            pch_dir=pch_dir,
+            pch_path=pch_path,
+        )
+    except Exception as exc:
+        log.debug("GA MSVC PCH pre-build failed, falling back: %s", exc)
+        with contextlib.suppress(OSError):
+            remove_temp_dir(pch_dir)
+        return None
+
+
 def build_candidate_obj_only(
     source_code: str,
     cl_cmd: str,
@@ -713,6 +935,7 @@ def build_candidate_obj_only(
     *,
     section_va: int | None = None,
     timeout_override: int | None = None,
+    pch: MsvcPchSession | None = None,
 ) -> BuildResult:
     """Compile source to .obj and extract symbol bytes.
 
@@ -763,6 +986,16 @@ def build_candidate_obj_only(
         # file"). writable_temp_dir prefers the workspace .cache.
         from rebrew.compiler.temp_dirs import writable_temp_dir
 
+        effective_source = source_code
+        effective_flags = safe_shlex_split(cflags)
+        use_pch = False
+        if pch is not None and not remote:
+            rewritten = pch.rewrite_source(source_code)
+            if rewritten is not None:
+                effective_source = rewritten
+                effective_flags = [*effective_flags, *pch.yu_flags()]
+                use_pch = True
+
         base = writable_temp_dir("matcher_")
         try:
             # Sibling of the workdir: compile_to_obj copies source_path ->
@@ -770,7 +1003,9 @@ def build_candidate_obj_only(
             src_dir = base / "src"
             src_dir.mkdir()
             src_path = src_dir / f"cand{source_ext}"
-            src_path.write_text(source_code, encoding="utf-8", errors="surrogateescape", newline="")
+            src_path.write_text(
+                effective_source, encoding="utf-8", errors="surrogateescape", newline=""
+            )
             workdir = base / "work"
             workdir.mkdir()
             candidate_includes = list(extra_include_dirs or [])
@@ -789,7 +1024,11 @@ def build_candidate_obj_only(
                 "toolchain": profile,
                 "timeout": timeout_override,
             }
-            if cache is not None and extra_include_dirs:
+            if use_pch and pch is not None:
+                # Search-only PCH objects must never enter the shared CompileCache.
+                compile_kwargs["use_cache"] = False
+                compile_kwargs["extra_ro_mounts"] = [pch.pch_dir]
+            elif cache is not None and extra_include_dirs:
                 compile_kwargs["use_cache"] = True
                 compile_kwargs["cache"] = cache
                 compile_kwargs["cache_source_dir"] = Path(extra_include_dirs[0])
@@ -800,7 +1039,7 @@ def build_candidate_obj_only(
             obj_file, err = compile_to_obj(
                 cast("_ProjectConfig", cfg),
                 src_path,
-                safe_shlex_split(cflags),
+                effective_flags,
                 workdir,
                 **compile_kwargs,
             )
@@ -1067,6 +1306,7 @@ def build_candidates_batch(
     section_va: int | None = None,
     timeout_override: int | None = None,
     chunk_size: int = 12,
+    pch: MsvcPchSession | None = None,
 ) -> list[BuildResult]:
     """Compile multiple GA candidates sharing one toolchain/flags/includes in batches.
 
@@ -1097,6 +1337,7 @@ def build_candidates_batch(
             cfg=cfg,
             section_va=section_va,
             timeout_override=timeout_override,
+            pch=pch,
         )
 
     if len(sources) < 2 or not can_batch_candidates(profile=profile, cfg=cfg):
@@ -1155,6 +1396,17 @@ def build_candidates_batch(
             if rp == cfg_root or rp.is_relative_to(cfg_root):
                 mounts.append((rp_str, rp_str))
 
+    pch_mounts: list[tuple[str, str]] = list(mounts)
+    if pch is not None:
+        pch_rp = resolved_path(pch.pch_dir)
+        pch_str = str(pch_rp)
+        if (pch_str, pch_str) not in pch_mounts and (
+            pch_rp == cfg_root or not pch_rp.is_relative_to(cfg_root)
+        ):
+            pch_mounts.append((pch_str, pch_str))
+        elif cfg_root.is_dir() and (str(cfg_root), str(cfg_root)) not in pch_mounts:
+            pch_mounts.append((str(cfg_root), str(cfg_root)))
+
     batch_timeout = (
         timeout_override
         if timeout_override is not None
@@ -1168,10 +1420,19 @@ def build_candidates_batch(
         if len(chunk) < 2:
             results.append(_single(chunk[0]))
             continue
+        chunk_staged: list[str] = chunk
+        chunk_flags = batch_flags
+        chunk_mounts = mounts
+        if pch is not None:
+            rewritten_chunk = [pch.rewrite_source(src) for src in chunk]
+            if all(r is not None for r in rewritten_chunk):
+                chunk_staged = [cast("str", r) for r in rewritten_chunk]
+                chunk_flags = [*batch_flags, *pch.yu_flags()]
+                chunk_mounts = pch_mounts
         workdir = writable_temp_dir("matcher_batch_")
         try:
             src_names: list[str] = []
-            for idx, src in enumerate(chunk):
+            for idx, src in enumerate(chunk_staged):
                 name = f"cand_{idx}{source_ext}"
                 (workdir / name).write_text(
                     src, encoding="utf-8", errors="surrogateescape", newline=""
@@ -1180,9 +1441,9 @@ def build_candidates_batch(
             objs, _err = compile_batch_objs(
                 spec,
                 src_names,
-                batch_flags,
+                chunk_flags,
                 workdir,
-                mounts,
+                chunk_mounts,
                 batch_timeout,
                 execution_backend=exec_backend,
                 project_root=getattr(cfg, "root", None),
