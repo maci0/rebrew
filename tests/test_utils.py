@@ -4002,6 +4002,53 @@ class TestRedactLogPersonalData:
         assert "%7e" not in out.lower()
         assert "https://example.com/profile" in out
 
+    def test_empty_and_dot_home_segments(self) -> None:
+        # Empty (``//``) and ``.`` segments between the home segment and
+        # the user name kept the name verbatim: tools and hand-built
+        # strings emit those spellings, and a retained log carries them
+        # through unchanged.
+        for raw in (
+            "/home//alice/x",
+            "/home/./alice/x",
+            "//home/alice/x",
+            "C:/Users//alice/x",
+            r"C:\Users\\alice\x",
+            "/var//home/alice/x",
+            "~/home//alice/x",
+            "https://h/home//alice/x",
+            "https://h/home/./alice/x",
+            "https://h/users//alice/x",
+        ):
+            assert "alice" not in redact_log_personal_data(raw), raw
+
+    def test_fused_at_email_and_mailto_query(self) -> None:
+        # ``alice@@host`` and a leading ``@`` are the same address with
+        # fused separators; a ``mailto:`` query (subject) is personal data
+        # the ``://`` query pass never reached. Decorated symbols stay.
+        assert redact_log_personal_data("alice@@example.com") == "[redacted-email]"
+        assert redact_log_personal_data("@alice@example.com") == "[redacted-email]"
+        assert redact_log_personal_data("@f@8") == "@f@8"
+        out = redact_log_personal_data("mailto:alice@example.com?subject=Bob")
+        assert "alice" not in out
+        assert "Bob" not in out
+        assert "subject" not in out
+
+    def test_percent_encoded_home_segments_in_urls(self) -> None:
+        # Percent-encoded letters/separators decode back to
+        # ``/home/alice`` for any reader of the retained log, so the
+        # encoded segment drops like the plain one.
+        for raw in (
+            "https://h/%68ome/alice/x",
+            "https://h/home%2falice/x",
+            "https://h/%2fhome%2falice/x",
+            "https://h/users%2falice/x",
+            "https://h/h%6Fme/alice/x",
+        ):
+            out = redact_log_personal_data(raw)
+            assert "alice" not in out, raw
+            assert "%68" not in out.lower(), raw
+            assert "%2f" not in out.lower(), raw
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""

@@ -416,9 +416,14 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``). A chained ``a@b@evil`` tail
 #: (folded into the pattern below) and a ``user@[ipv6]`` literal stay personal too.
 _LOG_EMAIL_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+\-?@])[A-Za-z0-9._%+\-]+@(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
+    # An ``@+`` run (``alice@@example.com``) and a leading ``@``
+    # (``@alice@example.com``) are the same address with fused separators:
+    # the single-``@`` form left ``alice`` verbatim in both spellings.
+    # Decorated symbols stay safe: ``@f@8`` is digit-host-blocked below and
+    # ``?f@@YAHH@Z`` is lookbehind-blocked on the ``?``/word char before it.
+    r"(?<![A-Za-z0-9._%+\-?@])@?[A-Za-z0-9._%+\-]+@+(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
     r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
-    r"(?:@[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
+    r"(?:@+[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
 )
 # Schemes are case-insensitive (RFC 3986 section 3.1), so ``HTTP://`` must
 # take the same query/userinfo stripping as ``http://``.
@@ -431,12 +436,17 @@ _LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+", re.IGNORECASE)
 # :data:`_LOG_URL_HOME_RE`), but bare relative ``users/<word>`` is too
 # common to strip on suspicion alone.
 _LOG_HOME_PATH_RE = re.compile(
-    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users|users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users|users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+    # Separator runs tolerate empty and ``.`` segments between the home
+    # segment and the user name (``/home//alice``, ``/home/./alice``,
+    # ``//home/alice``, ``C:/Users//alice``): tools and hand-built strings
+    # emit those spellings verbatim, and the single-separator form kept
+    # the user name in the retained log.
+    r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
     # ``~/``-relative home segment: ``~/home/<user>/...``. Ordered before the
     # bare ``~`` forms so its tail capture wins; a plain ``~/notes.txt``
     # (no home segment) falls through to them and keeps its tail.
-    r"|(?<![\w.~/-])~/home/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
     r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
     r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
     # Prefixed absolute home segment: ``/var/home/<user>/...``,
@@ -445,8 +455,8 @@ _LOG_HOME_PATH_RE = re.compile(
     # the user name survived verbatim. Anchored at a token boundary so a
     # bare relative ``home/<word>`` (``docs/home/guide.md``) is not
     # stripped on suspicion alone; the prefix segment falls with the match.
-    r"|(?<![\w.~/-])/[^/\s'\"]+/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-    r"|\\(?:home|Users|users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
+    r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
     re.IGNORECASE,
 )
 
@@ -485,9 +495,29 @@ def _home_repl(match: re.Match[str]) -> str:
     )
 
 
-_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users|users)/[^/\s'\"\\?#]+", re.IGNORECASE)
-_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users|users)\\[^\\\s'\"]+", re.IGNORECASE)
+_LOG_URL_HOME_RE = re.compile(r"/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\?#]+", re.IGNORECASE)
+_LOG_URL_HOME_WIN_RE = re.compile(r"\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+", re.IGNORECASE)
+# Percent-encoded URL spellings of the same segments: a log reader or a
+# downstream that percent-decodes the path recovers ``/home/alice`` from
+# ``/%68ome/alice`` and from ``/home%2falice`` verbatim, so the encoded
+# separator (``%2f``/``%5c``) and encoded letters (``%68`` = ``h``) drop
+# with the segment, as the ``%7e`` tilde form already did. Each letter
+# alternates plain and both ASCII-hex spellings (``h`` = ``%48``/``%68``);
+# ``re.IGNORECASE`` covers the hex-letter case.
+_URL_SEP_PCT = r"(?:/|%2[fF]|%5[cC]|\\\\)"
+_PCT_HOME_WORD = (
+    r"(?:h|%48|%68)(?:o|%4[fF]|%6[fF])(?:m|%4[dD]|%6[dD])(?:e|%45|%65)"
+    r"|(?:u|%55|%75)(?:s|%53|%73)(?:e|%45|%65)(?:r|%52|%72)(?:s|%53|%73)"
+)
+_LOG_URL_HOME_PCT_RE = re.compile(
+    _URL_SEP_PCT + r"+(?:" + _PCT_HOME_WORD + r")(?:" + _URL_SEP_PCT + r"+\.?)+[^/\s'\"\\?#]+",
+    re.IGNORECASE,
+)
 _LOG_URL_TILDE_RE = re.compile(r"/(?:~|%7[eE])[^/\s'\"\\?#]+")
+# A ``mailto:`` URI carries no ``://``, so the query/fragment pass never
+# reached it: ``mailto:alice@host?subject=Bob`` kept the subject (personal
+# data) in a retained log. Strip its query like every other scheme's.
+_LOG_MAILTO_RE = re.compile(r"mailto:[^\s'\"<>\\]+", re.IGNORECASE)
 _LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
 # A ``user@[ipv6]`` literal host has no valid host chars after ``@`` for the
 # email pattern, so ``bob@[127.0.0.1]`` kept the personal half verbatim.
@@ -521,6 +551,7 @@ def _redact_home_in_url(match: re.Match[str] | str) -> str:
         host = authority.rsplit("@", 1)[-1]
         url = url[:authority_at] + host + ("" if authority_end == -1 else url[authority_end:])
     url = _LOG_URL_HOME_RE.sub("", url)
+    url = _LOG_URL_HOME_PCT_RE.sub("", url)
     url = _LOG_URL_TILDE_RE.sub("", url)
     return _LOG_URL_HOME_WIN_RE.sub("", url)
 
@@ -546,6 +577,7 @@ def redact_log_personal_data(text: str) -> str:
         # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
         # only through the same substitution.
         text = _LOG_ANY_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        text = _LOG_MAILTO_RE.sub(lambda m: m.group(0).split("?", 1)[0].split("#", 1)[0], text)
         text = _LOG_EMAIL_BRACKET_RE.sub("[redacted-email]", text)
         text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
     if "/" in text or "\\" in text or "~" in text:
