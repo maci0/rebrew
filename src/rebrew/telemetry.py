@@ -17,7 +17,7 @@ import logging
 import math
 import queue
 import threading
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import override
 lazy import os
@@ -356,7 +356,10 @@ class _Exporter:
         # batch POST verbatim.
         self._resource = {
             "attributes": [
-                {"key": "service.name", "value": {"stringValue": redact_log_personal_data(service)}},
+                {
+                    "key": "service.name",
+                    "value": {"stringValue": redact_log_personal_data(service)},
+                },
                 {
                     "key": "service.version",
                     "value": {"stringValue": redact_log_personal_data(version)},
@@ -455,14 +458,24 @@ class _Exporter:
                     except queue.Full:
                         continue
             self._thread.join(SHUTDOWN_SECONDS)
+            if self._thread.is_alive():
+                # Daemon thread: a wedged exporter outlives the process only
+                # until interpreter exit; say its spans are lost rather than
+                # letting shutdown look clean.
+                logger.warning(
+                    "trace exporter thread did not exit within %ss; queued spans lost",
+                    SHUTDOWN_SECONDS,
+                )
             with self._client_lock:
                 # Abandon before nulling so a late _post that lost the race for
                 # ``_client_lock`` sees the flag and does not open a replacement.
                 self._client_abandoned = True
                 client = getattr(self, "_client", None)
                 if client is not None:
-                    with suppress(Exception):
+                    try:
                         client.close()
+                    except Exception as exc:
+                        logger.warning("trace export client close failed: %s", exc)
                     self._client = None
 
     def _run(self) -> None:
@@ -535,8 +548,10 @@ class _Exporter:
                 # connection; getattr because stand-ins may lack close().
                 close = getattr(resp, "close", None)
                 if close is not None:
-                    with suppress(Exception):
+                    try:
                         close()
+                    except Exception as exc:
+                        logger.warning("trace export response close failed: %s", exc)
             with self._lock:
                 self._losing = False
         except Exception as exc:

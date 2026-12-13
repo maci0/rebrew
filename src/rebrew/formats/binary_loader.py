@@ -104,8 +104,12 @@ def __getattr__(name: str) -> Any:
                 return existing
             # cordis-boundary: process lifetime, LIEF's logger is a native
             # global. One disable for the process, no restore.
-            with contextlib.suppress(Exception):
+            try:
                 _lief.logging.disable()
+            except Exception as exc:
+                logging.getLogger(__name__).debug(
+                    "LIEF logging disable failed (%s); continuing", exc
+                )
             globals()["lief"] = _lief
             return _lief
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

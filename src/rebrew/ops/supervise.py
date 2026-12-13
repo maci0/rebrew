@@ -64,6 +64,7 @@ lazy from rebrew.ops.core import (
     CALLER_GONE,
     CANCELLATION_VAR,
     COMPILING_OPS,
+    DEADLINE_EXCEEDED,
     PROGRESS_VAR,
     RESOURCE_LIMIT,
     SCRATCH_DIR,
@@ -164,6 +165,14 @@ CHILD_STOP_SECONDS = 2
 #: report supervision unavailable instead of blocking worker startup (or the first
 #: supervised call) forever.
 PROBE_TIMEOUT_SECONDS = 30.0
+#: Ceiling on how long one supervised child may run when its call carries no
+#: deadline.  Every dispatched op sets a deadline on its cancellation (see
+#: ``rebrew.ops._answer``), but a caller that reaches supervision without
+#: dispatch has none, and the worker then blocked in ``poll`` /
+#: ``check_cancelled`` forever on a wedged child, holding its slot.
+#: Sized past the longest op timeout (3600 s) with the same slack the probe
+#: budget allows, so a dispatched call never sees it.
+CHILD_CALL_CEILING_SECONDS = 3720.0
 
 
 #: The rebrew commands one call of an op runs beside its child, one by one
@@ -695,6 +704,12 @@ def _answer_in_child(
     and its exit code, once it has ended."""
     cancellation = CANCELLATION_VAR.get()
     deadline = None if cancellation is None else cancellation.deadline()
+    # No caller deadline governs this wait (every dispatched op sets one on
+    # its cancellation; a direct caller may not): check_cancelled() then
+    # never fires and a wedged child parks the worker forever. Bound the
+    # wait with CHILD_CALL_CEILING_SECONDS, derived from the call's start so
+    # a dispatched call's own deadline still fires first via check_cancelled().
+    ceiling = deadline[0] if deadline is not None else _monotonic() + CHILD_CALL_CEILING_SECONDS
     sink = PROGRESS_VAR.get()
     compiling = name in COMPILING_OPS
     remote = current_remote_compiles() if compiling else None
@@ -749,6 +764,12 @@ def _answer_in_child(
         while message is None:
             while not receiver.poll(POLL_SECONDS):
                 check_cancelled()
+                if _monotonic() >= ceiling:
+                    raise OpsError(
+                        f"{name} outlived its child ceiling",
+                        code=DEADLINE_EXCEEDED,
+                        status=504,
+                    )
             # A child that ends without sending makes the pipe readable at EOF.
             message = receiver.recv()
             if message[0] == "progress":

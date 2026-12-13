@@ -489,8 +489,10 @@ def close_all_connections() -> None:
         connections = list(_ALL_CONNECTIONS.values())
         _ALL_CONNECTIONS.clear()
     for connection in connections:
-        with contextlib.suppress(Exception):
+        try:
             connection.close()
+        except Exception as exc:
+            logger.warning("SQLite connection close failed during shutdown: %s", exc)
 
 
 _BACKUP_TABLES = frozenset(

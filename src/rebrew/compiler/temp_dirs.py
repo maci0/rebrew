@@ -7,7 +7,6 @@ This module also reclaims abandoned sandboxes in Rebrew's cache directories.
 
 import threading
 from pathlib import Path
-lazy import contextlib
 lazy import logging
 lazy import math
 lazy import os
@@ -349,9 +348,13 @@ def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:
     candidates = [(xdg_cache_home() / "rebrew" / "tmp", True)]
     if SOURCE_CHECKOUT is not None:
         candidates.append((SOURCE_CHECKOUT / ".cache", True))
-    with contextlib.suppress(Exception):
+    try:
         # Shared with every other tool on the box: never swept.
         candidates.append((Path(tempfile.gettempdir()), False))
+    except Exception as exc:
+        logging.getLogger(__name__).debug(
+            "system temp dir unavailable (%s); skipping candidate", exc
+        )
     ram_only: list[Path] = []
     failures: list[str] = []
     last_exc: OSError | None = None

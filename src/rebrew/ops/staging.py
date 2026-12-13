@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
 lazy import dataclasses
 lazy import hashlib
@@ -52,6 +53,8 @@ lazy from rebrew.utils import (
     resolved_path,
     sha256_file,
 )
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Binary and project references
@@ -204,6 +207,10 @@ def check_download_host(hostname: str) -> str:
     # them and refuse further URL lookups until one finishes.
     slots = ops_binding("DNS_SLOTS", DNS_SLOTS)
     if not slots.acquire(blocking=False):
+        logger.warning(
+            "url host %s resolution refused: resolver slot cap reached (hung lookups retained)",
+            hostname,
+        )
         raise OpsError("url host cannot be resolved")
     _result: list[Any] = []
     _error: list[BaseException] = []
@@ -229,15 +236,25 @@ def check_download_host(hostname: str) -> str:
         if not _resolve_entered.is_set():
             slots.release()
         raise
-    _thread.join(ops_binding("DNS_TIMEOUT_SECONDS", DNS_TIMEOUT_SECONDS))
+    timeout_s = ops_binding("DNS_TIMEOUT_SECONDS", DNS_TIMEOUT_SECONDS)
+    _thread.join(timeout_s)
     if _thread.is_alive():
+        # The wire detail stays generic (hostname is caller input); the
+        # operator log names the host, the budget and the resolver cap.
+        logger.warning(
+            "url host %s resolution timed out after %ss; refusing the download",
+            hostname,
+            timeout_s,
+        )
         raise OpsError("url host cannot be resolved")
     if _error:
         if isinstance(_error[0], OSError):
-            raise OpsError("url host cannot be resolved") from None
+            logger.warning("url host %s resolution failed: %s", hostname, _error[0])
+            raise OpsError("url host cannot be resolved") from _error[0]
         raise _error[0]
     infos = _result[0]
     if not infos:
+        logger.warning("url host %s resolved to no addresses", hostname)
         raise OpsError("url host cannot be resolved")
     pinned = ""
     for info in infos:
@@ -245,6 +262,7 @@ def check_download_host(hostname: str) -> str:
         try:
             ip = ipaddress.ip_address(address)
         except ValueError:
+            logger.warning("url host %s resolved to a non-IP address %r", hostname, address)
             raise OpsError("url host cannot be resolved") from None
         if not _is_public_unicast(ip) or not _embedded_ipv4_is_global(ip):
             raise invalid_request("url host must be a public address")

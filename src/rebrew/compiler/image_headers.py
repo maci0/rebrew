@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import logging
 import threading
-lazy import contextlib
 lazy import hashlib
 lazy import io
 lazy import subprocess
@@ -24,11 +24,15 @@ lazy from rebrew.compiler.toolchain import (
 )
 lazy from rebrew.utils import container_backend, container_runtime, remove_tree, run_process_group
 
+logger = logging.getLogger(__name__)
+
 
 def _remove_tree_quietly(path: Path) -> None:
     """Best-effort wipe of a rejected header tree (cleanup must not mask the refusal)."""
-    with contextlib.suppress(OSError):
+    try:
         remove_tree(path)
+    except OSError as exc:
+        logger.warning("could not remove rejected header tree %s: %s", path, exc)
 
 
 class ImageHeaders:
@@ -52,7 +56,13 @@ class ImageHeaders:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        self.temp.cleanup()
+        try:
+            self.temp.cleanup()
+        except OSError as exc:
+            # A failed wipe must not mask an in-flight refusal with a
+            # cleanup error, nor vanish silently: log it and let any
+            # body exception stand.
+            logger.warning("could not remove image header temp dir %s: %s", self.temp.name, exc)
 
     @staticmethod
     def _image_id(image: str, backend: str) -> str:

@@ -3460,8 +3460,14 @@ def atomic_write_locked(filepath: Path | str, text: str, encoding: str = "utf-8"
     or interrupt would leave the tool-owned store writable by its owner.
     """
     filepath = Path(filepath)
-    with contextlib.suppress(OSError):
+    try:
         Path(filepath).chmod(0o644)  # chmod before touching the file
+    except OSError as exc:
+        # A missing first-write file has nothing to chmod; any other refusal
+        # (a read-only store on a read-only mount) must not pass silently
+        # into a write that then fails with a misleading permission error.
+        if filepath.exists():
+            logger.warning("could not make %s writable before writing: %s", filepath, exc)
     try:
         atomic_write_text(filepath, text, encoding=encoding)
     except BaseException:
@@ -3990,11 +3996,20 @@ def source_backup(
     encoded = text.encode(encoding, errors="surrogateescape")
     if backup_path.exists():
         try:
-            if file_bytes_equal(backup_path, encoded):
-                yield backup_path
-                return
-        except OSError:
-            pass
+            identical = file_bytes_equal(backup_path, encoded)
+        except OSError as exc:
+            # A transient read error (busy file, permission blip) is not
+            # proof the existing copy differs: treating it as different
+            # would suffix a needless copy, and the first copy's pre-image
+            # survives either way. Log it, then fall through to the suffix
+            # scan, which re-reads each candidate the same way.
+            logger.debug(
+                "backup compare failed for %s (%s); scanning for a free name", backup_path, exc
+            )
+            identical = False
+        if identical:
+            yield backup_path
+            return
         # Existing different content: suffix to preserve both. Scan for
         # identical content first (already backed up), else take next free.
         # ``keep`` names are content-addressed, so a same-digest collision
@@ -4009,11 +4024,13 @@ def source_backup(
                 backup_path = candidate
                 break
             try:
-                if file_bytes_equal(candidate, encoded):
-                    yield candidate
-                    return
-            except OSError:
+                identical = file_bytes_equal(candidate, encoded)
+            except OSError as exc:
+                logger.debug("backup candidate %s unreadable (%s); skipping", candidate, exc)
                 continue
+            if identical:
+                yield candidate
+                return
         else:
             logger.warning("could not back up %s: backup name space exhausted", path)
             yield None
@@ -4038,8 +4055,15 @@ def source_backup(
     if keep:
         logger.info("kept the pre-run copy of %s at %s", path, backup_path)
         return
-    with contextlib.suppress(OSError):
+    try:
         backup_path.unlink()
+    except OSError as exc:
+        # A leftover pre-image on the success path is harmless (a later run
+        # reuses or suffixes it), so it must not fail the sweep; say so
+        # instead of dropping the failure silently.
+        logger.warning(
+            "could not remove pre-run copy %s after rewriting %s: %s", backup_path, path, exc
+        )
 
 
 def load_toml_for_write(path: Path, description: str) -> TOMLDocument:

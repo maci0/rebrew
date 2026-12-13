@@ -1378,8 +1378,10 @@ class _CappedStreamAdapter:
         # mask the request's own result or exception.
         close = getattr(self._resp, "close", None)
         if callable(close):
-            with contextlib.suppress(Exception):
+            try:
                 close()
+            except Exception as exc:
+                logger.warning("LLM response close failed: %s", exc)
 
 
 def _load_response_json(

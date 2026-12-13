@@ -291,8 +291,13 @@ def metadata_cache_digest(path: Path) -> str | None:
                         digest = payload["digest"]
                         DIGEST_STAT_MEMO.put(memo_key, digest)
                         return digest
-            except OSError, ValueError:
-                pass
+            except (OSError, ValueError) as exc:
+                # A corrupt or unreadable sidecar is only a digest miss (the
+                # CRC below recomputes it), but say which sidecar and why so
+                # a permission problem is not mistaken for corruption.
+                logger.debug(
+                    "metadata digest sidecar %s unreadable (%s); recomputing", sidecar, exc
+                )
     digest = _crc64_collection_paths(path, paths)
     if racy_clean:
         DIGEST_STAT_MEMO.put(memo_key, digest)

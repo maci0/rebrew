@@ -1,6 +1,7 @@
 """Project-scoped PostgreSQL persistence for managed TOML documents."""
 
 import contextlib
+import logging
 import threading
 from collections import OrderedDict
 from typing import TYPE_CHECKING, LiteralString, NamedTuple, cast
@@ -29,6 +30,8 @@ lazy from rebrew.utils import (
     load_tomllib,
     resolved_path,
 )
+
+logger = logging.getLogger(__name__)
 
 _CONNECTIONS = threading.local()
 #: Every pooled reader/writer connection opened by this module, so
@@ -72,8 +75,10 @@ def close_all_connections() -> None:
         connections = list(_ALL_CONNECTIONS.values())
         _ALL_CONNECTIONS.clear()
     for connection in connections:
-        with contextlib.suppress(Exception):
+        try:
             connection.close()
+        except Exception as exc:
+            logger.warning("PostgreSQL connection close failed during shutdown: %s", exc)
 
 
 #: Keyed by ``(DSN digest, project)``: the raw DSN (with its password) must
@@ -579,8 +584,10 @@ def reading() -> Generator[None]:
         _CONNECTIONS.readers = None
         for conn in readers.values():
             _untrack_connection(conn)
-            with contextlib.suppress(Exception):
+            try:
                 conn.close()
+            except Exception as exc:
+                logger.warning("PostgreSQL reader close failed: %s", exc)
 
 
 def _load_pgsql_identity(location: Path) -> tuple[str, str]:
@@ -645,8 +652,10 @@ class PgsqlStore:
                     # wedged handle; drop it so the block reconnects once.
                     readers.pop(self.identity, None)
                     _untrack_connection(pooled)
-                    with contextlib.suppress(Exception):
+                    try:
                         pooled.close()
+                    except Exception as exc:
+                        logger.warning("dead PostgreSQL pooled reader close failed: %s", exc)
                     pooled = None
                 if pooled is None:
                     pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
@@ -660,8 +669,12 @@ class PgsqlStore:
                         # A half-set-up pooled connection must not leak its
                         # socket or enter the pool: close it here (the
                         # non-pooled branch below closes via ``with``).
-                        with contextlib.suppress(Exception):
+                        try:
                             pooled.close()
+                        except Exception as close_exc:
+                            logger.warning(
+                                "half-set-up PostgreSQL connection close failed: %s", close_exc
+                            )
                         raise
                     _track_connection(pooled)
                     readers[self.identity] = pooled

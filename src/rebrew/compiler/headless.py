@@ -244,8 +244,12 @@ def _new_cookie(display: str) -> Path | None:
 
 
 def _drop_cookie(cookie: Path) -> None:
-    with contextlib.suppress(OSError):
+    try:
         cookie.unlink()
+    except FileNotFoundError:
+        return  # already gone: the common race with a peer's cleanup
+    except OSError as exc:
+        log.warning("could not remove Xvfb cookie %s: %s", cookie, exc)
 
 
 def _server_auth_state(pid: int) -> Path | bool | None:
@@ -511,8 +515,11 @@ def _shutdown_xvfb(proc: subprocess.Popen[bytes]) -> None:
         alive = True
         poll = getattr(proc, "poll", None)
         if callable(poll):
-            with contextlib.suppress(Exception):
+            try:
                 alive = poll() is None
+            except Exception as exc:
+                log.warning("could not probe Xvfb pid %r liveness (%s); assuming alive", pid, exc)
+                alive = True
         if alive:
             log.warning("could not stop Xvfb pid %r: %s (leaving it orphaned)", pid, fallback_exc)
 

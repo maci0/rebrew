@@ -1280,7 +1280,19 @@ class _SimilarityChecker:
         cm = self._override_cm
         self._override_cm = None
         if cm is not None:
-            cm.__exit__(*exc)
+            # A teardown failure while a body exception is in flight must
+            # not replace it; on a clean body it propagates as this exit's
+            # own failure.
+            if exc and exc[0] is not None:
+                try:
+                    cm.__exit__(*exc)
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "batch override scope teardown failed during error handling",
+                        exc_info=True,
+                    )
+            else:
+                cm.__exit__(*exc)
 
     def _compiler_current(self, evidence: dict[str, Any]) -> bool:
         try:
