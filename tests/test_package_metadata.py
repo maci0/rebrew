@@ -92,11 +92,10 @@ _PIN_ONLY_REQUIREMENTS = {
 # ``rebrew`` is the package under test, not its own dependency.
 _LOCAL_IMPORTS = {"rebrew"}
 
-# Lock distributions no manifest line reaches: declib's ``setuptools`` edge is
-# pip-check metadata declib never imports (its binsync path uses pyghidra /
-# filelock), and ``[build-system]`` already pins the same artifact for builds.
-# Carrying it as a requirement would install it for every binsync user.
-_LOCK_ONLY_DISTRIBUTIONS = {"setuptools"}
+# No lock distribution is reachable only through the lock: declib's
+# ``setuptools``/``toml`` edges are reachable via the lock graph, so this set
+# stays empty until a stanza appears that no declared requirement reaches.
+_LOCK_ONLY_DISTRIBUTIONS: set[str] = set()
 
 _DEV_TREES = ("tests", "tools")
 
@@ -344,9 +343,9 @@ class TestDeclaredDependencies:
         ``uv sync`` and the SBOM: it carries CVE surface no feature uses.
 
         Reachable means declared directly, or reachable through a declared
-        package's own ``dependencies`` in the lock. ``setuptools`` (declib's
-        unused pip-check edge) is the one declared exception; anything else
-        must be reachable, so a stale lock stanza fails here.
+        package's own ``dependencies`` in the lock (declib's ``setuptools`` /
+        ``toml`` edges are reachable that way). ``_LOCK_ONLY_DISTRIBUTIONS``
+        is the declared exception slot when a stanza has no such path.
         """
         lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
         packages = lock["package"]
