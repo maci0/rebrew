@@ -427,6 +427,16 @@ def compare_verdict(
         return "inconclusive"
     if _n_old < MIN_COMPARE_SAMPLES or _n_new < MIN_COMPARE_SAMPLES:
         return "inconclusive"
+    # Both sides must carry the same number of timed samples. The
+    # runners pin one repeat per workload (see ``measure`` /
+    # ``_runner_fingerprint``), so a count mismatch means one side's
+    # list was trimmed or truncated: its zero/tight spread then
+    # credits a shift the trimmed-away samples never cleared (a
+    # reproduced 3-tight-vs-41 speedup read ``speedup``), and the
+    # mirror credits a regression on an unchanged build. Fail closed
+    # to inconclusive, which decides nothing either way.
+    if _n_old != _n_new:
+        return "inconclusive"
     # Non-finite, non-positive, or bool figures decide nothing: NaN shifts
     # compare false against every spread (reading as "regression"),
     # ``True`` passes as a 1-second sample, and a zero median divides by
@@ -491,7 +501,14 @@ def compare_verdict(
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     assert old_wall_median is not None and new_wall_median is not None
     assert old_wall_samples is not None and new_wall_samples is not None
-    if len(old_wall_samples) < MIN_COMPARE_SAMPLES or len(new_wall_samples) < MIN_COMPARE_SAMPLES:
+    if (
+        len(old_wall_samples) < MIN_COMPARE_SAMPLES
+        or len(new_wall_samples) < MIN_COMPARE_SAMPLES
+        or len(old_wall_samples) != len(new_wall_samples)
+    ):
+        # A wall count mismatch across sides is the same trimmed-side
+        # hole as the CPU count above: the tight side's wall spread
+        # would clear (or veto on) a shift units it never timed.
         return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
     if not _clean(old_wall_median, old_wall_samples) or not _clean(
         new_wall_median, new_wall_samples

@@ -1914,6 +1914,53 @@ class TestCompareVerdict:
         assert bench.compare_verdict(1.0, None, 0.5, [0.4, 0.5, 0.6]) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately unsized
         assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # ty: ignore[invalid-argument-type]  # deliberately unsized
 
+    def test_mismatched_sample_counts_are_inconclusive(self) -> None:
+        # Each runner pins one repeat per workload, so a side carrying
+        # fewer samples than the other was trimmed: its tight spread
+        # must not credit a shift (speedup), nor fail an unchanged
+        # build (mirror regression). Both read inconclusive.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [1.0, 1.0, 1.0],
+                0.5,
+                [0.5] * 41,
+                old_wall_median=1.05,
+                old_wall_samples=[1.05, 1.05, 1.05],
+                new_wall_median=0.55,
+                new_wall_samples=[0.55] * 41,
+            )
+            == "inconclusive"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [1.0, 1.0, 1.0],
+                1.5,
+                [1.5] * 41,
+                old_wall_median=1.05,
+                old_wall_samples=[1.05, 1.05, 1.05],
+                new_wall_median=1.55,
+                new_wall_samples=[1.55] * 41,
+            )
+            == "inconclusive"
+        )
+        # A wall-only count mismatch (CPU counts equal) downgrades a
+        # would-be speedup the same way.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                [0.99, 1.0, 1.01],
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.05,
+                old_wall_samples=[1.05, 1.05, 1.05],
+                new_wall_median=0.55,
+                new_wall_samples=[0.55] * 7,
+            )
+            == "inconclusive"
+        )
+
     def test_clear_shift_outside_spread_verdicts(self) -> None:
         # A CPU speedup needs wall figures clearing downward too (see
         # the wall-less refusal below); a regression fails without them.
@@ -2357,6 +2404,11 @@ class TestCompareVerdict:
 
         tight_old = [0.99, 1.0, 1.01]
         tight_wall = [1.99, 2.0, 2.01]
+        # Baseline carries the runner's pinned repeat (default 7):
+        # a trimmed 3-sample base against the 7-sample timed side
+        # reads inconclusive under the matched-count rule, the same
+        # refusal a hand-trimmed baseline earns in production.
+        base_samples = [tight_old[i % 3] for i in range(7)]
 
         def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
             fn()
@@ -2386,9 +2438,9 @@ class TestCompareVerdict:
                 "output_sha256": row["output_sha256"],
                 "cpu_seconds": 1.0,
                 "wall_seconds": 1.0,
-                "cpu_samples": tight_old,
-                "wall_samples": tight_old,
-                "child_cpu_samples": [0.0] * len(tight_old),
+                "cpu_samples": base_samples,
+                "wall_samples": base_samples,
+                "child_cpu_samples": [0.0] * len(base_samples),
             }
         }
         before = {
@@ -2800,6 +2852,11 @@ class TestCompareExitCode:
 
         tight_old = [0.9, 1.0, 1.1]
         tight_new = [1.9, 2.0, 2.1]
+        # Baseline at the runner's pinned repeat (default 7), matching
+        # the timed side's count: a trimmed base reads inconclusive
+        # under the matched-count rule, so the planted slowdown would
+        # never reach the regression verdict this test pins.
+        base_samples = [tight_old[i % 3] for i in range(7)]
 
         def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
             fn()
@@ -2830,9 +2887,9 @@ class TestCompareExitCode:
                 "output_sha256": row["output_sha256"],
                 "cpu_seconds": 1.0,
                 "wall_seconds": 1.0,
-                "cpu_samples": tight_old,
-                "wall_samples": tight_old,
-                "child_cpu_samples": [0.0] * len(tight_old),
+                "cpu_samples": base_samples,
+                "wall_samples": base_samples,
+                "child_cpu_samples": [0.0] * len(base_samples),
             }
         }
         assert workloads, "no workload produced a row to fabricate a baseline from"
