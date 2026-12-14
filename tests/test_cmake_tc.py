@@ -203,11 +203,12 @@ def test_find_project_root_rejects_directory_marker(tmp_path: Path) -> None:
 
 
 def test_tool_modes_dispatch() -> None:
-    assert {mode.value for mode in ToolMode} == {"cl", "link", "lib"}
+    assert {mode.value for mode in ToolMode} == {"cl", "link", "lib", "rc"}
     # Every mode the CLI accepts must have an exe for the generic bridge;
     # Borland bridges only cl/link (TLIB archives are not bridged), so
     # `lib` there must be refused cleanly, never a bare KeyError.
-    assert set(cmake_tc._TOOL_EXES) == set(ToolMode)
+    # `rc` resolves RC.EXE beside VC98 in _tool_command, not through _TOOL_EXES.
+    assert set(cmake_tc._TOOL_EXES) == set(ToolMode) - {ToolMode.RC}
     borland = SimpleNamespace(name="borland-5.0", family="borland", tool_root="/opt/bc5/Bin")
     from rebrew.errors import ConfigError
 
@@ -396,6 +397,20 @@ def test_alternate_loader_uses_image_without_wine_init(
 
     monkeypatch.setattr(toolchain, "run_toolchain", run_unshare)
     assert cmake_tc._unshare_run(spec, mode, [], image_id="sha256:" + "a" * 64) == 0
+
+
+def test_msvc6_resource_compiler_keeps_relative_paths(tmp_path: Path) -> None:
+    from rebrew.buildsys import cmake_tc
+
+    spec = TOOLCHAINS["msvc-6.0-sp5-pp"]
+    entrypoint, command = cmake_tc._tool_command(spec, ToolMode.RC, wine=True, fixed_clock=True)
+    assert entrypoint == "/usr/local/bin/rebrew-clock"
+    assert command == [
+        "/usr/bin/wine",
+        r"Z:\opt\msvc6.0-sp5-pp\Common\MSDev98\Bin\RC.EXE",
+    ]
+    args = ["/fo", "goldtl_app.res", "goldtl_app.rc"]
+    assert cmake_tc._container_args(spec, "rc", args, None, tmp_path) == args
 
 
 def test_fixed_clock_rejects_wibo_and_allows_zine(monkeypatch: pytest.MonkeyPatch) -> None:

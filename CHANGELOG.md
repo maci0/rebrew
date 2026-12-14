@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` changed: the `build driver` component's help now reads `<cl|link|lib|rc>`. Code that compares that help text must expect the new mode.
+- **Fixed:** Restored three 6.150.0 additions that never merged back to main and so were missing from 6.151.0 onward: `rebrew toolchain pull --registry-image` (imports a digest-pinned linux/amd64 image into the unshare cache with Crane), `rebrew toolchain status --unshare` (reports the toolchain image identity without Docker), and `rebrew build driver rc` (the Visual C++ 6 resource compiler).
 - **Fixed:** LIEF no longer prints its own parse warnings (for example "TLS template corrupted") to stderr. Every runtime LIEF import now goes through `rebrew.formats.binary_loader`, which disables LIEF's logger before first use; plain `import lief` calls in about 30 modules bypassed it.
 - **Changed:** uv pin raised to 0.13.15 (`UV_VERSION`, `[tool.uv] required-version`, CI `uv-version`).
 

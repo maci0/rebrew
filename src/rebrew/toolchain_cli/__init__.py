@@ -174,6 +174,7 @@ def list_cmd(
 )
 def status_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. msvc-6.0, delphi-1.0)"),
+    unshare: bool = typer.Option(False, "--unshare", help="Resolve the image for unshare."),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Show the image or host executable a toolchain resolves to.
@@ -208,7 +209,13 @@ def status_cmd(
         # that IS the execution path.
         host_ok = shutil.which(spec.binary) is not None
     image_ok: bool | None = None
-    if spec.image is not None and docker_available():
+    image_id = ""
+    if spec.image is not None and unshare:
+        from rebrew.compiler.toolchain import unshare_image_id
+
+        image_id = unshare_image_id(spec.image, record=False)
+        image_ok = bool(image_id)
+    elif spec.image is not None and docker_available():
         try:
             r = run_process_group(
                 [container_runtime(), "image", "inspect", spec.image],
@@ -237,12 +244,16 @@ def status_cmd(
         "binary": spec.binary,
         "description": spec.description,
     }
+    if unshare:
+        data["image_id"] = image_id or None
     if json_output:
         json_print(data)
         return
     console.print(f"[bold]{untrusted_ident(spec.name)}[/bold]: {untrusted_text(spec.description)}")
     image_state = "pulled" if image_ok else ("not pulled" if image_ok is False else "")
     console.print(f"  image:  {untrusted_ident(spec.image or 'host-only')}  {image_state}")
+    if image_id:
+        console.print(f"  id:     {untrusted_ident(image_id)}")
     if resolved_cmd:
         console.print(f"  host:   {resolved_cmd}  present (resolved mirror)")
     elif host_probe_error is not None:
@@ -410,9 +421,12 @@ def detect_cmd(
 )
 def pull_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. delphi-1.0)"),
+    registry_image: str | None = typer.Option(
+        None, "--registry-image", help="Digest-pinned image to import with crane for unshare."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker)."""
+    """Pull with REBREW_CONTAINER_RUNTIME or import a registry image for unshare."""
     from rebrew.compiler.toolchain import get_toolchain
 
     try:
@@ -422,13 +436,17 @@ def pull_cmd(
     if withdrawn:
         error_exit(f"toolchain {name!r} is withdrawn: {withdrawn}", json_mode=json_output)
     try:
-        tag, was_present = pull_toolchain(name)
+        tag, was_present = (
+            pull_toolchain(name, registry_image=registry_image)
+            if registry_image is not None
+            else pull_toolchain(name)
+        )
     except ToolchainError as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
         json_print({"pulled": tag, "already_present": was_present})
     elif was_present:
-        console.print(f"[green]Already present[/green] {untrusted_ident(tag)} (locally built)")
+        console.print(f"[green]Already present[/green] {untrusted_ident(tag)}")
     else:
         console.print(f"[green]Pulled[/green] {untrusted_ident(tag)}")
 
