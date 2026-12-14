@@ -3001,6 +3001,7 @@ Use `rebrew binary <operation> --help` for exact arguments and examples.
 | `rebrew binary relocs` | Compare PE base relocation sites of the reference and a built image. |
 | `rebrew binary asm` | Inspect function assembly and export single or batch reconstruction artifacts. |
 | `rebrew binary pdb` | Extract compiler version, flags, and function names from a PDB. |
+| `rebrew binary elf-cpp` | Extract C++ RTTI, vtables, Qt 4 QMetaObject, STT_FILE TUs, and DWARF metadata from ELF binaries. |
 | `rebrew binary imports` | List import-table symbols (PE IAT, ELF dynamic imports, or 16-bit NE modules) and detect import stubs. |
 | `rebrew binary extract` | Extract and disassemble functions from the target binary. |
 | `rebrew binary resource` | Compare / extract PE resource (.rsrc) sections. |
@@ -3708,6 +3709,30 @@ rebrew binary pdb import-cflags original/game.exe --dry-run --json
 | --- | --- | --- | --- |
 | `BINARY` | path | required | Path to the binary whose sibling .pdb to read |
 | `--dry-run`, `--json` | | | [Shared options](#shared-options) |
+
+### `rebrew binary elf-cpp`
+
+`rebrew binary elf-cpp [OPTIONS] COMMAND [ARGS]…`
+
+Extract structural C++, Qt 4, translation-unit, and DWARF metadata from unstripped (or partially DWARF-annotated) ELF binaries. When `BINARY` is omitted inside a Rebrew project, defaults to the active target binary and overlays `rebrew-functions.toml` match statuses.
+
+Use `rebrew binary elf-cpp <operation> --help` for exact arguments and examples.
+
+| Subcommand | Summary |
+| --- | --- |
+| `rebrew binary elf-cpp summary` | Combined inventory of `STT_FILE` TUs, Itanium C++ ABI classes/vtables, Qt 4 `QMetaObject`s, and DWARF `.debug_info`. |
+| `rebrew binary elf-cpp tus` | Group functions by `STT_FILE` translation unit (with ARM/AArch64 `$t`/`$a`/`$x` mapping-symbol and DWARF attribution for global/weak symbols) and optionally emit format-3 `.cpp` skeletons (`--emit-skeletons`). |
+| `rebrew binary elf-cpp classes` | Parse Itanium C++ ABI RTTI (`_ZTI*`), vtables (`_ZTV*`), and `.symtab` methods, and optionally scaffold `.h` class headers (`--emit-headers`, embedding Qt 4 `QMetaObject` signals/slots when present). |
+| `rebrew binary elf-cpp qt-meta` | Decode Qt 4 `QMetaObject` (`*16staticMetaObjectE`) superclass, signals, slots, properties, enums, and classinfo. |
+| `rebrew binary elf-cpp dwarf` | Extract DWARF `.debug_info` compile units, struct layouts with byte offsets, and subprogram ranges, and optionally emit a C header (`--emit-header`). |
+
+```bash
+rebrew binary elf-cpp summary --json
+rebrew binary elf-cpp tus --top 20 --emit-skeletons skeletons/
+rebrew binary elf-cpp classes --class '^MainWindow$' --emit-headers include/classes
+rebrew binary elf-cpp qt-meta --class '^MainWindow$' --json
+rebrew binary elf-cpp dwarf --emit-header include/dwarf_types.h
+```
 
 ### `rebrew binary imports`
 

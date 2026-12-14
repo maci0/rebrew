@@ -17,6 +17,7 @@ and user-overridden skills.
 | Verify a far call in an NE image | `rebrew binary xrefs VA --kind call`; use typed fixup evidence for inter-segment calls |
 | Whole-program Delphi 1 | `rebrew build delphi`, `rebrew binary ne-compare`, `rebrew binary forms`; fresh Docker build/map, exact bytes separately from content overlap |
 | Disassembly or binary structure | `rebrew binary asm show`, `rebrew binary pe`; use the loaders for VA/raw-byte reads |
+| Unstripped ELF C++ / Qt 4 / DWARF metadata | `rebrew binary elf-cpp summary`, `tus`, `classes`, `qt-meta`, `dwarf`; scaffolds format-3 TU stubs and RTTI/vtable/Qt4 class headers |
 | Static-library attribution and ownership | `rebrew library match`, `rebrew library inspect`; distinguish a masked template hit from a uniquely supported provider in the raw map |
 | Pristine source plus patches | `rebrew library vendor MANIFEST...`; check by default, explicit `--apply` to regenerate |
 | Rename, bind or reorganize source identities | `rebrew source rename`, `rebrew source merge`, `rebrew source split`, `rebrew library bind-source`; CLI writers preserve identity and provenance |

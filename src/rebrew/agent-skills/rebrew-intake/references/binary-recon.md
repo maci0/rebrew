@@ -39,6 +39,23 @@ DllCharacteristics mitigations, Authenticode summary, debug directory
 (CodeView PDB path/GUID/age), and Rich header. ELF/Mach-O get shared identity
 fields and a note that PE-only metadata is unavailable.
 
+## ELF C++ / Qt 4 / DWARF metadata
+
+```bash
+rebrew binary elf-cpp summary --json                 # TUs, C++ classes, Qt4 QMetaObjects, DWARF counts
+rebrew binary elf-cpp tus --top 20                   # unmatched bytes by STT_FILE translation unit
+rebrew binary elf-cpp classes --class '^MainWindow$' # RTTI base classes, vtable slots, .symtab methods
+rebrew binary elf-cpp qt-meta --class '^MainWindow$' # Qt 4 signals, slots, properties, enums
+rebrew binary elf-cpp dwarf --json                   # DWARF CUs, struct byte offsets, subprograms
+```
+
+For unstripped (or partially DWARF-annotated) ELF targets, `elf-cpp` extracts
+`STT_FILE` TU ownership (including ARM/AArch64 `$t`/`$a`/`$x` mapping-symbol
+anchors for global/weak functions), Itanium ABI RTTI/vtables, Qt 4
+`staticMetaObject` tables, and DWARF struct layouts, and can scaffold format-3
+TU stubs (`--emit-skeletons`), C++ class headers (`--emit-headers`), and DWARF
+struct headers (`--emit-header`).
+
 ## Strings
 
 ```bash

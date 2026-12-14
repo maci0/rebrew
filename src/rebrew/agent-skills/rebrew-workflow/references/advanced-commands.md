@@ -11,6 +11,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew diagnose config` | Explain why a function compiles with its toolchain and flags (resolution trace). |
 | `rebrew diagnose stack` | Compare the compiled function's stack frame against the target binary. |
 | `rebrew binary pdb show` | Extract compiler version, flags, and function names from a sibling PDB. |
+| `rebrew binary elf-cpp` | Extract C++ RTTI (`_ZTI*`), vtables (`_ZTV*`), Qt 4 `QMetaObject`, `STT_FILE` TUs, and DWARF structs from unstripped ELF binaries (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`). |
 | `rebrew types recover` | Recover struct definitions from decompiler output (offset evidence to typedefs). |
 | `rebrew similarity binary` | Whole-binary structural similarity against another binary (versions, DLL+EXE). |
 | `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
