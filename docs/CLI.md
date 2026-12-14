@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 266 surfaces: 232 leaf commands and 34 groups, including the
+The CLI exposes 272 surfaces: 237 leaf commands and 35 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for

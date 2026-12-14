@@ -739,7 +739,7 @@ def emit_class_headers(
         safe = re.sub(r"[^A-Za-z0-9_]+", "_", cls.name).strip("_")
         if not safe:
             continue
-        guard = f"REBREW_SCAFFOLD_{safe.upper()}_H"
+        guard = f"ELF_CPP_CLASS_{safe.upper()}_H"
         base_clause = ""
         if cls.bases:
             parts = []
@@ -1033,8 +1033,8 @@ def emit_dwarf_header(dw: DwarfInfo, out_path: Path) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "/* Auto-extracted DWARF struct definitions */",
-        "#ifndef REBREW_DWARF_TYPES_H",
-        "#define REBREW_DWARF_TYPES_H",
+        "#ifndef ELF_DWARF_TYPES_H",
+        "#define ELF_DWARF_TYPES_H",
         "#include <stdint.h>",
         "",
     ]
@@ -1045,6 +1045,6 @@ def emit_dwarf_header(dw: DwarfInfo, out_path: Path) -> int:
             lines.append(f"    /* +0x{fld.offset:02x} */ {fld.type_str} {fld.name};")
         lines.append("};")
         lines.append("")
-    lines.append("#endif /* REBREW_DWARF_TYPES_H */")
+    lines.append("#endif /* ELF_DWARF_TYPES_H */")
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return len(dw.structs)
