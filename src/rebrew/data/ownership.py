@@ -17,10 +17,9 @@ lazy import os
 lazy import stat
 lazy from pathlib import Path, PureWindowsPath
 
-lazy import lief
 lazy import msgspec
 
-lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.formats.binary_loader import decode_binary_name, lief
 lazy from rebrew.utils import (
     BoundedLRU,
     detect_source_encoding,

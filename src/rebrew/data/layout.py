@@ -210,7 +210,7 @@ def _parse_obj_sections_and_symbols(
         raise RuntimeError(f"cannot read object file {obj}: {exc}") from exc
 
     if raw[:4] == b"\x7fELF":
-        import lief
+        from rebrew.formats.binary_loader import lief
 
         elf = lief.ELF.parse(io.BytesIO(raw))
         if elf is None:

@@ -217,7 +217,7 @@ def extract_ar_members(archive_path: Path, dest_dir: Path) -> list[Path]:
 
 def list_obj_defined_functions(obj_path: Path) -> list[str]:
     """Return defined function symbol names present in an ELF/COFF/Mach-O object file."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     path_str = str(obj_path)
     try:
@@ -291,7 +291,7 @@ def _build_fast_byte_reader(binary_path: Path) -> Any:
 
 def load_target_functions(cfg: ProjectConfig) -> list[TargetFunction]:
     """Load target binary functions (from ELF ``.symtab`` and/or ``cached_function_list``)."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     bin_path = cfg.target_binary
     if not bin_path.exists():

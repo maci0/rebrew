@@ -5,8 +5,7 @@ from __future__ import annotations
 lazy import io
 lazy from typing import Any
 
-lazy import lief
-
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.binary_model import BinaryInfo, section_at_va
 
 _MAX_SPANS = 1_000_000

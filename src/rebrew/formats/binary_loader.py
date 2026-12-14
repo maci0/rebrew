@@ -92,27 +92,38 @@ def __getattr__(name: str) -> Any:
     ``lief.parse``.
     """
     if name == "lief":
-        import lief as _lief
-
-        with _LIEF_LOGGING_LOCK:
-            # Publish only after disable: assigning globals()["lief"] first
-            # lets a sibling worker's plain attribute lookup skip __getattr__
-            # and enter lief.parse while this thread is still flipping the
-            # process-global logger (the race the lock is meant to close).
-            existing = globals().get("lief")
-            if existing is not None:
-                return existing
-            # cordis-boundary: process lifetime, LIEF's logger is a native
-            # global. One disable for the process, no restore.
-            try:
-                _lief.logging.disable()
-            except Exception as exc:
-                logging.getLogger(__name__).debug(
-                    "LIEF logging disable failed (%s); continuing", exc
-                )
-            globals()["lief"] = _lief
-            return _lief
+        return _quiet_lief()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _quiet_lief() -> Any:
+    """Return the LIEF module with its native logger disabled.
+
+    Every rebrew import of LIEF goes through here (or through this module's
+    ``lief`` attribute): a bare ``import lief`` that parses first lets LIEF
+    print its own warnings, such as "TLS template corrupted", to stderr.
+    """
+    existing = globals().get("lief")
+    if existing is not None:
+        return existing
+    import lief as _lief
+
+    with _LIEF_LOGGING_LOCK:
+        # Publish only after disable: assigning globals()["lief"] first
+        # lets a sibling worker's plain attribute lookup skip __getattr__
+        # and enter lief.parse while this thread is still flipping the
+        # process-global logger (the race the lock is meant to close).
+        existing = globals().get("lief")
+        if existing is not None:
+            return existing
+        # cordis-boundary: process lifetime, LIEF's logger is a native
+        # global. One disable for the process, no restore.
+        try:
+            _lief.logging.disable()
+        except Exception as exc:
+            logging.getLogger(__name__).debug("LIEF logging disable failed (%s); continuing", exc)
+        globals()["lief"] = _lief
+        return _lief
 
 
 log = logging.getLogger(__name__)
@@ -227,7 +238,7 @@ def decode_binary_name(raw: str | bytes) -> str:
 
 def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     """Extract layout information from a PE binary."""
-    import lief
+    lief = _quiet_lief()
 
     magic = binary.optional_header.magic
     if magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
@@ -328,7 +339,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
 
 def load_pe_bytes(raw: bytes, path: Path) -> BinaryInfo:
     """Parse an in-memory PE buffer into :class:`BinaryInfo` with retained bytes."""
-    import lief
+    lief = _quiet_lief()
 
     binary = lief.PE.parse(io.BytesIO(raw))
     if binary is None:
@@ -388,7 +399,7 @@ def _text_alias(source: SectionInfo) -> SectionInfo:
 
 def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:
     """Extract layout information from an ELF binary."""
-    import lief
+    lief = _quiet_lief()
 
     # Image base: lowest PT_LOAD segment virtual address
     load_segments = [seg for seg in binary.segments if seg.type == lief.ELF.Segment.TYPE.LOAD]
@@ -510,7 +521,7 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
     binaries.  We always take the first slice (architecture selection for
     fat binaries is not supported).
     """
-    import lief
+    lief = _quiet_lief()
 
     if isinstance(fat_or_binary, lief.MachO.FatBinary):
         # Always use first slice -- architecture selection for fat binaries
@@ -1074,7 +1085,7 @@ def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | Non
 
 def _parse_regular(path: Path, fmt: str, data: bytes | None = None) -> BinaryInfo:
     """Parse a PE/ELF/Mach-O binary via LIEF (used by load_binary)."""
-    import lief
+    lief = _quiet_lief()
 
     source = str(path) if data is None else io.BytesIO(data)
     result: BinaryInfo
@@ -1569,7 +1580,7 @@ def parse_exports(binary_path: Path) -> list[str]:
     binaries compared equal, and ``rebrew.binary.gate``'s ``except`` around this call
     never saw the error it exists to record.
     """
-    import lief
+    lief = _quiet_lief()
 
     try:
         pe = lief.PE.parse(str(binary_path))
@@ -1637,7 +1648,7 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
             _iat_slot_cache[cache_key] = _iat_slot_cache.pop(cache_key)
             return cached
     try:
-        import lief
+        lief = _quiet_lief()
 
         if not lief.is_pe(str(path)):
             return frozenset()
@@ -1700,7 +1711,7 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     binary_path = Path(binary_path)
     if not binary_path.exists():
         return ("C", ".c")
-    import lief
+    lief = _quiet_lief()
 
     try:
         parsed = lief.parse(str(binary_path))
@@ -1788,7 +1799,7 @@ def _arch_maps() -> tuple[
     Returned as one tuple so concurrent first callers never see a partly
     built set; a racing duplicate build is harmless.  Mapping proxies keep
     a caller from poisoning the shared tables."""
-    import lief as _lf  # deferred: the 148ms native load happens here, not at import
+    _lf = _quiet_lief()  # deferred: the 148ms native load happens here, not at import
 
     return (
         types.MappingProxyType(
@@ -2123,7 +2134,7 @@ def detect_format_and_arch(path: Path) -> tuple[str, str | None]:
     fast = _detect_format_and_arch_header(path)
     if fast is not None:
         return fast
-    import lief
+    lief = _quiet_lief()
 
     spath = str(path)
     binary: Any = None  # format-specific lief.parse results (polymorphic union)
@@ -2162,7 +2173,7 @@ def object_arch(obj_data: bytes) -> tuple[str, str] | None:
     """``(arch, endian)`` of one relocatable object (an ELF ``.o`` or a COFF
     ``.obj``, as an archive member holds it), or None when it is unreadable or
     its machine is not one rebrew decodes."""
-    import lief
+    lief = _quiet_lief()
 
     arch: str | None
     if obj_data.startswith(b"\x7fELF"):

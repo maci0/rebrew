@@ -339,7 +339,7 @@ def load_binary_functions(
     verified_only: bool = False,
 ) -> list[BinaryFunction]:
     """Load functions for *cfg* from ``rebrew-functions.toml``, inventory, and ELF ``.symtab``."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     bin_path = cfg.target_binary
     if not bin_path.exists():
@@ -489,7 +489,7 @@ def _extract_ar_members(archive_path: Path, dest_dir: Path) -> list[Path]:
 
 
 def _list_obj_functions(obj_path: Path) -> list[str]:
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     if obj_path.read_bytes()[:4] != b"\x7fELF":
         binary = lief.parse(str(obj_path))

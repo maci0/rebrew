@@ -1322,3 +1322,30 @@ class TestExtractorIdentityConcurrency:
 
         assert len(set(results)) == 1
         assert len(reads) == 1
+
+
+class TestLiefStaysQuiet:
+    """Every rebrew entry into LIEF parses with LIEF's own logger disabled."""
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            "from rebrew.formats.binary_loader import load_binary; load_binary(p)",
+            "from rebrew.formats.import_table import parse_imports; parse_imports(p)",
+        ],
+    )
+    def test_first_parse_prints_no_lief_warning(self, tmp_path: Path, call: str) -> None:
+        import subprocess
+        import sys
+
+        stub = make_pe_stub(tmp_path / "stub.exe")
+        script = tmp_path / "parse.py"
+        script.write_text(
+            f"from pathlib import Path\nfrom rebrew.errors import RebrewError\np = Path({str(stub)!r})\ntry:\n    {call}\nexcept (RebrewError, ValueError):\n    pass\n",
+            encoding="utf-8",
+        )
+        out = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True, timeout=60, check=False
+        )
+        assert out.returncode == 0, out.stderr
+        assert "SizeOfOptionalHeader" not in out.stderr, out.stderr

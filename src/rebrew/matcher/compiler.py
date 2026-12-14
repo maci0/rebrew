@@ -591,7 +591,7 @@ def _get_pe_symbol_size(exe_path: Path, symbol: str) -> int | None:
     is not available.
     """
     try:
-        import lief
+        from rebrew.formats.binary_loader import lief
 
         pe = lief.PE.parse(str(exe_path))
         if pe is None:

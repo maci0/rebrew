@@ -590,7 +590,7 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
     if not target.exists():
         return PeDirectories(notes=(f"binary not found: {target}",))
     if pe is None:
-        import lief
+        from rebrew.formats.binary_loader import lief
 
         try:
             is_pe = lief.is_pe(str(target))

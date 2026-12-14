@@ -53,10 +53,10 @@ lazy import uuid
 lazy from pathlib import Path, PureWindowsPath
 
 import typer
-lazy import lief
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.pe_symbols import KIND_FUNC, pe_symbols
 lazy from rebrew.symbol_addrs import SymbolRow, function_symbol_rows, merge_pe_symbols

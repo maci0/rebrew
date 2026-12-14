@@ -24,11 +24,9 @@ lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy import lief
-
 from rebrew.formats.binary_loader import PADDING_BYTES
 lazy from rebrew.compare.coff_reloc import CoffRelocRecord
-lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.formats.binary_loader import decode_binary_name, lief
 lazy from rebrew.utils import is_racy_stat as _is_racy_stat
 lazy from rebrew.utils import try_parse_int
 

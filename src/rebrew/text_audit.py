@@ -65,8 +65,7 @@ def exported_symbol_vas(binary: Path) -> dict[str, int]:
     build this tool cannot see (a truncated output, a LIEF version that
     rejects the format).  It raises instead, and the caller exits on it.
     """
-    import lief
-
+    from rebrew.formats.binary_loader import lief
     from rebrew.source.c_rename import c_name_from_symbol
 
     try:

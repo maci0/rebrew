@@ -95,7 +95,7 @@ def parse_pe(
     data: bytes,
 ) -> tuple[list[_Section], list[dict[str, Any]], list[PeImport], dict[str, Any]]:
     """Return (sections, exports, imports, pe_params) from a PE32 image via LIEF."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     # Enforce PE32-only + header-fits-in-file validation consistently with
     # layout_meta.extract_layout before handing untrusted bytes to LIEF.

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** LIEF no longer prints its own parse warnings (for example "TLS template corrupted") to stderr. Every runtime LIEF import now goes through `rebrew.formats.binary_loader`, which disables LIEF's logger before first use; plain `import lief` calls in about 30 modules bypassed it.
 - **Changed:** uv pin raised to 0.13.15 (`UV_VERSION`, `[tool.uv] required-version`, CI `uv-version`).
 
 - **Fixed:** Retained coverage snapshots on Windows no longer refuse every configured path as "unsupported". The portability check now refuses a backslash only inside a path component (a POSIX file name), not the Windows separator in a resolved absolute path.

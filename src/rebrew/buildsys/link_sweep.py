@@ -71,7 +71,7 @@ def _read_fields(path: Path, data: bytes | None = None) -> dict[str, int]:
     *data* supplies already-read bytes (the sweep's reference parse reads
     the file once); without it the file is parsed by path as before.
     """
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     pe = lief.PE.parse(data) if data is not None else lief.PE.parse(str(path))
     if pe is None:

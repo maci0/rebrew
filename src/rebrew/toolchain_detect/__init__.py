@@ -159,7 +159,7 @@ def _lief() -> Any:
     Eager ``import lief`` is pointless: this module loads at CLI startup
     regardless, but detection itself runs only on demand.
     """
-    import lief as _lief
+    from rebrew.formats.binary_loader import lief as _lief
 
     globals()["lief"] = _lief
     return _lief

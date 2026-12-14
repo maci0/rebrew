@@ -9,8 +9,6 @@ lazy from dataclasses import dataclass, replace
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy import lief
-
 lazy from rebrew.compiler import toolchain as registry
 lazy from rebrew.compiler.temp_dirs import writable_temp_dir
 lazy from rebrew.compiler.toolchain import (
@@ -19,7 +17,12 @@ lazy from rebrew.compiler.toolchain import (
     run_toolchain,
     unshare_image_id,
 )
-lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary, sniff_image_endian
+lazy from rebrew.formats.binary_loader import (
+    decode_binary_name,
+    lief,
+    load_binary,
+    sniff_image_endian,
+)
 lazy from rebrew.formats.xtensa import find_elf_symbol, xtensa_symbol_relocations
 
 _NAME = re.compile(r"[A-Za-z_.$][A-Za-z0-9_.$-]*\Z")

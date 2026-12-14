@@ -2647,8 +2647,7 @@ ARCH_FAMILY = {"sh2": "sh", "sh4": "sh"}
 
 def object_target(obj: Path) -> tuple[str, int] | None:
     """The (architecture, bits) an ELF or COFF object was compiled for; ``None`` for another format."""
-    import lief
-
+    from rebrew.formats.binary_loader import lief
     from rebrew.formats.coff import load_coff
 
     data = obj.read_bytes()
