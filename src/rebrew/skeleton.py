@@ -1510,9 +1510,7 @@ def _run_append_mode(
         # without writing.  A hand-edited definition differs from the
         # generated block, so the refusal below still guards it.
         if not (name and sanitize_name(name) != existing.name):
-            from rebrew.skeleton import generate_skeleton as _gen_skel
-
-            _retry_block = _gen_skel(
+            _retry_block = generate_skeleton(
                 cfg,
                 va_int,
                 ghidra_name,
