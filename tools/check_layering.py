@@ -104,6 +104,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.binary_loader",
             "formats.binary_model",
             "formats.dfm",
+            "formats.elf_cpp",
             "formats.import_table",
             "formats.lzexe",
             "formats.ne_analysis",

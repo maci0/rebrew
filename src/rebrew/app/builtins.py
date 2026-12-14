@@ -475,6 +475,13 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             is_group=True,
         ),
         CliComponent(
+            name="elf-cpp",
+            module="rebrew.binary.elf_cpp",
+            help="Extract C++ RTTI, vtables, Qt 4 QMetaObject, STT_FILE TUs, and DWARF metadata from ELF binaries.",
+            panel="",
+            is_group=True,
+        ),
+        CliComponent(
             name="repair-extents",
             module="rebrew.binary.inventory_repair",
             help="Repair native inventory extents or explicitly admit reviewed missing entries.",
