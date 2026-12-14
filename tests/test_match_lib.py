@@ -384,3 +384,61 @@ class TestApplyAndCli:
         res_verbose = runner.invoke(app, ["--source-dir", str(src_dir), "-v"])
         assert res_verbose.exit_code == 0
         assert "expected ';'" in res_verbose.output
+
+
+class TestMultiVaAndCloneMatching:
+    """Multi-VA duplicate symbol matching and GCC IPA clone suffix normalization."""
+
+    def test_matches_multiple_vas_sharing_same_symbol(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        obj = tmp_path / "dup.o"
+        obj.write_bytes(b"\x7fELF")
+        code = b"\x00\xbf\x70\x47\x00\xbf\x70\x47"
+
+        monkeypatch.setattr("rebrew.match_lib.list_obj_defined_functions", lambda _p: ["helper"])
+        monkeypatch.setattr(
+            "rebrew.match_lib.parse_obj_symbol_and_relocs",
+            lambda _p, _s: (code, {}, []),
+        )
+        targets = [
+            TargetFunction(va=0x1000, size=len(code), name="helper", raw_bytes=code),
+            TargetFunction(va=0x2000, size=len(code), name="helper", raw_bytes=code),
+        ]
+        matches = match_object_files([obj], targets)
+        assert [m.va for m in matches] == [0x1000, 0x2000]
+        assert all(m.status == "EXACT" for m in matches)
+
+    def test_matches_gcc_ipa_clone_with_different_numeric_suffix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        obj = tmp_path / "clone.o"
+        obj.write_bytes(b"\x7fELF")
+        code = b"\x10\xb5\x00\x20\x10\xbd\x00\xbf"
+
+        monkeypatch.setattr(
+            "rebrew.match_lib.list_obj_defined_functions",
+            lambda _p: ["MQTTAsync_unpersistCommand.isra.0"],
+        )
+        monkeypatch.setattr(
+            "rebrew.match_lib.parse_obj_symbol_and_relocs",
+            lambda _p, _s: (code, {}, []),
+        )
+        targets = [
+            TargetFunction(
+                va=0x3000,
+                size=len(code),
+                name="MQTTAsync_unpersistCommand.isra.7",
+                raw_bytes=code,
+            ),
+            TargetFunction(
+                va=0x4000,
+                size=len(code),
+                name="MQTTAsync_unpersistCommand.isra.12",
+                raw_bytes=code,
+            ),
+        ]
+        matches = match_object_files([obj], targets)
+        assert [m.va for m in matches] == [0x3000, 0x4000]
+        assert matches[0].target_name == "MQTTAsync_unpersistCommand.isra.7"
+        assert matches[1].target_name == "MQTTAsync_unpersistCommand.isra.12"

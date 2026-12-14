@@ -49,6 +49,7 @@ _AR_MAGIC = b"!<arch>\n"
 _OBJ_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\x4c\x01", b"\x64\x86")
 _ARM_MAPPING_SYM_RE = re.compile(r"^\$[atdx](\.|$)")
 _OPT_FLAG_RE = re.compile(r"^-O[0123szg]?$")
+_GCC_CLONE_SUFFIX_RE = re.compile(r"(?:\.(?:part|isra|constprop|cold)\.\d+)+$")
 
 DEFAULT_OPT_LEVELS: tuple[str, ...] = ("-O0", "-O2", "-O3", "-O3 -DNDEBUG", "-Os")
 DEFAULT_PIC_FLAGS: tuple[str, ...] = ("", "-fPIC")
@@ -435,6 +436,7 @@ def match_object_files(
 ) -> list[LibraryMatch]:
     """Match defined symbols in *obj_paths* against *target_funcs*."""
     by_name: dict[str, list[TargetFunction]] = {}
+    by_clone_base: dict[str, list[TargetFunction]] = {}
     by_size: dict[int, list[TargetFunction]] = {}
     name_to_va: dict[str, int] = {}
     for tf in target_funcs:
@@ -442,6 +444,9 @@ def match_object_files(
         stripped = tf.name.lstrip("_")
         if stripped != tf.name:
             by_name.setdefault(stripped, []).append(tf)
+        clone_base = _GCC_CLONE_SUFFIX_RE.sub("", tf.name)
+        if clone_base != tf.name:
+            by_clone_base.setdefault(clone_base, []).append(tf)
         # Only stripped / unnamed target functions enter the byte-only size
         # fallback: on unstripped targets whose real symbol names are known,
         # scanning by_size for unmatched C++ inlines/templates causes a 100x
@@ -451,6 +456,12 @@ def match_object_files(
         name_to_va[tf.name] = tf.va
 
     matched_vas: dict[int, LibraryMatch] = {}
+
+    def _record_hit(hit: LibraryMatch) -> None:
+        prev = matched_vas.get(hit.va)
+        # Prefer EXACT over RELOC, and symbol match over byte match.
+        if prev is None or (prev.status != "EXACT" and hit.status == "EXACT"):
+            matched_vas[hit.va] = hit
 
     for obj_path in obj_paths:
         symbols = list_obj_defined_functions(obj_path)
@@ -465,9 +476,25 @@ def match_object_files(
                 else ([r.offset for r in typed_records] if typed_records else [])
             )
 
-            # 1. Prefer exact symbol-name match (unstripped targets).
-            name_candidates = by_name.get(sym) or by_name.get(sym.lstrip("_")) or []
-            hit: LibraryMatch | None = None
+            # 1. Prefer exact symbol-name match (unstripped targets), including
+            #    all VAs that share the same static/local/COMDAT symbol name and
+            #    GCC IPA clone variants (.part.N / .isra.N / .constprop.N / .cold.N).
+            name_candidates: list[TargetFunction] = []
+            seen_cand_vas: set[int] = set()
+            for group in (by_name.get(sym), by_name.get(sym.lstrip("_"))):
+                if group:
+                    for tf in group:
+                        if tf.va not in seen_cand_vas:
+                            seen_cand_vas.add(tf.va)
+                            name_candidates.append(tf)
+            sym_clone_base = _GCC_CLONE_SUFFIX_RE.sub("", sym)
+            if sym_clone_base != sym:
+                for tf in by_clone_base.get(sym_clone_base, ()):
+                    if tf.va not in seen_cand_vas:
+                        seen_cand_vas.add(tf.va)
+                        name_candidates.append(tf)
+
+            matched_any = False
             for tf in name_candidates:
                 status, rcount = _compare_bytes_against_target(
                     obj_bytes,
@@ -478,24 +505,26 @@ def match_object_files(
                     sorted_offsets=sorted_offsets,
                 )
                 if status is not None:
-                    hit = LibraryMatch(
-                        va=tf.va,
-                        size=tf.size,
-                        symbol=sym,
-                        target_name=tf.name,
-                        status=status,
-                        member=obj_path.name,
-                        match_mode="symbol",
-                        cflags=cflags,
-                        reloc_count=rcount,
+                    matched_any = True
+                    _record_hit(
+                        LibraryMatch(
+                            va=tf.va,
+                            size=tf.size,
+                            symbol=sym,
+                            target_name=tf.name,
+                            status=status,
+                            member=obj_path.name,
+                            match_mode="symbol",
+                            cflags=cflags,
+                            reloc_count=rcount,
+                        )
                     )
-                    break
 
             # 2. Fallback to size + relocation-normalized byte match (stripped targets).
             reloc_n = len(reloc_offsets) if reloc_offsets else len(typed_records)
             unmasked_bytes = len(obj_bytes) - 4 * reloc_n
             if (
-                hit is None
+                not matched_any
                 and len(obj_bytes) >= min_stripped_size
                 and unmasked_bytes >= min_stripped_size
             ):
@@ -517,23 +546,19 @@ def match_object_files(
                             break
                 if len(byte_hits) == 1:
                     tf, status, rcount = byte_hits[0]
-                    hit = LibraryMatch(
-                        va=tf.va,
-                        size=tf.size,
-                        symbol=sym,
-                        target_name=tf.name,
-                        status=status,
-                        member=obj_path.name,
-                        match_mode="bytes",
-                        cflags=cflags,
-                        reloc_count=rcount,
+                    _record_hit(
+                        LibraryMatch(
+                            va=tf.va,
+                            size=tf.size,
+                            symbol=sym,
+                            target_name=tf.name,
+                            status=status,
+                            member=obj_path.name,
+                            match_mode="bytes",
+                            cflags=cflags,
+                            reloc_count=rcount,
+                        )
                     )
-
-            if hit is not None:
-                prev = matched_vas.get(hit.va)
-                # Prefer EXACT over RELOC, and symbol match over byte match.
-                if prev is None or (prev.status != "EXACT" and hit.status == "EXACT"):
-                    matched_vas[hit.va] = hit
 
     return sorted(matched_vas.values(), key=lambda m: m.va)
 
