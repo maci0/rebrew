@@ -78,9 +78,11 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
     for candidate in paths:
         if candidate is None or candidate == Path():
             continue
-        if "\\" in str(candidate):
-            raise CoverageInputError("retained project configuration contains an unsupported path")
         path = Path(candidate)
+        # A backslash inside a component is a POSIX file name the snapshot cannot
+        # carry portably; on Windows it is the separator and never appears there.
+        if any("\\" in part for part in path.parts if part != path.anchor):
+            raise CoverageInputError("retained project configuration contains an unsupported path")
         if not path.is_absolute():
             path = root / path
         if not path.resolve().is_relative_to(root):

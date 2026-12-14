@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Retained coverage snapshots on Windows no longer refuse every configured path as "unsupported". The portability check now refuses a backslash only inside a path component (a POSIX file name), not the Windows separator in a resolved absolute path.
+
 ## [6.156.0] - 2026-12-14
 
 - **Changed:** Dependencies upgraded to their latest releases: `cachetools` 8 (cap raised to `<9`; only `LRUCache` and `TTLCache` are used), `idna` 3.22, `psycopg` 3.3.10, `rapidfuzz` 3.14.7, and in the dev group `ruff` 0.17.7, `ty` 1.4.0, `hypothesis` 6.173.2 and `pytest-xdist` 3.9.0, with floors raised to the locked versions. Suppression comments use ruff 0.17.7's renamed rules, and `[tool.ty.rules]` names `unused-coroutine` (ty 1.4.0's name for `unused-awaitable`). `arpy`, `bitstring`, `graphviz`, `pycparser`, `tibs` and `z3-solver` stay below their latest releases because angr pins them.

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from functools import cache
 from pathlib import Path
 
@@ -371,6 +372,12 @@ def test_confined_snapshot_ignores_unreachable_ancestor_metadata(tmp_path) -> No
         metadata_dir=root / ".rebrew",
     )
     confined_snapshot_config(cfg, root.resolve())
+    if os.name != "nt":
+        # A POSIX name holding a backslash cannot be carried portably.
+        with pytest.raises(CoverageInputError, match="unsupported path"):
+            confined_snapshot_config(
+                SimpleNamespace(**{**vars(cfg), "bin_dir": root / "b\\in"}), root.resolve()
+            )
     # Library files are read by an unbounded ancestor walk: always refused.
     (tmp_path / "outer" / "rebrew-libraries.toml").write_text("", encoding="utf-8")
     with pytest.raises(CoverageInputError):
