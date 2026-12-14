@@ -856,7 +856,7 @@ class PgsqlStore:
         *,
         validate: Any = None,
         roundtrip: bool = False,
-        clone: bool = True,  # ruff: ignore[unused-method-argument] -- protocol parity; cache hits always clone
+        clone: bool = True,  # ruff: ignore[unused-method-parameter] -- protocol parity; cache hits always clone
     ) -> dict[str, Any]:
         """Read and validate without creating tables or rows."""
         if not roundtrip:

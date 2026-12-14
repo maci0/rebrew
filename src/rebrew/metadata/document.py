@@ -75,11 +75,11 @@ def resolve_metadata_dir(directory: Path | str | Any) -> Path:
         # probing two attributes and rebuilding the Path cost more than the rest.
         p = directory
     elif hasattr(directory, "metadata_dir"):
-        return Path(getattr(directory, "metadata_dir"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
+        return Path(getattr(directory, "metadata_dir"))  # ruff: ignore[getattr-with-constant] -- duck-typed directory protocol, name is a string
     elif hasattr(directory, "reversed_dir"):
         if hasattr(directory, "root") and directory.root is not None:
-            return Path(getattr(directory, "root"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
-        rev = Path(getattr(directory, "reversed_dir"))  # ruff: ignore[get-attr-with-constant] -- duck-typed directory protocol, name is a string
+            return Path(getattr(directory, "root"))  # ruff: ignore[getattr-with-constant] -- duck-typed directory protocol, name is a string
+        rev = Path(getattr(directory, "reversed_dir"))  # ruff: ignore[getattr-with-constant] -- duck-typed directory protocol, name is a string
         return rev.parent.parent if _is_src_dir(rev.parent) else rev.parent
     else:
         p = Path(directory)

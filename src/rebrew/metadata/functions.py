@@ -2621,7 +2621,7 @@ def library_override_fingerprint(
                 _LIBRARY_FP_MEMO.move_to_end(key)
         return cached[2]
     if toml_routed:
-        store_for = getattr(store, "store")  # ruff: ignore[get-attr-with-constant] -- attribute name is dynamic across store backends
+        store_for = getattr(store, "store")  # ruff: ignore[getattr-with-constant] -- attribute name is dynamic across store backends
         cur = resolved_path(directory)
         root_p = store.root
         walk = cur

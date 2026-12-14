@@ -896,12 +896,12 @@ def _rebuild_metadata_schema(
     copy_sha256 = "content_sha256" in from_ddl and "content_sha256" in to_ddl
     if copy_sha256:
         connection.execute(
-            "INSERT INTO metadata_documents(id, path, revision, content_sha256, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            "INSERT INTO metadata_documents(id, path, revision, content_sha256, content) "  # ruff: ignore[suspicious-sql-string-construction] -- static SQL, no user input
             f"SELECT id, path, revision, content_sha256, content FROM {backup_table} "
             "ORDER BY id"
         )
         drifted = connection.execute(
-            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[suspicious-sql-string-construction] -- table name from internal constant, not user input
             "WHERE NOT EXISTS ("
             "SELECT 1 FROM metadata_documents AS copied "
             "WHERE copied.id = source.id AND copied.path = source.path "
@@ -910,11 +910,11 @@ def _rebuild_metadata_schema(
         ).fetchone()
     else:
         connection.execute(
-            "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+            "INSERT INTO metadata_documents(id, path, revision, content) "  # ruff: ignore[suspicious-sql-string-construction] -- static SQL, no user input
             f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
         )
         drifted = connection.execute(
-            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[hardcoded-sql-expression] -- table name from internal constant, not user input
+            f"SELECT path FROM {backup_table} AS source "  # ruff: ignore[suspicious-sql-string-construction] -- table name from internal constant, not user input
             "WHERE NOT EXISTS ("
             "SELECT 1 FROM metadata_documents AS copied "
             "WHERE copied.id = source.id AND copied.path = source.path "
@@ -1944,7 +1944,7 @@ class SqliteStore:
                     {
                         str(p): c
                         for p, c in connection.execute(
-                            "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+                            "SELECT path, content FROM metadata_documents "  # ruff: ignore[suspicious-sql-string-construction] -- static SQL, no user input
                             f"WHERE path IN ({placeholders})",
                             chunk,
                         )
@@ -5041,7 +5041,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                             {
                                 str(p): c
                                 for p, c in connection.execute(
-                                    "SELECT path, content FROM metadata_documents "  # ruff: ignore[hardcoded-sql-expression] -- static SQL, no user input
+                                    "SELECT path, content FROM metadata_documents "  # ruff: ignore[suspicious-sql-string-construction] -- static SQL, no user input
                                     f"WHERE path IN ({placeholders})",
                                     chunk,
                                 )

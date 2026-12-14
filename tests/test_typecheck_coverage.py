@@ -586,7 +586,7 @@ class TestTyScope:
             "unsupported-bool-conversion": "error",
             "unsupported-dynamic-base": "error",
             "unsupported-operator": "error",
-            "unused-awaitable": "error",
+            "unused-coroutine": "error",
             "unused-ignore-comment": "error",
             "unused-type-ignore-comment": "error",
             "useless-overload-body": "error",

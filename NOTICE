@@ -55,7 +55,7 @@ wheel includes the MIT text in ``LICENSE.txt``. Its metadata has a
 multiline ``License`` field and supplies neither a one-line expression nor a
 license classifier, so the SBOM records ``NOASSERTION``.
 
-pycryptodome 4.6.0 is pulled through cle and cart. It declares
+pycryptodome 4.8.0 is pulled through cle and cart. It declares
 ``License-Expression: BSD-2-Clause AND Unlicense AND MIT`` and ships its
 license files in the upstream distribution. The SBOM records the
 expression verbatim.
@@ -72,7 +72,7 @@ artifact does not state. ``rebrew[binsync]`` installs this tree.
 dev group: python-discovery
 ---------------------------
 
-python-discovery 1.9.8 is pulled through pre-commit and virtualenv. Its
+python-discovery 1.9.12 is pulled through pre-commit and virtualenv. Its
 wheel includes ``LICENSE`` and declares ``License-Expression: MIT``,
 which the SBOM records verbatim.
 
@@ -87,7 +87,7 @@ certifi and hypothesis
 ----------------------
 
 The runtime dependency tree includes certifi 2026.11.20, which declares
-``License: MPL-2.0``. The development group includes hypothesis 6.170.24
+``License: MPL-2.0``. The development group includes hypothesis 6.173.2
 for property tests, which declares ``License-Expression: MPL-2.0``.
 
 tzdata

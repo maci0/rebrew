@@ -824,7 +824,7 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
         status, code, detail = exc.status, exc.code, str(exc)
         remote_compile, file, line = exc.remote_compile, exc.file, exc.line
     except RecursionError:
-        logger.error(  # ruff: ignore[error-instead-of-exception] - JSON nesting adds a note for each level.
+        logger.error(  # ruff: ignore[logging-error-instead-of-exception] - JSON nesting adds a note for each level.
             "%s %s reply exceeded JSON nesting limits trace_id=%s", request_id(), name, trace_id()
         )
         detail = f"{name} produced a reply outside its schema"

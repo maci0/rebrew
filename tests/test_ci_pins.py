@@ -6626,7 +6626,7 @@ unshare() {
             "unresolved-global",
             "unsupported-base",
             "unsupported-dynamic-base",
-            "unused-awaitable",
+            "unused-coroutine",
             "unused-type-ignore-comment",
             "ambiguous-protocol-member",
             "dynamic-function-decorator-return",
