@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Added:** `rebrew binary elf-cpp` (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`) extracts `STT_FILE` translation units (with ARM/AArch64 mapping-symbol and DWARF attribution), Itanium C++ ABI RTTI/vtables, Qt 4 `QMetaObject`s, and DWARF `.debug_info` structs from unstripped ELF binaries, with format-3 TU skeleton, class header, and DWARF header scaffolding.
+- **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` now registers the `elf-cpp` command group under `binary`. Refresh any fixtures comparing the full `DOMAIN_COMPONENTS` descriptor.
+
 - **Changed:** uv pin raised to 0.13.15 (`UV_VERSION`, `[tool.uv] required-version`, CI `uv-version`).
 
 - **Fixed:** Retained coverage snapshots on Windows no longer refuse every configured path as "unsupported". The portability check now refuses a backslash only inside a path component (a POSIX file name), not the Windows separator in a resolved absolute path.

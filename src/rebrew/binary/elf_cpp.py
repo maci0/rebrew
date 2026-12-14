@@ -47,8 +47,8 @@ _EPILOG = (
     "  rebrew binary elf-cpp summary\n\n"
     "  # Top 20 remaining translation units by unmatched bytes\n"
     "  rebrew binary elf-cpp tus --top 20\n\n"
-    "  # Inspect RTTI, vtable slots, and scaffold a C++ class header\n"
-    "  rebrew binary elf-cpp classes --class '^MainWindow$' --emit-headers include/classes\n\n"
+    "  # Inspect RTTI, vtable slots, and scaffold class headers\n"
+    "  rebrew binary elf-cpp classes --class '^MainWindow$' --emit-headers hdrs\n\n"
     "  # Decode Qt 4 QMetaObject signals/slots/properties/enums\n"
     "  rebrew binary elf-cpp qt-meta --class '^MainWindow$'\n\n"
     "  # Extract DWARF struct layouts into a C header\n"
@@ -114,15 +114,17 @@ def _dwarf_tu_map(dw: DwarfInfo) -> dict[int, str]:
 
 @app.command(
     "summary",
-    epilog="[bold]Example:[/bold]\n\n  rebrew binary elf-cpp summary original/firmwareExe --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew binary elf-cpp summary original/firmwareExe --json",
 )
 def summary(
     binary: str | None = typer.Argument(
         None,
         help="Path to the ELF binary (defaults to the active project target)",
     ),
-    target: str | None = typer.Option(None, "--target", "-t", help="Project target name"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Target name from rebrew-project.toml"
+    ),
 ) -> None:
     """Show a combined summary of TUs, C++ classes, Qt 4 QMetaObjects, and DWARF info."""
     bin_path, statuses, _ = _resolve_elf_and_statuses(binary, target, json_output)
@@ -169,14 +171,13 @@ def summary(
 
 @app.command(
     "tus",
-    epilog="[bold]Example:[/bold]\n\n  rebrew binary elf-cpp tus --top 20 --emit-skeletons skeletons/",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew binary elf-cpp tus --top 20 --emit-skeletons skeletons/",
 )
 def tus_cmd(
     binary: str | None = typer.Argument(
         None,
         help="Path to the ELF binary (defaults to the active project target)",
     ),
-    target: str | None = typer.Option(None, "--target", "-t", help="Project target name"),
     file_filter: str | None = typer.Option(None, "--filter", help="Regex filter on STT_FILE path"),
     top: int = typer.Option(30, "--top", help="Show top N TUs by remaining bytes (0 = all)"),
     emit_skeletons: Path | None = typer.Option(
@@ -186,6 +187,9 @@ def tus_cmd(
         None, "--module", help="Module prefix for emitted // ADDRESS: comments"
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Target name from rebrew-project.toml"
+    ),
 ) -> None:
     """Group functions by STT_FILE translation unit and optionally scaffold .cpp stubs."""
     bin_path, statuses, proj_mod = _resolve_elf_and_statuses(binary, target, json_output)
@@ -236,14 +240,13 @@ def tus_cmd(
 
 @app.command(
     "classes",
-    epilog="[bold]Example:[/bold]\n\n  rebrew binary elf-cpp classes --class '^MainWindow$' --emit-headers include/",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew binary elf-cpp classes --class '^MainWindow$' --emit-headers hdrs",
 )
 def classes_cmd(
     binary: str | None = typer.Argument(
         None,
         help="Path to the ELF binary (defaults to the active project target)",
     ),
-    target: str | None = typer.Option(None, "--target", "-t", help="Project target name"),
     class_filter: str | None = typer.Option(
         None, "--class", help="Regex filter on demangled class name"
     ),
@@ -254,6 +257,9 @@ def classes_cmd(
         None, "--emit-headers", help="Directory to write scaffolded C++ .h class headers"
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Target name from rebrew-project.toml"
+    ),
 ) -> None:
     """Extract Itanium C++ ABI RTTI inheritance, vtables, and class methods."""
     bin_path, _, _ = _resolve_elf_and_statuses(binary, target, json_output)
@@ -294,16 +300,18 @@ def classes_cmd(
 
 @app.command(
     "qt-meta",
-    epilog="[bold]Example:[/bold]\n\n  rebrew binary elf-cpp qt-meta --class '^MainWindow$' --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew binary elf-cpp qt-meta --class '^MainWindow$' --json",
 )
 def qt_meta_cmd(
     binary: str | None = typer.Argument(
         None,
         help="Path to the ELF binary (defaults to the active project target)",
     ),
-    target: str | None = typer.Option(None, "--target", "-t", help="Project target name"),
     class_filter: str | None = typer.Option(None, "--class", help="Regex filter on Qt class name"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Target name from rebrew-project.toml"
+    ),
 ) -> None:
     """Decode Qt 4 QMetaObject tables (signals, slots, properties, enums)."""
     bin_path, _, _ = _resolve_elf_and_statuses(binary, target, json_output)
@@ -336,18 +344,20 @@ def qt_meta_cmd(
 
 @app.command(
     "dwarf",
-    epilog="[bold]Example:[/bold]\n\n  rebrew binary elf-cpp dwarf --emit-header include/dwarf_types.h",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew binary elf-cpp dwarf --emit-header include/dwarf_types.h",
 )
 def dwarf_cmd(
     binary: str | None = typer.Argument(
         None,
         help="Path to the ELF binary (defaults to the active project target)",
     ),
-    target: str | None = typer.Option(None, "--target", "-t", help="Project target name"),
     emit_header: Path | None = typer.Option(
         None, "--emit-header", help="Path to write extracted DWARF C struct header"
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Target name from rebrew-project.toml"
+    ),
 ) -> None:
     """Extract DWARF .debug_info compile units, struct layouts, and function ranges."""
     bin_path, _, _ = _resolve_elf_and_statuses(binary, target, json_output)
