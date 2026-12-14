@@ -18,8 +18,8 @@ symbol exports. See the
 
 ## Quick Start
 
-Install [uv](https://github.com/astral-sh/uv/releases/tag/0.13.10) (exactly
-`0.13.10`; the floating latest installer drifts from the CI pin and fails
+Install [uv](https://github.com/astral-sh/uv/releases/tag/0.13.15) (exactly
+`0.13.15`; the floating latest installer drifts from the CI pin and fails
 `warn-uv-version`) and use Python 3.15+. The standard local setup uses Linux
 x86_64 with Docker. To use Podman, set `REBREW_CONTAINER_RUNTIME=podman` in
 the environment that runs Rebrew. See

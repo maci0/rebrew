@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Changed:** uv pin raised to 0.13.15 (`UV_VERSION`, `[tool.uv] required-version`, CI `uv-version`).
+
 - **Fixed:** Retained coverage snapshots on Windows no longer refuse every configured path as "unsupported". The portability check now refuses a backslash only inside a path component (a POSIX file name), not the Windows separator in a resolved absolute path.
 
 ## [6.156.0] - 2026-12-14
