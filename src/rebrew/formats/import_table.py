@@ -16,9 +16,7 @@ import threading
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy import lief
-
-lazy from rebrew.formats.binary_loader import capstone_config_for, capstone_handle
+lazy from rebrew.formats.binary_loader import capstone_config_for, capstone_handle, lief
 lazy from rebrew.utils import try_parse_int
 
 log = logging.getLogger(__name__)

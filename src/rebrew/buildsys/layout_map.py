@@ -79,7 +79,7 @@ _RELOC_HIGHLOW = 3
 
 def _lief_pe(path: Path) -> lief.PE.Binary | None:
     """The LIEF PE object for *path*, or ``None`` for non-PE binaries."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     try:
         parsed = lief.parse(str(path))

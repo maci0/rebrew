@@ -290,6 +290,14 @@ once, preserving archive timestamps. It records each tag's admitted ID
 current ID first, so a tag rebuilt outside rebrew is admitted on its next
 compile; when Docker cannot answer, an exported tag runs from that record with
 the daemon stopped.
+To prepare a toolchain directly from a registry, install
+[crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane)
+and authenticate with `crane auth login` if required. Pass a digest-pinned
+reference to `rebrew toolchain pull PROFILE --registry-image IMAGE@sha256:DIGEST`.
+Rebrew imports the linux/amd64 filesystem under the profile's local image tag
+and reuses the export on subsequent pulls. With a container runtime available,
+an existing local image with the same tag takes precedence on compile.
+
 Image preparation initializes a cached Wine prefix once through the native
 helper; each compile changes it only in its private overlay. Versioned caches
 leave active older runs untouched. Compiler runs use the cached filesystem

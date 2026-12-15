@@ -40,12 +40,12 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, resolve_binary_arg
 lazy from rebrew.formats.binary_loader import (
     decode_binary_name,
     detect_format_and_arch,
+    lief,
     parse_mz_header,
 )
 lazy from rebrew.formats.binary_model import read_binary_capped

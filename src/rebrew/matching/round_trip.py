@@ -31,7 +31,6 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy import lief
 lazy from rich.console import Group
 lazy from rich.panel import Panel
 lazy from rich.text import Text
@@ -57,7 +56,7 @@ lazy from rebrew.compare.coff_reloc import (
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.errors import RebrewError
-lazy from rebrew.formats.binary_loader import load_binary, va_to_file_offset
+lazy from rebrew.formats.binary_loader import lief, load_binary, va_to_file_offset
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol

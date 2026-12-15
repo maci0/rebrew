@@ -242,7 +242,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             name="driver",
             module="rebrew.buildsys.cmake_tc",
             attr="driver_main",
-            help="Run a CMake tool: rebrew build driver <cl|link|lib> -- <arguments>.",
+            help="Run a CMake tool: rebrew build driver <cl|link|lib|rc> -- <arguments>.",
             panel="",
             epilog=(
                 "[bold]Examples:[/bold]\n\n"

@@ -34,7 +34,6 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -46,6 +45,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 from rebrew.errors import RebrewError
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module, try_parse_int
 
 log = logging.getLogger(__name__)

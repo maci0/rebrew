@@ -55,7 +55,6 @@ if TYPE_CHECKING:
     import lief
 
 import typer
-lazy import lief
 
 from rebrew.buildsys.layout_meta import (
     ImportMeta,
@@ -73,7 +72,7 @@ lazy from rebrew.config import (
     read_project_toml,
     required_path,
 )
-lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.formats.binary_loader import lief, load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
 lazy from rebrew.utils import atomic_write_bytes, file_bytes_equal
 lazy from rebrew.workspace import walk_up_to_root

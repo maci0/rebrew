@@ -11,7 +11,6 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 from rebrew.cli import (
     EXIT_MISMATCH,
@@ -34,6 +33,7 @@ lazy from rebrew.c_syntax.parser import (
 lazy from rebrew.compiler.compile import compile_to_obj, preprocess_source
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, load_config, target_module
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import identity_file, load_metadata

@@ -32,7 +32,6 @@ lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -47,7 +46,7 @@ from rebrew.cli import (
     select_output_fields,
 )
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
-lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.formats.binary_loader import decode_binary_name, lief
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_imports, omf_symbols
 lazy from rebrew.library.gen_flirt_pat import parse_coff_aliases

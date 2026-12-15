@@ -55,6 +55,7 @@ __all__ = [
     "admit_image_in_session",
     "backend_identity",
     "forget_image_tag",
+    "import_registry_image",
     "in_warm_session_scope",
     "prepare_backend",
     "record_image_tag",
@@ -607,6 +608,75 @@ def _unpack_archive(archive: Path, destination: Path) -> None:
         os.utime(directory, (mtime, mtime), follow_symlinks=False)
 
 
+def _prepare_export(root: Path, staging: Path, info: dict[str, Any]) -> None:
+    filesystem = staging / "rootfs"
+    filesystem.mkdir()
+    _unpack(staging / "rootfs.tar", filesystem)
+    (staging / "rootfs.tar").unlink()
+    for relative in ("opt/wineprefix", "home/rebrew"):
+        target = filesystem / relative
+        if target.is_symlink() or target.parent.is_symlink():
+            raise UnshareError(f"image runtime directory is a symlink: {relative}")
+        target.mkdir(parents=True, exist_ok=True)
+    env_map = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
+    if env_map.get("WINEPREFIX") == "/opt/wineprefix" and (filesystem / "usr/bin/wine").exists():
+        _initialize_wineprefix(filesystem, info, _helper(root))
+    (staging / "image.json").write_text(
+        msgspec.json.encode(info).decode("utf-8") + "\n", encoding="utf-8", newline=""
+    )
+
+
+def import_registry_image(tag: str, reference: str, *, timeout: int) -> bool:
+    """Admit a digest-pinned linux/amd64 image with crane. Return whether cached."""
+    repository, separator, digest = reference.rpartition("@")
+    if not separator or not repository or repository.startswith("-") or not _admitted(digest):
+        raise UnshareError("registry image must be a repository pinned with @sha256:<digest>")
+    root = _cache_root()
+    directory = root / "images-v2" / digest.removeprefix("sha256:")
+    manifest = directory / "image.json"
+    with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
+        cached = manifest.is_file() and (directory / "rootfs").is_dir()
+        if cached:
+            _, info = _image(root, digest)
+            tags = info.get("RepoTags") or []
+            if tag not in tags:
+                info["RepoTags"] = [*tags, tag]
+                atomic_write_text(manifest, msgspec.json.encode(info).decode() + "\n")
+        else:
+            crane = ["crane", "--platform", "linux/amd64"]
+            config = _command([*crane, "config", reference], timeout=timeout)
+            _require_success(config, "cannot fetch registry image config")
+            try:
+                metadata = msgspec.json.decode(config.stdout)
+            except ValueError as exc:
+                raise UnshareError("invalid registry image config") from exc
+            if not isinstance(metadata, dict):
+                raise UnshareError("invalid registry image config")
+            runtime_config = metadata.get("config")
+            if (
+                metadata.get("os") != "linux"
+                or metadata.get("architecture") != "amd64"
+                or not isinstance(runtime_config, dict)
+                or runtime_config.get("User") not in ("rebrew", "1000", "1000:1000")
+            ):
+                raise UnshareError("registry image must target linux/amd64 and use UID/GID 1000")
+            info = {"Id": digest, "Config": runtime_config, "RepoTags": [tag]}
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix="prepare-", dir=directory.parent))
+            try:
+                exported = _command(
+                    [*crane, "export", reference, str(staging / "rootfs.tar")], timeout=timeout
+                )
+                _require_success(exported, "cannot export registry image")
+                _prepare_export(root, staging, info)
+                staging.replace(directory)
+            finally:
+                if staging.exists():
+                    _remove_bundle(staging)
+        _write_tags(root, {tag: digest})
+    return cached
+
+
 def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
     directory = root / "images-v2" / image_id.removeprefix("sha256:")
     manifest = directory / "image.json"
@@ -682,21 +752,7 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
         archive = staging / "rootfs.tar"
         exported = _command([runtime, "export", "--output", str(archive), name], timeout=600)
         _require_success(exported, "cannot export admitted image")
-        filesystem = staging / "rootfs"
-        filesystem.mkdir()
-        _unpack(archive, filesystem)
-        archive.unlink()
-        (filesystem / "opt/wineprefix").mkdir(parents=True, exist_ok=True)
-        (filesystem / "home/rebrew").mkdir(parents=True, exist_ok=True)
-        env_map = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
-        if (
-            env_map.get("WINEPREFIX") == "/opt/wineprefix"
-            and (filesystem / "usr/bin/wine").exists()
-        ):
-            _initialize_wineprefix(filesystem, info, _helper(root))
-        (staging / "image.json").write_text(
-            msgspec.json.encode(info).decode("utf-8") + "\n", encoding="utf-8", newline=""
-        )
+        _prepare_export(root, staging, info)
         staging.replace(directory)
     finally:
         try:

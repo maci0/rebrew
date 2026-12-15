@@ -618,7 +618,7 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
     if pkg is not None:
         lief_mod: Any = cast("Any", pkg).lief
     else:
-        import lief as lief_mod
+        from rebrew.formats.binary_loader import lief as lief_mod
     try:
         pe = _parse_pe_meta(lief_mod, str(path))
     except Exception:

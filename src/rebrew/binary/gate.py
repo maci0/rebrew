@@ -39,7 +39,7 @@ def _fingerprint_field(value: int) -> bytes:
 
 def pe_relocation_snapshot(data: bytes) -> tuple[list[str], dict[str, int]]:
     """Read PE fixups and separate their block bytes from reserved section space."""
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     pe = lief.PE.parse(io.BytesIO(data))
     if pe is None:

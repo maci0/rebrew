@@ -795,6 +795,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "compiler.toolchain",
             "compiler.toolchain_data",
             "config",
+            "formats.binary_loader",
             "formats.coff",
             "toolchain_detect",
             "utils",

@@ -383,16 +383,17 @@ class TestExportParseFailure:
         Returning ``{}`` here made the audit classify every function as
         MISSING and exit 0, a confident wrong answer about the build.
         """
-        import sys
+        from types import SimpleNamespace
 
+        import rebrew.formats.binary_loader as binary_loader
         import rebrew.text_audit as ta
 
-        class _Boom:
-            @staticmethod
-            def parse(_path: str) -> object:
-                raise RuntimeError("truncated image")
+        def _boom(_path: str) -> object:
+            raise RuntimeError("truncated image")
 
-        monkeypatch.setitem(sys.modules, "lief", _Boom)
+        monkeypatch.setattr(
+            binary_loader, "lief", SimpleNamespace(PE=SimpleNamespace(parse=_boom)), raising=False
+        )
         binary = tmp_path / "game.dll"
         binary.write_bytes(b"MZ")
         with pytest.raises(ValueError, match="could not parse the built binary"):

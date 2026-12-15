@@ -3,6 +3,11 @@
 - **Added:** `rebrew binary elf-cpp` (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`) extracts `STT_FILE` translation units (with ARM/AArch64 mapping-symbol and DWARF attribution), Itanium C++ ABI RTTI/vtables, Qt 4 `QMetaObject`s, and DWARF `.debug_info` structs from unstripped ELF binaries, with format-3 TU skeleton, class header, and DWARF header scaffolding.
 - **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` now registers the `elf-cpp` command group under `binary`. Refresh any fixtures comparing the full `DOMAIN_COMPONENTS` descriptor.
 
+## [6.157.0] - 2026-12-15
+
+- **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` changed: the `build driver` component's help now reads `<cl|link|lib|rc>`. Code that compares that help text must expect the new mode.
+- **Fixed:** Restored three 6.150.0 additions that never merged back to main and so were missing from 6.151.0 onward: `rebrew toolchain pull --registry-image` (imports a digest-pinned linux/amd64 image into the unshare cache with Crane), `rebrew toolchain status --unshare` (reports the toolchain image identity without Docker), and `rebrew build driver rc` (the Visual C++ 6 resource compiler).
+- **Fixed:** LIEF no longer prints its own parse warnings (for example "TLS template corrupted") to stderr. Every runtime LIEF import now goes through `rebrew.formats.binary_loader`, which disables LIEF's logger before first use; plain `import lief` calls in about 30 modules bypassed it.
 - **Changed:** uv pin raised to 0.13.15 (`UV_VERSION`, `[tool.uv] required-version`, CI `uv-version`).
 
 - **Fixed:** Retained coverage snapshots on Windows no longer refuse every configured path as "unsupported". The portability check now refuses a backslash only inside a path component (a POSIX file name), not the Windows separator in a resolved absolute path.

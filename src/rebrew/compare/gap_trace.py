@@ -518,7 +518,7 @@ def _obj_text(obj_path: str) -> tuple[bytes, set[int]]:
     defines function symbols, and fall back to the first text section when no
     section does.
     """
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     binary = lief.parse(obj_path)
     if binary is None:

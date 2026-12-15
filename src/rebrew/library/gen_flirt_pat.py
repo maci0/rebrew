@@ -25,10 +25,10 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.archives import parse_archive as parse_archive
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.utils import atomic_write_text, file_lock, fold_ident, try_parse_int
 

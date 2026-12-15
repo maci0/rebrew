@@ -42,7 +42,6 @@ lazy from operator import itemgetter
 lazy from typing import Any
 
 import typer
-lazy import lief
 
 from rebrew.cli import (
     TargetOption,
@@ -65,7 +64,7 @@ lazy from rebrew.binary.analysis import (
     iter_decoded,
     x86_multibyte_nop_len,
 )
-lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.formats.binary_loader import lief, load_binary
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.utils import (
     argv_operand,

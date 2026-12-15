@@ -3,7 +3,7 @@
 The rebrew toolchain images (e.g. ``rebrew/msvc:6.0-win32``) encapsulate the
 command-line tools, but CMake needs three tool commands —
 ``CMAKE_C_COMPILER`` / ``CMAKE_LINKER`` / ``CMAKE_AR`` — invoked with plain
-argv. ``rebrew build driver <cl|link|lib> -- <arguments>`` translates
+argv. ``rebrew build driver <cl|link|lib|rc> -- <arguments>`` translates
 CMake's invocations into image-backed calls. The driver has no Rebrew target
 identity and reads ``[compiler].execution_backend`` from the top-level config.
 
@@ -154,11 +154,12 @@ app = typer.Typer(
 
 
 class ToolMode(StrEnum):
-    """Compiler, linker, or archiver selection for the CMake bridge."""
+    """Compiler, linker, archiver, or resource compiler selection for the CMake bridge."""
 
     CL = "cl"
     LINK = "link"
     LIB = "lib"
+    RC = "rc"
 
 
 _TOOL_EXES: dict[ToolMode, str] = {
@@ -737,6 +738,8 @@ def _response_dir(
 
     Containers see only the project root, so staged copies live inside it.
     """
+    if mode == "rc":
+        return nullcontext(None)
     if not any(a.startswith("@") for a in args) and not (
         spec.family == "borland" and mode == "link"
     ):
@@ -751,6 +754,8 @@ def _container_args(
 ) -> list[str]:
     if spec.family == "borland":
         return _borland_args(spec, mode, args, directory, root)
+    if mode == "rc":
+        return [_to_w(arg) if _is_host_path(arg) else arg for arg in args]
     if directory is None:  # no @file argument to restage
         return _rewrite_args(mode, args)
     return _rewrite_args(mode, _rewrite_response_files(mode, args, directory, root=root))
@@ -835,10 +840,16 @@ def _tool_command(
     if fixed_clock and image_pe_runner(spec) == "wibo":
         raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
     exes = _BORLAND_TOOL_EXES if spec.family == "borland" else _TOOL_EXES
-    if mode not in exes:
+    root = PurePosixPath(spec.tool_root)
+    if mode == "rc" and spec.family == "msvc" and root.parent.name == "VC98":
+        tool = (root.parents[1] / "Common/MSDev98/Bin/RC.EXE").as_posix()
+    elif mode in exes:
+        tool = (root / exes[mode]).as_posix()
+    else:
         raise ConfigError(f"toolchain {spec.name!r} has no {mode} tool in the CMake bridge")
-    tool = (PurePosixPath(spec.tool_root) / exes[mode]).as_posix()
     if wine:
+        if mode == "rc":
+            tool = _to_w(tool)
         return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
     return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
 
@@ -886,10 +897,12 @@ def _unshare_run(
 
 
 def driver_main(
-    mode: ToolMode = typer.Argument(..., metavar="MODE", help="Tool to invoke: cl, link, or lib"),
+    mode: ToolMode = typer.Argument(
+        ..., metavar="MODE", help="Tool to invoke: cl, link, lib, or rc"
+    ),
     args: list[str] = typer.Argument(None, help="Tool arguments (place flags after --)"),
 ) -> None:
-    """Run a CMake tool: rebrew build driver <cl|link|lib> -- <arguments>."""
+    """Run a CMake tool: rebrew build driver <cl|link|lib|rc> -- <arguments>."""
     root = walk_up_to_root(Path.cwd())
     if root is None:
         error_exit(

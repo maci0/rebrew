@@ -297,7 +297,7 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     """Derive the full text-only layout metadata from a reference PE32 binary via LIEF."""
     import io
 
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     e, nsec, optsz, _opt, image_base = pe_header(data)
     header_size = e + 4 + 20 + optsz + nsec * 40

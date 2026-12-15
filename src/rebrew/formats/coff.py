@@ -56,7 +56,7 @@ def load_coff(obj_data: bytes) -> tuple[lief.COFF.Binary, list[lief.COFF.Symbol]
     untouched.  The symbols are views into the binary: keep the binary
     referenced while they are used, or LIEF frees them under the caller.
     """
-    import lief
+    from rebrew.formats.binary_loader import lief
 
     if len(obj_data) < 20:
         return None
