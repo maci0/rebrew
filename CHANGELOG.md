@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew match-lib` records every target VA that shares an object symbol name (static, local or COMDAT duplicates) instead of stopping at the first, and checks GCC IPA clones (`.part.N`, `.isra.N`, `.constprop.N`, `.cold.N`) against target clones of the same base symbol with a different number. Both still require the byte and relocation comparison to pass.
+
 ## [6.157.0] - 2026-12-15
 
 - **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` changed: the `build driver` component's help now reads `<cl|link|lib|rc>`. Code that compares that help text must expect the new mode.
