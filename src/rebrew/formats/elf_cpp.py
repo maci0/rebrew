@@ -1,7 +1,8 @@
 """C++ / Qt 4 / DWARF metadata extraction for unstripped ELF binaries.
 
 Extracts structural metadata from unstripped (or partially DWARF-annotated) ELF
-executables and shared objects using LIEF, ``c++filt``, and ``readelf``:
+executables and shared objects using LIEF (symbols, demangling) and pyelftools
+(DWARF):
 
 - ``STT_FILE`` translation-unit grouping with ARM/AArch64 ``$t``/``$a``/``$x``
   mapping-symbol ``.text`` anchor attribution and DWARF ``low_pc`` attribution
@@ -12,8 +13,7 @@ executables and shared objects using LIEF, ``c++filt``, and ``readelf``:
 - Qt 4 ``QMetaObject`` (``*16staticMetaObjectE``) decoding (superclass,
   revision, signals, slots, properties, enums, and classinfo).
 - DWARF ``.debug_info`` compile-unit, struct layout (with exact byte offsets),
-  and subprogram range extraction via ``readelf --debug-dump=info``, plus C
-  header emission.
+  and subprogram range extraction, plus C header emission.
 
 Pure format library: no imports of CLI commands, compile paths, or metadata
 stores (see ``src/rebrew/formats/AGENTS.md``).
@@ -23,65 +23,16 @@ from __future__ import annotations
 
 import bisect
 import re
-import shutil
 import struct
-import subprocess
 from collections import defaultdict
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+lazy from pathlib import Path
 
-import lief
+lazy from elftools.dwarf.die import DIE
+lazy from elftools.dwarf.dwarf_expr import DWARFExprParser
+lazy from elftools.elf.elffile import ELFFile
 
-ProcessRunner = Callable[..., subprocess.CompletedProcess[str]]
-
-# ---------------------------------------------------------------------------
-# Demangling helper
-# ---------------------------------------------------------------------------
-
-_DEMANGLER_CACHE: str | None = None
-
-
-def _find_demangler() -> str | None:
-    global _DEMANGLER_CACHE
-    if _DEMANGLER_CACHE is not None:
-        return _DEMANGLER_CACHE or None
-    for cand in ("c++filt", "arm-none-eabi-c++filt", "llvm-cxxfilt"):
-        found = shutil.which(cand)
-        if found:
-            _DEMANGLER_CACHE = found
-            return found
-    _DEMANGLER_CACHE = ""
-    return None
-
-
-def demangle_batch(names: list[str]) -> dict[str, str]:
-    """Batch-demangle Itanium C++ symbol names via ``c++filt``."""
-    unique = [n for n in dict.fromkeys(names) if n]
-    if not unique:
-        return {}
-    demangler = _find_demangler()
-    if demangler is None:
-        return {n: n for n in unique}
-    result: dict[str, str] = {}
-    chunk_size = 4000
-    for i in range(0, len(unique), chunk_size):
-        chunk = unique[i : i + chunk_size]
-        proc = subprocess.run(
-            [demangler],
-            input="\n".join(chunk) + "\n",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode != 0:
-            result.update({n: n for n in chunk})
-            continue
-        lines = proc.stdout.splitlines()
-        result.update(dict(zip(chunk, lines, strict=False)))
-        result.update({src: src for src in chunk[len(lines) :]})
-    return result
-
+lazy from rebrew.formats.binary_loader import lief
 
 # ---------------------------------------------------------------------------
 # LIEF-backed ELF memory & symbol index
@@ -124,6 +75,7 @@ class ELFImage:
         # Index .symtab and .dynsym by VA and name
         self.syms_by_va: dict[int, list[str]] = defaultdict(list)
         self.syms_by_name: dict[str, tuple[int, int, str]] = {}
+        self._demangled: dict[str, str] = {}
         self._index_symbols()
 
         # Index dynamic relocations (handles R_ARM_COPY / R_ARM_GLOB_DAT / ABS32)
@@ -141,6 +93,8 @@ class ELFImage:
                 name = _sym_name(sym.name)
                 if not name:
                     continue
+                if name.startswith("_Z") and name not in self._demangled:
+                    self._demangled[name] = sym.demangled_name or name
                 va = int(sym.value)
                 sz = int(sym.size)
                 st_type = sym.type.name
@@ -151,6 +105,10 @@ class ELFImage:
                         self.syms_by_va[va].append(name)
                     if not is_dyn or name not in self.syms_by_name:
                         self.syms_by_name[name] = (va, sz, st_type)
+
+    def demangle(self, name: str) -> str:
+        """Return LIEF's demangling of symbol *name*, or *name* when it is not a mangled symbol."""
+        return self._demangled.get(name, name)
 
     def read_bytes(self, va: int, size: int) -> bytes | None:
         """Read *size* bytes starting at virtual address *va*, or None if unmapped."""
@@ -335,11 +293,9 @@ def extract_tus(
 
     tus = list(tus_map.values())
     if demangle:
-        all_names = [fn.symbol for tu in tus for fn in tu.functions]
-        dm = demangle_batch(all_names)
         for tu in tus:
             for fn in tu.functions:
-                fn.demangled = dm.get(fn.symbol, fn.symbol)
+                fn.demangled = img.demangle(fn.symbol)
             tu.functions.sort(key=lambda x: x.va)
     else:
         for tu in tus:
@@ -420,15 +376,16 @@ class CppClassInfo:
 
 def _rtti_type_name(img: ELFImage, zti_va: int, zti_sym: str | None) -> str:
     if zti_sym and zti_sym.startswith("_ZTI"):
-        dm = demangle_batch([zti_sym]).get(zti_sym, zti_sym)
+        dm = img.demangle(zti_sym)
         return dm.removeprefix("typeinfo for ").strip()
     if zti_va != 0:
         zts_ptr = img.read_ptr(zti_va + img.ptr_size)
         if zts_ptr:
             zts = img.read_cstring(zts_ptr)
             if zts:
-                dm = demangle_batch([f"_ZTS{zts}"]).get(f"_ZTS{zts}", zts)
-                return dm.removeprefix("typeinfo name for ").strip()
+                zts_sym = f"_ZTS{zts}"
+                dm = img.demangle(zts_sym)
+                return dm.removeprefix("typeinfo name for ").strip() if dm != zts_sym else zts
     return zti_sym or f"0x{zti_va:08x}"
 
 
@@ -447,12 +404,11 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
         if n.startswith("_ZTV") and va != 0
     ]
 
-    dm_map = demangle_batch([n for n, _, _ in zti_syms] + [n for n, _, _ in ztv_syms])
     classes: dict[str, CppClassInfo] = {}
 
     # 1. Parse _ZTI* (__class_type_info / __si_class_type_info / __vmi_class_type_info)
     for sym, va, sz in zti_syms:
-        cname = dm_map.get(sym, sym).removeprefix("typeinfo for ").strip()
+        cname = img.demangle(sym).removeprefix("typeinfo for ").strip()
         if rx and not rx.search(cname):
             continue
         info = classes.setdefault(cname, CppClassInfo(name=cname))
@@ -495,9 +451,8 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
             info.rtti_kind = "leaf_or_root"
 
     # 2. Parse _ZTV* ([0]=offset_to_top, [1]=rtti_ptr, [2..]=virtual slots)
-    slot_syms_to_demangle: list[str] = []
     for sym, va, sz in ztv_syms:
-        cname = dm_map.get(sym, sym).removeprefix("vtable for ").strip()
+        cname = img.demangle(sym).removeprefix("vtable for ").strip()
         if rx and not rx.search(cname):
             continue
         info = classes.setdefault(cname, CppClassInfo(name=cname))
@@ -515,15 +470,15 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
             if t_va == 0 and t_sym is None:
                 continue
             label = t_sym or f"sub_{t_va:08x}"
-            slot_syms_to_demangle.append(label)
             info.vtable_slots.append(
-                VtableSlot(index=idx - 2, slot_va=slot_va, target_va=t_va, symbol=label)
+                VtableSlot(
+                    index=idx - 2,
+                    slot_va=slot_va,
+                    target_va=t_va,
+                    symbol=label,
+                    demangled=img.demangle(label),
+                )
             )
-
-    slot_dm = demangle_batch(slot_syms_to_demangle)
-    for info in classes.values():
-        for sl in info.vtable_slots:
-            sl.demangled = slot_dm.get(sl.symbol, sl.symbol)
 
     # 3. Attach member functions from .symtab for matched classes
     if classes:
@@ -533,9 +488,8 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
             if sym.type == lief.ELF.Symbol.TYPE.FUNC and sym.size > 0 and sname.startswith("_Z"):
                 va = int(sym.value) & (~1 if img.is_arm else ~0)
                 cand_funcs.append((va, int(sym.size), sname))
-        func_dm = demangle_batch([n for _, _, n in cand_funcs])
         for va, sz, sym_name in cand_funcs:
-            dm = func_dm.get(sym_name, sym_name)
+            dm = img.demangle(sym_name)
             paren = dm.find("(")
             head = dm[:paren] if paren != -1 else dm
             if " " in head:
@@ -615,7 +569,6 @@ def extract_qt4_metaobjects(
         for n, (va, sz, _) in img.syms_by_name.items()
         if n.endswith("16staticMetaObjectE") and va != 0
     ]
-    dm_map = demangle_batch([n for n, _, _ in meta_syms])
     results: list[QtMetaObjectInfo] = []
 
     for sym, va, _ in sorted(meta_syms, key=lambda x: x[0]):
@@ -631,14 +584,13 @@ def extract_qt4_metaobjects(
         classname_idx = img.read_u32(data_va + 4) or 0
         class_name = _qt4_str(img, stringdata_va, classname_idx)
         if not class_name:
-            class_name = dm_map.get(sym, sym).removesuffix("::staticMetaObject")
+            class_name = img.demangle(sym).removesuffix("::staticMetaObject")
         if rx and not rx.search(class_name):
             continue
 
         super_name = ""
         if super_sym:
-            sdm = demangle_batch([super_sym]).get(super_sym, super_sym)
-            super_name = sdm.removesuffix("::staticMetaObject")
+            super_name = img.demangle(super_sym).removesuffix("::staticMetaObject")
         elif super_va:
             super_name = f"0x{super_va:08x}"
 
@@ -799,7 +751,7 @@ def emit_class_headers(
 
 
 # ---------------------------------------------------------------------------
-# 4. DWARF .debug_info Extractor (via readelf --debug-dump=info)
+# 4. DWARF .debug_info Extractor
 # ---------------------------------------------------------------------------
 
 
@@ -808,7 +760,7 @@ class DwarfField:
     """Single struct/union member recovered from DWARF ``DW_TAG_member``."""
 
     name: str
-    offset: int
+    offset: int | None
     type_str: str
 
 
@@ -841,184 +793,133 @@ class DwarfInfo:
     functions: list[DwarfFunction] = field(default_factory=list)
 
 
-_DIE_HDR_RX = re.compile(
-    r"^\s*<([0-9a-fA-F]+)><([0-9a-fA-F]+)>:\s+Abbrev Number:\s+\d+\s+\((\w+)\)"
-)
-_ATTR_RX = re.compile(r"^\s*<[0-9a-fA-F]+>\s+(DW_AT_\w+)\s*:\s*(.*)$")
-_PAREN_PREFIX_RX = re.compile(r"^(?:\([^)]*\)\s*:?\s*)+")
-_REF_VAL_RX = re.compile(r"<0x([0-9a-fA-F]+)>")
-_HEX_OR_DEC_RX = re.compile(r"(0x[0-9a-fA-F]+|\d+)")
+_DWARF_TYPE_DEPTH_LIMIT = 8
 
 
-def _strip_readelf_prefix(raw: str) -> str:
-    return _PAREN_PREFIX_RX.sub("", raw.strip()).strip()
+def _die_name(die: DIE) -> str:
+    attr = die.attributes.get("DW_AT_name")
+    if attr is None:
+        return ""
+    value = attr.value
+    return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
 
 
-def _parse_int_val(raw: str) -> int | None:
-    cleaned = _strip_readelf_prefix(raw)
-    m = _HEX_OR_DEC_RX.search(cleaned)
-    if not m:
-        return None
-    tok = m.group(1)
-    return int(tok, 16) if tok.startswith("0x") else int(tok, 10)
+def _die_ref(die: DIE, key: str) -> DIE | None:
+    return die.get_DIE_from_attribute(key) if key in die.attributes else None
 
 
-def _parse_str_val(raw: str) -> str:
-    return _strip_readelf_prefix(raw)
-
-
-def _resolve_readelf_type(
-    ref_off: int | None,
-    dies_by_off: dict[int, tuple[str, dict[str, str]]],
-    depth: int = 0,
-) -> str:
-    if ref_off is None or depth > 8:
+def _die_type_name(die: DIE | None, depth: int = 0) -> str:
+    if die is None or depth > _DWARF_TYPE_DEPTH_LIMIT:
         return "void"
-    entry = dies_by_off.get(ref_off)
-    if entry is None:
-        return "void"
-    tag, attrs = entry
-    name = _parse_str_val(attrs["DW_AT_name"]) if "DW_AT_name" in attrs else ""
-    next_ref: int | None = None
-    if "DW_AT_type" in attrs:
-        rm = _REF_VAL_RX.search(attrs["DW_AT_type"])
-        if rm:
-            next_ref = int(rm.group(1), 16)
-
+    tag = die.tag
+    name = _die_name(die)
     if tag == "DW_TAG_base_type":
         return name or "int"
-    if tag == "DW_TAG_typedef":
-        return name or _resolve_readelf_type(next_ref, dies_by_off, depth + 1)
-    if tag == "DW_TAG_pointer_type":
-        return f"{_resolve_readelf_type(next_ref, dies_by_off, depth + 1)} *"
-    if tag == "DW_TAG_const_type":
-        return f"const {_resolve_readelf_type(next_ref, dies_by_off, depth + 1)}"
-    if tag == "DW_TAG_volatile_type":
-        return f"volatile {_resolve_readelf_type(next_ref, dies_by_off, depth + 1)}"
     if tag == "DW_TAG_structure_type":
         return f"struct {name}" if name else "struct <anon>"
     if tag == "DW_TAG_union_type":
         return f"union {name}" if name else "union <anon>"
     if tag == "DW_TAG_enumeration_type":
         return f"enum {name}" if name else "int"
-    if tag == "DW_TAG_array_type":
-        return f"{_resolve_readelf_type(next_ref, dies_by_off, depth + 1)}[]"
     if tag == "DW_TAG_subroutine_type":
         return "void (*)(...)"
+    if tag == "DW_TAG_typedef" and name:
+        return name
+    inner = _die_type_name(_die_ref(die, "DW_AT_type"), depth + 1)
+    if tag == "DW_TAG_typedef":
+        return inner
+    if tag == "DW_TAG_pointer_type":
+        return f"{inner} *"
+    if tag == "DW_TAG_const_type":
+        return f"const {inner}"
+    if tag == "DW_TAG_volatile_type":
+        return f"volatile {inner}"
+    if tag == "DW_TAG_array_type":
+        return f"{inner}[]"
     return name or "void"
 
 
-def extract_dwarf(
-    binary_path: Path,
-    *,
-    is_arm: bool = False,
-    runner: ProcessRunner | None = None,
-) -> DwarfInfo:
-    """Extract DWARF CUs, structs, and functions via ``readelf --debug-dump=info``."""
-    readelf = shutil.which("readelf") or shutil.which("arm-none-eabi-readelf")
-    if readelf is None:
-        return DwarfInfo(has_dwarf=False)
+def _member_offset(die: DIE) -> int | None:
+    """Byte offset from ``DW_AT_data_member_location``, or None when absent or not constant."""
+    attr = die.attributes.get("DW_AT_data_member_location")
+    if attr is None:
+        return None
+    if isinstance(attr.value, int):
+        return attr.value
+    ops = DWARFExprParser(die.cu.structs).parse_expr(attr.value)
+    if len(ops) == 1 and ops[0].op_name == "DW_OP_plus_uconst":
+        return int(ops[0].args[0])
+    return None
 
-    run = runner or subprocess.run
-    proc = run(
-        [readelf, "-W", "--debug-dump=info", str(binary_path)],
-        timeout=60,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0 or "DW_TAG_compile_unit" not in proc.stdout:
-        return DwarfInfo(has_dwarf=False)
 
-    # Parse flat list of (depth, offset, tag, attrs)
-    dies: list[tuple[int, int, str, dict[str, str]]] = []
-    dies_by_off: dict[int, tuple[str, dict[str, str]]] = {}
-    cur_attrs: dict[str, str] | None = None
-
-    for line in proc.stdout.splitlines():
-        hm = _DIE_HDR_RX.match(line)
-        if hm:
-            depth = int(hm.group(1), 16)
-            off = int(hm.group(2), 16)
-            tag = hm.group(3)
-            cur_attrs = {}
-            dies.append((depth, off, tag, cur_attrs))
-            dies_by_off[off] = (tag, cur_attrs)
+def _struct_from_die(die: DIE) -> DwarfStruct:
+    st = DwarfStruct(name=_die_name(die), byte_size=die.attributes["DW_AT_byte_size"].value)
+    for child in die.iter_children():
+        # Static data members carry DW_AT_external / DW_AT_declaration and no storage here.
+        if child.tag != "DW_TAG_member" or {"DW_AT_external", "DW_AT_declaration"} & set(
+            child.attributes
+        ):
             continue
-        if cur_attrs is not None:
-            am = _ATTR_RX.match(line)
-            if am:
-                cur_attrs[am.group(1)] = am.group(2).strip()
+        st.fields.append(
+            DwarfField(
+                name=_die_name(child) or "<anon>",
+                offset=_member_offset(child),
+                type_str=_die_type_name(_die_ref(child, "DW_AT_type")),
+            )
+        )
+    return st
 
+
+def _function_from_die(die: DIE, cu_file: str, *, is_arm: bool) -> DwarfFunction | None:
+    low = die.attributes["DW_AT_low_pc"].value
+    if is_arm:
+        low &= ~1
+    if low == 0:
+        return None
+    name = _die_name(die)
+    for ref_key in ("DW_AT_specification", "DW_AT_abstract_origin"):
+        if name:
+            break
+        ref = _die_ref(die, ref_key)
+        if ref is not None:
+            name = _die_name(ref)
+    high = 0
+    high_attr = die.attributes.get("DW_AT_high_pc")
+    if high_attr is not None:
+        # DWARF 4+ encodes high_pc as a length unless the form is an address.
+        high = high_attr.value if high_attr.form == "DW_FORM_addr" else low + high_attr.value
+    return DwarfFunction(name=name or f"sub_{low:08x}", low_pc=low, high_pc=high, cu_file=cu_file)
+
+
+def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
+    """Extract DWARF CUs, structs, and functions from ``.debug_info`` with pyelftools.
+
+    Raises ``elftools.common.exceptions.ELFError`` or ``DWARFError`` on malformed input.
+    """
     cus: list[str] = []
     structs_by_name: dict[str, DwarfStruct] = {}
     functions: list[DwarfFunction] = []
-    cur_cu = ""
-    cur_struct: DwarfStruct | None = None
-    cur_struct_depth = -1
-
-    for depth, _off, tag, attrs in dies:
-        if depth <= cur_struct_depth:
-            cur_struct = None
-            cur_struct_depth = -1
-
-        if tag == "DW_TAG_compile_unit":
-            cur_cu = _parse_str_val(attrs["DW_AT_name"]) if "DW_AT_name" in attrs else "<cu>"
-            cus.append(cur_cu)
-            continue
-
-        if tag == "DW_TAG_structure_type" and "DW_AT_name" in attrs and "DW_AT_byte_size" in attrs:
-            sname = _parse_str_val(attrs["DW_AT_name"])
-            bsize = _parse_int_val(attrs["DW_AT_byte_size"]) or 0
-            st = DwarfStruct(name=sname, byte_size=bsize)
-            cur_struct = st
-            cur_struct_depth = depth
-            if sname not in structs_by_name:
-                structs_by_name[sname] = st
-            continue
-
-        if tag == "DW_TAG_member" and cur_struct is not None and depth == cur_struct_depth + 1:
-            mname = _parse_str_val(attrs["DW_AT_name"]) if "DW_AT_name" in attrs else "<anon>"
-            moff = 0
-            if "DW_AT_data_member_location" in attrs:
-                moff = _parse_int_val(attrs["DW_AT_data_member_location"]) or 0
-            tref: int | None = None
-            if "DW_AT_type" in attrs:
-                rm = _REF_VAL_RX.search(attrs["DW_AT_type"])
-                if rm:
-                    tref = int(rm.group(1), 16)
-            tstr = _resolve_readelf_type(tref, dies_by_off)
-            if cur_struct is structs_by_name.get(cur_struct.name):
-                cur_struct.fields.append(DwarfField(name=mname, offset=moff, type_str=tstr))
-            continue
-
-        if tag == "DW_TAG_subprogram" and "DW_AT_low_pc" in attrs:
-            fname = _parse_str_val(attrs["DW_AT_name"]) if "DW_AT_name" in attrs else ""
-            if not fname:
-                for ref_key in ("DW_AT_specification", "DW_AT_abstract_origin"):
-                    if ref_key in attrs:
-                        rm = _REF_VAL_RX.search(attrs[ref_key])
-                        if rm:
-                            ref_entry = dies_by_off.get(int(rm.group(1), 16))
-                            if ref_entry and "DW_AT_name" in ref_entry[1]:
-                                fname = _parse_str_val(ref_entry[1]["DW_AT_name"])
-                                break
-            low = _parse_int_val(attrs["DW_AT_low_pc"]) or 0
-            if is_arm and low != 0:
-                low &= ~1
-            high = 0
-            if "DW_AT_high_pc" in attrs:
-                hv_raw = attrs["DW_AT_high_pc"]
-                hv = _parse_int_val(hv_raw) or 0
-                high = hv if hv > low else (low + hv)
-            if low != 0:
-                functions.append(
-                    DwarfFunction(
-                        name=fname or f"sub_{low:08x}",
-                        low_pc=low,
-                        high_pc=high,
-                        cu_file=cur_cu,
-                    )
-                )
+    with binary_path.open("rb") as fh:
+        elf = ELFFile(fh)
+        if not elf.has_dwarf_info():
+            return DwarfInfo(has_dwarf=False)
+        for cu in elf.get_dwarf_info().iter_CUs():
+            cu_file = _die_name(cu.get_top_DIE()) or "<cu>"
+            cus.append(cu_file)
+            for die in cu.iter_DIEs():
+                attrs = die.attributes
+                if (
+                    die.tag == "DW_TAG_structure_type"
+                    and "DW_AT_name" in attrs
+                    and "DW_AT_byte_size" in attrs
+                    and _die_name(die) not in structs_by_name
+                ):
+                    st = _struct_from_die(die)
+                    structs_by_name[st.name] = st
+                elif die.tag == "DW_TAG_subprogram" and "DW_AT_low_pc" in attrs:
+                    fn = _function_from_die(die, cu_file, is_arm=is_arm)
+                    if fn is not None:
+                        functions.append(fn)
 
     return DwarfInfo(
         has_dwarf=bool(cus),
@@ -1042,7 +943,8 @@ def emit_dwarf_header(dw: DwarfInfo, out_path: Path) -> int:
         lines.append(f"/* sizeof(struct {st.name}) == {st.byte_size} (0x{st.byte_size:x}) */")
         lines.append(f"struct {st.name} {{")
         for fld in st.fields:
-            lines.append(f"    /* +0x{fld.offset:02x} */ {fld.type_str} {fld.name};")
+            offset = "?" if fld.offset is None else f"0x{fld.offset:02x}"
+            lines.append(f"    /* +{offset} */ {fld.type_str} {fld.name};")
         lines.append("};")
         lines.append("")
     lines.append("#endif /* ELF_DWARF_TYPES_H */")

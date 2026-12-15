@@ -164,7 +164,7 @@ nested operations.
 | [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
-| [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
+| [`rebrew binary`](#rebrew-binary) | 39 | Inspect binaries and extract functions or resources. |
 | [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
 | [`rebrew match-lib`](#rebrew-match-lib) | 1 | Match prebuilt archives, objects, or library sources against the target binary. |
 | [`rebrew sync-twins`](#rebrew-sync-twins) | 1 | Find 1:1 exact/reloc function twins between two targets in this project. |

@@ -17,11 +17,11 @@ targets:
 
 from __future__ import annotations
 
-import logging
 from dataclasses import asdict
 lazy from pathlib import Path
 
 import typer
+lazy from elftools.common.exceptions import DWARFError, ELFError
 
 lazy from rebrew.cli import console, error_exit, json_print, untrusted_ident
 lazy from rebrew.config import load_config
@@ -37,9 +37,6 @@ lazy from rebrew.formats.elf_cpp import (
     extract_tus,
 )
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import run_process_group
-
-log = logging.getLogger(__name__)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -73,23 +70,20 @@ def _resolve_elf_and_statuses(
 
     try:
         cfg = load_config(target=target)
-    except Exception:
-        cfg = None
+    except FileNotFoundError:
+        cfg = None  # standalone: no project, the binary argument is required
 
     if cfg is not None:
         module_name = cfg.module or ""
         if bin_path is None and cfg.target_binary is not None:
             bin_path = cfg.target_binary
-        try:
-            meta = load_metadata(cfg.metadata_dir, deepcopy=False)
-            for (mod, va), entry in meta.items():
-                if module_name and mod and mod != module_name:
-                    continue
-                status = entry.get("status")
-                if isinstance(status, str):
-                    statuses[va] = status
-        except Exception as exc:
-            log.debug("skipped project function metadata: %s", exc)
+        meta = load_metadata(cfg.metadata_dir, deepcopy=False)
+        for (mod, va), entry in meta.items():
+            if module_name and mod and mod != module_name:
+                continue
+            status = entry.get("status")
+            if isinstance(status, str):
+                statuses[va] = status
 
     if bin_path is None:
         error_exit(
@@ -106,6 +100,13 @@ def _open_elf(bin_path: Path, json_output: bool) -> ELFImage:
         return ELFImage(bin_path)
     except Exception as exc:
         error_exit(f"failed to parse ELF binary {bin_path}: {exc}", json_mode=json_output)
+
+
+def _read_dwarf(bin_path: Path, img: ELFImage, json_output: bool) -> DwarfInfo:
+    try:
+        return extract_dwarf(bin_path, is_arm=img.is_arm)
+    except (DWARFError, ELFError) as exc:
+        error_exit(f"failed to parse DWARF in {bin_path}: {exc}", json_mode=json_output)
 
 
 def _dwarf_tu_map(dw: DwarfInfo) -> dict[int, str]:
@@ -129,7 +130,7 @@ def summary(
     """Show a combined summary of TUs, C++ classes, Qt 4 QMetaObjects, and DWARF info."""
     bin_path, statuses, _ = _resolve_elf_and_statuses(binary, target, json_output)
     img = _open_elf(bin_path, json_output)
-    dw = extract_dwarf(bin_path, is_arm=img.is_arm, runner=run_process_group)
+    dw = _read_dwarf(bin_path, img, json_output)
     tus = extract_tus(img, statuses, demangle=False, dwarf_func_tu_map=_dwarf_tu_map(dw))
     classes = extract_classes(img)
     qt_metas = extract_qt4_metaobjects(img)
@@ -194,7 +195,7 @@ def tus_cmd(
     """Group functions by STT_FILE translation unit and optionally scaffold .cpp stubs."""
     bin_path, statuses, proj_mod = _resolve_elf_and_statuses(binary, target, json_output)
     img = _open_elf(bin_path, json_output)
-    dw = extract_dwarf(bin_path, is_arm=img.is_arm, runner=run_process_group)
+    dw = _read_dwarf(bin_path, img, json_output)
     tus = extract_tus(
         img,
         statuses,
@@ -362,7 +363,7 @@ def dwarf_cmd(
     """Extract DWARF .debug_info compile units, struct layouts, and function ranges."""
     bin_path, _, _ = _resolve_elf_and_statuses(binary, target, json_output)
     img = _open_elf(bin_path, json_output)
-    dw = extract_dwarf(bin_path, is_arm=img.is_arm, runner=run_process_group)
+    dw = _read_dwarf(bin_path, img, json_output)
 
     if emit_header is not None:
         count = emit_dwarf_header(dw, emit_header)

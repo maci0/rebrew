@@ -239,3 +239,28 @@ def test_cli_subcommands_json(synthetic_elf: Path, tmp_path: Path) -> None:
     dw_data = json.loads(res_dw.stdout)
     assert dw_data["has_dwarf"] is True
     assert out_h.is_file()
+
+
+class TestDwarfExpressionLocations:
+    """DWARF 2 stores member offsets as ``DW_OP_plus_uconst`` expression blocks."""
+
+    def test_dwarf2_member_offsets_decode_expression(self, tmp_path: Path) -> None:
+        if shutil.which("g++") is None:
+            pytest.skip("g++ not available")
+        src = tmp_path / "packet.cpp"
+        out = tmp_path / "packet.elf"
+        src.write_text(SYNTHETIC_CPP, encoding="utf-8")
+        subprocess.run(
+            ["g++", "-gdwarf-2", "-O0", "-std=gnu++11", "-no-pie", str(src), "-o", str(out)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        structs = {s.name: s for s in extract_dwarf(out).structs}
+        assert [(f.name, f.offset) for f in structs["SensorPacket"].fields] == [
+            ("magic", 0),
+            ("temp_c", 4),
+            ("flags", 6),
+            ("position_um", 8),
+        ]

@@ -73,6 +73,7 @@ dependencies = [
     "tree-sitter-c>=0.24.2,<0.25",  # C grammar for tree-sitter
     "typer>=0.29.3,<0.30",  # CLI framework (every main_entry); floor tracks lock
     "brotli>=1.2.1,<2",  # dashboard/report .br precompression (compression.py, coverage/dashboard.py)
+    "pyelftools>=0.33,<0.34",  # DWARF .debug_info parsing (formats/elf_cpp.py)
 ]
 
 [project.optional-dependencies]

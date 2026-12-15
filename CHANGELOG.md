@@ -1,8 +1,9 @@
 ## [Unreleased]
 
 - **Fixed:** `rebrew match-lib` records every target VA that shares an object symbol name (static, local or COMDAT duplicates) instead of stopping at the first, and checks GCC IPA clones (`.part.N`, `.isra.N`, `.constprop.N`, `.cold.N`) against target clones of the same base symbol with a different number. Both still require the byte and relocation comparison to pass.
-- **Added:** `rebrew binary elf-cpp` (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`) extracts `STT_FILE` translation units (with ARM/AArch64 mapping-symbol and DWARF attribution), Itanium C++ ABI RTTI/vtables, Qt 4 `QMetaObject`s, and DWARF `.debug_info` structs from unstripped ELF binaries, with format-3 TU skeleton, class header, and DWARF header scaffolding.
+- **Added:** `rebrew binary elf-cpp` (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`) extracts `STT_FILE` translation units (with ARM/AArch64 mapping-symbol and DWARF attribution), Itanium C++ ABI RTTI/vtables, Qt 4 `QMetaObject`s, and DWARF `.debug_info` structs from unstripped ELF binaries, with format-3 TU skeleton, class header, and DWARF header scaffolding. Names are demangled by LIEF and DWARF is read with pyelftools; neither `c++filt` nor `readelf` is needed.
 - **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` now registers the `elf-cpp` command group under `binary`. Refresh any fixtures comparing the full `DOMAIN_COMPONENTS` descriptor.
+- **Changed:** `pyelftools` (0.33, public domain) is now a core dependency. It was already in the lock through angr under `[prove]`.
 
 ## [6.157.0] - 2026-12-15
 
