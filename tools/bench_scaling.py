@@ -28,6 +28,8 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "replay": ("already merged tails on one head", 3),
+    "merge": ("tails merged into one head", 3),
     "nested": ("functions after as many nested sections and labels", 3),
     "retire": ("retired starts behind as many retained rows", 3),
     "bss": ("logical BSS bytes", 11),
@@ -94,6 +96,42 @@ def nested_grid_workload(
         for entry in entries:
             row = result["functions"][f"0x{entry.va:08x}"]
             assert row["size"] == 66 and row["fileOffset"] == entry.va - base
+
+    return run, validate
+
+
+def _merges(n: int, root: Path, *, replay: bool) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Preview a chain with one growing head, or replay it against its saved evidence."""
+    import msgspec
+    from bin_util import make_pe
+
+    from rebrew.catalog.inventory import repair_inventory_extents
+    from rebrew.config import ProjectConfig
+
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(bytes(n + 1)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    base = 0x401000
+    pairs = [(base, base + i) for i in range(1, n + 1)]
+    if replay:
+        history = [{"merged": {"va": tail, "size": 1}} for _, tail in pairs]
+        rows = [{"va": base, "size": n + 1, "extent_history": history}]
+    else:
+        rows = [{"va": base + i, "size": 1} for i in range(n + 1)]
+    (src / "function_structure.json").write_bytes(msgspec.json.encode(rows))
+
+    def run() -> Any:
+        return repair_inventory_extents(cfg, {}, reason="one extent", merges=pairs, dry_run=True)
+
+    def validate(report: Any) -> None:
+        assert report["changed"] != replay and report["dry_run"]
+        assert len(report["merges"]) == n
+        for i, item in enumerate(report["merges"], 1):
+            assert item["tail"] == f"0x{base + i:x}"
+            assert item["new_size"] == (n + 1 if replay else i + 1)
+            assert item.get("already_applied", False) == replay
 
     return run, validate
 
@@ -576,6 +614,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
     if case == "nested":
         return nested_grid_workload(n, root)
+    if case in ("merge", "replay"):
+        return _merges(n, root, replay=case == "replay")
     if case == "json":
         return _json_output(n)
     if case == "retire":

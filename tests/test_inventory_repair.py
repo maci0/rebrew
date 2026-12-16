@@ -351,6 +351,58 @@ def _contiguous_project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
 
 
 class TestInventoryMerge:
+    def test_interleaved_chains_can_absorb_an_earlier_head(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        a, b, c, d, e = range(0x401000, 0x401014, 4)
+        rows = [{"va": va, "size": 4} for va in (d, b, e, a, c)]
+        inventory.write_text(json.dumps(rows))
+        pairs = [(c, d), (a, b), (a, c), (a, e)]
+        result = repair_inventory_extents(cfg, {}, reason="one routine", merges=pairs)
+        assert [event["new_size"] for event in result["merges"]] == [8, 8, 16, 20]
+        (head,) = json.loads(inventory.read_text())
+        assert head["size"] == 20
+        evidence = [item["merged"] for item in head["extent_history"]]
+        assert [item["va"] for item in evidence] == [b, c, e]
+        assert evidence[1]["extent_history"][0]["merged"]["va"] == d
+
+    def test_mixed_replay_and_new_merges_preserve_receipts(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        rows = json.loads(inventory.read_text())
+        base = rows[0]["va"]
+        history = [
+            {"merged": {"va": []}},
+            {"merged": {"va": base + 4}},
+            {"merged": {"va": float(base + 8)}},
+        ]
+        rows[0]["extent_history"] = history
+        inventory.write_text(json.dumps(rows))
+        pairs = [(base, base + i) for i in (4, 16, 8, 24)]
+        result = repair_inventory_extents(cfg, {}, reason="test", merges=pairs)
+        assert [m.get("already_applied", False) for m in result["merges"]] == [
+            True,
+            False,
+            True,
+            False,
+        ]
+        (head,) = json.loads(inventory.read_text())
+        assert head["extent_history"][:3] == history
+        before = inventory.read_bytes()
+        replay = repair_inventory_extents(cfg, {}, reason="test", merges=pairs)
+        assert not replay["changed"]
+        assert inventory.read_bytes() == before
+
+    def test_malformed_history_cannot_establish_a_replay(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        rows = json.loads(inventory.read_text())
+        rows[0]["extent_history"] = [None, {"merged": {"va": {}}}, {"merged": []}]
+        inventory.write_text(json.dumps(rows))
+        before = inventory.read_bytes()
+        with pytest.raises(ValueError, match="is absent"):
+            repair_inventory_extents(cfg, {}, reason="test", merges=[(0x401000, 0x401008)])
+        with pytest.raises(ValueError, match="extent_history"):
+            repair_inventory_extents(cfg, {}, reason="test", merges=[(0x401000, 0x401010)])
+        assert inventory.read_bytes() == before
+
     def test_merge_absorbs_the_next_row_and_keeps_its_history(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         result = repair_inventory_extents(
