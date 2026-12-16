@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 lazy import hashlib
 lazy import json
 lazy import os
+lazy from collections import defaultdict
 lazy from contextlib import nullcontext
 lazy from pathlib import Path
 lazy from typing import Any
@@ -1005,24 +1006,26 @@ def _audit_contracts(
         sites = [site for site in sites if site.name == name]
     unknown.extend(_resolve_contract_sites(sites, contexts, typedef_sources))
     del typedef_sources
-    groups: dict[tuple[str, str, str], list[ContractSite]] = {}
+    groups: defaultdict[tuple[str, str, str], list[ContractSite]] = defaultdict(list)
     internal = {(site.kind, site.name, site.context) for site in sites if site.static}
     for site in sites:
         local = (site.kind, site.name, site.context)
         key = local if local in internal else (site.kind, site.name, "")
-        groups.setdefault(key, []).append(site)
+        groups[key].append(site)
     findings = []
     # A linkage conflict needs a static claim. Such names already have
     # exactly one group per translation unit, in first-claim order.
     for (kind, symbol, scope), claims in groups.items():
         if kind != "function" or not scope:
             continue
-        static_sites = [site for site in claims if site.static]
-        if static_sites and any(
-            not site.static
-            and (
-                site.file != static_sites[0].file or site.start < min(s.start for s in static_sites)
-            )
+        if all(site.static for site in claims):
+            continue
+        # A scoped group has a static claim by construction. Its first
+        # file and the minimum offset can come from different claims.
+        first_file = next(site.file for site in claims if site.static)
+        first_start = min(site.start for site in claims if site.static)
+        if any(
+            not site.static and (site.file != first_file or site.start < first_start)
             for site in claims
         ):
             findings.append(

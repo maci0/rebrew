@@ -1,7 +1,7 @@
 """Source contract contradictions are independent of matching object bytes."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 
 import pytest
@@ -483,6 +483,33 @@ class TestAdversarialContracts:
             (str(src / "user.c"), "queue")
         ]
         assert sum(s["name"] == "unrelated" for s in report["sites"]) == 2
+
+    @pytest.mark.parametrize("count", [1, 16, 128])
+    def test_linkage_reads_each_offset_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+    ) -> None:
+        from rebrew.source import contracts
+
+        cfg = _project(tmp_path)
+        (cfg.reversed_dir / "owner.c").write_text(
+            "static int queue(int id);\n" * count + "extern int queue(int id);\n" * count
+        )
+        (cfg.reversed_dir / "user.c").write_text("int wrapper(void) { return 0; }\n")
+        reads: list[int] = []
+
+        class _ObservedSite(contracts.ContractSite):
+            @override
+            def __getattribute__(self, name: str) -> Any:
+                value = super().__getattribute__(name)
+                if name == "start":
+                    reads.append(value)
+                return value
+
+        monkeypatch.setattr(contracts, "ContractSite", _ObservedSite)
+        report = audit_contracts(cfg, name="queue")
+        assert not report["findings"]
+        assert len(report["sites"]) == count * 2
+        assert sorted(reads) == sorted(row["start"] for row in report["sites"])
 
     def test_conflicting_same_tu_linkage_is_reported(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, override
 
 import pytest
 from hypothesis import given
@@ -67,6 +68,36 @@ class TestCompareBytes:
         res = compare_bytes(b"ab", b"abc")
         assert res["match"] is False
         assert res["first_diff"] == 2
+
+    @pytest.mark.parametrize("length_delta", [-1, 0, 1])
+    def test_prefix_probe_bounds(self, length_delta: int) -> None:
+        from rebrew.binary.gate import compare_bytes
+
+        lengths: list[int] = []
+
+        class _ObservedBytes(bytes):
+            @override
+            def startswith(self, prefix: Any, *args: Any) -> bool:
+                assert isinstance(prefix, memoryview)
+                assert prefix.obj is expected and prefix.readonly
+                lengths.append(len(prefix))
+                return super().startswith(prefix, *args)
+
+        for candidates in [*range(1, 66), 127, 128, 129]:
+            expected = bytes(candidates - (length_delta > 0))
+            worst = 0
+            for offset in range(candidates):
+                actual = bytearray(len(expected) + length_delta)
+                if offset < min(len(expected), len(actual)):
+                    actual[offset] = 1
+                lengths.clear()
+                assert compare_bytes(expected, _ObservedBytes(actual)) == {
+                    "match": False,
+                    "first_diff": offset,
+                }
+                worst = max(worst, len(lengths))
+                assert sum(lengths) <= candidates - 1
+            assert worst == (candidates - 1).bit_length()
 
     @pytest.mark.parametrize("offset", [0, 65535, 65536, 65537, 1048576, 1048580])
     def test_first_of_multiple_changes_across_windows(self, offset: int) -> None:

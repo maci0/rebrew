@@ -82,29 +82,26 @@ def compare_name_sets(expected: list[str], actual: list[str]) -> dict[str, Any]:
     return {"match": not missing and not added, "missing": missing, "added": added}
 
 
-#: Bound temporary slices while locating drift in a whole image.
-_COMPARE_CHUNK_BYTES = 1 << 16
-
-
 def compare_bytes(expected: bytes, actual: bytes) -> dict[str, Any]:
     """Compare raw bytes and report the first differing offset or length drift."""
     if expected == actual:
         return {"match": True, "first_diff": None}
-    size = min(len(expected), len(actual))
-    for base in range(0, size, _COMPARE_CHUNK_BYTES):
-        end = min(base + _COMPARE_CHUNK_BYTES, size)
-        if expected[base:end] == actual[base:end]:
-            continue
-        # A difference is known to exist in [base, end). Discard equal
-        # prefixes in C, bounding the total slice length by another window.
-        while end - base > 1:
-            mid = (base + end) // 2
-            if expected[base:mid] == actual[base:mid]:
-                base = mid
-            else:
-                end = mid
-        return {"match": False, "first_diff": base}
-    return {"match": False, "first_diff": size}
+    # The first difference lies in [lo, hi]. Only unequal lengths admit
+    # an offset just past the shorter image. Each test halves the candidates
+    # without copying the prefix or comparing bytes below lo again.
+    lo = 0
+    n, m = len(expected), len(actual)
+    hi = n - 1 if n == m else min(n, m)
+    if not hi:
+        return {"match": False, "first_diff": 0}
+    view = memoryview(expected)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if actual.startswith(view[lo:mid], lo):
+            lo = mid
+        else:
+            hi = mid - 1
+    return {"match": False, "first_diff": lo}
 
 
 def snapshot_binary(binary_path: Path) -> dict[str, Any]:

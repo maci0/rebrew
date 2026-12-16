@@ -1,0 +1,2792 @@
+{
+  "build_mode": "standard",
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41 3.15.2 (main, Nov 11 2026, 00:19:20) [Clang 23.1.3 ]",
+  "baseline": "259aba3a7",
+  "candidate": "49a953290",
+  "results": [
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 5510,
+        "cpu_ns": [
+          14016,
+          9267,
+          6572,
+          8025,
+          7624,
+          6794,
+          7885,
+          6983,
+          6723
+        ],
+        "wall_ns": [
+          21160,
+          13655,
+          10519,
+          12163,
+          11762,
+          9839,
+          12113,
+          10399,
+          10861
+        ],
+        "rss_kib": 18912,
+        "peak_bytes": 88,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 2364,
+        "cpu_ns": [
+          7154,
+          7955,
+          5891,
+          7383,
+          5200,
+          6363,
+          6061,
+          4689,
+          5020
+        ],
+        "wall_ns": [
+          12704,
+          14627,
+          12473,
+          13776,
+          9649,
+          10479,
+          9859,
+          8395,
+          8576
+        ],
+        "rss_kib": 19640,
+        "peak_bytes": 0,
+        "live_bytes": 0,
+        "live_blocks": 0,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 6472,
+        "cpu_ns": [
+          7434,
+          6442,
+          5761,
+          6522,
+          6192,
+          8817,
+          9738,
+          9418,
+          7444
+        ],
+        "wall_ns": [
+          12023,
+          9257,
+          9387,
+          9888,
+          9859,
+          12243,
+          14457,
+          12494,
+          11071
+        ],
+        "rss_kib": 19064,
+        "peak_bytes": 552,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 8095,
+        "cpu_ns": [
+          12935,
+          11351,
+          73086,
+          7714,
+          8125,
+          7764,
+          8036,
+          7444,
+          7394
+        ],
+        "wall_ns": [
+          19747,
+          16120,
+          78136,
+          11101,
+          11751,
+          11241,
+          11281,
+          10971,
+          11501
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 164,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 8055,
+        "cpu_ns": [
+          19086,
+          11791,
+          10049,
+          11692,
+          11070,
+          11361,
+          10590,
+          8215,
+          11672
+        ],
+        "wall_ns": [
+          24706,
+          16721,
+          12974,
+          15368,
+          14787,
+          14688,
+          13976,
+          11181,
+          15369
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 222,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 9838,
+        "cpu_ns": [
+          19105,
+          11712,
+          10870,
+          9738,
+          8876,
+          9688,
+          8275,
+          10790,
+          9207
+        ],
+        "wall_ns": [
+          26239,
+          14978,
+          46757,
+          12753,
+          11912,
+          12424,
+          10390,
+          13966,
+          12183
+        ],
+        "rss_kib": 19060,
+        "peak_bytes": 552,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 11482,
+        "cpu_ns": [
+          17813,
+          12043,
+          11070,
+          11351,
+          9398,
+          9167,
+          8947,
+          9818,
+          7904
+        ],
+        "wall_ns": [
+          23534,
+          16470,
+          14958,
+          14758,
+          12874,
+          12213,
+          11351,
+          12513,
+          10399
+        ],
+        "rss_kib": 19064,
+        "peak_bytes": 552,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 10389,
+        "cpu_ns": [
+          23713,
+          18775,
+          14497,
+          16190,
+          14648,
+          15208,
+          15219,
+          14067,
+          18014
+        ],
+        "wall_ns": [
+          30036,
+          23935,
+          18624,
+          20118,
+          18094,
+          18093,
+          19306,
+          18534,
+          21700
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 1154,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 10000,
+      "before": {
+        "first_wall_ns": 16200,
+        "cpu_ns": [
+          33372,
+          26590,
+          22732,
+          23675,
+          20429,
+          21149,
+          18744,
+          18915,
+          19327
+        ],
+        "wall_ns": [
+          39915,
+          32461,
+          27892,
+          28654,
+          24906,
+          25617,
+          21270,
+          23143,
+          22833
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 10218,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 14087,
+        "cpu_ns": [
+          20037,
+          17933,
+          13775,
+          16371,
+          15860,
+          14536,
+          14176,
+          17011,
+          13535
+        ],
+        "wall_ns": [
+          27111,
+          21410,
+          17232,
+          21159,
+          19417,
+          17653,
+          17693,
+          20749,
+          17533
+        ],
+        "rss_kib": 19064,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 100000,
+      "after": {
+        "first_wall_ns": 14627,
+        "cpu_ns": [
+          27841,
+          19155,
+          16871,
+          14187,
+          12183,
+          12303,
+          11090,
+          12022,
+          12934
+        ],
+        "wall_ns": [
+          33672,
+          23865,
+          20819,
+          17182,
+          15459,
+          14858,
+          13977,
+          14317,
+          16251
+        ],
+        "rss_kib": 19192,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 67637,
+        "cpu_ns": [
+          46017,
+          36468,
+          35596,
+          33582,
+          33652,
+          32921,
+          68237,
+          64830,
+          96078
+        ],
+        "wall_ns": [
+          52238,
+          41468,
+          38793,
+          37671,
+          36779,
+          37310,
+          71664,
+          68498,
+          99286
+        ],
+        "rss_kib": 19232,
+        "peak_bytes": 131258,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 1000000,
+      "before": {
+        "first_wall_ns": 33192,
+        "cpu_ns": [
+          45875,
+          37751,
+          32982,
+          31819,
+          33743,
+          32901,
+          30266,
+          31408,
+          31859
+        ],
+        "wall_ns": [
+          51146,
+          41638,
+          36719,
+          35647,
+          37379,
+          36638,
+          33804,
+          34705,
+          35516
+        ],
+        "rss_kib": 20904,
+        "peak_bytes": 131258,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 12924,
+        "cpu_ns": [
+          26740,
+          22092,
+          18514,
+          15599,
+          15008,
+          15198,
+          14637,
+          14116,
+          14066
+        ],
+        "wall_ns": [
+          34414,
+          27422,
+          22332,
+          19176,
+          17773,
+          19236,
+          17684,
+          17413,
+          18224
+        ],
+        "rss_kib": 20908,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 10000000,
+      "after": {
+        "first_wall_ns": 13796,
+        "cpu_ns": [
+          56795,
+          12133,
+          15469,
+          12052,
+          13695,
+          13134,
+          20388,
+          13676,
+          20177
+        ],
+        "wall_ns": [
+          62757,
+          14838,
+          18053,
+          14508,
+          16741,
+          15299,
+          24747,
+          16010,
+          25297
+        ],
+        "rss_kib": 47096,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 33202,
+        "cpu_ns": [
+          46086,
+          35537,
+          31298,
+          29275,
+          28663,
+          31038,
+          28384,
+          27792,
+          26950
+        ],
+        "wall_ns": [
+          52819,
+          38121,
+          33563,
+          31459,
+          31409,
+          33753,
+          30988,
+          29826,
+          30146
+        ],
+        "rss_kib": 47008,
+        "peak_bytes": 131258,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "early",
+      "unit": "image bytes, first byte differs",
+      "n": 100000000,
+      "before": {
+        "first_wall_ns": 211996,
+        "cpu_ns": [
+          130655,
+          25268,
+          27241,
+          30167,
+          86031,
+          146463,
+          19917,
+          38893,
+          28093
+        ],
+        "wall_ns": [
+          136806,
+          28413,
+          29004,
+          32941,
+          89898,
+          148527,
+          21631,
+          42810,
+          32070
+        ],
+        "rss_kib": 310688,
+        "peak_bytes": 131258,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {
+          "_drift.<locals>.<lambda>;compare_bytes": 36478,
+          "_drift.<locals>.<lambda>": 4368
+        }
+      },
+      "after": {
+        "first_wall_ns": 12814,
+        "cpu_ns": [
+          17774,
+          13656,
+          13596,
+          9819,
+          10599,
+          12453,
+          11080,
+          18415,
+          11131
+        ],
+        "wall_ns": [
+          22542,
+          18044,
+          16981,
+          11081,
+          12703,
+          15268,
+          12673,
+          20638,
+          13746
+        ],
+        "rss_kib": 310776,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {
+          "_drift.<locals>.<lambda>;compare_bytes": 22082,
+          "_drift.<locals>.<lambda>": 3596
+        }
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 4538,
+        "cpu_ns": [
+          14407,
+          5661,
+          4118,
+          6723,
+          7524,
+          10069,
+          5650,
+          8175,
+          3626
+        ],
+        "wall_ns": [
+          20548,
+          8296,
+          6131,
+          9417,
+          10629,
+          14176,
+          7384,
+          12594,
+          5440
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 88,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 5540,
+        "cpu_ns": [
+          34465,
+          6492,
+          6172,
+          3647,
+          4248,
+          4058,
+          4658,
+          3036,
+          3837
+        ],
+        "wall_ns": [
+          44112,
+          55414,
+          11411,
+          7825,
+          8977,
+          6682,
+          9056,
+          4809,
+          6763
+        ],
+        "rss_kib": 19056,
+        "peak_bytes": 0,
+        "live_bytes": 0,
+        "live_blocks": 0,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 7654,
+        "cpu_ns": [
+          23103,
+          17043,
+          12644,
+          143158,
+          18114,
+          16861,
+          18464,
+          14527,
+          15209
+        ],
+        "wall_ns": [
+          30236,
+          23534,
+          17462,
+          149891,
+          25879,
+          20769,
+          27601,
+          21129,
+          21049
+        ],
+        "rss_kib": 19060,
+        "peak_bytes": 552,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 6722,
+        "cpu_ns": [
+          26950,
+          14567,
+          8736,
+          13195,
+          10759,
+          14237,
+          54622,
+          7554,
+          16752
+        ],
+        "wall_ns": [
+          41698,
+          21350,
+          12193,
+          18585,
+          16230,
+          19446,
+          60082,
+          10440,
+          23744
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 164,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 7795,
+        "cpu_ns": [
+          24536,
+          205955,
+          13114,
+          15989,
+          14327,
+          15829,
+          614627,
+          20528,
+          17383
+        ],
+        "wall_ns": [
+          33784,
+          213188,
+          66514,
+          24185,
+          20618,
+          19807,
+          621662,
+          29035,
+          26490
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 254,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 8095,
+        "cpu_ns": [
+          15369,
+          9888,
+          13986,
+          9407,
+          9769,
+          10549,
+          12633,
+          11080,
+          15839
+        ],
+        "wall_ns": [
+          20538,
+          14257,
+          18234,
+          13485,
+          12724,
+          15399,
+          17674,
+          15219,
+          20909
+        ],
+        "rss_kib": 19064,
+        "peak_bytes": 552,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 11932,
+        "cpu_ns": [
+          17732,
+          13234,
+          12764,
+          19747,
+          10359,
+          10691,
+          6402,
+          16571,
+          14077
+        ],
+        "wall_ns": [
+          23163,
+          17783,
+          16130,
+          24556,
+          13084,
+          14707,
+          7804,
+          21100,
+          18214
+        ],
+        "rss_kib": 18968,
+        "peak_bytes": 616,
+        "live_bytes": 120,
+        "live_blocks": 3,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 11642,
+        "cpu_ns": [
+          23523,
+          13796,
+          8376,
+          11521,
+          14938,
+          14797,
+          14998,
+          9028,
+          10429
+        ],
+        "wall_ns": [
+          30668,
+          17984,
+          10129,
+          14367,
+          21310,
+          20288,
+          19226,
+          11421,
+          13075
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 1154,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 10000,
+      "before": {
+        "first_wall_ns": 12724,
+        "cpu_ns": [
+          25698,
+          19968,
+          11091,
+          13495,
+          16180,
+          15319,
+          14536,
+          11662,
+          12042
+        ],
+        "wall_ns": [
+          31630,
+          23023,
+          12644,
+          15569,
+          19356,
+          18064,
+          16691,
+          13735,
+          13966
+        ],
+        "rss_kib": 18976,
+        "peak_bytes": 10218,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 10970,
+        "cpu_ns": [
+          19266,
+          12283,
+          8276,
+          9157,
+          8896,
+          8275,
+          7524,
+          10980,
+          7684
+        ],
+        "wall_ns": [
+          25478,
+          15779,
+          10370,
+          10961,
+          10540,
+          10430,
+          9287,
+          13235,
+          9427
+        ],
+        "rss_kib": 19060,
+        "peak_bytes": 584,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 100000,
+      "after": {
+        "first_wall_ns": 24065,
+        "cpu_ns": [
+          37590,
+          26810,
+          21089,
+          15449,
+          20007,
+          16832,
+          19176,
+          43231,
+          19898
+        ],
+        "wall_ns": [
+          44072,
+          29916,
+          23704,
+          17743,
+          23133,
+          18806,
+          22492,
+          45355,
+          23564
+        ],
+        "rss_kib": 19192,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 48601,
+        "cpu_ns": [
+          40115,
+          35306,
+          32370,
+          30086,
+          29635,
+          30357,
+          27331,
+          98624,
+          31378
+        ],
+        "wall_ns": [
+          45846,
+          38522,
+          35667,
+          33172,
+          32751,
+          33533,
+          28924,
+          101139,
+          34615
+        ],
+        "rss_kib": 19232,
+        "peak_bytes": 131258,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 1000000,
+      "before": {
+        "first_wall_ns": 241571,
+        "cpu_ns": [
+          362506,
+          199001,
+          195675,
+          175186,
+          465829,
+          256529,
+          387002,
+          434941,
+          184384
+        ],
+        "wall_ns": [
+          458778,
+          204412,
+          200775,
+          178704,
+          476340,
+          260597,
+          391081,
+          440634,
+          189013
+        ],
+        "rss_kib": 20908,
+        "peak_bytes": 131322,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 151543,
+        "cpu_ns": [
+          243595,
+          144950,
+          131816,
+          181508,
+          123250,
+          271026,
+          137966,
+          152655,
+          111788
+        ],
+        "wall_ns": [
+          251260,
+          150091,
+          135954,
+          187199,
+          127719,
+          276357,
+          142736,
+          156703,
+          115315
+        ],
+        "rss_kib": 20908,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 10000000,
+      "after": {
+        "first_wall_ns": 2290893,
+        "cpu_ns": [
+          2419674,
+          2015829,
+          2629915,
+          2655452,
+          2130986,
+          1917297,
+          2540799,
+          2509290,
+          2183623
+        ],
+        "wall_ns": [
+          2429922,
+          2030616,
+          2637441,
+          2664451,
+          2138077,
+          1922745,
+          2550197,
+          2517265,
+          2191056
+        ],
+        "rss_kib": 47096,
+        "peak_bytes": 584,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 2615910,
+        "cpu_ns": [
+          2402021,
+          2385891,
+          2251259,
+          2739543,
+          3165194,
+          4584621,
+          3128325,
+          3045541,
+          3751238
+        ],
+        "wall_ns": [
+          2410416,
+          2390398,
+          2257911,
+          2747759,
+          3169125,
+          4590661,
+          3133758,
+          3053508,
+          3757013
+        ],
+        "rss_kib": 47008,
+        "peak_bytes": 131322,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 1,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "late",
+      "unit": "image bytes, last byte differs",
+      "n": 100000000,
+      "before": {
+        "first_wall_ns": 36755972,
+        "cpu_ns": [
+          36051581,
+          37203375,
+          40490765,
+          38609729,
+          33007348,
+          41540812,
+          33463460,
+          38492092,
+          35340591
+        ],
+        "wall_ns": [
+          36060976,
+          37259152,
+          40513072,
+          38616158,
+          33016200,
+          41546383,
+          33469628,
+          38534597,
+          35350654
+        ],
+        "rss_kib": 310688,
+        "peak_bytes": 131322,
+        "live_bytes": 184,
+        "live_blocks": 5,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 4,
+        "stacks_ns": {
+          "_drift.<locals>.<lambda>;compare_bytes": 40134664,
+          "_drift.<locals>.<lambda>": 5489
+        }
+      },
+      "after": {
+        "first_wall_ns": 29786706,
+        "cpu_ns": [
+          25984879,
+          30083806,
+          30395177,
+          28939912,
+          34931576,
+          23520203,
+          23810544,
+          25957378,
+          26599798
+        ],
+        "wall_ns": [
+          25996909,
+          30093610,
+          30407838,
+          28951254,
+          34944049,
+          23529314,
+          23819686,
+          25967263,
+          26610676
+        ],
+        "rss_kib": 310772,
+        "peak_bytes": 744,
+        "live_bytes": 248,
+        "live_blocks": 7,
+        "minor_faults": 0,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {
+          "_drift.<locals>.<lambda>;compare_bytes": 26404141,
+          "_drift.<locals>.<lambda>": 7814
+        }
+      }
+    },
+    {
+      "case": "linkage",
+      "unit": "same-file linkage declarations",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 243118305,
+        "cpu_ns": [
+          5796733,
+          6110499,
+          4229780,
+          4316591,
+          5411675,
+          4440292,
+          4846280,
+          4666535,
+          4822737
+        ],
+        "wall_ns": [
+          5804842,
+          6118118,
+          4236331,
+          4323603,
+          5418671,
+          4447185,
+          4918515,
+          4673067,
+          4829790
+        ],
+        "rss_kib": 42164,
+        "peak_bytes": 1188123,
+        "live_bytes": 14365,
+        "live_blocks": 272,
+        "minor_faults": 3,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 4,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 139708845,
+        "cpu_ns": [
+          4381754,
+          4350134,
+          4027772,
+          3994480,
+          4243255,
+          3767287,
+          4464669,
+          3715700,
+          4443439
+        ],
+        "wall_ns": [
+          4388976,
+          4357737,
+          4034182,
+          4002122,
+          4249364,
+          3773294,
+          4517907,
+          3722950,
+          4450300
+        ],
+        "rss_kib": 42064,
+        "peak_bytes": 1187167,
+        "live_bytes": 14365,
+        "live_blocks": 272,
+        "minor_faults": 6,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "linkage",
+      "unit": "same-file linkage declarations",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 651094683,
+        "cpu_ns": [
+          5184730,
+          5579096,
+          4904078,
+          4927031,
+          19594229,
+          4706770,
+          5012389,
+          4791307,
+          5009144
+        ],
+        "wall_ns": [
+          5192398,
+          5586224,
+          4911372,
+          4933924,
+          19601596,
+          4715827,
+          5020125,
+          4798582,
+          5016839
+        ],
+        "rss_kib": 42212,
+        "peak_bytes": 1188163,
+        "live_bytes": 19781,
+        "live_blocks": 356,
+        "minor_faults": 5,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 4,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 201524192,
+        "cpu_ns": [
+          6982304,
+          4728350,
+          4780076,
+          4696621,
+          4785015,
+          4955604,
+          4679779,
+          4860396,
+          4827735
+        ],
+        "wall_ns": [
+          6990359,
+          4737406,
+          4787641,
+          4702792,
+          5101769,
+          4961847,
+          4685811,
+          4866528,
+          4835209
+        ],
+        "rss_kib": 42216,
+        "peak_bytes": 1185931,
+        "live_bytes": 17397,
+        "live_blocks": 282,
+        "minor_faults": 4,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 4,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "linkage",
+      "unit": "same-file linkage declarations",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 171756699,
+        "cpu_ns": [
+          9409651,
+          9257277,
+          9666261,
+          9990475,
+          9664778,
+          9868538,
+          9650721,
+          9721564,
+          10362659
+        ],
+        "wall_ns": [
+          9416816,
+          9265853,
+          9673295,
+          9998323,
+          9674046,
+          9877017,
+          9657635,
+          9730732,
+          10370929
+        ],
+        "rss_kib": 42396,
+        "peak_bytes": 1186647,
+        "live_bytes": 52981,
+        "live_blocks": 835,
+        "minor_faults": 8,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 301565178,
+        "cpu_ns": [
+          22811300,
+          9813866,
+          9694604,
+          7997277,
+          8483314,
+          8168758,
+          7696978,
+          9167971,
+          11296633
+        ],
+        "wall_ns": [
+          22820997,
+          9821453,
+          9702159,
+          8004385,
+          8511454,
+          8178561,
+          7708001,
+          9178170,
+          11333910
+        ],
+        "rss_kib": 42440,
+        "peak_bytes": 1185807,
+        "live_bytes": 52725,
+        "live_blocks": 829,
+        "minor_faults": 8,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 9,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "linkage",
+      "unit": "same-file linkage declarations",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 281966928,
+        "cpu_ns": [
+          65638949,
+          57618376,
+          54016296,
+          61275687,
+          63687137,
+          53149439,
+          395174093,
+          63202643,
+          52575769
+        ],
+        "wall_ns": [
+          65651237,
+          57628334,
+          54027022,
+          61286874,
+          63697581,
+          53172684,
+          399109283,
+          63211162,
+          52583151
+        ],
+        "rss_kib": 44692,
+        "peak_bytes": 1807159,
+        "live_bytes": 432345,
+        "live_blocks": 7101,
+        "minor_faults": 34,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 5,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 291388315,
+        "cpu_ns": [
+          68909528,
+          90691388,
+          77040965,
+          73097309,
+          75845655,
+          154715623,
+          71197826,
+          67908871,
+          71682781
+        ],
+        "wall_ns": [
+          68917912,
+          90711618,
+          77092356,
+          73107134,
+          75854531,
+          154766178,
+          71333538,
+          67917776,
+          71690890
+        ],
+        "rss_kib": 44708,
+        "peak_bytes": 1811327,
+        "live_bytes": 432409,
+        "live_blocks": 7102,
+        "minor_faults": 34,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 5,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "linkage",
+      "unit": "same-file linkage declarations",
+      "n": 10000,
+      "before": {
+        "first_wall_ns": 3525254537,
+        "cpu_ns": [
+          3343647998,
+          2186423665,
+          2188532544,
+          2035603495,
+          2250406078,
+          2407997739,
+          1899411396,
+          2047799859,
+          1872023055
+        ],
+        "wall_ns": [
+          3373922260,
+          2187609194,
+          2202131465,
+          2043563904,
+          2316144388,
+          2512461281,
+          1899835047,
+          2126141668,
+          1913979869
+        ],
+        "rss_kib": 89128,
+        "peak_bytes": 18522720,
+        "live_bytes": 4540626,
+        "live_blocks": 79123,
+        "minor_faults": 18835,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 382,
+        "stacks_ns": {
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;_audit_contracts.<locals>.<genexpr>.<genexpr>": 27110084155,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>": 25991052470,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key": 1120092617,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site": 516711569,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts": 346506265,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source": 169091857,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>;ParsedSource.node_text": 143658902,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;__create_fn__.<locals>.__init__": 107513857,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>": 86637186,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node": 86110378,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node": 81092761,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_conditional": 72397307,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node;node_text": 68839227,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declares_function": 63769743,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source;_get_parser": 61925636,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc": 42174585,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions": 41001466,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node;node_text": 39672513,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name": 35601965,
+          "_linkage.<locals>.<lambda>;audit_contracts": 32296603,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites": 29516505,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents": 28148544,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_header_duplicates": 26652326,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc;_has_cc_keyword": 22271230,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;strip_body": 21280826,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;node_text": 20494175,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_declarator_identifier": 19455396,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse": 3045993,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;ParsedSource.parse;mask_msvc_syntax;_has_cc_keyword": 859984,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;input_digest": 723770,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_iter_include_specs": 533084,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;input_digest;snapshot_input;metadata_store;_project_root": 198752,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;_nodes": 167463,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;ParsedSource.parse;mask_msvc_syntax": 166230,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;load_data_metadata;_load_data_doc;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint": 160179,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;collect_target_sources;collect_target_source_strs;compiled_source_binder_context": 153268,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;input_digest;snapshot_input;Path.read_bytes": 153004,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;input_digest;snapshot_input;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive": 134340,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;collect_target_sources;collect_target_source_strs;load_data_metadata;_load_data_doc;load_metadata_doc;pop_metadata_doc_cache;digest_sidecar_path;digest_sidecar_file;PurePath.__truediv__;PurePath.with_segments;PurePath.__init__": 132929,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;find_extern_variables;recall_source_value": 124863,
+          "other": 7911692
+        }
+      },
+      "after": {
+        "first_wall_ns": 2179031773,
+        "cpu_ns": [
+          1047689875,
+          1110514128,
+          663867557,
+          504699558,
+          621223427,
+          557372660,
+          531583677,
+          556771580,
+          525912938
+        ],
+        "wall_ns": [
+          1047729239,
+          1176656444,
+          664210736,
+          505144695,
+          688348743,
+          557865956,
+          531840501,
+          566618085,
+          526060004
+        ],
+        "rss_kib": 88992,
+        "peak_bytes": 18481056,
+        "live_bytes": 4540562,
+        "live_blocks": 79122,
+        "minor_faults": 21232,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 82,
+        "stacks_ns": {
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key": 768567380,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site": 373102431,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts": 243981669,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source": 106007574,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>": 80656991,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declares_function": 77422441,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node": 71789833,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node": 60357428,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source;_get_parser": 59904653,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;__create_fn__.<locals>.__init__": 57937773,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions": 45198788,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_conditional": 37992184,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc": 36958283,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>;ParsedSource.node_text": 33978246,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;node_text": 28624627,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc;_has_cc_keyword": 27252159,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node;node_text": 26746067,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name": 25905091,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node;node_text": 25458123,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;strip_body": 22931227,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_declarator_identifier": 16509372,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>": 16393302,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_header_duplicates": 15641547,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents": 13185119,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites": 12923998,
+          "_linkage.<locals>.<lambda>;audit_contracts": 11875322,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;ParsedSource.parse;mask_msvc_syntax;_has_cc_keyword": 902113,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_iter_include_specs": 496115,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts": 387771,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse": 329363,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_audit_contracts.<locals>.<genexpr>;input_digest": 241350,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;ParsedSource.parse;mask_msvc_syntax": 222545,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_header_guard_id;is_folded_suffix;PurePath.suffix": 201236,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;collect_target_sources;collect_target_source_strs;compiled_source_binder_context;_base_binding_facts": 192600,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;metadata_store_paths;project_metadata_stores;TomlStore.documents;project_metadata_paths;_GlobberBase.wildcard_selector.<locals>.select_wildcard;_StringGlobber.scandir": 164587,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;_nodes": 153325,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;ParsedSource.parse;parse_c_source": 141875,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;resolved_path;BoundedLRU.get;LRUCache.__getitem__": 139711,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;collect_target_sources;collect_target_source_strs;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat": 126225,
+          "_linkage.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;_check_stored_rows;parse_address_anchors": 120906,
+          "other": 11959796
+        }
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 481279501,
+        "cpu_ns": [
+          12950516,
+          5970618,
+          5914482,
+          7231689,
+          6147677,
+          5398170,
+          5276141,
+          11366683,
+          7026736
+        ],
+        "wall_ns": [
+          12959398,
+          5984303,
+          5921286,
+          7248305,
+          6154682,
+          5406183,
+          5290177,
+          11384725,
+          7041559
+        ],
+        "rss_kib": 42180,
+        "peak_bytes": 1185797,
+        "live_bytes": 13939,
+        "live_blocks": 216,
+        "minor_faults": 5,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 44,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 147357650,
+        "cpu_ns": [
+          5156269,
+          4819078,
+          4787019,
+          5680626,
+          4872450,
+          4412811,
+          8137820,
+          5287933,
+          4804823
+        ],
+        "wall_ns": [
+          5172706,
+          4828333,
+          4793188,
+          5688681,
+          4894537,
+          4427895,
+          8169056,
+          5303852,
+          4821059
+        ],
+        "rss_kib": 42188,
+        "peak_bytes": 1186713,
+        "live_bytes": 16891,
+        "live_blocks": 306,
+        "minor_faults": 6,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 31,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 190700797,
+        "cpu_ns": [
+          5514757,
+          5704431,
+          7265422,
+          5599214,
+          5600517,
+          9521621,
+          6359073,
+          4683907,
+          5229835
+        ],
+        "wall_ns": [
+          5533010,
+          5718246,
+          7279674,
+          5604904,
+          5615715,
+          9540419,
+          6375243,
+          4690315,
+          5244801
+        ],
+        "rss_kib": 42128,
+        "peak_bytes": 1186713,
+        "live_bytes": 24470,
+        "live_blocks": 422,
+        "minor_faults": 4,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 41,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 155262424,
+        "cpu_ns": [
+          6835660,
+          5691296,
+          5177518,
+          5289676,
+          5756428,
+          5677299,
+          6266029,
+          5126703,
+          5324912
+        ],
+        "wall_ns": [
+          6843880,
+          5851815,
+          5185090,
+          5301919,
+          5764792,
+          5685174,
+          6279845,
+          5135426,
+          5333518
+        ],
+        "rss_kib": 42192,
+        "peak_bytes": 1187153,
+        "live_bytes": 24222,
+        "live_blocks": 418,
+        "minor_faults": 5,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 17,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 192044289,
+        "cpu_ns": [
+          11015398,
+          12327294,
+          11959308,
+          16714517,
+          12306646,
+          12236355,
+          13199030,
+          12104549,
+          10680060
+        ],
+        "wall_ns": [
+          11030964,
+          12363255,
+          11965801,
+          16721028,
+          12341715,
+          12259680,
+          13218753,
+          12119719,
+          10695338
+        ],
+        "rss_kib": 42392,
+        "peak_bytes": 1190505,
+        "live_bytes": 95781,
+        "live_blocks": 1303,
+        "minor_faults": 18,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 28,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 199277947,
+        "cpu_ns": [
+          13719472,
+          57766723,
+          27050297,
+          108218530,
+          34725123,
+          29150245,
+          16208043,
+          17300171,
+          13292495
+        ],
+        "wall_ns": [
+          13736230,
+          58091240,
+          27056633,
+          108225200,
+          34766571,
+          29157509,
+          16213761,
+          17914899,
+          13300025
+        ],
+        "rss_kib": 42288,
+        "peak_bytes": 1189061,
+        "live_bytes": 120149,
+        "live_blocks": 1632,
+        "minor_faults": 23,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 9,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 163476160,
+        "cpu_ns": [
+          18286220,
+          20748002,
+          18059058,
+          18266833,
+          59869736,
+          20082190,
+          22653245,
+          20186654,
+          22678793
+        ],
+        "wall_ns": [
+          18306485,
+          20768869,
+          18085161,
+          18273963,
+          59895860,
+          20127901,
+          22684381,
+          20193653,
+          22689601
+        ],
+        "rss_kib": 42672,
+        "peak_bytes": 1190769,
+        "live_bytes": 256624,
+        "live_blocks": 2990,
+        "minor_faults": 7,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 47,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 141955887,
+        "cpu_ns": [
+          17775066,
+          17539566,
+          18366869,
+          18832850,
+          18358034,
+          18484159,
+          20251264,
+          17320888,
+          18179467
+        ],
+        "wall_ns": [
+          17857363,
+          17545652,
+          18390111,
+          18853337,
+          18377657,
+          18498143,
+          20258064,
+          17333565,
+          18213641
+        ],
+        "rss_kib": 42644,
+        "peak_bytes": 1190501,
+        "live_bytes": 256688,
+        "live_blocks": 2991,
+        "minor_faults": 8,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 23,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 10000,
+      "before": {
+        "first_wall_ns": 840259465,
+        "cpu_ns": [
+          108977356,
+          104113714,
+          104856691,
+          100492339,
+          78118845,
+          76006636,
+          79579510,
+          82839451,
+          94599047
+        ],
+        "wall_ns": [
+          109239993,
+          104160039,
+          105106187,
+          100524856,
+          78126597,
+          76265799,
+          79588228,
+          83093488,
+          94607777
+        ],
+        "rss_kib": 45656,
+        "peak_bytes": 2978752,
+        "live_bytes": 2144420,
+        "live_blocks": 22040,
+        "minor_faults": 828,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 10,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 262412588,
+        "cpu_ns": [
+          105921225,
+          102640647,
+          106672688,
+          143894769,
+          109183180,
+          101044508,
+          104500207,
+          104336218,
+          100473583
+        ],
+        "wall_ns": [
+          105929786,
+          102649276,
+          107391178,
+          161450003,
+          109192442,
+          101263210,
+          104533654,
+          104449607,
+          100480798
+        ],
+        "rss_kib": 45680,
+        "peak_bytes": 3098726,
+        "live_bytes": 2374601,
+        "live_blocks": 25644,
+        "minor_faults": 12,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 13,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "contracts",
+      "unit": "header declarations across translation units",
+      "n": 100000,
+      "after": {
+        "first_wall_ns": 714632623,
+        "cpu_ns": [
+          488508567,
+          1360065573,
+          508574962,
+          456465988,
+          486967154,
+          932063080,
+          663276492,
+          680519285,
+          1249456731
+        ],
+        "wall_ns": [
+          488526233,
+          1362049956,
+          509217201,
+          456487848,
+          487123095,
+          1010280993,
+          845856513,
+          853362395,
+          1793494710
+        ],
+        "rss_kib": 70284,
+        "peak_bytes": 27184032,
+        "live_bytes": 20454468,
+        "live_blocks": 208278,
+        "minor_faults": 47803,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 258,
+        "stacks_ns": {
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts": 982595907,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;__create_fn__.<locals>.__init__": 438999264,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents": 183326940,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites": 156532654,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key": 53487408,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site": 26214006,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;_nodes": 24222750,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;_check_stored_rows;read_source_text;Path.stat": 10782811,
+          "_contracts.<locals>.<lambda>;audit_contracts": 9731834,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source": 9171004,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs": 7786243,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;parse_c_source": 7698620,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts": 6602966,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse": 6230030,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;__create_fn__.<locals>.__init__": 5099905,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node": 4792039,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node": 4631857,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declares_function": 4594626,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source;_get_parser": 4358732,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_find_in_dirs;_walk_include_path;_walk_include_path_checked": 4043415,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>": 3628644,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_find_in_dirs;_walk_include_path;_walk_include_path_checked;_realpath_cached;realpath": 3611665,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;parse_c_source;_get_parser": 3547992,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl": 3540332,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_conditional": 3298567,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions": 3253521,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_header_duplicates": 3130871,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name": 2617034,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node;node_text": 2475836,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc": 2273564,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings": 2195567,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node;node_text": 2150644,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;mask_msvc_syntax": 2121274,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;node_text": 1995818,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;strip_body": 1993575,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;PurePath.__lt__": 1833059,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;_check_stored_rows;read_source_text;resolved_path": 1783802,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;read_source_bytes_text;Path.read_bytes;Path.open": 1770807,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;_function_annotations_from_metadata": 1728330,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;resolved_path": 1603738,
+          "other": 100711448
+        }
+      },
+      "before": {
+        "first_wall_ns": 760167149,
+        "cpu_ns": [
+          505399364,
+          524345772,
+          734763405,
+          505310990,
+          495205119,
+          675274939,
+          499616528,
+          481456233,
+          478206742
+        ],
+        "wall_ns": [
+          505537692,
+          524395378,
+          817021050,
+          506151995,
+          495221698,
+          727233978,
+          500268149,
+          482000346,
+          478267356
+        ],
+        "rss_kib": 70304,
+        "peak_bytes": 27180128,
+        "live_bytes": 20454536,
+        "live_blocks": 208279,
+        "minor_faults": 44014,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 119,
+        "stacks_ns": {
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts": 1000930786,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;__create_fn__.<locals>.__init__": 503763144,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents": 212396928,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites": 171894688,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key": 85937140,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site": 59657057,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;_nodes": 40144373,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source": 22676567,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;parse_c_source": 15321660,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node": 14501676,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;parse_c_source;_get_parser": 10409095,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declares_function": 9387437,
+          "_contracts.<locals>.<lambda>;audit_contracts": 8425866,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs": 8261850,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node;node_text": 8212608,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;__create_fn__.<locals>.__init__": 8193736,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse": 6339353,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts": 5577301,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;parse_c_source;_get_parser": 5533699,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_declarator_identifier": 5464760,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;find_function_name_in_node": 5375932,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_conditional": 4805981,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;_extract_function_site.<locals>.<genexpr>": 3896227,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions": 3463668,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_header_duplicates": 3456306,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_find_in_dirs;_walk_include_path;_walk_include_path_checked;_realpath_cached;realpath": 3248814,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name": 3063802,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_find_in_dirs;_walk_include_path;_walk_include_path_checked": 2997037,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl": 2953540,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;PurePath.__str__": 2937079,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;declarator_name;find_function_name_in_node;node_text": 2758168,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;_mask_cc": 2192142,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings": 2153793,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;read_source_bytes_text;Path.read_bytes": 2145131,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_resolve_contract_sites;_resolve_contract_sites.<locals>._get_proto_idents;ParsedSource.parse;mask_msvc_syntax": 2038525,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;node_text": 1935059,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;_functions;_extract_function_site;prototype_type_key;strip_body": 1724390,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;iter_source_bindings;_check_stored_rows;read_source_text;resolved_path": 1723745,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;scan_include_closure;_scan_include_closure_impl;_scan_include_closure_impl.<locals>._scan;_scan_include_closure_impl.<locals>._scan_specs;_scan_include_closure_impl.<locals>._dirs_strs;PurePath.__hash__": 1682821,
+          "_contracts.<locals>.<lambda>;audit_contracts;_audit_contracts;contract_contexts;resolved_path": 1586873,
+          "other": 88821737
+        }
+      }
+    }
+  ],
+  "notes": {
+    "early": "The first byte differs. Both image sizes are equal.",
+    "late": "The last byte differs. Both image sizes are equal.",
+    "linkage": "Half static, rounded up, then extern declarations in the same file. One additional anchor function.",
+    "contracts": "Shared header declarations across translation units, plus one function per unit."
+  },
+  "supplement": {
+    "guild": {
+      "commit": "78d1f688",
+      "command": "types contracts --json --target NAME",
+      "measurements": [
+        {
+          "target": "server.dll",
+          "label": "after",
+          "idx": 0,
+          "exit": 1,
+          "wall_ms": 5472.06,
+          "cpu_ms": 5452.07,
+          "rss_kib": 382504,
+          "stdout_bytes": 11387010,
+          "sha256": "96f3b7f6ba6957a183fc3a9c810ec18be9a9457bc6ce02cedc4d28bc2b86cad1",
+          "limit_gib": 6
+        },
+        {
+          "target": "server_de.dll",
+          "label": "after",
+          "idx": 0,
+          "exit": 1,
+          "wall_ms": 5887.94,
+          "cpu_ms": 5859.39,
+          "rss_kib": 367896,
+          "stdout_bytes": 10703119,
+          "sha256": "566890c60c30ca85ac2779056b84b4006937dc627a7fd80b6c0a7f3f46bb618b",
+          "limit_gib": 6
+        },
+        {
+          "target": "Europa1400Gold_TL.exe",
+          "label": "after",
+          "idx": 0,
+          "exit": 1,
+          "wall_ms": 119328.81,
+          "cpu_ms": 112878.2,
+          "rss_kib": 3824344,
+          "stdout_bytes": 1912513288,
+          "sha256": "c6c5ea0bd5d8fd9908f9e9eed7232b2e3396076e915fe00888967efbbee90e23",
+          "limit_gib": 6
+        },
+        {
+          "target": "Europa1400Gold.exe",
+          "label": "after",
+          "idx": 0,
+          "exit": 1,
+          "wall_ms": 109270.33,
+          "cpu_ms": 101865.96,
+          "rss_kib": 3009964,
+          "stdout_bytes": 1419265937,
+          "sha256": "02bee5e4b04600ead431a59848e973882937550a51186b5cb86374613cc0fccf",
+          "limit_gib": 6
+        },
+        {
+          "target": "GildeGold_TL.exe",
+          "label": "after",
+          "idx": 0,
+          "exit": 1,
+          "wall_ms": 104442.8,
+          "cpu_ms": 98734.08,
+          "rss_kib": 3558352,
+          "stdout_bytes": 1734939335,
+          "sha256": "2fd7e7b8042e5ea83f0b89b408c6be89386517f0b96becf9a9261581db025b6c",
+          "limit_gib": 6
+        }
+      ]
+    },
+    "cumulative": {
+      "description": "One warm run per version. Reused 10 MB buffers. Count correct offsets during the timed loop.",
+      "last_byte": {
+        "n": 100000000000,
+        "after": {
+          "cpu_ns": 14340802190,
+          "wall_ns": 14783272623,
+          "rss_kib": 43876,
+          "minor": 2,
+          "major": 0,
+          "matched_offsets": 10000,
+          "bytes_per_image": 10000000
+        },
+        "before": {
+          "cpu_ns": 32425859323,
+          "wall_ns": 34405663808,
+          "rss_kib": 43876,
+          "minor": 2,
+          "major": 0,
+          "matched_offsets": 10000,
+          "bytes_per_image": 10000000
+        }
+      }
+    },
+    "repeat_late": {
+      "case": "late",
+      "n": 10,
+      "count": 10000,
+      "before": {
+        "cpu_ns": [
+          36036279,
+          50218453,
+          58841518,
+          19732628,
+          16613920,
+          19133238,
+          18742431,
+          16254699,
+          12656058,
+          43894056,
+          17714773
+        ],
+        "wall_ns": [
+          36040485,
+          50224216,
+          58847689,
+          19737084,
+          16618528,
+          19137457,
+          18746867,
+          16259249,
+          12659595,
+          43899671,
+          17718931
+        ]
+      },
+      "after": {
+        "cpu_ns": [
+          12035630,
+          17017954,
+          18293644,
+          15519268,
+          18284967,
+          35247278,
+          18084132,
+          22387819,
+          16306186,
+          14561762,
+          19680380
+        ],
+        "wall_ns": [
+          12040079,
+          17022916,
+          18299518,
+          15523148,
+          18288480,
+          35263555,
+          18087815,
+          22392088,
+          16310309,
+          14565537,
+          19685027
+        ]
+      }
+    },
+    "repeat_contracts_worker_medians_ns": {
+      "100": [
+        {
+          "idx": 1,
+          "label": "before",
+          "cpu_ns": 13585262,
+          "wall_ns": 20735284
+        },
+        {
+          "idx": 1,
+          "label": "after",
+          "cpu_ns": 11434739,
+          "wall_ns": 13329834
+        },
+        {
+          "idx": 2,
+          "label": "after",
+          "cpu_ns": 10048955,
+          "wall_ns": 10065962
+        },
+        {
+          "idx": 2,
+          "label": "before",
+          "cpu_ns": 9764415,
+          "wall_ns": 9812480
+        },
+        {
+          "idx": 3,
+          "label": "before",
+          "cpu_ns": 10396673,
+          "wall_ns": 10410035
+        },
+        {
+          "idx": 3,
+          "label": "after",
+          "cpu_ns": 10574074,
+          "wall_ns": 10683658
+        },
+        {
+          "idx": 4,
+          "label": "after",
+          "cpu_ns": 10416171,
+          "wall_ns": 10435874
+        },
+        {
+          "idx": 4,
+          "label": "before",
+          "cpu_ns": 13305499,
+          "wall_ns": 14142752
+        },
+        {
+          "idx": 5,
+          "label": "before",
+          "cpu_ns": 9279649,
+          "wall_ns": 9285724
+        },
+        {
+          "idx": 5,
+          "label": "after",
+          "cpu_ns": 11507836,
+          "wall_ns": 11514390
+        },
+        {
+          "idx": 6,
+          "label": "after",
+          "cpu_ns": 10991092,
+          "wall_ns": 10995702
+        },
+        {
+          "idx": 6,
+          "label": "before",
+          "cpu_ns": 10597728,
+          "wall_ns": 10604059
+        },
+        {
+          "idx": 7,
+          "label": "before",
+          "cpu_ns": 9972512,
+          "wall_ns": 9976969
+        },
+        {
+          "idx": 7,
+          "label": "after",
+          "cpu_ns": 9875341,
+          "wall_ns": 10031209
+        },
+        {
+          "idx": 8,
+          "label": "after",
+          "cpu_ns": 9605657,
+          "wall_ns": 9732882
+        },
+        {
+          "idx": 8,
+          "label": "before",
+          "cpu_ns": 9464704,
+          "wall_ns": 9496051
+        },
+        {
+          "idx": 9,
+          "label": "before",
+          "cpu_ns": 9231951,
+          "wall_ns": 9278482
+        },
+        {
+          "idx": 9,
+          "label": "after",
+          "cpu_ns": 10615100,
+          "wall_ns": 10621652
+        },
+        {
+          "idx": 10,
+          "label": "after",
+          "cpu_ns": 9639100,
+          "wall_ns": 9645387
+        },
+        {
+          "idx": 10,
+          "label": "before",
+          "cpu_ns": 10028557,
+          "wall_ns": 10060436
+        },
+        {
+          "idx": 11,
+          "label": "before",
+          "cpu_ns": 9596431,
+          "wall_ns": 9604214
+        },
+        {
+          "idx": 11,
+          "label": "after",
+          "cpu_ns": 9714902,
+          "wall_ns": 9721814
+        }
+      ],
+      "1000": [
+        {
+          "idx": 1,
+          "label": "before",
+          "cpu_ns": 17031208,
+          "wall_ns": 17037604
+        },
+        {
+          "idx": 1,
+          "label": "after",
+          "cpu_ns": 15393043,
+          "wall_ns": 15409958
+        },
+        {
+          "idx": 2,
+          "label": "after",
+          "cpu_ns": 22462773,
+          "wall_ns": 22507031
+        },
+        {
+          "idx": 2,
+          "label": "before",
+          "cpu_ns": 22055832,
+          "wall_ns": 22078079
+        },
+        {
+          "idx": 3,
+          "label": "before",
+          "cpu_ns": 34972793,
+          "wall_ns": 38185637
+        },
+        {
+          "idx": 3,
+          "label": "after",
+          "cpu_ns": 26504113,
+          "wall_ns": 26510193
+        },
+        {
+          "idx": 4,
+          "label": "after",
+          "cpu_ns": 32107631,
+          "wall_ns": 32115703
+        },
+        {
+          "idx": 4,
+          "label": "before",
+          "cpu_ns": 23798101,
+          "wall_ns": 26657383
+        },
+        {
+          "idx": 5,
+          "label": "before",
+          "cpu_ns": 20058095,
+          "wall_ns": 20233239
+        },
+        {
+          "idx": 5,
+          "label": "after",
+          "cpu_ns": 24020676,
+          "wall_ns": 24030666
+        },
+        {
+          "idx": 6,
+          "label": "after",
+          "cpu_ns": 18874166,
+          "wall_ns": 18885691
+        },
+        {
+          "idx": 6,
+          "label": "before",
+          "cpu_ns": 22163641,
+          "wall_ns": 22171081
+        },
+        {
+          "idx": 7,
+          "label": "before",
+          "cpu_ns": 22879237,
+          "wall_ns": 22889263
+        },
+        {
+          "idx": 7,
+          "label": "after",
+          "cpu_ns": 23837254,
+          "wall_ns": 23845400
+        },
+        {
+          "idx": 8,
+          "label": "after",
+          "cpu_ns": 17559824,
+          "wall_ns": 17567789
+        },
+        {
+          "idx": 8,
+          "label": "before",
+          "cpu_ns": 17424102,
+          "wall_ns": 17434008
+        },
+        {
+          "idx": 9,
+          "label": "before",
+          "cpu_ns": 17467974,
+          "wall_ns": 17475602
+        },
+        {
+          "idx": 9,
+          "label": "after",
+          "cpu_ns": 19777100,
+          "wall_ns": 19786550
+        },
+        {
+          "idx": 10,
+          "label": "after",
+          "cpu_ns": 17435703,
+          "wall_ns": 17488515
+        },
+        {
+          "idx": 10,
+          "label": "before",
+          "cpu_ns": 19809701,
+          "wall_ns": 19817127
+        },
+        {
+          "idx": 11,
+          "label": "before",
+          "cpu_ns": 19339314,
+          "wall_ns": 19349243
+        },
+        {
+          "idx": 11,
+          "label": "after",
+          "cpu_ns": 18781093,
+          "wall_ns": 18788364
+        }
+      ]
+    }
+  }
+}
