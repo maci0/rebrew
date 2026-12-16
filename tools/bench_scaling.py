@@ -28,6 +28,7 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "nested": ("functions after as many nested sections and labels", 3),
     "retire": ("retired starts behind as many retained rows", 3),
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
@@ -51,6 +52,50 @@ CASES = {
     "decorated": ("symbols", 3),
     "direct": ("symbols", 3),
 }
+
+
+def nested_grid_workload(
+    n: int, root: Path, *, count: int | None = None
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Place n functions after nested labels and sections ending before the first function."""
+    import msgspec
+
+    from rebrew.catalog.grid import build_coverage_data
+    from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+    from rebrew.metadata.bindings import SourceBinding
+
+    base = 0x401000
+    count = n if count is None else count
+    # A 65-byte gap exceeds the automatic tail threshold. The outer
+    # data label must survive the inner labels for each gap to be absorbed.
+    length = count + n * 66
+    sections = {".text": SectionInfo(".text", base, length, 0, length)}
+    labels = [{"va": base, "size": length}]
+    for i in range(1, count):
+        name = f".inner{i}"
+        sections[name] = SectionInfo(name, base + i, 1, 0, 1)
+        labels.append({"va": base + i, "size": 1})
+    (root / "ghidra_data_labels.json").write_bytes(msgspec.json.encode(labels))
+    image = BinaryInfo(root / "sample", "PE", sections=sections, _data=bytes(length))
+    entries = [
+        SourceBinding(
+            va=base + count + i * 66, size=1, name=f"f{i}", kind="FUNCTION", status="STUB"
+        )
+        for i in range(n)
+    ]
+
+    def run() -> Any:
+        return build_coverage_data(entries, [], length, src_dir=root, bin_info=image)
+
+    def validate(result: Any) -> None:
+        assert result["summary"]["totalFunctions"] == n
+        assert result["summary"]["coveredBytes"] == length
+        assert len(result["sections"]) == count
+        for entry in entries:
+            row = result["functions"][f"0x{entry.va:08x}"]
+            assert row["size"] == 66 and row["fileOffset"] == entry.va - base
+
+    return run, validate
 
 
 def _coverage(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -529,6 +574,8 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case == "nested":
+        return nested_grid_workload(n, root)
     if case == "json":
         return _json_output(n)
     if case == "retire":

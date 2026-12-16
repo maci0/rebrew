@@ -8,7 +8,7 @@ import logging
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 lazy import bisect
 lazy import hashlib
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -225,93 +225,90 @@ def covered_bytes(
     return merged_span_bytes(ranges, section)
 
 
+def _visible_runs[T](spans: Iterable[tuple[int, int, T]]) -> Iterator[tuple[int, T]]:
+    """Yield owner changes for positive half-open spans in start/priority order.
+
+    The last covering span wins. Active ends decrease down to the top
+    of the stack. A new span permanently hides any top it outlasts.
+    Each span enters and leaves the stack once.
+    """
+    active: list[tuple[int, T]] = []
+    for start, end, owner in spans:
+        if end <= start:
+            continue
+        while active and active[-1][0] <= start:
+            stop, _ = active.pop()
+            if active and stop < start:
+                yield stop, active[-1][1]
+        while active and active[-1][0] <= end:
+            active.pop()
+        active.append((end, owner))
+        yield start, owner
+    while len(active) > 1:
+        stop, _ = active.pop()
+        yield stop, active[-1][1]
+
+
 def _build_section_index(
     sections: dict[str, Any],
 ) -> tuple[list[int], list[tuple[str, int, int, int]]]:
-    """Build sorted section boundaries for O(log n) VA → section lookup.
-
-    Returns (sorted_starts, section_info) where section_info[i] is
-    (name, va_start, va_end, file_offset) for the section whose start is
-    sorted_starts[i].
-    """
+    """Index visible runs while retaining each section's original VA and file offset."""
     starts: list[int] = []
     info: list[tuple[str, int, int, int]] = []
-    for sname, sdata in sections.items():
-        s = sdata["va"]
-        starts.append(s)
-        info.append((sname, s, s + sdata["size"], sdata["fileOffset"]))
-    paired = sorted(zip(starts, info, strict=True))
-    return [p[0] for p in paired], [p[1] for p in paired]
+    # Equal starts prefer the lexicographically last covering name.
+    spans = (
+        (va, va + section["size"], (name, va, va + section["size"], section["fileOffset"]))
+        for va, name in sorted((s["va"], name) for name, s in sections.items())
+        for section in (sections[name],)
+    )
+    for start, owner in _visible_runs(spans):
+        starts.append(start)
+        info.append(owner)
+    return starts, info
 
 
 def _lookup_section(
     va: int, sorted_starts: list[int], section_info: list[tuple[str, int, int, int]]
 ) -> tuple[str, int, int] | None:
-    """O(log n) section lookup via bisect.
-
-    Returns (section_name, file_offset, text_offset) or None.
-    """
+    """Return section name, file offset and section offset with one binary search."""
     idx = bisect.bisect_right(sorted_starts, va) - 1
-    # A shorter section nested in a longer one must not hide the outer tail.
-    while idx >= 0:
-        sname, s_va, s_end, s_file_off = section_info[idx]
-        if s_va <= va < s_end:
-            return sname, s_file_off + (va - s_va), va - s_va
-        idx -= 1
-    return None
+    if idx < 0:
+        return None
+    name, start, end, file_offset = section_info[idx]
+    if va >= end:
+        return None
+    offset = va - start
+    return name, file_offset + offset, offset
 
 
 def _build_label_index(
     data_labels: dict[int, GhidraDataLabel],
 ) -> tuple[list[int], list[tuple[int, GhidraDataLabel]], list[int]]:
-    """Build sorted label boundaries for O(log n) lookup.
-
-    Returns ``(sorted_starts, label_info, prefix_max_end)`` where
-    ``prefix_max_end[i]`` is the highest ``va + size`` over labels ``0..i``.
-
-    Non-positive extents are dropped: gap walks use ``label_va + size``, so a
-    negative size (corrupt direct construction; loaders already filter) would
-    shrink a gap backwards.
-    """
-    items = sorted(
-        (va, dl)
-        for va, dl in data_labels.items()
+    """Index visible label runs. Drop invalid sizes so gap walks always advance."""
+    starts: list[int] = []
+    info: list[tuple[int, GhidraDataLabel]] = []
+    ends: list[int] = []
+    spans = (
+        (va, va + dl.size, (va, dl))
+        for va, dl in sorted(data_labels.items())
         if va > 0 and type(dl.size) is int and dl.size > 0
     )
-    starts = [va for va, _ in items]
-    info = [(va, dl) for va, dl in items]
-    prefix_max_end: list[int] = []
-    running = 0
-    for va, dl in items:
-        running = max(running, va + dl.size)
-        prefix_max_end.append(running)
-    return starts, info, prefix_max_end
+    for start, owner in _visible_runs(spans):
+        starts.append(start)
+        info.append(owner)
+        ends.append(owner[0] + owner[1].size)
+    return starts, info, ends
 
 
 def _find_ghidra_data_label(
     va: int, _label_index: tuple[list[int], list[tuple[int, GhidraDataLabel]], list[int]] | None
 ) -> tuple[int, GhidraDataLabel] | None:
-    """Return ``(label_va, label)`` when *va* falls inside a known Ghidra data label region.
-
-    Bisect the sorted starts, then scan backward while the prefix maximum
-    end can still cover *va*. Pass ``None`` when no labels exist.
-    """
+    """Return the original label start and label, including after a nested run."""
     if _label_index is None:
         return None
-    starts, info, prefix_max_end = _label_index
+    starts, info, ends = _label_index
     idx = bisect.bisect_right(starts, va) - 1
-    # The back-scan stays so a nested shorter label cannot hide the outer
-    # tail; the prefix max bounds it.  A VA past every earlier extent (before
-    # the first label, or in a hole) rejects at once instead of walking the
-    # index, which the cell walk and absorption loop do per gap and function end.
-    while idx >= 0:
-        if prefix_max_end[idx] <= va:
-            return None
-        dl_va, dl_info = info[idx]
-        if dl_va <= va < dl_va + dl_info.size:
-            return dl_va, dl_info
-        idx -= 1
-    return None
+    return info[idx] if idx >= 0 and va < ends[idx] else None
 
 
 # A missing functions list marks a run of individual, unclassified gap cells.
@@ -344,12 +341,12 @@ def _build_cells(
         if seg_fns is None:
             # Keep one independently mutable cell per unit, including a partial tail.
             col = (col + cols_left) % columns
-            while cur < seg_end:
-                cell_end = min(cur + unit_bytes, seg_end)
+            for cell_end in range(cur + unit_bytes, seg_end, unit_bytes):
                 cells_append(
                     {"start": cur, "end": cell_end, "span": 1, "state": state, "functions": []}
                 )
                 cur = cell_end
+            cells_append({"start": cur, "end": seg_end, "span": 1, "state": state, "functions": []})
             continue
 
         while cols_left > 0:
