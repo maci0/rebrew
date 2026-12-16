@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Locate binary drift with logarithmically many prefix probes and no byte-slice copies.
 - **Perf:** Limit retained contract parse trees to potential typedef sources and resolve aliases in place per translation unit.
 - **Perf:** Share field names across declaration rows in contract reports while keeping findings independently editable.
 - **Perf:** Bound temporary encoding buffers when writing large UTF-8 and ASCII JSON reports to pipes.
