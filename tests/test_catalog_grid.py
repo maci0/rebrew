@@ -62,6 +62,21 @@ class TestLookupSection:
         )
         assert _lookup_section(0x1200, starts, info) is None
 
+    def test_crossing_and_equal_starts_restore_original_offsets(self) -> None:
+        sections = {
+            ".outer": {"va": 10, "size": 30, "fileOffset": 500},
+            ".a": {"va": 12, "size": 8, "fileOffset": 300},
+            ".z": {"va": 12, "size": 2, "fileOffset": 100},
+            ".cross": {"va": 16, "size": 10, "fileOffset": 200},
+            ".empty": {"va": 18, "size": 0, "fileOffset": 10},
+        }
+        starts, info = _build_section_index(sections)
+        assert _lookup_section(12, starts, info) == (".z", 100, 0)
+        assert _lookup_section(14, starts, info) == (".a", 302, 2)
+        assert _lookup_section(20, starts, info) == (".cross", 204, 4)
+        assert _lookup_section(26, starts, info) == (".outer", 516, 16)
+        assert _lookup_section(40, starts, info) is None
+
 
 class TestFindGhidraDataLabel:
     def _label(self, va: int, size: int) -> GhidraDataLabel:
@@ -95,8 +110,7 @@ class TestFindGhidraDataLabel:
         assert _find_ghidra_data_label(0x1000, idx) is None
 
     def test_hole_between_an_outer_and_a_nested_label(self) -> None:
-        # The outer label ends where the nested one starts, so nothing covers
-        # 0x5100.  The prefix max rejects it without walking the back-scan.
+        # The second label starts at the exclusive end of the first.
         idx = _build_label_index(
             {
                 0x5000: self._label(0x5000, 0x100),
@@ -105,6 +119,20 @@ class TestFindGhidraDataLabel:
         )
         assert _find_ghidra_data_label(0x5100, idx)[0] == 0x5100
         assert _find_ghidra_data_label(0x5150, idx) is None
+
+    def test_visible_runs_match_latest_covering_label(self) -> None:
+        from itertools import product
+
+        for sizes in product(range(6), repeat=4):
+            labels = {i: self._label(i, size) for i, size in enumerate(sizes, 1)}
+            index = _build_label_index(labels)
+            assert len(index[0]) <= 2 * len(labels) - 1
+            for va in range(11):
+                expected = next(
+                    ((lo, dl) for lo, dl in reversed(labels.items()) if lo <= va < lo + dl.size),
+                    None,
+                )
+                assert _find_ghidra_data_label(va, index) == expected
 
     def test_non_positive_extents_are_dropped_from_the_index(self) -> None:
         """A negative size would make ``va + size`` shrink a gap backwards."""

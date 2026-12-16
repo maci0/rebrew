@@ -28,6 +28,13 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "preview": ("verified functions after as many inventory starts", 3),
+    "stale": ("unverified functions after as many inventory starts", 3),
+    "embedded": ("embedded extents crossing as many claims", 3),
+    "linked": ("embedded extents checked against a raw link", 3),
+    "replay": ("already merged tails on one head", 3),
+    "merge": ("tails merged into one head", 3),
+    "nested": ("functions after as many nested sections and labels", 3),
     "retire": ("retired starts behind as many retained rows", 3),
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
@@ -51,6 +58,125 @@ CASES = {
     "decorated": ("symbols", 3),
     "direct": ("symbols", 3),
 }
+
+
+def nested_grid_workload(
+    n: int, root: Path, *, count: int | None = None
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Place n functions after nested labels and sections ending before the first function."""
+    import msgspec
+
+    from rebrew.catalog.grid import build_coverage_data
+    from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+    from rebrew.metadata.bindings import SourceBinding
+
+    base = 0x401000
+    count = n if count is None else count
+    # A 65-byte gap exceeds the automatic tail threshold. The outer
+    # data label must survive the inner labels for each gap to be absorbed.
+    length = count + n * 66
+    sections = {".text": SectionInfo(".text", base, length, 0, length)}
+    labels = [{"va": base, "size": length}]
+    for i in range(1, count):
+        name = f".inner{i}"
+        sections[name] = SectionInfo(name, base + i, 1, 0, 1)
+        labels.append({"va": base + i, "size": 1})
+    (root / "ghidra_data_labels.json").write_bytes(msgspec.json.encode(labels))
+    image = BinaryInfo(root / "sample", "PE", sections=sections, _data=bytes(length))
+    entries = [
+        SourceBinding(
+            va=base + count + i * 66, size=1, name=f"f{i}", kind="FUNCTION", status="STUB"
+        )
+        for i in range(n)
+    ]
+
+    def run() -> Any:
+        return build_coverage_data(entries, [], length, src_dir=root, bin_info=image)
+
+    def validate(result: Any) -> None:
+        assert result["summary"]["totalFunctions"] == n
+        assert result["summary"]["coveredBytes"] == length
+        assert len(result["sections"]) == count
+        for entry in entries:
+            row = result["functions"][f"0x{entry.va:08x}"]
+            assert row["size"] == 66 and row["fileOffset"] == entry.va - base
+
+    return run, validate
+
+
+def _merges(n: int, root: Path, *, replay: bool) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Preview a chain with one growing head, or replay it against its saved evidence."""
+    import msgspec
+    from bin_util import make_pe
+
+    from rebrew.catalog.inventory import repair_inventory_extents
+    from rebrew.config import ProjectConfig
+
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(bytes(n + 1)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    base = 0x401000
+    pairs = [(base, base + i) for i in range(1, n + 1)]
+    if replay:
+        history = [{"merged": {"va": tail, "size": 1}} for _, tail in pairs]
+        rows = [{"va": base, "size": n + 1, "extent_history": history}]
+    else:
+        rows = [{"va": base + i, "size": 1} for i in range(n + 1)]
+    (src / "function_structure.json").write_bytes(msgspec.json.encode(rows))
+
+    def run() -> Any:
+        return repair_inventory_extents(cfg, {}, reason="one extent", merges=pairs, dry_run=True)
+
+    def validate(report: Any) -> None:
+        assert report["changed"] != replay and report["dry_run"]
+        assert len(report["merges"]) == n
+        for i, item in enumerate(report["merges"], 1):
+            assert item["tail"] == f"0x{base + i:x}"
+            assert item["new_size"] == (n + 1 if replay else i + 1)
+            assert item.get("already_applied", False) == replay
+
+    return run, validate
+
+
+def embedded_workload(
+    n: int, root: Path, *, claims: int | None = None, linked: bool = False
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Overlap n embedded objects across alternating one-byte function claims."""
+    from bin_util import make_pe
+
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.data import save_data_metadata
+    from rebrew.status.collect import collect_status
+
+    count = n if claims is None else claims
+    base = 0x401000
+    size = n + 2 * count
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(bytes(size)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    if linked:
+        cfg.raw_link = root / "built.exe"
+        cfg.raw_link.write_bytes(binary.read_bytes())
+    save_data_metadata(
+        cfg.metadata_dir,
+        {
+            ("GAME", base + i): {"section": ".text", "storage_kind": "span", "size": size - i}
+            for i in range(n)
+        },
+        expected_hash=None,
+    )
+    rows = {base + n + 2 * i: {"status": "EXACT", "size": "1"} for i in range(count)}
+
+    def validate(report: Any) -> None:
+        assert report.embedded_data_bytes == size - count
+        assert report.embedded_data_matched_bytes == (size - count if linked else 0)
+        assert report.matched_bytes == count
+
+    return lambda: collect_status(cfg, data=([], rows, {})), validate
 
 
 def _coverage(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -230,6 +356,56 @@ def _objects(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
         assert result == ["EXACT"] * n
 
     return run, validate
+
+
+def preview_workload(
+    n: int, root: Path, *, retained: int | None = None, verified: bool = True
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Preview n functions after a long owner and many expired inventory starts."""
+    import hashlib
+
+    import msgspec
+    from bin_util import make_pe
+
+    from rebrew.catalog.inventory import preview_verified_extents
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.functions import save_metadata
+
+    count = n if retained is None else retained
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(b"A" * (count + n)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    base = 0x401000
+    rows = [{"va": base, "size": count + n}]
+    rows.extend({"va": base + i, "size": 1} for i in range(1, count))
+    (src / "function_structure.json").write_bytes(msgspec.json.encode(rows))
+    row: dict[str, Any] = {"status": "EXACT", "size": 1, "kind": "FUNCTION"}
+    if verified:
+        row["verification"] = {
+            "status": "EXACT",
+            "reference_size": "1",
+            "reference_hash": hashlib.sha256(b"A").hexdigest(),
+        }
+    save_metadata(
+        cfg.metadata_dir,
+        {("GAME", base + count + i): row.copy() for i in range(n)},
+        expected_hash=None,
+    )
+
+    def validate(report: Any) -> None:
+        assert report["total"] == len(report["items"]) == n
+        for i, item in enumerate(report["items"]):
+            address = f"0x{base + count + i:x}"
+            assert item["va"] == address
+            if verified:
+                assert item["updates"] == {address: 1, f"0x{base:x}": count + i}
+                assert item["state"] == ("candidate" if i == n - 1 else "review-trailing-code")
+            else:
+                assert item == {"va": address, "state": "unverified", "size": 1}
+
+    return lambda: preview_verified_extents(cfg), validate
 
 
 def retirement_workload(
@@ -529,8 +705,16 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case == "nested":
+        return nested_grid_workload(n, root)
+    if case in ("merge", "replay"):
+        return _merges(n, root, replay=case == "replay")
+    if case in ("embedded", "linked"):
+        return embedded_workload(n, root, linked=case == "linked")
     if case == "json":
         return _json_output(n)
+    if case in ("preview", "stale"):
+        return preview_workload(n, root, verified=case == "preview")
     if case == "retire":
         return retirement_workload(n, root)
     if case == "linkage":

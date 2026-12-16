@@ -2573,6 +2573,35 @@ class TestAccounting:
         assert report.unattributed_bytes == 0
         assert report.unattributed_ranges == []
 
+    @pytest.mark.parametrize(
+        ("changed", "matched"), [(0, 8), (2, 6), (4, 10), (6, 0), (7, 3), (9, 7), (11, 7)]
+    )
+    def test_overlapping_embedded_items_keep_independent_credit(
+        self, tmp_path: Path, changed: int, matched: int
+    ) -> None:
+        from bin_util import make_pe
+
+        from rebrew.metadata.data import save_data_metadata
+
+        cfg: Any = _make_cfg(tmp_path, raw_link=tmp_path / "built.exe")
+        original = b"abcdefghijkl"
+        cfg.target_binary.write_bytes(make_pe(original))
+        cfg.raw_link.write_bytes(make_pe(original[:changed] + b"!" + original[changed + 1 :]))
+        base = 0x401000
+        # Three overlapping items cross a function at offsets [4, 6).
+        save_data_metadata(
+            tmp_path,
+            {
+                ("TEST", base + lo): {"section": ".text", "size": hi - lo, "storage_kind": "span"}
+                for lo, hi in [(0, 9), (2, 7), (6, 12)]
+            },
+            expected_hash=None,
+        )
+        rows = {base + 4: {"status": "EXACT", "size": "2"}}
+        report = collect_status(cfg, data=([], rows, {}))
+        assert report.embedded_data_bytes == 10
+        assert report.embedded_data_matched_bytes == matched
+
     def test_embedded_data_credit_is_per_item(self, tmp_path: Path) -> None:
         """A changed item does not withhold credit from a reproduced neighbour (D-engines12-304)."""
         from bin_util import make_pe

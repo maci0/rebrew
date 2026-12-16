@@ -1075,7 +1075,10 @@ def _text_gap_ranges(
 
 
 def _matching_embedded_bytes(
-    cfg: ProjectConfig, reference: BinaryInfo, items: list[list[tuple[int, int]]]
+    cfg: ProjectConfig,
+    reference: BinaryInfo,
+    items: list[tuple[int, int]],
+    pieces: list[tuple[int, int]],
 ) -> int:
     """Credit embedded data reproduced at its reference VA in the configured raw link. Each
     item (its pieces outside function claims) counts whole when every byte is equal, else not
@@ -1083,7 +1086,7 @@ def _matching_embedded_bytes(
     from rebrew.formats.binary_loader import load_binary
 
     raw_link = getattr(cfg, "raw_link", None)
-    if not any(items) or raw_link is None:
+    if not pieces or raw_link is None:
         return 0
     raw_path = Path(raw_link)
     if not raw_path.is_absolute():
@@ -1130,6 +1133,7 @@ def _matching_embedded_bytes(
     ref_data = reference.data
     built_len = len(built_data)
     ref_len = len(ref_data)
+    view = memoryview(ref_data)
 
     def reproduced(lo: int, hi: int) -> bool:
         if not sec_va <= lo < hi <= end:
@@ -1145,15 +1149,33 @@ def _matching_embedded_bytes(
         r_start = ref_off + lo
         if r_start < 0 or r_start + size > ref_len:
             return False
-        return built_data[b_start : b_start + size] == ref_data[r_start : r_start + size]
+        return built_data.startswith(view[r_start : r_start + size], b_start)
 
-    credited = [
-        piece
-        for pieces in items
-        if pieces and all(reproduced(lo, hi) for lo, hi in pieces)
-        for piece in pieces
-    ]
-    return sum(hi - lo for lo, hi in merge_claimed(credited))
+    # Item membership is constant between consecutive endpoints. Split
+    # the unclaimed union there so each byte is compared at most once.
+    # A mismatch anywhere in a part disqualifies every item covering it.
+    cuts = sorted({point for item in items for point in item})
+    failed: list[int] = []
+    index = 0
+    for lo, hi in pieces:
+        while index < len(cuts) and cuts[index] <= lo:
+            index += 1
+        while index < len(cuts) and cuts[index] < hi:
+            if not reproduced(lo, cuts[index]):
+                failed.append(lo)
+            lo = cuts[index]
+            index += 1
+        if not reproduced(lo, hi):
+            failed.append(lo)
+    if not failed:
+        return sum(hi - lo for lo, hi in pieces)
+
+    credited = []
+    for lo, hi in items:
+        first = bisect.bisect_left(failed, lo)
+        if first == len(failed) or failed[first] >= hi:
+            credited.append((lo, hi))
+    return sum(hi - lo for lo, hi in _clip_merged(merge_claimed(credited), pieces))
 
 
 def _split_tail_fill(
@@ -1982,14 +2004,15 @@ def collect_status(
         unmatched_bytes += size
         report.status_bytes["NO_SOURCE"] = report.status_bytes.get("NO_SOURCE", 0) + size
         spans.append((span_va, size))
-    claimed = merge_claimed([(va, va + size) for va, size in spans if size > 0])
     tail_bytes = 0
     tail_ranges: list[tuple[int, int]] = []
-    for va, size in native_tails:
-        for lo, hi in unclaimed(va, va + size, claimed):
-            tail_bytes += hi - lo
-            tail_ranges.append((lo, hi - lo))
-            spans.append((lo, hi - lo))
+    if native_tails:
+        claimed = merge_claimed([(va, va + size) for va, size in spans if size > 0])
+        for va, size in native_tails:
+            for lo, hi in unclaimed(va, va + size, claimed):
+                tail_bytes += hi - lo
+                tail_ranges.append((lo, hi - lo))
+        spans.extend(tail_ranges)
     if tail_ranges:
         # The discoverer extent runs to the next start, so a tail is usually
         # alignment fill after the body: padding, not unverified function bytes.
@@ -2123,14 +2146,14 @@ def collect_status(
             data_spans[bucket].append((va, va + size))
     if embedded and loaded is not None:
         claimed = merge_claimed([(va, va + size) for va, size in spans])
-        # One unclaimed walk per embedded item: (A∪B)\C = (A\C)∪(B\C), so
-        # merging the per-item remainders equals unclaiming the merged spans,
-        # and the matcher still needs the per-item lists for whole-item credit.
-        unclaimed_items = [unclaimed(lo, hi, claimed) for lo, hi in embedded]
-        pieces = merge_claimed([piece for item in unclaimed_items for piece in item])
+        # Subtract claims from the union, never from every overlapping
+        # item. Disjoint inputs give sorted, disjoint remainders.
+        pieces = [
+            piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
+        ]
         report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
         report.embedded_data_matched_bytes = _matching_embedded_bytes(
-            cfg, loaded[1], unclaimed_items
+            cfg, loaded[1], embedded, pieces
         )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
     gaps = _text_gap_ranges(cfg, spans, loaded[1] if loaded is not None else None)

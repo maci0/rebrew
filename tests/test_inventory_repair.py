@@ -1,5 +1,6 @@
 """Selected inventory repairs preserve unrelated evidence and reject stale inputs."""
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -7,10 +8,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from bin_util import make_pe
 
-from rebrew.catalog.inventory import repair_inventory_extents
+from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 from rebrew.config import ProjectConfig
-from rebrew.metadata.functions import record_function_identity, update_source_status
+from rebrew.metadata.functions import record_function_identity, save_metadata, update_source_status
 
 
 def _project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
@@ -33,6 +35,49 @@ def _project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
 
 
 class TestInventoryRepair:
+    def test_preview_sweeps_only_verified_rows_and_preserves_container_order(
+        self, tmp_path: Path
+    ) -> None:
+        cfg, inventory = _project(tmp_path)
+        base = 0x401000
+        cfg.target_binary.write_bytes(make_pe(b"A" * 32))
+        inventory.write_text(
+            json.dumps(
+                [
+                    {"va": base + offset, "size": length}
+                    for offset, length in [(5, 6), (1, 4), (0, 8), (10, 4), (15, 1), (18, 1)]
+                ]
+            )
+        )
+        rows = {}
+        for offset in (2, 4, 5, 8, 11, 15, 17):
+            size = 3 if offset == 17 else 1
+            row: dict[str, Any] = {"kind": "FUNCTION", "size": size, "status": "EXACT"}
+            if offset != 4:
+                row["verification"] = {
+                    "status": "EXACT",
+                    "reference_size": str(size),
+                    "reference_hash": hashlib.sha256(b"A" * size).hexdigest(),
+                }
+            rows["GAME", base + offset] = row
+        save_metadata(cfg.metadata_dir, rows, expected_hash=None)
+        items = preview_verified_extents(cfg)["items"]
+        assert [item["va"] for item in items] == [
+            hex(base + offset) for offset in (2, 4, 5, 8, 11, 17)
+        ]
+        assert list(items[0]["updates"].items()) == [
+            (hex(base + 2), 1),
+            (hex(base), 2),
+            (hex(base + 1), 1),
+        ]
+        assert items[1]["state"] == "unverified"
+        assert items[2]["updates"] == {hex(base + 5): 1, hex(base): 5}
+        assert items[2]["trailing_end"] == hex(base + 11)
+        assert items[3]["updates"] == {hex(base + 8): 1, hex(base + 5): 3}
+        assert items[4]["updates"] == {hex(base + 11): 1, hex(base + 10): 1}
+        assert items[5]["updates"] == {hex(base + 17): 3}
+        assert items[5]["retire"] == [hex(base + 18)]
+
     def test_selected_repair_preserves_other_rows_and_verdicts(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         original = json.loads(inventory.read_text())
@@ -351,6 +396,58 @@ def _contiguous_project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
 
 
 class TestInventoryMerge:
+    def test_interleaved_chains_can_absorb_an_earlier_head(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        a, b, c, d, e = range(0x401000, 0x401014, 4)
+        rows = [{"va": va, "size": 4} for va in (d, b, e, a, c)]
+        inventory.write_text(json.dumps(rows))
+        pairs = [(c, d), (a, b), (a, c), (a, e)]
+        result = repair_inventory_extents(cfg, {}, reason="one routine", merges=pairs)
+        assert [event["new_size"] for event in result["merges"]] == [8, 8, 16, 20]
+        (head,) = json.loads(inventory.read_text())
+        assert head["size"] == 20
+        evidence = [item["merged"] for item in head["extent_history"]]
+        assert [item["va"] for item in evidence] == [b, c, e]
+        assert evidence[1]["extent_history"][0]["merged"]["va"] == d
+
+    def test_mixed_replay_and_new_merges_preserve_receipts(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        rows = json.loads(inventory.read_text())
+        base = rows[0]["va"]
+        history = [
+            {"merged": {"va": []}},
+            {"merged": {"va": base + 4}},
+            {"merged": {"va": float(base + 8)}},
+        ]
+        rows[0]["extent_history"] = history
+        inventory.write_text(json.dumps(rows))
+        pairs = [(base, base + i) for i in (4, 16, 8, 24)]
+        result = repair_inventory_extents(cfg, {}, reason="test", merges=pairs)
+        assert [m.get("already_applied", False) for m in result["merges"]] == [
+            True,
+            False,
+            True,
+            False,
+        ]
+        (head,) = json.loads(inventory.read_text())
+        assert head["extent_history"][:3] == history
+        before = inventory.read_bytes()
+        replay = repair_inventory_extents(cfg, {}, reason="test", merges=pairs)
+        assert not replay["changed"]
+        assert inventory.read_bytes() == before
+
+    def test_malformed_history_cannot_establish_a_replay(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        rows = json.loads(inventory.read_text())
+        rows[0]["extent_history"] = [None, {"merged": {"va": {}}}, {"merged": []}]
+        inventory.write_text(json.dumps(rows))
+        before = inventory.read_bytes()
+        with pytest.raises(ValueError, match="is absent"):
+            repair_inventory_extents(cfg, {}, reason="test", merges=[(0x401000, 0x401008)])
+        with pytest.raises(ValueError, match="extent_history"):
+            repair_inventory_extents(cfg, {}, reason="test", merges=[(0x401000, 0x401010)])
+        assert inventory.read_bytes() == before
+
     def test_merge_absorbs_the_next_row_and_keeps_its_history(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         result = repair_inventory_extents(

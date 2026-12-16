@@ -326,3 +326,6 @@ for the follow-up proofs, operation counts and measurements.
 
 The [sparse workload study](PERFORMANCE_SPARSE.md) extends the 100 billion
 byte cases to inventory retirement and intersecting coverage ranges.
+
+See [nested coverage, inventory merges and embedded data](PERFORMANCE_INTERVALS.md)
+for the bounds on repeated lookups, history scans and overlapping claims.

@@ -65,7 +65,7 @@ def _validate_merges(merges: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
     """Compare stored byte-match evidence with the target's native inventory."""
-    from bisect import bisect_left, bisect_right
+    from bisect import bisect_left
 
     from rebrew.config import target_module
     from rebrew.formats.binary_loader import PADDING_BYTES, extract_bytes_at_va
@@ -88,10 +88,8 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             raise ValueError("native inventory has duplicate addresses or negative extents")
         rows[va] = inventory_size
     starts = sorted(rows)
-    # Prefix max reach: starts[i] contains va only while some earlier start
-    # reaches va, so scanning back from the predecessor stops at the first
-    # index whose prefix max (largest reach up to i) no longer reaches va.
-    # Interior starts are sorted, so containers stay ascending.
+    # The largest end before a function decides whether it has any
+    # containers, without enumerating them for stale or unchanged rows.
     prefix_reach: list[int] = []
     reach = -1
     for start in starts:
@@ -125,20 +123,20 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             continue
         matched.append((va, row))
     items = []
+    containers: list[int] = []
+    cursor = 0
     for va, row in sorted(matched, key=lambda item: item[0]):
         size = row["size"]
         end = va + size
         old_size = rows.get(va)
-        left, right = bisect_left(starts, va), bisect_left(starts, end)
-        interior = starts[bisect_right(starts, va) : right]
-        containers: list[int] = []
-        scan = left - 1
-        while scan >= 0 and prefix_reach[scan] > va:
-            if starts[scan] + rows[starts[scan]] > va:
-                containers.append(starts[scan])
-            scan -= 1
-        containers.reverse()
-        if old_size == size and not interior and not containers:
+        left = bisect_left(starts, va)
+        first_inside = left + (old_size is not None)
+        enclosed = left > 0 and prefix_reach[left - 1] > va
+        if (
+            old_size == size
+            and not enclosed
+            and (first_inside == len(starts) or starts[first_inside] >= end)
+        ):
             continue
         comparison = row.get("verification") or {}
         if comparison.get("status") != row.get("status") or comparison.get("reference_size") != str(
@@ -160,14 +158,23 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         ):
             items.append({"va": f"0x{va:x}", "state": "unverified", "size": size})
             continue
-        old_end = va + (old_size or 0)
-        overhang = max(end, old_end)
-        for s in interior:
-            s_end = s + rows[s]
-            overhang = max(overhang, s_end)
-        for s in containers:
-            s_end = s + rows[s]
-            overhang = max(overhang, s_end)
+        # Verified queries advance monotonically. An expired container
+        # cannot return. Each surviving start contributes an update, and
+        # each new start is considered once, in ascending address order.
+        if enclosed:
+            containers = [s for s in containers if s + rows[s] > va]
+            for index in range(cursor, left):
+                start = starts[index]
+                if start + rows[start] > va:
+                    containers.append(start)
+        else:
+            containers.clear()
+        cursor = left
+        right = bisect_left(starts, end, first_inside)
+        interior = starts[first_inside:right]
+        # Any row ending beyond end must be the old row, a container
+        # or an interior start. All three lie in this prefix.
+        overhang = max(end, prefix_reach[right - 1]) if right else end
         try:
             tail = (
                 extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
@@ -416,26 +423,43 @@ def repair_inventory_extents(
 
         merged: list[dict[str, Any]] = []
         if merge_list:
-            any_merged = False
-            # Sorted once; each merge deletes its tail from the list (O(n) memmove,
-            # no re-sort of every row per pair). Bisect positions stay valid
-            # because heads are never removed and tails are removed as we go.
-            _merge_vas = sorted(rows)
+            # Only an immediate successor can be removed. Splice the
+            # tail out by changing its head's successor, never shifting
+            # the remaining sorted list. Replays need no sorted list.
+            starts_before_merge: list[int] | None = None
+            successors: dict[int, int | None] = {}
+            recorded: dict[int, set[int | float]] = {}
+
+            def successor(start: int) -> int | None:
+                nonlocal starts_before_merge
+                if start in successors:
+                    return successors[start]
+                if starts_before_merge is None:
+                    starts_before_merge = sorted(rows)
+                index = bisect.bisect_right(starts_before_merge, start)
+                return starts_before_merge[index] if index < len(starts_before_merge) else None
+
             for head_va, tail_va in merge_list:
                 if head_va not in rows:
                     raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
                 if tail_va not in rows:
-                    # Replayed merge (retry after lost response, crash-restart):
-                    # tail already absorbed into the head's extent history.
-                    # Converge as applied, like update_source_status /
-                    # change_source_binding.
-                    head_history = rows[head_va].get("extent_history", [])
-                    if isinstance(head_history, list) and any(
-                        isinstance(item, dict)
-                        and isinstance(item.get("merged"), dict)
-                        and item["merged"].get("va") == tail_va
-                        for item in head_history
-                    ):
+                    # Index only heads with missing tails. Pairs are
+                    # unique, so an event we append cannot satisfy a
+                    # later replay for the same head and tail.
+                    if head_va not in recorded:
+                        history = rows[head_va].get("extent_history", [])
+                        tails: set[int | float] = set()
+                        if isinstance(history, list):
+                            for item in history:
+                                evidence = item.get("merged") if isinstance(item, dict) else None
+                                if isinstance(evidence, dict):
+                                    address = evidence.get("va")
+                                    # Preserve numeric equality and ignore
+                                    # malformed, possibly unhashable values.
+                                    if isinstance(address, (int, float)):
+                                        tails.add(address)
+                        recorded[head_va] = tails
+                    if tail_va in recorded[head_va]:
                         merged.append(
                             {
                                 "va": f"0x{head_va:x}",
@@ -464,15 +488,10 @@ def repair_inventory_extents(
                         f"merge head 0x{head_va:x}+{head_size} does not end at tail 0x{tail_va:x}"
                     )
                 new_size = tail_va + tail_size - head_va
-                _nxt = bisect.bisect_right(_merge_vas, head_va)
-                if (
-                    _nxt < len(_merge_vas)
-                    and _merge_vas[_nxt] != tail_va
-                    and _merge_vas[_nxt] < head_va + new_size
+                after = successor(tail_va)
+                if successor(head_va) != tail_va or (
+                    after is not None and tail_va + tail_size > after
                 ):
-                    raise ValueError("merge must stop before the next inventory start")
-                _after = bisect.bisect_right(_merge_vas, tail_va)
-                if _after < len(_merge_vas) and tail_va + tail_size > _merge_vas[_after]:
                     raise ValueError("merge must stop before the next inventory start")
                 if not complete_span(head_va, new_size):
                     raise ValueError(
@@ -491,20 +510,22 @@ def repair_inventory_extents(
                         "extent_history": tail_row.get("extent_history", []),
                     },
                 }
-                history = head_row.get("extent_history", [])
-                if not isinstance(history, list) or any(
-                    not isinstance(item, dict) for item in history
-                ):
-                    raise ValueError("extent_history must be an array of evidence tables")
-                head_row["extent_history"] = [*history, event]
+                # This prepare owns the decoded rows. A changed head
+                # already passed validation and holds only appended events.
+                if head_va not in successors:
+                    history = head_row.setdefault("extent_history", [])
+                    if not isinstance(history, list) or any(
+                        not isinstance(item, dict) for item in history
+                    ):
+                        raise ValueError("extent_history must be an array of evidence tables")
+                head_row["extent_history"].append(event)
                 head_row["size"] = new_size
                 row_sizes[head_va] = new_size
                 # Defer the document rebuild: chained merges would otherwise
                 # re-scan the whole document per pair (O(merges x rows)).
-                any_merged = True
+                successors[head_va] = after
                 del rows[tail_va]
                 del row_sizes[tail_va]
-                del _merge_vas[bisect.bisect_left(_merge_vas, tail_va)]
                 merged.append(
                     {
                         "va": f"0x{head_va:x}",
@@ -514,7 +535,7 @@ def repair_inventory_extents(
                     }
                 )
 
-            if any_merged:
+            if successors:
                 new_doc = []
                 new_vas = []
                 for row, va in zip(document, row_vas, strict=True):
