@@ -1,0 +1,362 @@
+"""Compare synthetic scaling workloads against a source archive using fresh Linux workers."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+lazy import argparse
+lazy import gc
+lazy import json
+lazy import logging
+lazy import os
+lazy import platform
+lazy import resource
+lazy import statistics
+lazy import subprocess
+lazy import tempfile
+lazy import time
+lazy import tracemalloc
+lazy from collections.abc import Callable
+lazy from types import FrameType
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+lazy from tools.bench_hotpaths import refuse_optimized_mode, refuse_uncounted_saving_run
+
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+
+# Maximum decimal exponent per case, including setup and instrumented runs.
+CASES = {
+    "grid": ("bytes", 6),
+    "document": ("bytes", 6),
+    "snapshot": ("bytes", 6),
+    "missing": ("functions", 4),
+    "conflict": ("functions", 3),
+    "aligned": ("functions", 4),
+    "rename": ("callers", 3),
+    "decorated": ("symbols", 3),
+    "direct": ("symbols", 3),
+}
+
+
+def _coverage(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    from rebrew.catalog.grid import build_coverage_data
+    from rebrew.coverage.toml import coverage_document, snapshot_from_document
+    from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+
+    path = Path("sample")
+    section = SectionInfo(".rdata", 0x402000, n, 0, n)
+    image = BinaryInfo(path, "PE", sections={section.name: section}, _data=bytes(n))
+
+    def grid() -> dict[str, Any]:
+        return build_coverage_data([], [], 0, bin_info=image)
+
+    def snapshot() -> Any:
+        return snapshot_from_document(path, coverage_document("sample", grid()), "sample")
+
+    def validate(result: Any) -> None:
+        if case == "snapshot":
+            cells = result.sections[section.name].cells
+            assert len(cells) == (n + 15) // 16
+            for i, cell in enumerate(cells):
+                assert (cell.start, cell.end, cell.span, cell.state, cell.functions) == (
+                    i * 16,
+                    min(n, i * 16 + 16),
+                    1,
+                    "none",
+                    (),
+                )
+        else:
+            rows = result["sections"][section.name]["cells"]
+            assert len(rows) == (n + 15) // 16
+            for i, row in enumerate(rows):
+                assert row["start"] == i * 16 and row["end"] == min(n, i * 16 + 16)
+                assert row["span"] == 1 and row["state"] == "none" and row["functions"] == []
+
+    if case == "document":
+        data = grid()
+        return lambda: coverage_document("sample", data), validate
+    return (grid if case == "grid" else snapshot), validate
+
+
+def _bindings(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    from rebrew.metadata.bindings import source_bindings
+
+    path = root / "sample.c"
+    base = 0x401000
+    rows = {
+        ("TL", base + i): {
+            "file": path.name,
+            "kind": "FUNCTION",
+            "name": f"f{i}" if case == "aligned" else f"missing{i}",
+        }
+        for i in range(n)
+    }
+    text = "".join(
+        (f"/* ADDRESS: TL 0x{base + i:x} */\n" if case == "conflict" else "")
+        + f"int f{i}(void) {{ return {i}; }}\n"
+        for i in reversed(range(n))
+    )
+
+    def run() -> Any:
+        return source_bindings(
+            text,
+            path,
+            "TL",
+            None,
+            root,
+            project_root=root,
+            function_entries=rows,
+            data_entries={},
+            preloaded_data_rows=[],
+            with_prototypes=case != "conflict",
+        )
+
+    def validate(result: Any) -> None:
+        if case == "conflict":
+            assert result == []
+        else:
+            assert len(result) == n
+            assert {r.va for r in result} == set(range(base, base + n))
+            for row in result:
+                assert row.name == rows["TL", row.va]["name"]
+                assert bool(row.prototype) == (case == "aligned")
+
+    return run, validate
+
+
+def _rename(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    from types import SimpleNamespace
+
+    from rebrew.metadata.functions import save_metadata
+    from rebrew.source.rename_ops import rename_function_everywhere
+
+    cfg: Any = SimpleNamespace(reversed_dir=root, metadata_dir=root)
+    primary = root / "client.c"
+    primary.write_text("int old_fn(void) { return 1; }", encoding="utf-8")
+    server = root / "server.c"
+    server.write_text("int old_fn(void) { return 2; }", encoding="utf-8")
+    rows = {
+        (module, 0x401000): {"name": "old_fn", "kind": "FUNCTION", "file": path.name}
+        for module, path in [("TL", primary), ("SERVER", server)]
+    }
+    for i in range(n):
+        name = f"caller{i}"
+        path = root / f"{name}.c"
+        path.write_text(
+            f"extern int old_fn(void);\nint {name}(void) {{ return old_fn(); }}",
+            encoding="utf-8",
+        )
+        rows["TL", 0x402000 + i] = {"name": name, "kind": "FUNCTION", "file": path.name}
+    # Other translation units in the same store have no references to rename.
+    for i in range(20 * n):
+        rows["TL", 0x500000 + i] = {"name": f"other{i}", "kind": "FUNCTION", "file": "other.c"}
+    (root / "other.c").write_text("/* no references */", encoding="utf-8")
+    save_metadata(root, rows)
+
+    def run() -> int:
+        return rename_function_everywhere(cfg, primary, "old_fn", "_old_fn", "new_fn", dry_run=True)
+
+    def validate(result: int) -> None:
+        assert result == n + 1
+        assert "old_fn" in primary.read_text() and "old_fn" in server.read_text()
+
+    return run, validate
+
+
+def _objects(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    from types import SimpleNamespace
+
+    from bin_util import make_coff_obj
+
+    from rebrew.compiler.compile import compile_and_compare
+
+    cfg: Any = SimpleNamespace(target_binary=root / "absent")
+    obj = root / "sample.obj"
+    body = b"\x55\x8b\xec\xc3"
+    names = [f"@f{i}@4" for i in range(n)]
+    obj.write_bytes(
+        make_coff_obj(
+            body * n,
+            func_symbol=names[0],
+            extra_funcs=[(name, i * len(body)) for i, name in enumerate(names) if i],
+        )
+    )
+    # Fix the mtime outside the parser's recent-write window for every sample.
+    os.utime(obj, (1, 1))
+    if case == "decorated":
+        names = [f"_f{i}" for i in range(n)]
+
+    def run() -> list[str]:
+        return [
+            compile_and_compare(cfg, "sample.c", name, body, "", _precompiled_obj=str(obj)).status
+            for name in names
+        ]
+
+    def validate(result: list[str]) -> None:
+        assert result == ["EXACT"] * n
+
+    return run, validate
+
+
+def _profile(run: Callable[[], Any]) -> dict[str, int]:
+    """Fold deterministic Python call stacks by exclusive process CPU, including native callees."""
+    stacks: dict[str, int] = {}
+    active: list[str] = []
+    clock = time.process_time_ns
+    last = clock()
+
+    def event(frame: FrameType, kind: str, _arg: Any) -> None:
+        nonlocal last
+        if kind not in ("call", "return"):
+            return
+        now = clock()
+        if active:
+            key = active[-1]
+            stacks[key] = stacks.get(key, 0) + now - last
+        if kind == "call":
+            name = frame.f_code.co_qualname
+            active.append(f"{active[-1]};{name}" if active else name)
+        elif active:
+            active.pop()
+        last = clock()
+
+    sys.setprofile(event)
+    try:
+        run()
+    finally:
+        sys.setprofile(None)
+    top = dict(sorted(stacks.items(), key=lambda item: -item[1])[:40])
+    if len(top) < len(stacks):
+        top["other"] = sum(stacks.values()) - sum(top.values())
+    return top
+
+
+def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case == "rename":
+        return _rename(n, root)
+    if case in ("direct", "decorated"):
+        return _objects(case, n, root)
+    if CASES[case][0] == "bytes":
+        return _coverage(case, n)
+    return _bindings(case, n, root)
+
+
+def _measure(case: str, n: int, root: Path) -> dict[str, Any]:
+    run, validate = workload(case, n, root)
+    # Measure conflict handling independently of terminal speed.
+    logging.getLogger("rebrew.metadata.bindings").setLevel(logging.ERROR)
+    cpu, wall = time.process_time_ns, time.perf_counter_ns
+    start = wall()
+    result = run()
+    first = wall() - start
+    validate(result)
+    del result
+    samples: list[int] = []
+    elapsed: list[int] = []
+    usage = resource.getrusage
+    children = usage(resource.RUSAGE_CHILDREN)
+    before = usage(resource.RUSAGE_SELF)
+    for _ in range(9):
+        gc.collect()
+        start = wall()
+        t = cpu()
+        result = run()
+        samples.append(cpu() - t)
+        elapsed.append(wall() - start)
+        validate(result)
+        del result
+    after = usage(resource.RUSAGE_SELF)
+    if usage(resource.RUSAGE_CHILDREN) != children:
+        raise RuntimeError("scaling workloads must run in the measuring process")
+    gc.collect()
+    tracemalloc.start()
+    result = run()
+    live, peak = tracemalloc.get_traced_memory()
+    blocks = len(tracemalloc.take_snapshot().traces)
+    tracemalloc.stop()
+    validate(result)
+    del result
+    return {
+        "first_wall_ns": first,
+        "cpu_ns": samples,
+        "wall_ns": elapsed,
+        "rss_kib": after.ru_maxrss,
+        "peak_bytes": peak,
+        "live_bytes": live,
+        "live_blocks": blocks,
+        "minor_faults": after.ru_minflt - before.ru_minflt,
+        "major_faults": after.ru_majflt - before.ru_majflt,
+        "in_blocks": after.ru_inblock - before.ru_inblock,
+        "out_blocks": after.ru_oublock - before.ru_oublock,
+        "switches": after.ru_nvcsw + after.ru_nivcsw - before.ru_nvcsw - before.ru_nivcsw,
+        "stacks_ns": _profile(run) if n == 10 ** CASES[case][1] else {},
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker", nargs=2)
+    parser.add_argument("--base", type=Path)
+    parser.add_argument("--revision")
+    parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
+    args = parser.parse_args()
+    refuse_optimized_mode(parser, BUILD_MODE)
+    refuse_uncounted_saving_run(parser, saving=True)
+    if args.worker:
+        case, size = args.worker
+        if case not in CASES or size not in {str(10**k) for k in range(CASES[case][1] + 1)}:
+            parser.error("worker requires a known workload and a supported power of ten")
+        with tempfile.TemporaryDirectory() as directory:
+            print(json.dumps(_measure(case, int(size), Path(directory))))
+        return
+    if not args.base or not args.revision:
+        parser.error("pass --base <unpacked git archive> and --revision <baseline commit>")
+    for source in (args.base, Path.cwd()):
+        if not (source / "src/rebrew/__init__.py").is_file():
+            parser.error(f"missing Rebrew source tree under {source}")
+    candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if subprocess.check_output(["git", "status", "--porcelain", "--", "src"]):
+        candidate += " (modified sources)"
+    results = []
+    for case in args.cases:
+        unit, limit = CASES[case]
+        for exponent in range(limit + 1):
+            n = 10**exponent
+            row: dict[str, Any] = {"case": case, "unit": unit, "n": n}
+            versions = [("before", args.base.resolve()), ("after", Path.cwd())]
+            for side, source in versions[:: -1 if exponent % 2 else 1]:
+                env = dict(
+                    os.environ,
+                    PYTHONPATH=os.pathsep.join((str(source / "src"), str(Path.cwd() / "tests"))),
+                    PYTHONHASHSEED="0",
+                    OPENBLAS_NUM_THREADS="1",
+                    OMP_NUM_THREADS="1",
+                    MKL_NUM_THREADS="1",
+                )
+                output = subprocess.check_output(
+                    [sys.executable, __file__, "--worker", case, str(n)], env=env, timeout=180
+                )
+                row[side] = json.loads(output)
+            results.append(row)
+            gain = statistics.median(row["before"]["cpu_ns"]) / statistics.median(
+                row["after"]["cpu_ns"]
+            )
+            print(case, n, f"{gain:.2f}x", file=sys.stderr)
+    print(
+        json.dumps(
+            {
+                "build_mode": BUILD_MODE,
+                "host": f"{platform.platform()} {sys.version}",
+                "baseline": args.revision,
+                "candidate": candidate,
+                "results": results,
+            },
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

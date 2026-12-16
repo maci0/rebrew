@@ -2,6 +2,7 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
+- [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
 - [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)
 - [Guild command measurements](#guild-command-review-post-6940)

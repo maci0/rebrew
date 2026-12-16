@@ -13,6 +13,7 @@ from tools import (
     bench_perf10_matcher,
     bench_perf10_metadata,
     bench_perf10_workflow,
+    bench_scaling,
     bench_source_scans,
 )
 
@@ -23,6 +24,7 @@ _RUNNERS: list[tuple[ModuleType, bool, list[str]]] = [
     (bench_perf10_matcher, True, []),
     (bench_perf10_metadata, False, ["--json"]),
     (bench_perf10_workflow, True, []),
+    (bench_scaling, False, []),
     (bench_source_scans, False, ["struct_scan"]),
 ]
 
