@@ -1,8 +1,8 @@
 # Nested coverage, inventory merges and embedded data
 
 [Raw samples and profiles](PERFORMANCE_INTERVALS.json) compare `93383deab`
-with `601cc376e` for the grid, `2bc8a1f4c` for inventory repair and
-`cd3b2ba88` for status. Each change affects a separate path.
+with `601cc376e` for the grid, `2bc8a1f4c` for inventory repair,
+`cd3b2ba88` for status and `246fb28d2` for verified extent previews.
 
 ## Measured cost at 1,000 items
 
@@ -13,6 +13,8 @@ with `601cc376e` for the grid, `2bc8a1f4c` for inventory repair and
 | Replay preview | 126.358 → 3.617 | 97.1% | 34.94× | 917,605 → 1,310,341 |
 | Embedded items | 574.331 → 6.913 | 98.8% | 83.08× | 138,841,503 → 1,450,088 |
 | Embedded items with matching link | 1,455.541 → 8.467 | 99.4% | 171.91× | 138,978,119 → 1,449,864 |
+| Verified extent preview | 108.786 → 13.341 | 87.7% | 8.15× | 1,685,882 → 1,685,272 |
+| Preview without verification | 124.257 → 4.461 | 96.4% | 27.85× | 602,772 → 1,529,272 |
 
 These synthetic inputs concentrate work on overlapping ranges. Replay
 uses 392,736 extra peak bytes for a temporary receipt index. Small cases
@@ -22,7 +24,15 @@ pairs of fresh workers, five warm calls each, gave 39.58 → 32.12 ms
 across worker medians, also inconclusive. Full cells now skip a redundant
 minimum. Emitting the cells still dominates this control.
 
-## Inputs exceeding 100 billion former operations
+The missing-verification case reached the heap measurement while the
+new metadata file was still inside the two-second freshness window.
+A line trace located the peak at metadata loading, before enumeration.
+After waiting 2.1 seconds following setup and warming three times,
+the median of seven traced peaks was 605,348 → 605,428 bytes. The
+supplement records live and peak bytes in that order, with and without
+the delay. The main table retains the original fresh-file cost.
+
+## Inputs with at least 100 billion former operations
 
 The old counts below follow from the fixture dimensions. Only the new
 implementation ran at these sizes. Each row gives the median of three
@@ -36,6 +46,8 @@ No run allocated 100 billion independent records.
 | Replay of the same chain | 100,000,851,720 history entries searched | 3.494 | 530,288 |
 | 200,000 embedded items over 500,000 claims | 100,000,200,000 remainders | 2.935 | 844,112 |
 | Same, with matching link | 100,000,200,000 remainders | 3.128 | 843,732 |
+| 200,000 verified previews after 500,000 starts | 100,000,000,000 predecessor visits | 5.777 | 1,995,632 |
+| Same, without verification | 100,000,000,000 predecessor visits | 1.980 | 1,105,068 |
 
 ### Work bounds
 
@@ -58,6 +70,15 @@ No run allocated 100 billion independent records.
   or M(M+1)/2 replay probes. History work is now linear in entries
   and requests with expected constant-time set membership. Preparing
   rows, checking input and producing receipts remain necessary.
+- **Extent previews.** Queries are sorted. A prefix maximum decides
+  whether any earlier start covers the query, so unchanged and stale
+  rows need no enumeration. For valid evidence, consider new starts
+  once and retain only containers still covering the query. Expired
+  starts can never return. Each survivor emits an update. The prefix
+  maximum just before the new end also gives the furthest overhang.
+  After sorting, N starts and Q queries need O(N + Q log(N+1) + K)
+  interval work for K output updates and retirements, plus binary
+  extraction and hashing. Overlapping tails can still repeat byte reads.
 - **Status.** Subtracting claims distributes over union. Each fixture
   item spans all C isolated claims and therefore had C+1 pieces.
   Subtracting from their union yields only C+1 pieces overall. Each
@@ -77,7 +98,9 @@ byte for byte. The original images were unavailable. Image-dependent
 measurements used synthetic fixtures. Another 300 randomized merge
 sequences agreed on previews, saved evidence, receipts and retries.
 Both versions agreed with independent byte sets on 250 randomized
-overlap, claim and mismatch cases.
+overlap, claim and mismatch cases. A further 300 randomized inventory
+previews produced identical ordered reports, including stale and missing
+records.
 
 Linux x86-64, AMD EPYC 7763, four CPU quota, standard Python 3.15.2.
 The paired harness alternates version order by size on one CPU, fixes
@@ -95,16 +118,16 @@ mkdir -p build
 base=$(mktemp -d)
 git archive 93383deab src | tar -xC "$base"
 taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$base" \
-  --revision 93383deab --cases nested grid merge replay embedded linked >build/intervals.json
+  --revision 93383deab --cases nested grid merge replay embedded linked preview stale >build/intervals.json
 .venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_INTERVALS.json build/performance-intervals.html
-make test-one T='tests/test_status.py tests/test_bench_scaling.py tests/test_hotpath_work.py tests/test_inventory_repair.py tests/test_catalog_grid.py tests/test_catalog_sparse.py tests/test_property_parsers.py' FLAGS=-q
+make test-one T='tests/test_status.py tests/test_bench_scaling.py tests/test_hotpath_work.py tests/test_inventory_repair.py tests/test_catalog_grid.py tests/test_catalog_sparse.py tests/test_property_parsers.py tests/test_guild_tooling.py' FLAGS=-q
 ```
 
 Run each large case in a fresh process. The JSON supplement keeps
 warm-up zero separately from timed samples one through three.
 
 ```bash
-for case in nested merge replay embedded linked; do
+for case in nested merge replay embedded linked preview stale; do
   PYTHONPATH=.:tests taskset -c 2 .venv/bin/python - "$case" <<'PY'
 import gc, resource, sys, tempfile, time
 from pathlib import Path
@@ -115,6 +138,8 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     if case == "nested":
         run, check = bench.nested_grid_workload(200_000, root, count=500_000)
+    elif case in ("preview", "stale"):
+        run, check = bench.preview_workload(200_000, root, retained=500_000, verified=case == "preview")
     elif case in ("merge", "replay"):
         run, check = bench.workload(case, 447_215, root)
     else:

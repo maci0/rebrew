@@ -2,7 +2,7 @@
   "build_mode": "standard",
   "host": "Linux-6.18.64-x86_64-with-glibc2.41 3.15.2 (main, Nov 11 2026, 00:19:20) [Clang 23.1.3 ]",
   "baseline": "93383deab",
-  "candidate": "cd3b2ba88",
+  "candidate": "246fb28d2",
   "results": [
     {
       "case": "nested",
@@ -2518,6 +2518,782 @@
         }
       },
       "revision": "cd3b2ba88"
+    },
+    {
+      "case": "preview",
+      "unit": "verified functions after as many inventory starts",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 762837838,
+        "cpu_ns": [
+          1745154,
+          667865,
+          1317277,
+          1002840,
+          863380,
+          1094742,
+          902913,
+          816173,
+          977954
+        ],
+        "wall_ns": [
+          1752619,
+          674424,
+          1323551,
+          1008816,
+          899754,
+          1101418,
+          911626,
+          852305,
+          984871
+        ],
+        "rss_kib": 86684,
+        "peak_bytes": 1186317,
+        "live_bytes": 2723,
+        "live_blocks": 51,
+        "minor_faults": 69,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 390574887,
+        "cpu_ns": [
+          1087378,
+          812926,
+          770587,
+          772490,
+          761180,
+          725073,
+          600479,
+          631437,
+          594699
+        ],
+        "wall_ns": [
+          1095567,
+          821788,
+          776454,
+          777376,
+          767697,
+          731270,
+          606759,
+          638327,
+          601499
+        ],
+        "rss_kib": 86652,
+        "peak_bytes": 1186333,
+        "live_bytes": 2739,
+        "live_blocks": 52,
+        "minor_faults": 72,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "preview",
+      "unit": "verified functions after as many inventory starts",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 342808982,
+        "cpu_ns": [
+          1108578,
+          741833,
+          747063,
+          772411,
+          1170873,
+          673336,
+          712508,
+          777089,
+          1153171
+        ],
+        "wall_ns": [
+          1116166,
+          748131,
+          753772,
+          779379,
+          1177280,
+          678632,
+          718827,
+          783617,
+          1160007
+        ],
+        "rss_kib": 86440,
+        "peak_bytes": 1191154,
+        "live_bytes": 11760,
+        "live_blocks": 178,
+        "minor_faults": 68,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 346113310,
+        "cpu_ns": [
+          1067912,
+          878879,
+          1068523,
+          1468709,
+          1530455,
+          853531,
+          804290,
+          814218,
+          1074795
+        ],
+        "wall_ns": [
+          1157111,
+          884685,
+          1074829,
+          1474532,
+          1536146,
+          858556,
+          810427,
+          820456,
+          1082763
+        ],
+        "rss_kib": 86712,
+        "peak_bytes": 1190674,
+        "live_bytes": 11284,
+        "live_blocks": 164,
+        "minor_faults": 68,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "preview",
+      "unit": "verified functions after as many inventory starts",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 401774834,
+        "cpu_ns": [
+          2248433,
+          2539525,
+          2421405,
+          3340500,
+          2827563,
+          4811613,
+          2953006,
+          2445842,
+          2492228
+        ],
+        "wall_ns": [
+          2254803,
+          2544923,
+          2426242,
+          3347706,
+          2834862,
+          4860308,
+          3073996,
+          2452550,
+          2498456
+        ],
+        "rss_kib": 87056,
+        "peak_bytes": 1237104,
+        "live_bytes": 101030,
+        "live_blocks": 1366,
+        "minor_faults": 38,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 355640261,
+        "cpu_ns": [
+          1633927,
+          2285842,
+          3091081,
+          6902932,
+          1424006,
+          2064500,
+          2141073,
+          1442990,
+          2099796
+        ],
+        "wall_ns": [
+          1641943,
+          2293074,
+          3097787,
+          6970102,
+          1431041,
+          2071492,
+          2147554,
+          1449626,
+          2106628
+        ],
+        "rss_kib": 86980,
+        "peak_bytes": 1237104,
+        "live_bytes": 101030,
+        "live_blocks": 1366,
+        "minor_faults": 12,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 26,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "preview",
+      "unit": "verified functions after as many inventory starts",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 529021277,
+        "cpu_ns": [
+          13778345,
+          11368281,
+          12328841,
+          12040106,
+          13715328,
+          14750018,
+          16739441,
+          13341491,
+          11340750
+        ],
+        "wall_ns": [
+          13790534,
+          11406050,
+          12338564,
+          12049197,
+          13723109,
+          14760568,
+          16747735,
+          13427699,
+          11438280
+        ],
+        "rss_kib": 95360,
+        "peak_bytes": 1685272,
+        "live_bytes": 879062,
+        "live_blocks": 12241,
+        "minor_faults": 3,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 20,
+        "stacks_ns": {
+          "preview_workload.<locals>.<lambda>;preview_verified_extents": 20691143,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va": 6769708,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;section_at_va": 6496444,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;BinaryInfo.data": 5062182,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;section_at_va;_section_index_for": 4762270,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;_row_int": 1236972,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<genexpr>": 802854,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<lambda>": 575699,
+          "preview_workload.<locals>.<lambda>": 250998,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint;metadata_fingerprint.<locals>._fingerprint_entry;_crc64_file": 125644,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root": 52864,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path": 49281,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat;PurePath.__str__;PurePath.drive": 48721,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file;file_digest": 37330,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc": 35878,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary": 35165,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;realpath": 30127,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for": 30024,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file": 29533,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;_binary_stat;Path.stat": 24596,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat": 23656,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file;Path.open": 21010,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes": 20407,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat": 19898,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;PurePath.__str__": 18235,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes;Path.open": 18074,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store": 17973,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__": 17482,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata": 17250,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint": 16162,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path": 15499,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists": 14598,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__;PurePath._str_normcase": 13795,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root": 13626,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._raw_path;join": 13342,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__": 12844,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint;metadata_fingerprint.<locals>._fingerprint_entry;_crc64_file;Path.open": 12473,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;PurePath.__truediv__;PurePath.with_segments;PurePath.__init__": 12422,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;PurePath.parent": 12273,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive": 12235,
+          "other": 716498
+        }
+      },
+      "before": {
+        "first_wall_ns": 540017141,
+        "cpu_ns": [
+          98213558,
+          103232177,
+          108785985,
+          138474033,
+          99904833,
+          117919859,
+          131149508,
+          141033707,
+          105039197
+        ],
+        "wall_ns": [
+          98221996,
+          103242722,
+          108808621,
+          156137831,
+          99913911,
+          117927659,
+          131158580,
+          141047254,
+          105048971
+        ],
+        "rss_kib": 95640,
+        "peak_bytes": 1685882,
+        "live_bytes": 1386684,
+        "live_blocks": 18171,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 24,
+        "stacks_ns": {
+          "preview_workload.<locals>.<lambda>;preview_verified_extents": 126959426,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va": 8312774,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;section_at_va": 7948183,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;section_at_va;_section_index_for": 5912417,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;extract_bytes_at_va;BinaryInfo.data": 5706312,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;_row_int": 1155873,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<genexpr>": 850845,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<lambda>": 560217,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path": 304618,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata": 253634,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc": 246108,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;_handle_fromlist": 211054,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;PurePath.__str__": 207195,
+          "preview_workload.<locals>.<lambda>": 191848,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for": 182947,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.cache_digest;metadata_cache_digest": 174978,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes": 105287,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path;BoundedLRU.put": 92665,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary": 82112,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;realpath": 74408,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;__getattr__": 68237,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;PurePath.__hash__": 61154,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates": 60411,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint": 59711,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes;Path.open": 51936,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format": 49393,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path": 46455,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;BoundedLRU.get": 44825,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat": 44341,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat": 42060,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.cache_digest;metadata_cache_digest;metadata_paths": 38290,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;BoundedLRU.get;LRUCache.__getitem__": 37850,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists": 37188,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir": 37160,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;PurePath.__str__;PurePath.drive;PurePath._parse_path": 36497,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp": 33220,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint": 30137,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root": 30013,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;resolve_metadata_dir": 28041,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;Path.__new__": 26779,
+          "other": 891231
+        }
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "stale",
+      "unit": "unverified functions after as many inventory starts",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 430055915,
+        "cpu_ns": [
+          2391109,
+          994224,
+          907704,
+          966473,
+          935875,
+          915998,
+          950704,
+          910157,
+          850586
+        ],
+        "wall_ns": [
+          2398320,
+          1001272,
+          914801,
+          973611,
+          942072,
+          922485,
+          958011,
+          916073,
+          858837
+        ],
+        "rss_kib": 86592,
+        "peak_bytes": 1187397,
+        "live_bytes": 3653,
+        "live_blocks": 86,
+        "minor_faults": 71,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 580463713,
+        "cpu_ns": [
+          2545186,
+          934162,
+          876033,
+          873959,
+          874961,
+          896180,
+          820931,
+          867077,
+          875373
+        ],
+        "wall_ns": [
+          2552136,
+          942653,
+          882902,
+          880577,
+          882511,
+          904171,
+          826968,
+          875218,
+          883473
+        ],
+        "rss_kib": 86532,
+        "peak_bytes": 1187397,
+        "live_bytes": 3653,
+        "live_blocks": 86,
+        "minor_faults": 69,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "stale",
+      "unit": "unverified functions after as many inventory starts",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 509591691,
+        "cpu_ns": [
+          1683599,
+          937218,
+          864143,
+          897024,
+          946525,
+          860314,
+          864924,
+          860104,
+          882886
+        ],
+        "wall_ns": [
+          1690814,
+          943384,
+          871791,
+          903470,
+          952291,
+          867593,
+          873425,
+          865299,
+          889123
+        ],
+        "rss_kib": 86348,
+        "peak_bytes": 1190086,
+        "live_bytes": 7598,
+        "live_blocks": 134,
+        "minor_faults": 70,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 601563651,
+        "cpu_ns": [
+          2565154,
+          888236,
+          945153,
+          922470,
+          611811,
+          917440,
+          817054,
+          875472,
+          859583
+        ],
+        "wall_ns": [
+          2572393,
+          894383,
+          950798,
+          928687,
+          617148,
+          923988,
+          823511,
+          882030,
+          867202
+        ],
+        "rss_kib": 86480,
+        "peak_bytes": 1189990,
+        "live_bytes": 7502,
+        "live_blocks": 131,
+        "minor_faults": 71,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 4,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "stale",
+      "unit": "unverified functions after as many inventory starts",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 499470346,
+        "cpu_ns": [
+          3059195,
+          1556402,
+          1624500,
+          1722542,
+          1844781,
+          2348921,
+          2134641,
+          2392201,
+          2397171
+        ],
+        "wall_ns": [
+          3064769,
+          1562616,
+          1630612,
+          1728244,
+          1853136,
+          2357033,
+          2301510,
+          2398380,
+          2403760
+        ],
+        "rss_kib": 86776,
+        "peak_bytes": 1220952,
+        "live_bytes": 49112,
+        "live_blocks": 675,
+        "minor_faults": 68,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 10,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 568292703,
+        "cpu_ns": [
+          2852149,
+          1285958,
+          1328237,
+          1870798,
+          1174120,
+          1167107,
+          804912,
+          1173949,
+          1126661
+        ],
+        "wall_ns": [
+          2858726,
+          1293506,
+          1335133,
+          1877561,
+          1180455,
+          1173662,
+          833791,
+          1180315,
+          1133347
+        ],
+        "rss_kib": 86820,
+        "peak_bytes": 1221504,
+        "live_bytes": 49120,
+        "live_blocks": 675,
+        "minor_faults": 66,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 3,
+        "stacks_ns": {}
+      },
+      "revision": "246fb28d2"
+    },
+    {
+      "case": "stale",
+      "unit": "unverified functions after as many inventory starts",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 523163883,
+        "cpu_ns": [
+          4138327,
+          4511413,
+          4461049,
+          3437119,
+          4464014,
+          4373927,
+          4492177,
+          4527182,
+          4401277
+        ],
+        "wall_ns": [
+          4145548,
+          4518803,
+          4468139,
+          3444766,
+          4470573,
+          4380636,
+          4499647,
+          4534622,
+          4409349
+        ],
+        "rss_kib": 90524,
+        "peak_bytes": 1529272,
+        "live_bytes": 324352,
+        "live_blocks": 4275,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 2,
+        "stacks_ns": {
+          "preview_workload.<locals>.<lambda>;preview_verified_extents": 15526126,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;_row_int": 1997538,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<genexpr>": 1478814,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<lambda>": 817221,
+          "preview_workload.<locals>.<lambda>": 182380,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint;metadata_fingerprint.<locals>._fingerprint_entry;_crc64_file": 126525,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path": 75411,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file;Path.open": 74890,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.root": 67416,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat": 62107,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;realpath": 52248,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary": 50796,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc": 48239,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file": 47007,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;sha256_file;file_digest": 46758,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root": 45575,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for": 44274,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__": 42347,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_is_functions_store": 40676,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;_binary_stat;Path.stat": 35566,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store": 29586,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint": 28992,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;PurePath.__str__": 28544,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._raw_path;join": 27213,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes;Path.open": 26089,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes": 25958,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;PurePath.__truediv__;PurePath.with_segments;PurePath.__init__": 25958,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__;PurePath._str_normcase": 25536,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat": 25187,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp": 24520,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;PurePath.parent": 24430,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive": 24104,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path": 23865,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists": 22843,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._parse_path": 22342,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__": 22173,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata": 21620,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint;metadata_fingerprint.<locals>._fingerprint_entry;_crc64_file;Path.open": 21420,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;_resolve_posix_str;_resolve_posix_str;_resolve_posix_str": 20979,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root": 20217,
+          "other": 1169447
+        }
+      },
+      "before": {
+        "first_wall_ns": 779273150,
+        "cpu_ns": [
+          124257137,
+          84743869,
+          122529094,
+          106211495,
+          126079786,
+          126170785,
+          124258038,
+          121582152,
+          125930027
+        ],
+        "wall_ns": [
+          124267180,
+          84752688,
+          122537773,
+          106232563,
+          126098655,
+          126178955,
+          124286475,
+          121609149,
+          125937775
+        ],
+        "rss_kib": 90636,
+        "peak_bytes": 602772,
+        "live_bytes": 323956,
+        "live_blocks": 4266,
+        "minor_faults": 7,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 5,
+        "stacks_ns": {
+          "preview_workload.<locals>.<lambda>;preview_verified_extents": 138391317,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;_row_int": 1933327,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<genexpr>": 1418356,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;preview_verified_extents.<locals>.<lambda>": 792111,
+          "preview_workload.<locals>.<lambda>": 230410,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__": 118378,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path": 59764,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat": 59751,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_is_functions_store;PurePath.name;PurePath._tail;PurePath._raw_path;join": 46846,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;realpath": 45805,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc": 45266,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for": 41268,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root": 39916,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary": 39123,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes": 36478,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.parent;PurePath.drive": 34565,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path": 32410,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists;Path.stat": 29665,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store": 29094,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._raw_path;join": 27020,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_format;_retired_source_store_exists": 26868,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__;PurePath._str_normcase": 26270,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;Path.read_bytes;Path.open": 25898,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_binary;_binary_stat;Path.stat": 25797,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive": 24658,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;inventory_path_for;resolved_path;PurePath.__str__": 24529,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;PurePath.__truediv__;PurePath.with_segments;PurePath.__init__": 24457,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.fingerprint;metadata_fingerprint": 24157,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp": 23394,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;PurePath.parent": 23316,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates;PurePath.__eq__": 22403,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._parse_path": 21429,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata": 20438,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root": 20429,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir;ProjectConfig._metadata_candidate_stamp;ProjectConfig._metadata_candidates": 18534,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;PurePath.__truediv__;PurePath.with_segments": 17994,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;TomlStore.cache_digest;metadata_cache_digest": 17844,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;resolved_path;BoundedLRU.put": 17332,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;ProjectConfig.metadata_dir": 16840,
+          "preview_workload.<locals>.<lambda>;preview_verified_extents;load_metadata;load_metadata_doc;metadata_store;_project_root;walk_up_to_root;_walk_up_stamp;Path.stat;PurePath.__str__;PurePath.drive;PurePath._raw_path": 16778,
+          "other": 1031924
+        }
+      },
+      "revision": "246fb28d2"
     }
   ],
   "notes": {
@@ -2526,7 +3302,9 @@
     "merge": "Preview one chain of adjacent tails against an initially empty history.",
     "replay": "Retry a completed chain. The receipt index trades temporary memory for fewer scans.",
     "embedded": "Overlapping objects and alternating one-byte function claims without a linked image.",
-    "linked": "Same overlaps with a matching linked image. Each shared byte needs at most one comparison."
+    "linked": "Same overlaps with a matching linked image. Each shared byte needs at most one comparison.",
+    "preview": "One long owner spans every verified function after expired starts.",
+    "stale": "Missing verification skips container enumeration. See the follow-up heap measurements in the report."
   },
   "supplement": {
     "stress": {
@@ -2658,6 +3436,58 @@
           "cpu_ns": 3370261451,
           "wall_ns": 3378337371,
           "rss_kib": 843732
+        }
+      ],
+      "preview": [
+        {
+          "idx": 0,
+          "cpu_ns": 9780027570,
+          "wall_ns": 9858954705,
+          "rss_kib": 1995632
+        },
+        {
+          "idx": 1,
+          "cpu_ns": 5730475101,
+          "wall_ns": 5778450509,
+          "rss_kib": 1995632
+        },
+        {
+          "idx": 2,
+          "cpu_ns": 5846562600,
+          "wall_ns": 5865490321,
+          "rss_kib": 1995632
+        },
+        {
+          "idx": 3,
+          "cpu_ns": 5777084298,
+          "wall_ns": 5848855930,
+          "rss_kib": 1995632
+        }
+      ],
+      "stale": [
+        {
+          "idx": 0,
+          "cpu_ns": 4268206367,
+          "wall_ns": 4321428946,
+          "rss_kib": 1105068
+        },
+        {
+          "idx": 1,
+          "cpu_ns": 1224006728,
+          "wall_ns": 1274526820,
+          "rss_kib": 1105068
+        },
+        {
+          "idx": 2,
+          "cpu_ns": 2283750939,
+          "wall_ns": 2307406052,
+          "rss_kib": 1105068
+        },
+        {
+          "idx": 3,
+          "cpu_ns": 1980298529,
+          "wall_ns": 2041888369,
+          "rss_kib": 1105068
         }
       ]
     },
@@ -3274,6 +4104,128 @@
           "wall_s": 1.0199,
           "cpu_s": 1.0048
         }
+      ]
+    },
+    "heap_checks": {
+      "base.heaps": [
+        [
+          326308,
+          605620
+        ],
+        [
+          326934,
+          606246
+        ],
+        [
+          327116,
+          605660
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ]
+      ],
+      "after.heaps": [
+        [
+          326644,
+          1531644
+        ],
+        [
+          326644,
+          1531644
+        ],
+        [
+          327724,
+          1531924
+        ],
+        [
+          326644,
+          1531484
+        ],
+        [
+          326640,
+          1530968
+        ],
+        [
+          326640,
+          1530936
+        ],
+        [
+          326640,
+          1530904
+        ]
+      ],
+      "base.aged": [
+        [
+          326148,
+          605460
+        ],
+        [
+          328334,
+          606846
+        ],
+        [
+          326348,
+          605660
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ],
+        [
+          326036,
+          605348
+        ]
+      ],
+      "after.aged": [
+        [
+          326148,
+          605396
+        ],
+        [
+          326916,
+          605428
+        ],
+        [
+          326460,
+          605740
+        ],
+        [
+          326148,
+          605428
+        ],
+        [
+          326148,
+          605428
+        ],
+        [
+          326148,
+          605428
+        ],
+        [
+          326148,
+          605460
+        ]
       ]
     }
   }
