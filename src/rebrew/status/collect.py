@@ -13,7 +13,7 @@ from typing import Any
 lazy import bisect
 lazy import math
 lazy import unicodedata
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
@@ -1323,6 +1323,22 @@ def unclaimed(lo: int, hi: int, claimed: list[tuple[int, int]]) -> list[tuple[in
 SourceData = tuple[list[Any], dict[int, dict[str, str]], dict[int, str]]
 
 
+def _clip_merged(
+    spans: list[tuple[int, int]], ranges: list[tuple[int, int]]
+) -> Iterator[tuple[int, int]]:
+    """Intersect two sorted, disjoint unions, advancing at least one end per step."""
+    i = j = 0
+    while i < len(spans) and j < len(ranges):
+        lo, hi = spans[i]
+        start, end = ranges[j]
+        if lo < end and start < hi:
+            yield max(lo, start), min(hi, end)
+        if hi <= end:
+            i += 1
+        if end <= hi:
+            j += 1
+
+
 def data_byte_coverage(
     spans: list[tuple[int, int]], ranges: list[tuple[int, int]]
 ) -> tuple[int, int]:
@@ -1339,28 +1355,14 @@ def data_byte_coverage(
             return 0, 0
         return merged_span_bytes(spans, section=(lo, hi - lo)), hi - lo
 
-    total = merged_span_bytes(ranges)
-    if not spans or not ranges:
+    # Union each side first. Clipping every pair can otherwise materialize
+    # len(spans) * len(ranges) intersections for a single covered run.
+    merged_ranges = merge_claimed(ranges)
+    total = sum(hi - lo for lo, hi in merged_ranges)
+    if not spans or not merged_ranges:
         return 0, total
-    # Ranges are the .data/.rdata file extents (a handful), but a fragmented
-    # symbol can span several; walk both sorted lists once, not every pair.
-    sorted_ranges = sorted((lo, hi) for lo, hi in ranges if hi > lo)
-    range_count = len(sorted_ranges)
-    clipped: list[tuple[int, int]] = []
-    ri = 0
-    for lo, hi in sorted(spans):
-        if hi <= lo:
-            continue
-        while ri < range_count and sorted_ranges[ri][1] <= lo:
-            ri += 1
-        rj = ri
-        while rj < range_count and sorted_ranges[rj][0] < hi:
-            start = max(lo, sorted_ranges[rj][0])
-            end = min(hi, sorted_ranges[rj][1])
-            if end > start:
-                clipped.append((start, end))
-            rj += 1
-    return merged_span_bytes(clipped), total
+    clipped = _clip_merged(merge_claimed(spans), merged_ranges)
+    return sum(hi - lo for lo, hi in clipped), total
 
 
 def pe_data_directory(info: BinaryInfo, kind: str) -> tuple[int, int]:
@@ -2150,42 +2152,36 @@ def collect_status(
     merged_ranges = merge_claimed(ranges) if ranges else []
     report.data_total_bytes = sum(end - start for start, end in merged_ranges)
 
-    def _clip_merged(merged_spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-        if not merged_spans or not merged_ranges:
-            return []
-        out: list[tuple[int, int]] = []
-        ri = 0
-        n_ranges = len(merged_ranges)
-        for lo, hi in merged_spans:
-            while ri < n_ranges and merged_ranges[ri][1] <= lo:
-                ri += 1
-            rj = ri
-            while rj < n_ranges and merged_ranges[rj][0] < hi:
-                s = max(merged_ranges[rj][0], lo)
-                e = min(merged_ranges[rj][1], hi)
-                if e > s:
-                    out.append((s, e))
-                rj += 1
-        return out
-
-    clipped_buckets: dict[str, list[tuple[int, int]]] = {}
-    for bucket in ("drift", "unchecked", "verified"):
-        raw_spans = data_spans[bucket]
-        clipped_buckets[bucket] = (
-            _clip_merged(merge_claimed(raw_spans)) if (raw_spans and merged_ranges) else []
-        )
     cumulative_merged: list[tuple[int, int]] = []
     previous = 0
+    conflict = 0
     for bucket in ("drift", "unchecked", "verified"):
-        if clipped_buckets[bucket]:
-            cumulative_merged = merge_claimed(cumulative_merged + clipped_buckets[bucket])
+        report.data_bytes[bucket] = 0
+        raw_spans = data_spans.pop(bucket)
+        if not raw_spans or not merged_ranges:
+            continue
+        clipped = list(_clip_merged(merge_claimed(raw_spans), merged_ranges))
+        if not clipped:
+            continue
+        if bucket == "verified":
+            # No later bucket needs the final union. Only the intersection
+            # with earlier claims can reduce verified coverage.
+            verified = sum(end - start for start, end in clipped)
+            conflict = sum(hi - lo for lo, hi in _clip_merged(clipped, cumulative_merged))
+            report.data_bytes[bucket] = verified - conflict
+            previous += report.data_bytes[bucket]
+            break
+        if cumulative_merged:
+            cumulative_merged = merge_claimed(cumulative_merged + clipped)
+        else:
+            # Clipping two disjoint unions already yields a disjoint union.
+            cumulative_merged = clipped
         covered = sum(end - start for start, end in cumulative_merged)
         report.data_bytes[bucket] = covered - previous
         previous = covered
     report.data_bytes["untracked"] = report.data_total_bytes - previous
     report.data_verified_bytes = report.data_bytes["verified"]
-    verified = sum(end - start for start, end in clipped_buckets["verified"])
-    report.data_conflicting_verified_bytes = verified - report.data_verified_bytes
+    report.data_conflicting_verified_bytes = conflict
 
     if trusted is None:
         sources_arg: Any = source_strs

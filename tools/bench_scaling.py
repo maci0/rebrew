@@ -31,6 +31,7 @@ CASES = {
     "retire": ("retired starts behind as many retained rows", 3),
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
+    "overlap": ("overlapping symbols and file ranges per side", 3),
     "json": ("ASCII payload bytes", 8),
     "aliases": ("shared header declarations with typedef parameters", 5),
     "linkage": ("same-file linkage declarations", 4),
@@ -261,6 +262,19 @@ def retirement_workload(
             assert item["va"] == f"0x{va:x}"
 
     return run, validate
+
+
+def _overlap(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Intersect two internally overlapping unions with n squared intersecting pairs."""
+    from rebrew.status.collect import data_byte_coverage
+
+    spans = [(i, i + 2 * n) for i in range(n)]
+    ranges = [(n + i, 3 * n + i) for i in reversed(range(n))]
+
+    def validate(result: Any) -> None:
+        assert result == (2 * n - 1, 3 * n - 1)
+
+    return lambda: data_byte_coverage(spans, ranges), validate
 
 
 def _sparse(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -523,6 +537,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
         return _linkage(n, root)
     if case in {"aliases", "contracts"}:
         return _contracts(n, root, aliases=case == "aliases")
+    if case == "overlap":
+        return _overlap(n)
     if case in ("bss", "data"):
         return _sparse(case, n)
     if case in ("early", "late"):

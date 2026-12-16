@@ -2169,6 +2169,29 @@ class TestDataByteCoverage:
             assert data_byte_coverage(claims, [(base, base + 7)]) == (5, 7)
             assert data_byte_coverage(claims, [(base + 1, base)]) == (0, 0)
 
+    def test_many_to_many_intersections_match_byte_sets(self) -> None:
+        import random
+
+        from rebrew.status import data_byte_coverage
+
+        rng = random.Random(73)
+        for _ in range(100):
+            spans, ranges = (
+                [(lo, lo + rng.randrange(-3, 10)) for lo in rng.choices(range(-40, 40), k=16)]
+                for _ in range(2)
+            )
+            claimed = {i for start, end in spans for i in range(start, end)}
+            available = {i for start, end in ranges for i in range(start, end)}
+            assert data_byte_coverage(spans, ranges) == (len(claimed & available), len(available))
+
+    @pytest.mark.parametrize("base", [0, 1 << 65])
+    def test_dense_intersections_with_holes(self, base: int) -> None:
+        from rebrew.status import data_byte_coverage
+
+        spans = [(base, base + 24), (base + 20, base + 40)] * 2048
+        ranges = [(base - 1, base + 10), (base + 24, base + 41)] * 2048
+        assert data_byte_coverage(spans, ranges) == (26, 28)
+
     def test_empty_range(self) -> None:
         from rebrew.status import data_byte_coverage
 

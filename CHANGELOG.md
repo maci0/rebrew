@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Union overlapping data claims before clipping and avoid a final sort when accounting for verified bytes.
 - **Perf:** Find retirement owners by prefix search and append evidence once per retired address.
 - **Perf:** Reuse numeric buffers to count sparse data bytes and avoid copying sorted BSS entries when locating gaps.
 - **Perf:** Create one list per declaration group and scan static offsets once per mixed linkage group.
