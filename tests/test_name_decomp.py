@@ -382,6 +382,66 @@ class TestApplyKnownNames:
 
 
 class TestCli:
+    @pytest.mark.parametrize(("backend", "command"), [("r2ghidra", "pdg"), ("r2dec", "pdd")])
+    @pytest.mark.parametrize("save_succeeds", [True, False])
+    def test_radare_project_save(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        backend: str,
+        command: str,
+        save_succeeds: bool,
+    ) -> None:
+        from rebrew import decompiler
+        from rebrew.app.main import app
+
+        cfg = _project_cfg(tmp_path)
+        cfg.target_binary.touch()
+        monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
+        offer_decompilers(monkeypatch, backend)
+        monkeypatch.setattr(decompiler, "_find_re_tool", lambda: "r2")
+        project_paths: list[Path] = []
+        queries: list[str] = []
+
+        def run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+            if "-p" in argv:
+                assert Path(argv[3]) == project_paths[-1]
+                assert project_paths[-1].is_file()
+                queries.append(argv[5])
+                return SimpleNamespace(returncode=0, stdout=_RAW_DECOMP, stderr="")
+            project = Path(argv[3].removeprefix("aaa; Ps ").removesuffix("; q"))
+            assert project.parent.is_dir() and not project.exists()
+            project_paths.append(project)
+            if save_succeeds:
+                project.write_text("project script", encoding="utf-8")
+            return SimpleNamespace(
+                returncode=0,
+                stdout="",
+                stderr="" if save_succeeds else "ERROR: Cannot save project",
+            )
+
+        monkeypatch.setattr(decompiler, "run_process_group", run)
+        try:
+            for _ in range(2):
+                result = CliRunner().invoke(
+                    app, ["decompile", "0x401000", "--decompiler", backend, "--json"]
+                )
+                if save_succeeds:
+                    assert result.exit_code == 0, result.output
+                    assert _RAW_DECOMP.strip() == cli_payload(result)["code"]
+                else:
+                    assert result.exit_code == 2, result.output
+                    assert "Cannot save project" in json.loads(result.stderr)["error"]["message"]
+            if save_succeeds:
+                assert len(project_paths) == 1
+                assert queries == [f"s 0x00401000; af; {command}"] * 2
+            else:
+                assert len(project_paths) == 2
+                assert not queries
+                assert all(not path.parent.exists() for path in project_paths)
+        finally:
+            decompiler._clear_re_projects()
+
     def test_decompile_named_via_mocked_backend(self, tmp_path, monkeypatch) -> None:
         import rebrew.app.main as main_mod
 

@@ -216,12 +216,16 @@ class TestBackendDispatch:
     def test_r2ghidra_uses_r2(self, mock_run, _mock_which, _loaded, tmp_path: Path) -> None:
         binary = tmp_path / "target.bin"
         binary.write_bytes(b"MZ")
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout="int foo() {\n  return 1;\n}\n",
-            stderr="",
-        )
+
+        def run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "-p" not in argv:
+                project = Path(argv[3].removeprefix("aaa; Ps ").removesuffix("; q"))
+                assert project.parent.is_dir()
+                assert not project.exists()
+                project.write_text("project script", encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, "int foo() {\n  return 1;\n}\n", "")
+
+        mock_run.side_effect = run
 
         result = fetch_r2ghidra(binary, 0x1000, tmp_path)
 
@@ -236,7 +240,10 @@ class TestBackendDispatch:
         assert init_kwargs["cwd"] == tmp_path
         query_args, query_kwargs = mock_run.call_args_list[1]
         assert query_args[0][0] == "r2"
-        assert "-p" in query_args[0]
+        assert query_args[0][2:4] == [
+            "-p",
+            init_args[0][3].removeprefix("aaa; Ps ").removesuffix("; q"),
+        ]
         assert "aaa" not in query_args[0][5]
         assert "s 0x00001000; af; pdg" in query_args[0][5]
         assert query_args[0][6] == str(binary)
@@ -264,6 +271,9 @@ class TestBackendDispatch:
         assert result == "int bar() {\n  return 2;\n}"
         args, _kwargs = mock_run.call_args
         assert args[0][0] == "rz"
+        query_path = Path(args[0][3])
+        assert query_path.name == "analysis.rzdb"
+        assert f"Ps {query_path};" in mock_run.call_args_list[0].args[0][3]
 
 
 class TestFindReTool:
@@ -2082,17 +2092,14 @@ class TestReProjectDatabasePath:
         def run(cmd, **kwargs):
             if "-p" not in cmd:
                 project = Path(cmd[3].split("Ps ", 1)[1].split(";", 1)[0])
-                if tool == "r2":
-                    assert project.is_dir()
-                else:
-                    assert project.suffix == ".rzdb"
-                    assert not project.is_dir()
-                    project.write_bytes(b"saved database")
+                assert project.suffix == (".r2" if tool == "r2" else ".rzdb")
+                assert not project.exists()
+                project.write_bytes(b"saved project")
                 saved.append(project)
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
             project = Path(cmd[cmd.index("-p") + 1])
             assert project == saved[0]
-            assert project.is_dir() if tool == "r2" else project.is_file()
+            assert project.is_file()
             return SimpleNamespace(returncode=0, stdout="void callback(void) {}", stderr="")
 
         monkeypatch.setattr(dc, "run_process_group", run)

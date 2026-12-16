@@ -255,10 +255,10 @@ def _re_flush_unremoved() -> None:
 
 
 def _re_project_path(proj_dir: str, tool: str) -> str:
-    """Rizin stores one database file; radare2 stores a project directory."""
+    """Return the project file inside the temporary directory."""
     if Path(tool).name in ("rz", "rizin"):
         return str(Path(proj_dir, "analysis.rzdb"))
-    return proj_dir
+    return str(Path(proj_dir, "analysis.r2"))
 
 
 def _run_capture(
@@ -273,6 +273,10 @@ def _run_capture(
         timeout=timeout,
         **extra,
     )
+
+
+class RadareProjectError(RebrewError):
+    """radare2 could not save its analysis project."""
 
 
 def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
@@ -303,13 +307,14 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
             f"{tool} skipped project reuse: TMPDIR path has unsafe characters", stacklevel=3
         )
         return None
+    project_path = _re_project_path(proj_dir, tool)
     try:
         result = _run_capture(
             [
                 tool,
                 "-q",
                 "-c",
-                f"aaa; Ps {_re_project_path(proj_dir, tool)}; q",
+                f"aaa; Ps {project_path}; q",
                 argv_operand(binary),
             ],
             cwd=root,
@@ -326,6 +331,16 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
     except BaseException:
         _re_remove_project_dir(proj_dir)
         raise
+    if Path(tool).name not in ("rz", "rizin") and (
+        result.returncode != 0 or not Path(project_path).is_file()
+    ):
+        _re_remove_project_dir(proj_dir)
+        diagnostic = (
+            result.stderr.strip() or result.stdout.strip() or "project file was not created"
+        )
+        raise RadareProjectError(
+            f"{tool} could not save the analysis project: {tail_text(untrusted_literal(diagnostic), 500)}"
+        )
     if result.returncode != 0:
         warnings.warn(
             f"{tool} exited {result.returncode} analyzing {binary.name}: "
@@ -1750,8 +1765,8 @@ def fetch_decompilation(
         backend_name is ``"auto"`` when no auto-mode backend succeeded, or
         the requested backend name when a specific backend was requested.
 
-    Auto mode re-raises a KunaProcessError if no backend succeeds after Kuna
-    reports a launch or timeout failure.
+    Auto mode preserves a Kuna process or radare2 project-save error if
+    no backend succeeds.
 
     """
     if backend == "auto":
@@ -1760,14 +1775,14 @@ def fetch_decompilation(
         with _BACKEND_REFRESH_LOCK:
             backends = _BACKEND_MAP
             auto_probe = _AUTO_PROBE_BACKENDS
-        process_error: KunaProcessError | None = None
+        process_error: KunaProcessError | RadareProjectError | None = None
         for name in auto_probe:
             fn = backends[name]
             try:
                 result = fn(
                     binary_path, va, root=root, endpoint=endpoint, program_path=program_path
                 )
-            except KunaProcessError as exc:
+            except (KunaProcessError, RadareProjectError) as exc:
                 process_error = exc
                 continue
             except Exception:

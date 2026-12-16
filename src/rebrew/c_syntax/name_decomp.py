@@ -866,6 +866,7 @@ def main(
     from rebrew.decompiler import (
         PACKAGED_BACKEND_MAP,
         REASON_TEXT,
+        RadareProjectError,
         cli_backend_state,
         fetch_decompilation,
     )
@@ -878,13 +879,16 @@ def main(
                 json_mode=json_output,
                 kind=DECOMPILER_NOT_AVAILABLE_KIND,
             )
-    code, backend = fetch_decompilation(
-        decompiler,
-        cfg.target_binary,
-        va,
-        cfg.root,
-        program_path=getattr(cfg, "ghidra_program_path", ""),
-    )
+    try:
+        code, backend = fetch_decompilation(
+            decompiler,
+            cfg.target_binary,
+            va,
+            cfg.root,
+            program_path=getattr(cfg, "ghidra_program_path", ""),
+        )
+    except RadareProjectError as exc:
+        error_exit(str(exc), json_mode=json_output)
     if not code:
         error_exit(
             f"decompilation failed via '{decompiler}' for 0x{va:x} "
