@@ -2065,6 +2065,41 @@ class TestBackupManifest:
         restore_metadata_toml(bundle, tmp_path)
         assert cached.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
 
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_slim_metadata_cache_rides_along(self, tmp_path: Path, *, legacy: bool) -> None:
+        from rebrew.metadata.functions import load_metadata, save_metadata
+
+        root = tmp_path / "project"
+        nested = root / "src" / "game"
+        nested.mkdir(parents=True)
+        save_metadata(nested, {("GAME", 0x401000): {"name": "start", "kind": "FUNCTION"}})
+        load_metadata(nested, deepcopy=False, slim=True)
+        rel = "src/game/.rebrew/metadata-doc/rebrew-functions.toml.slim.json"
+        cache = root / rel
+        raw = cache.read_bytes()
+        assert raw.startswith(b"RBM1")
+        if legacy:
+            raw = cache.with_name("rebrew-functions.toml.json").read_bytes()
+            cache.write_bytes(raw)
+        bundle = backup_metadata_toml(root, tmp_path / "backup")
+        assert rel in verify_backup_bundle(bundle)["checked"]
+        cache.unlink()
+        restore_metadata_toml(bundle, root)
+        assert cache.read_bytes() == raw
+
+    @pytest.mark.parametrize("bad", [b"RBM1", b"RBM1\x02\0\0\0[]\x80", b"RBM1\x06\0\0\0[2,[]]\x81"])
+    def test_corrupt_slim_metadata_cache_refuses_backup(self, tmp_path: Path, bad: bytes) -> None:
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(tmp_path, {("GAME", 0x401000): {"name": "start"}})
+        cache = tmp_path / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.slim.json"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(bad)
+        dest = _off_tree(tmp_path)
+        with pytest.raises(MetadataStorageError, match="slim.json: corrupt backup"):
+            backup_metadata_toml(tmp_path, dest)
+        assert not dest.exists()
+
     def test_flirt_install_record_rides_along(self, tmp_path: Path) -> None:
         # The install record is the only evidence which copies are stock:
         # without it a restored tree cannot tell a stock copy from a local

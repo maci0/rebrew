@@ -2797,6 +2797,14 @@ def _validate_extra(source: Path) -> None:
                     "doctor reads it as no off-tree exports",
                     source,
                 )
+        elif source.parts[-3:] == (".rebrew", "metadata-doc", "rebrew-functions.toml.slim.json"):
+            from rebrew.metadata.document import validate_slim_doc_cache
+
+            raw = _read_bytes()
+            try:
+                validate_slim_doc_cache(raw)
+            except (ValueError, RecursionError) as exc:
+                raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         elif source.name == "include-closures.json":
             # ``stamp\nchecksum\nbody`` sidecar (the writer treats
             # mismatch as a miss): valid iff the body hashes to line two

@@ -572,6 +572,22 @@ def resume_cyclic_gc() -> None:
             gc.enable()
 
 
+def validate_slim_doc_cache(raw: bytes) -> None:
+    """Check a backup's slim sidecar structure. Only the live reader checks freshness."""
+    if not raw.startswith(_MSGPACK_MAGIC):
+        import json
+
+        if not isinstance(json.loads(raw), dict):
+            raise ValueError("not a JSON object")
+        return
+    end = 8 + int.from_bytes(raw[4:8], "little")
+    if end >= len(raw):
+        raise ValueError("truncated slim metadata cache")
+    view = memoryview(raw)
+    msgspec.json.decode(view[8:end], type=tuple[int, list[Any]])
+    _doc_cache_msgpack_rows_decoder().decode(view[end:])
+
+
 def _read_doc_cache(
     path: Path,
     fingerprint: Fingerprint,

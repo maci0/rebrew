@@ -24,6 +24,7 @@ import logging
 import threading
 from typing import override
 lazy import copy
+lazy import io
 lazy import json
 lazy import math
 lazy import os
@@ -1277,6 +1278,9 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+_JSON_WRITE_CHARS = 1 << 18
+
+
 def json_print(data: dict[str, Any] | list[Any]) -> None:
     """Print *data* as one JSON document on stdout.
 
@@ -1309,7 +1313,20 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
             text = json.dumps(safe_data, indent=2, allow_nan=False)
         else:
             text = json.dumps(safe_data, separators=(",", ":"), allow_nan=False)
-    print(text)
+    # Finish encoding the document before emitting anything. Bound the
+    # temporary byte buffer TextIOWrapper creates for each large write.
+    out = sys.stdout
+    if (
+        len(text) > _JSON_WRITE_CHARS
+        and not is_tty
+        and type(out) is io.TextIOWrapper
+        and out.encoding in ("utf-8", "ascii")
+    ):
+        for start in range(0, len(text), _JSON_WRITE_CHARS):
+            out.write(text[start : start + _JSON_WRITE_CHARS])
+        out.write("\n")
+    else:
+        print(text)
 
 
 def _report_text_lines(value: Any, *, depth: int = 0) -> list[str]:

@@ -1,5 +1,7 @@
 # Scaling review after Rebrew 6.158.0
 
+See the [Guild action sweep and 100 billion byte benchmarks](PERFORMANCE_ACTIONS.md) for the follow-up study.
+
 The biggest gains were in recovery paths. Many stale names in one source file
 triggered a full string search per miss. Many calling-convention changes in
 one COFF object triggered a public-symbol scan per function. Direct matches

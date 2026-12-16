@@ -68,11 +68,25 @@ class TestCompareBytes:
         assert res["match"] is False
         assert res["first_diff"] == 2
 
+    @pytest.mark.parametrize("offset", [0, 65535, 65536, 65537, 1048576, 1048580])
+    def test_first_of_multiple_changes_across_windows(self, offset: int) -> None:
+        from rebrew.binary.gate import compare_bytes
+
+        expected = b"x" * 1048583
+        actual = expected[:offset] + b"y" + expected[offset + 1 : -1] + b"z"
+        assert compare_bytes(expected, actual) == {"match": False, "first_diff": offset}
+
+    def test_length_drift_after_multiple_windows(self) -> None:
+        from rebrew.binary.gate import compare_bytes
+
+        prefix = b"x" * 131073
+        assert compare_bytes(prefix + b"!", prefix) == {"match": False, "first_diff": len(prefix)}
+
     @given(st.binary(max_size=256), st.binary(max_size=256), st.integers(0, 256))
     def test_first_diff_matches_a_byte_by_byte_scan(
         self, expected: bytes, tail: bytes, shared: int
     ) -> None:
-        """The XOR search agrees with scanning one byte at a time."""
+        """The first difference agrees with scanning one byte at a time."""
         from rebrew.binary.gate import compare_bytes
 
         actual = expected[:shared] + tail

@@ -1,5 +1,6 @@
 """Tests for the shared CLI helpers in rebrew.cli."""
 
+import io
 import json
 import sys
 import tomllib
@@ -534,6 +535,27 @@ class TestRequireConfig:
 
 
 class TestJsonPrint:
+    @pytest.mark.parametrize("encoding", ["utf-8", "ascii", "utf-16"])
+    def test_large_piped_document(self, monkeypatch: pytest.MonkeyPatch, encoding: str) -> None:
+        raw = io.BytesIO()
+        text = "é" * 100_000
+        with io.TextIOWrapper(raw, encoding=encoding, newline="\n") as stream:
+            with monkeypatch.context() as patch:
+                patch.setattr(sys, "stdout", stream)
+                json_print([{"name": text, "score": float("inf")}])
+            stream.flush()
+            expected = {"items": [{"name": text, "score": None}], "total": 1}
+            assert raw.getvalue() == (json.dumps(expected, separators=(",", ":")) + "\n").encode(
+                encoding
+            )
+
+    def test_large_invalid_document_writes_nothing(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(TypeError):
+            json_print({"payload": "x" * 300_000, "unsupported": object()})
+        assert capsys.readouterr().out == ""
+
     def test_dict_output(self, capsys: pytest.CaptureFixture[str]) -> None:
         json_print({"status": "ok", "count": 42})
         captured = capsys.readouterr()

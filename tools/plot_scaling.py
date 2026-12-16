@@ -79,20 +79,25 @@ def _chart(rows: dict[int, Any], key: str, unit: str) -> str:
 
     points = {(n, side): samples_for(n, side) for n in sorted(rows) for side in _SIDES}
     values = [v for series in points.values() for v in series]
-    low = math.floor(math.log10(min(values)))
-    high = max(low + 1, math.ceil(math.log10(max(values))))
+    # A cached scalar result may retain zero traced bytes. Give measured
+    # zeros their own labeled line below the logarithmic part of the axis.
+    positive = [value for value in values if value > 0]
+    zero = 0 in values
+    low = math.floor(math.log10(min(positive, default=1))) - int(zero)
+    high = max(low + 1, math.ceil(math.log10(max(positive, default=1))))
     step = max(32, 108 / (high - low))
     bottom = (high - low) * step + 24
 
     def y(value: float) -> float:
-        return bottom - (math.log10(value) - low) * step
+        return bottom if value == 0 else bottom - (math.log10(value) - low) * step
 
     svg = [f'<div class="scroll"><svg viewBox="0 0 1000 {bottom + 36}">']
     for power in range(low, high + 1):
+        label = "0" if zero and power == low else f"1e{power}"
         pos = y(10**power)
         svg.append(
             f'<line x1="85" x2="970" y1="{pos}" y2="{pos}"/>'
-            f'<text x="76" y="{pos + 4}" text-anchor="end">1e{power}</text>'
+            f'<text x="76" y="{pos + 4}" text-anchor="end">{label}</text>'
         )
     for power in range(_DECADES):
         x = 110 + power * 76
@@ -215,7 +220,7 @@ def _render(data: dict[str, Any]) -> str:
         (
             '<p><b class="before">Before</b> appears first, then <b class="after">after</b>. '
             "Dots show medians and whiskers show the sample range. Hover for counts and values. "
-            "Both axes use log scales. M marks measured inputs. N/A marks sizes beyond the workload limit or undefined ratios. No projections.</p>"
+            "Both axes use log scales with a separate line for measured zeros. M marks measured inputs. N/A marks sizes beyond the workload limit or undefined ratios. No projections.</p>"
         ),
     ]
     if "candidate" in data:
@@ -225,6 +230,8 @@ def _render(data: dict[str, Any]) -> str:
         parts.append(f'<section id="{escape(case)}"><h2>{escape(case)}</h2>')
         if revision := next(iter(rows.values())).get("revision"):
             parts.append(f"<p>Measured through <code>{escape(revision)}</code></p>")
+        if note := data.get("notes", {}).get(case):
+            parts.append(f"<p>{escape(note)}</p>")
         for key, metric, label in (
             ("cpu_ns", "CPU time", "ns"),
             ("wall_ns", "Wall time", "ns"),

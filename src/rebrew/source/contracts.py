@@ -780,12 +780,23 @@ def _header_duplicates(
 ) -> list[dict[str, Any]]:
     """Find equivalent declarations in one visible header for each C declaration."""
     incomplete = {item["context"] for item in unknown}
-    scopes: dict[tuple[str, str, str], list[ContractSite]] = {}
+    # Only a declaration in the translation unit can duplicate a header.
+    # Keep every claim for those names, including declarations seen earlier,
+    # without indexing each unrelated header symbol in every including unit.
+    scopes: dict[tuple[str, str, str], list[ContractSite]] = {
+        (site.context, site.kind, site.name): []
+        for site in sites
+        if site.file == site.context and not site.definition and site.context not in incomplete
+    }
+    if not scopes:
+        return []
     for site in sites:
-        scopes.setdefault((site.context, site.kind, site.name), []).append(site)
+        claims = scopes.get((site.context, site.kind, site.name))
+        if claims is not None:
+            claims.append(site)
     results = []
     for (context, _kind, _name), claims in sorted(scopes.items()):
-        if context in incomplete or any(site.static or site.conditional for site in claims):
+        if any(site.static or site.conditional for site in claims):
             continue
         if len({site.key for site in claims}) != 1:
             continue
@@ -1015,29 +1026,26 @@ def _audit_contracts(
                     )
                 )
             calls.extend({**call, "context": unit_str} for call in call_templates)
-    selected_sites = [site for site in sites if name is None or site.name == name]
+    if name is not None:
+        sites = [site for site in sites if site.name == name]
     sites, unresolved = _resolved_contract_sites(
-        selected_sites, contexts, source_texts, parsed_by_path=parsed_by_path
+        sites, contexts, source_texts, parsed_by_path=parsed_by_path
     )
+    # Release the parse trees before materializing the per-unit report.
+    del parsed_by_path, source_texts
     unknown.extend(unresolved)
     groups: dict[tuple[str, str, str], list[ContractSite]] = {}
     internal = {(site.kind, site.name, site.context) for site in sites if site.static}
     for site in sites:
-        if name is None or site.name == name:
-            groups.setdefault(
-                (
-                    site.kind,
-                    site.name,
-                    site.context if (site.kind, site.name, site.context) in internal else "",
-                ),
-                [],
-            ).append(site)
+        local = (site.kind, site.name, site.context)
+        key = local if local in internal else (site.kind, site.name, "")
+        groups.setdefault(key, []).append(site)
     findings = []
-    linkage_groups: dict[tuple[str, str], list[ContractSite]] = {}
-    for site in sites:
-        if site.kind == "function":
-            linkage_groups.setdefault((site.context, site.name), []).append(site)
-    for (_context, symbol), claims in linkage_groups.items():
+    # A linkage conflict needs a static claim. Such names already have
+    # exactly one group per translation unit, in first-claim order.
+    for (kind, symbol, scope), claims in groups.items():
+        if kind != "function" or not scope:
+            continue
         static_sites = [site for site in claims if site.static]
         if static_sites and any(
             not site.static
@@ -1091,7 +1099,7 @@ def _audit_contracts(
         "source_units": source_units,
         "target": cfg.target_name,
         "findings": findings,
-        "sites": [_site_dict(site) for site in sites if name is None or site.name == name],
+        "sites": [_site_dict(site) for site in sites],
         "header_duplicates": _header_duplicates(sites, unknown, direct_includes),
         "calls": [call for call in calls if name is None or call["name"] == name],
         "unknown": unknown,
