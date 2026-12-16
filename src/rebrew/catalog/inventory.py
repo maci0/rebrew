@@ -249,9 +249,10 @@ def repair_inventory_extents(
     retire_list = list(retire or [])
     if any(not isinstance(va, int) or isinstance(va, bool) or va < 0 for va in retire_list):
         raise ValueError("retirement addresses must be non-negative integers")
-    if len(set(retire_list)) != len(retire_list):
+    retire_set = set(retire_list)
+    if len(retire_set) != len(retire_list):
         raise ValueError("duplicate retirement addresses")
-    if set(retire_list) & (set(updates) | {va for pair in merge_list for va in pair}):
+    if retire_set & (set(updates) | {va for pair in merge_list for va in pair}):
         raise ValueError("a retired row cannot also be resized or merged")
     if retire_list and not dry_run and expected_digest is None:
         raise ValueError("retirement requires a preview's --expected-digest")
@@ -271,6 +272,7 @@ def repair_inventory_extents(
         raise ValueError("a row cannot be both merged and resized in one review")
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
         raise ValueError("extent repair reason must contain 1–2000 characters")
+    retire_list.sort()
     reason_clean = reason.strip()
     if not isinstance(add_missing, bool):
         raise ValueError("add_missing must be a Boolean")
@@ -315,7 +317,7 @@ def repair_inventory_extents(
                     "binary_hash": binary_hash,
                     "updates": sorted(updates.items()),
                     "merges": [list(pair) for pair in merge_list],
-                    "retire": sorted(retire_list),
+                    "retire": retire_list,
                     "reason": reason_clean,
                     "add_missing": add_missing,
                 },
@@ -343,7 +345,7 @@ def repair_inventory_extents(
             # Build the extent_history retirement index only when a requested
             # retirement VA is actually absent from ``rows`` (replay check).
             retired_vas: set[int] | None = None
-            for va in sorted(retire_list):
+            for va in retire_list:
                 if va not in rows:
                     if retired_vas is None:
                         retired_vas = set()
@@ -382,11 +384,10 @@ def repair_inventory_extents(
                         "derived coverage rows cannot establish native inventory extents"
                     )
                 retired.append({"va": f"0x{va:x}", "row": row, "reason": reason_clean})
-            _retire_set = set(retire_list)
             new_doc: list[dict[str, Any]] = []
             new_vas: list[int] = []
             for row, va in zip(document, row_vas, strict=True):
-                if va not in _retire_set:
+                if va not in retire_set:
                     new_doc.append(row)
                     new_vas.append(va)
             document = new_doc
@@ -599,60 +600,44 @@ def repair_inventory_extents(
             row_sizes[va] = size
             changed.append({"va": f"0x{va:x}", **event})
 
-        # Containing-row lookup by bisect over the sorted starts plus a
-        # prefix-max of effective ends: the retired rows were removed from
-        # ``rows`` above, and a linear scan per retired VA was
-        # O(retired x rows) with a ``_row_int`` re-parse per row per VA.
-        # ``starts``/``_prefix_end`` already reflect merged/updated sizes.
         if has_active_retired:
-            for item in retired:
+            # The first prefix end above va must have been set by that
+            # row. If its start is too late, every later start is too.
+            # Sorted retirements make owner indices nondecreasing.
+            previous = -1
+            owner_history: list[dict[str, Any]] = []
+            for va, item in zip(retire_list, retired, strict=True):
                 gone = item["row"]
                 if gone is None:
                     continue
-                va = try_parse_int(item["va"], base=16)
-                if va is None or va < 0:
+                owner = bisect.bisect_right(_prefix_end, va)
+                if owner == starts_len or starts[owner] >= va:
                     continue
-                _hit = bisect.bisect_right(starts, va) - 1
-                if _hit >= 0 and _prefix_end[_hit] > va:
-                    # The first containing row in dict order is not necessarily
-                    # the predecessor: overlapping extents can contain ``va``
-                    # from an earlier start. Walk back only over rows whose
-                    # prefix-max still reaches ``va`` to keep that first-match
-                    # order (dict order here is document order, and ``starts``
-                    # is sorted; rows are admitted in ascending VA order, so
-                    # scanning backwards from the predecessor visits candidates
-                    # in reverse order -- resolve by taking the smallest start
-                    # that contains ``va``).
-                    _found: tuple[int, dict[str, Any], int] | None = None
-                    _scan = _hit
-                    while _scan >= 0 and _prefix_end[_scan] > va:
-                        _crva = starts[_scan]
-                        _csize = row_sizes[_crva]
-                        if _crva < va < _crva + _csize:
-                            _found = (_crva, rows[_crva], _csize)
-                        _scan -= 1
-                    if _found is not None:
-                        _frva, row, size = _found
-                        history = row.get("extent_history", [])
-                        if not isinstance(history, list) or any(
-                            not isinstance(entry, dict) for entry in history
-                        ):
-                            raise ValueError("extent_history must be an array of evidence tables")
-                        row["extent_history"] = [
-                            *history,
-                            {
-                                "old_size": size,
-                                "new_size": size,
-                                "reason": reason_clean,
-                                "binary_hash": binary_hash,
-                                "changed_at": changed_at,
-                                "retired": {
-                                    "va": va,
-                                    "size": _row_int(gone["size"], field="size"),
-                                    "name": str(gone.get("name") or ""),
-                                },
-                            },
-                        ]
+                owner_va = starts[owner]
+                size = row_sizes[owner_va]
+                if owner != previous:
+                    # Each prepare decodes a private document. Validate
+                    # once per owner before appending in address order.
+                    owner_history = rows[owner_va].setdefault("extent_history", [])
+                    if not isinstance(owner_history, list) or any(
+                        not isinstance(entry, dict) for entry in owner_history
+                    ):
+                        raise ValueError("extent_history must be an array of evidence tables")
+                    previous = owner
+                owner_history.append(
+                    {
+                        "old_size": size,
+                        "new_size": size,
+                        "reason": reason_clean,
+                        "binary_hash": binary_hash,
+                        "changed_at": changed_at,
+                        "retired": {
+                            "va": va,
+                            "size": _row_int(gone["size"], field="size"),
+                            "name": str(gone.get("name") or ""),
+                        },
+                    }
+                )
 
         def identity(stat: Any) -> tuple[int, int, int, int]:
             return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns

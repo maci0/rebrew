@@ -96,3 +96,28 @@ def test_bool_and_float_metadata_size_do_not_become_one() -> None:
         mark=lambda *_a, **_k: None,
     )
     assert remembered[0].size is None
+
+
+class TestBssCoverage:
+    def test_small_holes_zero_sizes_and_clipped_frontier(self) -> None:
+        from rebrew.data.scan import GlobalEntry, ScanResult, verify_bss_layout
+
+        rows = [
+            ("outer", 0, 5),
+            ("nested", 2, 3),
+            ("empty", 7, 0),
+            ("tail", 12, 100),
+            ("covered", 14, 1),
+        ]
+        scan = ScanResult(
+            globals={
+                name: GlobalEntry(name=name, va=va, annotated=True, size=size)
+                for name, va, size in rows
+            }
+        )
+        report = verify_bss_layout(scan, {".bss": {"va": 0, "size": 16}})
+        assert report.coverage_bytes == 9
+        assert [entry.name for entry in report.known_entries] == [name for name, _, _ in rows]
+        assert [gap.to_dict() for gap in report.gaps] == [
+            {"offset": "0x00000007", "size": 5, "between": ["empty", "tail"]}
+        ]

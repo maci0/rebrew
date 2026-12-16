@@ -28,8 +28,10 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "retire": ("retired starts behind as many retained rows", 3),
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
+    "overlap": ("overlapping symbols and file ranges per side", 3),
     "json": ("ASCII payload bytes", 8),
     "aliases": ("shared header declarations with typedef parameters", 5),
     "linkage": ("same-file linkage declarations", 4),
@@ -228,6 +230,51 @@ def _objects(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
         assert result == ["EXACT"] * n
 
     return run, validate
+
+
+def retirement_workload(
+    n: int, root: Path, *, retained: int | None = None
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Preview n retirements inside a single long owner behind expired spans."""
+    import msgspec
+
+    from rebrew.catalog.inventory import repair_inventory_extents
+    from rebrew.config import ProjectConfig
+
+    count = n if retained is None else retained
+    src = root / "src"
+    src.mkdir()
+    binary = Path(__file__).resolve().parents[1] / "tests/fixtures/mini_pe.exe"
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    base = 1 << 32
+    retired = list(range(base + count, base + count + n))
+    rows = [{"va": base, "size": count + n}]
+    rows.extend({"va": va, "size": 1} for va in range(base + 1, base + count + n))
+    (src / "function_structure.json").write_bytes(msgspec.json.encode(rows))
+
+    def run() -> Any:
+        return repair_inventory_extents(cfg, {}, reason="interior", retire=retired, dry_run=True)
+
+    def validate(report: Any) -> None:
+        assert report["changed"] and report["dry_run"] and not report["measurements_changed"]
+        for item, va in zip(report["retirements"], retired, strict=True):
+            assert item["row"] == {"va": va, "size": 1}
+            assert item["va"] == f"0x{va:x}"
+
+    return run, validate
+
+
+def _overlap(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Intersect two internally overlapping unions with n squared intersecting pairs."""
+    from rebrew.status.collect import data_byte_coverage
+
+    spans = [(i, i + 2 * n) for i in range(n)]
+    ranges = [(n + i, 3 * n + i) for i in reversed(range(n))]
+
+    def validate(result: Any) -> None:
+        assert result == (2 * n - 1, 3 * n - 1)
+
+    return lambda: data_byte_coverage(spans, ranges), validate
 
 
 def _sparse(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -484,10 +531,14 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
     if case == "json":
         return _json_output(n)
+    if case == "retire":
+        return retirement_workload(n, root)
     if case == "linkage":
         return _linkage(n, root)
     if case in {"aliases", "contracts"}:
         return _contracts(n, root, aliases=case == "aliases")
+    if case == "overlap":
+        return _overlap(n)
     if case in ("bss", "data"):
         return _sparse(case, n)
     if case in ("early", "late"):

@@ -700,6 +700,60 @@ class TestReviewedRetirement:
         assert "retirement address 0x401010 is absent from inventory" in result.output
         assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
+    def test_retirements_use_earliest_owner_and_preserve_history(self, tmp_path: Path) -> None:
+        cfg, inventory = _project(tmp_path)
+        # The long row outlives nested rows. Its exclusive end belongs to
+        # the later overlapping row. The final retirement has no owner.
+        rows = [
+            {"va": 40, "size": 40},
+            {"va": 10, "size": 50, "extent_history": [{"note": "preserve"}]},
+            {"va": 42, "size": 1},
+            {"va": 110, "size": 1},
+        ]
+        retired = [80, 60, 45, 5, 59]
+        inventory.write_text(json.dumps(rows + [{"va": va, "size": 1} for va in retired]))
+        preview = repair_inventory_extents(cfg, {}, retire=retired, reason="test", dry_run=True)
+        result = repair_inventory_extents(
+            cfg, {}, retire=retired, reason="test", expected_digest=preview["input_digest"]
+        )
+        assert retired == [80, 60, 45, 5, 59]
+        assert [r["row"]["va"] for r in result["retirements"]] == sorted(retired)
+        saved = json.loads(inventory.read_text())
+        assert saved[1]["extent_history"][0] == {"note": "preserve"}
+        assert [e["retired"]["va"] for e in saved[1]["extent_history"][1:]] == [45, 59]
+        assert [e["retired"]["va"] for e in saved[0]["extent_history"]] == [60]
+        assert saved[2:] == rows[2:]
+
+    def test_replay_and_new_retirement_share_an_owner(self, tmp_path: Path) -> None:
+        cfg, inventory = _project(tmp_path)
+        inventory.write_text(
+            json.dumps(
+                [
+                    {"va": 10, "size": 100, "extent_history": [{"retired": {"va": 40}}]},
+                    {"va": 20, "size": 1},
+                    {"va": 60, "size": 1},
+                ]
+            )
+        )
+        retire = [60, 40, 20]
+        preview = repair_inventory_extents(cfg, {}, retire=retire, reason="retry", dry_run=True)
+        assert preview["retirements"][1]["already_applied"]
+        repair_inventory_extents(
+            cfg, {}, retire=retire, reason="retry", expected_digest=preview["input_digest"]
+        )
+        events = json.loads(inventory.read_text())[0]["extent_history"]
+        assert [e["retired"]["va"] for e in events] == [40, 20, 60]
+
+    def test_invalid_owner_history_refuses_retirement(self, tmp_path: Path) -> None:
+        cfg, inventory = _project(tmp_path)
+        rows = json.loads(inventory.read_text())
+        rows[0]["extent_history"] = [None]
+        inventory.write_text(json.dumps(rows))
+        before = inventory.read_bytes()
+        with pytest.raises(ValueError, match="extent_history"):
+            repair_inventory_extents(cfg, {}, retire=[0x401020], reason="test", dry_run=True)
+        assert inventory.read_bytes() == before
+
     def test_retirement_is_recorded_on_the_covering_row(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         preview = repair_inventory_extents(

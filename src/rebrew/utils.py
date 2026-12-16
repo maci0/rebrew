@@ -1439,8 +1439,8 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
                     limit = section_va + section_size
                     # Ensure section bounds fit int64 before vectorized clip.
                     if -(1 << 63) <= section_va < (1 << 63) and -(1 << 63) <= limit < (1 << 63):
-                        starts = np.maximum(starts, np.int64(section_va))
-                        ends = np.minimum(ends, np.int64(limit))
+                        np.maximum(starts, np.int64(section_va), out=starts)
+                        np.minimum(ends, np.int64(limit), out=ends)
                     else:
                         raise OverflowError
                 valid = ends > starts
@@ -1448,21 +1448,21 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
                     return 0
                 starts = starts[valid]
                 ends = ends[valid]
+                del arr, valid
                 order = np.argsort(starts, kind="quicksort")
                 starts = starts[order]
-                max_ends = np.maximum.accumulate(ends[order])
-                gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
-                span_total = int(max_ends[-1]) - int(starts[0])
-                if gap_idx.size:
-                    # Subtract in Python ints: an int64 gap between spans at
-                    # opposite int64 extremes wraps (I64MAX - I64MIN -> -1),
-                    # inflating the union past every real span.
-                    gaps = sum(
-                        int(s) - int(e)
-                        for s, e in zip(starts[gap_idx + 1], max_ends[gap_idx], strict=True)
-                    )
-                    span_total -= gaps
-                return span_total
+                ends = ends[order]
+                del order
+                np.maximum.accumulate(ends, out=ends)
+                span_total = int(ends[-1]) - int(starts[0])
+                # Reuse the private sorted starts for the uncovered gaps.
+                # Compare signed coordinates before subtracting unsigned.
+                # Disjoint gaps sum to at most the envelope (2**64 - 1),
+                # even when a gap crosses zero or exceeds INT64_MAX.
+                np.maximum(starts[1:], ends[:-1], out=starts[1:])
+                gaps = starts[1:].view(np.uint64)
+                gaps -= ends[:-1].view(np.uint64)
+                return span_total - int(gaps.sum())
             except OverflowError, ValueError:
                 pass
     if section is not None:
