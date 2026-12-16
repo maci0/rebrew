@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Sparse data sections use one temporary segment per gap. Coverage documents and live snapshots spend less time converting and validating cells.
+
 ## [6.158.0] - 2026-12-16
 
 - **Fixed:** Save radare2 analysis to a project file and report save failures before attempting decompilation.

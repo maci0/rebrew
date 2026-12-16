@@ -164,11 +164,6 @@ _GLOBAL_COLUMNS: tuple[str, ...] = (
     "backing",
 )
 
-#: Columns a positional normalizer encodes as JSON text (``normalize_cell_row``
-#: writes a cell's ``functions`` list). Decoded to native TOML values before
-#: writing; function and global rows hold native values already.
-_JSON_COLUMNS: frozenset[str] = frozenset({"functions"})
-
 #: History fields the writer emits (``va`` plus the status-history event).
 _HISTORY_COLUMNS: tuple[str, ...] = ("va", "old_status", "new_status", "changed_at", "updated_by")
 
@@ -286,15 +281,8 @@ def _kv_block(key: str, rows: Sequence[Any]) -> list[str]:
 
 
 def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
-    """Name a positional row's values after *columns*, decoding JSON columns.
-
-    Drop the leading target value because the document already identifies it.
-    """
-    out = dict(zip(columns, row[1:], strict=True))
-    for name in _JSON_COLUMNS:
-        if name in out and isinstance(out[name], str):
-            out[name] = msgspec.json.decode(out[name])
-    return out
+    """Drop the leading target already identified by the document."""
+    return dict(zip(columns, row[1:], strict=True))
 
 
 def _row_va(row: tuple[Any, ...]) -> Any:
@@ -441,7 +429,21 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
         target_name=target_name,
         sec_name=sec_name,
     )
-    document["cells"] = [_rows_from(_CELL_COLUMNS, row) for row in cell_rows]
+    # Cells are the only rows with a JSON column. Unpack in wire order and
+    # give each empty cell its own list without invoking the decoder.
+    document["cells"] = [
+        {
+            "section": section,
+            "start": start,
+            "end": end,
+            "span": span,
+            "state": state,
+            "functions": [] if functions == "[]" else msgspec.json.decode(functions),
+            "label": label,
+            "parent_function": parent,
+        }
+        for _, section, start, end, span, state, functions, label, parent in cell_rows
+    ]
     return document
 
 
@@ -1178,6 +1180,8 @@ def _check_unknown_keys(
     row: dict[str, Any], allowed: frozenset[str], what: str, path: Path, index: int | None = None
 ) -> None:
     """Refuse keys the writer never emits, so a typo cannot fall back silently."""
+    if row.keys() <= allowed:
+        return
     unknown = sorted(set(row) - allowed)
     if unknown:
         where = f"{what}[{index}]" if index is not None else what
@@ -1194,7 +1198,10 @@ def _required_int(row: dict[str, Any], key: str, what: str, path: Path) -> int:
 
 def _nonneg_int_field(row: dict[str, Any], key: str, what: str, path: Path, *, absent: int) -> int:
     """Key as a non-negative int; empty/missing (writer absent) reads absent."""
-    if key not in row or row[key] == "":
+    value = row.get(key, "")
+    if type(value) is int and value >= 0:
+        return value
+    if value == "":
         return absent
     value = _required_int(row, key, what, path)
     if value < 0:
@@ -1235,12 +1242,8 @@ def _str_list_field(row: dict[str, Any], key: str, what: str, path: Path) -> tup
 def _cell_functions_field(row: dict[str, Any], what: str, path: Path) -> tuple[str, ...]:
     """The ``cells.functions`` column as the writer emits it.
 
-    :func:`rebrew.coverage.db.normalize_cell_row` stores one cell's functions
-    as JSON (``[268439552]`` for a single int VA; the list itself otherwise),
-    and ``_rows_from`` carries that string into the document. On disk the
-    column is therefore a JSON string; the in-memory document carries the
-    raw list. Both stringify through the same ``_str_tuple`` coercion the
-    reader always applied -- a non-list, non-string shape is refused.
+    The writer decodes the positional normalizer's JSON string into a list.
+    Also accept JSON strings in older documents.
     """
     if "functions" not in row or row["functions"] is None:
         return ()
@@ -1248,7 +1251,7 @@ def _cell_functions_field(row: dict[str, Any], what: str, path: Path) -> tuple[s
     if isinstance(value, str):
         return _str_tuple(value)
     if isinstance(value, list):
-        return tuple(str(item) for item in value)
+        return tuple(map(str, value))
     raise CoverageTomlError(
         f"{path}: {what} functions is {value!r}, expected a list or JSON string"
     )
@@ -1301,8 +1304,9 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
     what = f'sections."{name}"'
     cell_what = f'cells of sections."{name}"'
     cell_rows = _table_rows(table.get("cells", []), f"cells of {name}", path)
+    allowed = frozenset(_CELL_COLUMNS)
     for index, row in enumerate(cell_rows):
-        _check_unknown_keys(row, frozenset(_CELL_COLUMNS), cell_what, path, index)
+        _check_unknown_keys(row, allowed, cell_what, path, index)
     return Section(
         name=name,
         va=_opt_nonneg_field(table, "va", what, path),

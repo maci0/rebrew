@@ -314,8 +314,12 @@ def _find_ghidra_data_label(
     return None
 
 
+# A missing functions list marks a run of individual, unclassified gap cells.
+type _Segment = tuple[int, int, str, list[Any] | None, str | None, str | None]
+
+
 def _build_cells(
-    segments: list[tuple[int, int, str, list[Any], str | None, str | None]],
+    segments: Sequence[_Segment],
     unit_bytes: int,
     columns: int,
 ) -> list[dict[str, Any]]:
@@ -337,6 +341,16 @@ def _build_cells(
             continue
         cols_left = (remaining + unit_m1) // unit_bytes
         cur = seg_start
+        if seg_fns is None:
+            # Keep one independently mutable cell per unit, including a partial tail.
+            col = (col + cols_left) % columns
+            while cur < seg_end:
+                cell_end = min(cur + unit_bytes, seg_end)
+                cells_append(
+                    {"start": cur, "end": cell_end, "span": 1, "state": state, "functions": []}
+                )
+                cur = cell_end
+            continue
 
         while cols_left > 0:
             avail = columns - col
@@ -757,7 +771,7 @@ def build_coverage_data(
 
         item_starts = sorted(items_by_off)
         n_items = len(item_starts)
-        segments: list[tuple[int, int, str, list[str], str | None, str | None]] = []
+        segments: list[_Segment] = []
         segments_append = segments.append
         off = 0
         idx = 0
@@ -931,6 +945,11 @@ def build_coverage_data(
                 continue
 
             next_off = item_starts[idx] if idx < n_items else sec_size
+            if sec_name != ".text":
+                # No classification probes in data sections. Store the whole gap once.
+                segments_append((off, next_off, "none", None, None, None))
+                off = next_off
+                continue
             gap_end = off + unit_bytes
             gap_end = min(gap_end, sec_size)
             gap_end = min(gap_end, next_off)
