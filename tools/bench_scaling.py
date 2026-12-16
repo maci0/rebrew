@@ -31,6 +31,7 @@ CASES = {
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
     "json": ("ASCII payload bytes", 8),
+    "aliases": ("shared header declarations with typedef parameters", 5),
     "contracts": ("header declarations across translation units", 5),
     "hot": ("cache-hot bytes compared", 11),
     "early": ("image bytes, first byte differs", 8),
@@ -375,7 +376,9 @@ def _json_output(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     return run, validate
 
 
-def _contracts(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+def _contracts(
+    n: int, root: Path, *, aliases: bool
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Expand n declarations from one header across independently compiled units."""
     from rebrew.config import ProjectConfig
     from rebrew.metadata.functions import save_metadata
@@ -386,7 +389,11 @@ def _contracts(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], N
     cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME")
     units = 10 ** ((len(str(n)) - 1) // 2)
     symbols = n // units
-    (src / "api.h").write_text("".join(f"int api{i}(int);\n" for i in range(symbols)))
+    declarations = (
+        f"typedef int T{i};\nint api{i}(T{i});\n" if aliases else f"int api{i}(int);\n"
+        for i in range(symbols)
+    )
+    (src / "api.h").write_text("".join(declarations))
     rows = {}
     for i in range(units):
         path = src / f"tu{i}.c"
@@ -404,6 +411,8 @@ def _contracts(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], N
         assert not report["findings"] and not report["unknown"] and not report["header_duplicates"]
         assert len(report["source_units"]) == units
         assert len(report["sites"]) == n + units
+        if aliases:
+            assert all(row["key"] == "int(int)" for row in report["sites"] if not row["definition"])
         assert sum(site["definition"] for site in report["sites"]) == units
         assert {site["name"] for site in report["sites"] if not site["definition"]} == {
             f"api{i}" for i in range(symbols)
@@ -449,8 +458,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
     if case == "json":
         return _json_output(n)
-    if case == "contracts":
-        return _contracts(n, root)
+    if case in {"aliases", "contracts"}:
+        return _contracts(n, root, aliases=case == "aliases")
     if case in ("bss", "data"):
         return _sparse(case, n)
     if case in ("early", "late"):

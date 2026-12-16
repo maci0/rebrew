@@ -261,3 +261,62 @@ system counters and profile comparisons. Size limits are explicit in
 `tools/bench_scaling.py`. Missing decades have no measured value. The
 contract runs stop at 100,000 expanded declarations and the binary runs
 at 100 MB per image to bound worker memory and runtime.
+
+## Contract report memory after the JSON write change
+
+The [follow-up samples](PERFORMANCE_CONTRACT_MEMORY.json) use the same
+Guild checkout and standard Python build. A separate instrumented audit
+of the default target counted 4,183,827 declaration sites and 583,763
+site references in findings. Peak RSS grew from 1,818,588 KiB after
+building findings to 3,787,052 KiB after materializing the report.
+
+| Revision | Change | Peak RSS (KiB) | Address space limit |
+| --- | --- | ---: | ---: |
+| `07646d930` | Previous piped JSON implementation | 5,169,824 | 6 GiB |
+| `e4a53bfcf` | Reuse site dictionaries | 4,002,812 | 6 GiB |
+| `6ed898328` | Retain fewer parse trees and resolve in place | 3,823,344 | 4 GiB |
+
+All three single runs of `types contracts --json` on Europa1400Gold_TL.exe
+returned 1 with the same SHA-256 over 1,912,513,288 bytes. Peak RSS fell
+by 1,346,480 KiB (26.0%). Repeating the baseline and final runs under
+the same 6 GiB limit reproduced the digest and memory reduction
+(5,170,668 to 3,824,192 KiB). On server.dll, three alternating pairs against
+the original baseline returned identical bytes. Median peak RSS changed
+little, from 383,264 to 382,548 KiB. These are memory and correctness
+checks. The shared host and limited repetitions do not establish a CPU
+speedup. Neither the report schema nor its serialized size changed.
+
+1. CPython shares the field names of instance dictionaries. Passing those
+   dictionaries to the report after the audit saves a separate table per
+   site. Findings still get independent copies. Plain declarations at
+   100,000 sites went from 62.42 to 27.18 MB peak traced heap (−56.5%).
+2. Only files containing `typedef` retain parse trees for resolution.
+   A single value per name and translation unit records agreement.
+   Conflicting or uncertain aliases stay unresolved. Resolving in place
+   avoids a second list of all sites. With 100,000 expanded declarations
+   using typedefs, traced peak fell from 63.50 to 27.36 MB (−56.9%)
+   relative to step 1. The report still needs linear space.
+
+The benchmark uses 100 translation units at the largest point, each
+including a shared header of 1,000 prototypes. The `aliases` case
+gives each prototype its own integer typedef. Both cases retain the
+100,000 declaration cap. Each sample set has nine warm calls. An apparent
+slowdown at 100 plain declarations in step 2 (12.7 vs 34.2 ms CPU)
+did not repeat. Five fresh worker pairs, alternating which version ran
+first, gave medians of 9.06 vs 9.02 ms across worker medians. The
+1,000-declaration repeat was also inconclusive.
+
+To compare both changes together, run the following from this revision.
+For the recorded separate steps, first compare the `contracts` worker
+at `e4a53bfcf` against `07646d930` (labeled `rows` in the chart), then
+use `e4a53bfcf` as the base for both cases. The Guild commands and
+digest procedure are under [Type contract audits](#type-contract-audits).
+
+```sh
+mkdir -p build
+base=$(mktemp -d)
+git archive 07646d930 src | tar -xC "$base"
+taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$base" \
+  --revision 07646d930 --cases aliases contracts >build/contract-memory.json
+.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_CONTRACT_MEMORY.json build/contract-memory.html
+```

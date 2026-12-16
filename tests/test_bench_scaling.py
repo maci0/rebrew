@@ -44,6 +44,7 @@ class TestScaling:
             "PERFORMANCE_FOLLOWUP",
             "PERFORMANCE_100B",
             "PERFORMANCE_CONTRACTS",
+            "PERFORMANCE_CONTRACT_MEMORY",
             "PERFORMANCE_JSON",
         ],
     )
