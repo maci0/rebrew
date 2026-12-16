@@ -486,26 +486,19 @@ def _signature_differences(left: str, right: str) -> list[str]:
 _RECORD_SPECIFIERS = frozenset({"struct_specifier", "union_specifier", "enum_specifier"})
 
 
-def _resolved_contract_sites(
+def _resolve_contract_sites(
     sites: list[ContractSite],
     contexts: dict[Path, set[Path]],
-    texts: dict[Path, str],
-    *,
-    parsed_by_path: dict[Path, ParsedSource] | None = None,
-) -> tuple[list[ContractSite], list[dict[str, Any]]]:
-    aliases: dict[str, dict[str, set[str]]] = {}
+    typedef_sources: dict[Path, ParsedSource],
+) -> list[dict[str, Any]]:
+    """Resolve site keys in place and report uncertain typedef meanings."""
+    aliases: dict[str, dict[str, str]] = {}
     callbacks: dict[tuple[str, str, str], tuple[bytes, int, int]] = {}
     selected_units = {site.context for site in sites}
-    for path, units in contexts.items():
-        unit_strs = [str(unit) for unit in units if str(unit) in selected_units]
+    for path, parsed in typedef_sources.items():
+        unit_strs = [str(unit) for unit in contexts[path] if str(unit) in selected_units]
         if not unit_strs:
             continue
-        text = texts[path]
-        if "typedef" not in text:
-            continue
-        parsed = parsed_by_path.get(path) if parsed_by_path is not None else None
-        if parsed is None:
-            parsed = ParsedSource.parse(text)
         root = parsed.tree.root_node
         guard_id = _header_guard_id(root, path)
         pending = [root]
@@ -563,7 +556,11 @@ def _resolved_contract_sites(
                     ):
                         value = ""
                     for unit_str in unit_strs:
-                        aliases.setdefault(unit_str, {}).setdefault(name, set()).add(value)
+                        # Identical declarations agree. Once ambiguous or
+                        # unresolved, a later declaration cannot restore certainty.
+                        local = aliases.setdefault(unit_str, {})
+                        if local.setdefault(name, value) != value:
+                            local[name] = ""
                         if callback is not None and value:
                             callbacks.setdefault((unit_str, name, value), callback)
                 continue
@@ -576,8 +573,7 @@ def _resolved_contract_sites(
         str, tuple[bytes, list[tuple[str, int, int, bool, int, int, bytes]]]
     ] = {}
     key_cache: dict[tuple[str, str, str], str | None] = {}
-    empty_aliases: dict[str, set[str]] = {}
-    empty_set: set[str] = set()
+    empty_aliases: dict[str, str] = {}
 
     def _get_proto_idents(
         src_text: str,
@@ -624,10 +620,11 @@ def _resolved_contract_sites(
         proto_idents_cache[src_text] = entry
         return entry
 
-    resolved: list[ContractSite] = []
     unknown: list[dict[str, Any]] = []
-    for site in sites:
+    for index, site in enumerate(sites):
         source = site.prototype
+        if site.kind == "function" and not _get_proto_idents(source)[1]:
+            continue
         ctx = site.context
         ctx_aliases = aliases.get(ctx, empty_aliases)
         seen: set[str] = set()
@@ -650,11 +647,7 @@ def _resolved_contract_sites(
                 p_end,
                 decl_bytes,
             ) in idents:
-                values = ctx_aliases.get(ident_name, empty_set)
-                if len(values) != 1:
-                    uncertain.add(ident_name)
-                    continue
-                value = next(iter(values))
+                value = ctx_aliases.get(ident_name)
                 if not value:
                     uncertain.add(ident_name)
                     continue
@@ -699,7 +692,6 @@ def _resolved_contract_sites(
                 }
             )
         if source == site.prototype and site.kind == "function":
-            resolved.append(site)
             continue
         cache_key = (site.kind, site.name, source)
         if cache_key in key_cache:
@@ -718,7 +710,7 @@ def _resolved_contract_sites(
                 resolved_key = None
             key_cache[cache_key] = resolved_key
         if resolved_key and resolved_key != site.key:
-            site = ContractSite(
+            sites[index] = ContractSite(
                 site.name,
                 site.kind,
                 site.file,
@@ -732,8 +724,7 @@ def _resolved_contract_sites(
                 site.static,
                 site.conditional,
             )
-        resolved.append(site)
-    return resolved, unknown
+    return unknown
 
 
 def audit_contracts(
@@ -830,16 +821,15 @@ def _audit_contracts(
     source_units = sorted({str(unit) for units in contexts.values() for unit in units})
     sites: list[ContractSite] = []
     calls: list[dict[str, Any]] = []
-    source_texts: dict[Path, str] = {}
-    parsed_by_path: dict[Path, ParsedSource] = {}
+    typedef_sources: dict[Path, ParsedSource] = {}
     direct_includes: dict[tuple[str, str], int] = {}
     for path, units in contexts.items():
         before, text, _encoding = read_source_bytes_text(path)
         path_str = str(path)
         input_hashes[path_str] = hashlib.sha256(before).hexdigest()
-        source_texts[path] = text
         parsed = ParsedSource.parse(text)
-        parsed_by_path[path] = parsed
+        if "typedef" in text:
+            typedef_sources[path] = parsed
         root = parsed.tree.root_node
         sorted_units = sorted(units)
         unit_strs = [str(unit) for unit in sorted_units]
@@ -1013,12 +1003,8 @@ def _audit_contracts(
             calls.extend({**call, "context": unit_str} for call in call_templates)
     if name is not None:
         sites = [site for site in sites if site.name == name]
-    sites, unresolved = _resolved_contract_sites(
-        sites, contexts, source_texts, parsed_by_path=parsed_by_path
-    )
-    # Release the parse trees before materializing the per-unit report.
-    del parsed_by_path, source_texts
-    unknown.extend(unresolved)
+    unknown.extend(_resolve_contract_sites(sites, contexts, typedef_sources))
+    del typedef_sources
     groups: dict[tuple[str, str, str], list[ContractSite]] = {}
     internal = {(site.kind, site.name, site.context) for site in sites if site.static}
     for site in sites:
@@ -1089,7 +1075,7 @@ def _audit_contracts(
         # have independent copies so editing one view cannot affect another.
         "sites": [vars(site) for site in sites],
         "header_duplicates": duplicates,
-        "calls": [call for call in calls if name is None or call["name"] == name],
+        "calls": calls,
         "unknown": unknown,
         "verdicts_changed": False,
         "preprocessed": False,

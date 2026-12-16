@@ -492,6 +492,29 @@ class TestAdversarialContracts:
         report = audit_contracts(cfg, name="queue")
         assert any(finding["differences"] == ["linkage"] for finding in report["findings"])
 
+    @pytest.mark.parametrize("middle", ["int", "long"])
+    def test_repeated_typedef_cannot_hide_a_conflict(self, tmp_path: Path, middle: str) -> None:
+        cfg = _project(tmp_path)
+        src = cfg.reversed_dir
+        (src / "api.h").write_text("typedef int Handle;\n")
+        (src / "owner.c").write_text(
+            '#include "api.h"\n'
+            f"typedef {middle} Handle;\ntypedef int Handle;\n"
+            "int queue(Handle id) { return id; }\n"
+        )
+        (src / "user.c").write_text(
+            '#include "api.h"\nint queue(Handle id);\nint wrapper(void) { return queue(1); }\n'
+        )
+        report = audit_contracts(cfg, name="queue")
+        if middle == "int":
+            assert report["unknown"] == []
+            assert {row["key"] for row in report["sites"]} == {"int(int)"}
+        else:
+            assert [(row["context"], row["types"]) for row in report["unknown"]] == [
+                (str(src / "owner.c"), ["Handle"])
+            ]
+        assert [call["name"] for call in report["calls"]] == ["queue"]
+
     def test_context_specific_typedef_meanings_cannot_look_equal(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         (cfg.reversed_dir / "owner.c").write_text(
