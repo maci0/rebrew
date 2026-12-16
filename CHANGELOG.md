@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Changed:** Generated project instructions link to the CLI reference and bundled command examples. Selection and confirmation rules stay in the project file.
 - **Perf:** Track only the queried name while finding function references, avoiding copies of unrelated globals per scope in consolidated sources.
 - **Perf:** Stream ordered coverage cells into their document to avoid holding an intermediate tuple per cell.
 - **Perf:** Sparse data sections use one temporary segment per gap. Coverage documents and live snapshots spend less time converting and validating cells.
