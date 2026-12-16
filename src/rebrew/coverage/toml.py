@@ -409,6 +409,19 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
     return rows
 
 
+def _ordered_cells(cells: list[Any]) -> bool:
+    """Strictly increasing non-negative integer starts survive normalization unchanged."""
+    previous = -1
+    for cell in cells:
+        if type(cell) is not dict:
+            return False
+        start = cell.get("start")
+        if type(start) is not int or start <= previous:
+            return False
+        previous = start
+    return True
+
+
 def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> dict[str, Any]:
     """Normalize one section for both live views and portable snapshots."""
     values = (
@@ -420,14 +433,14 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
         positive_int_or(sec.get("columns"), DEFAULT_GRID_GEOMETRY),
     )
     document: dict[str, Any] = dict(zip(_SECTION_COLUMNS, values, strict=True))
-    cell_rows = dedupe_cell_rows(
-        [
-            normalize_cell_row("", sec_name, cell)
-            for cell in sec.get("cells", [])
-            if isinstance(cell, dict)
-        ],
-        target_name=target_name,
-        sec_name=sec_name,
+    cells = sec.get("cells", [])
+    rows = (normalize_cell_row("", sec_name, cell) for cell in cells if isinstance(cell, dict))
+    # Generated grids already have unique, ordered starts. Stream those
+    # rows directly so the wire tuples do not accumulate beside the output.
+    cell_rows = (
+        rows
+        if type(cells) is list and _ordered_cells(cells)
+        else dedupe_cell_rows(list(rows), target_name=target_name, sec_name=sec_name)
     )
     # Cells are the only rows with a JSON column. Unpack in wire order and
     # give each empty cell its own list without invoking the decoder.

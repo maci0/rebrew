@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Perf:** Track only the queried name while finding function references, avoiding copies of unrelated globals per scope in consolidated sources.
+- **Perf:** Stream ordered coverage cells into their document to avoid holding an intermediate tuple per cell.
 - **Perf:** Sparse data sections use one temporary segment per gap. Coverage documents and live snapshots spend less time converting and validating cells.
 - **Perf:** Index fallback prototypes after a missing name, filter conflicting bindings in one pass and reuse metadata snapshots across files in a rename.
 - **Perf:** Reuse the public symbol index when comparing functions with different calling convention decorations in one COFF object.

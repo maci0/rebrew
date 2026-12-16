@@ -280,14 +280,17 @@ def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) ->
     """Normalize one cell row from generated coverage data."""
     cell_get = cell.get
     raw_start = cell_get("start")
-    start = raw_start if type(raw_start) is int else parse_int(raw_start, 0)
-    start = max(start, 0)
+    start = (
+        raw_start if type(raw_start) is int and raw_start >= 0 else max(parse_int(raw_start, 0), 0)
+    )
     raw_end = cell_get("end")
-    end = raw_end if type(raw_end) is int else parse_int(raw_end, start)
-    end = max(end, start)
+    end = (
+        raw_end
+        if type(raw_end) is int and raw_end >= start
+        else max(parse_int(raw_end, start), start)
+    )
     raw_span = cell_get("span")
-    span = raw_span if type(raw_span) is int else parse_int(raw_span, 1)
-    span = max(span, 1)
+    span = raw_span if type(raw_span) is int and raw_span >= 1 else max(parse_int(raw_span, 1), 1)
     raw_state = cell_get("state")
     if type(raw_state) is str and raw_state in KNOWN_CELL_STATES:
         state: str | None = raw_state

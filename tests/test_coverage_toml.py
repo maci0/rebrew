@@ -233,6 +233,23 @@ class TestParityWithBuildDb:
         assert sections[".text"]["unitBytes"] == 64
         assert sections[".text"]["columns"] == 64
 
+    def test_ordered_and_duplicate_cells_preserve_wire_order_and_lists(self) -> None:
+        cells = [
+            {"start": 0, "end": 16, "functions": []},
+            {"start": 16, "end": 32, "functions": [8192]},
+            {"start": 32, "end": 48, "functions": []},
+        ]
+        original = copy.deepcopy(cells)
+        for rows in (cells, [cells[2], {"start": "0x10"}, cells[0], cells[1]]):
+            data = {"sections": {".data": {"cells": rows}}}
+            document = coverage_toml.coverage_document(TARGET, data)
+            output = document["sections"][".data"]["cells"]
+            assert [row["start"] for row in output] == [0, 16, 32]
+            assert [row["functions"] for row in output] == [[], [8192], []]
+            output[0]["functions"].append(1)
+            assert output[2]["functions"] == []
+            assert cells == original
+
     def test_cells_match_the_normalizer(self, written: dict[str, Any]) -> None:
         expected = _reference_cell_rows(SAMPLE_DATA["sections"][".text"]["cells"])
         got = written["sections"][".text"]["cells"]
