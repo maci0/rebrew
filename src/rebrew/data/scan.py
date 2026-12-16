@@ -2131,7 +2131,8 @@ def verify_bss_layout(
     if not bss_entries:
         return report
 
-    first = bss_entries[0]
+    entries = iter(bss_entries)
+    first = next(entries)
     if first.va > bss_va:
         gap_size = first.va - bss_va
         if gap_size >= _BSS_GAP_BYTES_MIN:
@@ -2146,34 +2147,29 @@ def verify_bss_layout(
 
     frontier = first.va + first.size_hint
     frontier_name = first.name
-    # Calculate coverage in the same sorted pass: union of [va, va + size_hint)
-    # clipped to [bss_va, bss_end). Every entry satisfies bss_va <= va < bss_end
-    # and size_hint >= 0, sorted by va.
-    cov_hi = min(bss_end, frontier)
-    cov_bytes = cov_hi - first.va
+    # Subtract every interior hole, even padding too small to report.
+    # No later entry can expose a gap once the frontier covers the section.
+    uncovered = 0
     gaps_append = report.gaps.append
-    for bss_entry in bss_entries[1:]:
+    for bss_entry in entries:
+        if frontier >= bss_end:
+            break
         ev = bss_entry.va
-        if ev - frontier >= _BSS_GAP_BYTES_MIN:
-            gaps_append(
-                BssGap(
-                    offset=frontier,
-                    size=ev - frontier,
-                    before=frontier_name,
-                    after=bss_entry.name,
+        gap_size = ev - frontier
+        if gap_size > 0:
+            uncovered += gap_size
+            if gap_size >= _BSS_GAP_BYTES_MIN:
+                gaps_append(
+                    BssGap(
+                        offset=frontier,
+                        size=gap_size,
+                        before=frontier_name,
+                        after=bss_entry.name,
+                    )
                 )
-            )
         end = ev + bss_entry.size_hint
         if end > frontier:
             frontier, frontier_name = end, bss_entry.name
-        hi = min(end, bss_end)
-        if ev > cov_hi:
-            cov_bytes += hi - ev
-            cov_hi = hi
-        elif hi > cov_hi:
-            cov_bytes += hi - cov_hi
-            cov_hi = hi
 
-    report.coverage_bytes = cov_bytes
-
+    report.coverage_bytes = min(frontier, bss_end) - first.va - uncovered
     return report

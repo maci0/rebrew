@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Reuse numeric buffers to count sparse data bytes and avoid copying sorted BSS entries when locating gaps.
 - **Perf:** Create one list per declaration group and scan static offsets once per mixed linkage group.
 - **Perf:** Locate binary drift with logarithmically many prefix probes and no byte-slice copies.
 - **Perf:** Limit retained contract parse trees to potential typedef sources and resolve aliases in place per translation unit.

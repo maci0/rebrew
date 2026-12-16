@@ -3050,6 +3050,15 @@ class TestMergedSpanBytes:
                 for section in (None, (0, 50000), (1000, 20000)):
                     assert merged_span_bytes(ranges, section) == _scalar(ranges, section)
 
+    def test_disjoint_gap_sum_exceeds_signed_lane(self) -> None:
+        low, high = -(1 << 63), (1 << 63) - 1
+        spans = [(high - 3, high), (-2, 1), (low, low + 3), (0, 3)] * 1024
+        original = spans.copy()
+        assert merged_span_bytes(spans) == 11
+        assert merged_span_bytes(spans, (low + 1, high - low - 2)) == 9
+        assert spans == original
+        assert merged_span_bytes([(low, high)] * 4096) == (1 << 64) - 1
+
     def test_numpy_lane_int64_extremes_do_not_wrap(self) -> None:
         """Gaps at opposite int64 extremes stay exact, never wrap negative.
 
