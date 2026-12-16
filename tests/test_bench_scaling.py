@@ -44,6 +44,7 @@ class TestScaling:
             "PERFORMANCE_FOLLOWUP",
             "PERFORMANCE_100B",
             "PERFORMANCE_CONTRACTS",
+            "PERFORMANCE_JSON",
         ],
     )
     def test_offline_report(self, tmp_path: Path, study: str) -> None:

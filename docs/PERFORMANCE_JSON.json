@@ -1,0 +1,1198 @@
+{
+  "build_mode": "standard",
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41 3.15.2 (main, Nov 11 2026, 00:19:20) [Clang 23.1.3 ]",
+  "baseline": "68d7466c7",
+  "candidate": "f87513911abbb716710961c0e5036b77510673d9 (modified sources)",
+  "results": [
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 1,
+      "before": {
+        "first_wall_ns": 73577,
+        "cpu_ns": [
+          72115,
+          55173,
+          49442,
+          56135,
+          57067,
+          55864,
+          62407,
+          66163,
+          71884
+        ],
+        "wall_ns": [
+          80210,
+          60634,
+          55123,
+          62798,
+          62768,
+          62026,
+          70853,
+          74770,
+          80460
+        ],
+        "rss_kib": 23212,
+        "peak_bytes": 1102,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 1,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 66775,
+        "cpu_ns": [
+          113883,
+          56706,
+          53950,
+          64209,
+          258632,
+          53259,
+          51597,
+          61133,
+          60382
+        ],
+        "wall_ns": [
+          121788,
+          65202,
+          59821,
+          70612,
+          264996,
+          60453,
+          56716,
+          67436,
+          67266
+        ],
+        "rss_kib": 23216,
+        "peak_bytes": 1102,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 10,
+      "after": {
+        "first_wall_ns": 70362,
+        "cpu_ns": [
+          75561,
+          48581,
+          45665,
+          40466,
+          35516,
+          35646,
+          40555,
+          53590,
+          44924
+        ],
+        "wall_ns": [
+          83065,
+          54451,
+          50695,
+          44974,
+          39234,
+          39794,
+          45395,
+          58390,
+          52508
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 1114,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 68459,
+        "cpu_ns": [
+          83356,
+          51066,
+          45645,
+          39945,
+          45756,
+          42319,
+          42188,
+          61063,
+          61765
+        ],
+        "wall_ns": [
+          92783,
+          58399,
+          50866,
+          43442,
+          49983,
+          45565,
+          45375,
+          68668,
+          96501
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 1114,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 100,
+      "before": {
+        "first_wall_ns": 65472,
+        "cpu_ns": [
+          79779,
+          60933,
+          52398,
+          45034,
+          42098,
+          62567,
+          59841,
+          49091,
+          55754
+        ],
+        "wall_ns": [
+          86712,
+          68097,
+          59271,
+          50245,
+          47089,
+          71694,
+          65753,
+          54582,
+          61646
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 1226,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 341058,
+        "cpu_ns": [
+          136685,
+          641658,
+          200013,
+          65793,
+          151463,
+          199532,
+          60162,
+          178854,
+          66475
+        ],
+        "wall_ns": [
+          147596,
+          653271,
+          206245,
+          71855,
+          162093,
+          208120,
+          66264,
+          188082,
+          73358
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 1226,
+        "live_bytes": 56,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 1000,
+      "after": {
+        "first_wall_ns": 77735,
+        "cpu_ns": [
+          80310,
+          67215,
+          59440,
+          68588,
+          66815,
+          72796,
+          71253,
+          64531,
+          70751
+        ],
+        "wall_ns": [
+          87975,
+          74379,
+          65734,
+          74770,
+          76353,
+          79759,
+          78878,
+          70442,
+          76913
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 2499,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 1,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 71103,
+        "cpu_ns": [
+          102882,
+          72234,
+          60393,
+          73056,
+          66665,
+          58359,
+          76423,
+          68559,
+          57027
+        ],
+        "wall_ns": [
+          153367,
+          79549,
+          65152,
+          81001,
+          72966,
+          64169,
+          82073,
+          75541,
+          62216
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 2499,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 10000,
+      "before": {
+        "first_wall_ns": 154930,
+        "cpu_ns": [
+          108211,
+          94626,
+          96491,
+          85550,
+          81562,
+          89767,
+          94316,
+          97032,
+          88125
+        ],
+        "wall_ns": [
+          115056,
+          103684,
+          102942,
+          91532,
+          86112,
+          96681,
+          102122,
+          105367,
+          93224
+        ],
+        "rss_kib": 23280,
+        "peak_bytes": 21054,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 105216,
+        "cpu_ns": [
+          93204,
+          87552,
+          87133,
+          107821,
+          114423,
+          92132,
+          96770,
+          89447,
+          96150
+        ],
+        "wall_ns": [
+          98665,
+          93535,
+          93615,
+          114494,
+          163306,
+          98774,
+          104155,
+          95078,
+          102231
+        ],
+        "rss_kib": 23408,
+        "peak_bytes": 21054,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 1,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 100000,
+      "after": {
+        "first_wall_ns": 583432,
+        "cpu_ns": [
+          366383,
+          428389,
+          332681,
+          348431,
+          398734,
+          370380,
+          417579,
+          417479,
+          372635
+        ],
+        "wall_ns": [
+          373700,
+          438300,
+          341589,
+          355665,
+          404627,
+          378108,
+          423082,
+          425486,
+          380321
+        ],
+        "rss_kib": 23408,
+        "peak_bytes": 206454,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 2,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 449100,
+        "cpu_ns": [
+          423038,
+          349160,
+          356815,
+          254043,
+          377714,
+          395558,
+          394787,
+          404494,
+          755840
+        ],
+        "wall_ns": [
+          429354,
+          356717,
+          361957,
+          258093,
+          384630,
+          402583,
+          401841,
+          411039,
+          763709
+        ],
+        "rss_kib": 23408,
+        "peak_bytes": 206454,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 1,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 1000000,
+      "before": {
+        "first_wall_ns": 4151266,
+        "cpu_ns": [
+          4066435,
+          4117169,
+          3984301,
+          4211907,
+          3858527,
+          4106640,
+          4255728,
+          4449279,
+          3674183
+        ],
+        "wall_ns": [
+          4073171,
+          4125759,
+          3993391,
+          4219965,
+          3868377,
+          4113236,
+          4264308,
+          4458241,
+          3682790
+        ],
+        "rss_kib": 25584,
+        "peak_bytes": 2060454,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 3332,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      },
+      "after": {
+        "first_wall_ns": 4614653,
+        "cpu_ns": [
+          4357478,
+          3879396,
+          4112120,
+          3863056,
+          3610585,
+          3804075,
+          3918199,
+          3852797,
+          3822650
+        ],
+        "wall_ns": [
+          4364085,
+          3886581,
+          4120839,
+          3871753,
+          3619351,
+          3811872,
+          3926706,
+          3862105,
+          3876222
+        ],
+        "rss_kib": 25176,
+        "peak_bytes": 1554837,
+        "live_bytes": 152,
+        "live_blocks": 4,
+        "minor_faults": 2458,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 0,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 10000000,
+      "after": {
+        "first_wall_ns": 146310364,
+        "cpu_ns": [
+          43310948,
+          32432055,
+          31563035,
+          31489378,
+          31411161,
+          26483429,
+          25213922,
+          29442639,
+          41648184
+        ],
+        "wall_ns": [
+          43319614,
+          32451381,
+          31571435,
+          31498018,
+          31418600,
+          26490409,
+          25221546,
+          29450066,
+          41656218
+        ],
+        "rss_kib": 34800,
+        "peak_bytes": 12554869,
+        "live_bytes": 56,
+        "live_blocks": 1,
+        "minor_faults": 2609,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      },
+      "before": {
+        "first_wall_ns": 46106247,
+        "cpu_ns": [
+          43260714,
+          42767074,
+          42352180,
+          41490482,
+          43077372,
+          40485367,
+          42314810,
+          41759054,
+          42275407
+        ],
+        "wall_ns": [
+          43268379,
+          42774825,
+          42359969,
+          41498236,
+          43085105,
+          40492896,
+          42321677,
+          41766519,
+          42293655
+        ],
+        "rss_kib": 44272,
+        "peak_bytes": 20600454,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 44971,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 1,
+        "stacks_ns": {}
+      }
+    },
+    {
+      "case": "json",
+      "unit": "ASCII payload bytes",
+      "n": 100000000,
+      "before": {
+        "first_wall_ns": 1213945070,
+        "cpu_ns": [
+          483415568,
+          421298129,
+          427325243,
+          434566028,
+          515277463,
+          440082026,
+          434822958,
+          479966875,
+          603051827
+        ],
+        "wall_ns": [
+          483567288,
+          421330220,
+          427336179,
+          434588256,
+          555103772,
+          440664585,
+          435129008,
+          480008966,
+          603083272
+        ],
+        "rss_kib": 232344,
+        "peak_bytes": 206000454,
+        "live_bytes": 88,
+        "live_blocks": 2,
+        "minor_faults": 452656,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 43,
+        "stacks_ns": {
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.encode;JSONEncoder.iterencode": 250329542,
+          "_json_output.<locals>.run;json_print": 156057305,
+          "_json_output.<locals>.run": 8101892,
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.encode": 20177,
+          "_json_output.<locals>.run;json_print;dumps": 15109,
+          "_json_output.<locals>.run;json_print;BufferedIncrementalDecoder.reset": 11211,
+          "_json_output.<locals>.run;json_print;_json_output.<locals>.Sink.write": 8565,
+          "_json_output.<locals>.run;_json_output.<locals>.Sink.write": 7745,
+          "_json_output.<locals>.run;_RedirectStream.__exit__": 5301,
+          "_json_output.<locals>.run;_RedirectStream.__enter__": 5261,
+          "_json_output.<locals>.run;json_print;BufferedIncrementalDecoder.reset;IncrementalDecoder.reset": 2735,
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.__init__": 2254,
+          "_json_output.<locals>.run;_RedirectStream.__init__": 1653
+        }
+      },
+      "after": {
+        "first_wall_ns": 485570760,
+        "cpu_ns": [
+          890988241,
+          465756058,
+          425149067,
+          443718609,
+          432785888,
+          782772650,
+          452615568,
+          434635766,
+          433631874
+        ],
+        "wall_ns": [
+          891227465,
+          465771263,
+          425173503,
+          443746523,
+          432796769,
+          782805787,
+          452657602,
+          434883603,
+          433689470
+        ],
+        "rss_kib": 132336,
+        "peak_bytes": 116919619,
+        "live_bytes": 152,
+        "live_blocks": 4,
+        "minor_faults": 565787,
+        "major_faults": 0,
+        "in_blocks": 0,
+        "out_blocks": 0,
+        "switches": 27,
+        "stacks_ns": {
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.encode;JSONEncoder.iterencode": 282756107,
+          "_json_output.<locals>.run;json_print": 165132173,
+          "_json_output.<locals>.run": 8244387,
+          "_json_output.<locals>.run;json_print;_json_output.<locals>.Sink.write": 1304365,
+          "_json_output.<locals>.run;json_print;BufferedIncrementalDecoder.reset": 1042831,
+          "_json_output.<locals>.run;json_print;BufferedIncrementalDecoder.reset;IncrementalDecoder.reset": 344312,
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.encode": 47299,
+          "_json_output.<locals>.run;json_print;dumps": 45616,
+          "_json_output.<locals>.run;_json_output.<locals>.Sink.write": 5720,
+          "_json_output.<locals>.run;_RedirectStream.__enter__": 5631,
+          "_json_output.<locals>.run;_RedirectStream.__exit__": 4879,
+          "_json_output.<locals>.run;json_print;dumps;JSONEncoder.__init__": 2094,
+          "_json_output.<locals>.run;_RedirectStream.__init__": 1613
+        }
+      }
+    }
+  ],
+  "implementation": "c0937f9aa",
+  "equivalent_base": "1a18322da",
+  "notes": {
+    "json": "ASCII payload in 100-byte strings. The sink counts UTF-8 bytes without retaining them. The apparent slowdown at 100 bytes did not repeat across nine worker pairs."
+  },
+  "repeat_100": [
+    {
+      "label": "before",
+      "idx": 0,
+      "cpu_ns": [
+        72224,
+        58228,
+        61986,
+        65733,
+        59952,
+        58830,
+        64691,
+        50074,
+        65271
+      ],
+      "wall_ns": [
+        77525,
+        64571,
+        69700,
+        73848,
+        65092,
+        64131,
+        70943,
+        55013,
+        71363
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 0,
+      "cpu_ns": [
+        123000,
+        41808,
+        57478,
+        51927,
+        63338,
+        60303,
+        57026,
+        54852,
+        55654
+      ],
+      "wall_ns": [
+        129683,
+        47068,
+        65733,
+        58289,
+        70482,
+        67246,
+        62587,
+        60643,
+        60794
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 1,
+      "cpu_ns": [
+        70371,
+        57326,
+        103673,
+        49502,
+        72977,
+        103843,
+        67255,
+        55423,
+        54201
+      ],
+      "wall_ns": [
+        76984,
+        63969,
+        110367,
+        55204,
+        78597,
+        110897,
+        74028,
+        61876,
+        59852
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 1,
+      "cpu_ns": [
+        61835,
+        116046,
+        53831,
+        96189,
+        55374,
+        64460,
+        63258,
+        58980,
+        63900
+      ],
+      "wall_ns": [
+        67657,
+        122289,
+        58920,
+        102823,
+        59271,
+        71474,
+        69661,
+        65142,
+        70552
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 2,
+      "cpu_ns": [
+        124833,
+        127157,
+        69210,
+        110636,
+        96601,
+        61635,
+        95187,
+        134661,
+        57568
+      ],
+      "wall_ns": [
+        132147,
+        133971,
+        74058,
+        116007,
+        101009,
+        67667,
+        101119,
+        141315,
+        62907
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 2,
+      "cpu_ns": [
+        81733,
+        102902,
+        87933,
+        98212,
+        48721,
+        52078,
+        56826,
+        49241,
+        56776
+      ],
+      "wall_ns": [
+        88546,
+        111218,
+        93535,
+        103985,
+        53100,
+        57818,
+        62667,
+        54612,
+        61415
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 3,
+      "cpu_ns": [
+        79158,
+        52518,
+        40315,
+        38081,
+        73267,
+        43451,
+        42458,
+        44223,
+        48901
+      ],
+      "wall_ns": [
+        87694,
+        56756,
+        44975,
+        42239,
+        78096,
+        47870,
+        46126,
+        48300,
+        53339
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 3,
+      "cpu_ns": [
+        83476,
+        56456,
+        50735,
+        60233,
+        49954,
+        53750,
+        50885,
+        47248,
+        98012
+      ],
+      "wall_ns": [
+        93154,
+        62757,
+        55714,
+        66224,
+        53921,
+        58580,
+        54692,
+        51206,
+        103784
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 4,
+      "cpu_ns": [
+        76182,
+        46567,
+        43842,
+        44624,
+        41277,
+        71594,
+        40455,
+        57096,
+        48650
+      ],
+      "wall_ns": [
+        82755,
+        51687,
+        48191,
+        49132,
+        44895,
+        74419,
+        45425,
+        62397,
+        53039
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 4,
+      "cpu_ns": [
+        81522,
+        52769,
+        44172,
+        35426,
+        43251,
+        38702,
+        37420,
+        38381,
+        54792
+      ],
+      "wall_ns": [
+        88386,
+        57448,
+        47208,
+        39524,
+        48792,
+        42620,
+        41197,
+        41578,
+        60092
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 5,
+      "cpu_ns": [
+        73978,
+        53540,
+        58148,
+        59210,
+        53440,
+        59141,
+        58479,
+        53530,
+        97763
+      ],
+      "wall_ns": [
+        80661,
+        58609,
+        63319,
+        64460,
+        59090,
+        64611,
+        63980,
+        58740,
+        104556
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 5,
+      "cpu_ns": [
+        71584,
+        57487,
+        60484,
+        53740,
+        47027,
+        56756,
+        56425,
+        87863,
+        47970
+      ],
+      "wall_ns": [
+        78767,
+        62567,
+        65502,
+        58620,
+        51596,
+        61926,
+        61876,
+        94297,
+        53740
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 6,
+      "cpu_ns": [
+        75941,
+        50344,
+        50124,
+        55594,
+        66825,
+        53330,
+        50383,
+        48471,
+        44062
+      ],
+      "wall_ns": [
+        81793,
+        56016,
+        54943,
+        61335,
+        74189,
+        58950,
+        55294,
+        54252,
+        49693
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 6,
+      "cpu_ns": [
+        57237,
+        51306,
+        40245,
+        42730,
+        41317,
+        40565,
+        43781,
+        42479,
+        42529
+      ],
+      "wall_ns": [
+        63169,
+        56465,
+        44554,
+        47749,
+        47018,
+        43742,
+        48070,
+        46827,
+        47830
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 7,
+      "cpu_ns": [
+        72245,
+        57458,
+        49141,
+        63068,
+        61875,
+        42239,
+        865805,
+        75361,
+        148387
+      ],
+      "wall_ns": [
+        78617,
+        64631,
+        53941,
+        68458,
+        66374,
+        45465,
+        870419,
+        79829,
+        154089
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 7,
+      "cpu_ns": [
+        93975,
+        110837,
+        67596,
+        93855,
+        74529,
+        73817,
+        82755,
+        80089,
+        74749
+      ],
+      "wall_ns": [
+        100879,
+        118212,
+        72636,
+        101490,
+        79749,
+        79960,
+        89126,
+        85139,
+        80371
+      ]
+    },
+    {
+      "label": "before",
+      "idx": 8,
+      "cpu_ns": [
+        102080,
+        80399,
+        77094,
+        150080,
+        152023,
+        73768,
+        81881,
+        122518,
+        105035
+      ],
+      "wall_ns": [
+        110116,
+        87884,
+        82885,
+        5412561,
+        158937,
+        79800,
+        933287,
+        5590624,
+        4286684
+      ]
+    },
+    {
+      "label": "after",
+      "idx": 8,
+      "cpu_ns": [
+        84678,
+        80820,
+        101680,
+        98003,
+        98444,
+        103904,
+        119533,
+        107431,
+        113982
+      ],
+      "wall_ns": [
+        91401,
+        87474,
+        110176,
+        2527097,
+        5077328,
+        5098547,
+        5506541,
+        4389782,
+        5785182
+      ]
+    }
+  ],
+  "guild_output_check": {
+    "target": "Europa1400Gold_TL.exe",
+    "label": "bounded",
+    "idx": 0,
+    "exit": 1,
+    "wall_ms": 93437.59,
+    "cpu_ms": 90831.46,
+    "rss_kib": 5175140,
+    "stdout_bytes": 1912513288,
+    "sha256": "c6c5ea0bd5d8fd9908f9e9eed7232b2e3396076e915fe00888967efbbee90e23",
+    "limit_gib": 7
+  }
+}

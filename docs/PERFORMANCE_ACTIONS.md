@@ -195,6 +195,37 @@ changes overall RSS. Producing a document this large under 3 GiB remains
 unverified. Streaming would need to preserve JSON fallback handling and
 avoid emitting partial results on an encoding failure.
 
+## Large JSON writes
+
+A second pass on the same Guild report isolated an extra allocation on
+stdout. After serialization succeeds, the CLI now writes large documents
+to standard piped UTF-8 or ASCII streams in chunks of 262,144 characters.
+The JSON encoder escapes non-ASCII characters. Splitting the ASCII text
+bounds transient encoding storage without bypassing newline translation
+or changing the fallback for sets, surrogate escapes or non-finite numbers.
+Other encodings, custom writers and terminals keep their previous path.
+Serialization itself still needs space proportional to the output.
+
+The [write study](PERFORMANCE_JSON.json) uses the same 7 GiB limit,
+target, command and digest check as the preceding Guild run. Peak RSS
+fell from 7,038,232 to 5,175,140 KiB (−1,863,092 KiB, −26.5%). The
+1,912,513,288 output bytes, SHA-256 and exit code were unchanged. The
+timing of this single comparison includes machine load and pipe drainage.
+
+The synthetic worker writes a list of ASCII strings up to 100 bytes each
+through a real text wrapper to a counting sink. It checks the complete
+encoded length including the trailing newline. At 100 million payload
+bytes, peak traced memory fell from 206.00 to 116.92 MB (−43.2%). Worker
+RSS fell from 232,344 to 132,336 KiB. Median CPU was 440.1 vs 443.7 ms
+over nine calls, inconclusive. The apparent slowdown at 100 bytes
+(55.8 vs 151.5 µs) occurred below the chunk threshold. Alternating nine
+fresh pairs of workers at that size produced medians of 62.0 vs 57.0 µs
+across the worker medians, also inconclusive. Accept for memory only.
+
+The raw candidate label refers to local base `f87513911`, the same Git
+tree as `1a18322da`. The output implementation is in `c0937f9aa`. Reproduce
+the synthetic study on CPU 2 with the command below.
+
 ## Reproduce the scaling studies
 
 Use a clean checkout containing the benchmark tools and the frozen
@@ -214,6 +245,11 @@ prev=$(mktemp -d)
 git archive 55ee858a4 src | tar -xC "$prev"
 taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$prev" \
   --revision 55ee858a4 --cases contracts >build/repeat-contracts.json
+output_base=$(mktemp -d)
+git archive 68d7466c7 src | tar -xC "$output_base"
+taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$output_base" \
+  --revision 68d7466c7 --cases json >build/repeat-json.json
+.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_JSON.json build/performance-json.html
 .venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_100B.json build/performance-100b.html
 .venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_CONTRACTS.json build/performance-contracts.html
 .venv/bin/python tools/plot_actions.py docs/PERFORMANCE_ACTIONS.tsv docs/PERFORMANCE_FIXTURES.tsv \
