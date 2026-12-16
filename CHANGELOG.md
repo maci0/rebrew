@@ -3,6 +3,7 @@
 - **Perf:** Sparse data sections use one temporary segment per gap. Coverage documents and live snapshots spend less time converting and validating cells.
 - **Perf:** Index fallback prototypes after a missing name, filter conflicting bindings in one pass and reuse metadata snapshots across files in a rename.
 - **Perf:** Reuse the public symbol index when comparing functions with different calling convention decorations in one COFF object.
+- **Fixed:** Benchmark checks distinguish caller wakeup costs from work still running and detect unwaited children on Linux kernels without per-task child lists.
 
 ## [6.158.0] - 2026-12-16
 

@@ -1106,9 +1106,34 @@ def _unwaited_child_count() -> int:
     if tasks:
         pids: set[int] = set()
         for task in tasks:
-            with contextlib.suppress(OSError, ValueError):
+            try:
                 pids.update(int(tok) for tok in (task / "children").read_text().split())
-        return len(pids)
+            except OSError, ValueError:
+                break
+        else:
+            return len(pids)
+        # Some Linux kernels expose task directories without the children
+        # file. Avoid a process table walk when there is nothing to count.
+        import os
+
+        try:
+            os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return 0
+        except AttributeError, OSError:
+            pass
+        try:
+            parent = str(os.getpid()).encode()
+            for entry in Path("/proc").iterdir():
+                if entry.name.isdecimal():
+                    with contextlib.suppress(OSError, IndexError):
+                        # The process name in parentheses can contain spaces and ')'.
+                        fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+                        if fields[1] == parent:
+                            pids.add(int(entry.name))
+            return len(pids)
+        except OSError:
+            pass
     try:
         import os
 
@@ -1202,9 +1227,9 @@ _SETTLE_BURN_SHARE = 0.25
 def _settle_cpu_rate() -> float:
     """Process CPU seconds advancing per wall second of main-thread sleep.
 
-    The calling thread sleeps, so it burns ~0 CPU itself: any advance is
-    a *different* thread still running after the timed clocks stopped.
-    Sleeping (not polling) keeps the probe itself out of the figure.
+    Subtract the caller's thread clock. On a busy host even the sleep
+    and wakeup can use a substantial fraction of one short slice. Only
+    CPU consumed by other threads indicates work past the timed clocks.
 
     The rate is the *maximum* per-slice rate over the window, not the
     window average: a primed-pool handoff that burns ~1 ms past the
@@ -1222,13 +1247,15 @@ def _settle_cpu_rate() -> float:
     slices = max(1, round(_SETTLE_SECONDS / _SETTLE_SLICE_SECONDS))
     rate = 0.0
     for _ in range(slices):
+        caller_start = time.thread_time_ns()
         cpu_start = time.process_time_ns()
         wall_start = time.perf_counter_ns()
         time.sleep(_SETTLE_SLICE_SECONDS)
-        advance = (time.process_time_ns() - cpu_start) / 1e9
-        wall = (time.perf_counter_ns() - wall_start) / 1e9
+        advance = time.process_time_ns() - cpu_start
+        caller = time.thread_time_ns() - caller_start
+        wall = time.perf_counter_ns() - wall_start
         if wall > 0:
-            rate = max(rate, advance / wall)
+            rate = max(rate, (advance - caller) / wall)
     return rate
 
 
