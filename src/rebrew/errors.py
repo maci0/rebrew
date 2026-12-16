@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from rebrew.coverage.toml import CoverageTomlError as CoverageTomlError
     from rebrew.decompiler import KunaNoBodyError as KunaNoBodyError
     from rebrew.decompiler import KunaProcessError as KunaProcessError
+    from rebrew.decompiler import RadareProjectError as RadareProjectError
     from rebrew.decompme import DecompmeError as DecompmeError
     from rebrew.decompme import DecompmeErrorKind as DecompmeErrorKind
     from rebrew.doctor import LibIndexUnavailable as LibIndexUnavailable
@@ -371,6 +372,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "UnboundVaError": ("rebrew.verify.test", "UnboundVaError"),
     "CoverageTomlError": ("rebrew.coverage.toml", "CoverageTomlError"),
     "ProjectCoverageError": ("rebrew.coverage.project", "ProjectCoverageError"),
+    "RadareProjectError": ("rebrew.decompiler", "RadareProjectError"),
     "VendorError": ("rebrew.library.vendor", "VendorError"),
     "WiboError": ("rebrew.wibo", "WiboError"),
     "WorkspaceConfigError": ("rebrew.workspace.config", "WorkspaceConfigError"),
@@ -489,6 +491,7 @@ __all__ = [
     "PdbExportError",
     "ProjectArchiveError",
     "ProjectCoverageError",
+    "RadareProjectError",
     "RebrewError",
     "RecompileError",
     "RecompileErrorKind",
