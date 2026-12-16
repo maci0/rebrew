@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Perf:** Sparse data sections use one temporary segment per gap. Coverage documents and live snapshots spend less time converting and validating cells.
+- **Perf:** Index fallback prototypes after a missing name, filter conflicting bindings in one pass and reuse metadata snapshots across files in a rename.
 
 ## [6.158.0] - 2026-12-16
 

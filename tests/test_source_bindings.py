@@ -209,6 +209,32 @@ class TestSourceBindings:
         with strict_bindings(), pytest.raises(BindingConflictError, match="metadata names"):
             read_source_bindings(source, metadata_dir=tmp_path)
 
+    def test_conflict_filter_keeps_neighbors_and_data_at_same_address(self, tmp_path: Path) -> None:
+        from rebrew.metadata.bindings import binding_conflicts
+
+        text = "".join(
+            f"/* ADDRESS: S 0x{va:x} */\nint f{va}(void) {{ return 0; }}\n"
+            for va in reversed(range(4096, 4102))
+        )
+        rows = {
+            ("S", va): {"file": "f.c", "name": f"f{va}" if va % 2 else "old", "kind": "FUNCTION"}
+            for va in range(4096, 4102)
+        }
+        data = {"file": "f.c", "name": "g", "kind": "DATA"}
+        with binding_conflicts() as skipped:
+            result = source_bindings(
+                text,
+                tmp_path / "f.c",
+                "S",
+                None,
+                tmp_path,
+                function_entries=rows,
+                data_entries={("S", 4096): data},
+                preloaded_data_rows=[("S", 4096, data)],
+            )
+        assert [row.name for row in result] == ["f4101", "f4099", "f4097", "g"]
+        assert skipped == {("S", 4096), ("S", 4098), ("S", 4100)}
+
     def test_old_store_schema_has_no_reader(self, tmp_path: Path) -> None:
         source = tmp_path / "f.c"
         source.write_text("int f(void) { return 0; }\n")
@@ -524,6 +550,25 @@ class TestIdentityOnlyScan:
 
 
 class TestFallbackDefinitionPrototypes:
+    def test_missing_names_do_not_hide_a_later_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("rebrew.c_syntax.parser.function_signatures", lambda text: {})
+        rows = {
+            ("TL", i): {"file": "x.c", "kind": "FUNCTION", "name": name}
+            for i, name in enumerate(("gone", "gone_too", "present"), 4096)
+        }
+        result = source_bindings(
+            "int present (void) {\n    return 0;\n}\n",
+            tmp_path / "x.c",
+            "TL",
+            None,
+            tmp_path,
+            function_entries=rows,
+            data_entries={},
+        )
+        assert [row.prototype for row in result] == ["", "", "int present (void)"]
+
     def test_finds_brace_after_blank_lines_without_accepting_declarations(
         self, tmp_path: Path
     ) -> None:

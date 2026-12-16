@@ -2914,3 +2914,36 @@ class TestRenamePathIndex:
         added = _src(tmp_path, "new.c", "int another;\n")
         _patch_sources(monkeypatch, [*files, added])
         assert rename_ops._Project(_cfg(tmp_path)).path_for_stored("new.c") == added
+
+    def test_annotations_reuse_stores_without_exposing_shared_mappings(
+        self, tmp_path: Path
+    ) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.metadata.data import save_data_metadata
+        from rebrew.metadata.functions import save_metadata
+
+        files = [_src(tmp_path, f"f{i}.c", f"int f{i}(void) {{ return {i}; }}\n") for i in range(8)]
+        save_metadata(
+            tmp_path,
+            {
+                ("TL", 4096 + i): {"file": path.name, "name": f"f{i}", "kind": "FUNCTION"}
+                for i, path in enumerate(files)
+            },
+        )
+        save_data_metadata(
+            tmp_path, {("TL", 8192): {"file": files[0].name, "name": "g"}}, expected_hash=None
+        )
+        cfg: Any = _cfg(tmp_path)
+        project = rename_ops._Project(cfg)
+
+        def bound(path: Path) -> set[str]:
+            project.function_rows().clear()
+            project.data_rows().clear()
+            return {row.name for row in project.annotations(path)}
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(bound, files))
+        assert results == [{"g", "f0"}, *[{f"f{i}"} for i in range(1, 8)]]
+        assert len(project.function_rows()) == len(files)
+        assert len(project.data_rows()) == 1

@@ -467,8 +467,7 @@ class _Project:
         # Guards every lazy cache above: one _Project shared across pool
         # workers (coverage report copies context into threads) otherwise
         # races check-then-store on _parsed/_annotations/_token_paths and
-        # the row/index builders. RLock: annotations() re-enters via
-        # data_rows()/function_rows() while holding it.
+        # the row/index builders. modules() re-enters via annotations().
         self._lock = threading.RLock()
 
     @property
@@ -525,15 +524,10 @@ class _Project:
         if path not in self._annotations:
             from rebrew.metadata.data import data_file_index, data_rows_for_path
 
-            # Live cache, not the public copy: data_file_index keys its
-            # cache on id(entries), so a fresh copy per file would miss
-            # every time. Caller holds _lock (RLock via annotations()).
-            data_rows = self.data_rows()
-            if self._data_rows is not None:
-                data_rows = self._data_rows
-            function_rows = self.function_rows()
-            if self._function_rows is not None:
-                function_rows = self._function_rows
+            # Both file indexes key on snapshot identity. Use the locked
+            # originals without making discarded whole-store copies per file.
+            data_rows = self._data_rows_locked()
+            function_rows = self._function_rows_locked()
             if self._data_index is None:
                 self._data_index = data_file_index(
                     self._metadata_dir, data_entries=data_rows, copy=False
@@ -549,27 +543,29 @@ class _Project:
             )
         return self._annotations[path]
 
-    def data_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
-        with self._lock:
-            if self._data_rows is None:
-                from rebrew.metadata.data import load_data_metadata
+    def _data_rows_locked(self) -> dict[tuple[str, int], dict[str, Any]]:
+        if self._data_rows is None:
+            from rebrew.metadata.data import load_data_metadata
 
-                self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
-            # Shallow copy: pool workers share this _Project, and returning
-            # the live cache lets one worker's pop/update corrupt every
-            # other worker's iteration. Row dicts stay shared (planned
-            # reads never mutate them); internal index builders use
-            # _data_rows directly so their id-keyed caches stay stable.
-            return dict(self._data_rows)
+            self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
+        return self._data_rows
+
+    def _function_rows_locked(self) -> dict[tuple[str, int], dict[str, Any]]:
+        if self._function_rows is None:
+            from rebrew.metadata.functions import load_metadata
+
+            self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
+        return self._function_rows
+
+    def data_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
+        # Workers may change their own mapping. Planned reads share row contents.
+        with self._lock:
+            return dict(self._data_rows_locked())
 
     def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
         """Function rows loaded once per project (planned reads never mutate)."""
         with self._lock:
-            if self._function_rows is None:
-                from rebrew.metadata.functions import load_metadata
-
-                self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
-            return dict(self._function_rows)
+            return dict(self._function_rows_locked())
 
     def stored_file(self, path: Path) -> str:
         # Memoized: identity_file resolves and relativizes per call, and
@@ -613,7 +609,7 @@ class _Project:
         if self._data_modules_by_file is None:
             by_file: dict[str, set[str]] = {}
             mod_key_cache: dict[str, str] = {}
-            for (module, _va), row in self.data_rows().items():
+            for (module, _va), row in self._data_rows_locked().items():
                 stored = str(row.get("file") or "")
                 if not stored:
                     continue

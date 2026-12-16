@@ -1362,9 +1362,7 @@ class _DefinitionPrototypes:
             text = ""
         self._lines = split_source_lines(text)
         self._found = function_signatures(text) if text else {}
-        # Joined/indexed once, lazily: ``_line_signature`` used to re-join
-        # and rescan the whole file per missing name (O(names x lines)).
-        self._joined: str | None = None
+        self._first_probe = True
         self._by_name: dict[str, list[int]] | None = None
 
     def get(self, name: str) -> str:
@@ -1377,20 +1375,18 @@ class _DefinitionPrototypes:
 
     def _line_signature(self, name: str) -> str:
         lines = self._lines
-        # A line matches only through "name(" or "name (" (one space before
-        # the parenthesis is dropped), so without either the scan finds none.
-        if self._joined is None:
-            self._joined = "\n".join(lines)
-        text = self._joined
-        if f"{name}(" not in text and f"{name} (" not in text:
-            return ""
-        # Candidate lines are indexed once per file below (see _by_name), so
-        # only lines whose pre-paren tokens include *name* are visited.
         if self._by_name is None:
+            # One absent name need not build the index. Further misses must
+            # use it, even if every stored name is stale.
+            if self._first_probe:
+                self._first_probe = False
+                text = "\n".join(lines)
+                if f"{name}(" not in text and f"{name} (" not in text:
+                    return ""
             by_name: dict[str, list[int]] = {}
             for pos, raw_line in enumerate(lines):
                 stripped_line = raw_line.strip()
-                if stripped_line.endswith(";"):
+                if "(" not in stripped_line or stripped_line.endswith(";"):
                     continue
                 head = stripped_line.split("(", 1)[0]
                 for token in head.replace("*", " ").split():
@@ -2356,7 +2352,7 @@ def source_bindings(
     rel_to_meta_cache: str | None = relative_path
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
-    skipped: set[tuple[str, int, bool]] = set()
+    skipped: dict[tuple[str, int, bool], int] = {}
     history_funcs: tuple[Any, Any] | None = None
     for anchor in anchors:
         amod = anchor.module
@@ -2491,9 +2487,10 @@ def source_bindings(
                 _record_conflict(existing.module, anchor.va)
                 if _STRICT_BINDINGS.get():
                     raise BindingConflictError(message, module=existing.module, va=anchor.va)
-                rows.remove(existing)
+                # Filter once after the walk. Repeated list.remove compared
+                # every field of preceding bindings for each conflict.
+                skipped[key] = id(existing)
                 del indexed[key]
-                skipped.add(key)
                 continue
             if not existing.name:
                 existing.name = anchor.name
@@ -2582,6 +2579,9 @@ def source_bindings(
         rows.append(ann)
         if ann.is_data:
             data_rows.setdefault((ann.module, ann.va), []).append(ann)
+    if skipped:
+        excluded = set(skipped.values())
+        rows = [row for row in rows if id(row) not in excluded]
     return sorted(rows, key=lambda a: (a.line or 2**31, a.va, a.module))
 
 
