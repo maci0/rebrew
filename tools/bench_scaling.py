@@ -28,6 +28,8 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "preview": ("verified functions after as many inventory starts", 3),
+    "stale": ("unverified functions after as many inventory starts", 3),
     "embedded": ("embedded extents crossing as many claims", 3),
     "linked": ("embedded extents checked against a raw link", 3),
     "replay": ("already merged tails on one head", 3),
@@ -356,6 +358,56 @@ def _objects(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     return run, validate
 
 
+def preview_workload(
+    n: int, root: Path, *, retained: int | None = None, verified: bool = True
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Preview n functions after a long owner and many expired inventory starts."""
+    import hashlib
+
+    import msgspec
+    from bin_util import make_pe
+
+    from rebrew.catalog.inventory import preview_verified_extents
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.functions import save_metadata
+
+    count = n if retained is None else retained
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(b"A" * (count + n)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    base = 0x401000
+    rows = [{"va": base, "size": count + n}]
+    rows.extend({"va": base + i, "size": 1} for i in range(1, count))
+    (src / "function_structure.json").write_bytes(msgspec.json.encode(rows))
+    row: dict[str, Any] = {"status": "EXACT", "size": 1, "kind": "FUNCTION"}
+    if verified:
+        row["verification"] = {
+            "status": "EXACT",
+            "reference_size": "1",
+            "reference_hash": hashlib.sha256(b"A").hexdigest(),
+        }
+    save_metadata(
+        cfg.metadata_dir,
+        {("GAME", base + count + i): row.copy() for i in range(n)},
+        expected_hash=None,
+    )
+
+    def validate(report: Any) -> None:
+        assert report["total"] == len(report["items"]) == n
+        for i, item in enumerate(report["items"]):
+            address = f"0x{base + count + i:x}"
+            assert item["va"] == address
+            if verified:
+                assert item["updates"] == {address: 1, f"0x{base:x}": count + i}
+                assert item["state"] == ("candidate" if i == n - 1 else "review-trailing-code")
+            else:
+                assert item == {"va": address, "state": "unverified", "size": 1}
+
+    return lambda: preview_verified_extents(cfg), validate
+
+
 def retirement_workload(
     n: int, root: Path, *, retained: int | None = None
 ) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -661,6 +713,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
         return embedded_workload(n, root, linked=case == "linked")
     if case == "json":
         return _json_output(n)
+    if case in ("preview", "stale"):
+        return preview_workload(n, root, verified=case == "preview")
     if case == "retire":
         return retirement_workload(n, root)
     if case == "linkage":

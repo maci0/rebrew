@@ -65,7 +65,7 @@ def _validate_merges(merges: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
     """Compare stored byte-match evidence with the target's native inventory."""
-    from bisect import bisect_left, bisect_right
+    from bisect import bisect_left
 
     from rebrew.config import target_module
     from rebrew.formats.binary_loader import PADDING_BYTES, extract_bytes_at_va
@@ -88,10 +88,8 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             raise ValueError("native inventory has duplicate addresses or negative extents")
         rows[va] = inventory_size
     starts = sorted(rows)
-    # Prefix max reach: starts[i] contains va only while some earlier start
-    # reaches va, so scanning back from the predecessor stops at the first
-    # index whose prefix max (largest reach up to i) no longer reaches va.
-    # Interior starts are sorted, so containers stay ascending.
+    # The largest end before a function decides whether it has any
+    # containers, without enumerating them for stale or unchanged rows.
     prefix_reach: list[int] = []
     reach = -1
     for start in starts:
@@ -125,20 +123,20 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             continue
         matched.append((va, row))
     items = []
+    containers: list[int] = []
+    cursor = 0
     for va, row in sorted(matched, key=lambda item: item[0]):
         size = row["size"]
         end = va + size
         old_size = rows.get(va)
-        left, right = bisect_left(starts, va), bisect_left(starts, end)
-        interior = starts[bisect_right(starts, va) : right]
-        containers: list[int] = []
-        scan = left - 1
-        while scan >= 0 and prefix_reach[scan] > va:
-            if starts[scan] + rows[starts[scan]] > va:
-                containers.append(starts[scan])
-            scan -= 1
-        containers.reverse()
-        if old_size == size and not interior and not containers:
+        left = bisect_left(starts, va)
+        first_inside = left + (old_size is not None)
+        enclosed = left > 0 and prefix_reach[left - 1] > va
+        if (
+            old_size == size
+            and not enclosed
+            and (first_inside == len(starts) or starts[first_inside] >= end)
+        ):
             continue
         comparison = row.get("verification") or {}
         if comparison.get("status") != row.get("status") or comparison.get("reference_size") != str(
@@ -160,14 +158,23 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         ):
             items.append({"va": f"0x{va:x}", "state": "unverified", "size": size})
             continue
-        old_end = va + (old_size or 0)
-        overhang = max(end, old_end)
-        for s in interior:
-            s_end = s + rows[s]
-            overhang = max(overhang, s_end)
-        for s in containers:
-            s_end = s + rows[s]
-            overhang = max(overhang, s_end)
+        # Verified queries advance monotonically. An expired container
+        # cannot return. Each surviving start contributes an update, and
+        # each new start is considered once, in ascending address order.
+        if enclosed:
+            containers = [s for s in containers if s + rows[s] > va]
+            for index in range(cursor, left):
+                start = starts[index]
+                if start + rows[start] > va:
+                    containers.append(start)
+        else:
+            containers.clear()
+        cursor = left
+        right = bisect_left(starts, end, first_inside)
+        interior = starts[first_inside:right]
+        # Any row ending beyond end must be the old row, a container
+        # or an interior start. All three lie in this prefix.
+        overhang = max(end, prefix_reach[right - 1]) if right else end
         try:
             tail = (
                 extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)

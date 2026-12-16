@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Sweep inventory containers in address order for verified extent previews and skip enumeration for stale records.
 - **Perf:** Count overlapping embedded data from disjoint ranges and compare shared bytes once while preserving whole-item credit.
 - **Perf:** Reuse inventory successors and indexed merge receipts across chained repairs and retries.
 - **Perf:** Index visible section and label runs once so nested ranges need one binary search per coverage lookup. Emit sparse gap cells without clipping every full unit.

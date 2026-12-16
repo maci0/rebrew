@@ -1,5 +1,6 @@
 """Selected inventory repairs preserve unrelated evidence and reject stale inputs."""
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -7,10 +8,11 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from bin_util import make_pe
 
-from rebrew.catalog.inventory import repair_inventory_extents
+from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 from rebrew.config import ProjectConfig
-from rebrew.metadata.functions import record_function_identity, update_source_status
+from rebrew.metadata.functions import record_function_identity, save_metadata, update_source_status
 
 
 def _project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
@@ -33,6 +35,49 @@ def _project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
 
 
 class TestInventoryRepair:
+    def test_preview_sweeps_only_verified_rows_and_preserves_container_order(
+        self, tmp_path: Path
+    ) -> None:
+        cfg, inventory = _project(tmp_path)
+        base = 0x401000
+        cfg.target_binary.write_bytes(make_pe(b"A" * 32))
+        inventory.write_text(
+            json.dumps(
+                [
+                    {"va": base + offset, "size": length}
+                    for offset, length in [(5, 6), (1, 4), (0, 8), (10, 4), (15, 1), (18, 1)]
+                ]
+            )
+        )
+        rows = {}
+        for offset in (2, 4, 5, 8, 11, 15, 17):
+            size = 3 if offset == 17 else 1
+            row: dict[str, Any] = {"kind": "FUNCTION", "size": size, "status": "EXACT"}
+            if offset != 4:
+                row["verification"] = {
+                    "status": "EXACT",
+                    "reference_size": str(size),
+                    "reference_hash": hashlib.sha256(b"A" * size).hexdigest(),
+                }
+            rows["GAME", base + offset] = row
+        save_metadata(cfg.metadata_dir, rows, expected_hash=None)
+        items = preview_verified_extents(cfg)["items"]
+        assert [item["va"] for item in items] == [
+            hex(base + offset) for offset in (2, 4, 5, 8, 11, 17)
+        ]
+        assert list(items[0]["updates"].items()) == [
+            (hex(base + 2), 1),
+            (hex(base), 2),
+            (hex(base + 1), 1),
+        ]
+        assert items[1]["state"] == "unverified"
+        assert items[2]["updates"] == {hex(base + 5): 1, hex(base): 5}
+        assert items[2]["trailing_end"] == hex(base + 11)
+        assert items[3]["updates"] == {hex(base + 8): 1, hex(base + 5): 3}
+        assert items[4]["updates"] == {hex(base + 11): 1, hex(base + 10): 1}
+        assert items[5]["updates"] == {hex(base + 17): 3}
+        assert items[5]["retire"] == [hex(base + 18)]
+
     def test_selected_repair_preserves_other_rows_and_verdicts(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         original = json.loads(inventory.read_text())
