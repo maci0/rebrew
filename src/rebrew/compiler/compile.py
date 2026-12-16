@@ -4069,19 +4069,6 @@ def _batch_group_key(toolchain: str, cflags: str | list[str]) -> tuple[str, str]
     return toolchain, shlex.join(_merged_include_tokens(raw))
 
 
-_DECORATION_TAIL = re.compile(r"(?<!@)@+[0-9]+$")
-
-
-def _demangled_c_name(symbol: str) -> str:
-    """C name behind a COFF decoration (``_f``, ``_f@8``, ``@f@4``, ``f@@8``) or a
-    Borland C++ free function (``@f$qpii``)."""
-    if symbol.startswith("@") and "$q" in symbol:
-        return symbol[1 : symbol.index("$q")]
-    name = symbol[1:] if symbol.startswith("_") else symbol
-    name = _DECORATION_TAIL.sub("", name)
-    return name.lstrip("@")
-
-
 def _symbol_spellings(symbol: str) -> list[str]:
     """Undecorated COFF spellings to try when *symbol* is absent from an object.
 
@@ -4131,12 +4118,9 @@ def _extract_and_compare(
         # Calling convention can change the decoration family entirely (a
         # stored cdecl ``_foo`` against a compiled ``@foo@4`` fastcall body).
         # Compare C names and take the object symbol that spells the same one.
-        from rebrew.matcher.parsers import list_obj_symbols
+        from rebrew.matcher.parsers import alternate_obj_symbols
 
-        base = _demangled_c_name(symbol)
-        for candidate in list_obj_symbols(obj_path):
-            if candidate == symbol or _demangled_c_name(candidate) != base:
-                continue
+        for candidate in alternate_obj_symbols(obj_path, symbol):
             obj_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, candidate)
             if obj_bytes is not None:
                 matched_symbol = candidate

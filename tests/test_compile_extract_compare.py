@@ -325,3 +325,44 @@ def test_the_result_keeps_the_relocation_symbols(
         "f.obj", "_f", b"\xe8\x36\x02\x00\x00\xc3", check_known_bindings=False
     )
     assert result.reloc_symbols == {1: "_helper"}
+
+
+class TestDecorationIndex:
+    def test_public_order_and_invalidation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bin_util import make_coff_obj
+
+        from rebrew.matcher import parsers
+
+        path = tmp_path / "many.obj"
+        path.write_bytes(
+            make_coff_obj(
+                b"\x55\xc3\x56\xc3",
+                func_symbol="@foo@4",
+                extra_funcs=[("@foo@8", 2)],
+                section_symbols=[("@foo@2", 0)],
+            )
+        )
+        original = parsers.list_obj_symbols
+        reads = 0
+
+        def counted(obj: str) -> list[str]:
+            nonlocal reads
+            reads += 1
+            return original(obj)
+
+        monkeypatch.setattr(parsers, "list_obj_symbols", counted)
+        # First public match wins, even when a later one would match the target.
+        assert _extract_and_compare(str(path), "_foo", b"\x55\xc3").matched
+        assert not _extract_and_compare(str(path), "_foo", b"\x56\xc3").matched
+        assert parsers.alternate_obj_symbols(str(path), "_foo") == ["@foo@4", "@foo@8"]
+        assert parsers.alternate_obj_symbols(str(path), "@foo@4") == ["@foo@8"]
+        assert reads == 1
+
+        replacement = tmp_path / "next.obj"
+        replacement.write_bytes(make_coff_obj(b"\x55\x8b\xec\xc3", func_symbol="@bar@4"))
+        replacement.replace(path)
+        assert _extract_and_compare(str(path), "_foo", b"\x55\xc3").status == "EXTRACT_ERROR"
+        assert _extract_and_compare(str(path), "_bar", b"\x55\x8b\xec\xc3").matched
+        assert reads == 2

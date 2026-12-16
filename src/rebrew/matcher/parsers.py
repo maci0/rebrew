@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import struct
 import threading
 from collections import OrderedDict
@@ -41,6 +42,7 @@ _PPC_RELOC_PAIR = 1
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "alternate_obj_symbols",
     "detect_obj_format",
     "detect_obj_format_data",
     "extract_function_from_binary",
@@ -205,6 +207,8 @@ class _ParsedCoff:
     sections: dict[int, _CoffSectionData]
     # symbol name -> (section_key, func_start) for first matching symbol with a section
     sym_lookup: dict[str, tuple[int, int]]
+    # Populated only when a direct lookup and ordinary spellings both miss.
+    aliases: dict[str, list[str]] | None = None
 
 
 _COFF_MEMO_MAX = 8
@@ -1328,6 +1332,45 @@ def parse_obj_symbol_bytes(
         code, relocs, _ = parse_obj_symbol_and_relocs(obj_path, symbol)
         return code, relocs
     return None, None
+
+
+_DECORATION_TAIL = re.compile(r"(?<!@)@+[0-9]+$")
+
+
+def _demangled_c_name(symbol: str) -> str:
+    """C name behind a COFF decoration (``_f``, ``_f@8``, ``@f@4``, ``f@@8``) or a
+    Borland C++ free function (``@f$qpii``)."""
+    if symbol.startswith("@") and "$q" in symbol:
+        return symbol[1 : symbol.index("$q")]
+    name = symbol[1:] if symbol.startswith("_") else symbol
+    name = _DECORATION_TAIL.sub("", name)
+    return name.lstrip("@")
+
+
+def alternate_obj_symbols(obj_path: str, symbol: str) -> list[str]:
+    """Other public symbols spelling the same C name, in object order."""
+    base = _demangled_c_name(symbol)
+    parsed = _peek_parsed_coff(obj_path)
+    if parsed is None:
+        return [
+            name
+            for name in list_obj_symbols(obj_path)
+            if name != symbol and _demangled_c_name(name) == base
+        ]
+
+    # A multi-function object may need the same fallback for every binding.
+    # Keep the index with its validated snapshot and never publish a partial
+    # result or hold the shared lock across a file read.
+    with _COFF_MEMO_LOCK:
+        aliases = parsed.aliases
+    if aliases is None:
+        aliases = {}
+        for name in list_obj_symbols(obj_path):
+            aliases.setdefault(_demangled_c_name(name), []).append(name)
+        if aliases and _peek_parsed_coff(obj_path) is parsed:
+            with _COFF_MEMO_LOCK:
+                parsed.aliases = aliases
+    return [name for name in aliases.get(base, ()) if name != symbol]
 
 
 def list_obj_symbols(obj_path: str | Path) -> list[str]:
