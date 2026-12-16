@@ -2160,6 +2160,15 @@ class TestDataByteCoverage:
         assert total == 100
         assert covered == 60
 
+    @pytest.mark.parametrize("base", [1000, 1 << 65])
+    def test_one_section_clips_overlapping_spans_in_both_lanes(self, base: int) -> None:
+        from rebrew.status import data_byte_coverage
+
+        spans = [(base - 4, base + 1), (base + 3, base + 6), (base + 4, base + 9)]
+        for claims in (spans, spans * 1500):
+            assert data_byte_coverage(claims, [(base, base + 7)]) == (5, 7)
+            assert data_byte_coverage(claims, [(base + 1, base)]) == (0, 0)
+
     def test_empty_range(self) -> None:
         from rebrew.status import data_byte_coverage
 

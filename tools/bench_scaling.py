@@ -9,6 +9,7 @@ lazy import argparse
 lazy import gc
 lazy import json
 lazy import logging
+lazy import math
 lazy import os
 lazy import platform
 lazy import resource
@@ -27,6 +28,11 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "bss": ("logical BSS bytes", 11),
+    "data": ("logical data bytes", 11),
+    "hot": ("cache-hot bytes compared", 11),
+    "early": ("image bytes, first byte differs", 8),
+    "late": ("image bytes, last byte differs", 8),
     "grid": ("bytes", 6),
     "document": ("bytes", 6),
     "snapshot": ("bytes", 6),
@@ -220,6 +226,114 @@ def _objects(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     return run, validate
 
 
+def _sparse(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Count logical bytes in a 64-bit section via roughly sqrt(n) sparse objects."""
+    base = 1 << 32
+    stride = math.isqrt(n)
+    width = max(1, stride // 2)
+    offsets = range(0, n, stride)
+    whole, tail = divmod(n, stride)
+    covered = whole * width + min(tail, width)
+
+    if case == "data":
+        from rebrew.status.collect import data_byte_coverage
+
+        # Include an interior view for each extent to test union accounting.
+        spans = [
+            (base + offset + delta, base + offset + width)
+            for offset in reversed(offsets)
+            for delta in (0, width // 2)
+        ]
+        ranges = [(base, base + n)]
+
+        def validate_data(result: Any) -> None:
+            assert result == (covered, n)
+
+        return lambda: data_byte_coverage(spans, ranges), validate_data
+
+    from rebrew.data.scan import GlobalEntry, ScanResult, verify_bss_layout
+
+    scan = ScanResult(
+        globals={
+            str(i): GlobalEntry(name=str(i), va=base + i, annotated=True, size=width)
+            for i in reversed(offsets)
+        }
+    )
+    sections = {".bss": {"va": base, "size": n}}
+
+    def validate_bss(report: Any) -> None:
+        assert (report.bss_va, report.bss_size, report.coverage_bytes) == (base, n, covered)
+        for i, entry in zip(offsets, report.known_entries, strict=True):
+            assert (entry.va, entry.name, entry.size_hint, entry.source_file) == (
+                base + i,
+                str(i),
+                width,
+                "",
+            )
+        # Only interior gaps of at least four bytes are reported.
+        holes = offsets[:-1] if stride - width >= 4 else range(0)
+        for i, gap in zip(holes, report.gaps, strict=True):
+            assert (gap.offset, gap.size, gap.before, gap.after) == (
+                base + i + width,
+                stride - width,
+                str(i),
+                str(i + stride),
+            )
+
+    return lambda: verify_bss_layout(scan, sections), validate_bss
+
+
+_HOT_BLOCK = 128 * 1024
+
+
+def _hot(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Compare n cumulative bytes using two distinct equal buffers reused in cache."""
+    from rebrew.binary.gate import compare_bytes
+
+    def pair(size: int) -> tuple[bytes, bytes]:
+        pattern = bytes(range(256))
+        left = (pattern * ((size + 255) // 256))[:size]
+        # A bytearray round trip can return the interned singleton at size 1.
+        right = b"".join((left, b""))
+        assert left is not right and len(left) == size and left == right
+        return left, right
+
+    size = min(_HOT_BLOCK, n)
+    count, remainder = divmod(n, size)
+    left, right = pair(size)
+    tail = pair(remainder) if remainder else None
+    expected = {"match": True, "first_diff": None}
+
+    def run() -> int:
+        # Reduce exact results in place to avoid retaining a dict per block.
+        compared = 0
+        for _ in range(count):
+            if compare_bytes(left, right) == expected:
+                compared += size
+        if tail and compare_bytes(*tail) == expected:
+            compared += remainder
+        return compared
+
+    def validate(result: int) -> None:
+        assert result == n
+
+    return run, validate
+
+
+def _drift(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Find a single differing byte in an otherwise identical image."""
+    from rebrew.binary.gate import compare_bytes
+
+    offset = 0 if case == "early" else n - 1
+    image = b"x" * n
+    changed = image[:offset] + b"y" + image[offset + 1 :]
+
+    def validate(result: Any) -> None:
+        assert result == {"match": False, "first_diff": offset}
+
+    return lambda: compare_bytes(image, changed), validate
+
+
 def _profile(run: Callable[[], Any]) -> dict[str, int]:
     """Fold deterministic Python call stacks by exclusive process CPU, including native callees."""
     stacks: dict[str, int] = {}
@@ -255,6 +369,12 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case in ("bss", "data"):
+        return _sparse(case, n)
+    if case in ("early", "late"):
+        return _drift(case, n)
+    if case == "hot":
+        return _hot(n)
     if case in ("globals", "calls"):
         return _references(case, n)
     if case == "rename":
@@ -349,6 +469,11 @@ def main() -> None:
         for exponent in range(limit + 1):
             n = 10**exponent
             row: dict[str, Any] = {"case": case, "unit": unit, "n": n}
+            if case in ("bss", "data"):
+                stride = math.isqrt(n)
+                row["intervals"] = len(range(0, n, stride)) * (2 if case == "data" else 1)
+            elif case == "hot":
+                row["comparisons"] = (n + _HOT_BLOCK - 1) // _HOT_BLOCK
             versions = [("before", args.base.resolve()), ("after", Path.cwd())]
             for side, source in versions[:: -1 if exponent % 2 else 1]:
                 env = dict(

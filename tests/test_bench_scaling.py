@@ -18,6 +18,11 @@ class TestScaling:
         run, validate = workload(case, 1, tmp_path)
         validate(run())
 
+    @pytest.mark.parametrize("case", ["hot", "bss", "data", "early", "late"])
+    def test_partial_last_block_or_interval(self, case: str, tmp_path: Path) -> None:
+        run, validate = workload(case, 131073, tmp_path)
+        validate(run())
+
     def test_worker(self) -> None:
         command = [sys.executable, str(_ROOT / "tools/bench_scaling.py"), "--worker", "grid", "1"]
         if sys.platform == "win32":

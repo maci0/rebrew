@@ -1331,6 +1331,14 @@ def data_byte_coverage(
     *spans* are half-open symbol extents. A symbol that runs
     past the file-backed range is clipped. Overlap counts once.
     """
+    # A single section can be clipped during the union itself. Avoid sorting
+    # the symbols twice and keeping a second copy of every intersection.
+    if len(ranges) == 1:
+        lo, hi = ranges[0]
+        if hi <= lo:
+            return 0, 0
+        return merged_span_bytes(spans, section=(lo, hi - lo)), hi - lo
+
     total = merged_span_bytes(ranges)
     if not spans or not ranges:
         return 0, total
