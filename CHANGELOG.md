@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** Share field names across declaration rows in contract reports while keeping findings independently editable.
 - **Perf:** Bound temporary encoding buffers when writing large UTF-8 and ASCII JSON reports to pipes.
 - **Perf:** Reuse translation-unit linkage groups and index only header names with a declaration in the including file during type contract audits.
 - **Fixed:** Validate compact function metadata caches in backup bundles using their MessagePack format. Legacy JSON caches remain readable.

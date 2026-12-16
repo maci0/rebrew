@@ -40,6 +40,41 @@ def _project(tmp_path: Path) -> ProjectConfig:
 
 
 class TestContracts:
+    def test_site_rows_are_independent_of_findings_and_each_other(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        src = cfg.reversed_dir
+        (src / "api.h").write_text("extern void queue(int value);\n")
+        (src / "owner.c").write_text(
+            '#include "api.h"\nstatic int queue(int value) { return value; }\n'
+        )
+        (src / "user.c").write_text('#include "api.h"\nint wrapper(void) { return 0; }\n')
+        report = audit_contracts(cfg, name="queue")
+        rows = [row for row in report["sites"] if row["file"] == str(src / "api.h")]
+        assert len(rows) == 2
+        assert {row["context"] for row in rows} == {str(src / f) for f in ("owner.c", "user.c")}
+        assert list(rows[0]) == [
+            "name",
+            "kind",
+            "file",
+            "context",
+            "line",
+            "start",
+            "end",
+            "prototype",
+            "key",
+            "definition",
+            "static",
+            "conditional",
+        ]
+        owner = next(row for row in rows if row["context"] == str(src / "owner.c"))
+        views = [row for f in report["findings"] for row in f["sites"] if row == owner]
+        assert len(views) == 2
+        views[0]["name"] = "edited"
+        assert views[1] == owner
+        owner.clear()
+        assert views[1]["name"] == "queue"
+        assert sum(bool(row) for row in rows) == 1
+
     def test_reports_equivalent_visible_header_declarations(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         source = cfg.reversed_dir / "user.c"

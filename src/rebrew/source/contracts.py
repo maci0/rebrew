@@ -57,7 +57,9 @@ lazy from rebrew.utils import (
 _UNKNOWN_SHOWN = 5
 
 
-@dataclass(frozen=True, slots=True)
+# Each site becomes a report row. Let CPython share the field names across
+# instance dictionaries instead of allocating a new hash table per row.
+@dataclass(frozen=True)
 class ContractSite:
     """One physical signature/declaration and the translation unit that sees it."""
 
@@ -79,23 +81,6 @@ _CONDITIONAL_PREPROC_TYPES = frozenset(
     {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}
 )
 _UNSET_GUARD: Any = object()
-
-
-def _site_dict(site: ContractSite) -> dict[str, Any]:
-    return {
-        "name": site.name,
-        "kind": site.kind,
-        "file": site.file,
-        "context": site.context,
-        "line": site.line,
-        "start": site.start,
-        "end": site.end,
-        "prototype": site.prototype,
-        "key": site.key,
-        "definition": site.definition,
-        "static": site.static,
-        "conditional": site.conditional,
-    }
 
 
 def _nodes(node: Any) -> Any:
@@ -1060,7 +1045,7 @@ def _audit_contracts(
                     "name": symbol,
                     "differences": ["linkage"],
                     "severity": "error",
-                    "sites": [_site_dict(site) for site in claims],
+                    "sites": [vars(site).copy() for site in claims],
                 }
             )
     for (kind, symbol, _scope), claims in sorted(groups.items()):
@@ -1089,18 +1074,21 @@ def _audit_contracts(
                     for d in differences
                 )
                 else "error",
-                "sites": [_site_dict(site) for site in claims],
+                "sites": [vars(site).copy() for site in claims],
             }
         )
     if any(input_digest(Path(path)) != digest for path, digest in input_hashes.items()):
         raise ValueError("contract inputs changed during audit")
+    duplicates = _header_duplicates(sites, unknown, direct_includes)
     return {
         "input_hashes": input_hashes,
         "source_units": source_units,
         "target": cfg.target_name,
         "findings": findings,
-        "sites": [_site_dict(site) for site in sites],
-        "header_duplicates": _header_duplicates(sites, unknown, direct_includes),
+        # Transfer each site's dictionary only after the audit. Findings
+        # have independent copies so editing one view cannot affect another.
+        "sites": [vars(site) for site in sites],
+        "header_duplicates": duplicates,
         "calls": [call for call in calls if name is None or call["name"] == name],
         "unknown": unknown,
         "verdicts_changed": False,
