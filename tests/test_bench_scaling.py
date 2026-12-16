@@ -19,10 +19,14 @@ class TestScaling:
         validate(run())
 
     def test_worker(self) -> None:
-        result = subprocess.check_output(
-            [sys.executable, str(_ROOT / "tools/bench_scaling.py"), "--worker", "grid", "1"],
-            timeout=60,
-        )
+        command = [sys.executable, str(_ROOT / "tools/bench_scaling.py"), "--worker", "grid", "1"]
+        if sys.platform == "win32":
+            # Windows has no RUSAGE_CHILDREN. The worker must refuse to save a rate.
+            refusal = subprocess.run(command, capture_output=True, timeout=60, check=False)
+            assert refusal.returncode == 2
+            assert b"refusing to save or compare" in refusal.stderr
+            return
+        result = subprocess.check_output(command, timeout=60)
         row = json.loads(result)
         assert len(row["cpu_ns"]) == len(row["wall_ns"]) == 9
         assert row["peak_bytes"] >= row["live_bytes"] >= 0

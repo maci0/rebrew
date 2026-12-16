@@ -526,19 +526,24 @@ class TestMeasurement:
         for worker in detached:
             worker.join(timeout=5)
 
-    @pytest.mark.parametrize(("process", "expected"), [(400, 0.0), (900, 0.5)])
+    @pytest.mark.parametrize(
+        ("process", "caller", "expected"), [(400, 400, 0.0), (900, 400, 0.5), (400, None, 0.4)]
+    )
     def test_settle_excludes_caller_cpu(
-        self, monkeypatch: pytest.MonkeyPatch, process: int, expected: float
+        self, monkeypatch: pytest.MonkeyPatch, process: int, caller: int | None, expected: float
     ) -> None:
         from itertools import cycle
 
         monkeypatch.setattr(bench.time, "sleep", lambda _: None)
         for clock, step in (
-            ("thread_time_ns", 400),
+            ("thread_time_ns", caller),
             ("process_time_ns", process),
             ("perf_counter_ns", 1000),
         ):
-            monkeypatch.setattr(bench.time, clock, cycle((0, step)).__next__)
+            if step is None:
+                monkeypatch.delattr(bench.time, clock, raising=False)
+            else:
+                monkeypatch.setattr(bench.time, clock, cycle((0, step)).__next__, raising=False)
         assert bench._settle_cpu_rate() == expected
 
     @pytest.mark.skipif(sys.platform != "linux", reason="Linux process table fallback")
@@ -557,6 +562,9 @@ class TestMeasurement:
         before = bench._unwaited_child_count()
         with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
             assert bench._unwaited_child_count() == before + 1
+            with monkeypatch.context() as hidden:
+                hidden.setattr(Path, "read_bytes", lambda _path: b"")
+                assert bench._unwaited_child_count() >= 1
             assert child.wait(timeout=10) == 0
         assert bench._unwaited_child_count() == before
 

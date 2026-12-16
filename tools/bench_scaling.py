@@ -282,7 +282,8 @@ def _measure(case: str, n: int, root: Path) -> dict[str, Any]:
         "first_wall_ns": first,
         "cpu_ns": samples,
         "wall_ns": elapsed,
-        "rss_kib": after.ru_maxrss,
+        # Darwin reports bytes, Linux reports KiB.
+        "rss_kib": after.ru_maxrss // 1024 if sys.platform == "darwin" else after.ru_maxrss,
         "peak_bytes": peak,
         "live_bytes": live,
         "live_blocks": blocks,

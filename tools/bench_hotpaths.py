@@ -1121,7 +1121,10 @@ def _unwaited_child_count() -> int:
         except ChildProcessError:
             return 0
         except AttributeError, OSError:
-            pass
+            minimum = 0
+        else:
+            # A live or waitable child exists even if procfs hides its entry.
+            minimum = 1
         try:
             parent = str(os.getpid()).encode()
             for entry in Path("/proc").iterdir():
@@ -1131,9 +1134,10 @@ def _unwaited_child_count() -> int:
                         fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
                         if fields[1] == parent:
                             pids.add(int(entry.name))
-            return len(pids)
         except OSError:
             pass
+        if pids or minimum:
+            return max(len(pids), minimum)
     try:
         import os
 
@@ -1246,13 +1250,15 @@ def _settle_cpu_rate() -> float:
     """
     slices = max(1, round(_SETTLE_SECONDS / _SETTLE_SLICE_SECONDS))
     rate = 0.0
+    # Without a thread clock, conservatively charge the whole process.
+    thread_clock = getattr(time, "thread_time_ns", None)
     for _ in range(slices):
-        caller_start = time.thread_time_ns()
+        caller_start = thread_clock() if thread_clock else 0
         cpu_start = time.process_time_ns()
         wall_start = time.perf_counter_ns()
         time.sleep(_SETTLE_SLICE_SECONDS)
         advance = time.process_time_ns() - cpu_start
-        caller = time.thread_time_ns() - caller_start
+        caller = thread_clock() - caller_start if thread_clock else 0
         wall = time.perf_counter_ns() - wall_start
         if wall > 0:
             rate = max(rate, (advance - caller) / wall)

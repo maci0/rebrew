@@ -226,3 +226,12 @@ sanitizer C checks with GCC 14. The C cost comparison was inconclusive.
 `make pr-check` stopped at the dependency audit because this environment
 could not connect to the OSV endpoint. The later packaging, platform and
 coverage gates remain unverified.
+
+At `e70a1f125`, the full pre-push suite passed 21,165 tests and skipped
+123, followed by a separate passing idempotency sweep. The run used
+`umask 022`, Xvfb, local build tools and CPU affinity 0,2–4. The initial
+run exposed the measurement issues above, missing host tools, permission
+assumptions and a noisy startup measurement. The startup test passed
+with its original 0.8 CPU-second limit. No performance threshold changed.
+The follow-up handles missing per-thread clocks, hidden child records
+and Darwin RSS units. Only Linux was exercised here.
