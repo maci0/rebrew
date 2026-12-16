@@ -30,6 +30,7 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 CASES = {
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
+    "json": ("ASCII payload bytes", 8),
     "contracts": ("header declarations across translation units", 5),
     "hot": ("cache-hot bytes compared", 11),
     "early": ("image bytes, first byte differs", 8),
@@ -335,6 +336,45 @@ def _drift(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]
     return lambda: compare_bytes(image, changed), validate
 
 
+def _json_output(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Count UTF-8 bytes without retaining the output or measuring disk speed."""
+    import io
+    from contextlib import redirect_stdout
+    from typing import override
+
+    from rebrew.cli import json_print
+
+    class Sink(io.BytesIO):
+        count = 0
+
+        @override
+        def write(self, data: Any, /) -> int:
+            self.count += len(data)
+            return len(data)
+
+    whole, tail = divmod(n, 100)
+    rows = ["x" * 100] * whole
+    if tail:
+        rows.append("x" * tail)
+    data = {"rows": rows}
+    expected = len(b'{"rows":[]}') + n + 3 * len(rows)
+    sink = Sink()
+    stream = io.TextIOWrapper(sink, encoding="utf-8", newline="\n")
+
+    def run() -> int:
+        sink.count = 0
+        with redirect_stdout(stream):
+            json_print(data)
+            stream.flush()
+        return sink.count
+
+    def validate(count: int) -> None:
+        if count != expected:
+            raise ValueError(f"expected {expected} JSON bytes, received {count}")
+
+    return run, validate
+
+
 def _contracts(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Expand n declarations from one header across independently compiled units."""
     from rebrew.config import ProjectConfig
@@ -407,6 +447,8 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case == "json":
+        return _json_output(n)
     if case == "contracts":
         return _contracts(n, root)
     if case in ("bss", "data"):
