@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Validate compact function metadata caches in backup bundles using their MessagePack format. Legacy JSON caches remain readable.
 - **Perf:** Locate the first differing binary byte with bounded slice comparisons. Clip data spans during the union for a single file-backed range.
 - **Changed:** Generated project instructions link to the CLI reference and bundled command examples. Selection and confirmation rules stay in the project file.
 - **Perf:** Track only the queried name while finding function references, avoiding copies of unrelated globals per scope in consolidated sources.
