@@ -32,6 +32,7 @@ CASES = {
     "data": ("logical data bytes", 11),
     "json": ("ASCII payload bytes", 8),
     "aliases": ("shared header declarations with typedef parameters", 5),
+    "linkage": ("same-file linkage declarations", 4),
     "contracts": ("header declarations across translation units", 5),
     "hot": ("cache-hot bytes compared", 11),
     "early": ("image bytes, first byte differs", 8),
@@ -376,6 +377,31 @@ def _json_output(n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     return run, validate
 
 
+def _linkage(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Exercise the full no-conflict scan with static declarations before externs."""
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.functions import save_metadata
+    from rebrew.source.contracts import audit_contracts
+
+    src = root / "src"
+    src.mkdir()
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME")
+    (src / "tu.c").write_text(
+        "static int queue(int id);\n" * ((n + 1) // 2)
+        + "extern int queue(int id);\n" * (n // 2)
+        + "int anchor(void) { return 0; }\n"
+    )
+    row = {"name": "anchor", "symbol": "anchor", "file": "src/tu.c", "kind": "FUNCTION", "size": 8}
+    save_metadata(cfg.metadata_dir, {("GAME", 4096): row})
+
+    def validate(report: Any) -> None:
+        assert not report["findings"] and not report["unknown"]
+        assert len(report["sites"]) == n + 1
+        assert sum(site["static"] for site in report["sites"]) == (n + 1) // 2
+
+    return lambda: audit_contracts(cfg), validate
+
+
 def _contracts(
     n: int, root: Path, *, aliases: bool
 ) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -458,6 +484,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
     if case == "json":
         return _json_output(n)
+    if case == "linkage":
+        return _linkage(n, root)
     if case in {"aliases", "contracts"}:
         return _contracts(n, root, aliases=case == "aliases")
     if case in ("bss", "data"):
