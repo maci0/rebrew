@@ -46,6 +46,7 @@ class TestScaling:
             "PERFORMANCE_CONTRACTS",
             "PERFORMANCE_CONTRACT_MEMORY",
             "PERFORMANCE_BOUNDS",
+            "PERFORMANCE_SPARSE",
             "PERFORMANCE_JSON",
         ],
     )

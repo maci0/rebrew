@@ -323,3 +323,6 @@ taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$base" \
 
 See [binary probe and declaration grouping bounds](PERFORMANCE_BOUNDS.md)
 for the follow-up proofs, operation counts and measurements.
+
+The [sparse workload study](PERFORMANCE_SPARSE.md) extends the 100 billion
+byte cases to inventory retirement and intersecting coverage ranges.
