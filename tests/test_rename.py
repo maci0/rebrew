@@ -2142,6 +2142,26 @@ class TestProtectedSpans:
         # The function's own name is NOT protected (it must be renamed).
         assert spans == ["foo", "'f'"]
 
+    def test_only_same_name_bindings_hide_function_references(self) -> None:
+        from rebrew.source.c_rename import ParsedSource, function_reference_occurrences
+
+        source = """extern int target(void);
+int g, h, i;
+int one(void) {
+    target();
+    { int target = 2; h = target; }
+    return target();
+}
+int two(int target) { return target; }
+int three(void) {
+    for (int target = 0; target < 1; ++target) { h = target; }
+    return target();
+}
+int (*last)(void) = target;
+"""
+        found = function_reference_occurrences(ParsedSource.parse(source), "target")
+        assert [hit.line for hit in found] == [1, 4, 6, 11, 13]
+
     @pytest.mark.parametrize("directive", ["#elifdef B", "#elifndef B"])
     def test_a_call_under_elifdef_is_a_reference(self, directive: str) -> None:
         """The binding walk skipped ``#elifdef`` branches, so a rename left this call behind."""

@@ -576,18 +576,19 @@ def _declarator_name_span(declarator: Any, src: ParsedSource, name: str) -> tupl
     return None
 
 
-def _collect_parameter_names(declarator: Any, src: ParsedSource, local: set[str]) -> None:
+def _has_parameter(declarator: Any, src: ParsedSource, name: str) -> bool:
     if declarator is None:
-        return
+        return False
     stack = [declarator]
     while stack:
         part = stack.pop()
         if part.type == "parameter_declaration":
             parameter = declarator_name(part.child_by_field_name("declarator"), src)
-            if parameter:
-                local.add(parameter)
+            if parameter == name:
+                return True
         elif part.named_child_count:
             stack.extend(part.named_children)
+    return False
 
 
 def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]]:
@@ -626,7 +627,8 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
         if ntype == "function_definition":
             local = set(shadows)
             declarator = node.child_by_field_name("declarator")
-            _collect_parameter_names(declarator, src, local)
+            if _has_parameter(declarator, src, name):
+                local.add(name)
             if declarator_name(declarator, src) == name:
                 span = _declarator_name_span(declarator, src, name)
                 if span is not None:
@@ -650,8 +652,10 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                         span = _declarator_name_span(declarator, src, name)
                         if span is not None:
                             spans.add(span)
-                elif declared and "extern" not in storage:
-                    steps.append((declared, shadows))
+                elif declared == name and "extern" not in storage:
+                    # Only this name can hide the requested function. Copying all
+                    # file-scope names into every nested scope is quadratic.
+                    steps.append((name, shadows))
                 value = declarator.child_by_field_name("value")
                 if value is not None:
                     steps.append((value, shadows))

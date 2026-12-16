@@ -34,6 +34,8 @@ CASES = {
     "conflict": ("functions", 3),
     "aligned": ("functions", 4),
     "rename": ("callers", 3),
+    "globals": ("functions", 4),
+    "calls": ("functions", 4),
     "decorated": ("symbols", 3),
     "direct": ("symbols", 3),
 }
@@ -121,6 +123,25 @@ def _bindings(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callabl
             for row in result:
                 assert row.name == rows["TL", row.va]["name"]
                 assert bool(row.prototype) == (case == "aligned")
+
+    return run, validate
+
+
+def _references(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    from rebrew.source.c_rename import ParsedSource, function_reference_occurrences
+
+    declarations = "".join(f"int g{i};\n" for i in range(n)) if case == "globals" else ""
+    functions = "".join(f"int f{i}(void) {{ return target(); }}\n" for i in range(n))
+    src = ParsedSource.parse(f"extern int target(void);\n{declarations}{functions}")
+    first_call = 2 + (n if declarations else 0)
+
+    def run() -> Any:
+        return function_reference_occurrences(src, "target")
+
+    def validate(result: Any) -> None:
+        assert len(result) == n + 1 and result[0].line == 1
+        for i, hit in enumerate(result[1:], first_call):
+            assert hit.line == i and src.data[hit.start : hit.end] == b"target"
 
     return run, validate
 
@@ -234,6 +255,8 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case in ("globals", "calls"):
+        return _references(case, n)
     if case == "rename":
         return _rename(n, root)
     if case in ("direct", "decorated"):
