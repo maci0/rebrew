@@ -37,7 +37,15 @@ class TestScaling:
         assert row["peak_bytes"] >= row["live_bytes"] >= 0
         assert row["stacks_ns"] == {}
 
-    @pytest.mark.parametrize("study", ["PERFORMANCE_SCALING", "PERFORMANCE_FOLLOWUP"])
+    @pytest.mark.parametrize(
+        "study",
+        [
+            "PERFORMANCE_SCALING",
+            "PERFORMANCE_FOLLOWUP",
+            "PERFORMANCE_100B",
+            "PERFORMANCE_CONTRACTS",
+        ],
+    )
     def test_offline_report(self, tmp_path: Path, study: str) -> None:
         source = tmp_path / "study.json"
         output = tmp_path / "study.html"
@@ -52,8 +60,34 @@ class TestScaling:
         page = output.read_text(encoding="utf-8")
         cases = {r["case"] for r in record["results"]}
         assert "&lt;host&gt;" in page and "<host>" not in page
+        for note in record.get("notes", {}).values():
+            assert note in page
+        if study == "PERFORMANCE_100B":
+            assert 'text-anchor="end">0</text>' in page
         assert page.count("<section ") == len(cases)
         assert page.count("100,000,000,000</th>") == len(cases)
         assert page.count("<h4>Change</h4>") == len(cases)
         assert page.count("M · ") == len(record["results"])
         assert "<script" not in page and "https://" not in page
+
+    def test_cli_observations(self, tmp_path: Path) -> None:
+        import csv
+
+        sources = [_ROOT / "docs" / f"PERFORMANCE_{s}.tsv" for s in ("ACTIONS", "FIXTURES")]
+        counts = []
+        for source in sources:
+            with source.open(encoding="utf-8") as stream:
+                records = list(csv.DictReader(stream, delimiter="\t"))
+            assert len({row["route"] for row in records}) == len(records)
+            counts.append(len(records))
+        assert counts == [272, 55]
+        page = tmp_path / "observations.html"
+        subprocess.run(
+            [sys.executable, str(_ROOT / "tools/plot_actions.py"), *sources, "--output", page],
+            timeout=30,
+            check=True,
+        )
+        rendered = page.read_text(encoding="utf-8")
+        assert rendered.count("<details>") == sum(counts)
+        assert rendered.count("<meter ") == 3 * sum(counts)
+        assert "<script" not in rendered

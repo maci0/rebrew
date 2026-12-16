@@ -1,0 +1,56 @@
+route	mode	outcome	invocation	exit	timeout	wall_ms	cpu_ms	rss_kib	stdout_bytes	stderr_bytes
+01 binary pe	mini	exit 0	rebrew --no-input binary pe --json	0	0	4301.87	1703.16	95552	2082	0
+02 binary analyze	mini	exit 0	rebrew --no-input binary analyze --json	0	0	3908.48	1577.97	113896	989	220
+03 binary forms	mini	no forms	rebrew --no-input binary forms --json	2	0	1114.68	451.13	44876	96	111
+04 binary strings	mini	exit 0	rebrew --no-input binary strings --json	0	0	3467.34	1391.9	95400	122	0
+05 binary imports list	mini	exit 0	rebrew --no-input binary imports list --json	0	0	3506.24	1396.88	95436	243	0
+06 binary imports mark	mini	exit 0	rebrew --no-input binary imports mark --dry-run	0	0	4255.38	1680.82	97280	0	33
+07 binary function 0x401000	mini	exit 0	rebrew --no-input binary function 0x401000 --json	0	0	4022.91	1601.64	112428	188	0
+08 binary switches 0x401000	mini	exit 0	rebrew --no-input binary switches 0x401000 --json	0	0	3430.79	1350.6	106252	34	0
+09 binary xrefs 0x401000	mini	exit 0	rebrew --no-input binary xrefs 0x401000 --json	0	0	2917.43	1153.55	109780	100	0
+10 binary asm show 0x401000	mini	exit 0	rebrew --no-input binary asm show 0x401000 --dry-run --json	0	0	3482.46	1380.24	117240	545	0
+11 binary asm batch	mini	exit 0	rebrew --no-input binary asm batch --dry-run --json	0	0	3010.43	1177.89	97632	146	34
+12 binary extract list	mini	exit 0	rebrew --no-input binary extract list --json	0	0	1398.79	543.15	45360	161	0
+13 binary extract show 0x401000	mini	exit 0	rebrew --no-input binary extract show 0x401000 --dry-run --json	0	0	1364.23	532.78	44244	154	0
+14 binary extract batch 1	mini	exit 0	rebrew --no-input binary extract batch 1 --dry-run --json	0	0	4000.66	1625.27	110116	198	0
+15 binary score	mini	exit 0	rebrew --no-input binary score --built copy.exe --json	0	0	4066.79	1633.2	95488	363	0
+16 binary ne-compare copy.ne	mini	exit 0	rebrew --no-input binary ne-compare copy.ne --original tiny.ne --json	0	0	1627.31	640.31	54480	466	0
+17 binary functions tiny.ne	mini	exit 0	rebrew --no-input binary functions tiny.ne --json	0	0	1388.57	552.82	55548	236	0
+18 binary resource extract resource.exe	mini	exit 0	rebrew --no-input binary resource extract resource.exe --output data.rsrc --json	0	0	3780.16	1494.7	94356	98	0
+19 binary resource compare resource2.exe resource.exe	mini	exit 0	rebrew --no-input binary resource compare resource2.exe resource.exe --json	0	0	2795.03	1110.15	93480	402	0
+20 binary pdb show debug.exe	mini	missing PDB	rebrew --no-input binary pdb show debug.exe --json	2	0	1028.51	415.31	41308	0	73
+21 binary preview-extents	mini	exit 0	rebrew --no-input binary preview-extents --json	0	0	2811.85	1129.13	96364	91	0
+22 binary fingerprints	mini	exit 0	rebrew --no-input binary fingerprints --json	0	0	3999.62	1600.65	95216	1016	0
+23 library inspect mini.lib	mini	exit 0	rebrew --no-input library inspect mini.lib --json	0	0	3158.42	1272.6	95784	437	0
+24 library signatures long.lib -o pat/long.pat	mini	exit 0	rebrew --no-input library signatures long.lib -o pat/long.pat --json	0	0	5039.57	1999.98	98672	128	0
+25 library scan-signatures pat	mini	exit 0	rebrew --no-input library scan-signatures pat --target long --json	0	0	5059.31	2002.83	109800	332	196
+26 library match	mini	matched	rebrew --no-input library match --lib long.lib --va 0x401000 --target long --json	1	0	4541.6	1813.17	99572	150	0
+27 library presence	mini	exit 0	rebrew --no-input library presence --object long.obj --target long --json	0	0	3961.15	1578.04	98348	288	0
+28 sig-build	mini	exit 0	rebrew --no-input sig-build --archive long.lib --arch x86_32 --output long.sig.json --json	0	0	4025.58	1610.14	107804	128	0
+29 sig-scan	mini	exit 0	rebrew --no-input sig-scan --pack long.sig.json --dry-run --target long --json	0	0	3429.23	1347.28	109620	374	0
+30 match-lib	mini	exit 0	rebrew --no-input match-lib --archive long.lib --dry-run --target long --json	0	0	3175.93	1262.29	102212	327	0
+31 build compare-objects a b	mini	exit 0	rebrew --no-input build compare-objects a b --json	0	0	4225.17	1275.13	93540	32	0
+32 binary strings	mini	exit 0	rebrew --no-input binary strings --target elf --json	0	0	5645.99	1491.61	95540	119	0
+33 binary analyze	mini	exit 0	rebrew --no-input binary analyze --target elf --json	0	0	9965.29	2636.0	113900	789	220
+34 binary asm show 0x401000	mini	exit 0	rebrew --no-input binary asm show 0x401000 --target elf --dry-run --json	0	0	11045.37	2937.45	116972	545	0
+35 sig-build	mini	exit 0	rebrew --no-input sig-build --archive mini.lib --arch x86_32 --min-size 4 --output mini.sig.json --json	0	0	5829.03	1710.05	109812	128	0
+36 sig-scan	mini	exit 0	rebrew --no-input sig-scan --pack mini.sig.json --dry-run --target elf --json	0	0	4500.68	1577.44	108948	573	0
+37 match-lib	mini	exit 0	rebrew --no-input match-lib --archive mini.lib --dry-run --min-size 4 --target elf --json	0	0	3393.96	1339.79	103880	485	0
+38 binary forms sample.dfm	mini	exit 0	rebrew --no-input binary forms sample.dfm --json	0	0	1433.01	539.81	42236	178	0
+39 binary relocs	mini	exit 0	rebrew --no-input binary relocs --built copy.exe --json	0	0	3843.46	1513.51	96636	284	0
+40 binary repair-extents 0x401000=12	mini	exit 0	rebrew --no-input binary repair-extents 0x401000=12 --reason fixture --dry-run --json	0	0	3088.62	1226.98	96484	536	0
+41 library identify	mini	exit 0	rebrew --no-input library identify --imports-only --dry-run --json	0	0	2994.14	1200.43	97872	224	0
+42 binary function 0x401000	mini	exit 0	rebrew --no-input binary function 0x401000 --target elf --json	0	0	4279.59	1673.46	112216	213	0
+43 binary asm show 0x401000	mini	exit 0	rebrew --no-input binary asm show 0x401000 --format cfg --target elf --json	0	0	4432.97	2043.78	116744	214	0
+44 binary imports list	mini	exit 0	rebrew --no-input binary imports list --target elf --json	0	0	1320.4	1068.85	97664	130	0
+45 binary elf-cpp summary widget.elf	widget	exit 0	rebrew --no-input binary elf-cpp summary widget.elf --json	0	0	10620.97	2827.57	107664	200	0
+46 binary elf-cpp tus widget.elf	widget	exit 0	rebrew --no-input binary elf-cpp tus widget.elf --json	0	0	10907.05	2821.17	106556	246	0
+47 binary elf-cpp classes widget.elf	widget	exit 0	rebrew --no-input binary elf-cpp classes widget.elf --json	0	0	13368.83	3126.62	99584	323	0
+48 binary elf-cpp qt-meta widget.elf	widget	exit 0	rebrew --no-input binary elf-cpp qt-meta widget.elf --json	0	0	9160.22	2276.79	99776	185	0
+49 binary elf-cpp dwarf widget.elf	widget	exit 0	rebrew --no-input binary elf-cpp dwarf widget.elf --json	0	0	14342.9	3762.02	107548	142	0
+50 metadata backup	clean	exit 0	rebrew --no-input metadata backup --dir ../backup --json	0	0	3278.62	1317.52	96340	118	192
+51 metadata verify-backup	clean	exit 0	rebrew --no-input metadata verify-backup --file ../backup/rebrew-metadata.backup.toml --json	0	0	4187.8	1701.89	95824	121	0
+52 metadata restore	clean	exit 0	rebrew --no-input metadata restore --file ../backup/rebrew-metadata.backup.toml --json	0	0	3629.9	1448.55	96100	49	0
+53 binsync init state	widget	exit 0	rebrew --no-input binsync init state --user tester --dry-run --json	0	0	4911.12	1311.04	96220	235	0
+54 binsync export state	widget	exit 0	rebrew --no-input binsync export state --user tester --json	0	0	6593.38	1725.33	107164	742	346
+55 binsync import state	widget	exit 0	rebrew --no-input binsync import state --dry-run --json	0	0	6800.22	1795.47	105172	752	220

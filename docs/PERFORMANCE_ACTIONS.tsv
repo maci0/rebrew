@@ -1,0 +1,273 @@
+route	mode	outcome	invocation	exit	timeout	wall_ms	cpu_ms	rss_kib	stdout_bytes	stderr_bytes
+rebrew	group	help	rebrew --no-input --help	0	0	502.96	395.60	35568	13345	0
+rebrew binary	group	help	rebrew --no-input binary --help	0	0	781.01	624.25	51312	6419	0
+rebrew binary analyze	action	error (JSON)	rebrew --no-input binary analyze --json	2	0	493.77	388.04	43648	0	293
+rebrew binary asm	group	help	rebrew --no-input binary asm --help	0	0	885.31	683.34	45184	4086	0
+rebrew binary asm batch	action	exit 0	rebrew --no-input binary asm batch --dry-run --json	0	0	10771.52	7592.89	187092	152	686129
+rebrew binary asm show	action	error (JSON)	rebrew --no-input binary asm show 0x00401000 --dry-run --json	2	0	1099.00	512.42	51212	0	279
+rebrew binary crypto	action	error (JSON)	rebrew --no-input binary crypto --json	2	0	521.53	354.60	43060	0	282
+rebrew binary elf-cpp	group	help	rebrew --no-input binary elf-cpp --help	0	0	523.40	414.08	45176	4839	0
+rebrew binary elf-cpp classes	action	error (JSON)	rebrew --no-input binary elf-cpp classes --json	2	0	5841.70	2044.27	199484	0	289
+rebrew binary elf-cpp dwarf	action	error (JSON)	rebrew --no-input binary elf-cpp dwarf --json	2	0	11708.22	3080.82	199512	0	289
+rebrew binary elf-cpp qt-meta	action	error (JSON)	rebrew --no-input binary elf-cpp qt-meta --json	2	0	9315.20	2501.88	199808	0	289
+rebrew binary elf-cpp summary	action	error (JSON)	rebrew --no-input binary elf-cpp summary --json	2	0	5303.13	1370.47	199612	0	289
+rebrew binary elf-cpp tus	action	error (JSON)	rebrew --no-input binary elf-cpp tus --json	2	0	5523.22	1522.84	199640	0	289
+rebrew binary extract	group	help	rebrew --no-input binary extract --help	0	0	561.89	443.41	45432	4086	0
+rebrew binary extract batch	action	error (JSON)	rebrew --no-input binary extract batch 1 --dry-run --json	2	0	8517.55	5671.75	281184	0	277
+rebrew binary extract list	action	exit 0	rebrew --no-input binary extract list --json	0	0	8087.32	4713.61	280920	53016	145
+rebrew binary extract show	action	exit 0	rebrew --no-input binary extract show 0x00401000 --dry-run --json	0	0	1330.77	513.47	51540	177	145
+rebrew binary fingerprints	action	error (JSON)	rebrew --no-input binary fingerprints --json	2	0	1463.64	542.99	42660	0	282
+rebrew binary forms	action	error (JSON)	rebrew --no-input binary forms --json	2	0	1446.27	541.42	42792	0	282
+rebrew binary function	action	error (JSON)	rebrew --no-input binary function 0x00401000 --json	2	0	1392.73	515.97	43040	0	279
+rebrew binary functions	action	error (JSON)	rebrew --no-input binary functions --json	2	0	1297.31	474.86	43568	0	282
+rebrew binary imports	group	help	rebrew --no-input binary imports --help	0	0	798.18	650.76	45088	3839	0
+rebrew binary imports list	action	error (JSON)	rebrew --no-input binary imports list --json	2	0	1257.20	461.97	42912	0	277
+rebrew binary imports mark	action	error	rebrew --no-input binary imports mark --rebind-retired --dry-run	2	0	2293.19	782.80	42940	0	233
+rebrew binary ne-compare	action	error (JSON)	rebrew --no-input binary ne-compare original/Europa1400Gold_TL.exe --original original/Europa1400Gold_TL.exe --json	2	0	1988.47	681.88	41092	0	100
+rebrew binary pdb	group	help	rebrew --no-input binary pdb --help	0	0	476.98	394.45	45264	3677	0
+rebrew binary pdb import-cflags	action	error (JSON)	rebrew --no-input binary pdb import-cflags original/Europa1400Gold_TL.exe --dry-run --json	2	0	1200.40	454.94	40868	0	100
+rebrew binary pdb show	action	error (JSON)	rebrew --no-input binary pdb show original/Europa1400Gold_TL.exe --json	2	0	2038.00	708.84	40560	0	100
+rebrew binary pe	action	error (JSON)	rebrew --no-input binary pe --json	2	0	1955.33	668.03	43172	0	282
+rebrew binary preview-extents	action	error (JSON)	rebrew --no-input binary preview-extents --limit 10 --json	2	0	1640.72	704.12	59944	0	285
+rebrew binary relocs	action	error (JSON)	rebrew --no-input binary relocs --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --link-map build/consolidation-baseline-pp/Europa1400Gold_TL.map --json	2	0	1496.13	539.05	43176	0	342
+rebrew binary repair-extents	action	error (JSON)	rebrew --no-input binary repair-extents 0x00401000=52 --reason benchmark --dry-run --json	2	0	1429.29	508.59	44976	0	298
+rebrew binary resource	group	help	rebrew --no-input binary resource --help	0	0	403.63	329.87	44924	3357	0
+rebrew binary resource compare	action	error (JSON)	rebrew --no-input binary resource compare build/consolidation-baseline-pp/Europa1400Gold_TL.exe original/Europa1400Gold_TL.exe --json	2	0	1061.16	389.89	42052	0	123
+rebrew binary resource extract	action	error (JSON)	rebrew --no-input binary resource extract original/Europa1400Gold_TL.exe --json	2	0	1568.22	555.48	43460	0	100
+rebrew binary score	action	usage (JSON)	rebrew --no-input binary score --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	1633.21	583.74	44368	0	155
+rebrew binary strings	action	error (JSON)	rebrew --no-input binary strings --json	2	0	1253.33	468.44	42860	0	282
+rebrew binary switches	action	error (JSON)	rebrew --no-input binary switches 0x00401000 --json	2	0	1963.33	677.57	42976	0	279
+rebrew binary unpack-lzexe	action	error (JSON)	rebrew --no-input binary unpack-lzexe original/Europa1400Gold_TL.exe --output ../out/game-unpacked.exe --json	2	0	1251.72	452.43	40800	0	100
+rebrew binary xrefs	action	error (JSON)	rebrew --no-input binary xrefs 0x00401000 --json	2	0	1441.71	545.20	43388	0	282
+rebrew binsync	group	help	rebrew --no-input binsync --help	0	0	537.61	442.47	46392	4843	0
+rebrew binsync diff	action	error (JSON)	rebrew --no-input binsync diff binsync-goldtl --json	2	0	1220.28	445.05	42704	0	93
+rebrew binsync export	action	exit 0	rebrew --no-input binsync export ../out/state --dry-run --json	0	0	66481.91	47460.13	1020104	4064404	217673
+rebrew binsync import	action	error (JSON)	rebrew --no-input binsync import binsync-goldtl --dry-run --json	2	0	1005.37	771.11	42164	0	93
+rebrew binsync init	action	error (JSON)	rebrew --no-input binsync init ../out/new-state --dry-run --json	2	0	433.01	351.32	43832	0	292
+rebrew binsync overlay	action	error (JSON)	rebrew --no-input binsync overlay binsync-goldtl --from Europa1400Gold.exe --dry-run --json	2	0	524.34	404.77	42060	0	93
+rebrew binsync pull	action	error (JSON)	rebrew --no-input binsync pull binsync-goldtl --dry-run --json	2	0	593.44	465.60	41928	0	93
+rebrew binsync push	action	exit 0	rebrew --no-input binsync push binsync-goldtl --no-git --dry-run --json	0	0	45641.69	35631.73	659200	4081872	206277
+rebrew binsync summary	action	error (JSON)	rebrew --no-input binsync summary binsync-goldtl --json	2	0	429.99	348.50	41936	0	93
+rebrew blocker	group	help	rebrew --no-input blocker --help	0	0	466.22	366.65	45256	3843	0
+rebrew blocker clear	action	exit 0	rebrew --no-input blocker clear 0x00401000 --dry-run --json	0	0	528.19	424.45	42756	69	149
+rebrew blocker set	action	exit 0	rebrew --no-input blocker set 0x00401000 layout --dry-run --json	0	0	894.98	712.79	43164	88	149
+rebrew blocker show	action	exit 0	rebrew --no-input blocker show 0x00401000 --json	0	0	1456.77	1173.19	199324	135	149
+rebrew build	group	help	rebrew --no-input build --help	0	0	1394.02	1110.30	49164	7607	0
+rebrew build anchors	action	exit 0	rebrew --no-input build anchors --dry-run --json	0	0	4048.97	3223.84	249380	304689	149
+rebrew build calibrate-bss	action	error (JSON)	rebrew --no-input build calibrate-bss --stub stubs/goldtl/link_scaffold.c --dry-run --json	2	0	394.19	312.17	40908	0	137
+rebrew build check	action	error (JSON)	rebrew --no-input build check --json	2	0	757.98	596.95	41040	155	111
+rebrew build check-data-placement	action	error (JSON)	rebrew --no-input build check-data-placement --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	465.35	381.83	43612	0	356
+rebrew build check-exports	action	error (JSON)	rebrew --no-input build check-exports build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	419.13	329.02	43148	0	283
+rebrew build check-text-placement	action	error (JSON)	rebrew --no-input build check-text-placement --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	434.67	350.40	43140	0	356
+rebrew build check-tu-data	action	error (JSON)	rebrew --no-input build check-tu-data --link-map build/consolidation-baseline-pp/Europa1400Gold_TL.map --json	2	0	743.31	604.70	43272	0	441
+rebrew build cmake-flags	action	exit 0	rebrew --no-input build cmake-flags --dry-run --json	0	0	1224.37	993.01	93780	297245	145
+rebrew build cmake-sources	action	exit 0	rebrew --no-input build cmake-sources --dry-run --json	0	0	5520.57	4295.78	773668	279608	149
+rebrew build cmake-toolchain	action	exit 0	rebrew --no-input build cmake-toolchain --dry-run --json	0	0	452.11	377.57	44264	103	149
+rebrew build compare-objects	action	error (JSON)	rebrew --no-input build compare-objects build/before build/after --json	2	0	508.29	405.68	40980	0	96
+rebrew build delphi	action	error (JSON)	rebrew --no-input build delphi references/zlib-1.1.3/contrib/delphi2/zlib.pas --json	2	0	797.77	651.53	43016	0	255
+rebrew build driver	help	help	rebrew --no-input build driver --help	0	0	494.62	376.69	45020	3355	0
+rebrew build layout	action	error (JSON)	rebrew --no-input build layout --dry-run --json	2	0	493.48	387.37	43076	0	285
+rebrew build layout-map	action	error (JSON)	rebrew --no-input build layout-map --json	2	0	388.98	308.12	42988	0	285
+rebrew build link-order	action	error (JSON)	rebrew --no-input build link-order --dry-run --json	2	0	1622.29	1293.43	121932	0	316
+rebrew build link-providers	action	error (JSON)	rebrew --no-input build link-providers build/consolidation-baseline-pp/Europa1400Gold_TL.map --symbol _vfs_CalcCrc32 --json	2	0	527.92	421.05	41404	0	144
+rebrew build link-stubs	action	exit 0	rebrew --no-input build link-stubs --dry-run --json	0	0	823.33	556.57	67264	138596	0
+rebrew build objdiff-driver	action	error (JSON)	rebrew --no-input build objdiff-driver Europa1400Gold_TL.exe build/objdiff/current/Develop/Units/vfs/vfs_low.c.o --json	2	0	4844.39	1916.75	201788	0	556
+rebrew build order-sources	action	exit 0	rebrew --no-input build order-sources src/Develop/Units/vfs/vfs_low.c --json	0	0	707.23	557.41	94464	62	149
+rebrew build postlink	action	error (JSON)	rebrew --no-input build postlink build/consolidation-baseline-pp/Europa1400Gold_TL.exe original/Europa1400Gold_TL.exe --dry-run --json	2	0	494.36	378.74	41364	0	129
+rebrew build residue	action	error (JSON)	rebrew --no-input build residue build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	392.15	296.53	43052	0	277
+rebrew build round-trip	action	error (JSON)	rebrew --no-input build round-trip --dry-run --json	2	0	688.97	503.52	42936	0	444
+rebrew build sweep-link-flags	help	help	rebrew --no-input build sweep-link-flags --help	0	0	540.62	428.37	45104	4627	0
+rebrew build symbol-stubs	action	error (JSON)	rebrew --no-input build symbol-stubs --dry-run --json	2	0	552.22	414.48	43320	0	330
+rebrew build warm-sessions	help	help	rebrew --no-input build warm-sessions --help	0	0	1518.23	1127.91	45048	3683	0
+rebrew build wine-load	help	help	rebrew --no-input build wine-load --help	0	0	1183.19	899.45	45068	3898	0
+rebrew cache	group	help	rebrew --no-input cache --help	0	0	464.92	379.44	44748	3839	0
+rebrew cache clear	action	exit 0	rebrew --no-input cache clear --json	0	0	615.99	496.90	46828	143	149
+rebrew cache stats	action	exit 0	rebrew --no-input cache stats --json	0	0	659.41	452.47	46924	241	149
+rebrew cfg	group	help	rebrew --no-input cfg --help	0	0	842.74	686.59	46264	4843	0
+rebrew cfg detect-crt	group	help	rebrew --no-input cfg detect-crt --help	0	0	498.22	401.27	46116	3272	0
+rebrew cfg detect-crt apply	action	exit 0	rebrew --no-input cfg detect-crt apply --dry-run --json	0	0	444.01	367.01	41888	19	0
+rebrew cfg detect-crt show	action	exit 0	rebrew --no-input cfg detect-crt show --json	0	0	1108.91	768.52	42120	19	0
+rebrew cfg effective	action	exit 0	rebrew --no-input cfg effective --json	0	0	740.14	569.70	47888	3097	149
+rebrew cfg module	group	help	rebrew --no-input cfg module --help	0	0	529.11	421.33	46340	3357	0
+rebrew cfg module add	action	exit 0	rebrew --no-input cfg module add PERFPROBE --dry-run --json	0	0	552.97	448.14	43824	125	0
+rebrew cfg module remove	action	exit 0	rebrew --no-input cfg module remove GOLDTL --dry-run --json	0	0	1387.10	1059.42	43772	108	0
+rebrew cfg module set-cflags	action	exit 0	rebrew --no-input cfg module set-cflags GOLDTL /O2 --dry-run --json	0	0	605.22	479.88	44008	69	0
+rebrew cfg path	action	exit 0	rebrew --no-input cfg path --json	0	0	471.99	369.24	41776	67	0
+rebrew cfg raw	action	exit 0	rebrew --no-input cfg raw --json	0	0	508.71	388.40	43576	6539	0
+rebrew cfg set	action	exit 0	rebrew --no-input cfg set project.jobs 1 --dry-run --json	0	0	464.95	433.91	43860	48	0
+rebrew cfg show	action	exit 0	rebrew --no-input cfg show --json	0	0	3212.97	3064.68	43380	4682	0
+rebrew cfg target	group	help	rebrew --no-input cfg target --help	0	0	497.15	394.40	46452	3442	0
+rebrew cfg target add	action	error (JSON)	rebrew --no-input cfg target add probe --binary original/Europa1400Gold_TL.exe --dry-run --json	2	0	488.83	479.20	44216	0	285
+rebrew cfg target list	action	exit 0	rebrew --no-input cfg target list --json	0	0	424.81	423.47	43516	512	0
+rebrew cfg target remove	action	exit 0	rebrew --no-input cfg target remove Europa1400Gold_TL.exe --dry-run --json	0	0	431.41	430.87	44012	82	0
+rebrew cfg target set-compiler	action	exit 0	rebrew --no-input cfg target set-compiler Europa1400Gold_TL.exe msvc-6.0 --dry-run --json	0	0	444.62	442.62	46060	353	0
+rebrew coverage	group	help	rebrew --no-input coverage --help	0	0	950.85	735.50	49508	3952	0
+rebrew coverage catalog	action	exit 0	rebrew --no-input coverage catalog --json	0	0	12846.39	12696.36	284544	284	432
+rebrew coverage export	action	exit 0	rebrew --no-input coverage export --output ../out/guild-output --json	0	0	69666.32	64985.33	966248	524	8748
+rebrew coverage import-history	action	exit 0	rebrew --no-input coverage import-history --target server.dll --snapshots ../out/guild-output --dry-run --json	0	0	8302.57	3298.09	295340	75	145
+rebrew coverage progress-svg	action	exit 0	rebrew --no-input coverage progress-svg .review-status.json --mode summary --output .review-progress.svg	0	0	504.20	389.19	41988	0	0
+rebrew coverage report	action	exit 0	rebrew --no-input coverage report --output ../out/site --json	0	0	27517.63	27380.65	371360	7415	414
+rebrew coverage serve	action	error (JSON)	rebrew --no-input coverage serve --print-url --json	2	0	566.95	566.05	53944	0	2220
+rebrew data	group	help	rebrew --no-input data --help	0	0	534.00	441.09	45756	6017	0
+rebrew data annotate	action	exit 0	rebrew --no-input data annotate --dry-run --json	0	0	4849.06	4844.57	266484	45183	149
+rebrew data audit-literals	action	error (JSON)	rebrew --no-input data audit-literals build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --va 0x00401000 --symbol _vfs_CalcCrc32 --size 52 --json	2	0	392.55	391.44	48484	0	347
+rebrew data bss	action	exit 0	rebrew --no-input data bss --json	0	0	23769.59	23719.67	776348	166	149
+rebrew data dispatch	action	error (JSON)	rebrew --no-input data dispatch --json	2	0	4534.96	4531.00	219420	0	251
+rebrew data fix-bss	action	exit 0	rebrew --no-input data fix-bss --dry-run --json	0	0	3594.40	3591.25	219484	157	149
+rebrew data header	action	exit 0	rebrew --no-input data header --dry-run --json	0	0	2184.74	2181.62	190476	161	149
+rebrew data layout	group	help	rebrew --no-input data layout --help	0	0	613.56	489.62	45756	3697	0
+rebrew data layout audit	action	error (JSON)	rebrew --no-input data layout audit --json	2	0	466.61	465.93	65948	0	291
+rebrew data layout converge	action	error (JSON)	rebrew --no-input data layout converge --dry-run --json	2	0	379.10	377.70	45328	0	285
+rebrew data layout fill	action	error (JSON)	rebrew --no-input data layout fill --dry-run --json	2	0	341.22	340.80	45460	0	285
+rebrew data layout fix-ownership	action	error (JSON)	rebrew --no-input data layout fix-ownership --dry-run --json	2	0	1072.25	1068.66	65820	0	285
+rebrew data layout own	action	error (JSON)	rebrew --no-input data layout own --stub-file stubs/goldtl/link_scaffold.c --dry-run --json	2	0	325.26	324.79	44760	0	264
+rebrew data list	action	exit 0	rebrew --no-input data list --json	0	0	31305.22	24768.07	778408	5265847	145
+rebrew data mark-literals	action	error (JSON)	rebrew --no-input data mark-literals --dry-run --json	2	0	332.79	332.36	43832	0	351
+rebrew data move	action	exit 0	rebrew --no-input data move 0x00662318 0x00662319 --dry-run --json	0	0	689.90	688.88	76984	137	149
+rebrew data pair	action	error (JSON)	rebrew --no-input data pair 0x00401000 0x00401000 --from Europa1400Gold.exe --dry-run --json	2	0	1233.18	1231.41	95948	0	428
+rebrew data resolve	action	exit 0	rebrew --no-input data resolve 0x00662318 --width 4 --json	0	0	528.28	429.91	65856	78	149
+rebrew data set	action	exit 0	rebrew --no-input data set --note 0x00662318=benchmark --dry-run --json	0	0	738.10	737.51	85452	174	149
+rebrew data status	action	exit 0	rebrew --no-input data status --json	0	0	641.67	493.95	65504	119	149
+rebrew decompile	action	error (JSON)	rebrew --no-input decompile 0x00401000 --json	2	0	1758.71	709.64	43764	0	280
+rebrew dev	group	help	rebrew --no-input dev --help	0	0	489.29	383.89	45076	3272	0
+rebrew dev refactor	action	exit 0	rebrew --no-input dev refactor --json	0	0	347.23	346.80	45168	2372	0
+rebrew diagnose	group	help	rebrew --no-input diagnose --help	0	0	806.46	638.78	45376	3952	0
+rebrew diagnose config	action	exit 0	rebrew --no-input diagnose config src/Develop/Units/vfs/vfs_low.c --json	0	0	1582.95	1580.93	110512	18681	149
+rebrew diagnose drift	action	error (JSON)	rebrew --no-input diagnose drift src/Develop/Units/vfs/vfs_low.c --json	2	0	1152.45	1151.51	200608	0	285
+rebrew diagnose gap	action	error (JSON)	rebrew --no-input diagnose gap src/Develop/Units/vfs/vfs_low.c --json	2	0	1761.03	1756.87	200456	0	285
+rebrew diagnose near	action	error (JSON)	rebrew --no-input diagnose near src/Develop/Units/vfs/vfs_low.c --dry-run --json	2	0	1113.53	1112.51	200604	0	285
+rebrew diagnose probe	action	error (JSON)	rebrew --no-input diagnose probe src/Develop/Units/vfs/vfs_low.c --json	2	0	1791.83	1789.12	200396	0	285
+rebrew diagnose stack	action	error (JSON)	rebrew --no-input diagnose stack src/Develop/Units/vfs/vfs_low.c --json	2	0	2264.68	2260.32	200456	0	285
+rebrew diff	action	error (JSON)	rebrew --no-input diff src/Develop/Units/vfs/vfs_low.c --fix-blocker --dry-run --json	2	0	1336.88	1335.62	200612	0	285
+rebrew doctor	action	error (JSON)	rebrew --no-input doctor --json	2	0	18882.16	18588.34	384764	4306	416
+rebrew export	group	help	rebrew --no-input export --help	0	0	575.71	465.04	46148	3697	0
+rebrew export context	action	exit 0	rebrew --no-input export context --json	0	0	13278.94	13239.00	389312	47	149
+rebrew export decompme	action	error (JSON)	rebrew --no-input export decompme src/Develop/Units/vfs/vfs_low.c --compiler vc6 --dry-run --json	2	0	9437.38	9422.72	498440	0	285
+rebrew export objdiff	action	error (JSON)	rebrew --no-input export objdiff --json	2	0	5314.61	5310.51	251116	0	968519
+rebrew export pdb	action	error (JSON)	rebrew --no-input export pdb --json	2	0	328.38	328.01	43240	0	400
+rebrew export symbols	action	exit 0	rebrew --no-input export symbols --json	0	0	3417.75	3363.77	252484	152	149
+rebrew init	action	exit 1	rebrew --no-input init --check --dry-run --json	1	0	558.85	514.22	43564	2051	0
+rebrew intake	action	error (JSON)	rebrew --no-input intake original/Europa1400Gold_TL.exe --target Europa1400Gold_TL.exe --dry-run --json	2	0	298.80	297.95	41452	0	100
+rebrew library	group	help	rebrew --no-input library --help	0	0	610.97	495.62	48040	7130	0
+rebrew library adopt	action	error (JSON)	rebrew --no-input library adopt 0x00401000 --reason benchmark --dry-run --json	2	0	1017.20	1016.66	203256	0	838
+rebrew library bind-source	action	error (JSON)	rebrew --no-input library bind-source 0x00401000 src/Develop/Units/vfs/vfs_low.c --symbol _vfs_CalcCrc32 --dry-run --json	2	0	1979.51	1854.57	203408	0	303
+rebrew library crt-match	action	error (JSON)	rebrew --no-input library crt-match --dry-run --json	2	0	363.35	348.50	45136	0	331
+rebrew library headers	action	exit 0	rebrew --no-input library headers src/library_d3dx8.h --dry-run --json	0	0	1622.08	1324.14	202104	83	149
+rebrew library identify	action	error (JSON)	rebrew --no-input library identify --dry-run --json	2	0	2963.66	2880.90	245300	0	285
+rebrew library init-signatures	help	help	rebrew --no-input library init-signatures --help	0	0	654.16	591.30	47088	4125	0
+rebrew library inspect	action	error (JSON)	rebrew --no-input library inspect build/bss_late.lib --json	2	0	421.40	390.44	45600	0	278
+rebrew library list	action	exit 0	rebrew --no-input library list --json	0	0	370.65	368.98	45656	204	0
+rebrew library match	action	error (JSON)	rebrew --no-input library match --lib build/bss_late.lib --va 0x00401000 --json	2	0	319.95	318.74	45896	0	291
+rebrew library presence	action	usage (JSON)	rebrew --no-input library presence --object build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --json	2	0	462.87	457.17	46748	0	210
+rebrew library remove	action	exit 0	rebrew --no-input library remove --dry-run --json	0	0	483.27	438.32	44436	101	0
+rebrew library review-native	action	error (JSON)	rebrew --no-input library review-native 0x00401000 build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --symbol _vfs_CalcCrc32 --reason benchmark --dry-run --json	2	0	657.08	655.47	152360	0	285
+rebrew library scan-signatures	action	error (JSON)	rebrew --no-input library scan-signatures flirt_sigs --json	2	0	381.05	379.92	46124	0	365
+rebrew library set	action	exit 0	rebrew --no-input library set src --cflags /O2 --dry-run --json	0	0	372.95	371.83	44964	144	0
+rebrew library show	action	exit 0	rebrew --no-input library show --json	0	0	337.58	336.62	44404	66	0
+rebrew library signatures	action	error (JSON)	rebrew --no-input library signatures build/bss_late.lib --json	2	0	355.66	339.55	43116	0	80
+rebrew library vendor	help	help	rebrew --no-input library vendor --help	0	0	435.81	435.18	47388	4508	0
+rebrew lint	action	exit 0	rebrew --no-input lint src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	4954.56	4903.18	781536	10049	298
+rebrew match	group	help	rebrew --no-input match --help	0	0	608.26	500.03	45888	5009	0
+rebrew match batch	action	exit 0	rebrew --no-input match batch --improve --min-size 0 --dry-run --json	0	0	3669.71	2971.74	200936	28083	145
+rebrew match climb	action	error (JSON)	rebrew --no-input match climb src/Develop/Units/vfs/vfs_low.c --dry-run --json	2	0	1414.51	1358.66	201408	0	285
+rebrew match flags	action	error (JSON)	rebrew --no-input match flags src/Develop/Units/vfs/vfs_low.c --json	2	0	1198.51	1197.48	201560	0	285
+rebrew match history	action	exit 0	rebrew --no-input match history --json	0	0	450.48	450.00	46664	89	149
+rebrew match partitions	action	error (JSON)	rebrew --no-input match partitions --dry-run --json	2	0	932.87	819.75	44096	0	292
+rebrew match qualifiers	action	exit 0	rebrew --no-input match qualifiers src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	1356.01	1354.47	201452	173	194
+rebrew match run	action	error (JSON)	rebrew --no-input match run src/Develop/Units/vfs/vfs_low.c --generations 1 --pop-size 2 --jobs 1 --json	2	0	2215.21	2070.78	201820	0	285
+rebrew match solutions	action	exit 0	rebrew --no-input match solutions --json	0	0	348.37	348.00	44060	98	149
+rebrew match toolchains	action	error (JSON)	rebrew --no-input match toolchains src/Develop/Units/vfs/vfs_low.c --json	2	0	1761.07	1653.78	201844	0	285
+rebrew match-lib	action	error (JSON)	rebrew --no-input match-lib --archive build/bss_late.lib --dry-run --json	2	0	1388.13	1086.02	95012	0	292
+rebrew metadata	group	help	rebrew --no-input metadata --help	0	0	497.57	403.45	45504	4693	0
+rebrew metadata backup	action	error (JSON)	rebrew --no-input metadata backup --dir ../out/backup --json	2	0	324.61	324.22	43520	0	284
+rebrew metadata checkpoint	action	error (JSON)	rebrew --no-input metadata checkpoint --base HEAD --jobs 1 --timeout 30 --json	2	0	12883.59	5647.95	680304	0	293
+rebrew metadata migrate	action	error (JSON)	rebrew --no-input metadata migrate sqlite --dry-run --json	2	0	373.37	372.48	45660	0	271
+rebrew metadata reconcile	action	exit 0	rebrew --no-input metadata reconcile --dry-run --json	0	0	7402.82	7201.97	691432	262	149
+rebrew metadata restore	action	error (JSON)	rebrew --no-input metadata restore --file ../out/backup/rebrew-metadata.backup.toml --json	2	0	901.36	796.37	43540	0	298
+rebrew metadata split-functions	action	exit 0	rebrew --no-input metadata split-functions --module GOLDTL --dry-run --json	0	0	14203.33	9887.16	953544	192	149
+rebrew metadata verify-backup	action	error (JSON)	rebrew --no-input metadata verify-backup --file ../out/backup/rebrew-metadata.backup.toml --json	2	0	1468.37	563.22	43492	0	296
+rebrew ops	group	help	rebrew --no-input ops --help	0	0	835.37	673.38	48248	3434	0
+rebrew ops call	action	exit 0	rebrew --no-input ops call rebrew.release	0	0	1841.30	713.94	49364	108	0
+rebrew ops serve	help	help	rebrew --no-input ops serve --help	0	0	437.00	436.58	48108	6623	0
+rebrew orphans	group	help	rebrew --no-input orphans --help	0	0	496.28	401.89	45244	4333	0
+rebrew orphans drop	action	exit 0	rebrew --no-input orphans drop 0x00401000 --dry-run --json	0	0	996.18	995.15	199880	115	149
+rebrew orphans list	action	exit 0	rebrew --no-input orphans list --json	0	0	3847.22	3391.21	199664	510240	149
+rebrew orphans prune	action	exit 0	rebrew --no-input orphans prune --dry-run --json	0	0	1626.15	1625.01	199684	235362	149
+rebrew prove	action	error (JSON)	rebrew --no-input prove src/Develop/Units/vfs/vfs_low.c --timeout 1 --dry-run --json	2	0	17188.42	16066.19	358968	0	482
+rebrew recommend	action	error (JSON)	rebrew --no-input recommend --dry-run --json	2	0	533.41	519.78	43208	0	292
+rebrew schema	action	exit 0	rebrew --no-input schema	0	0	2090.18	1918.42	95628	333083	0
+rebrew sig-build	action	error (JSON)	rebrew --no-input sig-build --archive build/bss_late.lib --arch x86_32 --output .review-pack.json --json	2	0	997.62	394.98	41404	0	99
+rebrew sig-scan	action	error (JSON)	rebrew --no-input sig-scan --pack .review-pack.json --dry-run --json	2	0	1431.78	549.95	43640	0	244
+rebrew similarity	group	help	rebrew --no-input similarity --help	0	0	991.27	771.41	62060	3357	0
+rebrew similarity binary	action	error (JSON)	rebrew --no-input similarity binary --other-target Europa1400Gold.exe --limit 1 --json	2	0	415.57	413.80	51852	0	434
+rebrew similarity function	action	error (JSON)	rebrew --no-input similarity function 0x00401000 --json	2	0	1311.30	1175.05	66588	0	285
+rebrew skeleton	action	exit 0	rebrew --no-input skeleton 0x00401000 --dry-run --json	0	0	5334.84	5045.97	346412	161	149
+rebrew skills	group	help	rebrew --no-input skills --help	0	0	351.65	331.73	45148	3758	0
+rebrew skills list	action	exit 0	rebrew --no-input skills list --json	0	0	1237.18	1096.97	41032	5605	0
+rebrew skills show	action	exit 0	rebrew --no-input skills show rebrew-workflow --json	0	0	402.14	401.47	41104	13989	0
+rebrew source	group	help	rebrew --no-input source --help	0	0	838.86	668.68	50456	7607	0
+rebrew source anchors	action	exit 0	rebrew --no-input source anchors src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	3950.62	3661.46	262000	7231	149
+rebrew source binding	group	help	rebrew --no-input source binding --help	0	0	786.65	630.90	45344	3855	0
+rebrew source binding rebind	action	error (JSON)	rebrew --no-input source binding rebind 0x00401000 src/Develop/Units/vfs/vfs_low.c --symbol vfs_CalcCrc32 --name vfs_CalcCrc32 --reason benchmark --dry-run --json	2	0	2067.89	1944.38	199892	0	306
+rebrew source binding rebind-batch	action	error (JSON)	rebrew --no-input source binding rebind-batch .review-rebind.json --reason benchmark --dry-run --json	2	0	3200.25	1289.93	200088	0	306
+rebrew source binding retire	action	error (JSON)	rebrew --no-input source binding retire 0x00401000 --reason benchmark --dry-run --json	2	0	1649.36	1611.67	199796	0	306
+rebrew source check-readability	action	exit 0	rebrew --no-input source check-readability --base HEAD --json	0	0	41146.14	27799.69	475316	487	877
+rebrew source check-symbol-rewrites	action	exit 1	rebrew --no-input source check-symbol-rewrites --base HEAD --file src/Develop/Units/vfs/vfs_low.c --json	1	0	26851.34	20569.23	779508	690	1967
+rebrew source clear-cflags	action	exit 0	rebrew --no-input source clear-cflags 0x00401000 --dry-run --json	0	0	1360.68	1341.90	199604	92	149
+rebrew source consolidate	action	error (JSON)	rebrew --no-input source consolidate --dry-run --json	2	0	422.04	421.56	43956	0	270
+rebrew source document-assembly	action	exit 0	rebrew --no-input source document-assembly src/Develop/Units/vfs/vfs_low.c --symbol vfs_CalcCrc32 --evidence benchmark --dry-run --json	0	0	463.13	462.27	47300	234	149
+rebrew source document-unmatched	action	exit 0	rebrew --no-input source document-unmatched --dry-run --json	0	0	5623.15	5503.46	262332	81	149
+rebrew source drop-dead-casts	action	error (JSON)	rebrew --no-input source drop-dead-casts src/Develop/Units/vfs/vfs_low.c --dry-run --json	2	0	3015.14	2389.38	124608	0	1021
+rebrew source findings	action	exit 0	rebrew --no-input source findings 0x00401000 --json	0	0	736.96	731.83	64360	3106	0
+rebrew source fix	action	exit 0	rebrew --no-input source fix src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	1093.12	953.62	44136	109	0
+rebrew source graph	action	exit 0	rebrew --no-input source graph --format summary	0	0	3213.69	2570.99	201356	978	145
+rebrew source import-related	action	error (JSON)	rebrew --no-input source import-related --from Europa1400Gold.exe --va 0x00401000 --limit 1 --dry-run --json	2	0	7333.86	7156.20	345848	0	455
+rebrew source import-splat	action	error (JSON)	rebrew --no-input source import-splat .review-splat.yaml --json	2	0	1857.71	710.76	45264	0	338
+rebrew source inline-strings	action	error (JSON)	rebrew --no-input source inline-strings --dry-run --json	2	0	1053.92	1001.08	45264	0	295
+rebrew source merge	action	usage (JSON)	rebrew --no-input source merge src/Develop/Units/vfs/vfs_low.c src/Develop/Units/vfs/SaveBMP24.c --output src/Develop/Units/vfs/merged.c --dry-run --json	2	0	2596.08	2431.45	122180	0	1135
+rebrew source organize	group	help	rebrew --no-input source organize --help	0	0	486.61	381.53	45160	3855	0
+rebrew source organize check	action	error (JSON)	rebrew --no-input source organize check original/Europa1400Gold_TL.exe build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	0	447.24	446.38	41256	0	121
+rebrew source organize guards	action	exit 1	rebrew --no-input source organize guards src/Develop/Units/vfs/vfs_low.c --json	1	0	5828.86	5665.30	284064	19437	1605
+rebrew source organize review	action	exit 1	rebrew --no-input source organize review src/Develop/Units/vfs/vfs_low.c --json	1	0	3003.25	2930.45	283472	30105	877
+rebrew source register	action	exit 0	rebrew --no-input source register src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	846.37	845.73	114048	41	149
+rebrew source rehome	action	exit 0	rebrew --no-input source rehome 0x00401000=src/Develop/Units/vfs/vfs_low.c --dry-run --json	0	0	1120.73	1052.05	94320	168	149
+rebrew source rename	action	error (JSON)	rebrew --no-input source rename GOLDTL.0x00401000 vfs_CalcCrc32_review --shared-definition --dry-run --json	2	0	5437.09	5391.19	310712	0	1031
+rebrew source rename-batch	action	exit 1	rebrew --no-input source rename-batch .review-plan --dry-run --json	1	0	12973.72	5151.94	310900	273	149
+rebrew source review-fixes	action	exit 0	rebrew --no-input source review-fixes .review-fixes.patch --dry-run --json	0	0	6864.61	2770.24	119072	677	877
+rebrew source security	help	help	rebrew --no-input source security --help	0	0	489.99	489.57	47324	6817	0
+rebrew source simplify	action	error (JSON)	rebrew --no-input source simplify src/Develop/Units/vfs/vfs_low.c --dry-run --json	2	0	2906.55	2355.65	124644	0	1021
+rebrew source split	action	exit 0	rebrew --no-input source split src/Develop/Units/vfs/vfs_low.c --va 0x00401000 --dry-run --json	0	0	2113.01	2110.05	238960	311	149
+rebrew source symbolize	action	error (JSON)	rebrew --no-input source symbolize src/Develop/Units/vfs/vfs_low.c --dry-run --json	2	0	429.08	427.60	44416	0	333
+rebrew source units	action	error (JSON)	rebrew --no-input source units --json	2	0	457.04	429.42	43412	0	285
+rebrew status	action	exit 0	rebrew --no-input status --json	0	0	7575.70	6058.33	723280	1272	406
+rebrew sync	group	help	rebrew --no-input sync --help	0	0	489.87	379.78	45380	4839	0
+rebrew sync bookmarks	action	exit 0	rebrew --no-input sync bookmarks --endpoint http://127.0.0.1:1 --dry-run --json	0	0	23443.51	9443.17	277308	35	149
+rebrew sync create-functions	action	exit 0	rebrew --no-input sync create-functions --endpoint http://127.0.0.1:1 --dry-run --json	0	0	3692.86	1424.23	56728	35	149
+rebrew sync pull	action	error (JSON)	rebrew --no-input sync pull --state-dir binsync-goldtl --dry-run --json	2	0	370.25	366.41	44648	0	375
+rebrew sync pull-data	action	exit 0	rebrew --no-input sync pull-data --endpoint http://127.0.0.1:1 --dry-run --json	0	0	3654.76	1490.89	59100	227	425
+rebrew sync push	action	exit 0	rebrew --no-input sync push --state-dir binsync-goldtl --dry-run --json	0	0	31999.58	31528.39	659044	4081872	217673
+rebrew sync summary	action	exit 0	rebrew --no-input sync summary --state-dir binsync-goldtl --json	0	0	40894.32	37540.74	659900	4081872	217673
+rebrew sync watch	help	help	rebrew --no-input sync watch --help	0	0	745.90	592.09	45260	3509	0
+rebrew sync-twins	action	error (JSON)	rebrew --no-input sync-twins --from Europa1400Gold_TL.exe --to Europa1400Gold.exe --dry-run --json	2	0	2595.32	1718.94	94856	0	438
+rebrew test	action	error (JSON)	rebrew --no-input test src/Develop/Units/vfs/vfs_low.c --no-promote --json	2	0	7465.48	6479.66	377460	0	329
+rebrew todo	action	exit 0	rebrew --no-input todo --json	0	0	12012.27	8556.48	563312	7309	145
+rebrew toolchain	group	help	rebrew --no-input toolchain --help	0	0	450.10	395.57	45316	5515	0
+rebrew toolchain build	help	help	rebrew --no-input toolchain build --help	0	0	578.49	543.71	45428	3801	0
+rebrew toolchain check-updates	help	help	rebrew --no-input toolchain check-updates --help	0	0	359.49	359.22	45492	4714	0
+rebrew toolchain detect	action	error (JSON)	rebrew --no-input toolchain detect original/Europa1400Gold_TL.exe --json	2	0	307.90	307.29	41828	0	100
+rebrew toolchain install-wibo	help	help	rebrew --no-input toolchain install-wibo --help	0	0	348.90	347.81	45428	4036	0
+rebrew toolchain list	action	exit 0	rebrew --no-input toolchain list --json	0	0	408.64	407.93	42860	177896	0
+rebrew toolchain pull	help	help	rebrew --no-input toolchain pull --help	0	0	1041.61	964.22	45472	3728	0
+rebrew toolchain smoke	help	help	rebrew --no-input toolchain smoke --help	0	0	438.10	437.42	45332	5927	0
+rebrew toolchain status	action	exit 0	rebrew --no-input toolchain status msvc-6.0 --json	0	0	361.24	360.60	42556	234	0
+rebrew toolchain update	help	help	rebrew --no-input toolchain update --help	0	0	503.79	503.43	45240	4125	0
+rebrew toolchain vendor	help	help	rebrew --no-input toolchain vendor --help	0	0	1056.47	923.26	45488	4206	0
+rebrew types	group	help	rebrew --no-input types --help	0	0	1160.65	911.44	46608	4851	0
+rebrew types apply	action	exit 0	rebrew --no-input types apply 0x00401000 --param 0 --type int --dry-run --json	0	0	1346.55	1345.77	203264	159	149
+rebrew types bind	action	error (JSON)	rebrew --no-input types bind 0x00401000 src/Develop/Units/vfs/vfs_low.c _vfs_CalcCrc32 --size 52 --native-size 52 --evidence 'from Guild source' --dry-run --json	2	0	1097.10	946.42	50560	0	479
+rebrew types check	action	exit 1	rebrew --no-input types check --json	1	0	7655.56	7237.78	391296	8763	149
+rebrew types contracts	action	crash	rebrew --no-input types contracts --json	1	0	142804.02	97615.68	3107468	0	3594
+rebrew types migrate-context	action	error (JSON)	rebrew --no-input types migrate-context --dry-run --json	2	0	6209.57	1498.04	50068	0	306
+rebrew types reconcile	action	error (JSON)	rebrew --no-input types reconcile probe src/Develop/rebrew_globals.h --prototype 'int probe(void)' --dry-run --json	2	0	97145.37	52630.68	956088	0	1527
+rebrew types recover	action	error (JSON)	rebrew --no-input types recover --limit 1 --output ../out/types.c --dry-run --json	2	0	13491.26	3690.99	202092	0	365
+rebrew verify	action	error (JSON)	rebrew --no-input verify src/Develop/Units/vfs/vfs_low.c --no-promote --json	2	0	2167.47	837.97	47728	0	449
