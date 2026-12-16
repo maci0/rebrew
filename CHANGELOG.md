@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Reuse translation-unit linkage groups and index only header names with a declaration in the including file during type contract audits.
+
 - **Fixed:** Validate compact function metadata caches in backup bundles using their MessagePack format. Legacy JSON caches remain readable.
 - **Perf:** Locate the first differing binary byte with bounded slice comparisons. Clip data spans during the union for a single file-backed range.
 - **Changed:** Generated project instructions link to the CLI reference and bundled command examples. Selection and confirmation rules stay in the project file.

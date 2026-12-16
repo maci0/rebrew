@@ -30,6 +30,7 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 CASES = {
     "bss": ("logical BSS bytes", 11),
     "data": ("logical data bytes", 11),
+    "contracts": ("header declarations across translation units", 5),
     "hot": ("cache-hot bytes compared", 11),
     "early": ("image bytes, first byte differs", 8),
     "late": ("image bytes, last byte differs", 8),
@@ -334,6 +335,43 @@ def _drift(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]
     return lambda: compare_bytes(image, changed), validate
 
 
+def _contracts(n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Expand n declarations from one header across independently compiled units."""
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.functions import save_metadata
+    from rebrew.source.contracts import audit_contracts
+
+    src = root / "src"
+    src.mkdir()
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME")
+    units = 10 ** ((len(str(n)) - 1) // 2)
+    symbols = n // units
+    (src / "api.h").write_text("".join(f"int api{i}(int);\n" for i in range(symbols)))
+    rows = {}
+    for i in range(units):
+        path = src / f"tu{i}.c"
+        path.write_text(f'#include "api.h"\nint f{i}(void) {{ return {i}; }}\n')
+        rows["GAME", 4096 + 8 * i] = {
+            "name": f"f{i}",
+            "symbol": f"f{i}",
+            "file": f"src/{path.name}",
+            "kind": "FUNCTION",
+            "size": 8,
+        }
+    save_metadata(cfg.metadata_dir, rows)
+
+    def validate(report: Any) -> None:
+        assert not report["findings"] and not report["unknown"] and not report["header_duplicates"]
+        assert len(report["source_units"]) == units
+        assert len(report["sites"]) == n + units
+        assert sum(site["definition"] for site in report["sites"]) == units
+        assert {site["name"] for site in report["sites"] if not site["definition"]} == {
+            f"api{i}" for i in range(symbols)
+        }
+
+    return lambda: audit_contracts(cfg), validate
+
+
 def _profile(run: Callable[[], Any]) -> dict[str, int]:
     """Fold deterministic Python call stacks by exclusive process CPU, including native callees."""
     stacks: dict[str, int] = {}
@@ -369,6 +407,8 @@ def _profile(run: Callable[[], Any]) -> dict[str, int]:
 
 def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable[[Any], None]]:
     """Prepare one workload and its untimed result check in a fresh temporary directory."""
+    if case == "contracts":
+        return _contracts(n, root)
     if case in ("bss", "data"):
         return _sparse(case, n)
     if case in ("early", "late"):

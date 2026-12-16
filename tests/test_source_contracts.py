@@ -432,6 +432,23 @@ class TestAdversarialContracts:
         reconcile_contract([cfg], "queue", Path("src/api.h"), "int queue(int value)")
         assert '\n#include "api.h"\n' in user.read_text()
 
+    def test_header_claims_follow_each_translation_units_linkage(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        src = cfg.reversed_dir
+        (src / "api.h").write_text("int queue(int id);\nint unrelated(int id);\n")
+        (src / "user.c").write_text(
+            '#include "api.h"\nextern int queue(int id);\nint wrapper(void) { return 0; }\n'
+        )
+        (src / "owner.c").write_text('#include "api.h"\nstatic int queue(int id) { return id; }\n')
+        report = audit_contracts(cfg)
+        conflicts = [f for f in report["findings"] if f["differences"] == ["linkage"]]
+        assert len(conflicts) == 1
+        assert {s["context"] for s in conflicts[0]["sites"]} == {str(src / "owner.c")}
+        assert [(r["source"], r["name"]) for r in report["header_duplicates"]] == [
+            (str(src / "user.c"), "queue")
+        ]
+        assert sum(s["name"] == "unrelated" for s in report["sites"]) == 2
+
     def test_conflicting_same_tu_linkage_is_reported(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         (cfg.reversed_dir / "owner.c").write_text(
