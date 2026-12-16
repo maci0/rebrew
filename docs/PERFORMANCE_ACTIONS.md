@@ -320,3 +320,6 @@ taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision 07646d930 --cases aliases contracts >build/contract-memory.json
 .venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_CONTRACT_MEMORY.json build/contract-memory.html
 ```
+
+See [binary probe and declaration grouping bounds](PERFORMANCE_BOUNDS.md)
+for the follow-up proofs, operation counts and measurements.
