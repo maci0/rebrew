@@ -32,10 +32,11 @@ class TestScaling:
         assert row["peak_bytes"] >= row["live_bytes"] >= 0
         assert row["stacks_ns"] == {}
 
-    def test_offline_report(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("study", ["PERFORMANCE_SCALING", "PERFORMANCE_FOLLOWUP"])
+    def test_offline_report(self, tmp_path: Path, study: str) -> None:
         source = tmp_path / "study.json"
         output = tmp_path / "study.html"
-        record = json.loads((_ROOT / "docs/PERFORMANCE_SCALING.json").read_text(encoding="utf-8"))
+        record = json.loads((_ROOT / "docs" / f"{study}.json").read_text(encoding="utf-8"))
         record["host"] = "<host>"
         source.write_text(json.dumps(record), encoding="utf-8")
         subprocess.run(

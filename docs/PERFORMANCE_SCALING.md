@@ -235,3 +235,98 @@ assumptions and a noisy startup measurement. The startup test passed
 with its original 0.8 CPU-second limit. No performance threshold changed.
 The follow-up handles missing per-thread clocks, hidden child records
 and Darwin RSS units. Only Linux was exercised here.
+
+## Follow-up on consolidated source and coverage memory
+
+[Follow-up samples and profiles](PERFORMANCE_FOLLOWUP.json) compare the
+changes in `1d0d5b812` and `b235ae5f8` against `c6a766aac`, the last verified revision. The commands
+below use the same environment, sample counts, clocks, thresholds and
+output checks as above. Each graph reserves all twelve decades and marks
+unmeasured sizes N/A. The table gives the largest measured cases, coverage
+at 100,000 bytes and all other points where the timing rule gave a verdict.
+
+| Case | Input | CPU before | CPU after | Δ ms | Δ CPU | Ratio | Wall ms | Peak MB | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| document | 100,000 | 14.93 (7.49–76.26) | 15.52 (6.55–26.14) | +0.59 | +4.0% | 0.96× | 14.94 → 15.53 | 2.907 → 2.105 | inconclusive |
+| document | 1,000,000 | 135.18 (121.66–1,247.15) | 110.82 (86.83–198.85) | -24.36 | -18.0% | 1.22× | 135.24 → 110.82 | 29.126 → 21.064 | inconclusive |
+| snapshot | 100,000 | 41.58 (31.46–46.77) | 30.83 (28.22–61.60) | -10.75 | -25.8% | 1.35× | 41.70 → 31.09 | 4.660 → 3.858 | inconclusive |
+| snapshot | 1,000,000 | 476.45 (395.63–547.78) | 457.61 (368.98–741.79) | -18.84 | -4.0% | 1.04× | 477.35 → 457.65 | 46.688 → 38.627 | inconclusive |
+| globals | 10,000 | 6,290.76 (5,940.38–8,943.68) | 429.28 (356.77–793.71) | -5,861.48 | -93.2% | 14.65× | 6,338.33 → 429.29 | 4.584 → 4.584 | inconclusive |
+| calls | 10,000 | 279.64 (235.82–480.60) | 236.02 (207.25–312.16) | -43.62 | -15.6% | 1.18× | 279.67 → 236.04 | 4.547 → 4.547 | inconclusive |
+
+The independent largest-input runs below are stored in `confirmation`.
+The reference probes preceded the main sweep. The peak-memory repeats
+ran afterward with the order reversed. The document CPU shift reversed
+direction across runs. No CPU regression cleared the spread rule.
+
+| Case | Input | CPU before | CPU after | Δ ms | Δ CPU | Ratio | Wall ms | Peak MB | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| document | 1,000,000 | 107.79 (82.14–126.69) | 140.98 (105.04–304.48) | +33.20 | +30.8% | 0.76× | 107.83 → 141.07 | 29.126 → 21.064 | inconclusive |
+| snapshot | 1,000,000 | 496.76 (435.91–2,003.29) | 452.67 (395.87–538.39) | -44.09 | -8.9% | 1.10× | 506.62 → 452.79 | 46.688 → 38.627 | inconclusive |
+| globals | 10,000 | 6,192.96 (5,051.51–10,047.50) | 308.95 (306.07–401.35) | -5,884.01 | -95.0% | 20.05× | 6,195.45 → 308.97 | 4.584 → 4.584 | speedup |
+| calls | 10,000 | 306.90 (263.33–507.32) | 319.16 (245.81–458.64) | +12.26 | +4.0% | 0.96× | 307.17 → 319.20 | 4.547 → 4.547 | inconclusive |
+
+### Why these changes help
+
+**Consolidated source.** The earlier rename case varied files. This time
+`globals` varies functions in one parsed C file, with one unrelated
+file-scope variable per function. `calls` omits the globals. Setup parses
+the file once. Each timed call to `function_reference_occurrences` must
+return the declaration and one call per function in source order.
+This is the lookup inside rename, without file discovery, parsing or writes.
+
+The binding walk copied all visible names for every function and nested
+scope, although only one name could hide the requested function. With
+G globals and F functions this copied at least G × F entries. The walk
+now records just the requested name in each scope, keeping declaration
+order, loop scope and parameter shadowing. The original `470f6e4a9` and
+`c6a766aac` have the same implementation here. The first 10,000-function
+probe dropped from 6,193 to 309 ms of CPU. Its profile attributed
+5.55 seconds to the binding walk itself before the change. Across both
+runs the slowest new sample (794 ms) was faster than the fastest old
+sample (5,052 ms). Only the first batch cleared the relative spread
+rule, so the exact gain remains uncertain. The corresponding control
+was inconclusive at 307 → 319 ms. The result still needs one entry for
+each occurrence. The largest traced heap peaks were effectively unchanged.
+
+**Coverage.** A million-byte section emits 62,500 cells. The document
+previously held every normalized tuple while allocating the complete list
+of output dictionaries. Strictly increasing nonnegative integer starts
+cannot collide under normalization. For these lists, a linear check lets
+the writer consume one normalized tuple at a time. Other inputs keep the
+existing sort, last-wins rule and duplicate warning. Valid cell coordinates
+avoid redundant clamping. The returned cells still take linear space.
+
+Peak traced memory fell by 8.06 MB in both the document and full snapshot
+cases. Document peaks were 29.13 MB at the original revision, 29.13 MB at
+the previous revision and 21.06 MB after streaming. Corresponding snapshot
+peaks were 48.69, 46.69 and 38.63 MB. Memory is the reason for keeping this
+change. The measurements do not establish a CPU gain for the document.
+
+The `experiments` rows preserve preliminary million-byte document trials
+with two nine-sample batches per side. Reversing and popping tuples used
+21.30 MB but increased median CPU from 123 to 157 ms. Overwriting tuples
+in place complicated the list's element type. Streaming alone had higher
+CPU medians in both batches. The retained version also avoids redundant
+integer work. Separate input checks compared 512 generated cell lists
+and 512 generated C scopes against the previous code. The resulting
+cell values and reference locations agreed in all cases.
+
+### Reproduce the follow-up
+
+Use the same frozen environment as the first study. The main sweep ran
+one case per invocation on logical CPU 3. The runner also accepts all
+four in one invocation. For `confirmation`, repeat the largest worker
+commands with `--worker CASE N` as above, using the two source trees for
+this comparison. The reference probes ran on CPU 3, then the coverage
+checks on CPU 2. All 409 focused coverage, rename and
+benchmark tests passed.
+
+```sh
+prior=$(mktemp -d)
+git archive c6a766aac src | tar -x -C "$prior"
+taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$prior" --revision c6a766aac --cases document snapshot globals calls > followup.json
+for study in PERFORMANCE_SCALING PERFORMANCE_FOLLOWUP; do
+    .venv/bin/python tools/plot_scaling.py "docs/$study.json" "$study.html"
+done
+```
