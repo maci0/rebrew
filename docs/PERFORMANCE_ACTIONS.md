@@ -94,7 +94,7 @@ per command with warmed sidecars. Pair index zero is warmup. Nine measured
 pairs alternate order and check identical output. The comparison rule
 requires a shift larger than 5% and the trimmed spread on both sides,
 with wall time as a cross-check. Profile separately with
-`python -m cProfile -o run.prof -m rebrew` followed by the same arguments.
+`env -u PYTHONOPTIMIZE python -m cProfile --outfile=run.prof -m rebrew` followed by the same arguments.
 
 - Five source walks in `status --all-targets --json` consumed 0.316 s of
   4.55 s profiled CPU. Reusing one list per directory yielded 2.42 vs
