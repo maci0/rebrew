@@ -28,6 +28,8 @@ BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
+    "embedded": ("embedded extents crossing as many claims", 3),
+    "linked": ("embedded extents checked against a raw link", 3),
     "replay": ("already merged tails on one head", 3),
     "merge": ("tails merged into one head", 3),
     "nested": ("functions after as many nested sections and labels", 3),
@@ -134,6 +136,45 @@ def _merges(n: int, root: Path, *, replay: bool) -> tuple[Callable[[], Any], Cal
             assert item.get("already_applied", False) == replay
 
     return run, validate
+
+
+def embedded_workload(
+    n: int, root: Path, *, claims: int | None = None, linked: bool = False
+) -> tuple[Callable[[], Any], Callable[[Any], None]]:
+    """Overlap n embedded objects across alternating one-byte function claims."""
+    from bin_util import make_pe
+
+    from rebrew.config import ProjectConfig
+    from rebrew.metadata.data import save_data_metadata
+    from rebrew.status.collect import collect_status
+
+    count = n if claims is None else claims
+    base = 0x401000
+    size = n + 2 * count
+    src = root / "src"
+    src.mkdir()
+    binary = root / "sample.exe"
+    binary.write_bytes(make_pe(bytes(size)))
+    cfg = ProjectConfig(root=root, reversed_dir=src, module="GAME", target_binary=binary)
+    if linked:
+        cfg.raw_link = root / "built.exe"
+        cfg.raw_link.write_bytes(binary.read_bytes())
+    save_data_metadata(
+        cfg.metadata_dir,
+        {
+            ("GAME", base + i): {"section": ".text", "storage_kind": "span", "size": size - i}
+            for i in range(n)
+        },
+        expected_hash=None,
+    )
+    rows = {base + n + 2 * i: {"status": "EXACT", "size": "1"} for i in range(count)}
+
+    def validate(report: Any) -> None:
+        assert report.embedded_data_bytes == size - count
+        assert report.embedded_data_matched_bytes == (size - count if linked else 0)
+        assert report.matched_bytes == count
+
+    return lambda: collect_status(cfg, data=([], rows, {})), validate
 
 
 def _coverage(case: str, n: int) -> tuple[Callable[[], Any], Callable[[Any], None]]:
@@ -616,6 +657,8 @@ def workload(case: str, n: int, root: Path) -> tuple[Callable[[], Any], Callable
         return nested_grid_workload(n, root)
     if case in ("merge", "replay"):
         return _merges(n, root, replay=case == "replay")
+    if case in ("embedded", "linked"):
+        return embedded_workload(n, root, linked=case == "linked")
     if case == "json":
         return _json_output(n)
     if case == "retire":
