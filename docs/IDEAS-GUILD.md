@@ -38,6 +38,20 @@ profile name and compiler version. Guild uses both profiles in one checkout.
 
 Replay with `uv run --frozen pytest tests/test_cmake_tc.py -k generated_toolchain`.
 
+## Registry toolchain onboarding (2026-12-13)
+
+Guild setup requires Docker and the pinned recipe checkout. Import a pinned
+registry image into the existing unshare cache with
+`rebrew toolchain pull PROFILE --registry-image IMAGE@sha256:DIGEST`.
+Replay with `uv run --frozen pytest tests/test_unshare.py -k registry_import`.
+
+The sibling recompile deployment guide names `192.168.0.100:5000`. Its
+`rebrew/msvc` repository resolves the SP5 and Processor Pack tags with
+`crane digest --insecure`. The CRT tag returns `MANIFEST_UNKNOWN`, and the
+proposed GHCR namespace `ghcr.io/relumea/rebrew/msvc` denies pulls. Guild
+still needs accessible registry pins, a released Rebrew, and a sandbox
+resource-compiler path for GoldTL.
+
 ## Inventory retirement and enclosing replacements — implemented (2026-10-24)
 
 Status: implemented in Rebrew 6.0.4. `binary repair-extents --retire 0xVA`

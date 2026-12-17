@@ -6921,7 +6921,7 @@ a host binary. See [TOOLCHAIN.md](TOOLCHAIN.md).
 | `rebrew toolchain list` | List known toolchains and how each is invoked. |
 | `rebrew toolchain status` | Show how one toolchain resolves (image built? vendored tree present?). |
 | `rebrew toolchain detect` | Detect which compiler/toolchain built a binary; check profile alignment. |
-| `rebrew toolchain pull` | Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker). |
+| `rebrew toolchain pull` | Pull a toolchain image with the container runtime or import it for unshare. |
 | `rebrew toolchain vendor` | Assemble the host toolchain tree from the pinned source. |
 | `rebrew toolchain smoke` | Compile the fixed smoke source in each image and verify the object hash matches the golden bytes (reproducibility gate). |
 | `rebrew toolchain build` | Build a toolchain's docker image from the recompile-toolchains checkout. |
@@ -6970,6 +6970,7 @@ image-less toolchain; `null` if neither or the probe failed), `resolved_host`
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, delphi-1.0) |
+| `--unshare` | flag | `False` | Resolve the image ID for unshare. |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew toolchain detect`
@@ -6998,11 +6999,12 @@ profile.
 
 `rebrew toolchain pull [OPTIONS] NAME`
 
-Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker).
+Pull a toolchain image with the container runtime or import it for unshare.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. delphi-1.0) |
+| `--registry-image` | str | unset | Digest-pinned image to import with crane for unshare. |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew toolchain vendor`
