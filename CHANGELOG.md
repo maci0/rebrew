@@ -2,6 +2,8 @@
 
 - **Breaking:** Removed two public functions that nothing in Rebrew called: `rebrew.binsync.state.sync_key` (it returned `f"{kind}.{preset_module_key(module)}.0x{va:x}"`) and `rebrew.compare.reloc_diff.link_map_index` (parse link maps with `rebrew.data.ownership.parse_link_map`).
 - **Changed:** Removed 13 private helpers that nothing called (226 lines).
+- **Perf:** `rebrew verify` serves a cached RELOC row whose stored linked-image evidence no longer holds, instead of recompiling it on every run; a recompile could only report the same RELOC. On guild-rebrew this was 274 `server.dll` functions per warm `verify --all-targets`.
+- **Perf:** Saving an unchanged verify cache skips re-serializing and rewriting it (25 MB for one guild target) but still advances its mtime. Warm guild `verify --all-targets --no-promote` (the `metadata checkpoint` child) went from 11.80 to 10.75 s mean over 6 runs, and peak RSS from 722 to 690 MiB.
 
 ## [6.164.0] - 2026-12-17
 

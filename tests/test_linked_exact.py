@@ -341,6 +341,34 @@ class TestStickiness:
         assert entry["status"] == "RELOC"
         assert "linked_image_hash" not in entry["verification"]
 
+    def test_stale_linked_evidence_reuses_the_cached_reloc(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A RELOC row whose linked evidence no longer holds hits the cache."""
+        image = "sha256:" + "a" * 64
+        compiles: list[int] = []
+
+        def counted(
+            *args: Any, image_receipts: list[str] | None = None, **kwargs: Any
+        ) -> CompareResult:
+            compiles.append(1)
+            if image_receipts is not None:
+                image_receipts.append(image)
+            return _compare(*args, **kwargs)
+
+        built = _project(tmp_path)
+        _mock(monkeypatch)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_and_compare", counted)
+        monkeypatch.setattr("rebrew.verify.hash.current_compiler_image", lambda *_: image)
+        _verify(tmp_path, "--text", "--raw-link")
+        built.write_bytes(make_pe(_CODE + b"\x90" * 10))
+        _verify(tmp_path, "--no-promote")
+        compiles.clear()
+        report = _verify(tmp_path, "--no-promote")
+        assert _row(report)["status"] == "RELOC"
+        assert "linked_image_hash" in _stored(tmp_path)["verification"]
+        assert compiles == []
+
     @pytest.mark.parametrize("where", ["absolute", "dotdot", "fifo"])
     def test_stored_image_outside_the_project_or_not_a_file_is_not_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str

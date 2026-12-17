@@ -1474,6 +1474,14 @@ def save_verify_cache(
         }
         if cfg.target_name is not None:
             cache_dict["target"] = replace_lone_surrogates(str(cfg.target_name))
+        stored = _memoized_current_document(cache_path)
+        if stored is not None and _same_document(cache_dict, stored):
+            # A warm run re-measures every verdict unchanged: skip
+            # serializing and rewriting the file (25 MB for one guild target).
+            if not preserve_keys:
+                cache_path.touch()
+                _restamp_unchanged(cache_path, stored)
+            return
         toml_text = rtoml.dumps(cache_dict)
         atomic_write_text(cache_path, toml_text, encoding="utf-8")
         # Status uses this mtime as the full verification instant. The atomic
@@ -1491,6 +1499,67 @@ def save_verify_cache(
             content_hash = hashlib.sha256(toml_text.encode("utf-8")).hexdigest()
             _decode_nulls(cache_dict)
             _write_verify_json(cache_path, st, cache_dict, content_hash)
+
+
+def _memoized_current_document(cache_path: Path) -> dict[str, Any] | None:
+    """The memoized document for *cache_path*'s current bytes, else None.
+
+    Trusted only outside the racily-clean window, where the stat key alone
+    tells a rewrite apart (the rule :func:`load_verify_cache_raw` follows).
+    """
+    try:
+        st = cache_path.stat()
+    except OSError:
+        return None
+    if is_racy_stat(max(st.st_mtime_ns, st.st_ctime_ns)):
+        return None
+    key = (_memo_path_key(cache_path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    with _VERIFY_CACHE_MEMO_LOCK:
+        stored = _VERIFY_CACHE_MEMO.get(key)
+    return stored if isinstance(stored, dict) else None
+
+
+def _same_document(encoded: dict[str, Any], stored: dict[str, Any]) -> bool:
+    """Whether *encoded* (nulls as ``""``) holds what decoded *stored* holds."""
+    rows, stored_rows = encoded.get("entries"), stored.get("entries")
+    if (
+        encoded.keys() != stored.keys()
+        or not isinstance(rows, dict)
+        or not isinstance(stored_rows, dict)
+        or rows.keys() != stored_rows.keys()
+        or any(value != stored[key] for key, value in encoded.items() if key != "entries")
+    ):
+        return False
+    for key, row in rows.items():
+        old = stored_rows[key]
+        if row == old:
+            continue
+        if not isinstance(old, dict):
+            return False
+        decoded = dict(row)
+        for name in _NULLABLE_FIELDS:
+            if decoded.get(name) == "":
+                decoded[name] = None
+        if decoded != old:
+            return False
+    return True
+
+
+def _restamp_unchanged(cache_path: Path, stored: dict[str, Any]) -> None:
+    """Re-key the JSON sidecar after touching unchanged bytes.
+
+    The memo entry is dropped, as after a rewrite: keeping it would retain
+    every saved target's parsed document for the rest of the process.
+    """
+    with _VERIFY_CACHE_MEMO_LOCK:
+        _drop_memo_for(_memo_path_key(cache_path))
+    content_hash = sha256_file_or_none(cache_path)
+    try:
+        st = cache_path.stat()
+    except OSError:
+        _invalidate_verify_cache_memo(cache_path)
+        return
+    _write_verify_json(cache_path, st, stored, content_hash)
 
 
 #: The --compare baseline: last good report, next to the cache (both local,

@@ -2883,6 +2883,45 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
     return external_vas(rows, getattr(cfg, "external_libs", None))
 
 
+def _recompile_keeps_verdict(
+    cfg: ProjectConfig, entry: SourceBinding, status: str, context: CompileContext | None
+) -> bool:
+    """Whether recompiling *entry* would report its cached non-EXACT *status* again.
+
+    The caller has matched every compile input, so a recompile yields the
+    same object verdict; only RELOC can then become a linked EXACT, through
+    :func:`~rebrew.buildsys.linked_exact.linked_exact_holds` on the inputs
+    :func:`verify_entry` measures. Stale linked evidence otherwise recompiled
+    the function on every run (274 guild ``server.dll`` functions).
+    """
+    if status != "RELOC":
+        return True
+    from rebrew.buildsys.linked_exact import linked_exact_holds
+    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.verify.hash import comparison_inputs
+
+    source = contained_path(source_roots(cfg), entry.filepath)
+    if source is None:
+        return False
+    toolchain, cflags = resolve_compile_overrides_cached(
+        cfg, source.parent, entry.toolchain, entry.cflags, entry.module
+    )
+    target_bytes = extract_raw_bytes(cfg.target_binary, entry.va, entry.size)
+    if not target_bytes or len(target_bytes) != entry.size:
+        return False
+    measured = comparison_inputs(
+        cfg,
+        source,
+        target_bytes,
+        toolchain=toolchain,
+        cflags=cflags,
+        module=entry.module,
+        va=entry.va,
+        context_hash=context.sha256 if context is not None else "",
+    )
+    return measured is not None and linked_exact_holds(cfg, entry.verification, measured) is None
+
+
 def prepare_entries(
     cfg: ProjectConfig,
     full: bool,
@@ -3174,7 +3213,9 @@ def prepare_entries(
             # verdict and the evidence are rechecked together.
             verification = getattr(entry, "verification", None) or {}
             if verification.get("linked_image_hash") and not (
-                cached_entry.status == "EXACT" and linked_image_current(cfg, verification)
+                linked_image_current(cfg, verification)
+                if cached_entry.status == "EXACT"
+                else _recompile_keeps_verdict(cfg, entry, cached_entry.status, context)
             ):
                 continue
 

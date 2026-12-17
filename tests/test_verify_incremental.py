@@ -1679,6 +1679,34 @@ class TestIncrementalVerify:
         info = load_verify_info(cfg, sources=[support])
         assert info is not None and info.stale == bool(preserve_keys)
 
+    def test_unchanged_save_over_a_loaded_cache_keeps_bytes_and_advances_time(
+        self, tmp_path: Path
+    ) -> None:
+        """The memoized document lets an identical save skip the rewrite only."""
+        cfg = _make_cfg(tmp_path)
+        entries, results = _func_b_row(cfg)
+        cache_path = cfg.root / ".rebrew" / "verify_cache.toml"
+        save_verify_cache(cache_path, cfg, results, entries)
+        original = cache_path.read_bytes()
+        older = cache_path.stat().st_mtime_ns - 10_000_000_000
+        os.utime(cache_path, ns=(older, older))
+        loaded = load_verify_cache_raw(cfg, isolate=False)
+        assert loaded is not None
+
+        save_verify_cache(cache_path, cfg, results, entries)
+        assert cache_path.read_bytes() == original
+        assert cache_path.stat().st_mtime_ns > older
+        assert load_verify_cache_raw(cfg, isolate=False) == loaded
+
+        changed = [{**results[0], "status": "RELOC", "match_percent": 99.0}]
+        os.utime(cache_path, ns=(older, older))
+        load_verify_cache_raw(cfg, isolate=False)
+        save_verify_cache(cache_path, cfg, changed, entries)
+        assert cache_path.read_bytes() != original
+        reread = load_verify_cache_raw(cfg, isolate=False)
+        assert reread is not None
+        assert reread["entries"]["0x00002000"]["status"] == "RELOC"
+
     def test_only_changed_files_are_recompiled(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
