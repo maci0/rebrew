@@ -549,6 +549,46 @@ class TestOneSearchOrder:
         assert Path(batch[id(entries[0])]).read_bytes() == local_bytes
         assert Path(remote).read_bytes() == local_bytes
 
+    @pytest.mark.usefixtures("host_toolchain")
+    def test_batch_reads_a_source_directory_header_by_its_original_path(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A batch opens a sibling header in place, not as a copy staged beside the sources.
+
+        ``__FILE__`` inside the header records the spelling the compiler
+        opened. MSVC6 emitted different code for a header opened under a
+        staged copy's path (guild-rebrew SERVER 0x10018850), so a batch must
+        see the single-file translation unit.
+        """
+        from rebrew.compiler.compile import precompile_batch
+
+        root = tmp_path / "project"
+        game = root / "src/game"
+        game.mkdir(parents=True)
+        (game / "where.h").write_text("static const char where[] = __FILE__;\n", encoding="utf-8")
+        for name in ("plant", "other"):
+            (game / f"{name}.c").write_text(
+                f'#include "where.h"\nconst char *{name}(void) {{ return where; }}\n',
+                encoding="utf-8",
+            )
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides", lambda *a, **k: (None, "")
+        )
+        cfg = _cfg(root, remote=False)
+        cfg.base_cflags = ""
+        cfg.reversed_dir = game
+        single, error = _compile(cfg, game / "plant.c", tmp_path / "single")
+        assert single is not None, error
+        entries = [
+            SimpleNamespace(filepath=f"{name}.c", toolchain="", cflags="", module="", name=name)
+            for name in ("plant", "other")
+        ]
+        batch = precompile_batch(cfg, entries)
+        assert id(entries[0]) in batch, "plant.c was not batch-built"
+        batch_bytes = Path(batch[id(entries[0])]).read_bytes()
+        assert str(game / "where.h").encode() in batch_bytes
+        assert batch_bytes == Path(single).read_bytes()
+
 
 class TestARejectionIsNotAFailureToRun:
     @pytest.mark.usefixtures("host_toolchain")

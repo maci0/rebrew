@@ -3670,11 +3670,11 @@ def precompile_batch(
                     for st in (path.lstat(),)
                 }
 
-            # Stage only immediate non-source/non-object files (headers) in
-            # ``src_dir`` plus the group's own member sources flat into
-            # ``workdir``.  Sibling subdirectories and external headers resolve
-            # through the read-only project root mount and ``-I<src_dir>``
-            # without copying the entire reversed_dir tree.
+            # Stage only the group's member sources flat into ``workdir``.
+            # Headers stay in place and resolve through ``/I<src_dir>``, as in
+            # the single-file path: a staged copy is opened under a second
+            # spelling, and MSVC6 then emits different code for the same tokens.
+            # The headers in ``src_dir`` are still watched for edits.
             watched_paths: list[Path] = []
             try:
                 header_children: list[Path] = []
@@ -3689,16 +3689,12 @@ def precompile_batch(
                 header_children.sort(key=str)
                 watched_paths.extend(header_children)
                 staged_snapshot = _paths_snapshot(watched_paths)
-                for child in header_children:
-                    shutil.copyfile(child, workdir / child.name)
             except OSError as exc:
                 # A hole in the staged headers is worse than no compile: a
                 # header reached only through a conditional #ifdef produces
                 # a successful but wrong .obj, which would then be promoted
                 # as the function's verification result.
-                raise CompareResultError(
-                    f"failed to stage headers from {src_dir} into {workdir}: {exc}"
-                ) from exc
+                raise CompareResultError(f"failed to snapshot headers in {src_dir}: {exc}") from exc
             for e in members:
                 # Every member in this group shares ``src_dir`` so flat staging
                 # preserves basename ``__FILE__`` (VC6 register allocation) with

@@ -2402,28 +2402,27 @@ class TestPinnedImageExecution:
         monkeypatch: pytest.MonkeyPatch,
         edit_header: Callable[[Path], None],
     ) -> tuple[Path, Any, list[Any]]:
-        """Two sources that share h.h, with *edit_header* run during the copy.
+        """Two sources that share h.h, with *edit_header* run while a source stages.
 
-        The compile and cache writes fail the test, so only a discarded batch
-        can return.
+        The header is snapshotted before the sources stage and stays in
+        place. The compile and cache writes fail the test, so only a
+        discarded batch can return.
         """
-        import shutil
-
         rev = tmp_path / "reversed"
         rev.mkdir()
         for name in ("a.c", "b.c"):
             (rev / name).write_text('#include "h.h"\n')
         header = rev / "h.h"
         header.write_text("old\n")
-        copyfile = shutil.copyfile
+        read_bytes = Path.read_bytes
 
-        def copy_then_edit(source: Any, target: Any) -> Any:
-            result = copyfile(source, target)
-            if Path(source) == header:
+        def read_then_edit(path: Path) -> bytes:
+            data = read_bytes(path)
+            if path.name == "a.c" and path.parent.resolve() == rev.resolve():
                 edit_header(header)
-            return result
+            return data
 
-        monkeypatch.setattr("rebrew.compiler.compile.shutil.copyfile", copy_then_edit)
+        monkeypatch.setattr(Path, "read_bytes", read_then_edit)
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
         monkeypatch.setattr(
             "rebrew.compiler.compile.compile_batch_objs",
