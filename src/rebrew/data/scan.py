@@ -761,14 +761,26 @@ def _begin_name_cover(metadata_dir: Path) -> dict[str, Any]:
     )
 
 
-def _name_cover_hit(cover: dict[str, Any], cfile: Path) -> bool:
-    stamp = _source_stamp(cfile)
+def _name_cover_hit(
+    cover: dict[str, Any],
+    cfile: Path,
+    *,
+    path_key: str | None = None,
+    stamp: list[int] | None = None,
+) -> bool:
+    """True when *cfile*'s recorded stamp in the name cover still matches.
+
+    *path_key* and *stamp* come from :func:`_fast_path_key_and_stamp` when
+    the caller already has them; both are computed here otherwise.
+    """
+    if path_key is None:
+        stamp = _source_stamp(cfile)
     # Racily fresh: a same-size rewrite can share the stamp, so a hit
     # would skip a changed source.  Re-parse until the file ages out.
     if stamp is None or is_racy_stat(stamp[0]):
         return False
     with cover["lock"]:
-        return cover["files"].get(_path_key(cfile)) == stamp
+        return cover["files"].get(path_key or _path_key(cfile)) == stamp
 
 
 def _name_cover_remember(cover: dict[str, Any], cfile: Path, stamp: list[int] | None) -> None:
@@ -1425,16 +1437,16 @@ def scan_globals(
     dir_cache: dict[str, str] = {}
     try:
         for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
+            fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
             # A cover hit has no names to add. Callers that keep per-file facts
             # still take the collect path; verify preparation does not.
             if (
                 name_cover is not None
                 and cached_facts is None
                 and recorded_facts is None
-                and _name_cover_hit(name_cover, cfile)
+                and _name_cover_hit(name_cover, cfile, path_key=fact_key, stamp=file_stamp)
             ):
                 continue
-            fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
             from_role_cache = False
             facts = (
                 _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
