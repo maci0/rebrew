@@ -567,7 +567,9 @@ class TestXtensaReviewRegressions:
             raise NotImplementedError("unsupported arch")
 
         monkeypatch.setattr(alignment, "instruction_texts", _raise)
-        result = SimpleNamespace(obj_bytes=b"\x36\x41\x00\x1d\xf0", full_obj_bytes=None)
+        result = SimpleNamespace(
+            obj_bytes=b"\x36\x41\x00\x1d\xf0", full_obj_bytes=None, reloc_symbols={}
+        )
         assert alignment.record_alignment(cfg, result, b"\x36\x41\x00\x1d\xf0", 0x32001000) is None
 
     @pytest.mark.parametrize("summary_only", [False, True])

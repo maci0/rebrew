@@ -2,6 +2,7 @@
 
 - **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.
 - **Added:** `rebrew orphans drop 0xVA --module MODULE` deletes a row under a metadata module that no target lists, such as the library-family key `D3DX8` that `library identify` writes. Without it, a bare VA always resolved to the target's module, so stale family rows could be removed only by calling `delete_entries_batch` from a script. `--module` needs a bare VA and refuses `--va` and `--support`.
+- **Fixed:** Similarity in `rebrew test` and `rebrew verify` no longer penalizes an x86 relocation field that holds an unresolved data address. The compiled object carries the addend there (`mov dword ptr [eax+0xb18], 0`), the target the resolved address; the byte verdict already masked the field, but alignment compared the immediate `0` with the address, so zlib's `_tr_init` measured RELOC 109/109 at 82.35. Alignment now writes an address-sized placeholder into each 32-bit relocation field of the candidate (32-bit x86 only). Stored similarity values change at the next measurement.
 
 ## [6.159.0] - 2026-12-17
 

@@ -122,3 +122,29 @@ class TestAlignedMatcher:
             elif tag in ("replace", "insert"):
                 reconstructed.extend(b[j1:j2])
         assert reconstructed == b
+
+
+class TestRelocationFields:
+    """A relocation field holds the object's addend, the target the resolved address."""
+
+    #: mov dword ptr [eax + 0xb18], <abs32>; ret (zlib _tr_init's static_l_desc store).
+    _TARGET = b"\xc7\x80\x18\x0b\x00\x00\x34\xe5\x5f\x00\xc3"
+    _CANDIDATE = b"\xc7\x80\x18\x0b\x00\x00\x00\x00\x00\x00\xc3"
+
+    def _similarity(self, reloc_symbols: dict[int, str], cfg: SimpleNamespace) -> float | None:
+        cmp = CompareResult(
+            True, "RELOC", 100.0, 0, self._CANDIDATE, [6, 7, 8, 9], reloc_symbols=reloc_symbols
+        )
+        record_alignment(cast("ProjectConfig", cfg), cmp, self._TARGET, 0x456AE0)
+        return cmp.similarity
+
+    def test_unresolved_abs32_field_aligns_like_the_resolved_address(self) -> None:
+        assert self._similarity({6: "_static_l_desc"}, SimpleNamespace()) == 100.0
+
+    def test_immediate_zero_without_a_relocation_still_differs(self) -> None:
+        assert self._similarity({}, SimpleNamespace()) == 50.0
+
+    def test_other_modes_keep_the_object_bytes(self) -> None:
+
+        cfg = SimpleNamespace(capstone_mode="CS_MODE_16")
+        assert self._similarity({6: "_static_l_desc"}, cfg) == self._similarity({}, cfg)
