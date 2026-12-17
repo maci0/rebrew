@@ -36,9 +36,11 @@ Function metadata field identifiers (CLI and validation):
 STATUS, SIZE, CFLAGS, TOOLCHAIN, BLOCKER, BLOCKER_DELTA, NOTE, GHIDRA, ANALYSIS,
 SOURCE, SKIP, GLOBALS, LOCALS, COMMENTS, STRUCT, CALLERS, PROVE_CONSTRAINTS,
 ORIGINS, VERIFICATION, SIMILARITY, STATUS_HISTORY, BINDING_HISTORY,
-NATIVE_IDENTITY, UPDATED_BY, UPDATED_AT, MOVED_FROM. TOML uses lowercase keys.
-`MOVED_FROM` is the dedup token a replayed `source rehome` checks: the file
-the row named before its last rehome.
+NATIVE_IDENTITY, LIBRARY_SECTIONS, UPDATED_BY, UPDATED_AT, MOVED_FROM. TOML
+uses lowercase keys. `MOVED_FROM` is the dedup token a replayed `source rehome`
+checks: the file the row named before its last rehome. `LIBRARY_SECTIONS` lists
+the archive code sections `library adopt --section` tiled a symbol-less
+LIBRARY row from.
 
 Functions require `format = 3`, data `format = 2`; both keep qualified
 `MODULE.0xVA` tables. The function store also holds `[source.definitions]` and
