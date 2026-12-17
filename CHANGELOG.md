@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.164.0] - 2026-12-17
+
 - **Changed:** Toolchain pins moved to the latest releases: uv 0.13.17 (`required-version`), CPython 3.15.3, Rust 1.100.1 and Biome 2.6.11 (new download SHA-256). maturin stays at 1.15.0, the exact pin in python-flirt's sdist build system, and NASM at 2.16.01, the CI runner's apt package.
 - **Changed:** `uv lock --upgrade` moved 17 packages, including angr, archinfo, cle and pyvex 10.0.9, z3-solver 5.5.0.0, typer 0.29.4 and diskcache 5.6.4. Direct-dependency floors, `tools/licenses.py` and NOTICE follow the lock; every declared license is unchanged.
 
