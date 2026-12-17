@@ -81,7 +81,13 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_symbols, parse_obj_omf16
-lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases, parse_coff_obj
+lazy from rebrew.library.gen_flirt_pat import (
+    CodeSection,
+    coff_code_sections,
+    parse_archive,
+    parse_coff_aliases,
+    parse_coff_obj,
+)
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
@@ -624,6 +630,113 @@ def native_sizes(cfg: Any) -> dict[int, int]:
         if size is not None and size > 0:
             sizes[va] = size
     return sizes
+
+
+#: Bytes the linker writes between aligned code sections.
+_SECTION_FILL = frozenset(b"\x00\x90\xcc")
+
+
+def index_sections(archives: list[Path]) -> list[tuple[str, CodeSection]]:
+    """Every non-empty COFF code section of *archives* as ``(lib:member, section)``.
+
+    OMF members are skipped; their records carry no section table.
+    """
+    entries: list[tuple[str, CodeSection]] = []
+    for path in archives:
+        for member_name, obj in parse_archive(str(path), allow_omf=True):
+            if obj[:1] in {b"\x80", b"\x82"}:
+                continue
+            loaded = load_coff(obj)
+            if loaded is None:
+                continue
+            owner = f"{path.name}:{member_name}"
+            entries.extend(
+                (owner, section)
+                for section in coff_code_sections(obj, loaded=loaded)
+                if section.code
+            )
+    return entries
+
+
+def tile_sections(
+    window: bytes,
+    size: int,
+    base_va: int,
+    entries: list[tuple[str, CodeSection]],
+    *,
+    ordered: bool,
+) -> list[tuple[int, str, CodeSection]] | None:
+    """Cover ``window[:size]`` with whole archive code sections, or ``None``.
+
+    Each section must equal the bytes at its offset outside its relocated
+    bytes. Gaps are linker fill (00/90/CC) that pads exactly to the next
+    section's alignment; trailing fill shorter than 16 bytes may end the
+    extent. The last section may run past *size* when *window* holds its
+    remaining bytes, which covers a section prefix that ends where a symbol
+    with its own row starts. *ordered* uses *entries* once each, in order.
+    Otherwise every position takes the longest matching section, preferring
+    one that ends inside the extent, then one not used yet, then the lowest
+    ``(member, number)``.
+    """
+    if ordered:
+        pending = list(entries)
+    else:
+        by_byte: dict[int | None, list[tuple[str, CodeSection]]] = {}
+        for owner, section in entries:
+            by_byte.setdefault(None if 0 in section.relocations else section.code[0], []).append(
+                (owner, section)
+            )
+    pieces: list[tuple[int, str, CodeSection]] = []
+    used: set[tuple[str, int]] = set()
+    pos = 0
+    while pos < size:
+        found: tuple[int, str, CodeSection] | None = None
+        start = pos
+        while start < size and start - pos < 16:
+            if ordered:
+                candidates = pending[:1]
+            else:
+                candidates = by_byte.get(window[start], []) + by_byte.get(None, [])
+            matches = [
+                (owner, section)
+                for owner, section in candidates
+                if start + len(section.code) <= len(window)
+                and -(-(base_va + pos) // section.alignment) * section.alignment == base_va + start
+                and _equal_under_mask(
+                    window[start : start + len(section.code)],
+                    section.code,
+                    set(section.relocations),
+                )
+            ]
+            if matches:
+                owner, section = min(
+                    matches,
+                    key=lambda m: (
+                        start + len(m[1].code) > size,
+                        -len(m[1].code),
+                        (m[0], m[1].number) in used,
+                        m[0],
+                        m[1].number,
+                    ),
+                )
+                found = (start, owner, section)
+                break
+            if window[start] not in _SECTION_FILL:
+                break
+            start += 1
+        if found is None:
+            if ordered and pending:
+                return None
+            tail = window[pos:size]
+            return pieces if len(tail) < 16 and set(tail) <= _SECTION_FILL else None
+        pieces.append(found)
+        used.add((found[1], found[2].number))
+        if ordered:
+            pending.pop(0)
+        pos = found[0] + len(found[2].code)
+    if ordered and pending:
+        return None
+    return pieces
 
 
 def match_leading_body(index: Index, data: bytes) -> list[tuple[str, str]]:

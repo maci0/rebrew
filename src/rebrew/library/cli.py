@@ -50,6 +50,7 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
 )
 lazy from rebrew.source.discovery import is_folded_suffix
+lazy from rebrew.utils import try_parse_int
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
@@ -700,6 +701,36 @@ def _safe_library_name(symbol: str) -> str:
     return name
 
 
+def _named_section(entries: list[tuple[str, Any]], spec: str, json_mode: bool) -> tuple[str, Any]:
+    """The one archive code section ``MEMBER:N`` names.
+
+    MEMBER is the ``lib:member`` label, the member path, or its file name
+    (case-insensitive); N is the 1-based COFF section number.
+    """
+    member, _, number = spec.rpartition(":")
+    ordinal = try_parse_int(number) if member else None
+    if ordinal is None:
+        error_exit(f"--section {spec!r} is not MEMBER:N", json_mode=json_mode)
+    wanted = member.casefold()
+    found = [
+        (owner, piece)
+        for owner, piece in entries
+        if piece.number == ordinal
+        and wanted
+        in {
+            owner.casefold(),
+            owner.split(":", 1)[1].casefold(),
+            owner.replace("\\", "/").rsplit("/", 1)[-1].casefold(),
+        }
+    ]
+    if len(found) != 1:
+        error_exit(
+            f"--section {spec!r} names {len(found)} archive code sections; need exactly one",
+            json_mode=json_mode,
+        )
+    return found[0]
+
+
 def _library_family(object_label: str) -> str | None:
     """Archive family from a stock object label like ``..._libc_stock.lib:...``."""
     if ":" not in object_label:
@@ -735,6 +766,13 @@ def adopt_cmd(
         help="Reviewed native symbol when the bytes match several byte-identical archive "
         "aliases; the stored identity is the symbol alone",
     ),
+    section: list[str] | None = typer.Option(
+        None,
+        "--section",
+        help="Adopt code with no public symbol by tiling the extent with whole archive "
+        "code sections: MEMBER:N names section N of an archive member (repeatable, in "
+        "address order); 'auto' searches every linked archive",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -751,15 +789,29 @@ def adopt_cmd(
     the LIBRARY row directly, sized from the discovery inventory. The preview
     digest, which covers that extent, guards the write. Vendored-object matches
     are refused: bind their source with ``rebrew library bind-source``.
+
+    ``--section`` covers linker-supplied code that no public symbol starts,
+    such as ``.text$x`` exception-unwind funclets or a section's bytes before
+    its first symbol. The extent must be whole code sections of one archive,
+    each equal outside its relocations, separated only by alignment fill; the
+    last may continue past the extent. The row's symbol and name are the
+    synthesized ``<family>_sections_<va>``; ``library_sections`` names each
+    member and section number.
     """
     import json as json_mod
 
     from rebrew.config import inventory_path_for, target_module
     from rebrew.formats.binary_loader import extract_raw_bytes
     from rebrew.library.identify import prepare_library_header
-    from rebrew.library.match import match_complete_body, native_sizes, project_match_index
+    from rebrew.library.match import (
+        index_sections,
+        match_complete_body,
+        native_sizes,
+        project_match_index,
+        tile_sections,
+    )
     from rebrew.metadata.binding_history import change_source_bindings_batch, retired_binding
-    from rebrew.metadata.functions import get_entry, record_function_identity
+    from rebrew.metadata.functions import get_entry, record_function_identity, update_field
     from rebrew.metadata.storage import input_digest
     from rebrew.source.c_rename import c_name_from_symbol
     from rebrew.utils import (
@@ -767,7 +819,6 @@ def adopt_cmd(
         library_header_name,
         preset_module_key,
         sha256_file,
-        try_parse_int,
     )
 
     cfg = require_config(target=target, json_mode=json_output)
@@ -800,49 +851,100 @@ def adopt_cmd(
             json_mode=json_output,
         )
     data = extract_raw_bytes(cfg.target_binary, address, size)
-    hit = match_complete_body(index, data)
-    if not hit and symbol is not None and symbol in index:
-        # An explicitly reviewed symbol may be shorter than MIN_BYTES or have
-        # >50% relocation bytes (e.g. __fpmath, ___endstdio, __NLG_Dispatch).
-        hit = match_complete_body(
-            {symbol: index[symbol]}, data, min_bytes=1, min_fixed_fraction=0.0
+    sections_evidence: list[dict[str, Any]] | None = None
+    if section:
+        if symbol is not None:
+            error_exit("--section and --symbol are mutually exclusive", json_mode=json_output)
+        entries = index_sections(_archives)
+        ordered = section != ["auto"]
+        if ordered:
+            if "auto" in section:
+                error_exit("--section auto cannot be combined with MEMBER:N", json_mode=json_output)
+            entries = [_named_section(entries, spec, json_output) for spec in section]
+        lookahead = max((len(piece.code) for _owner, piece in entries), default=0)
+        window = extract_raw_bytes(cfg.target_binary, address, size + lookahead) or data
+        pieces = (
+            tile_sections(window, size, address, entries, ordered=ordered)
+            if len(window) >= size
+            else None
         )
-    pairs = {(symbol, obj) for symbol, obj in hit}
-    if not pairs:
-        error_exit(
-            f"0x{address:x} does not match any linked archive; nothing to adopt",
-            json_mode=json_output,
-        )
-    if symbol is not None:
-        chosen = {pair for pair in pairs if pair[0] == symbol}
-        if not chosen:
-            listed = "; ".join(f"{sym} in {obj}" for sym, obj in sorted(pairs))
+        if not pieces:
             error_exit(
-                f"0x{address:x} has no candidate named {symbol} ({listed})", json_mode=json_output
-            )
-        pairs = chosen
-    if len(pairs) > 1:
-        symbols = {pair[0] for pair in pairs}
-        if len(symbols) > 1:
-            listed = "; ".join(f"{sym} in {obj}" for sym, obj in sorted(pairs))
-            error_exit(
-                f"0x{address:x} has ambiguous library candidates ({listed}); pass --symbol "
-                "with the reviewed native symbol",
+                f"0x{address:x} is not whole code sections of the named members"
+                if ordered
+                else f"0x{address:x} is not whole code sections of any linked archive",
                 json_mode=json_output,
             )
-    symbol, object_label = min(pairs)
-    if object_label.endswith(".c.obj") or ":" not in object_label:
-        error_exit(
-            f"0x{address:x} matched a project-built object ({object_label}); bind its source "
-            "with `rebrew library bind-source`",
-            json_mode=json_output,
-        )
-    family = _library_family(object_label)
-    if family is None:
-        error_exit(f"cannot derive the archive family from {object_label}", json_mode=json_output)
-    name = c_name_from_symbol(symbol)
-    if not is_safe_c_ident(name):
-        name = _safe_library_name(symbol)
+        families = {_library_family(owner) for _offset, owner, _piece in pieces}
+        if len(families) != 1 or None in families:
+            listed = ", ".join(sorted({owner.split(":", 1)[0] for _o, owner, _p in pieces}))
+            error_exit(
+                f"0x{address:x} tiles from more than one archive ({listed})",
+                json_mode=json_output,
+            )
+        family = families.pop() or ""
+        object_label = pieces[0][1]
+        name = _safe_library_name(f"{family}_sections_{address:08x}")
+        # Rebinds need a full identity; no native symbol exists, so the
+        # synthesized name stands in, as it does for the header declaration.
+        symbol = name
+        sections_evidence = [
+            {
+                "offset": offset,
+                "size": min(len(piece.code), size - offset),
+                "object": owner,
+                "section": piece.number,
+                "name": piece.name,
+            }
+            for offset, owner, piece in pieces
+        ]
+    else:
+        hit = match_complete_body(index, data)
+        if not hit and symbol is not None and symbol in index:
+            # An explicitly reviewed symbol may be shorter than MIN_BYTES or have
+            # >50% relocation bytes (e.g. __fpmath, ___endstdio, __NLG_Dispatch).
+            hit = match_complete_body(
+                {symbol: index[symbol]}, data, min_bytes=1, min_fixed_fraction=0.0
+            )
+        pairs = {(symbol, obj) for symbol, obj in hit}
+        if not pairs:
+            error_exit(
+                f"0x{address:x} does not match any linked archive; nothing to adopt",
+                json_mode=json_output,
+            )
+        if symbol is not None:
+            chosen = {pair for pair in pairs if pair[0] == symbol}
+            if not chosen:
+                listed = "; ".join(f"{sym} in {obj}" for sym, obj in sorted(pairs))
+                error_exit(
+                    f"0x{address:x} has no candidate named {symbol} ({listed})",
+                    json_mode=json_output,
+                )
+            pairs = chosen
+        if len(pairs) > 1:
+            symbols = {pair[0] for pair in pairs}
+            if len(symbols) > 1:
+                listed = "; ".join(f"{sym} in {obj}" for sym, obj in sorted(pairs))
+                error_exit(
+                    f"0x{address:x} has ambiguous library candidates ({listed}); pass --symbol "
+                    "with the reviewed native symbol",
+                    json_mode=json_output,
+                )
+        symbol, object_label = min(pairs)
+        if object_label.endswith(".c.obj") or ":" not in object_label:
+            error_exit(
+                f"0x{address:x} matched a project-built object ({object_label}); bind its source "
+                "with `rebrew library bind-source`",
+                json_mode=json_output,
+            )
+        family = _library_family(object_label)
+        if family is None:
+            error_exit(
+                f"cannot derive the archive family from {object_label}", json_mode=json_output
+            )
+        name = c_name_from_symbol(symbol)
+        if not is_safe_c_ident(name):
+            name = _safe_library_name(symbol)
     header = cfg.reversed_dir / library_header_name(family)
     try:
         # NFC: same identity convention as ``validate_identity_file``.
@@ -875,6 +977,7 @@ def adopt_cmd(
                 "inventory": inventory_digest,
                 "identity": identity,
                 "object": object_label,
+                "sections": sections_evidence,
                 "reason": reason.strip(),
             },
             sort_keys=True,
@@ -891,18 +994,25 @@ def adopt_cmd(
             **identity,
             "action": action,
         }
+        if sections_evidence is not None:
+            payload["sections"] = sections_evidence
         if json_output:
             json_print(payload)
         else:
             console.print(
                 f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
-                f"({symbol} from {object_label})"
+                + (
+                    f"({len(sections_evidence)} code sections from {object_label.split(':', 1)[0]})"
+                    if sections_evidence is not None
+                    else f"({symbol} from {object_label})"
+                )
             )
 
     if (
         row.get("kind") == "LIBRARY"
         and not retired_binding(row)
         and (row.get("symbol"), row.get("file")) == (symbol, relative_header)
+        and (sections_evidence is None or row.get("library_sections") == sections_evidence)
     ):
         # The proved match already landed (lost reply, job retry): converge
         # instead of refusing the replay, so a double run ends in the same
@@ -954,7 +1064,7 @@ def adopt_cmd(
                         file=identity["file"],
                         kind="LIBRARY",
                         name=identity["name"],
-                        symbol=identity["symbol"],
+                        symbol=symbol,
                         size=size,
                         updated_by="match",
                     )
@@ -968,8 +1078,28 @@ def adopt_cmd(
         from rebrew.metadata.functions import remove_fields_batch
 
         remove_fields_batch(
-            cfg.metadata_dir, [{"module": module, "va": address, "keys": ["verification"]}]
+            cfg.metadata_dir,
+            [
+                {
+                    "module": module,
+                    "va": address,
+                    "keys": ["verification"]
+                    + (["library_sections"] if sections_evidence is None else []),
+                }
+            ],
         )
+    if not dry_run and sections_evidence is not None:
+        try:
+            update_field(
+                cfg.metadata_dir,
+                address,
+                "library_sections",
+                sections_evidence,
+                module,
+                updated_by="match",
+            )
+        except (OSError, ValueError) as exc:
+            error_exit(str(exc), json_mode=json_output)
     _emit_adopt(result.get("action"))
 
 

@@ -6573,12 +6573,32 @@ the digest covers the matched extent, and a metadata change after the scan
 refuses the write. A vendored-object match is refused; use
 `rebrew library bind-source` for a source provider.
 
+`--section` adopts linker-supplied code that no public symbol starts, such as
+`.text$x` C++ exception-unwind funclets or a section's bytes before its first
+symbol. The extent must be whole COFF code sections of one linked archive, each
+equal outside its relocations, separated only by fill (`00`/`90`/`CC`) that pads
+to the next section's alignment; the last section may continue past the extent
+when the image holds its remaining bytes. `--section auto` searches every linked
+archive and takes the longest matching section at each offset;
+`--section MEMBER:N` (repeatable, in address order) names section `N` (1-based
+COFF section number) of a member given as `lib:member`, the member path or its
+file name. The row's symbol and name are the synthesized
+`<family>_sections_<va>`, and `library_sections` records `offset`, `size`,
+`object`, `section` and `name` for each piece. Like any `LIBRARY` row it counts
+as covered in `rebrew status`.
+
+```bash
+rebrew library adopt 0x660ae0 --section auto --reason "d3dx8 .text$x funclets" --dry-run
+rebrew library adopt 0x64e780 --section strchr.obj:1 --reason "strchr.obj .text before _strchr"
+```
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | required | Native VA proved library code (FUNCTION/STUB claim, wrong LIBRARY identity, or no row) |
 | `--reason` | str | required | Reviewed evidence naming the unique match |
 | `--expected-digest` | str | none | Require the digest from a reviewed preview |
 | `--symbol` | str | none | Reviewed native symbol when the bytes match several byte-identical archive aliases; the stored identity is the symbol alone |
+| `--section` | str (repeatable) | none | Adopt code with no public symbol by tiling the extent with whole archive code sections: MEMBER:N names section N of an archive member (repeatable, in address order); 'auto' searches every linked archive |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library review-native`

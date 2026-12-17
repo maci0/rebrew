@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Added:** `rebrew library adopt --section auto|MEMBER:N` records linked archive code that no public symbol starts as a `LIBRARY` row, which `rebrew status` counts as covered. The extent must be whole COFF code sections of one archive (equal outside relocations, separated only by alignment fill; the last may continue past the extent), and the new `library_sections` metadata field stores each piece's member, section number, offset and size. guild-rebrew's three `Europa1400Gold_TL.exe` NO_SOURCE leftovers now adopt: 0x660ae0 (2314 bytes, 72 d3dx8.lib `.text$x` unwind-funclet sections), 0x64e780 (16 bytes of strchr.obj `.text` before `_strchr`) and 0x654c50 (17 bytes of 87tran.obj `.text` before `__fFEXP`).
+
 ## [6.165.0] - 2026-12-17
 
 - **Fixed:** `rebrew library identify` (and `skeleton`, `binary imports` and the analysis op, which share `rebrew.naming.load_existing_vas`) no longer treats a library-header row keyed by another target's module as already recorded for the selected target, and skips retired rows. guild-rebrew's `Europa1400Gold_TL.exe` USER32 `AdjustWindowRectEx` thunk at 0x5ea9c0 was refused because `GOLD.0x005ea9c0` (`library_libc.h`) sits at the same address in the other binary. Rows in shared library modules (USER32, LIBCMT) still count for every target.

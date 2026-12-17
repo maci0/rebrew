@@ -328,16 +328,11 @@ def parse_coff_obj(
                 cached_rt = reloc_type_cache.get(rtype)
                 if cached_rt is None:
                     type_name = str(rtype).rsplit(".", 1)[-1]
-                    if type_name.endswith("_ABSOLUTE"):
-                        cached_width: int | None = 0
-                    else:
-                        cached_width = _COFF_FIXUP_WIDTHS.get(type_name)
-                    cached_rt = (cached_width, type_name == _I386_DIR32)
+                    cached_rt = (_fixup_width(type_name), type_name == _I386_DIR32)
                     reloc_type_cache[rtype] = cached_rt
                 width, is_dir32 = cached_rt
                 if width is None:
-                    bits = try_parse_int(getattr(reloc, "size", 0))
-                    width = max(bits // 8, 1) if bits is not None and bits > 0 else 1
+                    width = _sized_fixup_width(reloc)
                 rows.append((reloc.address, width, is_dir32, reloc.symbol))
             rows.sort(key=lambda row: row[0])
             section_relocations[section_idx] = rows
@@ -623,6 +618,61 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
                 idx += 1
 
         yield ObjectFunction(str(sym.name), code, reloc_offsets, {}, {})
+
+
+def _fixup_width(type_name: str) -> int | None:
+    """Patched bytes of a COFF relocation type; ``None`` when the table lacks it."""
+    return 0 if type_name.endswith("_ABSOLUTE") else _COFF_FIXUP_WIDTHS.get(type_name)
+
+
+def _sized_fixup_width(reloc: Any) -> int:
+    """Fallback width from LIEF's reported bit size, at least one byte."""
+    bits = try_parse_int(getattr(reloc, "size", 0))
+    return max(bits // 8, 1) if bits is not None and bits > 0 else 1
+
+
+@dataclass(frozen=True, slots=True)
+class CodeSection:
+    """One code section of a COFF object, by its 1-based section-table number."""
+
+    number: int
+    name: str
+    code: bytes
+    relocations: frozenset[int]
+    alignment: int
+
+
+def coff_code_sections(
+    obj_data: bytes, *, loaded: tuple[Any, list[Any], list[str]] | None = None
+) -> Iterator[CodeSection]:
+    """Yield every code section of a COFF object with its relocated byte offsets.
+
+    Covers sections with no public symbol, such as MSVC's ``.text$x`` C++
+    exception-unwind funclets. ``alignment`` comes from the IMAGE_SCN_ALIGN
+    bits (1 when unset).
+    """
+    if loaded is None:
+        loaded = load_coff(obj_data)
+    if loaded is None:
+        return
+    coff = loaded[0]
+    for number, section in enumerate(coff.sections, 1):
+        if not section.characteristics & 0x20:  # IMAGE_SCN_CNT_CODE
+            continue
+        masked: set[int] = set()
+        for reloc in section.relocations:
+            width = _fixup_width(str(reloc.type).rsplit(".", 1)[-1])
+            if width is None:
+                width = _sized_fixup_width(reloc)
+            masked.update(range(reloc.address, reloc.address + width))
+        align_bits = (section.characteristics >> 20) & 0xF
+        yield CodeSection(
+            number,
+            str(section.name),
+            bytes(section.content),
+            frozenset(masked),
+            1 << (align_bits - 1) if align_bits else 1,
+        )
 
 
 # x86 COFF fixup widths by relocation type (bytes); LIEF reports size 0.

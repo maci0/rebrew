@@ -573,3 +573,153 @@ def test_adopt_symbol_binds_a_body_shorter_than_four_bytes(tmp_path: Path) -> No
     assert payload["object"].endswith("d3dxmath.obj")
     row = get_entry(cfg.metadata_dir, VA, "SERVER")
     assert (row["kind"], row["symbol"], row["size"]) == ("LIBRARY", symbol, len(ctor))
+
+
+# Two linker-placed code sections with no symbol starting the extent: a
+# 20-byte piece, CC fill to the 16-byte alignment, then a 12-byte piece whose
+# bytes 2..5 are a DIR32 fixup (the image holds the resolved address).
+_SEC_A = bytes(range(0x40, 0x54))
+_SEC_B = bytes([0x8B, 0x0D, 0, 0, 0, 0, 0x51, 0xE8, 0x90, 0x90, 0x59, 0xC3])
+_ALIGN16_TEXT = 0x60500020
+_SEC_IMAGE = _SEC_A + b"\xcc" * 12 + _SEC_B[:2] + b"\x78\x56\x34\x12" + _SEC_B[6:]
+
+
+def _section_project(tmp_path: Path, image: bytes = _SEC_IMAGE, size: int | None = None):
+    pe = tmp_path / "target.exe"
+    pe.write_bytes(make_pe(image + b"\x00" * 16, image_base=0x400000, text_va=0x1000))
+    lib = tmp_path / "mylib.lib"
+    lib.write_bytes(
+        make_lib_archive(
+            [
+                ("a.obj", make_coff_obj(_SEC_A, section_chars=_ALIGN16_TEXT, func_symbol="_a")),
+                (
+                    "b.obj",
+                    make_coff_obj(
+                        _SEC_B,
+                        section_chars=_ALIGN16_TEXT,
+                        func_symbol="_b",
+                        relocs=[(2, 0x06, "_g")],
+                    ),
+                ),
+            ]
+        )
+    )
+    src = tmp_path / "src"
+    src.mkdir()
+    record_function_identity(
+        tmp_path,
+        module="SERVER",
+        va=VA,
+        file="src/f.c",
+        name="f",
+        symbol="_f",
+        kind="FUNCTION",
+        size=size or len(image),
+    )
+    cfg = SimpleNamespace(
+        root=tmp_path,
+        reversed_dir=src,
+        metadata_dir=tmp_path,
+        module="SERVER",
+        target_name="SERVER",
+        target_binary=pe,
+        compiler_profile="msvc-6.0",
+        shared_dir=None,
+        source_ext=".c",
+    )
+    return cfg, lib
+
+
+class TestLibraryAdoptSections:
+    """`--section` adopts symbol-less archive code (``.text$x`` funclets, section prefixes)."""
+
+    def test_auto_tiles_sections_and_records_evidence(self, tmp_path: Path) -> None:
+        import json as json_mod
+
+        cfg, lib = _section_project(tmp_path)
+        result = _adopt(cfg, lib, "--section", "auto", "--json")
+        assert result.exit_code == 0, result.output
+        payload = json_mod.loads(result.output)
+        assert payload["action"] == "rebind"
+        expected = [
+            {"offset": 0, "size": 20, "object": "mylib.lib:a.obj", "section": 1, "name": ".text"},
+            {"offset": 32, "size": 12, "object": "mylib.lib:b.obj", "section": 1, "name": ".text"},
+        ]
+        assert payload["sections"] == expected
+        row = get_entry(cfg.metadata_dir, VA, "SERVER")
+        assert row["kind"] == "LIBRARY"
+        assert row["file"] == "src/library_mylib.h"
+        assert row["symbol"] == row["name"] == "mylib_sections_00401000"
+        assert row["library_sections"] == expected
+        replay = _adopt(cfg, lib, "--section", "auto", "--json")
+        assert replay.exit_code == 0, replay.output
+        assert json_mod.loads(replay.output)["action"] == "already_present"
+        assert get_entry(cfg.metadata_dir, VA, "SERVER") == row
+
+    def test_named_sections_in_order(self, tmp_path: Path) -> None:
+        cfg, lib = _section_project(tmp_path)
+        result = _adopt(cfg, lib, "--section", "a.obj:1", "--section", "mylib.lib:b.obj:1")
+        assert result.exit_code == 0, result.output
+        assert len(get_entry(cfg.metadata_dir, VA, "SERVER")["library_sections"]) == 2
+
+    def test_named_sections_out_of_order_are_refused(self, tmp_path: Path) -> None:
+        cfg, lib = _section_project(tmp_path)
+        result = _adopt(cfg, lib, "--section", "b.obj:1", "--section", "a.obj:1", "--json")
+        assert result.exit_code != 0
+        assert "not whole code sections" in result.output
+        assert get_entry(cfg.metadata_dir, VA, "SERVER")["kind"] == "FUNCTION"
+
+    def test_unknown_section_is_refused(self, tmp_path: Path) -> None:
+        cfg, lib = _section_project(tmp_path)
+        result = _adopt(cfg, lib, "--section", "a.obj:2", "--json")
+        assert result.exit_code != 0
+        assert "names 0 archive code sections" in result.output
+
+    def test_prefix_before_a_symbol_row_matches_the_whole_section(self, tmp_path: Path) -> None:
+        # The extent ends inside b.obj's section, where another row starts.
+        cfg, lib = _section_project(tmp_path, size=36)
+        result = _adopt(cfg, lib, "--section", "auto", "--json")
+        assert result.exit_code == 0, result.output
+        assert get_entry(cfg.metadata_dir, VA, "SERVER")["library_sections"][-1] == {
+            "offset": 32,
+            "size": 4,
+            "object": "mylib.lib:b.obj",
+            "section": 1,
+            "name": ".text",
+        }
+
+    def test_changed_fixed_byte_is_refused(self, tmp_path: Path) -> None:
+        image = bytearray(_SEC_IMAGE)
+        image[-1] = 0xC2
+        cfg, lib = _section_project(tmp_path, image=bytes(image))
+        result = _adopt(cfg, lib, "--section", "auto", "--json")
+        assert result.exit_code != 0
+        assert "not whole code sections of any linked archive" in result.output
+
+    def test_fill_that_breaks_alignment_is_refused(self, tmp_path: Path) -> None:
+        image = _SEC_A + b"\xcc" * 4 + _SEC_IMAGE[32:]
+        cfg, lib = _section_project(tmp_path, image=image)
+        result = _adopt(cfg, lib, "--section", "auto", "--json")
+        assert result.exit_code != 0
+
+    def test_section_and_symbol_are_exclusive(self, tmp_path: Path) -> None:
+        cfg, lib = _section_project(tmp_path)
+        result = _adopt(cfg, lib, "--section", "auto", "--symbol", "_a", "--json")
+        assert result.exit_code != 0
+        assert "mutually exclusive" in result.output
+
+
+class TestLibrarySectionsField:
+    def test_malformed_entry_is_rejected(self, tmp_path: Path) -> None:
+        import pytest
+
+        from rebrew.metadata.functions import update_field
+
+        record_function_identity(
+            tmp_path, module="SERVER", va=VA, file="src/f.c", name="f", symbol="_f", kind="FUNCTION"
+        )
+        with pytest.raises(ValueError, match="library_sections"):
+            update_field(tmp_path, VA, "library_sections", [{"offset": 0}], "SERVER")
+        good = [{"offset": 0, "size": 4, "object": "a.lib:b.obj", "section": 3, "name": ".text$x"}]
+        update_field(tmp_path, VA, "library_sections", good, "SERVER")
+        assert get_entry(tmp_path, VA, "SERVER")["library_sections"] == good

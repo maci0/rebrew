@@ -1016,6 +1016,15 @@ inventory sizes. Its complete-input digest and one-publication batch are
 independent of function/data metadata; boundary evidence earns no comparison
 verdict.
 
+### Library section evidence
+
+`library_sections` (written only by `rebrew library adopt --section`) lists the
+archive code sections a symbol-less `LIBRARY` row was tiled from. Each entry has
+int `offset` (from the row's VA), `size` (bytes inside the row), `section`
+(1-based COFF section number) and str `object` (`lib:member`) and `name`
+(section name, for example `.text$x`). A later adopt of the same VA by symbol
+removes it.
+
 ### Reviewed native library identity
 
 `metadata.native_identity.record_native_identity` writes `native_identity`

@@ -415,6 +415,9 @@ METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     "status_history": list,
     "binding_history": list,
     "native_identity": dict,
+    # Archive code sections a symbol-less LIBRARY row was tiled from
+    # (``library adopt --section``): offset, size, object, section, name.
+    "library_sections": list,
     # Dedup token a replayed ``source rehome`` checks: the file the row named
     # before its last rehome (see ``rebrew.source.rehome.retarget_file``).
     "moved_from": str,
@@ -622,6 +625,24 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
         from rebrew.metadata.native_identity import validate_native_identity
 
         return validate_native_identity(value)
+    if key == "library_sections":
+        if not isinstance(value, list) or not value:
+            raise ValueError("library_sections must be a non-empty list")
+        for piece in value:
+            if (
+                not isinstance(piece, dict)
+                or set(piece) != {"offset", "size", "object", "section", "name"}
+                or any(
+                    isinstance(piece[k], bool) or not isinstance(piece[k], int) or piece[k] < 0
+                    for k in ("offset", "size", "section")
+                )
+                or not isinstance(piece["object"], str)
+                or not isinstance(piece["name"], str)
+            ):
+                raise ValueError(
+                    "library_sections entries need int offset/size/section and str object/name"
+                )
+        return value
     if key == "binding_history":
         if validate_only:
             from rebrew.metadata.binding_history import validated_history
