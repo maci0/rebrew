@@ -1459,8 +1459,21 @@ def load_config(
         )
     ):
         raise ConfigError(EXECUTION_BACKEND_ERROR)
-    environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
     backend_label = "compiler.execution_backend"
+    # A per-machine override: a checkout shared across hosts (e.g. unshare on
+    # Linux, podman on macOS) need not edit its tracked project file.
+    override_backend = os.environ.get("REBREW_EXECUTION_BACKEND", "").strip()
+    if override_backend:
+        if (
+            override_backend not in _FAST_EXECUTION_BACKENDS
+            and override_backend not in COMPILER_EXECUTION_BACKENDS
+        ):
+            raise ConfigError(
+                f"{EXECUTION_BACKEND_ERROR} (got REBREW_EXECUTION_BACKEND={override_backend!r})"
+            )
+        execution_backend = override_backend
+        backend_label = "REBREW_EXECUTION_BACKEND"
+    environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
     if environment_backend and environment_backend != "unshare":
         # Fail at load, not at the first container run. ``unshare`` is an
         # execution backend, not a container frontend.

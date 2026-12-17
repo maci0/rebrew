@@ -70,6 +70,7 @@ def _make_project(tmp_path: Path, toml_content: str) -> Path:
 #: here; a test needing one sets it via ``monkeypatch``.
 _CONFIG_ENV_VARS = (
     "REBREW_CONTAINER_RUNTIME",
+    "REBREW_EXECUTION_BACKEND",
     "REBREW_EXTERNAL_LIBS",
     "REBREW_FLIRT_SIGS_DIR",
     "REBREW_LLM_ALLOW_PROJECT_ENDPOINT",
@@ -2710,6 +2711,24 @@ profile = "msvc-6.0"
         root = _make_project(tmp_path, self.BASE_TOML)
         monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "unshare")
         assert load_config(root).execution_backend == ""
+
+    def test_execution_backend_env_overrides_project(self, tmp_path: Path, monkeypatch) -> None:
+        toml = self.BASE_TOML + 'execution_backend = "unshare"\n'
+        root = _make_project(tmp_path, toml)
+        monkeypatch.setenv("REBREW_EXECUTION_BACKEND", "podman")
+        assert load_config(root).execution_backend == "podman"
+
+    def test_execution_backend_env_blank_keeps_project(self, tmp_path: Path, monkeypatch) -> None:
+        toml = self.BASE_TOML + 'execution_backend = "unshare"\n'
+        root = _make_project(tmp_path, toml)
+        monkeypatch.setenv("REBREW_EXECUTION_BACKEND", "  ")
+        assert load_config(root).execution_backend == "unshare"
+
+    def test_invalid_execution_backend_env_fails_load(self, tmp_path: Path, monkeypatch) -> None:
+        root = _make_project(tmp_path, self.BASE_TOML)
+        monkeypatch.setenv("REBREW_EXECUTION_BACKEND", "podamn")
+        with pytest.raises(ConfigError, match="REBREW_EXECUTION_BACKEND='podamn'"):
+            load_config(root)
 
     def test_llm_model_unpinned_alias_raises(self, tmp_path: Path) -> None:
         toml = self.BASE_TOML + '\n[llm]\nmodel = "latest"\n'
