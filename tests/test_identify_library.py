@@ -361,6 +361,37 @@ class TestExistingVas:
         )
         assert 0x401000 in il._existing_vas(cfg)
 
+    def test_other_target_library_rows_do_not_cover_this_target(self, tmp_path: Path) -> None:
+        """Another target's LIBRARY row names a function of another binary.
+
+        A shared tree held GOLD.0x5ea9c0 (`_copy_environ` in library_libc.h)
+        while the GOLDTL image has an import thunk at that VA; identify counted
+        the GOLD row as GOLDTL coverage and never wrote the thunk.
+        """
+        import rebrew.library.identify as il
+
+        cfg = _cfg(tmp_path)
+        cfg.source_ext = ".c"
+        cfg.module = cfg.target_name = "GOLDTL"
+        cfg.target_modules = ["GOLD", "GOLDTL"]
+        cfg.reversed_dir.mkdir(parents=True)
+        write_source(
+            cfg.reversed_dir / "library_libc.h",
+            _LIBRARY_BANNER,
+            metadata_fields={
+                "GOLD.0x401000": {
+                    "kind": "LIBRARY",
+                    "symbol": "_copy_environ",
+                    "name": "copy_environ",
+                },
+                "GOLDTL.0x402000": {"kind": "LIBRARY", "symbol": "_strlen", "name": "strlen"},
+                "MSVCRT.0x403000": {"kind": "LIBRARY", "symbol": "_malloc", "name": "malloc"},
+            },
+        )
+        existing = il._existing_vas(cfg)
+        assert 0x401000 not in existing
+        assert {0x402000, 0x403000} <= existing
+
     def test_scan_failure_propagates(self, tmp_path: Path, monkeypatch) -> None:
         """A failed existing-VA scan must not degrade to an empty set.
 

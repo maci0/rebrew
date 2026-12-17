@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew library identify` no longer counts another target's LIBRARY rows as coverage of the selected target. In a shared tree, guild-rebrew's `GOLD.0x5ea9c0` (`_copy_environ` in `library_libc.h`) kept `identify` from writing the GoldTL import thunk at that VA (`AdjustWindowRectEx`), and `skeleton` read the same claim. Library-family rows (`MSVCRT`, `USER32`, ...) and the target's own rows still count.
+
 ## [6.164.0] - 2026-12-17
 
 - **Changed:** Toolchain pins moved to the latest releases: uv 0.13.17 (`required-version`), CPython 3.15.3, Rust 1.100.1 and Biome 2.6.11 (new download SHA-256). maturin stays at 1.15.0, the exact pin in python-flirt's sdist build system, and NASM at 2.16.01, the CI runner's apt package.

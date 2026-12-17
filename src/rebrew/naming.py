@@ -40,6 +40,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.metadata.bindings import (
     library_rows_by_basename as library_rows_by_basename,
 )
+lazy from rebrew.metadata.data import module_visible_to_target
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
 lazy from rebrew.utils import (
     RESERVED_WINDOWS_STEMS,
@@ -1102,6 +1103,9 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
             )
             for entry in lib_entries:
                 if entry.va < floor:
+                    continue
+                # Another target's row describes another binary at that VA.
+                if not module_visible_to_target(entry.module or "", cfg):
                     continue
                 existing[entry.va] = hfile.name
 
