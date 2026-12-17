@@ -287,11 +287,6 @@ def _expanded_sections(sections: tuple[str, ...]) -> frozenset[str]:
     return frozenset(expanded)
 
 
-def _section_selected(declared: str, sections: tuple[str, ...]) -> bool:
-    """True when *declared* or its file section is one of *sections*."""
-    return declared in sections or _canonical_section(declared) in sections
-
-
 def section_symbol_bytes(
     *,
     metadata_path: Path,

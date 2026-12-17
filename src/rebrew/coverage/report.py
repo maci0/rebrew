@@ -1549,36 +1549,6 @@ def _string_rows_html(
     return _ScrubbedStr("".join(out))
 
 
-def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None, ...]:
-    """Prepare one string table row with ref count and first referencing VAs.
-
-    *xrefs* is None when the reference scan failed: both cells read ``n/a``
-    rather than a count of 0.
-    """
-    text_short: str | None = None
-    if len(s.text) > _STRING_CELL_CHARS:
-        text_short = truncate_text(s.text, _STRING_CELL_CHARS) + "\u2026"
-    refs_short: str | None = None
-    if xrefs is None:
-        count = refs_full = "n/a"
-    elif not xrefs:
-        count = "0"
-        refs_full = "none"
-    elif len(xrefs) > _REFS_CELL_COUNT:
-        count = str(len(xrefs))
-        # One pass builds the full list; the short cell is its first
-        # _REFS_CELL_COUNT entries, not a second join over the same xrefs.
-        refs = [f"0x{x.from_va:08x}" for x in xrefs]
-        refs_full = ", ".join(refs)
-        first = ", ".join(refs[:_REFS_CELL_COUNT])
-        refs_short = f"{first} (+{len(xrefs) - _REFS_CELL_COUNT} more)"
-    else:
-        count = str(len(xrefs))
-        # "none", not a dash, which would read like the failed scan's n/a.
-        refs_full = ", ".join(f"0x{x.from_va:08x}" for x in xrefs) or "none"
-    return f"0x{s.va:08x}", s.section, s.kind, text_short, s.text, count, refs_short, refs_full
-
-
 def _import_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
     """Render import table rows matching ``import_rows.html.j2``."""
     return _ScrubbedStr(

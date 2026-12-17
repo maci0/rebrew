@@ -786,13 +786,6 @@ def find_common_runs(
 # ---------------------------------------------------------------------------
 
 
-def _sequence_signature(instructions: list[NormalizedInsn]) -> str:
-    """Digest of an instruction stream's normalization (identity key)."""
-    # Generator: clustering fingerprints every unit; a list copy was pure alloc.
-    payload = "\n".join(insn.key for insn in instructions)
-    return hashlib.sha256(payload.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
-
-
 def cluster_units(units: list[FunctionUnit], min_size: int = 2) -> list[DuplicateCluster]:
     """Group *units* whose normalized instruction sequence is identical.
 

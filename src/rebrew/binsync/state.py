@@ -847,11 +847,6 @@ def normalize_sync_value(field: str, value: Any, *, kind: str = "function") -> A
     return value
 
 
-def sync_key(kind: str, module: str, va: int) -> str:
-    """Qualified identity inside a binary-scoped integration baseline."""
-    return f"{kind}.{preset_module_key(module)}.0x{va:x}"
-
-
 def keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
     """``{va: sync key}`` for the *kind* records, the first key per VA."""
     keys: dict[int, str] = {}

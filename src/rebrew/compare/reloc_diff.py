@@ -103,13 +103,6 @@ class NameIndex:
         return None
 
 
-def link_map_index(text: str, *, image: Path | None = None) -> NameIndex:
-    """Every public and static symbol of an MSVC or TLINK32 link map, code and data."""
-    from rebrew.data.ownership import parse_link_map
-
-    return NameIndex([(s.va, 0, s.name) for s in parse_link_map(text, image=image)])
-
-
 def data_row_index(cfg: Any) -> NameIndex:
     """The active target's ``rebrew-data.toml`` rows that carry a name."""
     from rebrew.metadata.data import load_data_metadata, module_visible_to_target

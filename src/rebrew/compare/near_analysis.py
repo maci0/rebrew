@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import logging
 lazy import bisect
-lazy from collections.abc import Sequence
 lazy from typing import Any
 
 lazy import capstone  # module-level: per-call `import capstone` was ~half of analyze() time
@@ -145,19 +144,6 @@ def classify_pair(target: Insn, compiled: Insn) -> str:
     if c_mnem in _EQUIV_FAMILIES.get(t_mnem, (t_mnem,)):
         return "equivalent"
     return "structural"
-
-
-def _insn_reloc_bytes(insn: Insn, base: int, sorted_reloc_offsets: Sequence[int]) -> bool:
-    """True if any byte of *insn* (offset relative to *base*) is a reloc site.
-
-    *sorted_reloc_offsets* is the caller's sorted reloc offsets, so the test
-    is one bisect instead of probing every byte of the instruction.
-    """
-    if not sorted_reloc_offsets:
-        return False
-    off = insn.va - base
-    idx = bisect.bisect_left(sorted_reloc_offsets, off)
-    return idx < len(sorted_reloc_offsets) and sorted_reloc_offsets[idx] < off + insn.size
 
 
 def _monotonic_pins(pins: list[tuple[int, int]]) -> list[tuple[int, int]]:

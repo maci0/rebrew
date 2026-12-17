@@ -557,26 +557,6 @@ def match_bytes(
     return matches
 
 
-def _body_matches_complete(
-    body: bytes,
-    relocs: set[int],
-    data: bytes,
-    n_data: int,
-    d0: int,
-    d1: int,
-    fraction: float,
-    cut: tuple[int, int] | None = None,
-) -> bool:
-    """True when *body* matches *data* up to trailing 0x90/0xCC padding and reloc mask."""
-    if len(body) > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
-        return False
-    if relocs and any(i >= n_data for i in relocs):
-        return False
-    if not relocs:
-        return body.startswith(data)
-    return _matches_fixed(body, relocs, data, d0, d1, fraction, cut)
-
-
 def match_complete_body(
     index: Index,
     data: bytes,

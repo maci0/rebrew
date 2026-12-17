@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Breaking:** Removed two public functions that nothing in Rebrew called: `rebrew.binsync.state.sync_key` (it returned `f"{kind}.{preset_module_key(module)}.0x{va:x}"`) and `rebrew.compare.reloc_diff.link_map_index` (parse link maps with `rebrew.data.ownership.parse_link_map`).
+- **Changed:** Removed 13 private helpers that nothing called (226 lines).
+
 ## [6.164.0] - 2026-12-17
 
 - **Changed:** Toolchain pins moved to the latest releases: uv 0.13.17 (`required-version`), CPython 3.15.3, Rust 1.100.1 and Biome 2.6.11 (new download SHA-256). maturin stays at 1.15.0, the exact pin in python-flirt's sdist build system, and NASM at 2.16.01, the CI runner's apt package.

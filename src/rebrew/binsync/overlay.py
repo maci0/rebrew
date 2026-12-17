@@ -335,51 +335,6 @@ def _section_for_va(info: Any, va: int) -> str:
     return ""
 
 
-def _apply_global_entry(
-    cfg: ProjectConfig, dst_va: int, bs_name: str, entry: dict[str, Any], section: str, module: str
-) -> None:
-    """Write a matched BinSync global's fields to the destination metadata.
-
-    The name is always written; ``type``/``size``/``section`` follow when the
-    source record carries them.  ``section`` uses the destination's own
-    section name (the span the content was matched in).  A row with another
-    name is renamed through the project rename engine first, as ``binsync
-    import`` does, so the sources follow; a refused rename raises.
-    """
-    from rebrew.binsync.importer import rename_global
-    from rebrew.metadata.data import get_data_entry, set_data_fields_batch
-
-    local_name = str(get_data_entry(cfg.metadata_dir, dst_va, module).get("name") or "").strip()
-    if local_name and local_name != bs_name:
-        reason = rename_global(cfg, module, dst_va, local_name, bs_name)
-        if reason is not None:
-            raise ValueError(reason)
-    fields: dict[str, Any] = {"name": bs_name, "section": section}
-    if entry.get("type"):
-        fields["type"] = str(entry["type"]).strip()
-    # A negative size is sizeless: ``or 0`` keeps it and ``if parsed_size``
-    # would store the negative extent in data metadata.
-    parsed_size = try_parse_int(entry.get("size") or 0)
-    if parsed_size is not None and parsed_size > 0:
-        fields["size"] = parsed_size
-    set_data_fields_batch(
-        cfg.metadata_dir,
-        [{"module": module, "va": dst_va, "fields": fields, "updated_by": "binsync-import"}],
-    )
-
-
-def _apply_global_or_skip(
-    cfg: ProjectConfig, dst_va: int, bs_name: str, entry: dict[str, Any], section: str, module: str
-) -> bool:
-    """Write one matched global. False when the write raised (caller counts a skip)."""
-    try:
-        _apply_global_entry(cfg, dst_va, bs_name, entry, section, module)
-    except Exception:
-        log.warning("global overlay failed for VA %s", va_hex(dst_va), exc_info=True)
-        return False
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Overlay core
 # ---------------------------------------------------------------------------

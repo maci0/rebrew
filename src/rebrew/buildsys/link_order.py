@@ -416,10 +416,6 @@ def _abs_key_str(root_str: str, token: str) -> str:
     return join_under(root_str, cleaned)
 
 
-def _abs_key(root: Path, token: str) -> str:
-    return _abs_key_str(str(root), token)
-
-
 def _rel(root: Path, path: Path) -> str:
     try:
         return path.relative_to(root).as_posix()

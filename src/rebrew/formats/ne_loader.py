@@ -294,17 +294,6 @@ def _segment_content_start(raw: bytes, index: int) -> int:
     return 0
 
 
-def _is_epilog(mnemonic: str) -> bool:
-    """True when *mnemonic* terminates a function body.
-
-    ``ret``/``retf`` return to the caller; an unconditional ``jmp`` is a tail
-    call: in a linear sweep it must end the current function or the stream
-    runs through the next function to a distant ret (the 12KB merged spans
-    seen on holiday.exe).
-    """
-    return mnemonic in _EPILOG_MNEMS
-
-
 #: Entry-table bundle segment indicators: 0 = unused slots, 0xFF = movable entries (6 bytes), 0xFE = constants.
 _ENTRY_UNUSED, _ENTRY_MOVABLE, _ENTRY_CONSTANT = 0x00, 0xFF, 0xFE
 _ENTRY_FIXED_SIZE, _ENTRY_MOVABLE_SIZE = 3, 6

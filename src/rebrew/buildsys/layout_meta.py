@@ -575,28 +575,6 @@ def _from_hex(text: str) -> bytes:
     return bytes.fromhex(compact)
 
 
-def _sparse_lines(entries: list[tuple[int, ...]]) -> str:
-    return "\n".join(" ".join(f"0x{x:x}" for x in e) for e in entries) + ("\n" if entries else "")
-
-
-def _parse_sparse(text: str) -> list[tuple[int, ...]]:
-    from rebrew.utils import parse_int_literal
-
-    out: list[tuple[int, ...]] = []
-    out_append = out.append
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line[0] == "#":
-            continue
-        out_append(
-            tuple(
-                int(tok, 16) if tok.startswith("0x") and "_" not in tok else parse_int_literal(tok)
-                for tok in line.split()
-            )
-        )
-    return out
-
-
 def write_package(
     meta: LayoutMetadata, out_dir: Path, fmt_toml: Callable[[LayoutMetadata], str]
 ) -> list[Path]:

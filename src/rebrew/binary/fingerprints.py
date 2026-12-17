@@ -609,64 +609,6 @@ def _optional_backend(module: str) -> Any | None:
         return resolved
 
 
-def _fuzzy_hashes(path: Path) -> dict[str, str | None]:
-    """TLSH / ssdeep hashes for *path*, keyed only for importable backends.
-
-    Each backend is fed chunk-by-chunk (``update`` when offered, else the
-    whole buffer) so a large binary is never re-read whole-file on top of
-    the streamed :func:`file_hashes` pass the bundle already paid for.
-    """
-    tlsh_mod = _optional_backend("tlsh")
-    ssdeep_mod = _optional_backend("ppdeep")
-    if tlsh_mod is None and ssdeep_mod is None:
-        return {}
-    backends = tuple(
-        (key, mod) for key, mod in (("tlsh", tlsh_mod), ("ssdeep", ssdeep_mod)) if mod is not None
-    )
-    # Prefer each backend's streaming class when it exposes one
-    # (``Updater``/``Hash`` with ``update`` + a finish method); fall back
-    # to materialising the bytes only for a backend with no streaming API.
-    # A mixed pair shares one chunked read: streamers are fed per chunk,
-    # whole-buffer backends collect the same chunks.
-    streamers: list[tuple[str, Any]] = []
-    whole: list[tuple[str, Any]] = []
-    for key, mod in backends:
-        streamer_cls = getattr(mod, "Updater", None) or getattr(mod, "Hash", None)
-        streamer = _make_streamer(streamer_cls)
-        if streamer is not None:
-            streamers.append((key, streamer))
-        else:
-            whole.append((key, mod))
-    # A streamer that raises on update degrades to None for its key only;
-    # feeding continues for whole-buffer backends sharing this read.
-    failed: set[str] = set()
-    try:
-        chunks: list[bytes] = []
-        with Path(path).open("rb") as f:
-            while chunk := f.read(_CHUNK_SIZE):
-                if whole:
-                    chunks.append(chunk)
-                for key, streamer in streamers:
-                    if key in failed:
-                        continue
-                    try:
-                        streamer.update(chunk)
-                    except Exception as exc:
-                        failed.add(key)
-                        log.warning("fuzzy-hash backend %s failed: %s", key, exc)
-    except OSError as exc:
-        log.warning("fuzzy hashes: cannot read %s: %s", path, exc)
-        return {}
-    out: dict[str, str | None] = {}
-    for key, streamer in streamers:
-        out[key] = None if key in failed else _backend_stream_hash(streamer, key)
-    if whole:
-        raw = b"".join(chunks)
-        for key, mod in whole:
-            out[key] = _backend_hash(mod, raw)
-    return out
-
-
 def _make_streamer(streamer_cls: Any) -> Any | None:
     """Instantiate a streaming fuzzy-hasher, or ``None`` when unusable."""
     if streamer_cls is None:

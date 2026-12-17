@@ -1969,16 +1969,6 @@ def _jump_target_off(insn: Any, base_va: int) -> int | None:
     return None
 
 
-def _block_hists(blocks: list[tuple[int, int, list[str]]]) -> list[tuple[dict[str, int], float]]:
-    out: list[tuple[dict[str, int], float]] = []
-    for _, _, mnems in blocks:
-        h: dict[str, int] = {}
-        for m in mnems:
-            h[m] = h.get(m, 0) + 1
-        out.append((h, math.sqrt(sum(v * v for v in h.values()))))
-    return out
-
-
 _SQRT2 = 1.4142135623730951
 
 
