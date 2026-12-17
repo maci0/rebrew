@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.
 - **Perf:** Sweep inventory containers in address order for verified extent previews and skip enumeration for stale records.
 - **Perf:** Count overlapping embedded data from disjoint ranges and compare shared bytes once while preserving whole-item credit.
 - **Perf:** Reuse inventory successors and indexed merge receipts across chained repairs and retries.

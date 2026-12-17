@@ -406,7 +406,9 @@ def parse_coff_obj(
             func_start = sym.value
             idx = bisect.bisect_right(ordered, func_start)
             func_end = ordered[idx] if idx < ordered_len else content_len
-            if func_end > content_len or func_end - func_start < 4:
+            # No size floor: an inline COMDAT can be 3 bytes (mov eax, ecx; ret).
+            # Callers apply their own minimum (FLIRT patterns, MIN_BYTES).
+            if func_end > content_len or func_end <= func_start:
                 continue
             inside = by_value[
                 bisect.bisect_right(values, func_start) : bisect.bisect_left(values, func_end)
