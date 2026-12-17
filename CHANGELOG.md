@@ -210,6 +210,12 @@
 
 > Never tagged on the remote. Superseded before publication.
 
+## [6.150.0] - 2026-12-13
+
+- **Added:** `rebrew toolchain pull --registry-image` imports a digest-pinned linux/amd64 image into the unshare cache with Crane.
+- **Added:** `rebrew toolchain status --unshare` reports the toolchain image identity without requiring Docker.
+- **Added:** The CMake build driver supports the Visual C++ 6 resource compiler through `rebrew build driver rc`.
+
 ## [6.149.0] - 2026-12-12
 
 - Publish the current core after verifying the Python suite. The release retains the 6.148.2 API.
