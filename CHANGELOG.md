@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Mach-O intake recognizes LIEF instruction flags in thin images and the first slice of universal binaries. Executable sections could previously be reported as missing.
 - **Changed:** Biome (`tests/biome-html.jsonc`) replaces the W3C Nu validator for the dashboard and report HTML tests. `make vnu`, `tools/ci_install_vnu.sh`, `REBREW_VNU_DIR` and CI's JDK are gone. Biome catches parse errors, accessibility lint and unknown CSS properties, but not content-model nesting, duplicate IDs or attribute values the validator reported.
 - **Fixed:** `make clone-resembl` replaces a checkout that holds read-only files (Go's module cache under `.scratch/`) instead of leaving it half deleted with the new clone nested inside.
 

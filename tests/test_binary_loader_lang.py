@@ -11,10 +11,11 @@ import rebrew.formats.binary_loader as bl
 
 
 class TestLoadMacho:
+    @pytest.mark.parametrize("flags", [0x80000400, 0x80000000, 0x400, 0])
     @pytest.mark.parametrize("slice_offset", [0, 0x1000])
     @pytest.mark.parametrize("fmt", ["auto", "macho"])
     def test_section_reads_use_container_file_offsets(
-        self, tmp_path: Path, slice_offset: int, fmt: str
+        self, tmp_path: Path, slice_offset: int, fmt: str, flags: int
     ) -> None:
         code = b"\x90\x91\x92\xc3"
         header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x1000007, 3, 2, 1, 152, 0, 0)
@@ -31,7 +32,7 @@ class TestLoadMacho:
             0,
             0,
             0,
-            0x80000400,
+            flags,
             0,
             0,
             0,
@@ -46,6 +47,7 @@ class TestLoadMacho:
         path.write_bytes(raw)
         info = bl.load_binary(path, fmt=fmt)
         assert bl.extract_bytes_at_va(info, 0x100000100, len(code), trim_padding=False) == code
+        assert info.sections["__TEXT.__text"].is_code_section is bool(flags)
         assert info.text_raw_offset == slice_offset + 0x100
         assert bl.va_to_file_offset(info, 0x100000100) == slice_offset + 0x100
 
