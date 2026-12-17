@@ -202,7 +202,7 @@ Select local compiler execution in `rebrew-project.toml`:
 
 ```toml
 [compiler]
-execution_backend = "docker" # docker | podman | unshare | edera | sbx
+execution_backend = "docker" # docker | podman | unshare | host | edera | sbx
 ```
 
 `[targets.<name>.compiler]` overrides the project choice. An explicit value wins
@@ -212,11 +212,60 @@ backend. Image build and pull keep using `REBREW_CONTAINER_RUNTIME`; set it to
 `podman` to prepare images for Podman. CMake build drivers honor the project-level
 `compiler.execution_backend` for CL, LINK and LIB; CMake commands carry a profile
 pin, not a Rebrew target identity, so per-target overrides apply to test/verify only.
+`REBREW_EXECUTION_BACKEND` overrides the project value for build drivers too.
 
 `REBREW_OCI_RUNTIME=runc` (or `crun`/`youki`, where registered) selects a
 runtime registered with the container frontend, which still loads the cached
 image and runs with `--network=none` and `--pull=never`. It applies to Delphi and
 CMake container runs too. The unshare backend uses its own namespace runner.
+
+### Host backend (container-less)
+
+`execution_backend = "host"` runs the pinned image's own tools without a
+container, for hosts where every container route is slow or broken (Apple
+Silicon cannot run the 32-bit Wine images under Rosetta; Podman emulation takes
+tens of seconds per compile). The image stays the source of truth:
+
+```sh
+rebrew toolchain host-import msvc-6.0 --runtime docker   # or --runtime podman
+rebrew toolchain host-import msvc-6.0 --archive msvc.tar # docker/podman `image save` output
+rebrew toolchain host-import msvc-6.0 --registry-image ghcr.io/o/img@sha256:...  # needs crane
+REBREW_EXECUTION_BACKEND=host REBREW_HOST_WINE=/abs/path/to/wine rebrew test src/f.c
+```
+
+`host-import` unpacks the image's `/opt` tree (layers and whiteouts applied)
+into `$XDG_CACHE_HOME/rebrew/host/images-v1/<config-digest>/`. The digest is
+the image's local id, so a re-pinned image gets a new directory and the tag map
+points at it. A compile whose image was never imported fails and names the
+import command. Only `/opt` is unpacked: every shipped Wine profile installs
+there, and skipping the Linux userland avoids device nodes, absolute links and
+case collisions on case-insensitive volumes.
+
+The runner follows `spec.runtime`:
+
+| Runtime | Host runner |
+| --- | --- |
+| `wine` | The profile's PE entry (`tool_root`/`CL.EXE`; LINK/LIB/RC for the CMake driver) under `REBREW_HOST_WINE` (absolute path) or `wine` on PATH |
+| `native` | The vendored binary, as for image-less native profiles |
+| other (`dosbox`, `dosemu2`, `wibo`...) | Refused (`kind="validation"`) |
+
+Wine runs in a private persistent prefix per Wine build and image digest under
+`$XDG_CACHE_HOME/rebrew/host/wineprefixes/`, seeded once with `wineboot -i`
+under a file lock; parallel compiles share it. The environment is
+`WINEDEBUG=-all`, `TZ=UTC0`, `LC_ALL=C`, and the image's INCLUDE/LIB with
+`Z:\opt\...` remapped to the cache tree; image `/opt/...` arguments are
+remapped the same way. The image's `WINEDLLOVERRIDES` applies; DLLs it loads
+native-first (the crt image's `msvcrt=n,b`) are copied from the tool directory
+into the prefix system directory, because recent Wine loads KnownDLLs such as
+msvcrt only from there. `REBREW_RUNNER` / `REBREW_PE_RUNNER` select loaders
+inside images and do not apply.
+
+The host cannot pin the guest clock, so a set `SOURCE_DATE_EPOCH` is refused.
+`REBREW_HOST_UNPINNED_CLOCK=1` accepts real-time timestamps instead: function
+bytes are unaffected, but a linked PE differs in its header and export
+directory `TimeDateStamp`. The compile cache keys host results by
+`host-1:<wine path>:<wine --version>`, never sharing container results.
+Linked comparison (`rebrew verify` link mode) is not supported on `host` yet.
 
 ### Experimental Edera and Docker SBX backends
 

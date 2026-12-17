@@ -362,7 +362,7 @@ def contract_contexts(
                             raise ValueError(
                                 f"{source}: unsupported include-affecting compiler flag"
                             )
-                        runtime = backend if backend != "unshare" else None
+                        runtime = backend if backend not in ("unshare", "host") else None
                         includes.append(str(image_headers.get(profile, runtime=runtime)))
                     cached_inc = (msvc_include_parents, tuple(includes), unknown_profile)
                     include_cfg_cache[cfg_key] = cached_inc

@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Added:** `execution_backend = "host"` runs a pinned image's tools without a container. `rebrew toolchain host-import <profile>` unpacks the image's `/opt` tree from `--runtime docker|podman`, a saved `--archive` or a crane `--registry-image` into a cache keyed by the image config digest. Wine profiles run under `REBREW_HOST_WINE` (or `wine` on PATH) in a private per-image prefix; native profiles keep the vendored binary; other runtimes are refused. `SOURCE_DATE_EPOCH` is refused unless `REBREW_HOST_UNPINNED_CLOCK=1`. Host results get their own compile-cache identity. `rebrew build driver` supports it for CL, LINK, LIB and RC.
+- **Fixed:** `rebrew build driver` honors `REBREW_EXECUTION_BACKEND`, as project loads already did.
+
 ## [6.164.0] - 2026-12-17
 
 - **Changed:** Toolchain pins moved to the latest releases: uv 0.13.17 (`required-version`), CPython 3.15.3, Rust 1.100.1 and Biome 2.6.11 (new download SHA-256). maturin stays at 1.15.0, the exact pin in python-flirt's sdist build system, and NASM at 2.16.01, the CI runner's apt package.

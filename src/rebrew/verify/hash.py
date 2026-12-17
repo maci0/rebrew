@@ -623,6 +623,7 @@ def _compare_logic_hash() -> str:
 def current_compiler_image(cfg: ProjectConfig, override: str) -> str:
     """Resolve today's image for the effective toolchain, without a stale tag memo."""
     from rebrew.compiler.compile import recompile_url
+    from rebrew.compiler.host import host_image_id
     from rebrew.compiler.toolchain import TOOLCHAINS, cached_image_digest, unshare_image_id
     from rebrew.errors import ConfigError
 
@@ -636,6 +637,8 @@ def current_compiler_image(cfg: ProjectConfig, override: str) -> str:
     try:
         if backend == "unshare":
             return unshare_image_id(spec.image)
+        if backend == "host":
+            return host_image_id(spec.image)
         return cached_image_digest(spec.image, runtime=backend, refresh=True)
     except ConfigError:
         return ""

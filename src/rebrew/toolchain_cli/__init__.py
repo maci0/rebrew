@@ -452,6 +452,58 @@ def pull_cmd(
 
 
 @app.command(
+    "host-import",
+    epilog=(
+        "[bold]Examples:[/bold]\n\n"
+        "  rebrew toolchain host-import msvc-6.0 --runtime podman\n\n"
+        "  rebrew toolchain host-import msvc-6.0 --archive msvc-6.0.tar --json\n\n"
+    ),
+)
+def host_import_cmd(
+    name: str = typer.Argument(..., help="Toolchain name (e.g. msvc-6.0)"),
+    archive: Path | None = typer.Option(
+        None, "--archive", help="docker/podman `image save` archive of the profile image."
+    ),
+    runtime: str | None = typer.Option(
+        None, "--runtime", help="Container runtime to `image save` the profile image from."
+    ),
+    registry_image: str | None = typer.Option(
+        None, "--registry-image", help="Digest-pinned image to read with crane."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Unpack a profile image's /opt tree for execution_backend = host.
+
+    The cache is keyed by the image config digest. Without a source option the image is saved from REBREW_CONTAINER_RUNTIME (default docker).
+    """
+    from rebrew.compiler.host import HostError, import_host_image
+    from rebrew.compiler.toolchain import get_toolchain
+    from rebrew.utils import container_runtime
+
+    try:
+        spec = get_toolchain(name)
+    except ToolchainError as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if spec.withdrawn:
+        error_exit(f"toolchain {name!r} is withdrawn: {spec.withdrawn}", json_mode=json_output)
+    if spec.image is None:
+        error_exit(f"toolchain {name!r} has no image to import", json_mode=json_output)
+    if archive is None and runtime is None and registry_image is None:
+        runtime = container_runtime()
+    try:
+        image_id, cached = import_host_image(
+            spec.image, archive=archive, runtime=runtime, registry_image=registry_image
+        )
+    except HostError as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print({"image": spec.image, "image_id": image_id, "already_present": cached})
+    else:
+        state = "Already imported" if cached else "Imported"
+        console.print(f"[green]{state}[/green] {untrusted_ident(spec.image)} as {image_id}")
+
+
+@app.command(
     "vendor",
     epilog=("[bold]Examples:[/bold]\n\n  rebrew toolchain vendor msvc-6.0 --json\n\n"),
 )

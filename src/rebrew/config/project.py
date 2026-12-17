@@ -116,7 +116,7 @@ lazy from rebrew.utils import (
 lazy from rebrew.workspace import walk_up_to_root
 
 _as_bool = as_bool
-_FAST_EXECUTION_BACKENDS = frozenset({"docker", "podman", "unshare", "edera", "sbx"})
+_FAST_EXECUTION_BACKENDS = frozenset({"docker", "podman", "unshare", "host", "edera", "sbx"})
 _FAST_RESERVED_WINDOWS_STEMS = frozenset(
     {
         "CON",
@@ -863,7 +863,7 @@ class ProjectConfig:
             # knob mutated after load is validated instead of echoed raw.
             "execution_backend": (
                 self.execution_backend
-                if self.execution_backend in ("unshare", *CONTAINERD_SHIMS)
+                if self.execution_backend in ("unshare", "host", *CONTAINERD_SHIMS)
                 else container_backend(self.execution_backend or None)
             ),
             "compiler_includes": str(self.compiler_includes),
@@ -1604,7 +1604,7 @@ def load_config(
         recompile_label = "compiler.recompile_url"
         recompile_from_project = bool(recompile_raw)
     recompile_url_val = validate_http_url(recompile_raw, recompile_label) if recompile_raw else ""
-    if recompile_url_val and execution_backend in ("unshare", *CONTAINERD_SHIMS):
+    if recompile_url_val and execution_backend in ("unshare", "host", *CONTAINERD_SHIMS):
         # Name where the backend came from: a worker's environment is not the
         # tenant's project file.
         raise ConfigError(

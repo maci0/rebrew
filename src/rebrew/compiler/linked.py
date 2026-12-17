@@ -189,8 +189,8 @@ def _link_obj_docker(
     workdir: Path,
 ) -> tuple[bool, str]:
     backend = getattr(cfg, "execution_backend", "")
-    if backend == "unshare":
-        return False, "execution_backend = unshare does not support linked comparison yet"
+    if backend in ("unshare", "host"):
+        return False, f"execution_backend = {backend} does not support linked comparison yet"
     cmd, _script = build_linked_link_cmd(
         spec,
         base=base,
