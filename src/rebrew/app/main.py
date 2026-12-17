@@ -2644,6 +2644,8 @@ def _fast_status_json(target: str | None) -> bool:
             build_cand = os.fspath(cfg.root / "build" / Path(tbin_str).name) if tbin_str else ""
             cache_key = {
                 "v": _CMAKE_CACHE_VERSION,
+                # Entries from before source watching recorded none; they must miss.
+                "watch": "sources",
                 "target": cfg.target_name,
                 "module": cfg.module,
                 "arch": cfg.arch,
@@ -2694,7 +2696,9 @@ def _fast_status_json(target: str | None) -> bool:
         and report.verify_info is None
         and not report.similarity
     ):
-        _fast_payload_cache_write(cache_path, cache_key, [], payload)
+        # The key hashes source names only; a source-only file read for its
+        # anchors changes counts by content, so every scanned file is watched.
+        _fast_payload_cache_write(cache_path, cache_key, [*tree_strs, *shared_strs], payload)
     _fast_json_print(payload)
     return True
 
