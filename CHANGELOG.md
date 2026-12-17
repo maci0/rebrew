@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** Batch compiles (`rebrew verify` over a directory) no longer copy a source directory's headers next to the staged sources. Headers resolve through `/I<source dir>` as in single-file compiles, so both see one translation unit. MSVC6 emitted different code when a header was opened under a staged copy's path: guild-rebrew's `SERVER 0x10018850` (`gm_AllocSpieler`) swapped two loads and recorded NEAR_MATCHING in a directory-wide verify while single-file verify, `rebrew test` and the linked DLL matched.
+
 ## [6.160.0] - 2026-12-17
 
 - **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. With it, at least one byte must fall outside relocation fields. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.
