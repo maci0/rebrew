@@ -499,6 +499,54 @@ class TestOrphansDrop:
         assert again.exit_code == 0, again.output
         assert "Already dropped" in again.output
 
+    def test_drop_module_selects_a_module_no_target_lists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A library-family row (D3DX8) at the same VA as the target's row.
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["SERVER.0x2000"]\nstatus = "STUB"\nsize = 16\n\n'
+            '["D3DX8.0x2000"]\nkind = "LIBRARY"\nsize = 16\n',
+            encoding="utf-8",
+        )
+        preview = CliRunner().invoke(app, ["drop", "0x2000", "--module", "D3DX8", "--dry-run"])
+        assert preview.exit_code == 0, preview.output
+        assert get_entry(tmp_path, 0x2000, "D3DX8")
+        res = CliRunner().invoke(app, ["drop", "0x2000", "--module", "D3DX8", "--json"])
+        assert res.exit_code == 0, res.output
+        assert cli_payload(res)["module"] == "D3DX8"
+        assert get_entry(tmp_path, 0x2000, "D3DX8") == {}
+        assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
+        retry = CliRunner().invoke(app, ["drop", "0x2000", "--module", "D3DX8"])
+        assert retry.exit_code == 0, retry.output
+        assert "Already dropped" in retry.output
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["foo.c", "--module", "D3DX8"],
+            ["0x2000", "--module", "D3DX8", "--va", "0x2000"],
+            ["foo.c", "--support", "--module", "D3DX8"],
+        ],
+    )
+    def test_drop_module_refuses_other_selectors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+    ) -> None:
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        res = CliRunner().invoke(app, ["drop", *args])
+        assert res.exit_code == 2, res.output
+        assert "--module" in res.output
+        assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
+
     def test_drop_retry_on_sqlite_reads_the_database_snapshot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

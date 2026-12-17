@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Added:** `rebrew orphans drop 0xVA --module MODULE` deletes a row under a metadata module that no target lists, such as the library-family key `D3DX8` that `library identify` writes. Without it, a bare VA always resolved to the target's module, so stale family rows could be removed only by calling `delete_entries_batch` from a script. `--module` needs a bare VA and refuses `--va` and `--support`.
 - **Perf:** Sweep inventory containers in address order for verified extent previews and skip enumeration for stale records.
 - **Perf:** Count overlapping embedded data from disjoint ranges and compare shared bytes once while preserving whole-item credit.
 - **Perf:** Reuse inventory successors and indexed merge receipts across chained repairs and retries.
