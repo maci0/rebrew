@@ -620,7 +620,10 @@ def match_complete_body(
                 e0_c = min(e0, n_data)
                 if data[s0:e0_c] != body[s0:e0_c]:
                     continue
-        if not _meets_cut(n_data - in_body_masked, n_data, cut):
+        # At least one fixed byte even at min_fixed_fraction=0.0: a fully
+        # masked body would match any extent.
+        fixed = n_data - in_body_masked
+        if fixed <= 0 or not _meets_cut(fixed, n_data, cut):
             continue
         if _equal_under_tail_intervals(data, body, intervals, n_data):
             _record_match(matches, seen, (sym, obj))

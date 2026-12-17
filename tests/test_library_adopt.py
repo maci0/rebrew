@@ -538,6 +538,14 @@ def test_adopt_short_body_with_explicit_symbol() -> None:
     ]
 
 
+def test_explicit_symbol_needs_one_fixed_byte() -> None:
+    from rebrew.library.match import match_complete_body
+
+    # Every byte is a relocation field: nothing left to compare.
+    idx = {"_f": [("LIB:a.obj", b"\x00\x00\x00\x00", frozenset(range(4)))]}
+    assert match_complete_body(idx, b"\x12\x34\x56\x78", min_bytes=1, min_fixed_fraction=0.0) == []
+
+
 def test_adopt_symbol_binds_a_body_shorter_than_four_bytes(tmp_path: Path) -> None:
     import json as json_mod
 
