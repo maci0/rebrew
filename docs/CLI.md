@@ -4808,7 +4808,7 @@ ghidra plugin, or a Ghidra MCP endpoint. This is the guild-rebrew-style
 
 `rebrew build [OPTIONS] COMMAND [ARGS]…`
 
-Generate build configuration, drive external build tools, and measure linked artifacts. `build driver <cl|link|lib> -- ARG...` forwards tool arguments unchanged. After migrating command paths, regenerate toolchain files and reconfigure CMake; regenerate objdiff configuration with `export objdiff`. `rebrew build <operation> --help` gives exact arguments and examples.
+Generate build configuration, drive external build tools, and measure linked artifacts. `build driver <cl|link|lib|rc> -- ARG...` forwards tool arguments unchanged. After migrating command paths, regenerate toolchain files and reconfigure CMake; regenerate objdiff configuration with `export objdiff`. `rebrew build <operation> --help` gives exact arguments and examples.
 
 | Operation | Purpose |
 | --- | --- |
@@ -4980,7 +4980,7 @@ GCC profile is rejected before writing, never replaced with MSVC. JSON reports
 
 The generated file points `CMAKE_C_COMPILER`, `CMAKE_LINKER` and `CMAKE_AR` at
 `rebrew`; argument prefixes and generated rule overrides select
-`rebrew build driver <cl|link|lib>`. The driver defaults to Docker; Podman or
+`rebrew build driver <cl|link|lib|rc>`. The driver defaults to Docker; Podman or
 experimental unshare are configurable ([compile backends](TOOLCHAIN.md#compile-backends)).
 Use it with `cmake -B build --toolchain <file> -DCMAKE_BUILD_TYPE=Release`.
 Keep the companion `rules-<toolchain>-docker.cmake` beside it: it preserves
@@ -5004,7 +5004,7 @@ tool unchanged. Tool exit codes propagate.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `MODE` | cl / link / lib | required | Tool to invoke: cl, link, or lib |
+| `MODE` | cl / link / lib / rc | required | Tool to invoke: cl, link, lib, or rc (VC6) |
 | `ARGS` | str… | none | Tool arguments (place flags after --) |
 
 On the explicit `unshare` backend, ordinary single-source object-only `cl`
