@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
 lazy from pathlib import Path
 
 import pytest
@@ -47,6 +48,17 @@ def _replace(manifest: Path, before: str, after: str) -> None:
 
 
 class TestVendor:
+    def test_temporary_directory_can_have_a_symlinked_parent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        alias = tmp_path / "alias"
+        alias.symlink_to(staging, target_is_directory=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(alias))
+        manifest = _tree(tmp_path)
+        vendor_trees(tmp_path, [manifest])
+
     def test_sync_and_check_cli(self, tmp_path: Path) -> None:
         manifest = _tree(tmp_path)
         assert "return 2;" in (tmp_path / "lib/f.c").read_text()

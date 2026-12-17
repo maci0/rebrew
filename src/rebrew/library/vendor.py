@@ -184,8 +184,8 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
 
 def stage(manifest: Manifest, stage_root: Path) -> Path:
     """Copy the pristine files into a fresh stage directory and apply the patches."""
-    target = stage_root
-    target.mkdir()
+    stage_root.mkdir()
+    target = stage_root.resolve()
     for name in manifest.files:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(manifest.pristine / name, target / name)
@@ -224,10 +224,9 @@ def stage(manifest: Manifest, stage_root: Path) -> Path:
             raise VendorError(f"{patch.name} could not be run: {exc}") from exc
         if result.returncode != 0:
             raise VendorError(f"{patch.name} does not apply:\n{result.stdout}{result.stderr}")
-    resolved_target = target.resolve()
     produced: set[str] = set()
     for path in target.rglob("*"):
-        _inside_walked(resolved_target, path)
+        _inside_walked(target, path)
         if path.is_file():
             produced.add(path.relative_to(target).as_posix())
     if produced != set(manifest.files):
