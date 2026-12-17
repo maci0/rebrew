@@ -149,6 +149,33 @@ class TestIncludeScanWork:
         assert list(cache_module.include_specs(text)) == [("quote", "a.h"), ("nonliteral", "")]
         assert visited == [text]
 
+    def test_body_after_the_last_include_is_not_masked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = cache_module.mask_preprocessor_comments
+        visited: list[str] = []
+
+        def strip(text: str) -> str:
+            visited.append(text)
+            return original(text)
+
+        monkeypatch.setattr(cache_module, "mask_preprocessor_comments", strip)
+        head = '/* #include "hidden.h" */\n#include "a.h"\n'
+        text = head + "int f(void) { /* unterminated\n" + "x;\n" * 50
+        assert list(cache_module._scan_include_specs(text)) == [("quote", "a.h")]
+        assert visited == [head]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '#incl\\\nude "a.h"\nint x;\n',
+            '#incl\\\r\nude "a.h"\nint x;\n',
+            '??=include "a.h"\nint x;\n',
+        ],
+    )
+    def test_spliced_or_trigraph_directive_is_still_found(self, text: str) -> None:
+        assert list(cache_module._scan_include_specs(text)) == [("quote", "a.h")]
+
 
 class TestCompileCache:
     def test_put_get(self, tmp_path: Path) -> None:
