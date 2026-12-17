@@ -5115,3 +5115,16 @@ and `rebrew library inspect LIBCMT --member exsup3.obj --target server_de.dll`.
 Implemented in released Rebrew 6.105.1 (status) and 6.105.2 (live and exported
 section grids). On this project the status comparison verifies all eight bytes,
 and Recoverage serves one eight-byte data cell at the reference address.
+
+## Allow a mapped user for Wibo compile containers
+
+On macOS with Colima and a 9p mount, Rebrew's private compile directory belongs
+to the host UID. The pinned VC6 image runs as UID 1000 and cannot read a
+directory owned by UID 501. CMake works because its driver supplies the host UID
+and GID.
+
+Allow the Wibo compile runner to use the host UID and GID while preserving the
+image user for Wine. Replay with `rebrew test 0x0041FA00 --no-promote --json`
+using Guild's pinned Processor Pack image on Colima. Docker reports no readable
+source with the default image user and the same compile returns EXACT with
+`--user 501:20`.
