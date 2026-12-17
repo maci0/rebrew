@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+## [6.159.0] - 2026-12-17
+
+- **Fixed:** `rebrew library vendor` stages trees when the temporary directory has a symlinked parent instead of refusing the staged files as outside the stage root.
 - **Fixed:** Mach-O intake recognizes LIEF instruction flags in thin images and the first slice of universal binaries. Executable sections could previously be reported as missing.
 - **Perf:** Sweep inventory containers in address order for verified extent previews and skip enumeration for stale records.
 - **Perf:** Count overlapping embedded data from disjoint ranges and compare shared bytes once while preserving whole-item credit.
