@@ -28,7 +28,7 @@ lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import SqliteStore
-lazy from rebrew.utils import resolved_path
+lazy from rebrew.utils import atomic_write_text, resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.storage import BackendFactory, Fingerprint, MetadataStore, Validator
@@ -164,14 +164,68 @@ def _digest_normalized(content: str) -> str:
     return hasher.hexdigest()
 
 
-def _digest(content: str, deleted: bool = False) -> str:
-    """Hash semantic TOML values, independent of comments and fragment placement."""
-    key = (hashlib.sha256(content.encode("utf-8")).hexdigest(), deleted)
+#: Bump when :func:`_digest_normalized` output changes for the same text.
+_DIGEST_ABI = 1
+#: Content hashes kept in the on-disk digest sidecar, newest last.
+_PERSISTED_DIGEST_MAX = 8
+
+
+def _digest_sidecar(root: Path) -> Path:
+    return root / ".rebrew" / "metadata-doc" / "replica-digests.json"
+
+
+def _persisted_digests(root: Path) -> dict[str, str]:
+    """Digests saved by earlier processes, keyed by raw content SHA-256.
+
+    An unreadable, malformed or other-ABI sidecar is empty: a digest is a pure
+    function of the content its key hashes, so a miss only costs recomputing.
+    """
+    try:
+        loaded = json.loads(_digest_sidecar(root).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    if not isinstance(loaded, dict) or loaded.get("abi") != _DIGEST_ABI:
+        return {}
+    digests = loaded.get("digests")
+    if not isinstance(digests, dict):
+        return {}
+    return {k: v for k, v in digests.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _persist_digest(root: Path, content_key: str, digest: str) -> None:
+    digests = _persisted_digests(root)
+    digests.pop(content_key, None)
+    digests[content_key] = digest
+    kept = dict(list(digests.items())[-_PERSISTED_DIGEST_MAX:])
+    path = _digest_sidecar(root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps({"abi": _DIGEST_ABI, "digests": kept}), durable=False)
+    except OSError as exc:
+        logger.debug("cannot save replica digest sidecar %s: %s", path, exc)
+
+
+def _digest(content: str, deleted: bool = False, *, root: Path | None = None) -> str:
+    """Hash semantic TOML values, independent of comments and fragment placement.
+
+    With *root*, a digest an earlier process computed for the same text is
+    read from ``.rebrew/metadata-doc/replica-digests.json`` instead of
+    normalizing the whole document again, and a new one is saved there.
+    """
+    content_key = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    key = (content_key, deleted)
     with _DIGEST_LOCK:
         cached = _DIGESTS.get(key)
         if cached is not None:
             return cached
-    digest = hashlib.sha256(b'["deleted"]').hexdigest() if deleted else _digest_normalized(content)
+    if deleted:
+        digest = hashlib.sha256(b'["deleted"]').hexdigest()
+    else:
+        digest = _persisted_digests(root).get(content_key) if root is not None else None
+        if digest is None:
+            digest = _digest_normalized(content)
+            if root is not None:
+                _persist_digest(root, content_key, digest)
     with _DIGEST_LOCK:
         _DIGESTS[key] = digest
     return digest
@@ -424,7 +478,7 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     if recorded.deleted == (not exists) and recorded.content == content:
         # Same text, same digest: skip parsing the document to hash it.
         return recorded
-    digest = _digest(content, not exists)
+    digest = _digest(content, not exists, root=getattr(store, "root", None))
     if digest == recorded.digest:
         return recorded
     # An edit outside the router is independent of other replicas' pending writes.

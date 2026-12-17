@@ -1213,3 +1213,42 @@ class TestRecordWiseDigest:
         assert fp
         assert store.digest() is not None
         assert store.read("test")["GAME.0x00001000"]["name"] == "fn"
+
+
+class TestPersistedReplicaDigests:
+    """An external edit's semantic digest is saved for later processes."""
+
+    def test_later_process_reuses_the_saved_digest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.metadata.replication as rep
+
+        content = "[a]\nb = 1\n"
+        first = rep._digest(content, root=tmp_path)
+        assert rep._digest_sidecar(tmp_path).is_file()
+        rep.clear_caches()
+
+        def _no_normalize(_content: str) -> str:
+            raise AssertionError("normalized again")
+
+        monkeypatch.setattr(rep, "_digest_normalized", _no_normalize)
+        assert rep._digest(content, root=tmp_path) == first
+
+    @pytest.mark.parametrize("sidecar", ["not json", '{"abi": 0, "digests": {}}', "[]"])
+    def test_unusable_sidecar_recomputes(self, tmp_path: Path, sidecar: str) -> None:
+        import rebrew.metadata.replication as rep
+
+        content = "[a]\nb = 2\n"
+        expected = rep._digest(content)
+        rep.clear_caches()
+        path = rep._digest_sidecar(tmp_path)
+        path.parent.mkdir(parents=True)
+        path.write_text(sidecar, encoding="utf-8")
+        assert rep._digest(content, root=tmp_path) == expected
+
+    def test_sidecar_keeps_the_newest_entries(self, tmp_path: Path) -> None:
+        import rebrew.metadata.replication as rep
+
+        for i in range(rep._PERSISTED_DIGEST_MAX + 3):
+            rep._digest(f"[a]\nb = {i}\n", root=tmp_path)
+        assert len(rep._persisted_digests(tmp_path)) == rep._PERSISTED_DIGEST_MAX
