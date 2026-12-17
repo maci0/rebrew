@@ -52,6 +52,7 @@ TARGETLESS_EXEMPT: set[tuple[str, str]] = {
     ("toolchain", "build"),
     ("toolchain", "check-updates"),
     ("toolchain", "update"),
+    ("toolchain", "host-import"),
     ("skills", "list"),
     ("skills", "show"),
     # The backend worker names its project per request (project_dir).

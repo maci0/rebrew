@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 272 surfaces: 237 leaf commands and 35 groups, including the
+The CLI exposes 273 surfaces: 238 leaf commands and 35 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for
@@ -159,7 +159,7 @@ nested operations.
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
 | [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
-| [`rebrew toolchain`](#rebrew-toolchain) | 11 | Manage compiler profiles and Docker images for shipped toolchains. |
+| [`rebrew toolchain`](#rebrew-toolchain) | 12 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
 | [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
@@ -7033,6 +7033,7 @@ a host binary. See [TOOLCHAIN.md](TOOLCHAIN.md).
 | `rebrew toolchain build` | Build a toolchain's docker image from the recompile-toolchains checkout. |
 | `rebrew toolchain check-updates` | Detect upstream drift in pinned toolchain sources. |
 | `rebrew toolchain update` | Report the pin a toolchain source would take from current upstream. |
+| `rebrew toolchain host-import` | Unpack a profile image's /opt tree for `execution_backend = "host"`. |
 | `rebrew toolchain install-wibo` | Download wibo into tools/wibo if missing; keep existing installations. |
 
 ### `rebrew toolchain list`
@@ -7221,6 +7222,23 @@ and `smoke --print-goldens` then rebuild tree, image and smoke golden.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, watcom-2.0-win32) |
+| `--json` | flag | `False` | Output results as JSON |
+
+### `rebrew toolchain host-import`
+
+`rebrew toolchain host-import [OPTIONS] NAME`
+
+Unpack a profile image's `/opt` tree for `execution_backend = "host"` into a
+cache keyed by the image config digest. Without a source option the image is
+saved from `REBREW_CONTAINER_RUNTIME` (default docker). See
+[host execution](TOOLCHAIN.md) for running the unpacked tools.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `NAME` | str | required | Toolchain name (e.g. msvc-6.0) |
+| `--archive` | path | none | docker/podman `image save` archive of the profile image |
+| `--runtime` | str | none | Container runtime to `image save` the profile image from |
+| `--registry-image` | str | none | Digest-pinned image to read with crane |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew toolchain install-wibo`

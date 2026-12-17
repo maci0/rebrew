@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from rebrew.compiler.compile import CompareResultError as CompareResultError
     from rebrew.compiler.delphi16 import Delphi16Error as Delphi16Error
     from rebrew.compiler.dosbox import DosboxError as DosboxError
+    from rebrew.compiler.host import HostError as HostError
     from rebrew.compiler.recompile_client import RecompileError as RecompileError
     from rebrew.compiler.recompile_client import RecompileErrorKind as RecompileErrorKind
     from rebrew.compiler.toolchain import CompilerNotOffered as CompilerNotOffered
@@ -334,6 +335,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "Delphi16Error": ("rebrew.compiler.delphi16", "Delphi16Error"),
     "DfmError": ("rebrew.formats.dfm", "DfmError"),
     "DosboxError": ("rebrew.compiler.dosbox", "DosboxError"),
+    "HostError": ("rebrew.compiler.host", "HostError"),
     "ExportParseError": ("rebrew.formats.binary_loader", "ExportParseError"),
     "FingerprintError": ("rebrew.binary.fingerprints", "FingerprintError"),
     "IdentifierRenameRefused": ("rebrew.source.c_rename", "IdentifierRenameRefused"),
@@ -468,6 +470,7 @@ __all__ = [
     "DosboxError",
     "ExportParseError",
     "FingerprintError",
+    "HostError",
     "IdentifierRenameRefused",
     "KunaNoBodyError",
     "KunaProcessError",

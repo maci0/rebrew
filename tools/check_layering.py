@@ -793,6 +793,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     "toolchain_cli": frozenset(
         {
             "cli",
+            "compiler.host",
             "compiler.temp_dirs",
             "compiler.toolchain",
             "compiler.toolchain_data",
