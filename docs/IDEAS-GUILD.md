@@ -38,6 +38,20 @@ profile name and compiler version. Guild uses both profiles in one checkout.
 
 Replay with `uv run --frozen pytest tests/test_cmake_tc.py -k generated_toolchain`.
 
+## Registry toolchain onboarding (2026-12-13)
+
+Guild setup requires Docker and the pinned recipe checkout. Import a pinned
+registry image into the existing unshare cache with
+`rebrew toolchain pull PROFILE --registry-image IMAGE@sha256:DIGEST`.
+Replay with `uv run --frozen pytest tests/test_unshare.py -k registry_import`.
+
+The sibling recompile deployment guide names `192.168.0.100:5000`. Its
+`rebrew/msvc` repository resolves the SP5 and Processor Pack tags with
+`crane digest --insecure`. The CRT tag returns `MANIFEST_UNKNOWN`, and the
+proposed GHCR namespace `ghcr.io/relumea/rebrew/msvc` denies pulls. Guild
+still needs accessible registry pins, a released Rebrew, and a sandbox
+resource-compiler path for GoldTL.
+
 ## Inventory retirement and enclosing replacements — implemented (2026-10-24)
 
 Status: implemented in Rebrew 6.0.4. `binary repair-extents --retire 0xVA`
@@ -5109,3 +5123,16 @@ Problem: `metadata checkpoint` measures with a child `verify --all-targets --no-
 Proposed capability: take the verify limit from a project setting or a flag, or derive it from the number of compiles and jobs. On expiry, fail with a named "verify timed out, no verdict" error that reports the limit, jobs and runner, never an empty stdout. Optionally warn at checkpoint start when the PE runner is Wine and wibo is available for the profile.
 
 Evidence/replay: in guild-rebrew with `.rebrew/compile_cache` removed and `REBREW_RUNNER` unset, run `uv run --frozen rebrew metadata checkpoint --base HEAD --exceptions docs/checkpoint-exceptions.txt --json`. With `REBREW_RUNNER=wibo` and `SOURCE_DATE_EPOCH` unset (`Makefile`, `scripts/gate.sh`), one `rebrew test` returned the same SIZE_MISMATCH verdict (76.419965) in 3.7 s.
+
+## Allow a mapped user for Wibo compile containers
+
+On macOS with Colima and a 9p mount, Rebrew's private compile directory belongs
+to the host UID. The pinned VC6 image runs as UID 1000 and cannot read a
+directory owned by UID 501. CMake works because its driver supplies the host UID
+and GID.
+
+Allow the Wibo compile runner to use the host UID and GID while preserving the
+image user for Wine. Replay with `rebrew test 0x0041FA00 --no-promote --json`
+using Guild's pinned Processor Pack image on Colima. Docker reports no readable
+source with the default image user and the same compile returns EXACT with
+`--user 501:20`.

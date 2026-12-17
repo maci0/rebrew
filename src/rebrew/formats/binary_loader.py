@@ -550,11 +550,10 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         )
         if t is not None
     )
-    instruction_flags = try_parse_int(
+    # LIEF returns a Flag enum, which try_parse_int deliberately excludes.
+    instruction_flags = int(
         lief.MachO.Section.FLAGS.PURE_INSTRUCTIONS | lief.MachO.Section.FLAGS.SOME_INSTRUCTIONS
     )
-    if instruction_flags is None:
-        instruction_flags = 0
 
     sections: dict[str, SectionInfo] = {}
     text_va = image_base
@@ -585,7 +584,10 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
         # Mach-O section offsets are relative to the slice in a fat container.
         raw_offset = fat_offset + sec_offset
         raw_size = 0 if getattr(section, "type", None) in _zerofill else vsize
-        section_flags = try_parse_int(getattr(section, "flags", None))
+        flags = getattr(section, "flags", None)
+        section_flags = (
+            int(flags) if isinstance(flags, lief.MachO.Section.FLAGS) else try_parse_int(flags)
+        )
         is_code = bool(section_flags & instruction_flags) if section_flags is not None else None
 
         sections[name] = SectionInfo(
