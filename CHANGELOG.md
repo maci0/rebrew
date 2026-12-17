@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.162.0] - 2026-12-17
+
 - **Breaking:** The compile cache moved to schema 23 (`CACHE_SCHEMA_VERSION`), so every stored object is recompiled once. Batch compiles before 6.161.0 stored objects built against staged header copies under the same key as the unstaged compile, and later runs kept reading them: with `REBREW_RUNNER=wibo`, guild-rebrew's `SERVER 0x10018850` (`gm_AllocSpieler`) stayed NEAR_MATCHING 99.78 in a single-file `rebrew verify --no-cache` (which reuses compiled objects), while a fresh compile is RELOC and byte-identical to the CMake in-place build.
 
 ## [6.161.0] - 2026-12-17
