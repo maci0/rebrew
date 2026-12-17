@@ -937,7 +937,7 @@ class TestParseCoffObjReal:
                 continue
             checked += len(rows)
             for row in rows:
-                assert len(row.code) >= 4
+                assert row.code  # no size floor: inline COMDATs can be 3 bytes
                 assert all(0 <= at < len(row.code) for at in row.relocations)
                 assert all(0 < at < len(row.code) for at in row.labels)
         # Non-vacuity: the untruncated members of `variants` (every

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.
+
 ## [6.159.0] - 2026-12-17
 
 - **Fixed:** `rebrew library vendor` stages trees when the temporary directory has a symlinked parent instead of refusing the staged files as outside the stage root.

@@ -536,3 +536,32 @@ def test_adopt_short_body_with_explicit_symbol() -> None:
     assert match_complete_body(idx, short_body, min_bytes=1, min_fixed_fraction=0.0) == [
         ("__NLG_Dispatch", "LIBCMT:exsup.obj")
     ]
+
+
+def test_adopt_symbol_binds_a_body_shorter_than_four_bytes(tmp_path: Path) -> None:
+    import json as json_mod
+
+    # MSVC's inline `D3DXQUATERNION::D3DXQUATERNION()`: mov eax, ecx; ret.
+    ctor = b"\x8b\xc1\xc3"
+    # The next COMDAT ends the constructor at 3 bytes, as in d3dxmath.obj.
+    next_body = b"\x8b\xc1\xc2\x04\x00"
+    symbol = "??0Q@@QA"  # make_coff_obj keeps a primary name within 8 bytes
+    cfg, lib = _project(
+        tmp_path,
+        [
+            (
+                "d3dxmath.obj",
+                make_coff_obj(ctor + next_body, func_symbol=symbol, extra_funcs=[("_next", 3)]),
+            )
+        ],
+    )
+    cfg.target_binary.write_bytes(make_pe(ctor + next_body, image_base=0x400000, text_va=0x1000))
+    from rebrew.metadata.functions import update_field
+
+    update_field(cfg.metadata_dir, VA, "size", len(ctor), module="SERVER")
+    result = _adopt(cfg, lib, "--symbol", symbol, "--json")
+    assert result.exit_code == 0, result.output
+    payload = json_mod.loads(result.output)
+    assert payload["object"].endswith("d3dxmath.obj")
+    row = get_entry(cfg.metadata_dir, VA, "SERVER")
+    assert (row["kind"], row["symbol"], row["size"]) == ("LIBRARY", symbol, len(ctor))
