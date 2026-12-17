@@ -118,6 +118,19 @@ def _load_done(done: Path) -> Any:
         return _UNUSABLE
 
 
+@contextlib.contextmanager
+def session_lock(tmp_path_factory: pytest.TempPathFactory, name: str) -> Generator[None]:
+    """Hold the lock *name*, shared by every thread and xdist worker in the session."""
+    # ``"a+"`` matches production ``file_lock``: create if missing, never
+    # truncate a lock file another process already holds.
+    with (
+        _thread_lock_for(name),
+        (shared_root(tmp_path_factory) / f"{name}.lock").open("a+", encoding="utf-8") as lock,
+        _exclusive_lock(lock),
+    ):
+        yield
+
+
 def build_once(
     tmp_path_factory: pytest.TempPathFactory, name: str, build: Callable[[Path], Any]
 ) -> tuple[Path, Any]:
@@ -131,13 +144,7 @@ def build_once(
     root = shared_root(tmp_path_factory)
     directory = root / name
     done = root / f"{name}.{_DONE}"
-    # ``"a+"`` matches production ``file_lock``: create if missing, never
-    # truncate a lock file another process already holds.
-    with (
-        _thread_lock_for(name),
-        (root / f"{name}.lock").open("a+", encoding="utf-8") as lock,
-        _exclusive_lock(lock),
-    ):
+    with session_lock(tmp_path_factory, name):
         if done.is_file():
             value = _load_done(done)
             if value is not _UNUSABLE:

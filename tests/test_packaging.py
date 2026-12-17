@@ -22,7 +22,7 @@ lazy from collections.abc import Iterator
 
 import pytest
 from cli_json import cli_payload
-from session_cache import build_once
+from session_cache import build_once, session_lock
 
 from tools import release_check
 
@@ -305,7 +305,9 @@ def uv_cache_dir() -> str:
     return subprocess.check_output(["uv", "cache", "dir"], text=True).strip()
 
 
-def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
+def _build_dist(
+    out: Path, kind: str, uv_cache_dir: str, tmp_path_factory: pytest.TempPathFactory
+) -> str:
     """Build an archive in its own output directory and return its name.
 
     ``make build`` removes ``build/`` and the egg-info dirs before building
@@ -316,7 +318,14 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
     fresh ``build_base`` under *out* (``DIST_EXTRA_CONFIG``), so the fixture
     wheel is the artifact a clean tree produces and the repository's
     ``build/`` (the coverage gate's ``build/coverage``) is never touched.
+    Builds hold one session lock: each writes and removes the shared
+    ``src/rebrew.egg-info``, so an overlapping build fails.
     """
+    with session_lock(tmp_path_factory, "repo-build"):
+        return _build_dist_locked(out, kind, uv_cache_dir)
+
+
+def _build_dist_locked(out: Path, kind: str, uv_cache_dir: str) -> str:
     import shutil
 
     for residue in (ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
@@ -356,7 +365,9 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
 def wheel(tmp_path_factory: pytest.TempPathFactory, uv_cache_dir: str) -> Path:
     """The session's wheel, built once; read it, never write to it."""
     directory, name = build_once(
-        tmp_path_factory, "packaging-wheel", lambda out: _build_dist(out, "wheel", uv_cache_dir)
+        tmp_path_factory,
+        "packaging-wheel",
+        lambda out: _build_dist(out, "wheel", uv_cache_dir, tmp_path_factory),
     )
     wheel: Path = directory / name
     return wheel
@@ -2238,7 +2249,7 @@ class TestSdistManifest:
             assert f"include {record}" in text, record
 
     def test_built_sdist_omits_dev_trees_and_egg_info_residue(
-        self, tmp_path: Path, uv_cache_dir: str
+        self, tmp_path: Path, uv_cache_dir: str, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
         """The built sdist carries only the runtime tree, not the dev checkout.
 
@@ -2260,7 +2271,7 @@ class TestSdistManifest:
 
         out = tmp_path / "dist"
         out.mkdir()
-        sdist = out / _build_dist(out, "sdist", uv_cache_dir)
+        sdist = out / _build_dist(out, "sdist", uv_cache_dir, tmp_path_factory)
         with tarfile.open(sdist) as tf:
             names = tf.getnames()
         assert not any("/services/jobs/" in name for name in names)
@@ -2332,7 +2343,7 @@ class TestSdistManifest:
         assert exec_files == [], f"normalized sdist has executable files: {exec_files}"
 
     def test_wheel_build_leaves_the_repo_build_directory(
-        self, tmp_path: Path, uv_cache_dir: str
+        self, tmp_path: Path, uv_cache_dir: str, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
         """Building the fixture wheel neither removes nor writes ``ROOT/build``.
 
@@ -2347,7 +2358,7 @@ class TestSdistManifest:
         marker.write_text("kept\n", encoding="utf-8")
         before = sorted(build.iterdir())
         try:
-            _build_dist(tmp_path, "wheel", uv_cache_dir)
+            _build_dist(tmp_path, "wheel", uv_cache_dir, tmp_path_factory)
             assert marker.is_file()
             assert sorted(build.iterdir()) == before
         finally:
