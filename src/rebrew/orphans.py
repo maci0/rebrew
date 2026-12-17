@@ -29,6 +29,7 @@ from rebrew.cli import (
     json_print,
     page_truncated,
     page_window,
+    parse_va,
     print_truncated_if,
     require_config,
     select_output_fields,
@@ -769,6 +770,8 @@ def prune(
         "  rebrew orphans drop 0x401000 --dry-run --json\n\n"
         "  # Drop a support-file purpose\n"
         "  rebrew orphans drop src/shim.c --support --dry-run\n\n"
+        "  # Drop a library-family row that no target lists\n"
+        "  rebrew orphans drop 0x5eb22b --module D3DX8 --dry-run\n\n"
         "Explicitly selects one row for deletion, even if bound, or with --support the target "
         "module's support-file purpose of FILE, whether or not FILE exists. Remove --dry-run to "
         "delete it. A retry succeeds with dropped: 0 only when a pre-delete snapshot holds the "
@@ -783,6 +786,12 @@ def drop(
     support: bool = typer.Option(
         False, "--support", help="Drop FILE's support-file purpose for the target's module"
     ),
+    module_override: str | None = typer.Option(
+        None,
+        "--module",
+        help="Select the row under this metadata module instead of the target's "
+        "(e.g. a library family such as D3DX8); FUNCTION must be a VA",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -794,9 +803,20 @@ def drop(
     if support:
         if va_override is not None:
             error_exit("--support selects a file; --va does not apply", json_mode=json_output)
+        if module_override is not None:
+            error_exit(
+                "--support uses the target's module; --module does not apply", json_mode=json_output
+            )
         _drop_support(cfg, function, dry_run=dry_run, json_output=json_output)
         return
-    module, va_int = resolve_function(cfg, function, va_override, json_output)
+    if module_override is not None:
+        # A file or symbol resolves through the target's source bindings, which
+        # never name another module.
+        if va_override is not None or not function.strip().lower().startswith("0x"):
+            error_exit("--module selects a row by bare VA (0x...)", json_mode=json_output)
+        module, va_int = module_override, parse_va(function, json_mode=json_output)
+    else:
+        module, va_int = resolve_function(cfg, function, va_override, json_output)
 
     from rebrew.metadata.data import delete_data_entries_batch, get_data_entry
     from rebrew.metadata.functions import delete_entries_batch, get_entry

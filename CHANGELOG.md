@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.
+- **Added:** `rebrew orphans drop 0xVA --module MODULE` deletes a row under a metadata module that no target lists, such as the library-family key `D3DX8` that `library identify` writes. Without it, a bare VA always resolved to the target's module, so stale family rows could be removed only by calling `delete_entries_batch` from a script. `--module` needs a bare VA and refuses `--va` and `--support`.
 
 ## [6.159.0] - 2026-12-17
 
