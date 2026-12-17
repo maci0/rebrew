@@ -18,8 +18,8 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-BIOME_VERSION="2.6.6"
-BIOME_SHA256="69ca8e9ff548091b2bfbd178d6f73142b483a5257b07854de702c68fb7f8c06b"
+BIOME_VERSION="2.6.11"
+BIOME_SHA256="c94c3ec02725db5bbeef2904990238f0321e8ba7c6a9f98b94f294719b0d3173"
 BIOME_URL="https://github.com/biomejs/biome/releases/download/%40biomejs/biome%40${BIOME_VERSION}/biome-linux-x64"
 
 MAX_ATTEMPTS=3

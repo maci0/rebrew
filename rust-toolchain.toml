@@ -2,5 +2,5 @@
 # python-flirt from source via maturin). Keep in step with RUST_VERSION in
 # the Makefile; `ensure-rust` warns on drift, like the uv/bun checks.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 components = []

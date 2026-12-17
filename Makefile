@@ -98,12 +98,12 @@ RESEMBL_SHA = b51fe7c000309e83f069bbc49103031a40aa4cef
 # `build-objconv` recipe verifies HEAD and compiles from that one source.
 OBJCONV_DIR ?= $(abspath $(CURDIR)/../objconv)
 OBJCONV_SHA = 17d5b78a41f3c0ef77a44b5a1cb8b3646b72ac3a
-UV_VERSION = 0.13.15
+UV_VERSION = 0.13.17
 BUN_VERSION = 1.4.5
-RUST_VERSION = 1.99.1
+RUST_VERSION = 1.100.1
 MATURIN_VERSION = 1.15.0
 RUSTUP_VERSION = 1.29.3
-BIOME_VERSION = 2.6.6
+BIOME_VERSION = 2.6.11
 # CI apt pin is 2.16.01-1build1 (tools/ci_apt_install.sh); nasm --version
 # prints "NASM version 2.16.01". Drift warns, like bun.
 NASM_VERSION = 2.16.01
@@ -257,7 +257,7 @@ endif
 # instead of silently substituting another.  --offline keeps the no-network
 # promise the sbom and normalizer recipes already made.  --managed-python
 # pins the uv-managed CPython (the one CI installs and caches): a system
-# 3.15.2 reports the same version string but carries a different zlib,
+# 3.15.3 reports the same version string but carries a different zlib,
 # so the version pin alone left flavor floating while buildinfo recorded
 # only the version line.  Every uv-build invocation passes it too, so the
 # isolated build env, the normalizer, and the smoke-wheel venv are one
@@ -2821,7 +2821,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # Run all non-mutating verification gates (mirrors CI lint + test +
 # cli-contract jobs: ruff, ruff format, C format and analysis checks, ty, uv audit,
 # pytest under the
-# COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
+# COV_FLOOR gate (CI runs `make coverage` on Python 3.15.3), fixture
 # freshness (fixtures + dispatch schema), idempotency sweep, CLI help greps, plus the
 # import-cycle and import-layering hooks that the CI pre-commit job also
 # runs).  For full hook parity (hygiene + skills validate) also run

@@ -219,7 +219,7 @@ report directory, save this as `.scratch/rebrew_cordis_resource.py` and, from a
 contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), run:
 
 ```bash
-uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_resource.py
+uv run --frozen --managed-python --python 3.15.3 python .scratch/rebrew_cordis_resource.py
 ```
 
 ```python

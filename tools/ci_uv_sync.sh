@@ -13,7 +13,7 @@
 # --managed-python/--python, `uv sync` takes the first interpreter it
 # discovers (an activated venv, a parent checkout's .venv, or the system
 # python), so the venv that builds python-flirt and runs shipped code
-# drifts with the host while Makefile/CI `uv run` lines all pin 3.15.2.
+# drifts with the host while Makefile/CI `uv run` lines all pin 3.15.3.
 # Passing the flags here keeps every caller (make setup, CI, smoke-wheel)
 # on the one interpreter buildinfo records. This helper drops the ambient
 # compiler/Python/git/UV_* knobs below (the Makefile's full env -u list), so

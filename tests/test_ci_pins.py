@@ -1175,7 +1175,7 @@ class TestCiPins:
         cache-python restore or uv's on-demand download. The package job's
         first uv call is `uv build --offline`, which cannot download, so
         every lock or pyproject edit (a new cache key) failed it with "No
-        interpreter found for Python 3.15.2" (run 47753778610).
+        interpreter found for Python 3.15.3" (run 47753778610).
         """
 
         steps = _uv_env_action()["runs"]["steps"]
@@ -1734,7 +1734,7 @@ class TestCiPins:
         job = _ci_yml()["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
-        assert upload["if"] == "${{ always() && matrix.python-version == '3.15.2' }}"
+        assert upload["if"] == "${{ always() && matrix.python-version == '3.15.3' }}"
         assert upload["uses"].startswith("actions/upload-artifact@")
         assert upload["with"]["path"] == "build/coverage/junit-*.xml"
         assert upload["with"]["if-no-files-found"] == "error"
@@ -2037,7 +2037,7 @@ class TestCiPins:
                 "cache-biome",
                 "CACHE-HIT-biome:",
                 "CACHE-MISS-biome:",
-                "matrix.python-version == '3.15.2'",
+                "matrix.python-version == '3.15.3'",
             ),
             (
                 "pre-commit",
@@ -2105,9 +2105,9 @@ class TestCiPins:
         assert "SKIPPED-clone-resembl:" in notice["run"]
 
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
-        """A leg other than the pinned 3.15.2 must fail, not pass untested.
+        """A leg other than the pinned 3.15.3 must fail, not pass untested.
 
-        Thirteen test-job steps carry a ``3.15.2`` leg gate (twelve plain,
+        Thirteen test-job steps carry a ``3.15.3`` leg gate (twelve plain,
         # including the biome cache report, plus
         the timings uploads combined with ``always()``);
         the runner applies that filter before the job starts and prints
@@ -2124,7 +2124,7 @@ class TestCiPins:
         notice = next(
             step for step in steps if step["name"].startswith("Refuse coverage steps skipped")
         )
-        assert notice["if"] == "matrix.python-version != '3.15.2'"
+        assert notice["if"] == "matrix.python-version != '3.15.3'"
         assert "REFUSED-CI-COVERAGE-GATE: thirteen steps" in notice["run"]
         assert "exit 1" in notice["run"]
         # The notice must name the restore steps too: a lookup-only list
@@ -2133,7 +2133,7 @@ class TestCiPins:
         assert "${{" not in notice["run"], notice["run"]
         assert notice["env"]["MATRIX_PYTHON_VERSION"] == "${{ matrix.python-version }}"
         gated = [
-            step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
+            step for step in steps if "matrix.python-version == '3.15.3'" in str(step.get("if", ""))
         ]
         # Twelve plain gates plus the test-step-timings upload (`always() &&`):
         # the upload writes the same fixed-name artifact the gated coverage
@@ -2159,7 +2159,7 @@ class TestCiPins:
         )[0]
         assert 'REBREW_REQUIRE_BIOME: "1"' in coverage
         # One matrix entry, like the coverage floor and the fixture sweep.
-        assert "if: matrix.python-version == '3.15.2'" in step
+        assert "if: matrix.python-version == '3.15.3'" in step
         assert test_job.index("- name: Cache biome") < test_job.index("- name: Install biome")
         cache = test_job.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
         assert "hashFiles('tools/ci_install_biome.sh', 'biome.json', 'Makefile')" in cache
@@ -4465,7 +4465,7 @@ class TestCiPins:
         ``.venv`` or ``/usr/bin/python3``.  ``normalize_sdist.py`` rewrites the
         archives with that interpreter's zlib, so a host on another patch could
         ship bytes the ``python=`` line in ``dist/rebrew.buildinfo`` does not
-        describe.  Version alone is not the pin either: a system 3.15.2 reports
+        describe.  Version alone is not the pin either: a system 3.15.3 reports
         the same string with a different zlib, so every artifact-path uv call
         (build, run, venv, python find) also passes ``--managed-python`` -- the
         uv-managed CPython CI installs and buildinfo now records.  Every
@@ -4787,22 +4787,22 @@ class TestCiPins:
         def digest(path: Path) -> str:
             return hashlib.sha256(path.read_bytes()).hexdigest()
 
-        (tmp_path / ".python-version").write_text("3.15.2\n", encoding="utf-8")
+        (tmp_path / ".python-version").write_text("3.15.3\n", encoding="utf-8")
         uv_line = (
             subprocess.run(
                 ["uv", "--version"], capture_output=True, text=True, check=False
             ).stdout.strip()
-            or "uv 0.13.15 x"
+            or "uv 0.13.17 x"
         )
         import zlib
 
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
-            f"python-version=3.15.2\npython-zlib={zlib.ZLIB_VERSION}\n"
-            f"uv-version=0.13.15\nuv={uv_line}\n"
-            "rust-version=1.99.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
-            "rustc=rustc 1.99.1 x\ncargo=cargo 1.99.1 x\n"
-            "maturin=maturin 1.15.0 x\npython=Python 3.15.2\n"
+            f"python-version=3.15.3\npython-zlib={zlib.ZLIB_VERSION}\n"
+            f"uv-version=0.13.17\nuv={uv_line}\n"
+            "rust-version=1.100.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
+            "rustc=rustc 1.100.1 x\ncargo=cargo 1.100.1 x\n"
+            "maturin=maturin 1.15.0 x\npython=Python 3.15.3\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
             f"sbom-sha256={digest(sbom)}\n"
@@ -4815,7 +4815,7 @@ class TestCiPins:
     @pytest.mark.skipif(shutil.which("uv") is None, reason="the target preflights uv")
     @pytest.mark.skipif(
         subprocess.run(
-            ["uv", "python", "find", "--managed-python", "--offline", "3.15.2"],
+            ["uv", "python", "find", "--managed-python", "--offline", "3.15.3"],
             capture_output=True,
             check=False,
         ).returncode
@@ -5225,7 +5225,7 @@ class TestCiPins:
         fake_rustc.write_text(
             "#!/bin/sh\n"
             f'if [ "${{RUSTUP_HOME:-}}" = "{custom_home}" ]; then\n'
-            "  echo 'rustc 1.99.1 (fake)'\n"
+            "  echo 'rustc 1.100.1 (fake)'\n"
             "  exit 0\n"
             "fi\n"
             "echo 'error: rustup could not choose a version of rustc to run' >&2\n"
@@ -5591,8 +5591,8 @@ class TestCiPins:
             check=False,
         )
         assert out.returncode == 0, out.stderr
-        assert "RUST_VERSION = 1.99.1" in out.stdout
-        assert "UV_VERSION = 0.13.15" in out.stdout
+        assert "RUST_VERSION = 1.100.1" in out.stdout
+        assert "UV_VERSION = 0.13.17" in out.stdout
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
@@ -6511,7 +6511,7 @@ unshare() {
             assert binary in recipe, target
         contributing = _repo_text(ROOT / "CONTRIBUTING.md")
         assert (
-            "uv run --frozen --managed-python --python 3.15.2 "
+            "uv run --frozen --managed-python --python 3.15.3 "
             "--no-default-groups --group dev python -m pytest "
             "tests/test_platforms.py"
         ) in contributing
@@ -6683,7 +6683,7 @@ unshare() {
         # long `env -u` list, which test_python_gate_entries_pin_standard_mode
         # counts per `uv run`.
         assert re.search(
-            r"RELOCATABLE(?: -u UV_TOOL_DIR)? UV_NO_CONFIG=1 RUSTFLAGS=\"--remap-path-prefix=\$PWD=\.\" RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER=(?: RUSTDOCFLAGS=)? uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
+            r"RELOCATABLE(?: -u UV_TOOL_DIR)? UV_NO_CONFIG=1 RUSTFLAGS=\"--remap-path-prefix=\$PWD=\.\" RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER=(?: RUSTDOCFLAGS=)? uv run --frozen --managed-python\s*\n\s*--python 3\.15\.3 --no-default-groups --group dev python tools/validate_skill_commands\.py",
             hook,
         )
         config = _pre_commit_config()
@@ -9673,7 +9673,7 @@ class TestToolchainSync:
             stub_path = Path(scratch) / "uv"
             stub_path.write_text(
                 "#!/bin/sh\n"
-                "[ \"$*\" = 'run --frozen --offline --managed-python --python 3.15.2 rebrew toolchain check-updates --json' ] || exit 99\n"
+                "[ \"$*\" = 'run --frozen --offline --managed-python --python 3.15.3 rebrew toolchain check-updates --json' ] || exit 99\n"
                 "printf 'source check invoked\\n' >&2\n"
                 "printf '%s\\n' \"$CHECK_RESULT\"\n",
                 encoding="utf-8",
@@ -9681,9 +9681,9 @@ class TestToolchainSync:
             stub_path.chmod(0o755)
             path_env = scratch + os.pathsep + os.environ.get("PATH", "")
             # The drift script reads .python-version for its pin; give the
-            # scratch dir that file so `cat` resolves the same 3.15.2 the
+            # scratch dir that file so `cat` resolves the same 3.15.3 the
             # stub expects, independent of the caller's cwd.
-            Path(scratch, ".python-version").write_text("3.15.2\n", encoding="utf-8")
+            Path(scratch, ".python-version").write_text("3.15.3\n", encoding="utf-8")
             result = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                 cwd=scratch,
@@ -9794,14 +9794,14 @@ class TestContributorToolPins:
         # Omitting `--group dev` leaves `ty` uninstalled on a fresh venv
         # (`Failed to spawn: ty`); the line must spell the dev group and
         # the managed-python pin like every Makefile gate. The pin is
-        # spelled literally (3.15.2) in AGENTS.md (commit dd561b418) and
+        # spelled literally (3.15.3) in AGENTS.md (commit dd561b418) and
         # cross-checked against `.python-version` below, so a patch bump
         # cannot drift the documented invocation from the lock.
         assert (
-            "uv run --frozen --managed-python --python 3.15.2 "
+            "uv run --frozen --managed-python --python 3.15.3 "
             "--no-default-groups --group dev ty check"
         ) in agents
-        assert _python_version_text().strip() == "3.15.2"
+        assert _python_version_text().strip() == "3.15.3"
 
     def test_executable_python_tools_pin_the_interpreter(self) -> None:
         """Executable tools/*.py must not float to the host python3.
@@ -9809,11 +9809,11 @@ class TestContributorToolPins:
         ``tools/sync_decomp_flags.py`` is mode 100755 with a shebang, so
         direct execution took whatever ``python3`` the host has (3.12
         here: ``SyntaxError`` on ``lazy from``) instead of the pinned
-        3.15.2 every Makefile gate uses. The shebang must route through
+        3.15.3 every Makefile gate uses. The shebang must route through
         the same locked uv invocation the docstring spells, and no other
         executable tool may carry a bare ``env python3`` shebang.
         """
-        pinned = "#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.2 python"
+        pinned = "#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.3 python"
         sync = ROOT / "tools" / "sync_decomp_flags.py"
         assert _repo_text(sync).splitlines()[0] == pinned
         assert sync.stat().st_mode & 0o111, sync
@@ -9925,7 +9925,7 @@ class TestRequireExtras:
             assert result.returncode == 0, result.stdout + result.stderr
             arguments = calls.read_text()
             assert arguments.startswith(
-                "run --frozen --managed-python --python 3.15.2 --no-sync "
+                "run --frozen --managed-python --python 3.15.3 --no-sync "
                 "python tools/require_extras.py "
             )
             assert not python3_calls.exists()

@@ -2,7 +2,7 @@
 
 Run from the project root, using the selected environment::
 
-    uv run --frozen --managed-python --python 3.15.2 --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
+    uv run --frozen --managed-python --python 3.15.3 --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
 
 Checks import availability without loading packages and reports the first
 incomplete dependency set with install instructions. ``--context test`` gives

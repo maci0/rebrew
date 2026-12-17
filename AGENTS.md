@@ -93,4 +93,4 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 
 ## Python type checking
 
-Use `ty` for local Python type checking. Run `uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev ty check --error-on-warning` on the relevant paths from the project root (`.python-version` pins the interpreter, currently `3.15.2`; `ty` is in the `dev` group and `uv.lock`; `--error-on-warning` matches `make types`; a bare tool-run resolves the floating latest and bypasses the lock, omitting `--group dev` fails a fresh venv with `Failed to spawn: ty`).
+Use `ty` for local Python type checking. Run `uv run --frozen --managed-python --python 3.15.3 --no-default-groups --group dev ty check --error-on-warning` on the relevant paths from the project root (`.python-version` pins the interpreter, currently `3.15.3`; `ty` is in the `dev` group and `uv.lock`; `--error-on-warning` matches `make types`; a bare tool-run resolves the floating latest and bypasses the lock, omitting `--group dev` fails a fresh venv with `Failed to spawn: ty`).

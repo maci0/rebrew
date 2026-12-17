@@ -43,8 +43,8 @@ lmdb 3.0.0 is angr's key-value store. Its wheel declares
 ``LICENSE``. The bundled text specifies which notices and license text
 accompany redistribution. The SBOM records the declared grant.
 
-angr 10.0.8 includes its Claripy solver and declares BSD-2-Clause.
-Its dependency pyvex 10.0.8 declares
+angr 10.0.9 includes its Claripy solver and declares BSD-2-Clause.
+Its dependency pyvex 10.0.9 declares
 ``License-Expression: BSD-2-Clause AND GPL-2.0-or-later``. The Python
 bindings are BSD-2-Clause, copyright 2015 The Regents of the University
 of California. LibVEX, included in that distribution, is GPL-2.0-or-later
@@ -72,14 +72,14 @@ artifact does not state. ``rebrew[binsync]`` installs this tree.
 dev group: python-discovery
 ---------------------------
 
-python-discovery 1.9.12 is pulled through pre-commit and virtualenv. Its
+python-discovery 1.9.14 is pulled through pre-commit and virtualenv. Its
 wheel includes ``LICENSE`` and declares ``License-Expression: MIT``,
 which the SBOM records verbatim.
 
 binsync extra: tqdm
 -------------------
 
-tqdm 4.70.1 is declib's progress-bar dependency. Its metadata declares
+tqdm 4.70.2 is declib's progress-bar dependency. Its metadata declares
 ``License: MPL-2.0 AND MIT``, and the upstream wheel's ``LICENCE``
 records the two grants and their file-level attributions.
 
@@ -87,7 +87,7 @@ certifi and hypothesis
 ----------------------
 
 The runtime dependency tree includes certifi 2026.11.20, which declares
-``License: MPL-2.0``. The development group includes hypothesis 6.173.2
+``License: MPL-2.0``. The development group includes hypothesis 6.177.1
 for property tests, which declares ``License-Expression: MPL-2.0``.
 
 tzdata

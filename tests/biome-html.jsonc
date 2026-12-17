@@ -1,7 +1,7 @@
 // HTML lint config for tests/html_validate.py. Not named biome.json: Biome
 // rejects a second root config beside the repository's own.
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
 	"formatter": {
 		"enabled": false
 	},

@@ -109,13 +109,13 @@ the sibling clone and drift check.
 
 Branch protection on `main` must require every job in `ci.yml`; unlisted jobs
 are advisory. GitHub names checks by job ID, one per matrix entry. Required
-contexts: `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos-15)`,
+contexts: `lint`, `test (3.15.3)`, `platforms (ubuntu-24.04)`, `platforms (macos-15)`,
 `platforms (windows-2025)`, `pre-commit`, `package`, and `cli-contract`.
 
 | Job | Gate |
 |-----|------|
 | `lint` | ruff, ruff format, C format/tidy, unoptimized/optimized/sanitizer C checks, C compile-cost, ty, `uv audit` |
-| `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, dispatch schema freshness, idempotency sweep, and Biome HTML lint |
+| `test` | the full suite on Python 3.15.3 with the coverage floor, fixture freshness, dispatch schema freshness, idempotency sweep, and Biome HTML lint |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |

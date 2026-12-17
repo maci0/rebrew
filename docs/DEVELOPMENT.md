@@ -5,7 +5,7 @@ surface: [`CLI.md`](CLI.md).
 
 ## Python and dependency baseline
 
-Python 3.15.2 (`.python-version`); the package requires 3.15+. Ruff targets
+Python 3.15.3 (`.python-version`); the package requires 3.15+. Ruff targets
 3.15, including deferred annotations and unparenthesized exception lists. Byte
 comparisons deliberately use `zip(..., strict=False)` when only the shared
 prefix contributes matches.
@@ -85,7 +85,7 @@ Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
   `__getattr__`.
 - `tools/public_surface.py` reads the public import surface from the AST (no
   package import, so no optional extra) and diffs it against a ref:
-  `uv run --frozen --managed-python --python 3.15.2 --no-default-groups python tools/public_surface.py --diff <last-release-tag>`
+  `uv run --frozen --managed-python --python 3.15.3 --no-default-groups python tools/public_surface.py --diff <last-release-tag>`
   prints what a consumer's `from rebrew.x import y` loses. A removed or
   reshaped name needs a `**Breaking:**` entry naming it; see "Versioning and
   releases" in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and

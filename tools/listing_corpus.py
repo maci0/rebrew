@@ -15,7 +15,7 @@ a binary ``rebrew.analyse`` refuses (no function found) gets its ``refused``
 detail and no functions. SCRATCH_DIR must lie outside any rebrew project, or
 the analysis finds its configuration.
 
-Usage: uv run --frozen --managed-python --python 3.15.2 python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
+Usage: uv run --frozen --managed-python --python 3.15.3 python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Toolchain & Environment
 
 `rebrew toolchain list` lists profiles, plugins included (contributor checkout:
-`uv run --frozen --managed-python --python 3.15.2 rebrew toolchain list`).
+`uv run --frozen --managed-python --python 3.15.3 rebrew toolchain list`).
 Packaged profiles and image pins: [vendored manifest](../src/rebrew/compiler/toolchains.json).
 
 - [Execution backends](#compile-backends) and [image builds](#toolchain-standardization-docker-first)

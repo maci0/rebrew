@@ -41,7 +41,7 @@ dependencies = [
     "cachetools>=8.0.5,<9",  # bounded LRU/TTL caches
     "capstone>=5.0.9,<6",  # PYSEC-2026-3544 fixed in 5.0.8; lock is 5.0.9
     "click>=8.5.1,<9",  # direct import (cli.py error hook, clispec.py); 8.3.3 fixes CVE-2025-6143/6144
-    "diskcache>=5.6.3,<6",  # GHSA-w8v5-vhqr-4h9v unfixed upstream; NoPickleDisk + chmod 0o700 mitigate (compiler/cache.py)
+    "diskcache>=5.6.4,<6",  # GHSA-w8v5-vhqr-4h9v unfixed upstream; NoPickleDisk + chmod 0o700 mitigate (compiler/cache.py)
     "httpx>=0.29.0,<0.30",  # ReVa MCP / remote-tooling HTTP client (ghidra/, skeleton.py, decompiler.py, wibo.py)
     "idna>=3.22,<4",  # NO direct import — transitive security pin: idna <3.15 has a Unicode-property DoS advisory; this floor forces the fixed version through httpx's tree
     "jinja2>=3.1.6,<4",  # HTML report rendering (coverage/report.py, templates/report/)
@@ -63,7 +63,7 @@ dependencies = [
     "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-macosx_11_0_arm64.whl#sha256=3bd724959593d36d02d6aea5a69ed2158c6866cd46ecf59e7c1c14c4a8a4ec35 ; python_version == '3.15' and platform_python_implementation == 'CPython' and platform_system == 'Darwin' and platform_machine == 'arm64'",
     "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-win_amd64.whl#sha256=740d754bc1622e800e035d09b108eefeb7a953a064fae8251388fcfec4cafa3a ; python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'win32' and platform_machine == 'AMD64'",
     "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz#sha256=5ad7a93c992d33478d97b8ce874fa7d5b92a121a949cd2a7e8f589e1a48fff01 ; python_version != '3.15' or platform_python_implementation != 'CPython' or sys_platform != 'linux' and sys_platform != 'win32' and platform_system != 'Darwin' or sys_platform == 'linux' and platform_machine != 'x86_64' and platform_machine != 'aarch64' or sys_platform == 'win32' and platform_machine != 'AMD64' or platform_system == 'Darwin' and platform_machine != 'arm64'",
-    "pyyaml>=6.0.4,<7",  # splat config YAML (buildsys/splat_config.py; replaces the hand-rolled subset reader)
+    "pyyaml>=6.0.5,<7",  # splat config YAML (buildsys/splat_config.py; replaces the hand-rolled subset reader)
     "rapidfuzz>=3.14.7,<4",  # C++ LCS alignment & similarity (compare/alignment.py, matcher/scoring.py)
     "rich>=15.0.0,<16",  # console rendering (Console(stderr=True) convention) and typer's markup backend
     "rtoml>=0.14.0,<0.15",  # Rust-backed fast TOML read/write (metadata/rendered_toml.py, metadata/replication.py, verify/cache.py)
@@ -71,7 +71,7 @@ dependencies = [
     "tomlkit>=0.15.3,<0.16",  # round-trip-preserving TOML writes (metadata/functions.py, binary/cfg.py, metadata/files.py)
     "tree-sitter>=0.27.0,<0.28",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
     "tree-sitter-c>=0.24.2,<0.25",  # C grammar for tree-sitter
-    "typer>=0.29.3,<0.30",  # CLI framework (every main_entry); floor tracks lock
+    "typer>=0.29.4,<0.30",  # CLI framework (every main_entry); floor tracks lock
     "brotli>=1.2.1,<2",  # dashboard/report .br precompression (compression.py, coverage/dashboard.py)
     "pyelftools>=0.33,<0.34",  # DWARF .debug_info parsing (formats/elf_cpp.py)
 ]
@@ -81,7 +81,7 @@ dependencies = [
 # Keep path/git-only deps (similarity, m2c) under [dependency-groups] to prevent
 # wrong-package resolution by `pip install rebrew[...]` or direct-URL rejection on PyPI upload.
 prove = [
-    "angr>=10.0.8,<11",  # BSD-2-Clause; pulls pyvex (LibVEX is GPL-2.0-or-later, see NOTICE)
+    "angr>=10.0.9,<11",  # BSD-2-Clause; pulls pyvex (LibVEX is GPL-2.0-or-later, see NOTICE)
     "gitpython>=3.2.1,<4",  # NO direct import — transitive security pin (same pattern as idna): 3.1.58+ fixes the RCE-class advisories angr would otherwise resolve
 ]
 # BinSync state I/O: declib is BinSync's artifact layer.  rebrew.binsync.serial
@@ -187,7 +187,7 @@ source = ["src/rebrew"]
 # (AGENTS.md): coverage may rise, never fall.
 fail_under = 85
 # Or for JSON output (standard mode; -O strips asserts and undercounts):
-#   env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.2 python -m slipcover --json cov.json -m pytest
+#   env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.3 python -m slipcover --json cov.json -m pytest
 
 [tool.ruff]
 target-version = "py315"
@@ -766,7 +766,7 @@ default-groups = []
 # Exact uv pin (Makefile UV_VERSION / .github/actions/uv-env): bare
 # `uv sync`/`uv run`/`uv lock` refuse a drifted uv before resolving, so a
 # shell outside `make` cannot silently re-resolve the lock differently.
-required-version = "==0.13.15"
+required-version = "==0.13.17"
 
 [tool.uv.sources]
 # Sibling-checkout path dep (see the `similarity` dependency group): uv resolves
@@ -781,7 +781,7 @@ dev = [
     "slipcover>=1.1.0,<2",
     "ruff>=0.17.7,<0.18",  # floor tracks lock; older minors shipped years-old lint rulesets
     "pre-commit>=4.7.0,<5",
-    "hypothesis>=6.173.2,<7",
+    "hypothesis>=6.177.1,<7",
     "skills-ref>=0.1.1,<0.2",  # the pre-commit "Validate Agent Skills" hook binary
     "pytest-xdist>=3.9.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n CPUs+2
 ]

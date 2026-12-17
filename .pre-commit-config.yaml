@@ -104,7 +104,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev agentskills validate "$f" || exit 1; done' --
+          --python 3.15.3 --no-default-groups --group dev agentskills validate "$f" || exit 1; done' --
         language: system
         pass_filenames: true
         # Only SKILL.md files: a dir pattern also matched references/*.md,
@@ -134,7 +134,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev ruff check
+          --python 3.15.3 --no-default-groups --group dev ruff check
         language: system
         # `types_or` (not `types`, which requires every listed tag on
         # one file): identify tags stubs `pyi`, not `python`, but
@@ -162,7 +162,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev ruff format --check
+          --python 3.15.3 --no-default-groups --group dev ruff format --check
         language: system
         types_or: [python, pyi]
 
@@ -200,7 +200,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev ruff check . &&
+          --python 3.15.3 --no-default-groups --group dev ruff check . &&
           env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
           GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u
           GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
@@ -220,7 +220,7 @@ repos:
           UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1
           RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen
-          --managed-python --python 3.15.2 --no-default-groups --group dev ruff
+          --managed-python --python 3.15.3 --no-default-groups --group dev ruff
           format
           --check .' --
         language: system
@@ -260,7 +260,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/detect_cycles.py
+          --python 3.15.3 --no-default-groups --group dev python tools/detect_cycles.py
         language: system
         pass_filenames: false
         always_run: true
@@ -285,7 +285,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/check_layering.py
+          --python 3.15.3 --no-default-groups --group dev python tools/check_layering.py
         language: system
         pass_filenames: false
         always_run: true
@@ -412,7 +412,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
+          --python 3.15.3 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
         files: ^(Makefile|\.pre-commit-config\.yaml|\.shellcheckrc|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/([^/]+/)*[^/]+\.(sh|bash)|promo/([^/]+/)*[^/]+\.(sh|bash)|tests/([^/]+/)*[^/]+\.(sh|bash))$
 
@@ -665,7 +665,7 @@ repos:
           -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE
           -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR UV_NO_CONFIG=1 RUSTFLAGS="--remap-path-prefix=$PWD=." RUSTC_WRAPPER=
           RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/validate_skill_commands.py
+          --python 3.15.3 --no-default-groups --group dev python tools/validate_skill_commands.py
         language: system
         pass_filenames: false
         always_run: true

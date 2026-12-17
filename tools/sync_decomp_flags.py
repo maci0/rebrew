@@ -1,4 +1,4 @@
-#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.2 python
+#!/usr/bin/env -S uv run --frozen --managed-python --python 3.15.3 python
 """Sync compiler flag definitions from decomp.me into rebrew.
 
 Sparse depth-1 fetches one decomp.me commit, reads its flags.py, and generates
@@ -8,10 +8,10 @@ the resolved commit. SOURCE_DATE_EPOCH sets the ``Synced:`` date.
 
 Usage:
     export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py            # writes flag_data.py
-    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --dry-run  # print to stdout
-    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --check    # fail if a sync would change it
-    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --ref <40-hex-commit>
+    uv run --frozen --managed-python --python 3.15.3 python tools/sync_decomp_flags.py            # writes flag_data.py
+    uv run --frozen --managed-python --python 3.15.3 python tools/sync_decomp_flags.py --dry-run  # print to stdout
+    uv run --frozen --managed-python --python 3.15.3 python tools/sync_decomp_flags.py --check    # fail if a sync would change it
+    uv run --frozen --managed-python --python 3.15.3 python tools/sync_decomp_flags.py --ref <40-hex-commit>
 """
 
 import argparse

@@ -2345,9 +2345,9 @@ prepared outside the timed region, with one untimed warmup. Reproduce the
 controls and named-inlining workload:
 
 ```sh
-PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans named_string_reuse
-PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans include_scan
-PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans struct_scan
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.3 python -m tools.bench_source_scans named_string_reuse
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.3 python -m tools.bench_source_scans include_scan
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.3 python -m tools.bench_source_scans struct_scan
 ```
 
 Query conversions for includes and struct discovery raised latency about
@@ -2719,7 +2719,7 @@ speedup). `--json` emits one JSON document with no terminal table first.
 
 ```sh
 mkdir -p docs/benchmarks
-PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
+PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.3 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
 # A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
 # side's sample spread, or at/under the 5% verdict floor) and ``speedup``
@@ -2729,7 +2729,7 @@ PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python tools/b
 # sleep/lock regression otherwise read as faster. A wall speedup never
 # upgrades a verdict, and unverifiable wall figures fail a would-be
 # speedup closed to ``inconclusive``.
-PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
+PYTHONOPTIMIZE=0 uv run --frozen --managed-python --python 3.15.3 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 
 A ``--compare`` verdict is only as trustworthy as its baseline protocol. The

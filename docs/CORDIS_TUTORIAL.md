@@ -22,7 +22,7 @@ From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-cle
 save this block as `.scratch/rebrew_cordis_demo.py` and run:
 
 ```bash
-uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_demo.py
+uv run --frozen --managed-python --python 3.15.3 python .scratch/rebrew_cordis_demo.py
 ```
 
 ```python
@@ -156,7 +156,7 @@ a provider means closing the scopes involved and registering again. See
 Save this standalone example as `.scratch/rebrew_cordis_child.py` and run:
 
 ```bash
-uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_child.py
+uv run --frozen --managed-python --python 3.15.3 python .scratch/rebrew_cordis_child.py
 ```
 
 The parent needs `prefix`; the child declares both keys it reads. The nested
@@ -217,7 +217,7 @@ nested scope activates the child once the parent's activation succeeds. See
 Save this standalone example as `.scratch/rebrew_cordis_failure.py` and run:
 
 ```bash
-uv run --frozen --managed-python --python 3.15.2 python .scratch/rebrew_cordis_failure.py
+uv run --frozen --managed-python --python 3.15.3 python .scratch/rebrew_cordis_failure.py
 ```
 
 Providing `ready` starts the waiting component, whose first activation fails

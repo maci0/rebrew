@@ -289,7 +289,7 @@ jobs:
       fail-fast: false
       matrix:
         # Pin the supported Python release for the coverage gate.
-        python-version: ["3.15.2"]
+        python-version: ["3.15.3"]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -556,7 +556,7 @@ jobs:
           bin_dir="$(bash tools/ci_install_bun.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/bun" --version
-      # The twelve steps below are gated to the pinned 3.15.2 leg (eleven
+      # The twelve steps below are gated to the pinned 3.15.3 leg (eleven
       # plain gates, including the biome cache-result report, plus the
       # timings uploads' `always() &&` gates). On any other
       # leg they are skipped by the runner before a job starts, which prints
@@ -566,18 +566,18 @@ jobs:
       # and its reason, so widening the matrix forces ungating the suite
       # (or narrowing it back) rather than silently passing.
       - name: Refuse coverage steps skipped on this matrix leg
-        if: matrix.python-version != '3.15.2'
+        if: matrix.python-version != '3.15.3'
         env:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "REFUSED-CI-COVERAGE-GATE: thirteen steps gated to python 3.15.2"
+          echo "REFUSED-CI-COVERAGE-GATE: thirteen steps gated to python 3.15.3"
           echo "(biome cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
           echo "upload, fixture freshness, dispatch schema freshness, idempotency sweep, test-step timings upload)"
           echo "do not run on python"
-          echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them" >&2
+          echo "${MATRIX_PYTHON_VERSION}; the 3.15.3 leg runs them" >&2
           echo "ERROR: refusing a green test leg that ran no tests;" >&2
           echo "ungate the suite for this entry or remove it from the matrix" >&2
           exit 1
@@ -585,7 +585,7 @@ jobs:
         id: cache-biome
         # Same key as the pre-commit job's biome cache, so both jobs share
         # one entry; the install step re-verifies version + sha256.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rebrew/biome
@@ -595,7 +595,7 @@ jobs:
       - name: Report biome cache result
         # actions/cache prints hit/miss only as a post-job notice; name it in
         # the step log so a never-hit cache (key drift) reads as a miss here.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         env:
           CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
@@ -615,7 +615,7 @@ jobs:
         # tests/html_validate.py skips when `biome` is absent and the runner
         # image does not ship it, so without this step the job goes green
         # without linting the dashboard shell or the generated report pages.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -630,7 +630,7 @@ jobs:
         # timings restore to byte-size balancing on every run with no red
         # step. gh was the one lookup tool still taken from the runner
         # image unpinned and uninstalled when absent.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -653,7 +653,7 @@ jobs:
         # above through the apt helper, so either going missing means the
         # install did not land — silently degrading every run to size
         # balancing would hide that.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -709,7 +709,7 @@ jobs:
         # A failed download only loses that balance, so it never fails the job.
         # The report step below reads this step's outcome: continue-on-error
         # alone left a failed download reading as a first run in its log.
-        if: matrix.python-version == '3.15.2' && env.PREVIOUS_RUN_ID != ''
+        if: matrix.python-version == '3.15.3' && env.PREVIOUS_RUN_ID != ''
         id: restore-coverage-timings
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -726,7 +726,7 @@ jobs:
         # printed RESTORED left the restore unused. Write the validated
         # path (or empty) to GITHUB_ENV so make coverage reuses only what
         # passed the checks below.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         env:
           RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
           PREVIOUS_RUN_ID_ENV: ${{ env.PREVIOUS_RUN_ID }}
@@ -804,7 +804,7 @@ jobs:
         # the report step's GITHUB_ENV (validated junit records only);
         # unset/empty balances by byte size and this run's upload seeds
         # the next one.
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         env:
           REBREW_REQUIRE_BIOME: "1"
         shell: bash
@@ -831,12 +831,12 @@ jobs:
         # package job's upload; error (not warn) if the glob matches
         # nothing: a run that died before any shard wrote a record has
         # no timings worth keeping, and a warning there would read as a
-        # full record uploaded. Gated to the 3.15.2 leg like the coverage
+        # full record uploaded. Gated to the 3.15.3 leg like the coverage
         # step that produces these records: `always()` alone would upload
         # under the same fixed name from any widened matrix leg, and the
         # restore step's cross-run search would then balance the next
-        # 3.15.2 run by another interpreter's times.
-        if: ${{ always() && matrix.python-version == '3.15.2' }}
+        # 3.15.3 run by another interpreter's times.
+        if: ${{ always() && matrix.python-version == '3.15.3' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Fixed name: the restore step downloads by this name, and a
@@ -855,7 +855,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - name: Fixture freshness (checked-in fixtures match the generator)
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -866,7 +866,7 @@ jobs:
           printf 'gen-fixtures-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$_rc"
       - name: Dispatch schema freshness (checked-in schema matches the generators)
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -877,7 +877,7 @@ jobs:
           printf 'gen-dispatch-schema-check: %ss (exit %s)\n' "$((SECONDS - _t0))" "$_rc" >> "$GITHUB_STEP_SUMMARY"
           exit "$_rc"
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
-        if: matrix.python-version == '3.15.2'
+        if: matrix.python-version == '3.15.3'
         shell: bash
         run: |
           set -euo pipefail
@@ -894,7 +894,7 @@ jobs:
         # like every sibling timings upload: the tail gates never run
         # after a failed/cancelled coverage step, so requiring the file
         # would mask that verdict with a missing-artifact error.
-        if: ${{ always() && matrix.python-version == '3.15.2' }}
+        if: ${{ always() && matrix.python-version == '3.15.3' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-step-timings

@@ -13,8 +13,8 @@ pure-Python tail, so optimizations follow numbers:
 
 Run twice (before/after an optimization) and compare rows:
 
-    uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py            # timing table
-    uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --json     # machine-readable
+    uv run --frozen --managed-python --python 3.15.3 python tools/bench_hotpaths.py            # timing table
+    uv run --frozen --managed-python --python 3.15.3 python tools/bench_hotpaths.py --json     # machine-readable
 
 Deterministic (fixed seeds, synthetic but realistic inputs). CPU time
 excludes descheduling; wall samples stay visible. Each workload describes its
