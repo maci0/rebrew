@@ -57,11 +57,13 @@ with
 
 ```sh
 hyperfine -N -w 3 -r 15 --export-json data_list.json \
-  -n base "env -u PYTHONOPTIMIZE -C $BASE_PROJECT XDG_CACHE_HOME=$BASE_XDG PYTHONPATH=$BASE_TREE/src .venv/bin/python -m rebrew data list --json" \
-  -n new  "env -u PYTHONOPTIMIZE -C $NEW_PROJECT XDG_CACHE_HOME=$NEW_XDG .venv/bin/python -m rebrew data list --json"
+  -n base "env -u PYTHONOPTIMIZE -C $BASE_PROJECT XDG_CACHE_HOME=$BASE_XDG PYTHONPATH=$BASE_TREE/src $NEW_TREE/.venv/bin/python -m rebrew data list --json" \
+  -n new  "env -u PYTHONOPTIMIZE -C $NEW_PROJECT XDG_CACHE_HOME=$NEW_XDG $NEW_TREE/.venv/bin/python -m rebrew data list --json"
 ```
 
-and, for the `todo` miss, `--prepare "rm -f <project>/.rebrew/metadata-doc/todo.<target>_20_0.json"`
+with `$BASE_TREE` and `$NEW_TREE` the two Rebrew checkouts (the base run imports
+its sources through the new checkout's interpreter), `$*_PROJECT` the project
+clones and `$*_XDG` separate cache homes, and, for the `todo` miss, `--prepare "rm -f <project>/.rebrew/metadata-doc/todo.<target>_20_0.json"`
 per command. The remaining warm `data list` cost is the per-file binding walk
 (0.88 s of 1.54 s under cProfile, 5,478 `read_source_bindings` calls).
 

@@ -15,6 +15,7 @@ import struct
 import threading
 lazy import hashlib
 lazy import importlib.metadata
+lazy import io
 lazy import os
 lazy from pathlib import Path
 lazy from typing import Any
@@ -24,7 +25,6 @@ lazy import msgspec
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     capstone_handle,
-    is_ne,
     lief,
     persistent_pe_caches,
 )
@@ -89,11 +89,16 @@ def read_imports(binary_path: Path) -> list[dict[str, Any]] | None:
                 _imports_cache[key] = _imports_cache.pop(key)
                 return [dict(record) for record in cached]
     stored = _stored_imports_key(binary_path) if persistent_pe_caches() else None
-    records = _read_stored_imports(*stored) if stored is not None else None
-    if records is None:
+    records = _read_stored_imports(*stored[:2]) if stored is not None else None
+    if records is None and stored is not None:
+        # Parse the bytes the key hashed, so a rewrite during the read cannot
+        # store another image's table under this digest.
+        entry, stored_key, image = stored
+        records = _parse_imports(binary_path, image=image)
+        if records is not None:
+            _store_imports(entry, stored_key, records)
+    elif records is None:
         records = _parse_imports(binary_path)
-        if stored is not None and records is not None:
-            _store_imports(binary_path, *stored, records)
     if key is not None and records is not None:
         with _imports_lock:
             _imports_cache[key] = [dict(record) for record in records]
@@ -153,27 +158,21 @@ def _source_identity() -> str:
         return _source_digest
 
 
-def _content_sha256(binary_path: Path) -> str | None:
-    """SHA-256 of a PE (``MZ``, not NE) image's bytes, or None."""
+def _stored_imports_key(binary_path: Path) -> tuple[Path, list[str], bytes] | None:
+    """Cache entry, key and image bytes for *binary_path*'s import table, or None.
+
+    None for anything but a PE (``MZ``, not NE) image or an unusable cache
+    home. The key holds the image's SHA-256, the LIEF and Rebrew versions and
+    this module's source, so a changed image, parser or extractor misses.
+    """
     try:
         with binary_path.open("rb") as stream:
-            if stream.read(2) != b"MZ":
-                return None
-            stream.seek(0)
-            digest = hashlib.file_digest(stream, "sha256")
+            image = stream.read()
+        cache_home = xdg_cache_home()
     except OSError:
         return None
-    return None if is_ne(binary_path) else digest.hexdigest()
-
-
-def _stored_imports_key(binary_path: Path) -> tuple[Path, list[str]] | None:
-    """Cache entry and key for *binary_path*'s import table, or None if not a PE.
-
-    The key holds the image's SHA-256, the LIEF and Rebrew versions and this
-    module's source, so a changed image, parser or extractor misses.
-    """
-    sha = _content_sha256(binary_path)
-    if sha is None:
+    lfanew = int.from_bytes(image[0x3C:0x40], "little") if len(image) >= 0x40 else 0
+    if image[:2] != b"MZ" or (lfanew and image[lfanew : lfanew + 2] == b"NE"):
         return None
     try:
         lief_version = importlib.metadata.version("lief")
@@ -182,8 +181,9 @@ def _stored_imports_key(binary_path: Path) -> tuple[Path, list[str]] | None:
     from rebrew import __version__
 
     name = hashlib.sha256(os.fsencode(resolved_path(binary_path))).hexdigest() + ".cache"
-    entry = xdg_cache_home() / "rebrew" / "pe-imports" / name
-    return entry, [sha, lief_version, __version__, _source_identity()]
+    entry = cache_home / "rebrew" / "pe-imports" / name
+    sha = hashlib.sha256(image).hexdigest()
+    return entry, [sha, lief_version, __version__, _source_identity()], image
 
 
 def _read_stored_imports(entry: Path, key: list[str]) -> list[dict[str, Any]] | None:
@@ -213,12 +213,8 @@ def _read_stored_imports(entry: Path, key: list[str]) -> list[dict[str, Any]] | 
     return records
 
 
-def _store_imports(
-    binary_path: Path, entry: Path, key: list[str], records: list[dict[str, Any]]
-) -> None:
-    """Write *records* unless the image changed while LIEF read it."""
-    if _content_sha256(binary_path) != key[0]:
-        return
+def _store_imports(entry: Path, key: list[str], records: list[dict[str, Any]]) -> None:
+    """Write *records*, parsed from the bytes *key* hashes, to *entry*."""
     payload = msgspec.json.encode([key, records])
     if len(payload) + 32 <= _STORED_IMPORTS_LIMIT:
         try:
@@ -234,7 +230,7 @@ _elf_imports_cfg: Any = None
 _elf_dyn_only_cfg: Any = None
 
 
-def _parse_pe_for_imports(path_str: str) -> Any:
+def _parse_pe_for_imports(path_str: str | io.BytesIO) -> Any:
     """Parse only the PE headers and import table (skip exports/relocs/rsrc/sig)."""
     global _pe_imports_cfg
     if _pe_imports_cfg is None:
@@ -284,7 +280,7 @@ def _parse_elf_for_imports(path_str: str, *, relocations: bool = True) -> Any:
         return lief.ELF.parse(path_str)
 
 
-def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
+def _parse_imports(binary_path: Path, *, image: bytes | None = None) -> list[dict[str, Any]] | None:
     """Uncached import-table parse; see :func:`parse_imports` for the shape.
 
     Returns ``None`` when the image could not be parsed at all, which is not
@@ -341,7 +337,7 @@ def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:
         return elf_import_records(elf)
 
     try:
-        pe = _parse_pe_for_imports(path_str)
+        pe = _parse_pe_for_imports(path_str if image is None else io.BytesIO(image))
     except Exception as exc:
         log.warning("PE import parse failed for %s: %s", binary_path, exc)
         return None

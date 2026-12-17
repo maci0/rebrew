@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- **Fixed:** The persistent PE import cache parses the bytes it hashed, so an image rewritten during the read can no longer store another image's import table under the first image's digest. An unusable cache home (`$XDG_CACHE_HOME` failing) now skips the cache instead of failing the read.
+- **Fixed:** `rebrew data` no longer reports linker import owners for an ELF or NE target whose project leaves `binary_format` at its `pe` default.
+- **Fixed:** `rebrew data` and `rebrew todo` enable the persistent PE caches only while the command runs, so later in-process callers do not inherit them.
+- **Docs:** The `data list` hyperfine recipe in `docs/PERFORMANCE.md` names the interpreter by checkout (`$NEW_TREE/.venv/bin/python`) instead of a path relative to the project directory.
+
 ## [6.162.0] - 2026-12-17
 
 - **Breaking:** The compile cache moved to schema 23 (`CACHE_SCHEMA_VERSION`), so every stored object is recompiled once. Batch compiles before 6.161.0 stored objects built against staged header copies under the same key as the unstaged compile, and later runs kept reading them: with `REBREW_RUNNER=wibo`, guild-rebrew's `SERVER 0x10018850` (`gm_AllocSpieler`) stayed NEAR_MATCHING 99.78 in a single-file `rebrew verify --no-cache` (which reuses compiled objects), while a fresh compile is RELOC and byte-identical to the CMake in-place build.

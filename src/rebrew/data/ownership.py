@@ -533,6 +533,15 @@ def project_build_file(
     return None
 
 
+def _has_mz_signature(path: Path) -> bool:
+    """Whether *path* starts with ``MZ`` (a PE or NE image, not ELF)."""
+    try:
+        with path.open("rb") as stream:
+            return stream.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
 def enrich_library_owners(
     scan: ScanResult, cfg: ProjectConfig, link_map: Path | None = None
 ) -> None:
@@ -548,6 +557,7 @@ def enrich_library_owners(
 
     binary = getattr(cfg, "target_binary", None)
     if binary and Path(binary).is_file() and getattr(cfg, "binary_format", "pe") == "pe":
+        from rebrew.formats.binary_loader import is_ne
         from rebrew.formats.import_table import read_imports
 
         # Shared, memoized table: a command scope with persistent PE caches
@@ -555,7 +565,13 @@ def enrich_library_owners(
         imports: dict[int, str] = {
             record["iat_va"]: f"linker:{record['dll']}!"
             + (record["name"] if record["hint_name_rva"] is not None else f"#{record['ordinal']}")
-            for record in read_imports(Path(binary)) or ()
+            # `binary_format` defaults to pe: an NE or ELF image carries no IAT.
+            for record in (
+                read_imports(Path(binary))
+                if _has_mz_signature(Path(binary)) and not is_ne(binary)
+                else None
+            )
+            or ()
         }
         if imports:
             for entry in scan.globals.values():

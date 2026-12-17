@@ -484,6 +484,29 @@ def test_ordinal_import_slot_keeps_the_ordinal_name(
     assert entry.generated_owners == ["linker:MFC42.DLL!#6467"]
 
 
+@pytest.mark.parametrize(
+    "header", [b"\x7fELF" + b"\x00" * 60, b"MZ" + b"\x00" * 58 + b"\x40\x00\x00\x00NE"]
+)
+def test_non_pe_image_gets_no_import_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: bytes
+) -> None:
+    """`binary_format` defaults to pe, so an ELF or NE target reaches this path."""
+    import rebrew.formats.import_table as import_table
+
+    binary = tmp_path / "game.bin"
+    binary.write_bytes(header)
+    record = {"dll": "KERNEL", "name": "GetVersion", "iat_va": 0x402000, "ordinal": None}
+    monkeypatch.setattr(
+        import_table, "read_imports", lambda _path: [{**record, "hint_name_rva": None}]
+    )
+    entry = GlobalEntry("slot", va=0x402000)
+    enrich_library_owners(
+        ScanResult(globals={entry.name: entry}), _cfg(tmp_path, target_binary=binary)
+    )
+    assert entry.storage_kind != "import"
+    assert not entry.generated_owners
+
+
 def test_explicit_function_symbol_is_not_a_data_owner(tmp_path: Path) -> None:
     archive = tmp_path / "crt.lib"
     archive.write_bytes(

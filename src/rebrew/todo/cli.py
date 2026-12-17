@@ -131,169 +131,169 @@ def main(
     from rebrew.metadata.functions import load_metadata
 
     # A warm run reads the PE layout without importing LIEF (as `status`).
-    cache_pe_layouts()
-    from rebrew.source.discovery import scan_files
+    with cache_pe_layouts():
+        from rebrew.source.discovery import scan_files
 
-    tree = scan_files(cfg.reversed_dir)
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    try:
-        loaded = load_data(cfg, tree=tree, metadata=function_entries)
-        ghidra_funcs, existing, covered_vas = loaded
-        # Before scoping: external .lib rows carry library modules
-        # (D3DX8, MSVCRT, …) and leave the denominator as identified
-        # external code whatever the module — the flag is
-        # `targets.<name>.external_libs` (same rule as `rebrew status`).
-        library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
-        existing = scope_to_target(existing, cfg)
-        # Switch arms and split bodies inside an annotated function (library
-        # rows included) are not functions: the rule `rebrew status` uses.
-        pseudo_vas = inside_annotated_vas(ghidra_funcs, existing)
-        # The linker supplies these functions. Before filtering, one server
-        # library header accounted for 11 of the top 20 suggested actions.
-        existing = {va: info for va, info in existing.items() if va not in library_vas}
-    except (OSError, json.JSONDecodeError, KeyError) as exc:
-        error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
-    all_items = collect_all(
-        cfg,
-        ghidra_funcs,
-        existing,
-        covered_vas,
-        exclude_vas=library_vas | pseudo_vas,
-        scanned=tree,
-        metadata=function_entries,
-    )
-
-    # Coverage stats (always computed for JSON, optional for terminal)
-    # Overlay verify cache on annotation statuses (same logic + target guard
-    # as rebrew.status.collect. A different target's cache must not leak into this
-    # project's coverage stats).
-
-    # One validated cache read serves the per-VA overlay here and the
-    # collect_status pass below; loading twice re-hashed the whole cache
-    # file and re-walked every entry.
-    verify_raw = load_cache_raw(cfg)
-    verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
-
-    from rebrew.metadata.functions import canonical_status
-
-    status_counts: dict[str, int] = {}
-    documented = 0
-    for va_int, info in existing.items():
-        ann_status = info.get("status", "STUB")
-        s = effective_status(ann_status, verify_statuses.get(va_int))
-        # Documented non-targets stay STUB, the bucket `rebrew status` uses.
-        # `documented` is how many of those STUB rows carry the marker, not
-        # a seventh bucket and not the NO_SOURCE remainder.
-        if (
-            s == "STUB"
-            and canonical_status(ann_status or "") == "STUB"
-            and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
-        ):
-            documented += 1
-        status_counts[s] = status_counts.get(s, 0) + 1
-    function_vas = set(existing)
-    ghidra_vas = {f.va for f in ghidra_funcs}
-    total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
-    covered = len(function_vas)
-    # Follow status accounting: use the union of covered functions and
-    # inventory entries, excluding library attributions. When the binary is
-    # available, use the live status report as the source of these counts.
-    text_bytes = 0
-    accounted_bytes = 0
-    byte_coverage_pct: float | None = None
-    binary = Path(getattr(cfg, "target_binary", "") or "")
-    if binary.is_file():
+        tree = scan_files(cfg.reversed_dir)
+        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         try:
-            progress = collect_status(cfg, tree=tree, data=loaded, verify_raw=verify_raw)
-        except OSError, ValueError, KeyError:
-            progress = None
-        else:
-            if progress is not None and progress.load_error:
+            loaded = load_data(cfg, tree=tree, metadata=function_entries)
+            ghidra_funcs, existing, covered_vas = loaded
+            # Before scoping: external .lib rows carry library modules
+            # (D3DX8, MSVCRT, …) and leave the denominator as identified
+            # external code whatever the module — the flag is
+            # `targets.<name>.external_libs` (same rule as `rebrew status`).
+            library_vas = external_vas(existing, getattr(cfg, "external_libs", None))
+            existing = scope_to_target(existing, cfg)
+            # Switch arms and split bodies inside an annotated function (library
+            # rows included) are not functions: the rule `rebrew status` uses.
+            pseudo_vas = inside_annotated_vas(ghidra_funcs, existing)
+            # The linker supplies these functions. Before filtering, one server
+            # library header accounted for 11 of the top 20 suggested actions.
+            existing = {va: info for va, info in existing.items() if va not in library_vas}
+        except (OSError, json.JSONDecodeError, KeyError) as exc:
+            error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
+        all_items = collect_all(
+            cfg,
+            ghidra_funcs,
+            existing,
+            covered_vas,
+            exclude_vas=library_vas | pseudo_vas,
+            scanned=tree,
+            metadata=function_entries,
+        )
+
+        # Coverage stats (always computed for JSON, optional for terminal)
+        # Overlay verify cache on annotation statuses (same logic + target guard
+        # as rebrew.status.collect. A different target's cache must not leak into this
+        # project's coverage stats).
+
+        # One validated cache read serves the per-VA overlay here and the
+        # collect_status pass below; loading twice re-hashed the whole cache
+        # file and re-walked every entry.
+        verify_raw = load_cache_raw(cfg)
+        verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
+
+        from rebrew.metadata.functions import canonical_status
+
+        status_counts: dict[str, int] = {}
+        documented = 0
+        for va_int, info in existing.items():
+            ann_status = info.get("status", "STUB")
+            s = effective_status(ann_status, verify_statuses.get(va_int))
+            # Documented non-targets stay STUB, the bucket `rebrew status` uses.
+            # `documented` is how many of those STUB rows carry the marker, not
+            # a seventh bucket and not the NO_SOURCE remainder.
+            if (
+                s == "STUB"
+                and canonical_status(ann_status or "") == "STUB"
+                and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
+            ):
+                documented += 1
+            status_counts[s] = status_counts.get(s, 0) + 1
+        function_vas = set(existing)
+        ghidra_vas = {f.va for f in ghidra_funcs}
+        total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
+        covered = len(function_vas)
+        # Follow status accounting: use the union of covered functions and
+        # inventory entries, excluding library attributions. When the binary is
+        # available, use the live status report as the source of these counts.
+        text_bytes = 0
+        accounted_bytes = 0
+        byte_coverage_pct: float | None = None
+        binary = Path(getattr(cfg, "target_binary", "") or "")
+        if binary.is_file():
+            try:
+                progress = collect_status(cfg, tree=tree, data=loaded, verify_raw=verify_raw)
+            except OSError, ValueError, KeyError:
                 progress = None
-        if progress is not None:
-            status_counts = dict(progress.status_counts)
-            total_funcs = progress.total_functions
-            covered = progress.covered_functions
-            if progress.total_text_bytes > 0:
-                text_bytes = progress.total_text_bytes
-                accounted_bytes = progress.accounted_text_bytes
-                byte_coverage_pct = progress.byte_coverage_pct
-    exact, reloc, proven, matching, stub = coverage_counts(status_counts)
-    denominator = total_funcs
-    # Function ratio. PROVEN bytes still differ from the target. This is
-    # `StatusReport.matched_pct`, not the code account.
-    pct = floor_pct(exact + reloc, denominator)
-    if byte_coverage_pct is not None:
-        pct_label = f"{byte_coverage_pct}% of .text"
-    else:
-        pct_label = f"{pct}% of functions"
+            else:
+                if progress is not None and progress.load_error:
+                    progress = None
+            if progress is not None:
+                status_counts = dict(progress.status_counts)
+                total_funcs = progress.total_functions
+                covered = progress.covered_functions
+                if progress.total_text_bytes > 0:
+                    text_bytes = progress.total_text_bytes
+                    accounted_bytes = progress.accounted_text_bytes
+                    byte_coverage_pct = progress.byte_coverage_pct
+        exact, reloc, proven, matching, stub = coverage_counts(status_counts)
+        denominator = total_funcs
+        # Function ratio. PROVEN bytes still differ from the target. This is
+        # `StatusReport.matched_pct`, not the code account.
+        pct = floor_pct(exact + reloc, denominator)
+        if byte_coverage_pct is not None:
+            pct_label = f"{byte_coverage_pct}% of .text"
+        else:
+            pct_label = f"{pct}% of functions"
 
-    if category:
-        all_items = [i for i in all_items if i.category == category]
-    else:
-        # Documented non-targets are audit info, not work — hide them from the
-        # default actionable list (still visible via `-c documented` and the
-        # coverage stats below).
-        all_items = [i for i in all_items if i.category != CAT_DOCUMENTED]
+        if category:
+            all_items = [i for i in all_items if i.category == category]
+        else:
+            # Documented non-targets are audit info, not work — hide them from the
+            # default actionable list (still visible via `-c documented` and the
+            # coverage stats below).
+            all_items = [i for i in all_items if i.category != CAT_DOCUMENTED]
 
-    page = all_items[offset:]
-    display_items = page[:count]
-    truncated = len(page) > count
+        page = all_items[offset:]
+        display_items = page[:count]
+        truncated = len(page) > count
 
-    if json_output:
-        json_print(
-            coverage_json_payload(
-                total_funcs=total_funcs,
+        if json_output:
+            json_print(
+                coverage_json_payload(
+                    total_funcs=total_funcs,
+                    covered=covered,
+                    exact=exact,
+                    reloc=reloc,
+                    proven=proven,
+                    matching=matching,
+                    stub=stub,
+                    documented=documented,
+                    pct=pct,
+                    byte_coverage_pct=byte_coverage_pct,
+                    status_counts=status_counts,
+                    total_items=len(all_items),
+                    display_items=display_items,
+                    truncated=truncated,
+                    offset=offset,
+                    count=count,
+                    selected_fields=selected_fields,
+                    summary_items=all_items,
+                )
+            )
+            return
+
+        if denominator > 0 or text_bytes > 0:
+            # One bar. With a known .text it is the code account; otherwise the
+            # function ratio, labeled as functions. Per-row Match % is neither.
+            render_matched_headline(
+                exact + reloc, denominator, accounted_bytes=accounted_bytes, text_bytes=text_bytes
+            )
+
+        if stats or not display_items:
+            render_stats_header(
+                status_counts,
                 covered=covered,
+                total_funcs=total_funcs,
                 exact=exact,
                 reloc=reloc,
                 proven=proven,
                 matching=matching,
                 stub=stub,
                 documented=documented,
-                pct=pct,
-                byte_coverage_pct=byte_coverage_pct,
-                status_counts=status_counts,
-                total_items=len(all_items),
-                display_items=display_items,
-                truncated=truncated,
-                offset=offset,
-                count=count,
-                selected_fields=selected_fields,
-                summary_items=all_items,
+                denominator=denominator,
+                out_console=console,
             )
+
+        if not display_items:
+            console.print("No action items found.")
+            return
+
+        render_todo_panel(
+            display_items, all_items, status_counts, pct_label, offset, out_console=console
         )
-        return
-
-    if denominator > 0 or text_bytes > 0:
-        # One bar. With a known .text it is the code account; otherwise the
-        # function ratio, labeled as functions. Per-row Match % is neither.
-        render_matched_headline(
-            exact + reloc, denominator, accounted_bytes=accounted_bytes, text_bytes=text_bytes
-        )
-
-    if stats or not display_items:
-        render_stats_header(
-            status_counts,
-            covered=covered,
-            total_funcs=total_funcs,
-            exact=exact,
-            reloc=reloc,
-            proven=proven,
-            matching=matching,
-            stub=stub,
-            documented=documented,
-            denominator=denominator,
-            out_console=console,
-        )
-
-    if not display_items:
-        console.print("No action items found.")
-        return
-
-    render_todo_panel(
-        display_items, all_items, status_counts, pct_label, offset, out_console=console
-    )
 
 
 def main_entry() -> None:

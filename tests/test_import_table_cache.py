@@ -120,3 +120,57 @@ class TestStoredImports:
         _imported, records = _read(tmp_path, binary)
         assert records is None
         assert _entries(tmp_path) == []
+
+
+class TestStoredImportsInProcess:
+    def test_a_rewrite_during_the_parse_stores_the_hashed_image(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The table stored under image A's digest comes from A's bytes."""
+        import rebrew.formats.import_table as import_table
+        from rebrew.formats.binary_loader import cache_pe_layouts
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        binary = _write(tmp_path / "game.exe", ["GetVersion"])
+        parse = import_table._parse_imports
+
+        def rewrite_then_parse(path: Path, **kwargs: object) -> object:
+            _write(path, ["HeapCreate"])
+            return parse(path, **kwargs)
+
+        monkeypatch.setattr(import_table, "_parse_imports", rewrite_then_parse)
+        with cache_pe_layouts():
+            assert _names(import_table.read_imports(binary)) == ["GetVersion"]
+        (entry,) = _entries(tmp_path)
+        _key, records = json.loads(entry.read_bytes()[32:])
+        assert _names(records) == ["GetVersion"]
+
+    def test_an_unusable_cache_home_still_reads_the_table(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.formats.import_table as import_table
+        from rebrew.formats.binary_loader import cache_pe_layouts
+
+        def no_home() -> Path:
+            raise OSError("no cache home")
+
+        monkeypatch.setattr(import_table, "xdg_cache_home", no_home)
+        binary = _write(tmp_path / "game.exe", ["GetVersion"])
+        with cache_pe_layouts():
+            assert _names(import_table.read_imports(binary)) == ["GetVersion"]
+
+
+class TestCommandScope:
+    def test_data_commands_reset_the_persistent_cache_flag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.data.cli as data_cli
+        from rebrew.formats.binary_loader import persistent_pe_caches
+
+        seen: list[bool] = []
+        monkeypatch.setattr(
+            data_cli, "_execute_data", lambda **_: seen.append(persistent_pe_caches())
+        )
+        data_cli.execute_data(summary=True)
+        assert seen == [True]
+        assert not persistent_pe_caches()
