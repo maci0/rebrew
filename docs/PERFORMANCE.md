@@ -2,6 +2,7 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
+- [Warm data list and todo after 6.160.0](#warm-data-list-and-todo-after-61600)
 - [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
 - [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)
@@ -18,6 +19,51 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
 - [Idempotency](#idempotency)
+
+## Warm data list and todo after 6.160.0
+
+Baseline `18499eca0` (6.160.0). Host: Ryzen 9 9950X (16 cores, 32 threads),
+123 GiB RAM, Linux 7.3.8-1-cachyos, CPython 3.15.2, LIEF 1.0.0, hyperfine
+2.0.0; load average near 3 from other sessions. Workload: a local clone of
+guild-rebrew at `576f5f944` (5,478 sources and headers, SQLite metadata) with
+its `original/` binaries, default target `Europa1400Gold_TL.exe`. Base and
+candidate ran from separate project copies and separate `XDG_CACHE_HOME`
+directories, the base through `PYTHONPATH=<base worktree>/src` on the same
+virtual environment. Outputs were byte-identical on cold and warm runs
+(`data list --json`: 5,268,973 bytes; `--all-targets`: 16,631,946 bytes;
+`todo --json`: 14,997 bytes).
+
+A warm `rebrew status` already skipped LIEF through the persistent PE layout
+cache. `data list` paid the 157 ms native LIEF import twice over: `load_binary`
+outside that cache scope, then `enrich_library_owners` reparsing the PE with its
+own LIEF import-table walk. `todo` paid it in `load_binary` whenever its result
+cache missed. Both commands now enter the PE layout scope; ownership reads the
+shared `read_imports` table, which persists under
+`$XDG_CACHE_HOME/rebrew/pe-imports/` inside that scope only. Library callers
+outside a command scope keep the in-process memo alone.
+
+Medians of 15 runs after 3 warm-ups (σ in parentheses); instructions are
+user-space counts from hyperfine.
+
+| Command | Wall ms base → new | Instructions (M) base → new | Peak RSS MB base → new |
+| --- | ---: | ---: | ---: |
+| `data list --json` (warm) | 1,180 (49) → 969 (49), −17.9% | 10,501 → 8,729, −16.9% | 284.6 → 234.4, −17.6% |
+| `todo --json`, result cache removed before each run | 605 (41) → 505 (16), −16.5% | 4,973 → 4,898, −1.5% | 202.4 → 196.9, −2.7% |
+| `todo --json` (warm, result cache hit) | 78 (7) → 70 (6), within noise | 528 → 524 | 34.6 → 34.4 |
+
+The `todo` miss saves wall time mostly outside counted user instructions: the
+LIEF extension's load (dynamic linking, relocation and page faults). Reproduce
+with
+
+```sh
+hyperfine -N -w 3 -r 15 --export-json data_list.json \
+  -n base "env -C $BASE_PROJECT XDG_CACHE_HOME=$BASE_XDG PYTHONPATH=$BASE_TREE/src .venv/bin/python -m rebrew data list --json" \
+  -n new  "env -C $NEW_PROJECT XDG_CACHE_HOME=$NEW_XDG .venv/bin/python -m rebrew data list --json"
+```
+
+and, for the `todo` miss, `--prepare "rm -f <project>/.rebrew/metadata-doc/todo.<target>_20_0.json"`
+per command. The remaining warm `data list` cost is the per-file binding walk
+(0.88 s of 1.54 s under cProfile, 5,478 `read_source_bindings` calls).
 
 ## Whole-repository review of 6.99.0
 
@@ -2523,7 +2569,10 @@ SHA-256, the LIEF distribution version, the Rebrew release version, the PE
 extractor source (`formats/binary_loader.py`, `formats/binary_model.py`), and
 the format hint; on any failure LIEF parses the hashed bytes. A hit reuses the
 facts across processes without loading LIEF. Only layout facts are cached;
-binary data reads still go through the target file.
+binary data reads still go through the target file. `rebrew data list` and `rebrew todo` share the
+scope, and the PE import table persists beside the layouts under
+`$XDG_CACHE_HOME/rebrew/pe-imports/` with the same key fields and checks (the
+import reader's source replaces the layout extractor's).
 
 ## Metadata-backed inventories (2026-10-18)
 

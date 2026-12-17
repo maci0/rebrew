@@ -611,8 +611,10 @@ def execute_data(
     if bin_exists:
         try:
             from rebrew.binary.sections import sections_from_info
-            from rebrew.formats.binary_loader import load_binary
+            from rebrew.formats.binary_loader import cache_pe_layouts, load_binary
 
+            # A warm run reads the layout without importing LIEF (as `status`).
+            cache_pe_layouts()
             bin_info = load_binary(bin_path)
             sections = sections_from_info(bin_info)
         except (ImportError, OSError, KeyError, ValueError) as exc:

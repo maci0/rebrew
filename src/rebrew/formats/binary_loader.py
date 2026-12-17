@@ -640,6 +640,11 @@ def cache_pe_layouts() -> Token[bool]:
     return _cache_pe_layouts.set(True)
 
 
+def persistent_pe_caches() -> bool:
+    """Whether :func:`cache_pe_layouts` is active, so PE-derived facts may persist."""
+    return _cache_pe_layouts.get()
+
+
 def clear_binary_cache() -> None:
     """Drop memoized parsed binaries, so the next load re-parses from disk."""
     global _load_binary_cache_bytes

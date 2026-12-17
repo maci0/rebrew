@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** `rebrew data list` and `rebrew todo` reuse the persistent PE layout cache, and the import table now persists beside it (`$XDG_CACHE_HOME/rebrew/pe-imports/`, keyed by the image's SHA-256, the LIEF and Rebrew versions and the extractor source), so warm runs do not import LIEF. On guild-rebrew (5,478 sources), warm `data list --json` went from 1,180 to 969 ms median and 284.6 to 234.4 MB peak RSS; `todo --json` with its result cache removed went from 605 to 505 ms. Library import owners in `data list` now come from the shared import-table reader, so a truncated import table yields no import owners instead of a partial set.
+
 ## [6.160.0] - 2026-12-17
 
 - **Fixed:** COFF object parsing no longer drops functions shorter than 4 bytes, so `rebrew library adopt --symbol` can bind tiny inline COMDATs such as MSVC's 3-byte `mov eax, ecx; ret` constructors (`??0D3DXQUATERNION@` in d3dx8.lib). Without `--symbol`, adopt still requires 8 bytes. With it, at least one byte must fall outside relocation fields. `.pat` generation keeps its own 4-byte minimum; `library presence` and object listings now also report the shorter functions.

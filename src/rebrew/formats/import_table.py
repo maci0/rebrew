@@ -13,11 +13,22 @@ from __future__ import annotations
 import logging
 import struct
 import threading
+lazy import hashlib
+lazy import importlib.metadata
+lazy import os
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.formats.binary_loader import capstone_config_for, capstone_handle, lief
-lazy from rebrew.utils import try_parse_int
+lazy import msgspec
+
+lazy from rebrew.formats.binary_loader import (
+    capstone_config_for,
+    capstone_handle,
+    is_ne,
+    lief,
+    persistent_pe_caches,
+)
+lazy from rebrew.utils import atomic_write_bytes, resolved_path, try_parse_int, xdg_cache_home
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +88,12 @@ def read_imports(binary_path: Path) -> list[dict[str, Any]] | None:
             if cached is not None:
                 _imports_cache[key] = _imports_cache.pop(key)
                 return [dict(record) for record in cached]
-    records = _parse_imports(binary_path)
+    stored = _stored_imports_key(binary_path) if persistent_pe_caches() else None
+    records = _read_stored_imports(*stored) if stored is not None else None
+    if records is None:
+        records = _parse_imports(binary_path)
+        if stored is not None and records is not None:
+            _store_imports(binary_path, *stored, records)
     if key is not None and records is not None:
         with _imports_lock:
             _imports_cache[key] = [dict(record) for record in records]
@@ -115,6 +131,102 @@ def _cache_key(binary_path: Path) -> str | None:
             log.debug("import-table cache key: cannot hash %s: %s", binary_path, exc)
             key += ":unreadable"
     return key
+
+
+# ---------------------------------------------------------------------------
+# Persistent PE import tables
+# ---------------------------------------------------------------------------
+
+#: Entry size bound, as for the PE layout cache; a larger table is not stored.
+_STORED_IMPORTS_LIMIT = 1 << 20
+_RECORD_KEYS = frozenset({"dll", "name", "iat_va", "ordinal", "hint_name_rva"})
+_source_digest: str | None = None
+_source_digest_lock = threading.Lock()
+
+
+def _source_identity() -> str:
+    """Digest of this module's source: a development install keeps one release."""
+    global _source_digest
+    with _source_digest_lock:
+        if _source_digest is None:
+            _source_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        return _source_digest
+
+
+def _content_sha256(binary_path: Path) -> str | None:
+    """SHA-256 of a PE (``MZ``, not NE) image's bytes, or None."""
+    try:
+        with binary_path.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                return None
+            stream.seek(0)
+            digest = hashlib.file_digest(stream, "sha256")
+    except OSError:
+        return None
+    return None if is_ne(binary_path) else digest.hexdigest()
+
+
+def _stored_imports_key(binary_path: Path) -> tuple[Path, list[str]] | None:
+    """Cache entry and key for *binary_path*'s import table, or None if not a PE.
+
+    The key holds the image's SHA-256, the LIEF and Rebrew versions and this
+    module's source, so a changed image, parser or extractor misses.
+    """
+    sha = _content_sha256(binary_path)
+    if sha is None:
+        return None
+    try:
+        lief_version = importlib.metadata.version("lief")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    from rebrew import __version__
+
+    name = hashlib.sha256(os.fsencode(resolved_path(binary_path))).hexdigest() + ".cache"
+    entry = xdg_cache_home() / "rebrew" / "pe-imports" / name
+    return entry, [sha, lief_version, __version__, _source_identity()]
+
+
+def _read_stored_imports(entry: Path, key: list[str]) -> list[dict[str, Any]] | None:
+    """Records from a complete, checksummed entry for *key*, else None."""
+    try:
+        with entry.open("rb") as stream:
+            blob = stream.read(_STORED_IMPORTS_LIMIT + 1)
+        checksum, payload = blob[:32], blob[32:]
+        if len(blob) > _STORED_IMPORTS_LIMIT or checksum != hashlib.sha256(payload).digest():
+            return None
+        stored_key, records = msgspec.json.decode(payload)
+    except OSError, ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if stored_key != key or not isinstance(records, list):
+        return None
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or record.keys() != _RECORD_KEYS
+            or not isinstance(record["dll"], str)
+            or not isinstance(record["name"], str)
+            or type(record["iat_va"]) is not int
+            or not (record["ordinal"] is None or type(record["ordinal"]) is int)
+            or not (record["hint_name_rva"] is None or type(record["hint_name_rva"]) is int)
+        ):
+            return None
+    return records
+
+
+def _store_imports(
+    binary_path: Path, entry: Path, key: list[str], records: list[dict[str, Any]]
+) -> None:
+    """Write *records* unless the image changed while LIEF read it."""
+    if _content_sha256(binary_path) != key[0]:
+        return
+    payload = msgspec.json.encode([key, records])
+    if len(payload) + 32 <= _STORED_IMPORTS_LIMIT:
+        try:
+            atomic_write_bytes(
+                entry, hashlib.sha256(payload).digest() + payload, mode=0o600, durable=False
+            )
+        except OSError as exc:
+            log.debug("import-table cache: cannot write %s: %s", entry, exc)
 
 
 _pe_imports_cfg: Any = None

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
-from bin_util import make_coff_obj, make_lib_archive
+from bin_util import make_coff_obj, make_lib_archive, make_pe
 from cli_json import cli_payload
 from source_util import write_source
 from typer.testing import CliRunner
@@ -450,32 +450,38 @@ def test_compilation_source_outside_the_project_or_not_a_file_is_not_read(
     assert entry.defined_in == []
 
 
-def test_import_slot_is_linker_owned_without_a_link_map(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import lief
+def test_import_slot_is_linker_owned_without_a_link_map(tmp_path: Path) -> None:
+    from rebrew.formats.import_table import parse_imports
 
     binary = tmp_path / "game.dll"
-    binary.write_bytes(b"fixture")
-    monkeypatch.setattr(
-        lief.PE,
-        "parse",
-        lambda _: SimpleNamespace(
-            optional_header=SimpleNamespace(imagebase=0x400000),
-            imports=[
-                SimpleNamespace(
-                    name="KERNEL32.dll",
-                    entries=[SimpleNamespace(name="GetVersion", ordinal=0, iat_address=0x2000)],
-                )
-            ],
-        ),
-    )
-    entry = GlobalEntry("__imp_GetVersion", va=0x402000)
+    binary.write_bytes(make_pe(b"\xc3", imports=[("KERNEL32.dll", ["GetVersion"])]))
+    (slot,) = [record["iat_va"] for record in parse_imports(binary)]
+    entry = GlobalEntry("__imp_GetVersion", va=slot)
     cfg = _cfg(tmp_path, target_binary=binary)
     enrich_library_owners(ScanResult(globals={entry.name: entry}), cfg)
     assert entry.storage_kind == "import"
     assert entry.generated_owners == ["linker:KERNEL32.dll!GetVersion"]
     assert not entry.library_owners
+
+
+def test_ordinal_import_slot_keeps_the_ordinal_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import rebrew.formats.import_table as import_table
+
+    binary = tmp_path / "game.dll"
+    binary.write_bytes(b"MZ")
+    record = {"dll": "MFC42.DLL", "name": "ordinal_6467", "iat_va": 0x402000}
+    monkeypatch.setattr(
+        import_table,
+        "read_imports",
+        lambda _path: [{**record, "ordinal": 6467, "hint_name_rva": None}],
+    )
+    entry = GlobalEntry("__imp_ord6467", va=0x402000)
+    enrich_library_owners(
+        ScanResult(globals={entry.name: entry}), _cfg(tmp_path, target_binary=binary)
+    )
+    assert entry.generated_owners == ["linker:MFC42.DLL!#6467"]
 
 
 def test_explicit_function_symbol_is_not_a_data_owner(tmp_path: Path) -> None:

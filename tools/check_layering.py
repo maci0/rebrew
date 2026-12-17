@@ -412,6 +412,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.archives",
             "formats.binary_loader",
             "formats.coff",
+            "formats.import_table",
             "formats.ne_loader",
             "formats.pe_headers",
             "metadata.anchors",

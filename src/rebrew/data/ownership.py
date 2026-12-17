@@ -19,7 +19,7 @@ lazy from pathlib import Path, PureWindowsPath
 
 lazy import msgspec
 
-lazy from rebrew.formats.binary_loader import decode_binary_name, lief
+lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.utils import (
     BoundedLRU,
     detect_source_encoding,
@@ -548,38 +548,20 @@ def enrich_library_owners(
 
     binary = getattr(cfg, "target_binary", None)
     if binary and Path(binary).is_file() and getattr(cfg, "binary_format", "pe") == "pe":
-        parser_cfg = lief.PE.ParserConfig()
-        parser_cfg.parse_imports = True
-        parser_cfg.parse_exports = False
-        parser_cfg.parse_rsrc = False
-        parser_cfg.parse_reloc = False
-        parser_cfg.parse_signature = False
-        parser_cfg.parse_exceptions = False
-        parser_cfg.parse_arm64x_binary = False
-        try:
-            image = lief.PE.parse(str(binary), parser_cfg)
-        except TypeError:
-            image = lief.PE.parse(str(binary))
-        if image is not None:
-            imagebase = int(image.optional_header.imagebase)
-            imports: dict[int, str] = {}
-            for import_library in image.imports:
-                library_name = import_library.name
-                if isinstance(library_name, bytes):
-                    library_name = decode_binary_name(library_name)
-                prefix = f"linker:{library_name}!"
-                for item in import_library.entries:
-                    name = item.name
-                    if isinstance(name, bytes):
-                        name = decode_binary_name(name)
-                    imports[imagebase + item.iat_address] = (
-                        f"{prefix}{name or '#' + str(item.ordinal)}"
-                    )
-            if imports:
-                for entry in scan.globals.values():
-                    if entry.va in imports and entry.storage_kind != "span":
-                        entry.storage_kind = "import"
-                        entry.generated_owners.append(imports[entry.va])
+        from rebrew.formats.import_table import read_imports
+
+        # Shared, memoized table: a command scope with persistent PE caches
+        # reads it without importing LIEF. Ordinal imports keep the `#N` name.
+        imports: dict[int, str] = {
+            record["iat_va"]: f"linker:{record['dll']}!"
+            + (record["name"] if record["hint_name_rva"] is not None else f"#{record['ordinal']}")
+            for record in read_imports(Path(binary)) or ()
+        }
+        if imports:
+            for entry in scan.globals.values():
+                if entry.va in imports and entry.storage_kind != "span":
+                    entry.storage_kind = "import"
+                    entry.generated_owners.append(imports[entry.va])
     image = None  # a TLINK32 map needs its image; only the raw link's map has one
     if link_map is None:
         raw = getattr(cfg, "raw_link", None)

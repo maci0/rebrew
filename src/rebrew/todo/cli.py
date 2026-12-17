@@ -127,7 +127,11 @@ def main(
     ):
         return
     cfg = require_config(target=target, json_mode=json_output)
+    from rebrew.formats.binary_loader import cache_pe_layouts
     from rebrew.metadata.functions import load_metadata
+
+    # A warm run reads the PE layout without importing LIEF (as `status`).
+    cache_pe_layouts()
     from rebrew.source.discovery import scan_files
 
     tree = scan_files(cfg.reversed_dir)
