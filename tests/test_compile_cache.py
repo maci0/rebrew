@@ -490,6 +490,26 @@ class TestCompileCacheKey:
         k2 = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")
         assert k1 != k2
 
+    def test_schema_22_entries_are_not_read(self, monkeypatch, tmp_path: Path) -> None:
+        """Objects from batch compiles that staged header copies (schema 22) miss.
+
+        Those compiles stored differently generated code under the key of the
+        unstaged compile, so a 6.161.0 lookup still returned it.
+        """
+        import rebrew.compiler.cache as cc_mod
+
+        args = ("src", "f.c", ["/O2"], ["/inc"], "wine CL")
+        monkeypatch.setattr(cc_mod, "CACHE_SCHEMA_VERSION", 22)
+        stale_key = compile_cache_key(*args)
+        monkeypatch.undo()
+        cache = cc_mod.get_compile_cache(tmp_path)
+        try:
+            cache.put(stale_key, b"staged-header object")
+            assert cache.get(stale_key) == b"staged-header object"
+            assert cache.get(compile_cache_key(*args)) is None
+        finally:
+            cache.close()
+
 
 class TestIncludeFingerprint:
     @pytest.mark.parametrize("name", ["café.h", "cafe\u0301.h", "legacy_\udce9.h"])
