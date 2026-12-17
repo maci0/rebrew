@@ -219,6 +219,7 @@ def _pinned_fixup_blob() -> bytes:
 @settings(max_examples=200, deadline=None)
 @given(_ne_slice_bytes())
 @example(_pinned_fixup_blob())
+@example(make_ne(segments=[]))
 def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:  # type: ignore[misc]
     """Fuzz: every site ``read_segment_fixups`` reports lies inside the raw
     segment, and re-reading the same bytes reports the same sites.
@@ -241,7 +242,9 @@ def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:  # type
         return
     with suppress(NeParseError):
         found = _fixups_for(data, 1)
-        assert found is not None
+        if found is None:
+            # A mutated segment count of 0 parses with no segment 1: no sites to check.
+            return
         _length, raw, _fixups = found
         again = _fixups_for(data, 1)
         assert again is not None and again[2] == _fixups
