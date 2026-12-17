@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.163.0] - 2026-12-17
+
 - **Fixed:** The persistent PE import cache parses the bytes it hashed, so an image rewritten during the read can no longer store another image's import table under the first image's digest. An unusable cache home (`$XDG_CACHE_HOME` failing) now skips the cache instead of failing the read.
 - **Fixed:** `rebrew data` no longer reports linker import owners for an ELF or NE target whose project leaves `binary_format` at its `pe` default.
 - **Fixed:** `rebrew data` and `rebrew todo` enable the persistent PE caches only while the command runs, so later in-process callers do not inherit them.
