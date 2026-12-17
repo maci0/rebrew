@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.160.1] - 2026-12-17
+
 - **Fixed:** Batch compiles (`rebrew verify` over a directory) no longer copy a source directory's headers next to the staged sources. Headers resolve through `/I<source dir>` as in single-file compiles, so both see one translation unit. MSVC6 emitted different code when a header was opened under a staged copy's path: guild-rebrew's `SERVER 0x10018850` (`gm_AllocSpieler`) swapped two loads and recorded NEAR_MATCHING in a directory-wide verify while single-file verify, `rebrew test` and the linked DLL matched.
 
 ## [6.160.0] - 2026-12-17
