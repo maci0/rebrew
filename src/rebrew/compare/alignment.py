@@ -6,7 +6,7 @@ import re
 import threading
 from difflib import Match, SequenceMatcher
 from typing import Any, Protocol, override
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable, Iterable, Sequence
 
 lazy import capstone
 lazy from rapidfuzz.distance import LCSseq
@@ -19,6 +19,12 @@ _SHORT_ADDEND_RE = re.compile(r"\[0x[0-9a-f]{1,5}\]")
 #: Serializes the class-level ``AlignedMatcher.last_visits`` mirror so
 #: concurrent aligners (verify ``-j``, climb workers) do not tear the publish.
 _LAST_VISITS_LOCK = threading.Lock()
+#: Written over each 32-bit x86 relocation field of the candidate before alignment.
+#: The object holds the addend there (an unresolved data reference reads as an
+#: immediate 0) where the target holds the resolved address, which
+#: :func:`normalize_instruction` folds to ``g``; the placeholder folds the same
+#: way, matching the byte verdict, which masks these fields.
+_RELOCATION_PLACEHOLDER = (0x10000000).to_bytes(4, "little")
 
 
 class _DisasmInsn(Protocol):
@@ -240,6 +246,24 @@ def measure_alignment(
     )
 
 
+def _fold_relocation_fields(cfg: ProjectConfig, code: bytes, offsets: Iterable[int]) -> bytes:
+    """*code* with each 32-bit x86 relocation field at *offsets* set to the placeholder."""
+    from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, resolve_capstone
+
+    fields = [off for off in offsets if off >= 0 and off + 4 <= len(code)]
+    if (
+        not fields
+        or getattr(cfg, "arch", "") == "xtensa"
+        or resolve_capstone(getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH)) != capstone.CS_ARCH_X86
+        or resolve_capstone(getattr(cfg, "capstone_mode", DEFAULT_CS_MODE)) != capstone.CS_MODE_32
+    ):
+        return code
+    patched = bytearray(code)
+    for off in fields:
+        patched[off : off + 4] = _RELOCATION_PLACEHOLDER
+    return bytes(patched)
+
+
 def record_alignment(
     cfg: ProjectConfig,
     result: CompareResult,
@@ -257,6 +281,7 @@ def record_alignment(
     if result.obj_bytes is None:
         return
     candidate = result.full_obj_bytes if result.full_obj_bytes is not None else result.obj_bytes
+    candidate = _fold_relocation_fields(cfg, candidate, result.reloc_symbols)
     try:
         result.alignment = measure_alignment(cfg, target, candidate, section_va)
     except capstone.CsError, ValueError, NotImplementedError:

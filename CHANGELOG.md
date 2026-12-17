@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** Similarity in `rebrew test` and `rebrew verify` no longer penalizes an x86 relocation field that holds an unresolved data address. The compiled object carries the addend there (`mov dword ptr [eax+0xb18], 0`), the target the resolved address; the byte verdict already masked the field, but alignment compared the immediate `0` with the address, so zlib's `_tr_init` measured RELOC 109/109 at 82.35. Alignment now writes an address-sized placeholder into each 32-bit relocation field of the candidate (32-bit x86 only). Stored similarity values change at the next measurement.
 ## [6.159.0] - 2026-12-17
 
 - **Fixed:** `rebrew library vendor` stages trees when the temporary directory has a symlinked parent instead of refusing the staged files as outside the stage root.
