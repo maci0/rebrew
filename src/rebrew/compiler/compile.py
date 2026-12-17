@@ -173,6 +173,7 @@ lazy from rebrew.compiler.headless import (
     ensure_xvfb_session,
     environ_snapshot,
 )
+lazy from rebrew.compiler.host import host_image_id
 lazy from rebrew.compiler.msvc_env import (
     msvc_env_from_config,
     resolve_runner_path,
@@ -2518,7 +2519,7 @@ def compile_to_obj(
         getattr(cfg, "execution_backend", "")
         or os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
     )
-    if backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url(cfg):
+    if backend in ("unshare", "host", *CONTAINERD_SHIMS) and recompile_url(cfg):
         return _not_run(
             backend_errors,
             f"execution_backend = {backend} conflicts with remote recompile",
@@ -2688,6 +2689,8 @@ def compile_to_obj(
         runtime = getattr(cfg, "execution_backend", "")
         if runtime == "unshare":
             admitted_image_id = unshare_image_id(spec.image) or None
+        elif runtime == "host":
+            admitted_image_id = host_image_id(spec.image) or None
         else:
             options = {"runtime": runtime} if runtime else {}
             admitted_image_id = cached_image_digest(spec.image, **options, refresh=True) or None
@@ -3567,6 +3570,8 @@ def precompile_batch(
         runtime = getattr(cfg, "execution_backend", "")
         if runtime == "unshare":
             admitted = unshare_image_id(image) or None
+        elif runtime == "host":
+            admitted = host_image_id(image) or None
         else:
             options = {"runtime": runtime} if runtime else {}
             admitted = cached_image_digest(image, **options, refresh=True) or None

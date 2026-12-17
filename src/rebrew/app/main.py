@@ -3158,6 +3158,9 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     compiler_sec = project.get("compiler", {})
     if not isinstance(compiler_sec, dict) or compiler_sec.get("execution_backend") != "unshare":
         return False
+    override = os.environ.get("REBREW_EXECUTION_BACKEND", "").strip()
+    if override and override != "unshare":
+        return False
 
     name = pinned or os.environ.get("REBREW_TOOLCHAIN", "").strip()
     if not name:

@@ -2400,6 +2400,10 @@ def image_compile_env(spec: ToolchainSpec, *, workdir: str | Path | None = None)
 
 def compiler_backend_identity(execution_backend: str) -> str:
     """Extra cache identity for an explicitly selected execution runtime."""
+    if execution_backend == "host":
+        from rebrew.compiler.host import backend_identity as host_identity
+
+        return host_identity()
     if execution_backend == "unshare":
         from rebrew.compiler.unshare import backend_identity
 
@@ -2601,6 +2605,86 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
     return result
 
 
+def backend_image_id(image: str, execution_backend: str | None) -> str:
+    """Admitted image id for *image* on *execution_backend*, or ``""``."""
+    if execution_backend == "unshare":
+        return unshare_image_id(image)
+    if execution_backend == "host":
+        from rebrew.compiler.host import host_image_id
+
+        return host_image_id(image)
+    options = {"runtime": execution_backend} if execution_backend else {}
+    return cached_image_digest(image, **options, refresh=True)
+
+
+def host_import_hint(spec: ToolchainSpec) -> str:
+    """The command that unpacks *spec*'s image for the host backend."""
+    return (
+        f"run `rebrew toolchain host-import {spec.name} --runtime podman` "
+        "(or --runtime docker, --archive FILE, --registry-image REPO@sha256:...)"
+    )
+
+
+def _run_host_wine_compiler(run: _ToolchainRun) -> RunResult:
+    from rebrew.compiler.host import HostError, clock_refusal, host_image_id, run_wine
+
+    spec = run.spec
+    if not (spec.image and spec.tool_root):
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: the host Wine runner needs an image-backed profile "
+            "with tool_root",
+            kind="validation",
+            name=spec.name,
+        )
+    if refusal := clock_refusal():
+        raise ToolchainError(refusal, kind="validation", name=spec.name)
+    image_id = image_content_id(run.image_id or "") or host_image_id(spec.image)
+    if not image_id:
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: image {spec.image} is not imported for the host "
+            f"backend; {host_import_hint(spec)}",
+            kind="missing",
+            name=spec.name,
+        )
+    args = run.args
+    entrypoint = spec.image_entrypoint or ""
+    if PurePosixPath(entrypoint).name == "wine" and args:
+        tool, args = args[0], args[1:]
+    else:
+        exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
+        tool = (PurePosixPath(spec.tool_root) / exe).as_posix()
+    try:
+        result = run_wine(
+            tool,
+            args,
+            image_id=image_id,
+            image_env=image_msvc_env(spec),
+            cwd=run.workdir,
+            timeout=run.timeout,
+        )
+    except HostError as exc:
+        raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
+    if result.returncode == -9:
+        _refuse_compiler_not_run(spec.name, result.returncode, result.stderr, spec.name)
+    return RunResult(
+        result.returncode, result.stdout, result.stderr, backend="host", image_id=image_id
+    )
+
+
+def _run_host_compiler(run: _ToolchainRun) -> RunResult:
+    """Dispatch a ``host`` run to the runner for the profile's runtime."""
+    runner = _HOST_RUNNERS.get(run.spec.runtime)
+    if runner is None:
+        raise ToolchainError(
+            f"toolchain {run.spec.name!r}: runtime {run.spec.runtime!r} is not supported by "
+            f"execution_backend = host (supported: {', '.join(sorted(_HOST_RUNNERS))})",
+            kind="validation",
+            name=run.spec.name,
+        )
+    _prepare_workdir(run)
+    return runner(run)
+
+
 def _run_native_compiler(run: _ToolchainRun) -> RunResult:
     spec = run.spec
     # An image-less compiler uses the vendored binary
@@ -2655,16 +2739,23 @@ def run_toolchain(
     higher up, in :func:`rebrew.compiler.compile.compile_to_obj`, and never
     reaches this function.  A withdrawn spec is refused before dispatch.
 
-    Execution is container-only for every Windows/DOS toolchain that carries
-    an image (docker, podman, or experimental unshare): the image
-    encapsulates the runtime (MSVC under wine, DCC/TCC under DOSBox) and the
-    host never calls CL.EXE / DCC.EXE / TCC.EXE / bcc32.exe directly.  A
-    missing image is a hard error (run `rebrew toolchain build <name>`);
-    there is deliberately no wine/wibo/dosbox host fallback.
+    The container backends (docker, podman, edera, sbx, experimental
+    unshare) run every image-backed toolchain inside its image: the image
+    encapsulates the runtime (MSVC under wine, DCC/TCC under DOSBox).  A
+    missing image is a hard error (run `rebrew toolchain build <name>`).
+
+    ``execution_backend = "host"`` is the explicit container-less backend.
+    It runs the same digest-pinned image's tools from an unpacked cache
+    (``rebrew toolchain host-import``) with a host runner chosen per
+    ``spec.runtime``: ``wine`` runs the PE entry with ``REBREW_HOST_WINE``
+    (or ``wine`` on PATH) in a private prefix, ``native`` runs the vendored
+    binary, and any other runtime is refused.  It refuses
+    ``SOURCE_DATE_EPOCH`` because it cannot pin the guest clock.  No other
+    backend falls back to the host.
 
     Image-less specs (a plugin toolchain with no image) and native-runtime
     specs exec the vendored binary directly on the host; no wine glue is
-    involved.  Those are the only paths that run a host process.
+    involved.
 
     The container runs with ``--network=none`` and ``--pull=never``.
     Compilation is strictly local (source in, object out). A missing image
@@ -2687,8 +2778,8 @@ def run_toolchain(
             Tag presence is not checked.  When omitted, the run uses the tag
             chosen by :func:`image_present`.  Both paths pass ``--pull=never``.
             The tag remains the name in errors on the unpinned path.
-        execution_backend: docker, podman, unshare, edera, or sbx. None uses
-            the runtime environment. Unsupported setup never falls back.
+        execution_backend: docker, podman, unshare, edera, sbx, or host. None
+            uses the runtime environment. Unsupported setup never falls back.
         project_cwd: CMake cwd inside workdir; requires the unshare backend,
             which mounts that project at its host path.
         capture_image: Read the actual container's image ID before removing it.
@@ -2727,6 +2818,8 @@ def run_toolchain(
         session=session,
         project_root=Path(project_root) if project_root is not None else None,
     )
+    if execution_backend == "host":
+        return _run_host_compiler(run)
     if execution_backend == "unshare":
         return _run_unshare_compiler(run)
     if spec.image is not None:
@@ -2750,6 +2843,13 @@ def run_toolchain(
         kind="missing",
         name=spec.name,
     )
+
+
+#: ``host`` runners by ``spec.runtime``; a runtime absent here is refused.
+_HOST_RUNNERS: dict[str, Callable[[_ToolchainRun], RunResult]] = {
+    "native": _run_native_compiler,
+    "wine": _run_host_wine_compiler,
+}
 
 
 def list_toolchains() -> list[dict[str, Any]]:

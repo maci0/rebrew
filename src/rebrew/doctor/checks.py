@@ -328,6 +328,10 @@ def image_available(cfg: ProjectConfig, image: str) -> bool:
     from rebrew.compiler.toolchain import image_present
 
     backend = getattr(cfg, "execution_backend", "")
+    if backend == "host":
+        from rebrew.compiler.host import host_image_id
+
+        return bool(host_image_id(image))
     key = (backend if backend and backend != "unshare" else "", image)
     scoped = _IMAGE_AVAILABILITY_CACHE.get()
     if scoped is not None:

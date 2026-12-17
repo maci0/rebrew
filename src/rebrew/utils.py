@@ -2085,7 +2085,7 @@ CONTAINERD_SHIMS = {
     "sbx": ("io.containerd.nerdbox.v1", "erofs"),
 }
 CONTAINER_RUNTIMES = ("docker", "podman", "nerdctl", *CONTAINERD_SHIMS)
-COMPILER_EXECUTION_BACKENDS = ("docker", "podman", "unshare", *CONTAINERD_SHIMS)
+COMPILER_EXECUTION_BACKENDS = ("docker", "podman", "unshare", "host", *CONTAINERD_SHIMS)
 EXECUTION_BACKEND_ERROR = "compiler.execution_backend must be one of " + ", ".join(
     COMPILER_EXECUTION_BACKENDS
 )

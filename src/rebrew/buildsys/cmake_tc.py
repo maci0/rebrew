@@ -896,6 +896,56 @@ def _unshare_run(
     return result.returncode
 
 
+def _host_run(spec: ToolchainSpec, mode: str, args: list[str]) -> int:
+    """Run a CMake tool from the host image cache with host Wine (``host`` backend).
+
+    Paths stay host paths: Wine's ``Z:`` drive is the host root, so the same
+    argument rewrite as the same-path container mount applies.
+    """
+    from rebrew.compiler.host import HostError, clock_refusal, host_image_id, run_wine
+    from rebrew.compiler.toolchain import ToolchainError, host_import_hint, image_msvc_env
+
+    root = walk_up_to_root(Path.cwd())
+    assert root is not None  # driver_main validated the project root
+    assert spec.image is not None and spec.tool_root is not None
+    # REBREW_RUNNER/REBREW_PE_RUNNER pick a loader inside images; host uses host Wine.
+    if spec.runtime != "wine":
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: execution_backend = host runs only Wine profiles "
+            "in the CMake bridge",
+            kind="validation",
+            name=spec.name,
+        )
+    if refusal := clock_refusal():
+        raise ConfigError(refusal)
+    image_id = host_image_id(spec.image)
+    if not image_id:
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: image {spec.image} is not imported for the host "
+            f"backend; {host_import_hint(spec)}",
+            kind="missing",
+            name=spec.name,
+        )
+    _entrypoint, command = _tool_command(spec, ToolMode(mode), True, False)
+    tool = command[-1]
+    with _response_dir(spec, mode, args, root) as rsp_dir:
+        tool_args = _container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root)
+        try:
+            result = run_wine(
+                tool,
+                tool_args,
+                image_id=image_id,
+                image_env=image_msvc_env(spec),
+                cwd=Path.cwd(),
+                timeout=3600,
+            )
+        except HostError as exc:
+            raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
+    sys.stdout.write((result.stdout + result.stderr).replace("\r", ""))
+    sys.stdout.flush()
+    return result.returncode
+
+
 def driver_main(
     mode: ToolMode = typer.Argument(
         ..., metavar="MODE", help="Tool to invoke: cl, link, lib, or rc"
@@ -930,11 +980,16 @@ def driver_main(
     from rebrew.compiler.toolchain import ToolchainError
 
     # CMake has a profile pin, but no Rebrew target identity: use the project backend.
-    backend = project.get("compiler", {}).get("execution_backend", "")
+    # REBREW_EXECUTION_BACKEND overrides it per machine, as for project loads.
+    backend = os.environ.get("REBREW_EXECUTION_BACKEND", "").strip() or project.get(
+        "compiler", {}
+    ).get("execution_backend", "")
     if backend not in ("", *COMPILER_EXECUTION_BACKENDS):
         error_exit(EXECUTION_BACKEND_ERROR)
     try:
-        if backend == "unshare":
+        if backend == "host":
+            rc = _host_run(spec, mode.value, argv)
+        elif backend == "unshare":
             if mode == ToolMode.CL and image_uses_wine(spec):
                 from rebrew.buildsys.cmake_cache import run_cached_cl
 

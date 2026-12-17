@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Added:** `execution_backend = "host"` runs a pinned image's tools without a container. `rebrew toolchain host-import <profile>` unpacks the image's `/opt` tree from `--runtime docker|podman`, a saved `--archive` or a crane `--registry-image` into a cache keyed by the image config digest. Wine profiles run under `REBREW_HOST_WINE` (or `wine` on PATH) in a private per-image prefix; native profiles keep the vendored binary; other runtimes are refused. `SOURCE_DATE_EPOCH` is refused unless `REBREW_HOST_UNPINNED_CLOCK=1`. Host results get their own compile-cache identity. `rebrew build driver` supports it for CL, LINK, LIB and RC.
+- **Fixed:** `rebrew build driver` honors `REBREW_EXECUTION_BACKEND`, as project loads already did.
+
 ## [6.166.0] - 2026-12-17
 
 - **Added:** `rebrew library adopt --section auto|MEMBER:N` records linked archive code that no public symbol starts as a `LIBRARY` row, which `rebrew status` counts as covered. The extent must be whole COFF code sections of one archive (equal outside relocations, separated only by alignment fill; the last may continue past the extent), and the new `library_sections` metadata field stores each piece's member, section number, offset and size. guild-rebrew's three `Europa1400Gold_TL.exe` NO_SOURCE leftovers now adopt: 0x660ae0 (2314 bytes, 72 d3dx8.lib `.text$x` unwind-funclet sections), 0x64e780 (16 bytes of strchr.obj `.text` before `_strchr`) and 0x654c50 (17 bytes of 87tran.obj `.text` before `__fFEXP`).
