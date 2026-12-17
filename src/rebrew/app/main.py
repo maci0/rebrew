@@ -3354,9 +3354,22 @@ def _fast_dispatch(argv: list[str]) -> bool:
         def _run_status() -> None:
             if json_output and not all_targets and _fast_status_json(target):
                 return
-            _load_cmd_main("rebrew.status.cli")(
-                json_output=json_output, target=target, all_targets=all_targets
-            )
+            status_main = _load_cmd_main("rebrew.status.cli")
+            if json_output and all_targets:
+                # Each target reuses its single-target payload cache; the
+                # sweep captures and nests every target's JSON as before.
+                all_targets_run = _load_cmd_main("rebrew.cli", "all_targets_run")
+                all_targets_run(
+                    target=target,
+                    all_targets=True,
+                    json_mode=True,
+                    run_one=lambda name: (
+                        _fast_status_json(name)
+                        or status_main(json_output=True, target=name, all_targets=False)
+                    ),
+                )
+                return
+            status_main(json_output=json_output, target=target, all_targets=all_targets)
 
         _run_fast_callable(_run_status, json_mode=json_output)
         return True

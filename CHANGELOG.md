@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Breaking:** `rebrew.data.ownership` no longer re-exports `decode_binary_name`; import it from `rebrew.formats.binary_loader`.
+- **Perf:** `rebrew status --json --all-targets` reuses each target's `status --json` result cache, which only single-target runs used. On guild-rebrew (5 targets), a warm sweep went from 570 to 86 ms median and 186.8 to 41.1 MiB peak RSS; output is unchanged.
 - **Perf:** `rebrew data list` and `rebrew todo` reuse the persistent PE layout cache, and the import table now persists beside it (`$XDG_CACHE_HOME/rebrew/pe-imports/`, keyed by the image's SHA-256, the LIEF and Rebrew versions and the extractor source), so warm runs do not import LIEF. On guild-rebrew (5,478 sources), warm `data list --json` went from 1,180 to 969 ms median and 284.6 to 234.4 MB peak RSS; `todo --json` with its result cache removed went from 605 to 505 ms. Library import owners in `data list` now come from the shared import-table reader, so a truncated import table yields no import owners instead of a partial set.
 
 ## [6.160.0] - 2026-12-17

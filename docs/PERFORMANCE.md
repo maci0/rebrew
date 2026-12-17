@@ -2,7 +2,7 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
-- [Warm data list and todo after 6.160.0](#warm-data-list-and-todo-after-61600)
+- [Warm data list, todo and all-target status after 6.160.0](#warm-data-list-todo-and-all-target-status-after-61600)
 - [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
 - [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)
@@ -20,7 +20,7 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
 - [Idempotency](#idempotency)
 
-## Warm data list and todo after 6.160.0
+## Warm data list, todo and all-target status after 6.160.0
 
 Baseline `18499eca0` (6.160.0). Host: Ryzen 9 9950X (16 cores, 32 threads),
 123 GiB RAM, Linux 7.3.8-1-cachyos, CPython 3.15.2, LIEF 1.0.0,
@@ -64,6 +64,22 @@ hyperfine -N -w 3 -r 15 --export-json data_list.json \
 and, for the `todo` miss, `--prepare "rm -f <project>/.rebrew/metadata-doc/todo.<target>_20_0.json"`
 per command. The remaining warm `data list` cost is the per-file binding walk
 (0.88 s of 1.54 s under cProfile, 5,478 `read_source_bindings` calls).
+
+`rebrew status --json --all-targets` ran `collect_status` for every target on
+every call (cProfile: 5 × 167 ms, including 5 × 97 ms in `naming.load_data`),
+while a single-target `status --json` answers from
+`.rebrew/metadata-doc/status.<target>.json`. The sweep now routes each target
+through that single-target path, with the same key and write rules, and still
+nests the payloads under `{"targets": …}`. Same host and project, 15 runs after
+3 warm-ups:
+
+| Command | Wall ms base → new | Peak RSS MiB base → new |
+| --- | ---: | ---: |
+| `status --json --all-targets` (warm) | 570 (9) → 86 (2), 6.7× | 186.8 → 41.1 |
+
+Output matched base on cold and warm runs once the project path was
+normalized (base and candidate ran from separate copies). With all five
+entries removed, the cold sweep matched too and wrote all five entries.
 
 ## Whole-repository review of 6.99.0
 

@@ -133,6 +133,69 @@ class TestFastDispatchCaches:
         cs2 = capsys.readouterr().out
         assert "src/extra2.c" in cs2
 
+    def test_all_targets_status_reuses_each_target_cache(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``status --json --all-targets`` hits per-target caches; an edit refreshes one target."""
+        import sys
+
+        import rebrew.app.main as app_main
+        import rebrew.status.collect as collect
+
+        root = _make_cached_project(tmp_path, num_sources=4)
+        (root / "tool").mkdir()
+        (root / "tool" / "helper.c").write_text(
+            "int helper(void) { return 1; }\n", encoding="utf-8"
+        )
+        with (root / "rebrew-project.toml").open("a", encoding="utf-8") as fh:
+            fh.write(
+                '\n[targets.tool]\nbinary = "tool.exe"\nmodule = "TOOL"\nreversed_dir = "tool"\n'
+            )
+        monkeypatch.chdir(root)
+        monkeypatch.setattr(app_main, "_CMAKE_CACHE_MIN_SOURCES", 1)
+        monkeypatch.setattr(sys, "argv", ["rebrew", "status", "--json", "--all-targets"])
+        calls: list[str] = []
+        real = collect.collect_status
+
+        def spy(cfg: Any, *args: Any, **kwargs: Any) -> Any:
+            calls.append(cfg.target_name)
+            return real(cfg, *args, **kwargs)
+
+        monkeypatch.setattr(collect, "collect_status", spy)
+        import rebrew.status.cli as status_cli
+
+        monkeypatch.setattr(status_cli, "collect_status", spy)
+        # Inputs written moments ago sit in the racy window, where entries
+        # never hit; treat them as aged so the second sweep can.
+        import rebrew.utils as utils
+
+        monkeypatch.setattr(utils, "is_racy_stat", lambda _mtime_ns: False)
+
+        def sweep() -> dict[str, Any]:
+            codes: list[object] = []
+            try:
+                app_main.main()
+            except SystemExit as exc:
+                codes.append(exc.code)
+            assert codes in ([], [0], [None])
+            targets: dict[str, Any] = json.loads(capsys.readouterr().out)["targets"]
+            return targets
+
+        cold = sweep()
+        assert sorted(calls) == ["game", "tool"]
+        assert cold["game"]["source_files"] == 4 and cold["tool"]["source_files"] == 1
+        calls.clear()
+        assert sweep() == cold
+        assert calls == []
+        (root / "tool" / "more.c").write_text("int more(void) { return 2; }\n", encoding="utf-8")
+        edited = sweep()
+        assert calls == ["tool"]
+        assert edited["tool"]["source_files"] == 2
+        assert edited["game"] == cold["game"]
+
     def test_unstamped_cache_entry_is_a_miss_not_a_hit(
         self,
         tmp_path: Path,
