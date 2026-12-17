@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.165.0] - 2026-12-17
+
+- **Fixed:** `rebrew library identify` (and `skeleton`, `binary imports` and the analysis op, which share `rebrew.naming.load_existing_vas`) no longer treats a library-header row keyed by another target's module as already recorded for the selected target, and skips retired rows. guild-rebrew's `Europa1400Gold_TL.exe` USER32 `AdjustWindowRectEx` thunk at 0x5ea9c0 was refused because `GOLD.0x005ea9c0` (`library_libc.h`) sits at the same address in the other binary. Rows in shared library modules (USER32, LIBCMT) still count for every target.
+
 - **Breaking:** Removed two public functions that nothing in Rebrew called: `rebrew.binsync.state.sync_key` (it returned `f"{kind}.{preset_module_key(module)}.0x{va:x}"`) and `rebrew.compare.reloc_diff.link_map_index` (parse link maps with `rebrew.data.ownership.parse_link_map`).
 - **Changed:** Removed 13 private helpers that nothing called (226 lines).
 - **Perf:** `rebrew verify` serves a cached RELOC row whose stored linked-image evidence no longer holds, instead of recompiling it on every run; a recompile could only report the same RELOC. On guild-rebrew this was 274 `server.dll` functions per warm `verify --all-targets`.

@@ -361,6 +361,43 @@ class TestExistingVas:
         )
         assert 0x401000 in il._existing_vas(cfg)
 
+    @pytest.mark.parametrize(("module", "gold_recorded"), [("GOLDTL", False), ("GOLD", True)])
+    def test_other_target_rows_do_not_block_this_target(
+        self, tmp_path: Path, module: str, gold_recorded: bool
+    ) -> None:
+        """A library-header row keyed by another target's module is that
+        target's binary; only shared library modules count for every target."""
+        import rebrew.library.identify as il
+
+        cfg = _cfg(tmp_path)
+        cfg.source_ext = ".c"
+        cfg.module = cfg.target_name = module
+        cfg.target_modules = {"GOLD", "GOLDTL"}
+        cfg.reversed_dir.mkdir(parents=True)
+        header = cfg.reversed_dir / "library_libc.h"
+        write_source(
+            header,
+            "\n// _copy_environ\n// GetDC\n\n",
+            encoding="utf-8",
+            metadata_fields={
+                "GOLD.0x5ea9c0": {
+                    "kind": "LIBRARY",
+                    "size": 103,
+                    "name": "copy_environ",
+                    "symbol": "_copy_environ",
+                },
+                "USER32.0x5eb000": {
+                    "kind": "LIBRARY",
+                    "size": 6,
+                    "name": "GetDC",
+                    "symbol": "GetDC",
+                },
+            },
+        )
+        existing = il._existing_vas(cfg)
+        assert (0x5EA9C0 in existing) is gold_recorded
+        assert 0x5EB000 in existing
+
     def test_scan_failure_propagates(self, tmp_path: Path, monkeypatch) -> None:
         """A failed existing-VA scan must not degrade to an empty set.
 

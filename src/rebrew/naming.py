@@ -27,6 +27,7 @@ lazy from rebrew.binary.analysis import capstone_handle, is_x86_padding_bytes
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.metadata.binding_history import retired_binding
 lazy from rebrew.metadata.bindings import (
     iter_source_bindings,
     min_valid_va_for,
@@ -1033,6 +1034,31 @@ def external_vas(
 # ---------------------------------------------------------------------------
 
 
+def _other_target_modules(cfg: ProjectConfig | None) -> frozenset[str]:
+    """Module keys of the configured targets other than *cfg*'s own."""
+    if cfg is None:
+        return frozenset()
+    own = preset_module_key(target_module(cfg))
+    modules = {preset_module_key(m) for m in getattr(cfg, "target_modules", None) or () if m}
+    return frozenset(modules - {own})
+
+
+def _foreign_or_retired(
+    entry: Any, other_targets: frozenset[str], function_entries: dict[Any, Any] | None
+) -> bool:
+    """Whether *entry* is another target's row or a retired binding.
+
+    Library modules (USER32, LIBCMT) are shared by every target; a row keyed
+    by another target's module describes that target's binary, whose VAs can
+    coincide with this one's.
+    """
+    module = getattr(entry, "module", "") or ""
+    if preset_module_key(module) in other_targets:
+        return True
+    row = function_entries.get((module, entry.va)) if function_entries is not None else None
+    return isinstance(row, dict) and retired_binding(row)
+
+
 def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> dict[int, str]:
     """Load VAs already covered by source files and library headers. Returns {va: rel_path}.
 
@@ -1062,6 +1088,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
         load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else None
     )
     floor = min_valid_va_for(cfg)
+    other_targets = _other_target_modules(cfg)
     tree = scan_files(src_path) if src_path.exists() else []
     project_root = getattr(cfg, "root", None)
     for cfile, entries in iter_source_bindings(
@@ -1101,7 +1128,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
                 project_root=project_root,
             )
             for entry in lib_entries:
-                if entry.va < floor:
+                if entry.va < floor or _foreign_or_retired(entry, other_targets, function_entries):
                     continue
                 existing[entry.va] = hfile.name
 
@@ -1114,7 +1141,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
         for entry in compiled_source_annotations(
             cfg, metadata=function_entries, include_evidence=False, skip_vas=existing.keys()
         ):
-            if entry.va < floor:
+            if entry.va < floor or _foreign_or_retired(entry, other_targets, function_entries):
                 continue
             existing[entry.va] = entry.filepath
 
