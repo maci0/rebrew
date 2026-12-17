@@ -2256,6 +2256,114 @@ def _run_build_locked(
                     error_exit(f"restore of {renamed[0].name} failed: {exc}", json_mode=json_mode)
 
 
+#: Linker options whose value is an output file. ``--relink`` points each at a
+#: temporary directory so probing never replaces the target's artifacts.
+_RELINK_OUTPUT_OPTIONS = (
+    "/out:",
+    "/implib:",
+    "/pdb:",
+    "/map:",
+    "-out:",
+    "-implib:",
+    "-pdb:",
+    "-map:",
+)
+
+
+def _quote_rsp_token(token: str) -> str:
+    return f'"{token}"' if any(ch.isspace() for ch in token) else token
+
+
+def _run_relink(link_txt: Path, exclude_object: str, json_mode: bool = False) -> str:
+    """Rerun CMake's link command for one target without *exclude_object*.
+
+    *link_txt* is ``<build>/CMakeFiles/<target>.dir/link.txt``; it runs from
+    ``<build>``, as CMake runs it. A response file naming the object is
+    replaced by a filtered copy, and every output option is redirected into
+    a temporary directory under ``<build>`` that is removed afterwards.
+    Removing a source from a CMake Makefile target instead rewrites the
+    target's ``flags.make``, which every object depends on, so the next
+    build recompiles all of them. Returns the combined linker output.
+    """
+    import shutil
+    import tempfile
+
+    try:
+        lines = [line for line in link_txt.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError as exc:
+        error_exit(f"cannot read --relink {link_txt}: {exc}", json_mode=json_mode)
+    if len(lines) != 1:
+        error_exit(
+            f"--relink {link_txt} holds {len(lines)} commands; expected one link command",
+            json_mode=json_mode,
+        )
+    try:
+        argv = safe_shlex_split(lines[0], raise_on_error=True)
+    except ValueError as exc:
+        error_exit(f"invalid link command in {link_txt}: {exc}", json_mode=json_mode)
+    build_dir = link_txt.resolve().parents[2]
+    scratch = Path(tempfile.mkdtemp(prefix=".rebrew-relink-", dir=build_dir))
+    try:
+        removed = 0
+        redirected = False
+        relinked: list[str] = []
+        for index, token in enumerate(argv):
+            lowered = token.lower()
+            option = next((o for o in _RELINK_OUTPUT_OPTIONS if lowered.startswith(o)), None)
+            if option is not None and len(token) > len(option):
+                name = Path(token[len(option) :].replace("\\", "/")).name
+                relinked.append(token[: len(option)] + str(scratch / name))
+                redirected = redirected or option.endswith("out:")
+                continue
+            if Path(token.replace("\\", "/")).name == exclude_object:
+                removed += 1
+                continue
+            rsp = build_dir / token[1:] if token.startswith("@") else None
+            if rsp is not None and rsp.is_file():
+                items = safe_shlex_split(rsp.read_text(encoding="utf-8"), raise_on_error=True)
+                kept = [
+                    item for item in items if Path(item.replace("\\", "/")).name != exclude_object
+                ]
+                if len(kept) != len(items):
+                    removed += len(items) - len(kept)
+                    copy = scratch / f"{index}-{rsp.name}"
+                    copy.write_text(
+                        " ".join(_quote_rsp_token(i) for i in kept) + "\n", encoding="utf-8"
+                    )
+                    relinked.append(f"@{copy}")
+                    continue
+            relinked.append(token)
+        if removed != 1:
+            error_exit(
+                f"--exclude-object {exclude_object} matched {removed} link inputs in {link_txt}; "
+                "expected exactly one",
+                json_mode=json_mode,
+            )
+        if not redirected:
+            error_exit(
+                f"--relink {link_txt} names no /out: option to redirect; refusing to "
+                "overwrite the target's output",
+                json_mode=json_mode,
+            )
+        try:
+            result: subprocess.CompletedProcess[str] = run_process_group(
+                relinked,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+                cwd=build_dir,
+            )
+        except subprocess.TimeoutExpired:
+            error_exit(f"relink timed out after 600s: {link_txt}", json_mode=json_mode)
+        except OSError as exc:
+            error_exit(f"cannot run the link command in {link_txt}: {exc}", json_mode=json_mode)
+        return result.stdout + result.stderr
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def build_data_definition(row: dict[str, typing.Any]) -> str:
     """One zero-initialised C definition for a managed data row.
 
@@ -2568,6 +2676,17 @@ def main(
     log: Path | None = typer.Option(
         None, "--log", help="Read linker output from this file instead of building/stdin"
     ),
+    relink: Path | None = typer.Option(
+        None,
+        "--relink",
+        help="CMake <build>/CMakeFiles/<target>.dir/link.txt to rerun without --exclude-object "
+        "(link only; outputs go to a temporary directory)",
+    ),
+    exclude_object: str | None = typer.Option(
+        None,
+        "--exclude-object",
+        help="With --relink: object file name to leave out of the link (e.g. symbol_stubs.c.obj)",
+    ),
     specials: Path | None = typer.Option(
         None, "--specials", help="TOML with forwarding stubs, BSS arrays, pad size, and exceptions"
     ),
@@ -2599,6 +2718,18 @@ def main(
     # metadata directory, which need not be the directory the command runs in.
     project_root = walk_up_to_root(root)
     metadata_dir = load_config(project_root).metadata_dir if project_root is not None else root
+    if (relink is None) != (exclude_object is None):
+        error_exit(
+            "--relink and --exclude-object must be given together",
+            json_mode=json_output,
+            kind="usage",
+        )
+    if relink is not None and (build_cmd or log is not None):
+        error_exit(
+            "--relink cannot be combined with --build-cmd or --log",
+            json_mode=json_output,
+            kind="usage",
+        )
     if dry_run and build_cmd:
         error_exit(
             "--dry-run cannot run --build-cmd; pass --log or pipe linker output instead",
@@ -2618,6 +2749,7 @@ def main(
         build_inputs = {
             "--build-cmd": build_cmd,
             "--log": log,
+            "--relink": relink,
             "--source-dir": source_dir,
             "--library-csv": library_csv,
             "--footer": footer,
@@ -2767,7 +2899,12 @@ def main(
             json_mode=json_output,
         )
 
-    if build_cmd:
+    if relink is not None and exclude_object is not None:
+        console.print(f"[dim]relinking without {exclude_object}: {relink}[/dim]")
+        linker_output = _run_relink(
+            relink if relink.is_absolute() else root / relink, exclude_object, json_output
+        )
+    elif build_cmd:
         console.print(f"[dim]building: {build_cmd}[/dim]")
         if exclude_file is not None and not exclude_file.is_absolute():
             exclude_file = root / exclude_file

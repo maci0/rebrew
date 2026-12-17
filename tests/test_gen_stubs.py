@@ -2227,3 +2227,105 @@ def test_build_root_lock_registry_releases_entries() -> None:
     with _build_root_thread_lock(root):
         pass
     assert str(root.resolve()) not in _BUILD_ROOT_LOCKS
+
+
+def _fake_cmake_link(
+    tmp_path: Path, *, objects: str = "a.obj stubs.c.obj b.obj"
+) -> tuple[Path, Path]:
+    """A CMake build dir whose link.txt runs a fake linker that records its inputs."""
+    build = tmp_path / "build"
+    target_dir = build / "CMakeFiles" / "app.dir"
+    target_dir.mkdir(parents=True)
+    (target_dir / "objects1.rsp").write_text(objects + "\n", encoding="utf-8")
+    linker = tmp_path / "fake_link.py"
+    linker.write_text(
+        "import json, pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "rsp = [pathlib.Path(a[1:]).read_text().split() for a in args if a.startswith('@')]\n"
+        "out = [a for a in args if a.lower().startswith('/out:')]\n"
+        "pathlib.Path(out[0][5:]).write_text('exe')\n"
+        "pathlib.Path('record.json').write_text(json.dumps({'args': args, 'rsp': rsp}))\n"
+        "print('a.obj : error LNK2001: unresolved external symbol _g_counter')\n"
+        "sys.exit(96)\n",
+        encoding="utf-8",
+    )
+    link_txt = target_dir / "link.txt"
+    link_txt.write_text(
+        f"{sys.executable} {linker} /nologo @CMakeFiles/app.dir/objects1.rsp "
+        "/out:app.exe /MAP:app.map\n",
+        encoding="utf-8",
+    )
+    return build, link_txt
+
+
+class TestRelink:
+    """``--relink`` reruns CMake's link without one object instead of rebuilding."""
+
+    def test_link_runs_without_the_object_and_keeps_outputs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        monkeypatch.chdir(tmp_path)
+        _write_src(tmp_path, "extern int g_counter;\n")
+        build, link_txt = _fake_cmake_link(tmp_path)
+        (build / "app.exe").write_text("real", encoding="utf-8")
+        result = CliRunner().invoke(
+            gen_stubs.app,
+            ["--relink", str(link_txt), "--exclude-object", "stubs.c.obj", "--json"],
+        )
+        assert result.exit_code == 0, result.output
+        assert "int g_counter = 0;" in (tmp_path / "src" / "symbol_stubs.c").read_text()
+        record = json.loads((build / "record.json").read_text())
+        assert record["rsp"] == [["a.obj", "b.obj"]]
+        out = next(a for a in record["args"] if a.startswith("/out:"))
+        assert ".rebrew-relink-" in out
+        assert any(a.startswith("/MAP:") and ".rebrew-relink-" in a for a in record["args"])
+        assert (build / "app.exe").read_text() == "real"
+        assert (
+            build / "CMakeFiles/app.dir/objects1.rsp"
+        ).read_text() == "a.obj stubs.c.obj b.obj\n"
+        assert not [p for p in build.iterdir() if p.name.startswith(".rebrew-relink-")]
+
+    @pytest.mark.parametrize("objects", ["a.obj b.obj", "stubs.c.obj x/stubs.c.obj"])
+    def test_object_must_match_exactly_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, objects: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        _write_src(tmp_path, "extern int g_counter;\n")
+        build, link_txt = _fake_cmake_link(tmp_path, objects=objects)
+        result = CliRunner().invoke(
+            gen_stubs.app,
+            ["--relink", str(link_txt), "--exclude-object", "stubs.c.obj", "--json"],
+        )
+        assert result.exit_code != 0
+        assert "expected exactly one" in result.output
+        assert not (build / "record.json").exists()
+
+    def test_link_without_out_option_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        build, link_txt = _fake_cmake_link(tmp_path)
+        link_txt.write_text(link_txt.read_text().replace("/out:app.exe ", ""), encoding="utf-8")
+        result = CliRunner().invoke(
+            gen_stubs.app,
+            ["--relink", str(link_txt), "--exclude-object", "stubs.c.obj", "--json"],
+        )
+        assert result.exit_code != 0
+        assert "no /out:" in result.output
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["--relink", "x/link.txt"],
+            ["--exclude-object", "s.obj"],
+            ["--relink", "l", "--exclude-object", "s", "--log", "f"],
+        ],
+    )
+    def test_option_combinations_are_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(gen_stubs.app, [*args, "--json"])
+        assert result.exit_code == 2, result.output

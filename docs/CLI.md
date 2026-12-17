@@ -5372,6 +5372,23 @@ link. Both restore afterward, also on failure. The unpatched file waits in
 `CMakeLists.txt.gen-stubs.orig`; after a killed run, the next run restores it
 and the `.off` TU before building.
 
+`--relink LINK_TXT --exclude-object NAME` reads the unresolved symbols from a
+link only, without changing the build. `LINK_TXT` is CMake's
+`<build>/CMakeFiles/<target>.dir/link.txt`; its single command runs from
+`<build>` with the input whose file name is `NAME` (for example
+`symbol_stubs.c.obj`) left out, directly or from a response file. `/out:`,
+`/implib:`, `/pdb:` and `/map:` are redirected into a temporary directory that
+is removed afterwards, so the target's artifacts stay unchanged. `NAME` must
+match exactly one input and the command must name an `/out:`. Removing the stub
+source from a Makefile-generator target instead rewrites that target's
+`flags.make`, which every object depends on, so the next build recompiles all
+of them; on guild-rebrew's GoldTL client the relink takes about 5 seconds.
+
+```bash
+rebrew build symbol-stubs --relink build/CMakeFiles/app.dir/link.txt \
+  --exclude-object symbol_stubs.c.obj --source-dir src --output stubs/symbol_stubs.c
+```
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--source-dir` | path | none | Directory of reversed sources (.c and .h extern decl scan) |
@@ -5380,6 +5397,8 @@ and the `.off` TU before building.
 | `--exclude-file` | path | none | With --build-cmd: temporarily rename this TU out of the build (.off) |
 | `--cmake-stub-var` | str | none | With --build-cmd: blank 'set(VAR "...")' in CMakeLists.txt for the build |
 | `--log` | path | none | Read linker output from this file instead of building/stdin |
+| `--relink` | path | none | CMake <build>/CMakeFiles/<target>.dir/link.txt to rerun without --exclude-object (link only; outputs go to a temporary directory) |
+| `--exclude-object` | str | none | With --relink: object file name to leave out of the link (e.g. symbol_stubs.c.obj) |
 | `--specials` | path | none | TOML with forwarding stubs, BSS arrays, pad size, and exceptions |
 | `--footer` | path | none | Text file appended verbatim (e.g. a _fltused marker) |
 | `--module` | str | none | Target module whose data rows decide read-only placement (default: every module; a name writable in any stays writable) |
