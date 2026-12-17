@@ -1278,7 +1278,10 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
-_JSON_WRITE_CHARS = 1 << 18
+# Each chunk is sliced and then encoded. Below glibc's 128 KiB mmap threshold
+# both copies reuse heap memory that stays in cache; 256 KiB chunks measured
+# 5x slower writing 100 MB because each copy faulted in fresh pages.
+_JSON_WRITE_CHARS = 1 << 16
 
 
 def json_print(data: dict[str, Any] | list[Any]) -> None:

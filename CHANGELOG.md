@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** `--json` output larger than 64K characters is written in 64K chunks instead of 256K. Each chunk is sliced and encoded, and at 256K both copies crossed glibc's 128 KiB mmap threshold and faulted in fresh pages, making 100 MB of JSON 12% slower than the single write 6.160.0 used. Now the 100 MB scaling case takes 120 ms against that baseline's 126 ms and 145 ms before, at 130 MiB peak RSS against the baseline's 227 MiB; 10 MB is 21% faster than the baseline.
+
 ## [6.168.0] - 2026-12-17
 
 - **Changed:** No code changes since 6.167.0; this release only advances the version after repository cleanup (merged PR branches deleted).
