@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.168.0] - 2026-12-17
+
+- **Changed:** No code changes since 6.167.0; this release only advances the version after repository cleanup (merged PR branches deleted).
+
 ## [6.167.0] - 2026-12-17
 
 - **Added:** `execution_backend = "host"` runs a pinned image's tools without a container. `rebrew toolchain host-import <profile>` unpacks the image's `/opt` tree from `--runtime docker|podman`, a saved `--archive` or a crane `--registry-image` into a cache keyed by the image config digest. Wine profiles run under `REBREW_HOST_WINE` (or `wine` on PATH) in a private per-image prefix; native profiles keep the vendored binary; other runtimes are refused. `SOURCE_DATE_EPOCH` is refused unless `REBREW_HOST_UNPINNED_CLOCK=1`. Host results get their own compile-cache identity. `rebrew build driver` supports it for CL, LINK, LIB and RC.
