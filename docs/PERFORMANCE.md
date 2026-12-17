@@ -23,8 +23,8 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 ## Warm data list and todo after 6.160.0
 
 Baseline `18499eca0` (6.160.0). Host: Ryzen 9 9950X (16 cores, 32 threads),
-123 GiB RAM, Linux 7.3.8-1-cachyos, CPython 3.15.2, LIEF 1.0.0, hyperfine
-2.0.0; load average near 3 from other sessions. Workload: a local clone of
+123 GiB RAM, Linux 7.3.8-1-cachyos, CPython 3.15.2, LIEF 1.0.0,
+hyperfine 2.0.0; load average near 3 from other sessions. Workload: a local clone of
 guild-rebrew at `576f5f944` (5,478 sources and headers, SQLite metadata) with
 its `original/` binaries, default target `Europa1400Gold_TL.exe`. Base and
 candidate ran from separate project copies and separate `XDG_CACHE_HOME`
@@ -43,7 +43,7 @@ shared `read_imports` table, which persists under
 outside a command scope keep the in-process memo alone.
 
 Medians of 15 runs after 3 warm-ups (σ in parentheses); instructions are
-user-space counts from hyperfine.
+user-space counts from the same runs.
 
 | Command | Wall ms base → new | Instructions (M) base → new | Peak RSS MB base → new |
 | --- | ---: | ---: | ---: |
@@ -57,8 +57,8 @@ with
 
 ```sh
 hyperfine -N -w 3 -r 15 --export-json data_list.json \
-  -n base "env -C $BASE_PROJECT XDG_CACHE_HOME=$BASE_XDG PYTHONPATH=$BASE_TREE/src .venv/bin/python -m rebrew data list --json" \
-  -n new  "env -C $NEW_PROJECT XDG_CACHE_HOME=$NEW_XDG .venv/bin/python -m rebrew data list --json"
+  -n base "env -u PYTHONOPTIMIZE -C $BASE_PROJECT XDG_CACHE_HOME=$BASE_XDG PYTHONPATH=$BASE_TREE/src .venv/bin/python -m rebrew data list --json" \
+  -n new  "env -u PYTHONOPTIMIZE -C $NEW_PROJECT XDG_CACHE_HOME=$NEW_XDG .venv/bin/python -m rebrew data list --json"
 ```
 
 and, for the `todo` miss, `--prepare "rm -f <project>/.rebrew/metadata-doc/todo.<target>_20_0.json"`
