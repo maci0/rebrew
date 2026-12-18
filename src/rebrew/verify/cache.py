@@ -1437,8 +1437,16 @@ def save_verify_cache(
                     cache_entries[key] = kept
 
         nullable = _NULLABLE_FIELDS
+        stored = _memoized_current_document(cache_path)
+        stored_rows = stored.get("entries") if stored is not None else None
+        if not isinstance(stored_rows, dict):
+            stored_rows = {}
         serialized_entries: dict[str, dict[str, Any]] = {}
         for k, raw_entry in cache_entries.items():
+            row_key = replace_lone_surrogates(str(k))
+            stored_row = stored_rows.get(row_key)
+            if not isinstance(stored_row, dict):
+                stored_row = None
             row_dict: dict[str, Any] = {}
             for name in entry_names:
                 if name in raw_entry:
@@ -1461,9 +1469,13 @@ def save_verify_cache(
                     row_dict[name] = replace_lone_surrogates(val)
                 elif type(val) in (int, float, bool):
                     row_dict[name] = val
+                elif stored_row is not None and stored_row.get(name) == val:
+                    # Equal to a value read back from TOML, so it holds no
+                    # None and no lone surrogate: sanitizing returns it unchanged.
+                    row_dict[name] = val
                 else:
                     row_dict[name] = toml_document(val)
-            serialized_entries[replace_lone_surrogates(str(k))] = row_dict
+            serialized_entries[row_key] = row_dict
         cache_dict: dict[str, Any] = {
             "version": CACHE_VERSION,
             "compiler_hash": replace_lone_surrogates(current_compiler_hash),
@@ -1473,7 +1485,6 @@ def save_verify_cache(
         }
         if cfg.target_name is not None:
             cache_dict["target"] = replace_lone_surrogates(str(cfg.target_name))
-        stored = _memoized_current_document(cache_path)
         if stored is not None and _same_document(cache_dict, stored):
             # A warm run re-measures every verdict unchanged: skip
             # serializing and rewriting the file (25 MB for one guild target).

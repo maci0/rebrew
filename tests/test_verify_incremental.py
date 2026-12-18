@@ -1708,6 +1708,41 @@ class TestIncrementalVerify:
         assert reread is not None
         assert reread["entries"]["0x00002000"]["status"] == "RELOC"
 
+    def test_unchanged_nested_rows_skip_sanitizing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Nested values equal to the stored row are reused; changed ones still drop None."""
+        import rebrew.verify.cache as cache_mod
+
+        monkeypatch.setattr(cache_mod, "is_racy_stat", lambda _ns: False)
+        cfg = _make_cfg(tmp_path)
+        entries, results = _func_b_row(cfg)
+        binding = {"offset": 1, "symbol": "_g", "status": "VALIDATED"}
+        results = [{**results[0], "relocation_bindings": [binding]}]
+        cache_path = cfg.root / ".rebrew" / "verify_cache.toml"
+        save_verify_cache(cache_path, cfg, results, entries)
+        original = cache_path.read_bytes()
+        load_verify_cache_raw(cfg, isolate=False)
+
+        calls: list[object] = []
+        real = cache_mod.toml_document
+
+        def counting(payload: object) -> object:
+            calls.append(payload)
+            return real(payload)
+
+        monkeypatch.setattr(cache_mod, "toml_document", counting)
+        save_verify_cache(cache_path, cfg, results, entries)
+        assert calls == []
+        assert cache_path.read_bytes() == original
+
+        changed = [{**results[0], "relocation_bindings": [{**binding, "bound_va": None}]}]
+        save_verify_cache(cache_path, cfg, changed, entries)
+        assert calls
+        reread = load_verify_cache_raw(cfg, isolate=False)
+        assert reread is not None
+        assert reread["entries"]["0x00002000"]["relocation_bindings"] == [binding]
+
     def test_only_changed_files_are_recompiled(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

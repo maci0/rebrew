@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** `save_verify_cache` keeps a nested row value (such as `relocation_bindings`) as-is when it equals the stored row's value, instead of TOML-sanitizing every nested value before the unchanged-document check. Values that differ are still sanitized. Warm `verify --all-targets` on guild-rebrew: 62.5 to 58.0 billion user-space instructions.
 - **Perf:** `contained_path` resolves the join base once and checks it as the first root, instead of resolving it again for containment. Warm `verify --all-targets` on guild-rebrew: 63.0 to 62.5 billion user-space instructions.
 - **Perf:** On POSIX, `verify` derives each row's project-relative `source` from the resolved path strings instead of `PurePath.is_relative_to` / `relative_to`; other platforms keep pathlib. Warm `verify --all-targets` on guild-rebrew: 66.4 to 62.9 billion user-space instructions.
 - **Perf:** `library_inventory_bindings` checks each stored header path on disk once per call instead of up to twice per LIBRARY row; on guild-rebrew thousands of rows name a few dozen headers. Warm `verify --all-targets`: 70.3 to 66.2 billion user-space instructions.
