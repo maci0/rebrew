@@ -2590,7 +2590,10 @@ facts across processes without loading LIEF. Only layout facts are cached;
 binary data reads still go through the target file. `rebrew data list` and `rebrew todo` share the
 scope, and the PE import table persists beside the layouts under
 `$XDG_CACHE_HOME/rebrew/pe-imports/` with the same key fields and checks (the
-import reader's source replaces the layout extractor's).
+import reader's source replaces the layout extractor's). The PE import-address-table
+slot set persists in the same directory (`<path hash>.iat`) with the layout key
+fields; `rebrew verify` reads it once per target before starting workers, so a
+warm run loads no LIEF for reloc masking.
 
 ## Metadata-backed inventories (2026-10-18)
 

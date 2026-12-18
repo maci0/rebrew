@@ -161,3 +161,40 @@ class TestPeLayoutCache:
             entry.write_bytes(data.replace(b"4198400", b"4198401"))
         assert _load_in_process(monkeypatch, binary) == (True, before)
         assert _load_in_process(monkeypatch, binary) == (False, before)
+
+
+class TestPersistedIatSlots:
+    def test_a_later_process_reads_slots_without_lief(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.formats import binary_loader
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        binary = _write_binary(tmp_path / "game.exe")
+        binary_loader.clear_binary_cache()
+        with binary_loader.cache_pe_layouts():
+            scanned = binary_loader.iat_slot_vas(binary)
+        assert scanned
+        binary_loader.clear_binary_cache()
+
+        def _refuse() -> None:
+            raise AssertionError("LIEF imported for a persisted IAT")
+
+        monkeypatch.setattr(binary_loader, "_quiet_lief", _refuse)
+        with binary_loader.cache_pe_layouts():
+            assert binary_loader.iat_slot_vas(binary) == scanned
+
+    def test_changed_bytes_rescan(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.formats import binary_loader
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        binary = _write_binary(tmp_path / "game.exe")
+        binary_loader.clear_binary_cache()
+        with binary_loader.cache_pe_layouts():
+            binary_loader.iat_slot_vas(binary)
+        _write_binary(binary, text_va=0x2000)
+        binary_loader.clear_binary_cache()
+        with binary_loader.cache_pe_layouts():
+            second = binary_loader.iat_slot_vas(binary)
+        binary_loader.clear_binary_cache()
+        assert second == binary_loader.iat_slot_vas(binary)

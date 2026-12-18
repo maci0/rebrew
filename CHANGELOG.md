@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** The PE import-address-table slot set persists beside the PE layouts (`$XDG_CACHE_HOME/rebrew/pe-layout/<path hash>.iat`, same key fields and checksum), and `rebrew verify` reads it once per target before starting workers instead of loading LIEF to scan the imports. Warm `verify --all-targets` on guild-rebrew: 90.8 to 89.3 billion user-space instructions.
 - **Perf:** `entry_fingerprint` passes the path `contained_path` already resolved to the source-body memo instead of resolving it again. Warm `verify --all-targets` on guild-rebrew: 91.0 to 90.6 billion user-space instructions.
 - **Perf:** The `rebrew todo --json` fast path enables the persisted PE layout cache, as the regular `todo` command already did, instead of parsing the target binary with LIEF on every run. Warm `rebrew todo --json` on guild-rebrew: 7.92 to 5.92 billion user-space instructions.
 - **Perf:** The persisted PE layout cache keys on the name of LIEF's `dist-info` directory, read beside the `lief` package, instead of `importlib.metadata.version("lief")`, which scans every `sys.path` entry (0.5 ms against 8.5 ms per process). Warm `rebrew status` on guild-rebrew: 6.13 to 6.10 billion user-space instructions. Layouts cached under the old key are parsed once again.

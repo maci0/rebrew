@@ -91,6 +91,7 @@ lazy from rebrew.compiler.compile import (
 )
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
+lazy from rebrew.formats.binary_loader import cache_pe_layouts, iat_slot_vas
 lazy from rebrew.matching.semantics import EFFECTIVE_MATCH_NOTE, is_effective_match
 lazy from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_source_bindings
 lazy from rebrew.metadata.document import canonical_va_key
@@ -1673,6 +1674,12 @@ def main(
     )
     if check_functions:
         with include_closure_cache(cfg.root / ".rebrew" / "include-closures.json"):
+            target_binary = getattr(cfg, "target_binary", None)
+            if target_binary and Path(target_binary).is_file():
+                # Workers read the per-process memo; fill it here, where the
+                # persisted PE cache applies, so no worker scans with LIEF.
+                with cache_pe_layouts():
+                    iat_slot_vas(target_binary)
             batch = run_batch(
                 cfg,
                 full=full,

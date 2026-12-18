@@ -1636,6 +1636,61 @@ def parse_exports(binary_path: Path) -> list[str]:
     return sorted(set(exports))
 
 
+def _iat_cache_input(path: Path, size: int) -> tuple[Path, list[str], bytes] | None:
+    """Persisted IAT-slot entry, key and the hashed bytes of a PE, else None."""
+    from rebrew import __version__
+
+    try:
+        with path.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                return None
+            stream.seek(0)
+            data = stream.read(size + 1)
+        if len(data) != size:
+            return None
+        key = [
+            hashlib.sha256(data).hexdigest(),
+            _lief_distribution_identity(),
+            __version__,
+            _extractor_identity(),
+            "iat",
+        ]
+    except OSError, importlib.metadata.PackageNotFoundError:
+        return None
+    cache = xdg_cache_home() / "rebrew" / "pe-layout"
+    entry = cache / (hashlib.sha256(os.fsencode(resolved_path(path))).hexdigest() + ".iat")
+    return entry, key, data
+
+
+def _read_iat_slots(entry: Path, key: list[str]) -> frozenset[int] | None:
+    """Decode a complete, checksummed IAT-slot entry for *key*, else None."""
+    try:
+        with entry.open("rb") as stream:
+            blob = stream.read(_PE_LAYOUT_CACHE_LIMIT + 1)
+        checksum, payload = blob[:32], blob[32:]
+        if len(blob) > _PE_LAYOUT_CACHE_LIMIT or checksum != hashlib.sha256(payload).digest():
+            return None
+        stored_key, slots = msgspec.json.decode(payload)
+        if stored_key != key or not isinstance(slots, list):
+            return None
+        if not all(type(va) is int and va > 0 for va in slots):
+            return None
+        return frozenset(slots)
+    except OSError, ValueError, TypeError:
+        return None
+
+
+def _store_iat_slots(entry: Path, key: list[str], slots: frozenset[int]) -> None:
+    """Persist *slots* under *key*; a failed write only costs the next process a scan."""
+    payload = msgspec.json.encode([key, sorted(slots)])
+    if len(payload) + 32 > _PE_LAYOUT_CACHE_LIMIT:
+        return
+    with contextlib.suppress(OSError):
+        atomic_write_bytes(
+            entry, hashlib.sha256(payload).digest() + payload, mode=0o600, durable=False
+        )
+
+
 def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
     """Absolute VAs of the PE import-address-table slots, or ``frozenset()``.
 
@@ -1682,12 +1737,22 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         if cached is not None:
             _iat_slot_cache[cache_key] = _iat_slot_cache.pop(cache_key)
             return cached
+    stored = _iat_cache_input(path, fsize) if persistent_pe_caches() else None
+    if stored is not None and (slots := _read_iat_slots(*stored[:2])) is not None:
+        with _iat_slot_lock:
+            _iat_slot_cache[cache_key] = slots
+            while len(_iat_slot_cache) > _IAT_SLOT_CACHE_MAX:
+                _iat_slot_cache.pop(next(iter(_iat_slot_cache)))
+        return slots
     try:
         lief = _quiet_lief()
 
+        # Scan the bytes the persisted key hashed, so a rewrite during the
+        # scan cannot store another image's slots under this digest.
+        source = io.BytesIO(stored[2]) if stored is not None else str(path)
         if not lief.is_pe(str(path)):
             return frozenset()
-        pe = lief.PE.parse(str(path))
+        pe = lief.PE.parse(source)
         if pe is None:
             # Same degrade as the except path: empty slots disable IAT reloc
             # masking. Cache the empty set so the warning fires once per
@@ -1710,6 +1775,8 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
                     # LIEF reports the IAT slot as an RVA; canonicalize.
                     out.add(va + image_base)
             frozen = frozenset(out)
+            if stored is not None:
+                _store_iat_slots(*stored[:2], frozen)
         with _iat_slot_lock:
             _iat_slot_cache[cache_key] = frozen
             while len(_iat_slot_cache) > _IAT_SLOT_CACHE_MAX:
