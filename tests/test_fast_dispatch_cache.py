@@ -285,3 +285,23 @@ class TestFastDispatchCaches:
         assert broken is not None and len(broken) == 5
         assert broken[:4] == aged[:4]
         assert broken[4] == "unreadable" or isinstance(broken[4], str)
+
+
+class TestFastTodoPeLayoutCache:
+    def test_fast_todo_enables_the_pe_layout_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.app.main as app_main
+        from rebrew.formats.binary_loader import persistent_pe_caches
+
+        monkeypatch.chdir(tmp_path)
+        seen: list[bool] = []
+
+        def _record(*_args: object) -> bool:
+            seen.append(persistent_pe_caches())
+            return True
+
+        monkeypatch.setattr(app_main, "_fast_todo_json", _record)
+        assert app_main._fast_dispatch(["todo", "--json"]) is True
+        assert seen == [True]
+        assert persistent_pe_caches() is False

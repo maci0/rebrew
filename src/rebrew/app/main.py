@@ -3430,12 +3430,14 @@ def _fast_dispatch(argv: list[str]) -> bool:
             i += 1
 
         def _run_todo() -> None:
-            if (
-                json_output
-                and not all_targets
-                and _fast_todo_json(count, offset, fields, category, target)
-            ):
-                return
+            if json_output and not all_targets:
+                # As ``rebrew.todo.cli``: the PE layout cache spares a LIEF parse.
+                cache_pe_layouts = _load_cmd_main(
+                    "rebrew.formats.binary_loader", "cache_pe_layouts"
+                )
+                with cache_pe_layouts():
+                    if _fast_todo_json(count, offset, fields, category, target):
+                        return
             _load_cmd_main("rebrew.todo.cli")(
                 count=count,
                 offset=offset,
