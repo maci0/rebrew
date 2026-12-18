@@ -1729,7 +1729,7 @@ _INCLUDE_CLOSURE_MEMO_MAX_BYTES = 32 * BYTES_PER_MIB
 _include_closure_memo_chars = 0
 _INCLUDE_CLOSURE_LOCK = threading.Lock()
 
-_INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, _Closure]] | None] = ContextVar(
+_INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, Any]] | None] = ContextVar(
     "_INCLUDE_CLOSURE_DISK", default=None
 )
 #: Serializes the read-merge-write at persist: concurrent ``status`` runs
@@ -1836,7 +1836,7 @@ def include_closure_cache(path: Path) -> Generator[None]:
 
     entries: dict[str, Any] = _read_entries()
 
-    used: dict[str, _Closure] = {}
+    used: dict[str, Any] = {}
     token = _INCLUDE_CLOSURE_DISK.set((entries, used))
     try:
         yield
@@ -3422,6 +3422,32 @@ def header_dependency_hash(
     return digest
 
 
+def _persisted_include_specs(text: str) -> tuple[tuple[str, str], ...]:
+    """:func:`include_specs` of *text*, reused across runs through the closure sidecar.
+
+    Entries are keyed ``specs:<sha256 of text>``; the sidecar's version stamp
+    covers this module's source, so a scanner change retires them.
+    """
+    disk = _INCLUDE_CLOSURE_DISK.get()
+    if disk is None:
+        return tuple(include_specs(text))
+    entries, used = disk
+    key = "specs:" + hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    with _INCLUDE_CLOSURE_DISK_LOCK:
+        raw = entries.get(key)
+    if isinstance(raw, list) and all(
+        type(item) is list and len(item) == 2 and type(item[0]) is str and type(item[1]) is str
+        for item in raw
+    ):
+        with _INCLUDE_CLOSURE_DISK_LOCK:
+            used[key] = raw
+        return tuple((kind, name) for kind, name in raw)
+    specs = tuple(include_specs(text))
+    with _INCLUDE_CLOSURE_DISK_LOCK:
+        used[key] = [[kind, name] for kind, name in specs]
+    return specs
+
+
 def _header_dependency_hash_with_closure(
     source_content: str,
     source_dir: str | None,
@@ -3436,7 +3462,7 @@ def _header_dependency_hash_with_closure(
         None
     )
     if dep_cache is not None:
-        specs = tuple(include_specs(source_content))
+        specs = _persisted_include_specs(source_content)
         if not any(kind == "nonliteral" for kind, _ in specs):
             dep_key = (specs, source_dir, inc_tuple, flags_style)
             with _CALL_WALK_CACHE_LOCK:

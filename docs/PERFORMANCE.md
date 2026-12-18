@@ -1934,7 +1934,10 @@ Two persistent caches are keyed by release and by the source of their
 producing code, since a development install keeps one release across commits:
 `.rebrew/include-closures.json` (compiler `cache.py` and `utils.py`) and the PE
 layouts (`formats/binary_loader.py`, `formats/binary_model.py`). The first run
-after such a change rebuilds them.
+after such a change rebuilds them. The include-closure sidecar also keeps each
+source's `#include` spellings under `specs:<sha256 of text>`, so the
+dependency-hash dedupe reads them instead of masking comments again (warm
+`verify --all-targets` on guild-rebrew: 55.0 to 52.2 billion instructions).
 
 Remaining warm cost: closure validation (header re-reads, shadow and
 missing-include probes, about 1.8 G by subtraction), per-source override keys,

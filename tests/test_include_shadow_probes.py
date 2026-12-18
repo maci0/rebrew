@@ -116,6 +116,29 @@ class TestPersistentIncludeClosures:
         assert len(decodes) == 1
         cache.clear_include_closure_memo()
 
+    def test_include_specs_persist_across_scopes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
+        cache.clear_include_closure_memo()
+        path = tmp_path / "closures.json"
+        text = '/* c */\n#include "a.h"\n#include <b.h>\nint f(void);\n'
+        with cache.include_closure_cache(path):
+            first = cache._persisted_include_specs(text)
+        assert first == (("quote", "a.h"), ("angle", "b.h"))
+
+        def refuse(_text: str) -> object:
+            raise AssertionError("rescanned")
+
+        cache._include_specs_memo.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(cache, "_scan_include_specs", refuse)
+            with cache.include_closure_cache(path):
+                assert cache._persisted_include_specs(text) == first
+        with cache.include_closure_cache(path):
+            assert cache._persisted_include_specs(text + '#include "c.h"\n')[-1] == ("quote", "c.h")
+        cache.clear_include_closure_memo()
+
     def test_unreadable_memo_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
