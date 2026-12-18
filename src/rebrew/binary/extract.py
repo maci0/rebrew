@@ -57,7 +57,7 @@ def detect_reversed_vas(src_dir: Path, cfg: ProjectConfig | None = None) -> set[
         return set()
     return {
         entry.va
-        for entry in scan_reversed_dir(src_dir, cfg=cfg)
+        for entry in scan_reversed_dir(src_dir, cfg=cfg, similarity=False)
         # GLOBAL/DATA are data symbols. A `STUB` row is a pre-skeleton
         # placeholder (no body, no SIZE), so it stays an extract candidate.
         if entry.is_function and entry.kind != "STUB"

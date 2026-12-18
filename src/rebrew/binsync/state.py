@@ -435,7 +435,7 @@ def index_local_and_catalog(cfg: ProjectConfig) -> tuple[dict[int, object], dict
     callers can surface them (stub-able / new-in-BinSync) without overwriting
     annotations; it carries only the size, the one property callers read.
     """
-    local_entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg)
+    local_entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
     local_by_va: dict[int, object] = {}
     for e in local_entries:
         va = getattr(e, "va", None)

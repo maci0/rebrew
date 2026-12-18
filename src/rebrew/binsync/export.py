@@ -448,7 +448,7 @@ def export_state(
 
     """
     user = resolve_user(cfg, outdir, user)
-    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg)
+    entries = scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
     # Optional module filter applies to both annotations and catalog entries
     if module is not None:
         entries = [e for e in entries if getattr(e, "module", "") == module]

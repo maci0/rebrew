@@ -1050,7 +1050,7 @@ def _findings(
         binary_info = load_binary(cfg.target_binary)
     except Exception as exc:
         binary_error = exc
-    for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg):
+    for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False):
         module = getattr(entry, "module", "") or ""
         address = getattr(entry, "va", None)
         if not module or address is None:

@@ -383,7 +383,7 @@ def execute_sync(
 
         entries = [
             e if isinstance(e, dict) else e.to_dict()
-            for e in scan_reversed_dir(cfg.reversed_dir, cfg=cfg)
+            for e in scan_reversed_dir(cfg.reversed_dir, cfg=cfg, similarity=False)
         ]
         structural_ops += build_bookmark_commands(entries, program_path)
 
