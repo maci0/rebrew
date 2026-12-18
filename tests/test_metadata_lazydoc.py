@@ -326,6 +326,20 @@ def test_loads_copies_the_records_of_a_recent_split(
 
 
 @pytest.mark.usefixtures("no_parsed_records")
+def test_loads_without_copy_shares_the_split_records(
+    store: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parse_roundtrip(store)
+    parsed = _parsed_texts(monkeypatch)
+    shared = lazydoc.loads(store, copy=False)
+    assert parsed == []
+    assert shared == tomllib.loads(store)
+    assert list(shared) == list(tomllib.loads(store))
+    assert lazydoc.loads(store, copy=False)["GAME.0x00001000"] is shared["GAME.0x00001000"]
+    assert lazydoc.loads(store)["GAME.0x00001000"] is not shared["GAME.0x00001000"]
+
+
+@pytest.mark.usefixtures("no_parsed_records")
 def test_loads_parses_a_document_no_write_split(
     store: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

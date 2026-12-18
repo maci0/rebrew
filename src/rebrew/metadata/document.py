@@ -964,12 +964,15 @@ def load_metadata_doc(
             )
             parsed[:] = [rows]
 
-        if isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
+        if type(store) is RoutedStore:
+            store.read(description, validate=validate, clone=False, share=True)
+        elif isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
             store.read(description, validate=validate, clone=False)
         else:
             store.read(description, validate=validate)
     result = parsed[0] if parsed else {}
-    # RoutedStore and SqliteStore parse fresh rows; a class declaring
+    # SqliteStore parses fresh rows and RoutedStore shares read-only split
+    # values that the published cache only hands out read-only; a class declaring
     # detaches_validated_rows=True (TomlStore) clones members before
     # validating the final view. Check the concrete class dict so a subclass
     # overriding read() stays protected.

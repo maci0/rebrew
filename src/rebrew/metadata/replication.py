@@ -1066,8 +1066,13 @@ class RoutedStore:
         validate: Validator | None = None,
         roundtrip: bool = False,
         clone: bool = True,
+        share: bool = False,
     ) -> dict[str, Any]:
-        """Winning replica document as a dict; untracked keys read their backend."""
+        """Winning replica document as a dict; untracked keys read their backend.
+
+        With *share*, record values from a recent split are shared, not copied
+        (:func:`lazydoc.loads` ``copy=False``); the caller must not mutate them.
+        """
         direct = self._untracked_store()
         if direct is not None:
             if type(direct) is TomlStore or isinstance(direct, SqliteStore):
@@ -1080,7 +1085,7 @@ class RoutedStore:
             return {}
         if roundtrip:
             return parse_roundtrip(record.content, validate)
-        doc = lazydoc.loads(record.content)
+        doc = lazydoc.loads(record.content, copy=not share)
         if validate is not None:
             validate(doc)
         return doc

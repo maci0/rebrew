@@ -473,12 +473,14 @@ def _records(preamble: str, chunks: list[_Chunk]) -> Split | None:
     return preamble, head, tuple(records)
 
 
-def loads(text: str) -> dict[str, Any]:
+def loads(text: str, *, copy: bool = True) -> dict[str, Any]:
     """``tomllib.loads(text)``, copied from :func:`split_records` when it split *text* recently.
 
     A store write splits its new text (for the replication digest or its own
     parse), so the reads of the version it wrote copy record values instead of
-    parsing the whole document.  The result is the caller's to mutate.
+    parsing the whole document.  The result is the caller's to mutate.  With
+    ``copy=False`` a recent split's record values are shared, not copied:
+    only the top-level dict is the caller's, and the values must stay read-only.
     """
     split = None
     if len(text) >= LAZY_MIN_CHARS:
@@ -490,6 +492,10 @@ def loads(text: str) -> dict[str, Any]:
     if split is None:
         return rendered_toml.loads(text)
     _preamble, head, records = split
+    if not copy:
+        doc = dict(head)
+        doc.update((key, value) for key, _raw, value in records)
+        return doc
     doc = {key: clone_plain(value) for key, value in head.items()}
     for key, _raw, value in records:
         doc[key] = clone_plain(value)
