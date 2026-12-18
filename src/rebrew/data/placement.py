@@ -216,7 +216,7 @@ def private_data_symbols(
                 add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
-        parsed = parse_archive(str(archive))
+        parsed = parse_archive(str(archive), allow_omf=True)
         try:
             for member, body in parsed:
                 name = fold_ident(PureWindowsPath(member).name)

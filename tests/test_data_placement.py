@@ -246,7 +246,9 @@ def test_private_symbol_selection_keeps_map_order_and_collisions(
     ]
     monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _, **_kw: rows)
     monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {"crt": "lib"})
-    monkeypatch.setattr("rebrew.formats.archives.parse_archive", lambda _: [("m.obj", b"member")])
+    monkeypatch.setattr(
+        "rebrew.formats.archives.parse_archive", lambda _, **_kw: [("m.obj", b"member")]
+    )
     monkeypatch.setattr(
         "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
     )
@@ -326,3 +328,29 @@ def test_private_symbols_read_windows_spelled_compile_commands(
         "private": 10
     }
     assert seen == [b"object"]
+
+
+def test_private_symbols_read_omf_archives_without_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.data.placement import private_data_symbols
+
+    def record(kind: int, payload: bytes) -> bytes:
+        body = payload + b"\x00"
+        return bytes([kind]) + struct.pack("<H", len(body)) + body
+
+    module = record(0x80, b"\x05demo1") + record(0x8A, b"\x00")
+    archive = tmp_path / "cw32i.lib"
+    archive.write_bytes(
+        b"\xf0\x0d\x00" + bytes(13) + module + bytes(-len(module) % 16) + b"\xf1\x00\x00"
+    )
+    map_path = tmp_path / "built.map"
+    map_path.write_text("map", encoding="utf-8")
+    rows = [SimpleNamespace(object="", member="demo1", library="cw32i.lib", name="d", va=3)]
+    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _, **_kw: rows)
+    monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {"cw32i": archive})
+    monkeypatch.setattr(
+        "rebrew.formats.binary_loader.load_binary",
+        lambda _: SimpleNamespace(format="pe", sections={}),
+    )
+    assert private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", map_path) == {}

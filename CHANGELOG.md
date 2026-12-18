@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** `verify --data` reads Borland OMF libraries in `external_libs` instead of aborting with "OMF library unsupported here". OMF members supply no private data-symbol evidence ([#127](https://github.com/maci0/rebrew/issues/127)).
+
 ## [6.169.0] - 2026-12-18
 
 - **Perf:** `iter_sources` reuses `Path` objects from the file scan. Warm `verify --all-targets --json` on guild-rebrew used 48.53 billion user-space instructions, down from 49.29 billion.
