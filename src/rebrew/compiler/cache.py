@@ -1743,6 +1743,11 @@ _INCLUDE_CLOSURE_PERSIST_LOCK = threading.Lock()
 #: then-store into them; without this lock free-threaded builds race those
 #: dicts the same way the memo above needed :data:`_INCLUDE_CLOSURE_LOCK`.
 _INCLUDE_CLOSURE_DISK_LOCK = threading.Lock()
+#: The last decoded include-closure sidecar, keyed by path, resolver version
+#: and body SHA-256, so ``verify --all-targets`` decodes it once per process
+#: rather than once per target. Holds one document.
+_INCLUDE_CLOSURE_DECODED: dict[tuple[str, bytes, bytes], dict[str, Any]] = {}
+_INCLUDE_CLOSURE_DECODED_LOCK = threading.Lock()
 
 
 def clear_include_closure_memo() -> None:
@@ -1753,7 +1758,7 @@ def clear_include_closure_memo() -> None:
     that must time the scan, not its hit) needs this. Also drops the
     folded-children directory index the scan walks through, the per-header
     content-digest memo, the reached-header dependency digest LRU, and the
-    content-addressed time-macro memo: leaving any of those warm makes a
+    content-addressed time-macro memo, and the decoded closure sidecar: leaving any of those warm makes a
     re-scan after this clear run at hit speed on its second sample, still
     not the cold cost.
     """
@@ -1768,6 +1773,8 @@ def clear_include_closure_memo() -> None:
     with _HEADER_DIGEST_LOCK:
         _HEADER_DIGEST_MEMO.clear()
     _HEADER_DIGESTS.clear()
+    with _INCLUDE_CLOSURE_DECODED_LOCK:
+        _INCLUDE_CLOSURE_DECODED.clear()
     with _HEADER_TIME_MACRO_LOCK:
         _HEADER_TIME_MACRO_CACHE.clear()
 
@@ -1805,10 +1812,20 @@ def include_closure_cache(path: Path) -> Generator[None]:
                 raw = stream.read(_INCLUDE_CLOSURE_MEMO_MAX_BYTES + 1)
             if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
                 stamp, checksum, body = raw.split(b"\n", 2)
-                if stamp == version and checksum == hashlib.sha256(body).hexdigest().encode():
+                digest = hashlib.sha256(body).hexdigest().encode()
+                if stamp == version and checksum == digest:
+                    memo_key = (str(path), version, digest)
+                    with _INCLUDE_CLOSURE_DECODED_LOCK:
+                        known = _INCLUDE_CLOSURE_DECODED.get(memo_key)
+                    if known is not None:
+                        # A shallow copy: a scope replaces values, never edits them.
+                        return dict(known)
                     decoded = msgspec.json.decode(body)
                     if isinstance(decoded, dict):
-                        return decoded
+                        with _INCLUDE_CLOSURE_DECODED_LOCK:
+                            _INCLUDE_CLOSURE_DECODED.clear()
+                            _INCLUDE_CLOSURE_DECODED[memo_key] = decoded
+                        return dict(decoded)
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, RecursionError) as exc:

@@ -84,6 +84,38 @@ class TestPersistentIncludeClosures:
             used["k"] = entry
         assert not path.exists()
 
+    def test_repeated_scopes_decode_the_sidecar_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hashlib
+
+        import msgspec
+
+        monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
+        cache.clear_include_closure_memo()
+        path = tmp_path / "closures.json"
+        body = msgspec.json.encode({"k": [["a.h"], False, [], [], []]})
+        path.write_bytes(
+            b"test-version\n" + hashlib.sha256(body).hexdigest().encode() + b"\n" + body
+        )
+        decodes: list[bytes] = []
+        real_decode = msgspec.json.decode
+
+        def _counting(raw: bytes) -> object:
+            decodes.append(raw)
+            return real_decode(raw)
+
+        monkeypatch.setattr(msgspec.json, "decode", _counting)
+        for _ in range(3):
+            with cache.include_closure_cache(path):
+                disk = cache._INCLUDE_CLOSURE_DISK.get()
+                assert disk is not None
+                entries, _used = disk
+                assert entries == {"k": [["a.h"], False, [], [], []]}
+                entries["k"] = (("a.h",), False, (), (), ())
+        assert len(decodes) == 1
+        cache.clear_include_closure_memo()
+
     def test_unreadable_memo_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
