@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** `entry_fingerprint` passes the path `contained_path` already resolved to the source-body memo instead of resolving it again. Warm `verify --all-targets` on guild-rebrew: 91.0 to 90.6 billion user-space instructions.
 - **Perf:** The `rebrew todo --json` fast path enables the persisted PE layout cache, as the regular `todo` command already did, instead of parsing the target binary with LIEF on every run. Warm `rebrew todo --json` on guild-rebrew: 7.92 to 5.92 billion user-space instructions.
 - **Perf:** The persisted PE layout cache keys on the name of LIEF's `dist-info` directory, read beside the `lief` package, instead of `importlib.metadata.version("lief")`, which scans every `sys.path` entry (0.5 ms against 8.5 ms per process). Warm `rebrew status` on guild-rebrew: 6.13 to 6.10 billion user-space instructions. Layouts cached under the old key are parsed once again.
 - **Perf:** `update_statuses_batch` first applies each update to a copy of its row from the read-only load, and returns without the lock or the editable parse when no row would change. Warm `rebrew verify` records unchanged verdicts this way for every target. Warm `verify --all-targets` on guild-rebrew: 113 to 91 billion user-space instructions.

@@ -190,8 +190,9 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
     except OSError:
         return None
     try:
+        # contained_path already returned the resolved path.
         source_bytes, source_digest = _source_body(
-            str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
+            str(filepath), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
         )
     except OSError:
         return None
