@@ -55,9 +55,24 @@ _SPLITS: OrderedDict[tuple[int, str], Split] = OrderedDict()
 _SPLITS_MAX = 4
 
 
+#: The last few ``(text, key)`` pairs, matched by identity: one process asks
+#: for the key of the same cached replica text once per read.
+_SPLIT_KEYS: list[tuple[str, tuple[int, str]]] = []
+_SPLIT_KEYS_MAX = 4
+_SPLIT_KEYS_LOCK = threading.Lock()
+
+
 def _split_key(text: str) -> tuple[int, str]:
-    """Compact cache key for a full document text without retaining it."""
-    return (len(text), hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest())
+    """Compact cache key for a full document text."""
+    with _SPLIT_KEYS_LOCK:
+        for seen, key in _SPLIT_KEYS:
+            if seen is text:
+                return key
+    key = (len(text), hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest())
+    with _SPLIT_KEYS_LOCK:
+        _SPLIT_KEYS.append((text, key))
+        del _SPLIT_KEYS[:-_SPLIT_KEYS_MAX]
+    return key
 
 
 def clear_caches() -> None:
@@ -67,6 +82,8 @@ def clear_caches() -> None:
         _RECORDS.clear()
         _RECORDS_CHARS = 0
         _SPLITS.clear()
+    with _SPLIT_KEYS_LOCK:
+        _SPLIT_KEYS.clear()
 
 
 class _Chunk:

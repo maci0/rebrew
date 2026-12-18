@@ -441,3 +441,18 @@ def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) 
     edited["a"]["x"] = 5
     after = tomllib.loads(render(edited))
     assert after["a"] == {"x": 5, "y": "smuggled"} and after["f00000"]["size"] == 0
+
+
+def test_split_key_hashes_one_text_object_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "format = 3\n" * 10
+    first = lazydoc._split_key(text)
+    equal_copy = "".join(["format = 3\n"] * 10)
+
+    def _no_hash(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("hashed the same text object again")
+
+    monkeypatch.setattr(lazydoc.hashlib, "blake2b", _no_hash)
+    assert lazydoc._split_key(text) == first
+    monkeypatch.undo()
+    assert equal_copy is not text
+    assert lazydoc._split_key(equal_copy) == first
