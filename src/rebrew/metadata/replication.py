@@ -25,7 +25,7 @@ from rebrew.metadata.records import (
     MetadataUnavailableError,
 )
 lazy from rebrew.metadata import lazydoc, rendered_toml
-lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
+lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore, metadata_paths
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import SqliteStore
@@ -446,13 +446,25 @@ def _persist_state(
 def _parse_state(
     store: MetadataStore, known_records: dict[str, _Record] | None
 ) -> tuple[dict[str, _Record], str]:
-    text = store.text()
-    if text is None:
-        return {}, ""
-    text_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    raw: bytes | None = None
+    if type(store) is TomlStore and metadata_paths(store.path) == (store.path,):
+        # A single file's bytes are its text encoded: hash them and decode
+        # only on a sidecar miss.
+        try:
+            raw = store.path.read_bytes()
+        except FileNotFoundError:
+            return {}, ""
+        text_key = hashlib.sha256(raw).hexdigest()
+    else:
+        text = store.text()
+        if text is None:
+            return {}, ""
+        text_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
     cached = _cached_state(store, text_key, known_records)
     if cached is not None:
         return cached
+    if raw is not None:
+        text = raw.decode("utf-8")
     records, node = _parse_state_text(store, text, known_records)
     if records:
         _persist_state(store, text_key, records, node)
