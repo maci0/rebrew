@@ -1372,3 +1372,25 @@ class TestDocumentDiscoveryReusesViews:
             ("SqliteStore", "rebrew-functions.toml"),
             ("TomlStore", "rebrew-functions.toml"),
         ]
+
+
+class TestUnchangedTransaction:
+    """A transaction that stages nothing new renders and publishes nothing."""
+
+    def test_renders_no_journal_or_state(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "value", "GAME")
+
+        def _no_render(*_args: Any) -> Never:
+            raise AssertionError("rendered an unchanged commit")
+
+        monkeypatch.setattr(rep, "_render_records", _no_render)
+        with metadata_store(tmp_path / "rebrew-functions.toml").transaction():
+            assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "value"
+        monkeypatch.undo()
+        update_field(tmp_path, 0x1000, "NOTE", "changed", "GAME")
+        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "changed"

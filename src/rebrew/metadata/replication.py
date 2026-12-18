@@ -692,6 +692,7 @@ class _Session:
         self.route = route
         self.journal = TomlStore(route.root / JOURNAL_PATH, route.root)
         self.records, self.node = _load(self.journal)
+        self.journaled = dict(self.records)
         # surrogateescape, like other path hashes here: a non-UTF-8 root byte
         # arrives as a lone surrogate, which a strict encode rejects.
         self.scope = hashlib.sha256(
@@ -870,6 +871,21 @@ class _Session:
         self.validate()
         if self.report_divergence:
             self.divergence = self.diverged()
+        if (
+            not self.changed
+            and not self.pending
+            and self.records == self.journaled
+            and all(
+                self.states[name] == self.records
+                for name in self.route.write_backends
+                if name in self.contexts
+            )
+        ):
+            # The journal, every writable state and (through reconcile) every
+            # replica already hold these records: publishing would rewrite
+            # the same documents.
+            self.committed = True
+            return
         body = _render_records(self.records)
         if self.records:
             # This local write-ahead journal is the durable commit before replica publication.
