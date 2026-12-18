@@ -1,5 +1,6 @@
 """Tests for incremental verification logic in rebrew.verify.cli."""
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -2636,6 +2637,52 @@ class TestFreshFingerprintReuse:
 
         monkeypatch.setattr("rebrew.source.discovery.contained_path", refuse)
         assert fresh_entry_fingerprint(cfg, entry) is first
+
+    def test_shared_sibling_fingerprint_is_reused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.hash import share_entry_fingerprint
+
+        cfg = _make_cfg(tmp_path)
+        (cfg.reversed_dir / "a.c").write_text("int a(void) { return 1; }\n", encoding="utf-8")
+
+        class _Source:
+            filepath = "a.c"
+            size = 4
+            cflags = ""
+            module = ""
+            toolchain = ""
+
+        first, sibling = _Source(), _Source()
+        base = entry_fingerprint(cfg, first)
+        assert base is not None
+        shared = dataclasses.replace(base, size=8)
+        share_entry_fingerprint(first, sibling, shared)
+
+        def refuse(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("contained_path")
+
+        monkeypatch.setattr("rebrew.source.discovery.contained_path", refuse)
+        assert fresh_entry_fingerprint(cfg, sibling, require_same_stat=True) is shared
+
+    def test_unstashed_source_shares_nothing(self, tmp_path: Path) -> None:
+        from rebrew.verify.hash import share_entry_fingerprint
+
+        cfg = _make_cfg(tmp_path)
+        (cfg.reversed_dir / "a.c").write_text("int a(void) { return 1; }\n", encoding="utf-8")
+
+        class _Source:
+            filepath = "a.c"
+            size = 4
+            cflags = ""
+            module = ""
+            toolchain = ""
+
+        base = entry_fingerprint(cfg, _Source())
+        assert base is not None
+        sibling = _Source()
+        share_entry_fingerprint(_Source(), sibling, base)
+        assert fresh_entry_fingerprint(cfg, sibling) == base
 
     def test_stash_stays_bounded_over_a_long_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A run that fingerprints more entries than the cap must not pin them all.

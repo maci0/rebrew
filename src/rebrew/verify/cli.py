@@ -3095,14 +3095,21 @@ def prepare_entries(
     cached_count = 0
     images_by_toolchain: dict[str, str] = {}
     from rebrew.compiler.overrides import batch_override_scope
-    from rebrew.verify.hash import EntryFingerprint, cflags_equivalent, entry_fingerprint
+    from rebrew.verify.hash import (
+        EntryFingerprint,
+        cflags_equivalent,
+        entry_fingerprint,
+        share_entry_fingerprint,
+    )
 
     expected_context_hash = context.sha256 if context is not None else None
     check_known = bool(getattr(cfg, "check_known_bindings", False))
     is_mips = getattr(cfg, "arch", "") in {"mips32", "mips64"}
     # Multi-function TUs share source bytes, resolved overrides, and header closure.
     # Reuse the TU fingerprint while the file's stat identity still matches.
-    tu_fps: dict[tuple[str, str, str, str], tuple[EntryFingerprint, tuple[int, int, int, int]]] = {}
+    tu_fps: dict[
+        tuple[str, str, str, str], tuple[EntryFingerprint, tuple[int, int, int, int], Any]
+    ] = {}
 
     with batch_override_scope(), include_cache_scope():
         for entry in unique_entries:
@@ -3158,7 +3165,7 @@ def prepare_entries(
             fp: EntryFingerprint | None = None
             cached_tu = tu_fps.get(tu_key)
             if cached_tu is not None:
-                base_fp, base_stat = cached_tu
+                base_fp, base_stat, base_entry = cached_tu
                 try:
                     st = Path(base_fp.path).stat()
                 except OSError:
@@ -3175,6 +3182,7 @@ def prepare_entries(
                         mtime_ns=base_fp.mtime_ns,
                         path=base_fp.path,
                     )
+                    share_entry_fingerprint(base_entry, entry, fp)
                 else:
                     tu_fps.pop(tu_key, None)
             if fp is None:
@@ -3187,7 +3195,11 @@ def prepare_entries(
                     st = Path(fp.path).stat()
                 except OSError:
                     continue
-                tu_fps[tu_key] = (fp, (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns))
+                tu_fps[tu_key] = (
+                    fp,
+                    (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns),
+                    entry,
+                )
             if cached_entry.toolchain != fp.toolchain:
                 continue
             if fp.toolchain not in images_by_toolchain:

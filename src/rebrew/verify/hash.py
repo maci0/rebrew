@@ -299,6 +299,21 @@ def _recall_fingerprint(
     return row[1], row[2], row[3], row[4], row[5], row[6]
 
 
+def share_entry_fingerprint(source: Any, entry: Any, fingerprint: EntryFingerprint) -> None:
+    """Stash *fingerprint* for *entry* under the source stat stashed for *source*.
+
+    For another function of the same translation unit whose fingerprint was
+    copied from *source*'s: :func:`fresh_entry_fingerprint` then reuses it
+    under the same stat check instead of recomputing. Nothing is stashed when
+    *source* has no stash or a different resolved path.
+    """
+    stashed = _recall_fingerprint(source)
+    if stashed is None or stashed[5] != fingerprint.path:
+        return
+    _, mtime_ns, size, ino, ctime_ns, path_str = stashed
+    _remember_fingerprint(entry, fingerprint, mtime_ns, size, ino, ctime_ns, path_str)
+
+
 def fresh_entry_fingerprint(
     cfg: ProjectConfig, entry: Any, *, require_same_stat: bool = False
 ) -> EntryFingerprint | None:
