@@ -1197,6 +1197,7 @@ class RoutedStore:
     def documents(self, *, recursive: bool = False) -> tuple[Path, ...]:
         """Live document paths across replicas after winner selection."""
         local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
+        in_session = self.root in getattr(_ACTIVE, "sessions", {})
 
         def discover(store: MetadataStore, records: dict[str, _Record]) -> tuple[Path, ...]:
             receipts = self._other_receipts(store.name, local)
@@ -1223,12 +1224,20 @@ class RoutedStore:
                 ):
                     paths.append(path)
                     continue
-                candidates = [local[key]] if key in local else []
-                observed = _observed(self.store(store.name, key), records.get(key))
-                if observed is not None:
-                    candidates.append(observed)
-                candidates.extend(self._external_edits(key, receipts))
-                record = _winner(key, candidates)
+                if in_session:
+                    candidates = [local[key]] if key in local else []
+                    observed = _observed(self.store(store.name, key), records.get(key))
+                    if observed is not None:
+                        candidates.append(observed)
+                    candidates.extend(self._external_edits(key, receipts))
+                    record = _winner(key, candidates)
+                else:
+                    # The same winner as that document's own view, which is
+                    # memoized by input fingerprints: exists() and read() of the
+                    # document then reuse it instead of re-reading every replica.
+                    record = type(self)(
+                        path, self.root, self.read_backends, self.write_backends, self.factories
+                    )._view()
                 if record is not None and not record.deleted:
                     paths.append(path)
             return tuple(paths)

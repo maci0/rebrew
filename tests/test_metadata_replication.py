@@ -1305,3 +1305,37 @@ class TestParsedStateSidecar:
         assert {k: r.content for k, r in records.items()} == {
             k: r.content for k, r in expected.items()
         }
+
+
+class TestDocumentDiscoveryReusesViews:
+    """Discovering documents resolves each one through its memoized view."""
+
+    def test_discovery_and_exists_read_each_replica_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata.files import TomlStore
+        from rebrew.metadata.sqlite import SqliteStore
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "value", "GAME")
+        # An external edit retires the views the write left warm.
+        replica = tmp_path / "rebrew-functions.toml"
+        replica.chmod(0o644)
+        replica.write_text(replica.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+        reads: list[tuple[str, str]] = []
+        for cls in (TomlStore, SqliteStore):
+            original = cls.text
+
+            def _counted(self: Any, _original: Any = original, _name: str = cls.__name__) -> Any:
+                reads.append((_name, self.path.name))
+                return _original(self)
+
+            monkeypatch.setattr(cls, "text", _counted)
+        found = {store.path.name for store in project_metadata_stores(tmp_path, recursive=True)}
+        assert "rebrew-functions.toml" in found
+        assert metadata_store(replica).exists()
+        functions = [read for read in reads if read[1] == "rebrew-functions.toml"]
+        assert sorted(functions) == [
+            ("SqliteStore", "rebrew-functions.toml"),
+            ("TomlStore", "rebrew-functions.toml"),
+        ]
