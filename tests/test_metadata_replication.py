@@ -1394,3 +1394,20 @@ class TestUnchangedTransaction:
         monkeypatch.undo()
         update_field(tmp_path, 0x1000, "NOTE", "changed", "GAME")
         assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "changed"
+
+
+class TestMergedRecordHashes:
+    """Merging concurrent replicas with one content keeps its cached hashes."""
+
+    def test_merge_carries_the_content_hash(self) -> None:
+        import rebrew.metadata.replication as rep
+
+        content = "format = 3\n"
+        left = rep._Record({"a": 1}, 10, content, False)
+        right = rep._Record({"b": 1}, 20, content, False)
+        for record in (left, right):
+            assert record.content_sha256 and record.digest
+        merged = rep._winner("rebrew-functions.toml", [left, right])
+        assert merged is not None
+        assert merged.__dict__.get("content_sha256") == left.content_sha256
+        assert merged.__dict__.get("digest") == left.digest

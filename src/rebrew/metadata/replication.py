@@ -681,9 +681,10 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
         chosen.content,
         chosen.deleted,
     )
-    if "digest" in chosen.__dict__:
-        # Same content and deletion flag: the digest carries over unparsed.
-        merged.__dict__["digest"] = chosen.__dict__["digest"]
+    # Same content and deletion flag: cached hashes carry over unrecomputed.
+    for cached in ("digest", "content_sha256"):
+        if cached in chosen.__dict__:
+            merged.__dict__[cached] = chosen.__dict__[cached]
     return merged
 
 
