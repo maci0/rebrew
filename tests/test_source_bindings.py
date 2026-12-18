@@ -746,3 +746,33 @@ class TestSymlinkedSourceKey:
         assert file_backed_by_metadata(
             link, tmp_path, data_entries=load_data_metadata(tmp_path, deepcopy=False)
         )
+
+
+class TestLibraryInventoryBindingsStats:
+    def test_rows_sharing_a_header_stat_it_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pathlib import Path as _Path
+
+        from rebrew.metadata.bindings import library_inventory_bindings
+
+        entries = {
+            ("LIB", 0x1000 + i * 16): {
+                "kind": "LIBRARY",
+                "file": "library_crt.h",
+                "symbol": f"_f{i}",
+                "name": f"f{i}",
+            }
+            for i in range(50)
+        }
+        stats: list[str] = []
+        real_is_file = _Path.is_file
+
+        def _counting(self: _Path) -> bool:
+            stats.append(str(self))
+            return real_is_file(self)
+
+        monkeypatch.setattr(_Path, "is_file", _counting)
+        rows = library_inventory_bindings(tmp_path, tmp_path, function_entries=entries)
+        assert len(rows) == 50
+        assert sum("library_crt.h" in path for path in stats) <= 2

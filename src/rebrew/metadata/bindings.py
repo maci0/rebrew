@@ -1877,14 +1877,20 @@ def library_inventory_bindings(
         else function_entries
     )
     results: list[SourceBinding] = []
+    # Many rows name one header: stat each stored path once per call.
+    on_disk: dict[str, bool] = {}
     for (module, va), entry in entries_by_key.items():
         if str(entry.get("kind", "")) != "LIBRARY":
             continue
         stored = str(entry.get("file", "")).replace("\\", "/")
-        name = Path(stored).name
-        if not is_library_header_name(name):
-            continue
-        if (base_dir / stored).is_file() or (base_dir / name).is_file():
+        present = on_disk.get(stored)
+        if present is None:
+            name = Path(stored).name
+            present = not is_library_header_name(name) or (
+                (base_dir / stored).is_file() or (base_dir / name).is_file()
+            )
+            on_disk[stored] = present
+        if present:
             continue
         ann = SourceBinding(
             va=va,
