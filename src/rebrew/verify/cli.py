@@ -2725,9 +2725,16 @@ def _inventory_count(cfg: ProjectConfig, reversed_dir: Path) -> int:
     """
     import json as _json
 
+    import msgspec
+
     path = inventory_path_for(reversed_dir, cfg)
     try:
-        data = _json.loads(read_json_text(path))
+        text = read_json_text(path)
+        try:
+            data = msgspec.json.decode(text)
+        except msgspec.DecodeError:
+            # Whatever msgspec rejects, the stdlib parser decides as before.
+            data = _json.loads(text)
         return len(data) if isinstance(data, list) else 0
     except (OSError, ValueError) as exc:
         log.debug("inventory count unavailable for %s (%s); reporting 0", path, exc)

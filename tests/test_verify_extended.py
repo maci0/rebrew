@@ -3228,6 +3228,18 @@ class TestVerifySymbolField:
         assert verify_mod._entry_symbol(stdcall) == "_bar@4"
 
 
+class TestInventoryCount:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [('[{"va": 1}, {"va": 2}]', 2), ('[{"size": NaN}]', 1), ("{}", 0), ("not JSON", 0)],
+    )
+    def test_counts_raw_rows(self, tmp_path: Path, text: str, expected: int) -> None:
+        from rebrew.verify.cli import _inventory_count
+
+        (tmp_path / "function_structure.json").write_text(text, encoding="utf-8")
+        assert _inventory_count(SimpleNamespace(), tmp_path) == expected
+
+
 class TestReportInventory:
     @pytest.mark.parametrize("inventory_count", [9, 0])
     def test_report_summary_inventory_count(self, inventory_count: int) -> None:

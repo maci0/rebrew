@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** `verify` counts the discovery inventory's rows with `msgspec`, falling back to `json.loads` for anything `msgspec` rejects. Warm `verify --all-targets` on guild-rebrew: 81.1 to 81.0 billion user-space instructions over two samples each.
 - **Perf:** `include_closure_cache` keeps the last decoded `.rebrew/include-closures.json` per process, keyed by path, resolver version and body SHA-256, and gives each scope a shallow copy. `verify --all-targets` opens one scope per target and decoded the 17 MB sidecar five times on guild-rebrew; warm `verify --all-targets` went from 82.6 to 81.2 billion user-space instructions.
 - **Perf:** `--all-targets --json` decodes each target's JSON with `msgspec`, falling back to `json.loads` for anything `msgspec` rejects, so both accept the same documents. Warm `verify --all-targets --json` on guild-rebrew: 85.3 to 82.6 billion user-space instructions, same output.
 - **Perf:** `toml_document` (verify cache and baseline writes) skips the lone-surrogate scan call for ASCII keys and strings. Sanitizing the largest guild-rebrew baseline went from 87 to 79 ms; warm `verify --all-targets`: 86.8 to 85.3 billion user-space instructions.
