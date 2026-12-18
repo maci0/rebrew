@@ -3607,6 +3607,32 @@ class TestSweepStaleTempDirs:
                 nested.chmod(0o700)
         assert not bundle.exists()
 
+    def test_mode_zero_incompat_under_overlay_work_is_swept(self, tmp_path: Path) -> None:
+        """Overlayfs also leaves ``work/incompat`` mode 000; the age walk opens it too."""
+        bundle = tmp_path / "rebrew_unshare_incompat"
+        work = bundle / "overlay-work" / "work"
+        incompat = work / "incompat"
+        incompat.mkdir(parents=True)
+        self._age(bundle, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
+        incompat.chmod(0)
+        try:
+            assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == [bundle]
+        finally:
+            if incompat.exists():
+                incompat.chmod(0o700)
+        assert not bundle.exists()
+
+    def test_dangling_symlink_does_not_pin_a_sandbox(self, tmp_path: Path) -> None:
+        bundle = tmp_path / "rebrew_unshare_dangling"
+        bundle.mkdir()
+        link = bundle / "Documents"
+        link.symlink_to(tmp_path / "missing")
+        stale = time.time() - temp_dirs.STALE_TEMP_DIR_AGE_S - 13 * 3600
+        os.utime(link, (stale, stale), follow_symlinks=False)
+        os.utime(bundle, (stale, stale))
+        assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == [bundle]
+        assert not bundle.exists()
+
     def test_removes_abandoned_sandbox(self, tmp_path: Path) -> None:
 
         lost = tmp_path / "rebrew_batch_abc"

@@ -143,22 +143,25 @@ def _newest_mtime(root: Path, *, not_after: float | None = None) -> float | None
         newest: float | None = root_mtime if _plausible(root_mtime) else None
         for parent, directories, files in os.walk(root, onerror=unreadable):
             current = Path(parent)
-            # Recognize overlay-work/work at any depth so its mode-000
-            # metadata directory does not hide the age of the sandbox.
+            # Inside overlay-work at any depth, open the owned mode-000
+            # directories overlayfs leaves (``work`` and ``work/incompat``) so
+            # they do not hide the age of the sandbox.
             if (
                 root.name.startswith("rebrew_unshare_")
-                and current.name == "overlay-work"
-                and "work" in directories
                 and hasattr(os, "getuid")
+                and "overlay-work" in current.relative_to(root).parts
             ):
-                metadata = current / "work"
-                if not metadata.is_symlink():
+                for name in directories:
+                    metadata = current / name
+                    if metadata.is_symlink():
+                        continue
                     info = metadata.stat()
-                    # Overlayfs creates this owned metadata directory with mode 000.
                     if info.st_uid == os.getuid() and info.st_mode & 0o777 == 0:
                         metadata.chmod(0o700)
             for path in (current, *(current / name for name in files)):
-                stamp = path.stat().st_mtime
+                # lstat: a dangling link (a Wine prefix's ``Documents``) still
+                # has its own age, and a link out of the sandbox is not its age.
+                stamp = path.lstat().st_mtime
                 if _plausible(stamp) and (newest is None or stamp > newest):
                     newest = stamp
     except OSError:
@@ -252,6 +255,14 @@ def sweep_stale_temp_dirs(
             continue
         try:
             if not entry.is_dir():
+                continue
+            # The subtree's newest plausible mtime is at least the root's, so a
+            # plausible root younger than the age limit keeps the sandbox
+            # without walking it.
+            root_mtime = entry.stat().st_mtime
+            if root_mtime <= now + _CLOCK_STEP_TOLERANCE_S and (
+                root_mtime > now or now - root_mtime < age_s + _CLOCK_STEP_TOLERANCE_S
+            ):
                 continue
             # Mtimes past now + step tolerance name no plausible write: a
             # live write under a backward-stepped clock lands within the

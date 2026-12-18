@@ -168,3 +168,20 @@ class TestCallerSuppliedPrefixes:
         assert sweep_stale_temp_dirs(tmp_path, age_s=60, prefixes=("func_a-",)) == [stale]
         assert not stale.exists()
         assert foreign.exists()
+
+
+class TestSweepSkipsFreshRoots:
+    def test_fresh_root_is_kept_without_a_walk(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler import temp_dirs
+
+        fresh = tmp_path / f"{min(_TEMP_DIR_PREFIXES)}live"
+        (fresh / "workdir").mkdir(parents=True)
+
+        def _refuse(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("walked a sandbox whose root is fresh")
+
+        monkeypatch.setattr(temp_dirs, "_newest_mtime", _refuse)
+        assert temp_dirs.sweep_stale_temp_dirs(tmp_path, age_s=60) == []
+        assert fresh.exists()
