@@ -426,6 +426,23 @@ class TestContainedPath:
         assert contained_path(rev, "f.c") == (rev / "f.c").resolve()
         assert contained_path(rev, "../outside.c") is None
 
+    def test_first_root_resolves_once(self, tmp_path: Path) -> None:
+        """The join base doubles as the first containment root."""
+        import rebrew.source.discovery as discovery
+
+        rev = tmp_path / "src_SERVER"
+        rev.mkdir()
+        seen: list[Path] = []
+        real = discovery.resolved_path
+
+        def counting(path: Path) -> Path:
+            seen.append(path)
+            return real(path)
+
+        with patch.object(discovery, "resolved_path", counting):
+            assert discovery.contained_path(rev, "f.c") == (rev / "f.c").resolve()
+        assert seen.count(rev) == 1
+
     def test_parent_escape_refused(self, tmp_path: Path) -> None:
         from rebrew.source.discovery import contained_path
 

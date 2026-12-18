@@ -350,9 +350,12 @@ def contained_path(roots: Path | str | Sequence[Path | str], relative: str | Pat
     if not base:
         return None
     try:
-        resolved = resolved_path(resolved_path(base[0]) / candidate)
+        first = resolved_path(base[0])
+        resolved = resolved_path(first / candidate)
+        if path_is_relative_to(resolved, first):
+            return resolved
         return next(
-            (resolved for root in base if path_is_relative_to(resolved, resolved_path(root))),
+            (resolved for root in base[1:] if path_is_relative_to(resolved, resolved_path(root))),
             None,
         )
     except OSError, ValueError:

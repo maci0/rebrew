@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** `contained_path` resolves the join base once and checks it as the first root, instead of resolving it again for containment. Warm `verify --all-targets` on guild-rebrew: 63.0 to 62.5 billion user-space instructions.
 - **Perf:** On POSIX, `verify` derives each row's project-relative `source` from the resolved path strings instead of `PurePath.is_relative_to` / `relative_to`; other platforms keep pathlib. Warm `verify --all-targets` on guild-rebrew: 66.4 to 62.9 billion user-space instructions.
 - **Perf:** `library_inventory_bindings` checks each stored header path on disk once per call instead of up to twice per LIBRARY row; on guild-rebrew thousands of rows name a few dozen headers. Warm `verify --all-targets`: 70.3 to 66.2 billion user-space instructions.
 - **Perf:** `verify` leaves the `--compare` baseline untouched when the new report matches it except for `timestamp`, instead of sanitizing and serializing the whole report to TOML again. `verify_baseline.toml.digest` records the report digest and the written file's SHA-256; a changed report, an edited baseline or a missing record rewrites it. The kept baseline retains its earlier `timestamp`. Warm `verify --all-targets` on guild-rebrew: 78.5 to 70.3 billion user-space instructions.
