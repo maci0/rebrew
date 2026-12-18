@@ -69,6 +69,30 @@ class TestPrepareEntries:
         assert len(entries) == 1
         assert verify_mod._entry_symbol(entries[0]) == symbol
 
+    def test_scan_skips_the_stored_similarity_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scan = verify_mod.scan_reversed_dir
+        cfg = _cfg(tmp_path)
+        cfg.module = "GAME"
+        cfg.reversed_dir.mkdir()
+        cfg.target_binary.write_bytes(b"MZ")
+        write_source(
+            cfg.reversed_dir / "f.c",
+            "int f(int x) { return x; }\n",
+            metadata_fields={"GAME.0x1000": {"symbol": "_f", "size": 8}},
+            metadata_dir=tmp_path,
+        )
+        _patch(monkeypatch, [])
+        monkeypatch.setattr(verify_mod, "scan_reversed_dir", scan)
+
+        def _refuse(_cfg: object) -> None:
+            raise AssertionError("verify checked stored similarity scores")
+
+        monkeypatch.setattr(verify_hash_mod, "similarity_checker", _refuse)
+        entries, *_rest = verify_mod.prepare_entries(cfg, full=True, json_output=False)
+        assert [entry.va for entry in entries] == [0x1000]
+
     @pytest.mark.parametrize("reverse", [False, True])
     @pytest.mark.parametrize("marker,filepath", [("FUNCTION", "bound.c"), ("LIBRARY", "bound.h")])
     def test_managed_source_binding_wins_over_duplicate(

@@ -2963,7 +2963,10 @@ def prepare_entries(
     reversed_dir = cfg.reversed_dir
 
     console.print(f"Scanning {untrusted_ident(reversed_dir)}...")
-    entries = scan_reversed_dir(reversed_dir, cfg=cfg, inventory_only=True, check_sources=False)
+    # Verify measures similarity itself; the stored-score check is unused here.
+    entries = scan_reversed_dir(
+        reversed_dir, cfg=cfg, inventory_only=True, check_sources=False, similarity=False
+    )
     funcs = cached_function_list(cfg)
     registry = build_function_registry(funcs, cfg, cfg.target_binary)
 
