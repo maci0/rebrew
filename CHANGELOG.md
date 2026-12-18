@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.169.0] - 2026-12-18
+
 - **Perf:** `iter_sources` reuses `Path` objects from the file scan. Warm `verify --all-targets --json` on guild-rebrew used 48.53 billion user-space instructions, down from 49.29 billion.
 - **Perf:** The verify-cache JSON sidecar (version 3) keeps the TOML stat fingerprint and content hash in a fixed-width first line. An unchanged save that only touches `verify_cache.toml` rewrites that line in place when the sidecar was keyed on the pre-touch stat (outside the racily-clean window), instead of hashing the cache and writing the whole sidecar again. Older sidecars are a silent miss and are rewritten after the next TOML parse. Warm `verify --all-targets` on guild-rebrew: 50.4 to 49.3 billion user-space instructions.
 - **Perf:** `historical_source_paths` reuses the validated retired claims of a store while every row's `binding_history` value and its events are the same objects, and still resolves the paths on each call. `verify --all-targets` validated the whole store's history once per target. Warm `verify --all-targets` on guild-rebrew: 52.2 to 50.3 billion user-space instructions.
