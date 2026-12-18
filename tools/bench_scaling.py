@@ -25,6 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 lazy from tools.bench_hotpaths import refuse_optimized_mode, refuse_uncounted_saving_run
 
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+#: Young-generation GC threshold the ``rebrew`` CLI sets before a command
+#: (``_GC_YOUNG_THRESHOLD`` in ``rebrew.app.main``). At CPython's default
+#: (2000), collections over the growing live heap made 1e4-1e5 rows look
+#: superlinear in workloads the CLI runs linearly.
+CLI_GC_YOUNG_THRESHOLD = 20_000
 
 # Maximum decimal exponent per case, including setup and instrumented runs.
 CASES = {
@@ -806,6 +811,7 @@ def main() -> None:
         case, size = args.worker
         if case not in CASES or size not in {str(10**k) for k in range(CASES[case][1] + 1)}:
             parser.error("worker requires a known workload and a supported power of ten")
+        gc.set_threshold(CLI_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
         with tempfile.TemporaryDirectory() as directory:
             print(json.dumps(_measure(case, int(size), Path(directory))))
         return

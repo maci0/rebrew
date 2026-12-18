@@ -919,6 +919,7 @@ _STARTUP_GC_FREEZE_LOCK = threading.Lock()
 #: collections traversing every parsed metadata row. On
 #: guild-rebrew, ``lint`` ran 2,482/225/17 collections at 2000 and 140/11/1
 #: at 20,000: 12% less CPU time, 1.7% fewer instructions, the same peak RSS.
+#: ``tools/bench_scaling.py`` mirrors it as ``CLI_GC_YOUNG_THRESHOLD``.
 _GC_YOUNG_THRESHOLD = 20_000
 
 
