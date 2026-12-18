@@ -1707,6 +1707,142 @@ def update_source_status(
     )
 
 
+def _validated_status_update(u: dict[str, Any]) -> tuple[str, int, str]:
+    """Return (module, va, canonical STATUS) of update *u* or raise ``ValueError``."""
+    module = u.get("module") or ""
+    if not module:
+        raise ValueError(f"STATUS update missing 'module': {u!r}")
+    va = u.get("va")
+    if va is None:
+        raise ValueError(f"STATUS update for {module!r} missing 'va': {u!r}")
+    if u.get("new_status") is None:
+        raise ValueError(f"STATUS update for {module!r} missing 'new_status': {u!r}")
+    new_status = canonical_status(str(u["new_status"]))
+    if not new_status:
+        raise ValueError(f"STATUS update for {module!r} resolved to an empty STATUS: {u!r}")
+    # Refuse unknown STATUS values, else verify/test/lint could write a
+    # typo lint E004 rejects.
+    if new_status not in KNOWN_STATUSES:
+        raise ValueError(
+            f"unknown STATUS {new_status!r} (expected one of {_SORTED_KNOWN_STATUSES})"
+        )
+    # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
+    # STATUS under the wrong address.
+    va_int = as_metadata_int(va)
+    if va_int < 0:
+        raise ValueError(f"VA must be non-negative, got {va_int:#x}")
+    return module, va_int, new_status
+
+
+def _apply_status_update(
+    entry: dict[str, Any], u: dict[str, Any], new_status: str, now: datetime | None
+) -> tuple[bool, bool]:
+    """Apply one validated STATUS update to *entry*; return (row_changed, evidence_changed)."""
+    from rebrew.metadata.binding_history import retired_binding
+
+    if retired_binding(entry):
+        raise ValueError("a retired source binding cannot receive a comparison verdict")
+
+    identity_changed = False
+    for key, value in _identity_updates(
+        entry,
+        u.get("identity"),
+        overwrite_name=bool(u.get("overwrite_name")),
+    ).items():
+        if entry.get(key) != value:
+            entry[key] = value
+            identity_changed = True
+
+    clear_blockers = u.get("clear_blockers", True)
+    force = u.get("force", False)
+
+    current_status = canonical_status(str(entry.get("status", "")))
+    current_blocker = entry.get("blocker", "")
+    current_blocker_delta = entry.get("blocker_delta")
+    status_change = (
+        current_status != new_status
+        or (clear_blockers and (bool(current_blocker) or current_blocker_delta is not None))
+    ) and (
+        current_status == new_status or force or should_promote_status(current_status, new_status)
+    )
+    row_changed = bool(status_change) or identity_changed
+    if (
+        (status_change or current_status == new_status)
+        and new_status in EARNED_STATUSES
+        and entry.get("kind") == "STUB"
+        and "kind" not in (u.get("identity") or {})
+    ):
+        # An earned status ends a stub: STUB would trip lint E017 and read
+        # as unreconstructed in status/todo. A kind named in the same update is kept.
+        entry["kind"] = "FUNCTION"
+        row_changed = True
+    if status_change:
+        if current_status and current_status != new_status:
+            event = _history_event(
+                {
+                    "old_status": current_status,
+                    "new_status": new_status,
+                    "changed_at": stamp_now(now),
+                    "updated_by": str(u.get("updated_by") or ""),
+                }
+            )
+            entry["status_history"] = _merge_status_history(
+                entry.get("status_history", []), [event]
+            )
+        entry["status"] = new_status
+        if clear_blockers:
+            entry.pop("blocker", None)
+            entry.pop("blocker_delta", None)
+    for key, value in (u.get("fields") or {}).items():
+        key = key.casefold()
+        _reject_reserved_field(key, "Use new_status for STATUS changes")
+        safe = toml_safe(validate_metadata_field(key, value))
+        if entry.get(key) != safe:
+            entry[key] = safe
+            row_changed = True
+    if status_change and u.get("verification") is None:
+        entry.pop("similarity", None)
+    evidence_changed = False
+    evidence = u.get("verification")
+    if evidence is not None and (current_status == new_status or status_change):
+        if str(u.get("updated_by") or "") not in {"test", "verify"}:
+            raise ValueError("verification evidence requires a test/verify writer")
+        if evidence.get("writer") != str(u.get("updated_by") or ""):
+            raise ValueError("verification writer must match the comparison producer")
+        if evidence.get("status") != new_status:
+            raise ValueError("verification evidence must describe the compared status")
+        evidence_changed = record_verification(entry, evidence, now=now)
+    return row_changed, evidence_changed
+
+
+def _status_batch_is_noop(
+    dir_path: Path, updates: list[dict[str, Any]], now: datetime | None
+) -> bool:
+    """Return whether every update leaves its current row unchanged.
+
+    Applies each update to a copy of its row from the read-only load, without
+    ``publish_if``: a skipped publication changes nothing either. A missing row
+    a rejected update or an unreadable store returns false so the locked write
+    decides. Skipping a
+    batch that changes nothing avoids the lock and the editable parse.
+    """
+    try:
+        rows = load_metadata(dir_path, deepcopy=False)
+    except OSError, ValueError:
+        return False
+    for u in updates:
+        try:
+            module, va_int, new_status = _validated_status_update(u)
+            row = rows.get((nfc_module(module), va_int))
+            if row is None:
+                return False
+            if any(_apply_status_update(clone_plain(row), u, new_status, now)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
 def update_statuses_batch(
     metadata_dir: Path | str | Any,
     updates: list[dict[str, Any]],
@@ -1751,115 +1887,20 @@ def update_statuses_batch(
         status_outcomes[:] = [False] * len(updates)
     dir_path = resolve_metadata_dir(metadata_dir)
     path = (dir_path / METADATA_FILENAME).resolve()
+    if _status_batch_is_noop(dir_path, updates, now):
+        return 0
     changed = 0
     with metadata_write_lock(dir_path, METADATA_FILENAME):
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         key_index = build_metadata_key_index(doc)
 
         for update_index, u in enumerate(updates):
-            module = u.get("module") or ""
-            if not module:
-                raise ValueError(f"STATUS update missing 'module': {u!r}")
-            va = u.get("va")
-            if va is None:
-                raise ValueError(f"STATUS update for {module!r} missing 'va': {u!r}")
-            if u.get("new_status") is None:
-                raise ValueError(f"STATUS update for {module!r} missing 'new_status': {u!r}")
-            new_status = canonical_status(str(u["new_status"]))
-            if not new_status:
-                raise ValueError(f"STATUS update for {module!r} resolved to an empty STATUS: {u!r}")
-            # Refuse unknown STATUS values, else verify/test/lint could write a
-            # typo lint E004 rejects.
-            if new_status not in KNOWN_STATUSES:
-                raise ValueError(
-                    f"unknown STATUS {new_status!r} (expected one of {_SORTED_KNOWN_STATUSES})"
-                )
-            # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
-            # STATUS under the wrong address.
-            va_int = as_metadata_int(va)
-            if va_int < 0:
-                raise ValueError(f"VA must be non-negative, got {va_int:#x}")
+            module, va_int, new_status = _validated_status_update(u)
             publish_if = u.get("publish_if")
             if publish_if is not None and not publish_if():
                 continue
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
-
-            from rebrew.metadata.binding_history import retired_binding
-
-            if retired_binding(entry):
-                raise ValueError("a retired source binding cannot receive a comparison verdict")
-
-            identity_changed = False
-            for key, value in _identity_updates(
-                entry,
-                u.get("identity"),
-                overwrite_name=bool(u.get("overwrite_name", False)),
-            ).items():
-                if entry.get(key) != value:
-                    entry[key] = value
-                    identity_changed = True
-
-            clear_blockers = u.get("clear_blockers", True)
-            force = u.get("force", False)
-
-            current_status = canonical_status(str(entry.get("status", "")))
-            current_blocker = entry.get("blocker", "")
-            current_blocker_delta = entry.get("blocker_delta")
-            status_change = (
-                current_status != new_status
-                or (clear_blockers and (bool(current_blocker) or current_blocker_delta is not None))
-            ) and (
-                current_status == new_status
-                or force
-                or should_promote_status(current_status, new_status)
-            )
-            row_changed = bool(status_change) or identity_changed
-            if (
-                (status_change or current_status == new_status)
-                and new_status in EARNED_STATUSES
-                and entry.get("kind") == "STUB"
-                and "kind" not in (u.get("identity") or {})
-            ):
-                # An earned status ends a stub: STUB would trip lint E017 and read
-                # as unreconstructed in status/todo. A kind named in the same update is kept.
-                entry["kind"] = "FUNCTION"
-                row_changed = True
-            if status_change:
-                if current_status and current_status != new_status:
-                    event = _history_event(
-                        {
-                            "old_status": current_status,
-                            "new_status": new_status,
-                            "changed_at": stamp_now(now),
-                            "updated_by": str(u.get("updated_by") or ""),
-                        }
-                    )
-                    entry["status_history"] = _merge_status_history(
-                        entry.get("status_history", []), [event]
-                    )
-                entry["status"] = new_status
-                if clear_blockers:
-                    entry.pop("blocker", None)
-                    entry.pop("blocker_delta", None)
-            for key, value in (u.get("fields") or {}).items():
-                key = key.casefold()
-                _reject_reserved_field(key, "Use new_status for STATUS changes")
-                safe = toml_safe(validate_metadata_field(key, value))
-                if entry.get(key) != safe:
-                    entry[key] = safe
-                    row_changed = True
-            if status_change and u.get("verification") is None:
-                entry.pop("similarity", None)
-            evidence_changed = False
-            evidence = u.get("verification")
-            if evidence is not None and (current_status == new_status or status_change):
-                if str(u.get("updated_by") or "") not in {"test", "verify"}:
-                    raise ValueError("verification evidence requires a test/verify writer")
-                if evidence.get("writer") != str(u.get("updated_by") or ""):
-                    raise ValueError("verification writer must match the comparison producer")
-                if evidence.get("status") != new_status:
-                    raise ValueError("verification evidence must describe the compared status")
-                evidence_changed = record_verification(entry, evidence, now=now)
+            row_changed, evidence_changed = _apply_status_update(entry, u, new_status, now)
             if not row_changed and not evidence_changed:
                 if status_outcomes is not None:
                     status_outcomes[update_index] = False

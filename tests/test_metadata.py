@@ -1165,6 +1165,29 @@ class TestConcurrentWrites:
 # ---------------------------------------------------------------------------
 
 
+class TestUnchangedStatusBatch:
+    """A batch that changes no row skips the locked editable parse."""
+
+    def test_skips_the_editable_parse(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.metadata.functions as functions_mod
+
+        update = {"module": "T", "va": 0x1000, "new_status": "EXACT"}
+        update_statuses_batch(tmp_path, [update])
+
+        def _refuse(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("unchanged batch parsed the store for writing")
+
+        monkeypatch.setattr(functions_mod, "load_metadata_for_write", _refuse)
+        outcomes: list[bool] = []
+        assert update_statuses_batch(tmp_path, [update], status_outcomes=outcomes) == 0
+        assert outcomes == [False]
+
+        with pytest.raises(AssertionError, match="parsed the store"):
+            update_statuses_batch(tmp_path, [{**update, "va": 0x2000}])
+
+
 class TestUpdateStatusesBatchPromotionPolicy:
     """The batch writer must enforce the same canonical promotion policy as
     should_promote_status — a direct writer-layer caller (prove, near-diag,
