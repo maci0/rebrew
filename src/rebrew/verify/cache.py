@@ -67,8 +67,13 @@ CACHE_VERSION = 2
 #: deploy serves older semantics. Version 2 also fingerprints change time, so
 #: an in-place rewrite restoring mtime is caught. A content hash catches an
 #: equal-size rewrite inside one coarse stat tick (a hashless sidecar never
-#: matches a racy-window read).
-_VERIFY_JSON_VERSION = 2
+#: matches a racy-window read). Version 3 moves the fingerprint and hash
+#: into a fixed-width first line, so an unchanged save re-keys the sidecar
+#: by rewriting that line in place.
+_VERIFY_JSON_VERSION = 3
+_VERIFY_JSON_MAGIC = b"rebrew-verify-json 3 "
+#: Magic, four 20-wide signed integers each followed by a space, 64 hash characters, newline.
+_VERIFY_JSON_HEADER_LEN = len(_VERIFY_JSON_MAGIC) + 4 * 21 + 64 + 1
 
 #: The verify cache's canonical filename.  It sits beside the coverage
 #: documents, either root-scoped (`.rebrew/verify_cache.toml`) or under
@@ -311,6 +316,38 @@ def _read_cache_document(cache_path: Path) -> dict[str, Any]:
     return raw
 
 
+def _verify_json_header(st: os.stat_result, content_hash: str | None) -> bytes:
+    """The sidecar's first line: TOML stat fingerprint and content hash (``-`` x 64 for none)."""
+    digest = content_hash if content_hash is not None else "-" * 64
+    if len(digest) != 64 or not digest.isascii():
+        raise ValueError(f"unexpected verify-cache content hash {digest!r}")
+    fields = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    return (
+        _VERIFY_JSON_MAGIC
+        + b"".join(b"%020d " % value for value in fields)
+        + digest.encode()
+        + b"\n"
+    )
+
+
+def _parse_verify_json_header(head: bytes) -> tuple[list[int], str | None] | None:
+    """``(fingerprint, content_hash)`` from a sidecar's first line, else None."""
+    if len(head) < _VERIFY_JSON_HEADER_LEN or not head.startswith(_VERIFY_JSON_MAGIC):
+        return None
+    line = head[len(_VERIFY_JSON_MAGIC) : _VERIFY_JSON_HEADER_LEN]
+    if line[-1:] != b"\n":
+        return None
+    parts = line[:-1].split(b" ")
+    if len(parts) != 5 or len(parts[4]) != 64:
+        return None
+    try:
+        fingerprint = [int(part) for part in parts[:4]]
+        digest = parts[4].decode("ascii")
+    except ValueError:
+        return None
+    return fingerprint, (None if digest == "-" * 64 else digest)
+
+
 def _read_verify_json(
     cache_path: Path, st: os.stat_result, content_hash: str | None = None
 ) -> dict[str, Any] | None:
@@ -320,7 +357,16 @@ def _read_verify_json(
     try:
         import msgspec
 
-        payload = msgspec.json.decode(path.read_bytes())
+        raw = path.read_bytes()
+        header = _parse_verify_json_header(raw[:_VERIFY_JSON_HEADER_LEN])
+        if header is None:
+            if raw.startswith(b'{"version":'):
+                return None  # an older sidecar version: rewritten after the TOML parse
+            raise ValueError("no verify-cache sidecar header")
+        fingerprint, stored_hash = header
+        if fingerprint != token or (content_hash is not None and stored_hash != content_hash):
+            return None
+        document = msgspec.json.decode(memoryview(raw)[_VERIFY_JSON_HEADER_LEN:])
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError) as exc:
@@ -332,14 +378,6 @@ def _read_verify_json(
             exc,
         )
         return None
-    if (
-        not isinstance(payload, dict)
-        or payload.get("version") != _VERIFY_JSON_VERSION
-        or payload.get("fingerprint") != token
-        or (content_hash is not None and payload.get("content_hash") != content_hash)
-    ):
-        return None
-    document = payload.get("document")
     if not isinstance(document, dict):
         return None
     return document
@@ -350,18 +388,13 @@ def _write_verify_json(
 ) -> None:
     """Store *document* for the next process. A failure leaves the TOML path working."""
     path = cache_path.with_suffix(".json")
-    payload = {
-        "version": _VERIFY_JSON_VERSION,
-        "fingerprint": [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns],
-        "content_hash": content_hash,
-        "document": document,
-    }
     try:
         import msgspec
 
         from rebrew.utils import atomic_write_bytes
 
-        atomic_write_bytes(path, msgspec.json.encode(payload), durable=False)
+        body = _verify_json_header(st, content_hash) + msgspec.json.encode(document)
+        atomic_write_bytes(path, body, durable=False)
     except (OSError, TypeError, ValueError) as exc:
         # Best-effort: the TOML path still works.  A persistent failure
         # silently reverts to the slow TOML parse on every read.
@@ -369,6 +402,35 @@ def _write_verify_json(
             "verify-cache JSON sidecar write skipped for %s: %s", path, exc, exc_info=True
         )
         return
+
+
+def _rekey_verify_json(cache_path: Path, before: os.stat_result, st: os.stat_result) -> bool:
+    """Rewrite the sidecar's first line from stat *before* to *st*, keeping its hash.
+
+    Only for a TOML file whose bytes did not change between the two stats
+    (a ``touch``), and only outside the racily-clean window of *before*,
+    where its stat key identifies the bytes the sidecar was keyed on. A torn
+    line matches no stat, so a reader falls back to the TOML parse.
+    """
+    if is_racy_stat(max(before.st_mtime_ns, before.st_ctime_ns)):
+        return False
+    path = cache_path.with_suffix(".json")
+    try:
+        with path.open("r+b") as stream:
+            header = _parse_verify_json_header(stream.read(_VERIFY_JSON_HEADER_LEN))
+            if header is None or header[0] != [
+                before.st_mtime_ns,
+                before.st_size,
+                before.st_ino,
+                before.st_ctime_ns,
+            ]:
+                return False
+            line = _verify_json_header(st, header[1])
+            stream.seek(0)
+            stream.write(line)
+    except OSError, ValueError:
+        return False
+    return True
 
 
 def _invalidate_verify_cache_memo(cache_path: Path) -> None:
@@ -1489,8 +1551,12 @@ def save_verify_cache(
             # A warm run re-measures every verdict unchanged: skip
             # serializing and rewriting the file (25 MB for one guild target).
             if not preserve_keys:
+                try:
+                    before: os.stat_result | None = cache_path.stat()
+                except OSError:
+                    before = None
                 cache_path.touch()
-                _restamp_unchanged(cache_path, stored)
+                _restamp_unchanged(cache_path, stored, before)
             return
         toml_text = rtoml.dumps(cache_dict)
         atomic_write_text(cache_path, toml_text, encoding="utf-8")
@@ -1555,14 +1621,25 @@ def _same_document(encoded: dict[str, Any], stored: dict[str, Any]) -> bool:
     return True
 
 
-def _restamp_unchanged(cache_path: Path, stored: dict[str, Any]) -> None:
-    """Re-key the JSON sidecar after touching unchanged bytes.
+def _restamp_unchanged(
+    cache_path: Path, stored: dict[str, Any], before: os.stat_result | None = None
+) -> None:
+    """Re-key the JSON sidecar after touching unchanged bytes (stat *before* the touch).
 
     The memo entry is dropped, as after a rewrite: keeping it would retain
-    every saved target's parsed document for the rest of the process.
+    every saved target's parsed document for the rest of the process. A
+    sidecar keyed on *before* gets only its first line rewritten; otherwise
+    the file is hashed and the sidecar written whole.
     """
     with _VERIFY_CACHE_MEMO_LOCK:
         _drop_memo_for(_memo_path_key(cache_path))
+    try:
+        st = cache_path.stat()
+    except OSError:
+        _invalidate_verify_cache_memo(cache_path)
+        return
+    if before is not None and _rekey_verify_json(cache_path, before, st):
+        return
     content_hash = sha256_file_or_none(cache_path)
     try:
         st = cache_path.stat()

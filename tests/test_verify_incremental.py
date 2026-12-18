@@ -641,7 +641,9 @@ class TestLoadVerifyCache:
 
         assert raw is not None
         assert raw["entries"] == {}
-        assert json.loads(sidecar.read_text(encoding="utf-8"))["version"] == 2
+        from rebrew.verify import cache as verify_cache
+
+        assert sidecar.read_bytes().startswith(verify_cache._VERIFY_JSON_MAGIC)
 
     def test_in_place_rewrite_with_restored_mtime_reloads(self, tmp_path: Path) -> None:
         """A same-size in-place rewrite that restores mtime is still a new file."""
@@ -1707,6 +1709,40 @@ class TestIncrementalVerify:
         reread = load_verify_cache_raw(cfg, isolate=False)
         assert reread is not None
         assert reread["entries"]["0x00002000"]["status"] == "RELOC"
+
+    def test_unchanged_save_rekeys_sidecar_in_place(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Touching unchanged bytes rewrites only the sidecar's first line."""
+        import rebrew.verify.cache as cache_mod
+
+        monkeypatch.setattr(cache_mod, "is_racy_stat", lambda _ns: False)
+        cfg = _make_cfg(tmp_path)
+        entries, results = _func_b_row(cfg)
+        cache_path = cfg.root / ".rebrew" / "verify_cache.toml"
+        save_verify_cache(cache_path, cfg, results, entries)
+        older = cache_path.stat().st_mtime_ns - 10_000_000_000
+        os.utime(cache_path, ns=(older, older))
+        loaded = load_verify_cache_raw(cfg, isolate=False)
+        sidecar = cache_path.with_suffix(".json")
+        header_len = cache_mod._VERIFY_JSON_HEADER_LEN
+        inode, body = sidecar.stat().st_ino, sidecar.read_bytes()[header_len:]
+
+        monkeypatch.setattr(cache_mod, "sha256_file_or_none", lambda _path: pytest.fail("hashed"))
+        save_verify_cache(cache_path, cfg, results, entries)
+        st = cache_path.stat()
+        assert st.st_mtime_ns > older
+        assert sidecar.stat().st_ino == inode
+        raw = sidecar.read_bytes()
+        assert raw[header_len:] == body
+        parsed = cache_mod._parse_verify_json_header(raw[:header_len])
+        assert parsed is not None
+        assert parsed[0] == [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+
+        monkeypatch.undo()
+        monkeypatch.setattr(cache_mod, "_VERIFY_CACHE_MEMO", {})
+        monkeypatch.setattr(cache_mod, "_read_cache_document", lambda _p: pytest.fail("parsed"))
+        assert load_verify_cache_raw(cfg, isolate=False) == loaded
 
     def test_unchanged_nested_rows_skip_sanitizing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
