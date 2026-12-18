@@ -1622,10 +1622,47 @@ def save_baseline(
     baseline["binary_id"] = binary_id(cfg) if reference_id is None else reference_id
     path = baseline_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
+    report_digest = _baseline_report_digest(baseline)
+    marker = path.with_name(path.name + ".digest")
     with _verify_cache_write_lock(path):
         if binary_id(cfg) != baseline["binary_id"]:
             logger.warning(
                 "Keeping the verify baseline because the reference changed before publication"
             )
             return
-        atomic_write_text(path, _dump(baseline), encoding="utf-8")
+        if report_digest is not None and _baseline_unchanged(path, marker, report_digest):
+            return
+        text = _dump(baseline)
+        atomic_write_text(path, text, encoding="utf-8")
+        if report_digest is not None:
+            file_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            with contextlib.suppress(OSError):
+                atomic_write_text(marker, f"{report_digest}\n{file_digest}\n", encoding="utf-8")
+
+
+def _baseline_report_digest(baseline: dict[str, Any]) -> str | None:
+    """SHA-256 of *baseline* without its timestamp, or None when msgspec cannot encode it."""
+    import msgspec
+
+    try:
+        encoded = msgspec.json.encode({k: v for k, v in baseline.items() if k != "timestamp"})
+    except TypeError, ValueError, OverflowError, msgspec.MsgspecError:
+        return None
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _baseline_unchanged(path: Path, marker: Path, report_digest: str) -> bool:
+    """Whether *path* holds the write for *report_digest*, checked against its bytes.
+
+    *marker* records the report digest and the SHA-256 of the file written
+    for it. A matching report skips the rewrite only while the file still
+    has those bytes, so an edited or replaced baseline is written again.
+    The kept file retains its earlier ``timestamp``.
+    """
+    try:
+        recorded = marker.read_text(encoding="utf-8").split("\n")
+        if len(recorded) < 2 or recorded[0] != report_digest:
+            return False
+        return hashlib.sha256(path.read_bytes()).hexdigest() == recorded[1]
+    except OSError:
+        return False

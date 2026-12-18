@@ -399,7 +399,11 @@ and per-entry freshness guards still apply. Switching targets neither erases
 another target's receipts nor skips its baseline. `rebrew metadata backup` /
 `rebrew metadata restore` cover both files. The cache can be rebuilt; back up
 the baseline to keep the same regression reference
-([backup and restore](METADATA.md#backup-and-restore)).
+([backup and restore](METADATA.md#backup-and-restore)). A passing run whose
+report matches the saved baseline except for `timestamp` leaves the file
+untouched, earlier `timestamp` included; `verify_baseline.toml.digest` records
+the report digest and the file's SHA-256 for that check, and a missing or
+mismatched record rewrites the baseline.
 
 `--experimental-unshare` opts one run into the experimental rootless
 MSVC and Borland Wine backend; `[compiler] execution_backend = "unshare"` makes it the

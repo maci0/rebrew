@@ -1769,6 +1769,43 @@ class TestApplyStatusUpdates:
         assert any("leaving the blocker" in r.message for r in caplog.records)
 
 
+class TestUnchangedBaseline:
+    def _report(self, total: int, stamp: str) -> dict[str, Any]:
+        return {"target": "SERVER", "timestamp": stamp, "summary": {"total": total}, "results": []}
+
+    def test_same_report_skips_the_rewrite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        verify_cache.save_baseline(cfg, self._report(5, "t1"))
+
+        def _refuse(_document: dict[str, Any]) -> str:
+            raise AssertionError("rewrote an unchanged baseline")
+
+        monkeypatch.setattr(verify_cache, "_dump", _refuse)
+        verify_cache.save_baseline(cfg, self._report(5, "t2"))
+        prev, _ = verify_cache.load_baseline(cfg)
+        assert prev is not None and prev["timestamp"] == "t1"
+
+    def test_changed_report_or_edited_file_is_written(self, tmp_path: Path) -> None:
+        import rebrew.verify.cache as verify_cache
+
+        cfg = _cfg(tmp_path)
+        verify_cache.save_baseline(cfg, self._report(5, "t1"))
+        verify_cache.save_baseline(cfg, self._report(6, "t2"))
+        prev, _ = verify_cache.load_baseline(cfg)
+        assert prev is not None and prev["summary"] == {"total": 6}
+
+        path = verify_cache.baseline_path(cfg)
+        path.write_text(path.read_text(encoding="utf-8").replace("6", "7"), encoding="utf-8")
+        verify_cache.save_baseline(cfg, self._report(6, "t3"))
+        prev, _ = verify_cache.load_baseline(cfg)
+        assert prev is not None and prev["summary"] == {"total": 6}
+        assert prev["timestamp"] == "t3"
+
+
 class TestLoadBaseline:
     """The --compare baseline lives in .rebrew/ with identity guards."""
 
