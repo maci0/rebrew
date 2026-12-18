@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** In `--all-targets --json`, each target's `json_print` document reaches the envelope through a msgspec encode/decode snapshot instead of stdlib JSON text that the parent parsed again. Documents msgspec rejects (lone surrogates, bool keys, unknown types) keep the text path. Warm `verify --all-targets --json` on guild-rebrew: 80.9 to 78.4 billion user-space instructions, same output.
 - **Perf:** `verify` counts the discovery inventory's rows with `msgspec`, falling back to `json.loads` for anything `msgspec` rejects. Warm `verify --all-targets` on guild-rebrew: 81.1 to 81.0 billion user-space instructions over two samples each.
 - **Perf:** `include_closure_cache` keeps the last decoded `.rebrew/include-closures.json` per process, keyed by path, resolver version and body SHA-256, and gives each scope a shallow copy. `verify --all-targets` opens one scope per target and decoded the 17 MB sidecar five times on guild-rebrew; warm `verify --all-targets` went from 82.6 to 81.2 billion user-space instructions.
 - **Perf:** `--all-targets --json` decodes each target's JSON with `msgspec`, falling back to `json.loads` for anything `msgspec` rejects, so both accept the same documents. Warm `verify --all-targets --json` on guild-rebrew: 85.3 to 82.6 billion user-space instructions, same output.

@@ -22,6 +22,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
+from contextvars import ContextVar
 from typing import override
 lazy import copy
 lazy import io
@@ -222,13 +223,18 @@ def run_for_each_target(
     worst = 0
     for name in names:
         buf: Any = None
+        captured: list[Any] = []
         failure = ""
         code = 0
         try:
             if json_mode:
                 buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    run_one(name)
+                capture_token = _JSON_CAPTURE.set(captured)
+                try:
+                    with contextlib.redirect_stdout(buf):
+                        run_one(name)
+                finally:
+                    _JSON_CAPTURE.reset(capture_token)
             else:
                 console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
                 run_one(name)
@@ -249,7 +255,13 @@ def run_for_each_target(
                 )
         if json_mode:
             raw = (buf.getvalue() if buf is not None else "").strip()
-            if raw:
+            if captured and (raw or len(captured) > 1):
+                # Two documents, as concatenated text would have been.
+                collected[name] = {"error": "target command emitted invalid JSON"}
+                worst = max(worst, EXIT_ERROR)
+            elif captured:
+                collected[name] = captured[0]
+            elif raw:
                 try:
                     collected[name] = _decode_target_json(raw)
                 except ValueError:
@@ -1297,6 +1309,9 @@ def _json_safe(value: Any) -> Any:
 # both copies reuse heap memory that stays in cache; 256 KiB chunks measured
 # 5x slower writing 100 MB because each copy faulted in fresh pages.
 _JSON_WRITE_CHARS = 1 << 16
+#: Set by :func:`run_for_each_target` while a JSON-mode target runs: its
+#: :func:`json_print` documents land here instead of in captured text.
+_JSON_CAPTURE: ContextVar[list[Any] | None] = ContextVar("rebrew_json_capture", default=None)
 
 
 def json_print(data: dict[str, Any] | list[Any]) -> None:
@@ -1307,6 +1322,20 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     """
     if isinstance(data, list):
         data = {"items": data, "total": len(data)}
+    sink = _JSON_CAPTURE.get()
+    if sink is not None:
+        import msgspec
+
+        # A captured ``--all-targets`` run: hand over the decoded document.
+        # msgspec writes NaN/Inf as null like ``_json_safe``; whatever it
+        # rejects (lone surrogates, bool keys, unknown types) takes the text
+        # path below and reaches the parent as text.
+        try:
+            sink.append(msgspec.json.decode(msgspec.json.encode(data)))
+        except TypeError, ValueError, OverflowError, msgspec.MsgspecError:
+            pass
+        else:
+            return
     # Fast path: encode directly in C when the payload has no non-finite floats,
     # sets, or lone surrogates. ``json.dumps`` (with default ``ensure_ascii=True``)
     # rejects NaN/Inf via ``allow_nan=False`` (ValueError), rejects sets/frozensets

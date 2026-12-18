@@ -440,6 +440,52 @@ class TestSourceTargetScope:
         if fragment:
             assert alpha["result"] == {"error": "target command emitted invalid JSON"}
 
+    def test_captured_target_document_skips_text_encoding(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import rebrew.cli as cli_mod
+
+        real_dumps = cli_mod.json.dumps
+        encoded: list[object] = []
+
+        def _counting(value: object, **kwargs: Any) -> str:
+            encoded.append(value)
+            return real_dumps(value, **kwargs)
+
+        monkeypatch.setattr(cli_mod.json, "dumps", _counting)
+        assert (
+            run_for_each_target(
+                ["alpha"],
+                lambda _: cli_mod.json_print({"n": float("nan"), "s": {1}}),
+                json_mode=True,
+            )
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out) == {"targets": {"alpha": {"n": None, "s": [1]}}}
+        assert len(encoded) == 1
+
+    def test_surrogate_target_document_still_arrives(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from rebrew.cli import json_print
+
+        assert (
+            run_for_each_target(["alpha"], lambda _: json_print({"p": "a\udce9"}), json_mode=True)
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out)["targets"]["alpha"] == {"p": "a\ufffd"}
+
+    def test_two_target_documents_are_invalid(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from rebrew.cli import json_print
+
+        def run(_: str) -> None:
+            json_print({"a": 1})
+            json_print({"b": 2})
+
+        assert run_for_each_target(["alpha"], run, json_mode=True) == 2
+        alpha = json.loads(capsys.readouterr().out)["targets"]["alpha"]
+        assert alpha == {"error": "target command emitted invalid JSON"}
+
     def test_target_json_decodes_without_the_stdlib_parser(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
