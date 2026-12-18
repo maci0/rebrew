@@ -23,6 +23,7 @@ import functools
 import logging
 import threading
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import override
 lazy import copy
 lazy import io
@@ -272,7 +273,11 @@ def run_for_each_target(
             if code == EXIT_ERROR and failure:
                 collected[name] = {"error": failure, "result": collected[name]}
     if json_mode:
-        json_print({"targets": collected})
+        envelope = {"targets": collected}
+        if sys.stdout.isatty():
+            json_print(_captured_value(envelope))
+        else:
+            _emit_json_text(_compact_text(envelope))
     return worst
 
 
@@ -1314,6 +1319,41 @@ _JSON_WRITE_CHARS = 1 << 16
 _JSON_CAPTURE: ContextVar[list[Any] | None] = ContextVar("rebrew_json_capture", default=None)
 
 
+@dataclass(frozen=True, slots=True)
+class _CapturedJSON:
+    """One captured target document as compact :func:`_json_text` output."""
+
+    text: str
+
+
+def _captured_value(value: Any) -> Any:
+    """*value* with captured documents decoded back to objects."""
+    if isinstance(value, _CapturedJSON):
+        return json.loads(value.text)
+    if isinstance(value, dict):
+        return {k: _captured_value(v) for k, v in value.items()}
+    return value
+
+
+def _compact_text(value: Any) -> str:
+    """Compact JSON for *value*, splicing captured documents in unchanged."""
+    if isinstance(value, _CapturedJSON):
+        return value.text
+    if (
+        type(value) is dict
+        and all(type(k) is str for k in value)
+        and any(isinstance(v, _CapturedJSON | dict) for v in value.values())
+    ):
+        return (
+            "{"
+            + ",".join(
+                f"{_json_text(k, indent=False)}:{_compact_text(v)}" for k, v in value.items()
+            )
+            + "}"
+        )
+    return _json_text(value, indent=False)
+
+
 def json_print(data: dict[str, Any] | list[Any]) -> None:
     """Print *data* as one JSON document on stdout.
 
@@ -1324,42 +1364,41 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
         data = {"items": data, "total": len(data)}
     sink = _JSON_CAPTURE.get()
     if sink is not None:
-        import msgspec
+        # A captured ``--all-targets`` run: hand over the compact text, which
+        # the parent splices into its envelope unchanged.
+        sink.append(_CapturedJSON(_json_text(data, indent=False)))
+        return
+    _emit_json_text(_json_text(data, indent=sys.stdout.isatty()))
 
-        # A captured ``--all-targets`` run: hand over the decoded document.
-        # msgspec writes NaN/Inf as null like ``_json_safe``; whatever it
-        # rejects (lone surrogates, bool keys, unknown types) takes the text
-        # path below and reaches the parent as text.
-        try:
-            sink.append(msgspec.json.decode(msgspec.json.encode(data)))
-        except TypeError, ValueError, OverflowError, msgspec.MsgspecError:
-            pass
-        else:
-            return
-    # Fast path: encode directly in C when the payload has no non-finite floats,
-    # sets, or lone surrogates. ``json.dumps`` (with default ``ensure_ascii=True``)
-    # rejects NaN/Inf via ``allow_nan=False`` (ValueError), rejects sets/frozensets
-    # (TypeError), and escapes every surrogate code unit as ``\ud800..\udfff``.
-    # Only when one of those occurs do we fall back to ``_json_safe`` to replace
-    # lone surrogates with U+FFFD, convert sets to lists, and map NaN/Inf to None.
-    is_tty = sys.stdout.isatty()
+
+def _json_text(data: Any, *, indent: bool) -> str:
+    """*data* as JSON text, indented or compact, via the :func:`_json_safe` fallback.
+
+    ``json.dumps`` (default ``ensure_ascii=True``) rejects NaN/Inf via
+    ``allow_nan=False`` (ValueError) and sets (TypeError), and escapes every
+    surrogate code unit as ``\\ud800..\\udfff``. Only then is the document
+    re-encoded from ``_json_safe``: lone surrogates become U+FFFD, sets lists,
+    NaN/Inf ``null``. Compact text composes: a document's text equals its
+    span inside an enclosing compact document.
+    """
     try:
-        if is_tty:
-            text = json.dumps(data, indent=2, allow_nan=False)
-        else:
-            text = json.dumps(data, separators=(",", ":"), allow_nan=False)
+        text = _dumps(data, indent)
         if "\\ud" in text:
-            safe_data = _json_safe(data)
-            if is_tty:
-                text = json.dumps(safe_data, indent=2, allow_nan=False)
-            else:
-                text = json.dumps(safe_data, separators=(",", ":"), allow_nan=False)
+            text = _dumps(_json_safe(data), indent)
     except ValueError, TypeError:
-        safe_data = _json_safe(data)
-        if is_tty:
-            text = json.dumps(safe_data, indent=2, allow_nan=False)
-        else:
-            text = json.dumps(safe_data, separators=(",", ":"), allow_nan=False)
+        text = _dumps(_json_safe(data), indent)
+    return text
+
+
+def _dumps(data: Any, indent: bool) -> str:
+    if indent:
+        return json.dumps(data, indent=2, allow_nan=False)
+    return json.dumps(data, separators=(",", ":"), allow_nan=False)
+
+
+def _emit_json_text(text: str) -> None:
+    """Write one finished JSON document and a newline to stdout."""
+    is_tty = sys.stdout.isatty()
     # Finish encoding the document before emitting anything. Bound the
     # temporary byte buffer TextIOWrapper creates for each large write.
     out = sys.stdout

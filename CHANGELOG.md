@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Perf:** In `--all-targets --json` on a non-terminal stdout, each target's `json_print` document is captured as its compact JSON text and spliced into the envelope, replacing the msgspec encode/decode snapshot and the second encode of every document. Output bytes are unchanged; a terminal stdout still decodes the captures for indented output. Warm `verify --all-targets --json` on guild-rebrew: 58.0 to 55.0 billion user-space instructions.
 - **Perf:** `save_verify_cache` keeps a nested row value (such as `relocation_bindings`) as-is when it equals the stored row's value, instead of TOML-sanitizing every nested value before the unchanged-document check. Values that differ are still sanitized. Warm `verify --all-targets` on guild-rebrew: 62.5 to 58.0 billion user-space instructions.
 - **Perf:** `contained_path` resolves the join base once and checks it as the first root, instead of resolving it again for containment. Warm `verify --all-targets` on guild-rebrew: 63.0 to 62.5 billion user-space instructions.
 - **Perf:** On POSIX, `verify` derives each row's project-relative `source` from the resolved path strings instead of `PurePath.is_relative_to` / `relative_to`; other platforms keep pathlib. Warm `verify --all-targets` on guild-rebrew: 66.4 to 62.9 billion user-space instructions.

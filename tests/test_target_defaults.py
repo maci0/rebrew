@@ -440,7 +440,7 @@ class TestSourceTargetScope:
         if fragment:
             assert alpha["result"] == {"error": "target command emitted invalid JSON"}
 
-    def test_captured_target_document_skips_text_encoding(
+    def test_envelope_does_not_encode_target_document_again(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         import rebrew.cli as cli_mod
@@ -462,7 +462,43 @@ class TestSourceTargetScope:
             == 0
         )
         assert json.loads(capsys.readouterr().out) == {"targets": {"alpha": {"n": None, "s": [1]}}}
-        assert len(encoded) == 1
+        assert not any(isinstance(value, dict) and "targets" in value for value in encoded)
+
+    def test_spliced_envelope_matches_whole_document_bytes(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import rebrew.cli as cli_mod
+
+        docs = {
+            "alpha": {"p": "a\udce9", "u": "\u00e9", "n": float("nan"), "s": {2}, "x": [1.5, None]},
+            "b\u00e9ta": {"k": {"nested": {"deep": True}}},
+        }
+
+        def run_one(name: str) -> None:
+            cli_mod.json_print(docs[name])
+            if name == "alpha":
+                raise RuntimeError("late")
+
+        monkeypatch.setattr(cli_mod.sys.stdout, "isatty", lambda: False, raising=False)
+        assert run_for_each_target(list(docs), run_one, json_mode=True) == cli_mod.EXIT_ERROR
+        spliced = capsys.readouterr().out
+        expected = {
+            "targets": {
+                "alpha": {
+                    "error": "RuntimeError: late",
+                    "result": {
+                        "p": "a\ufffd",
+                        "u": "\u00e9",
+                        "n": None,
+                        "s": [2],
+                        "x": [1.5, None],
+                    },
+                },
+                "b\u00e9ta": docs["b\u00e9ta"],
+            }
+        }
+        cli_mod.json_print(expected)
+        assert spliced == capsys.readouterr().out
 
     def test_surrogate_target_document_still_arrives(
         self, capsys: pytest.CaptureFixture[str]
