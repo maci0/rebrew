@@ -363,8 +363,10 @@ parsed-document caches beside a nested `metadata_dir` ride at their nested
 paths. The manual copy procedure below gives the equivalent recovery set.
 
 Bundles leave out `.rebrew/replica-state/`, the parsed journal and replication
-states keyed by the SHA-256 of their text (one per state document, about the
-size of the replicated stores). A missing or mismatched copy costs one parse.
+states keyed by the SHA-256 of their text. Each replicated document's text is
+stored once under `content/<sha256>.toml` (about the size of the replicated
+stores in total), and content no state names is removed. A missing or
+mismatched copy costs one parse.
 
 Compile caches, build outputs and toolchain images are regenerable. Other GA
 run-directory contents (candidate populations beyond the checkpoint/champion

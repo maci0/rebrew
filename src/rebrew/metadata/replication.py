@@ -372,12 +372,20 @@ def _load(
 
 
 #: Layout of a parsed-state sidecar; a different value is a miss.
-_STATE_SIDECAR_ABI = 1
+_STATE_SIDECAR_ABI = 2
+
+
+def _state_dir(store: MetadataStore) -> Path:
+    return store.root / ".rebrew" / "replica-state"
 
 
 def _state_sidecar(store: MetadataStore) -> Path:
     name = hashlib.sha256(str(store.path).encode("utf-8")).hexdigest()[:32]
-    return store.root / ".rebrew" / "replica-state" / f"{name}.msgpack"
+    return _state_dir(store) / f"{name}.msgpack"
+
+
+def _state_content(store: MetadataStore, content_sha256: str) -> Path:
+    return _state_dir(store) / "content" / f"{content_sha256}.toml"
 
 
 def _cached_state(
@@ -386,7 +394,10 @@ def _cached_state(
     """Records an earlier process parsed from the same state text, or ``None``.
 
     The sidecar is keyed by the raw text's SHA-256 and holds the validated
-    records with their digests; an unreadable, malformed or stale one is a miss.
+    records with their digests. Each record's text is stored once under
+    ``content/<sha256>.toml`` and reused from *known_records* when the hashes
+    match. An unreadable, malformed or stale sidecar, or a missing or
+    mismatched content file, is a miss.
     """
     try:
         loaded = msgspec.msgpack.decode(_state_sidecar(store).read_bytes())
@@ -403,22 +414,32 @@ def _cached_state(
         return None
     records: dict[str, _Record] = {}
     for row in loaded[3]:
-        if not isinstance(row, list) or len(row) != 7:
+        if not isinstance(row, list) or len(row) != 6:
             return None
-        key, clock, updated_at_ns, content, deleted, digest, content_sha256 = row
+        key, clock, updated_at_ns, content_sha256, deleted, digest = row
         if not (
             isinstance(key, str)
             and isinstance(clock, dict)
             and type(updated_at_ns) is int
-            and isinstance(content, str)
+            and isinstance(content_sha256, str)
             and type(deleted) is bool
             and isinstance(digest, str)
-            and isinstance(content_sha256, str)
         ):
             return None
         known = known_records.get(key) if known_records is not None else None
-        if known is not None and known.content == content:
+        if known is not None and known.content_sha256 == content_sha256:
             content = known.content
+        else:
+            try:
+                raw = _state_content(store, content_sha256).read_bytes()
+            except OSError:
+                return None
+            if hashlib.sha256(raw).hexdigest() != content_sha256:
+                return None
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
         record = _Record(clock, updated_at_ns, content, deleted)
         record.__dict__["digest"] = digest
         record.__dict__["content_sha256"] = content_sha256
@@ -430,17 +451,41 @@ def _persist_state(
     store: MetadataStore, text_key: str, records: dict[str, _Record], node: str
 ) -> None:
     rows = [
-        [key, r.clock, r.updated_at_ns, r.content, r.deleted, r.digest, r.content_sha256]
+        [key, r.clock, r.updated_at_ns, r.content_sha256, r.deleted, r.digest]
         for key, r in records.items()
     ]
     path = _state_sidecar(store)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        for record in records.values():
+            content_path = _state_content(store, record.content_sha256)
+            if not content_path.exists():
+                content_path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_bytes(content_path, record.content.encode("utf-8"), durable=False)
         atomic_write_bytes(
             path, msgspec.msgpack.encode([_STATE_SIDECAR_ABI, text_key, node, rows]), durable=False
         )
     except OSError as exc:
         logger.debug("cannot save replica state sidecar %s: %s", path, exc)
+        return
+    _prune_state_content(_state_dir(store))
+
+
+def _prune_state_content(directory: Path) -> None:
+    """Remove content files no state sidecar names; a peer's lost file is only a miss."""
+    referenced: set[str] = set()
+    try:
+        sidecars = list(directory.glob("*.msgpack"))
+        for sidecar in sidecars:
+            loaded = msgspec.msgpack.decode(sidecar.read_bytes())
+            if isinstance(loaded, list) and len(loaded) == 4 and isinstance(loaded[3], list):
+                referenced.update(
+                    row[3] for row in loaded[3] if isinstance(row, list) and len(row) == 6
+                )
+        for content in (directory / "content").glob("*.toml"):
+            if content.stem not in referenced:
+                content.unlink(missing_ok=True)
+    except (OSError, msgspec.DecodeError) as exc:
+        logger.debug("cannot prune replica state content in %s: %s", directory, exc)
 
 
 def _parse_state(

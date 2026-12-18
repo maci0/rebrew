@@ -1306,6 +1306,39 @@ class TestParsedStateSidecar:
             k: r.content for k, r in expected.items()
         }
 
+    @pytest.mark.parametrize("damage", ["remove", "corrupt"])
+    def test_lost_content_parses_the_journal(self, tmp_path: Path, damage: str) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "value", "GAME")
+        journal = self._journal(tmp_path)
+        expected, _node = rep._parse_state(journal, None)
+        for content in (rep._state_dir(journal) / "content").glob("*.toml"):
+            if damage == "remove":
+                content.unlink()
+            else:
+                content.write_bytes(b"[tampered]\n")
+        records, _node = rep._parse_state(journal, None)
+        assert {k: r.content for k, r in records.items()} == {
+            k: r.content for k, r in expected.items()
+        }
+
+    def test_unreferenced_content_is_pruned(self, tmp_path: Path) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "old", "GAME")
+        journal = self._journal(tmp_path)
+        rep._parse_state(journal, None)
+        orphan = rep._state_dir(journal) / "content" / f"{'0' * 64}.toml"
+        orphan.write_text("[orphan]\n", encoding="utf-8")
+        update_field(tmp_path, 0x1000, "NOTE", "new", "GAME")
+        records, _node = rep._parse_state(journal, None)
+        assert not orphan.exists()
+        for record in records.values():
+            assert rep._state_content(journal, record.content_sha256).is_file()
+
 
 class TestDocumentDiscoveryReusesViews:
     """Discovering documents resolves each one through its memoized view."""
