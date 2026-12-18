@@ -146,18 +146,17 @@ def toml_document(payload: Any) -> Any:
         nullable = _NULLABLE_FIELDS
         document: dict[str, Any] = {}
         for key, value in payload.items():
-            safe_key = (
-                replace_lone_surrogates(key)
-                if type(key) is str
-                else replace_lone_surrogates(str(key))
-            )
+            # ASCII strings carry no surrogates; skip the call for them.
+            if type(key) is not str:
+                key = str(key)
+            safe_key = key if key.isascii() else replace_lone_surrogates(key)
             if value is None:
                 if safe_key in nullable:
                     document[safe_key] = ""
                 continue
             tv = type(value)
             if tv is str:
-                document[safe_key] = replace_lone_surrogates(value)
+                document[safe_key] = value if value.isascii() else replace_lone_surrogates(value)
             elif tv is int or tv is float or tv is bool:
                 document[safe_key] = value
             elif tv is dict:
@@ -169,7 +168,7 @@ def toml_document(payload: Any) -> Any:
         return [
             item
             if (ti := type(item)) is int or ti is float or ti is bool
-            else replace_lone_surrogates(item)
+            else (item if item.isascii() else replace_lone_surrogates(item))
             if ti is str
             else toml_document(item)
             for item in payload
