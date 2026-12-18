@@ -31,6 +31,7 @@ lazy import contextlib
 lazy import copy
 lazy import json
 lazy import math
+lazy import os
 lazy from collections.abc import Mapping
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
@@ -177,6 +178,14 @@ def _project_source(cfg: Any, source: Path | None) -> str | None:
     if source is None or root is None:
         return None
     resolved_root = resolved_path(Path(root))
+    if os.sep == "/":
+        # Both paths are resolved, so a string prefix is a component prefix;
+        # pathlib's relative_to costs more per row than the rest of this.
+        root_str, source_str = str(resolved_root), str(source)
+        if source_str == root_str:
+            return "."
+        prefix = root_str if root_str.endswith("/") else root_str + "/"
+        return source_str[len(prefix) :] if source_str.startswith(prefix) else None
     return (
         source.relative_to(resolved_root).as_posix()
         if source.is_relative_to(resolved_root)

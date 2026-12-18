@@ -3265,6 +3265,27 @@ class TestVerifySymbolField:
         assert verify_mod._entry_symbol(stdcall) == "_bar@4"
 
 
+class TestProjectSource:
+    @pytest.mark.parametrize(
+        ("root", "source"),
+        [
+            ("/a/b", "/a/b/c/d.c"),
+            ("/a/b", "/a/bc/d.c"),
+            ("/", "/x/y.c"),
+            ("/a/b", "/a/b"),
+            ("/a/b", "/z/d.c"),
+        ],
+    )
+    def test_matches_pathlib(self, root: str, source: str) -> None:
+        from rebrew.verify.cli import _project_source
+
+        src = Path(source)
+        expected = (
+            src.relative_to(Path(root)).as_posix() if src.is_relative_to(Path(root)) else None
+        )
+        assert _project_source(SimpleNamespace(root=Path(root)), src) == expected
+
+
 class TestInventoryCount:
     @pytest.mark.parametrize(
         ("text", "expected"),
