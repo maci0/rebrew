@@ -519,3 +519,15 @@ class TestContainedPath:
 
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path / "src_SERVER")
         assert source_roots(cfg) == (tmp_path / "src_SERVER", tmp_path)
+
+
+class TestIterSourcesReusesScanned:
+    def test_scanned_paths_are_returned_unparsed(self, tmp_path: Path) -> None:
+        from rebrew.source.discovery import iter_sources, scan_files
+
+        (tmp_path / "a.c").write_text("int a;\n", encoding="utf-8")
+        (tmp_path / "b.h").write_text("int b;\n", encoding="utf-8")
+        scanned = scan_files(tmp_path)
+        result = iter_sources(tmp_path, scanned=scanned)
+        assert result == [tmp_path / "a.c"]
+        assert any(result[0] is p for p in scanned)

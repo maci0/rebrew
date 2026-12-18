@@ -594,12 +594,15 @@ def iter_sources(
     The ``Path`` form of :func:`iter_source_strs` (its one implementation):
     *directory* may be a :class:`pathlib.Path`, string path, or a
     :class:`ProjectConfig` instance; with *cfg* a scan of ``reversed_dir``
-    also includes ``shared_dir``.  *scanned* is a :func:`scan_files` result.
+    also includes ``shared_dir``.  *scanned* is a :func:`scan_files` result;
+    its ``Path`` objects are returned as-is rather than parsed again.
     """
-    return [
-        Path(s)
-        for s in iter_source_strs(directory, cfg, scanned=scanned, shared_scanned=shared_scanned)
-    ]
+    strs = iter_source_strs(directory, cfg, scanned=scanned, shared_scanned=shared_scanned)
+    known: dict[str, Path] = {}
+    for given in (scanned, shared_scanned):
+        if given:
+            known.update((os.fspath(p), p) for p in given if isinstance(p, Path))
+    return [known.get(s) or Path(s) for s in strs]
 
 
 def iter_headers(
