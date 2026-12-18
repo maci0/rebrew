@@ -52,8 +52,6 @@ def primed_pe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
 def _load_in_process(
     monkeypatch: pytest.MonkeyPatch, binary: Path, override: str = ""
 ) -> tuple[bool, dict[str, object]]:
-    import importlib.metadata
-
     from pe_layout_worker import read_layout
 
     import rebrew
@@ -72,12 +70,7 @@ def _load_in_process(
     with monkeypatch.context() as mp:
         mp.setattr(binary_loader, "_parse_regular", spy_parse)
         if override == "lief":
-            installed_version = importlib.metadata.version
-            mp.setattr(
-                importlib.metadata,
-                "version",
-                lambda name: "999.0" if name == "lief" else installed_version(name),
-            )
+            mp.setattr(binary_loader, "_lief_distribution_identity", lambda: "lief-999.0.dist-info")
         elif override == "rebrew":
             mp.setattr(rebrew, "__version__", "999.0")
         elif override == "format":
@@ -89,6 +82,16 @@ def _load_in_process(
             mp.setattr(binary_loader, "_extractor_digest", None)
         facts: dict[str, object] = json.loads(json.dumps(read_layout(binary, fmt), default=str))
     return parsed, facts
+
+
+class TestLiefDistributionIdentity:
+    def test_names_the_installed_distribution(self) -> None:
+        import importlib.metadata
+
+        from rebrew.formats import binary_loader
+
+        identity = binary_loader._lief_distribution_identity()
+        assert identity == f"lief-{importlib.metadata.version('lief')}.dist-info"
 
 
 class TestPeLayoutCache:
