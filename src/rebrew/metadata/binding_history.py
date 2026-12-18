@@ -239,8 +239,49 @@ def historical_source_paths(
     Batch callers build this set once instead of calling
     :func:`historical_source_files` per row per source file, which would
     repeat O(files x history rows) validations and one ``Path.resolve()``
-    per event. The contents match the per-file calls.
+    per event. The contents match the per-file calls. Paths are resolved
+    on every call; the validated claims are memoized per store object.
     """
+    raw_pairs = _historical_claims(entries)
+    if not raw_pairs:
+        return set()
+    res_meta = resolved_path(metadata_dir)
+    res_proj = resolved_path(project_root)
+    dir_cache: dict[tuple[Path, str], Path] = {}
+    return {
+        _resolve_validated_rel(res_proj if is_lib else res_meta, rel, dir_cache)
+        for is_lib, rel in raw_pairs
+    }
+
+
+def _historical_claims(
+    entries: dict[tuple[str, int], dict[str, Any]],
+) -> frozenset[tuple[bool, str]]:
+    """Validated ``(is_library, relative file)`` retired claims of *entries*.
+
+    Memoized per store (``verify --all-targets`` asks once per target) and
+    reused while every row's ``binding_history`` value and its events are
+    the same objects; the memo pins them, so an identity cannot be reused.
+    An event edited in place keeps the claims read before the edit.
+    """
+    histories = [
+        row["binding_history"]
+        for row in entries.values()
+        if "binding_history" in row and row["binding_history"] != []
+    ]
+    events = tuple(event for history in histories if type(history) is list for event in history)
+    key = id(entries)
+    with _HISTORICAL_CLAIMS_LOCK:
+        cached = _HISTORICAL_CLAIMS.get(key)
+    if (
+        cached is not None
+        and cached[0] is entries
+        and len(cached[1]) == len(histories)
+        and len(cached[2]) == len(events)
+        and all(a is b for a, b in zip(cached[1], histories, strict=True))
+        and all(a is b for a, b in zip(cached[2], events, strict=True))
+    ):
+        return cached[3]
     raw_pairs: set[tuple[bool, str]] = set()
     for row in entries.values():
         if "binding_history" not in row or row["binding_history"] == []:
@@ -252,15 +293,12 @@ def historical_source_paths(
                 raw_pairs.add(
                     (claim.get("kind") == "LIBRARY", _validate_identity_file_cached(claim_file))
                 )
-    if not raw_pairs:
-        return set()
-    res_meta = resolved_path(metadata_dir)
-    res_proj = resolved_path(project_root)
-    dir_cache: dict[tuple[Path, str], Path] = {}
-    return {
-        _resolve_validated_rel(res_proj if is_lib else res_meta, rel, dir_cache)
-        for is_lib, rel in raw_pairs
-    }
+    claims = frozenset(raw_pairs)
+    with _HISTORICAL_CLAIMS_LOCK:
+        if len(_HISTORICAL_CLAIMS) >= _RETIRED_CLAIMS_MAX:
+            _HISTORICAL_CLAIMS.clear()
+        _HISTORICAL_CLAIMS[key] = (entries, tuple(histories), events, claims)
+    return claims
 
 
 #: Per-store retired-claim index, keyed by (store identity, roots), and
@@ -280,6 +318,18 @@ _RETIRED_CLAIMS: dict[tuple[int, str, str], _RetiredIndex] = {}
 _RETIRED_CLAIMS_OWNER: dict[tuple[int, str, str], dict[tuple[str, int], dict[str, Any]]] = {}
 _RETIRED_CLAIMS_MAX = 4
 _RETIRED_CLAIMS_LOCK = threading.Lock()
+#: :func:`_historical_claims` results with the store, history values and
+#: events they were read from, capped like the index above.
+_HISTORICAL_CLAIMS: dict[
+    int,
+    tuple[
+        dict[tuple[str, int], dict[str, Any]],
+        tuple[Any, ...],
+        tuple[Any, ...],
+        frozenset[tuple[bool, str]],
+    ],
+] = {}
+_HISTORICAL_CLAIMS_LOCK = threading.Lock()
 
 
 def _resolve_claim_path(

@@ -162,3 +162,45 @@ def test_fast_history_memo_misses_on_in_place_row_mutation() -> None:
     hist.append(validate_binding_history([event("third")])[0])
     assert len(_fast_binding_history_for_anchor(stored, functions, validated_history)) == 3
     clear_metadata_indexes()
+
+
+class TestHistoricalSourcePaths:
+    """Per-target batch callers share one validation of an unchanged store."""
+
+    @staticmethod
+    def _event(file: str) -> dict[str, object]:
+        return {
+            "action": "retire",
+            "reason": "reviewed",
+            "changed_at": "2026-10-31T00:00:00+00:00",
+            "previous": {"file": file},
+            "replacement": {},
+            "counterpart_va": 0,
+        }
+
+    def test_unchanged_store_validates_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata import binding_history
+
+        rows: dict[tuple[str, int], dict[str, object]] = {
+            ("S", 1): {"binding_history": [self._event("old.c")]},
+            ("S", 2): {},
+        }
+        calls: list[object] = []
+        original = binding_history.validated_history
+
+        def counted(row: dict[str, object]) -> object:
+            calls.append(row)
+            return original(row)
+
+        monkeypatch.setattr(binding_history, "validated_history", counted)
+        first = binding_history.historical_source_paths(rows, tmp_path, tmp_path)
+        second = binding_history.historical_source_paths(rows, tmp_path, tmp_path)
+        assert first == second == {tmp_path.resolve() / "old.c"}
+        assert len(calls) == 1
+
+        rows[("S", 2)]["binding_history"] = [self._event("new.c")]
+        third = binding_history.historical_source_paths(rows, tmp_path, tmp_path)
+        assert third == {tmp_path.resolve() / "old.c", tmp_path.resolve() / "new.c"}
+        assert len(calls) == 3
