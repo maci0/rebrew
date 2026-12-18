@@ -251,7 +251,7 @@ def run_for_each_target(
             raw = (buf.getvalue() if buf is not None else "").strip()
             if raw:
                 try:
-                    collected[name] = json.loads(raw)
+                    collected[name] = _decode_target_json(raw)
                 except ValueError:
                     collected[name] = {"error": "target command emitted invalid JSON"}
                     worst = max(worst, EXIT_ERROR)
@@ -262,6 +262,21 @@ def run_for_each_target(
     if json_mode:
         json_print({"targets": collected})
     return worst
+
+
+def _decode_target_json(raw: str) -> Any:
+    """Decode one target's ``--json`` output; ``ValueError`` when it is not JSON.
+
+    ``msgspec`` decodes the document about twice as fast as :func:`json.loads`;
+    anything it rejects goes through :func:`json.loads`, so both accept the
+    same documents.
+    """
+    import msgspec
+
+    try:
+        return msgspec.json.decode(raw)
+    except msgspec.DecodeError:
+        return json.loads(raw)
 
 
 def all_targets_run(

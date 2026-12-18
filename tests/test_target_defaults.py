@@ -440,6 +440,29 @@ class TestSourceTargetScope:
         if fragment:
             assert alpha["result"] == {"error": "target command emitted invalid JSON"}
 
+    def test_target_json_decodes_without_the_stdlib_parser(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import rebrew.cli as cli_mod
+
+        def _refuse(_raw: str) -> None:
+            raise AssertionError("valid target JSON went through json.loads")
+
+        monkeypatch.setattr(cli_mod.json, "loads", _refuse)
+        assert cli_mod._decode_target_json('{"va": 4198400, "big": 123456789012345678901}') == {
+            "va": 4198400,
+            "big": 123456789012345678901,
+        }
+
+    def test_target_json_falls_back_for_documents_only_stdlib_accepts(self) -> None:
+        import math
+
+        from rebrew.cli import _decode_target_json
+
+        assert math.isnan(_decode_target_json('{"x": NaN}')["x"])
+        with pytest.raises(ValueError):
+            _decode_target_json("not JSON")
+
     def test_all_targets_root_does_not_load_invalid_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
