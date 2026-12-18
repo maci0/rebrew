@@ -84,6 +84,7 @@ lazy from rebrew.catalog import (
     count_inventory,
     scan_reversed_dir,
 )
+lazy from rebrew.compiler.cache import include_closure_cache
 lazy from rebrew.compiler.compile import (
     clears_blocker,
     comparison_counts,
@@ -1671,21 +1672,22 @@ def main(
         dry_run or no_promote
     )
     if check_functions:
-        batch = run_batch(
-            cfg,
-            full=full,
-            json_output=json_output,
-            jobs=jobs,
-            dry_run=dry_run,
-            batch_dir=batch_dir,
-            origin_filter=origin,
-            batch_file=file,
-            skip_libraries=skip_libraries,
-            no_promote=no_promote,
-            context=compile_context,
-            instructions=instructions,
-            defer_status=linked_write,
-        )
+        with include_closure_cache(cfg.root / ".rebrew" / "include-closures.json"):
+            batch = run_batch(
+                cfg,
+                full=full,
+                json_output=json_output,
+                jobs=jobs,
+                dry_run=dry_run,
+                batch_dir=batch_dir,
+                origin_filter=origin,
+                batch_file=file,
+                skip_libraries=skip_libraries,
+                no_promote=no_promote,
+                context=compile_context,
+                instructions=instructions,
+                defer_status=linked_write,
+            )
     else:
         batch = BatchResult(
             entries=[],

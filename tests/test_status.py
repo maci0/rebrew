@@ -1652,6 +1652,34 @@ class TestStatusCli:
         data = cli_payload(result)
         assert data["target"] == "SERVER"
 
+    def test_creates_the_include_closure_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.compiler.cache import header_dependency_hash
+        from rebrew.status import StatusReport
+        from rebrew.status.cli import app
+
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "x.h").write_text("int x;\n", encoding="utf-8")
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            target_name="SERVER",
+            target_binary=tmp_path / "missing.dll",
+            reversed_dir=tmp_path / "src",
+        )
+
+        def _collect(_cfg: Any) -> StatusReport:
+            header_dependency_hash('#include "x.h"\n', str(tmp_path / "src"), [])
+            return StatusReport(target="SERVER", binary="missing.dll", arch="x86")
+
+        monkeypatch.setattr("rebrew.status.cli.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.status.cli.collect_status", _collect)
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / ".rebrew" / "include-closures.json").is_file()
+
 
 class TestRenderTerminal:
     def _report(self, **kw: object) -> StatusReport:

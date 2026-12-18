@@ -2676,18 +2676,14 @@ def _fast_status_json(target: str | None) -> bool:
                 return True
 
     collect_status = _load_cmd_main("rebrew.status.collect", "collect_status")
-    sidecar = cfg.root / ".rebrew" / "include-closures.json"
-    if sidecar.is_file():
-        include_closure_cache = _load_cmd_main("rebrew.compiler.cache", "include_closure_cache")
-        cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
-        with cache_pe_layouts(), include_closure_cache(sidecar):
+    include_closure_cache = _load_cmd_main("rebrew.compiler.cache", "include_closure_cache")
+    with include_closure_cache(cfg.root / ".rebrew" / "include-closures.json"):
+        if getattr(cfg, "target_binary", None) and cfg.target_binary.is_file():
+            cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
+            with cache_pe_layouts():
+                report = collect_status(cfg, tree=tree_strs)
+        else:
             report = collect_status(cfg, tree=tree_strs)
-    elif getattr(cfg, "target_binary", None) and cfg.target_binary.is_file():
-        cache_pe_layouts = _load_cmd_main("rebrew.formats.binary_loader", "cache_pe_layouts")
-        with cache_pe_layouts():
-            report = collect_status(cfg, tree=tree_strs)
-    else:
-        report = collect_status(cfg, tree=tree_strs)
     payload = report.to_dict()
     if (
         cache_path is not None
