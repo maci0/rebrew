@@ -1252,3 +1252,56 @@ class TestPersistedReplicaDigests:
         for i in range(rep._PERSISTED_DIGEST_MAX + 3):
             rep._digest(f"[a]\nb = {i}\n", root=tmp_path)
         assert len(rep._persisted_digests(tmp_path)) == rep._PERSISTED_DIGEST_MAX
+
+
+class TestParsedStateSidecar:
+    """A parsed journal is saved for later processes, keyed by the journal text."""
+
+    def _journal(self, root: Path) -> Any:
+        from rebrew.metadata.files import TomlStore
+
+        return TomlStore(root / JOURNAL_PATH, root)
+
+    def test_later_process_skips_the_parse(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "kept", "GAME")
+        first, node = rep._parse_state(self._journal(tmp_path), None)
+        assert rep._state_sidecar(self._journal(tmp_path)).is_file()
+
+        def _no_parse(*_args: Any) -> Never:
+            raise AssertionError("parsed again")
+
+        monkeypatch.setattr(rep, "_parse_state_text", _no_parse)
+        again, again_node = rep._parse_state(self._journal(tmp_path), None)
+        assert again_node == node
+        assert {k: (r.content, r.clock, r.digest) for k, r in again.items()} == {
+            k: (r.content, r.clock, r.digest) for k, r in first.items()
+        }
+
+    def test_changed_journal_text_parses_again(self, tmp_path: Path) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "old", "GAME")
+        rep._parse_state(self._journal(tmp_path), None)
+        update_field(tmp_path, 0x1000, "NOTE", "new", "GAME")
+        records, _node = rep._parse_state(self._journal(tmp_path), None)
+        assert 'note = "new"' in records["rebrew-functions.toml"].content
+
+    @pytest.mark.parametrize("payload", [b"junk", b"\x94\x00\xa0\xa0\x90"])
+    def test_unusable_sidecar_parses_the_journal(self, tmp_path: Path, payload: bytes) -> None:
+        import rebrew.metadata.replication as rep
+
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "value", "GAME")
+        expected, _node = rep._parse_state(self._journal(tmp_path), None)
+        sidecar = rep._state_sidecar(self._journal(tmp_path))
+        sidecar.write_bytes(payload)
+        records, _node = rep._parse_state(self._journal(tmp_path), None)
+        assert {k: r.content for k, r in records.items()} == {
+            k: r.content for k, r in expected.items()
+        }

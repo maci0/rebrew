@@ -16,6 +16,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 from cachetools import LRUCache
+lazy import msgspec
 lazy import rtoml
 
 from rebrew.metadata.records import (
@@ -28,7 +29,7 @@ lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import SqliteStore
-lazy from rebrew.utils import atomic_write_text, resolved_path
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.storage import BackendFactory, Fingerprint, MetadataStore, Validator
@@ -370,12 +371,97 @@ def _load(
     return dict(records), node
 
 
+#: Layout of a parsed-state sidecar; a different value is a miss.
+_STATE_SIDECAR_ABI = 1
+
+
+def _state_sidecar(store: MetadataStore) -> Path:
+    name = hashlib.sha256(str(store.path).encode("utf-8")).hexdigest()[:32]
+    return store.root / ".rebrew" / "replica-state" / f"{name}.msgpack"
+
+
+def _cached_state(
+    store: MetadataStore, text_key: str, known_records: dict[str, _Record] | None
+) -> tuple[dict[str, _Record], str] | None:
+    """Records an earlier process parsed from the same state text, or ``None``.
+
+    The sidecar is keyed by the raw text's SHA-256 and holds the validated
+    records with their digests; an unreadable, malformed or stale one is a miss.
+    """
+    try:
+        loaded = msgspec.msgpack.decode(_state_sidecar(store).read_bytes())
+    except OSError, msgspec.DecodeError:
+        return None
+    if (
+        not isinstance(loaded, list)
+        or len(loaded) != 4
+        or loaded[0] != _STATE_SIDECAR_ABI
+        or loaded[1] != text_key
+        or not isinstance(loaded[2], str)
+        or not isinstance(loaded[3], list)
+    ):
+        return None
+    records: dict[str, _Record] = {}
+    for row in loaded[3]:
+        if not isinstance(row, list) or len(row) != 7:
+            return None
+        key, clock, updated_at_ns, content, deleted, digest, content_sha256 = row
+        if not (
+            isinstance(key, str)
+            and isinstance(clock, dict)
+            and type(updated_at_ns) is int
+            and isinstance(content, str)
+            and type(deleted) is bool
+            and isinstance(digest, str)
+            and isinstance(content_sha256, str)
+        ):
+            return None
+        known = known_records.get(key) if known_records is not None else None
+        if known is not None and known.content == content:
+            content = known.content
+        record = _Record(clock, updated_at_ns, content, deleted)
+        record.__dict__["digest"] = digest
+        record.__dict__["content_sha256"] = content_sha256
+        records[key] = record
+    return records, loaded[2]
+
+
+def _persist_state(
+    store: MetadataStore, text_key: str, records: dict[str, _Record], node: str
+) -> None:
+    rows = [
+        [key, r.clock, r.updated_at_ns, r.content, r.deleted, r.digest, r.content_sha256]
+        for key, r in records.items()
+    ]
+    path = _state_sidecar(store)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(
+            path, msgspec.msgpack.encode([_STATE_SIDECAR_ABI, text_key, node, rows]), durable=False
+        )
+    except OSError as exc:
+        logger.debug("cannot save replica state sidecar %s: %s", path, exc)
+
+
 def _parse_state(
     store: MetadataStore, known_records: dict[str, _Record] | None
 ) -> tuple[dict[str, _Record], str]:
     text = store.text()
     if text is None:
         return {}, ""
+    text_key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    cached = _cached_state(store, text_key, known_records)
+    if cached is not None:
+        return cached
+    records, node = _parse_state_text(store, text, known_records)
+    if records:
+        _persist_state(store, text_key, records, node)
+    return records, node
+
+
+def _parse_state_text(
+    store: MetadataStore, text: str, known_records: dict[str, _Record] | None
+) -> tuple[dict[str, _Record], str]:
     doc = _parse_rendered(text)
     if doc is None:
         doc = store.read("metadata replication state")
