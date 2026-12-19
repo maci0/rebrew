@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
+lazy from itertools import chain
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -137,13 +138,18 @@ class LzexeResult:
             # Only the first 14 header words are written (like unlzexe); the
             # packed file's words 14-15 ("LZ90"/"LZ91" magic) are dropped.
             struct.pack_into("<14H", header, 0, *self.header_words[:14])
-            for i, (rel_off, rel_seg) in enumerate(self.relocs):
-                struct.pack_into("<HH", header, 0x1C + 4 * i, rel_off, rel_seg)
+            if self.relocs:
+                struct.pack_into(
+                    f"<{2 * len(self.relocs)}H",
+                    header,
+                    0x1C,
+                    *chain.from_iterable(self.relocs),
+                )
         except struct.error as exc:
             raise NotLzexeError(
                 "corrupt LZEXE file: rebuilt MZ header or relocation does not fit a word"
             ) from exc
-        return bytes(header) + self.image
+        return b"".join((header, self.image))
 
 
 def _read_words(data: bytes, offset: int, count: int) -> list[int]:
@@ -221,9 +227,6 @@ def lzexe_version(path: str | Path) -> int | None:
     return _lzexe_version_from_parts(head, size, sig)
 
 
-_UNPACK_U16 = struct.Struct("<H").unpack_from
-
-
 def _decompress(data: bytes, stream_off: int, *, max_out: int | None = None) -> bytes:
     """Decompress the LZEXE bitstream into the original program image.
 
@@ -251,30 +254,38 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
     # refill that fetches the next control word happens *while consuming the
     # 16th bit of the current word* (not lazily before the 17th), which keeps
     # the interleaving of control words and data bytes aligned with the
-    # original stub.  Inlined in locals: this loop runs per bit/payload byte.
+    # original stub.  Fully inlined to avoid per-bit Python call overhead.
+    data_len = len(data)
+    mv = memoryview(data)
     si = stream_off
-    bp = int(_UNPACK_U16(data, si)[0])
+    bp = data[si] | (data[si + 1] << 8)
     si += 2
     bits = 16
     out = bytearray()
     append = out.append
+    out_extend = out.extend
     out_len = 0
 
-    def getbit() -> int:
-        # Consume one LSB-first control bit (refill on the 16th bit).
-        nonlocal si, bp, bits
-        v = bp & 1
-        if bits == 1:
-            bp = int(_UNPACK_U16(data, si)[0])
-            si += 2
-            bits = 16
-        else:
-            bp >>= 1
-            bits -= 1
-        return v
-
     while True:
-        if getbit():
+        if bp & 1:
+            # Fast-path consecutive literal runs that do not cross the 16th-bit refill.
+            if bits > 1 and (bp & 3) == 3:
+                ones = (~bp & (bp + 1)).bit_length() - 1
+                k = ones if ones < bits else bits - 1
+                if out_len + k <= max_out and si + k <= data_len:
+                    out_extend(mv[si : si + k])
+                    si += k
+                    out_len += k
+                    bp >>= k
+                    bits -= k
+                    continue
+            if bits == 1:
+                bp = data[si] | (data[si + 1] << 8)
+                si += 2
+                bits = 16
+            else:
+                bp >>= 1
+                bits -= 1
             if out_len >= max_out:
                 raise NotLzexeError(
                     f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes"
@@ -283,28 +294,120 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
             out_len += 1
             si += 1
             continue
-        if getbit():
-            # Word match: span = low byte, len = high byte.
-            span = data[si]
-            si += 1
-            lenb = data[si]
-            si += 1
-            span |= ((lenb & ~0x07) << 5) | 0xE000
-            length = (lenb & 0x07) + 2
-            if length == 2:
-                b2 = data[si]
+
+        # Fast-path match decode when the match control bits stay within current word.
+        if bits > 2:
+            if bp & 2:
+                # Word match: bits 0, 1 consumed in one step.
+                bp >>= 2
+                bits -= 2
+                span = data[si]
+                lenb = data[si + 1]
+                si += 2
+                span |= ((lenb & 0xF8) << 5) | 0xE000
+                length = (lenb & 0x07) + 2
+                if length == 2:
+                    b2 = data[si]
+                    si += 1
+                    if b2 == 0:
+                        break
+                    if b2 == 1:
+                        continue
+                    length = b2 + 1
+            elif bits > 4:
+                # Short match: all 4 bits (0, 0, hi, lo) stay in current word.
+                length = (((bp & 4) >> 1) | ((bp >> 3) & 1)) + 2
+                bp >>= 4
+                bits -= 4
+                span = data[si] | 0xFF00
                 si += 1
-                if b2 == 0:
-                    break  # end of compressed load module
-                if b2 == 1:
-                    continue  # 64KiB window re-normalization: no-op in flat model
-                length = b2 + 1
+            else:
+                # Short match straddling the 16th-bit refill (bits is 3 or 4).
+                bp >>= 2
+                bits -= 2
+                hi = bp & 1
+                if bits == 1:
+                    bp = data[si] | (data[si + 1] << 8)
+                    si += 2
+                    bits = 16
+                else:
+                    bp >>= 1
+                    bits -= 1
+                lo = bp & 1
+                if bits == 1:
+                    bp = data[si] | (data[si + 1] << 8)
+                    si += 2
+                    bits = 16
+                else:
+                    bp >>= 1
+                    bits -= 1
+                length = ((hi << 1) | lo) + 2
+                span = data[si] | 0xFF00
+                si += 1
         else:
-            # Short match: 2 length bits + distance byte.
-            length = (getbit() << 1) + 2
-            length |= getbit()
-            span = data[si] | 0xFF00
-            si += 1
+            # Consume first 0 bit (bits is 1 or 2).
+            if bits == 1:
+                bp = data[si] | (data[si + 1] << 8)
+                si += 2
+                bits = 16
+            else:
+                bp >>= 1
+                bits -= 1
+
+            if bp & 1:
+                if bits == 1:
+                    bp = data[si] | (data[si + 1] << 8)
+                    si += 2
+                    bits = 16
+                else:
+                    bp >>= 1
+                    bits -= 1
+                span = data[si]
+                lenb = data[si + 1]
+                si += 2
+                span |= ((lenb & 0xF8) << 5) | 0xE000
+                length = (lenb & 0x07) + 2
+                if length == 2:
+                    b2 = data[si]
+                    si += 1
+                    if b2 == 0:
+                        break
+                    if b2 == 1:
+                        continue
+                    length = b2 + 1
+            else:
+                if bits > 3:
+                    length = ((bp & 2) | ((bp >> 2) & 1)) + 2
+                    bp >>= 3
+                    bits -= 3
+                else:
+                    if bits == 1:
+                        bp = data[si] | (data[si + 1] << 8)
+                        si += 2
+                        bits = 16
+                    else:
+                        bp >>= 1
+                        bits -= 1
+                    hi = bp & 1
+                    if bits == 1:
+                        bp = data[si] | (data[si + 1] << 8)
+                        si += 2
+                        bits = 16
+                    else:
+                        bp >>= 1
+                        bits -= 1
+                    lo = bp & 1
+                    if bits == 1:
+                        bp = data[si] | (data[si + 1] << 8)
+                        si += 2
+                        bits = 16
+                    else:
+                        bp >>= 1
+                        bits -= 1
+                    length = ((hi << 1) | lo) + 2
+                span = data[si] | 0xFF00
+                si += 1
+
         dist = 0x10000 - span
         if dist > out_len:
             raise NotLzexeError(
@@ -315,21 +418,17 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
             raise NotLzexeError(f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes")
         start = out_len - dist
         if dist >= length:
-            out.extend(out[start : start + length])
+            out_extend(out[start : start + length])
+        elif dist == 1:
+            out_extend(bytes((out[start],)) * length)
         else:
-            # Overlapping copy: byte-at-a-time reads must see bytes written
-            # by this copy, so it cannot become one extend of a snapshot.
-            # Period-dist repetition (the pattern * out_len extended) is
-            # exact but only pays when dist divides length evenly; else
-            # keep the scalar walk.
-            full, rem = divmod(length, dist)
-            if full:
-                pattern = bytes(out[start : start + dist])
-                out.extend(pattern * full)
-                out.extend(pattern[:rem])
-            else:
-                for k in range(length):
-                    append(out[start + k])
+            # Overlapping copy: repeat the dist-byte period without extra bytes() copy.
+            full = length // dist
+            rem = length - full * dist
+            pattern = out[start : start + dist]
+            out_extend(pattern * full)
+            if rem:
+                out_extend(pattern[:rem])
         out_len += length
     return bytes(out)
 
@@ -343,31 +442,40 @@ def _reloc_table91(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int
     0 advances the segment by 0xFFF, 1 terminates the table.
     """
     relocs: list[tuple[int, int]] = []
+    relocs_append = relocs.append
     rel_off = 0
     rel_seg = 0
     si = offset
     n = len(data)
+    data_find = data.find
+    mv = memoryview(data)
     terminated = False
-    unpack_u16 = _UNPACK_U16
     while si < n:
-        span = data[si]
-        si += 1
-        if span == 0:
-            if si + 2 > n:
-                break
-            (word,) = unpack_u16(data, si)
-            si += 2
-            if word == 0:
-                rel_seg += 0x0FFF
-                continue
-            if word == 1:
-                terminated = True
-                break
-            span = word  # a zero byte is followed by a WORD delta (full width)
-        rel_off += span
-        rel_seg += (rel_off & ~0x0F) >> 4
+        zero = data_find(0, si)
+        end_run = n if zero < 0 else zero
+        if end_run > si:
+            for span in mv[si:end_run]:
+                rel_off += span
+                rel_seg += rel_off >> 4
+                rel_off &= 0x0F
+                relocs_append((rel_off, rel_seg))
+        if zero < 0:
+            break
+        si = zero + 1
+        if si + 2 > n:
+            break
+        word = data[si] | (data[si + 1] << 8)
+        si += 2
+        if word == 0:
+            rel_seg += 0x0FFF
+            continue
+        if word == 1:
+            terminated = True
+            break
+        rel_off += word  # a zero byte is followed by a WORD delta (full width)
+        rel_seg += rel_off >> 4
         rel_off &= 0x0F
-        relocs.append((rel_off, rel_seg))
+        relocs_append((rel_off, rel_seg))
     if not terminated:
         raise NotLzexeError("corrupt LZEXE file: relocation table truncated (no terminator)")
     return relocs, si
@@ -376,21 +484,22 @@ def _reloc_table91(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int
 def _reloc_table90(data: bytes, offset: int) -> tuple[list[tuple[int, int]], int]:
     """Decode the v0.90 relocation table: words of offset counts per 0x1000-seg."""
     relocs: list[tuple[int, int]] = []
+    relocs_extend = relocs.extend
     rel_seg = 0
     si = offset
     n = len(data)
-    unpack_u16 = _UNPACK_U16
     while rel_seg != 0x10000 and si + 2 <= n:
-        (count,) = unpack_u16(data, si)
+        count = data[si] | (data[si + 1] << 8)
         si += 2
-        for _ in range(count):
-            if si + 2 > n:
+        if count:
+            end_group = si + 2 * count
+            if end_group > n:
                 raise NotLzexeError(
                     "corrupt LZEXE file: relocation table truncated (no terminator)"
                 )
-            (rel_off,) = unpack_u16(data, si)
-            si += 2
-            relocs.append((rel_off, rel_seg))
+            offsets = struct.unpack_from(f"<{count}H", data, si)
+            si = end_group
+            relocs_extend((rel_off, rel_seg) for rel_off in offsets)
         rel_seg += 0x1000
     if rel_seg != 0x10000:
         # The v0.90 table walks 16 segment groups (0x1000 steps); reaching

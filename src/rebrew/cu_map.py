@@ -17,17 +17,26 @@ called from within the same cluster (static-function signal).
 """
 
 from dataclasses import dataclass
+lazy import struct
+lazy from decimal import Decimal
+lazy from fractions import Fraction
 lazy from typing import Any
 
-lazy from rebrew.binary.analysis import direct_call_target
+lazy from rebrew.binary.analysis import DIRECT_CALL_MNEMONICS, direct_call_target
 lazy from rebrew.binary.sections import is_all_padding
 lazy from rebrew.catalog import (
     RegistryEntry,
     build_function_registry,
     is_jump_table,
 )
+lazy from rebrew.catalog.registry import JumpTableProbe
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
+lazy from rebrew.formats.binary_loader import (
+    capstone_config_for,
+    extract_bytes_at_va,
+    load_binary,
+    section_at_va,
+)
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import floor_places, try_parse_int
 
@@ -38,7 +47,10 @@ def _canonical_size(entry: Any) -> int:
     ``int(12.9)`` truncates, ``int(inf)`` raises, ``int(True)`` is 1:
     feed gap/overlap math only integral sizes, else 0 (unknown).
     """
-    return try_parse_int(entry.get("canonical_size", 0)) or 0
+    raw = entry.get("canonical_size", 0)
+    if type(raw) is int:
+        return raw
+    return try_parse_int(raw) or 0
 
 
 def _score_hundredths(value: float) -> int:
@@ -50,9 +62,6 @@ def _score_hundredths(value: float) -> int:
     from the decimal, not ``round(floored * 100)``, which raises
     OverflowError past ~1e306.
     """
-    from decimal import Decimal
-    from fractions import Fraction
-
     scaled = Fraction(Decimal(repr(floor_places(value, 2)))) * 100
     return scaled.numerator // scaled.denominator
 
@@ -183,8 +192,84 @@ def _contiguity_score(gap_classes: list[str]) -> tuple[float, list[str]]:
 
 
 # ---------------------------------------------------------------------------
+# Direct byte extraction helper (avoids per-VA section/lock overhead)
+# ---------------------------------------------------------------------------
+
+
+def _text_slice_reader(info: BinaryInfo) -> tuple[bytes, int, int, int, int, int] | None:
+    """Resolve ``info.data`` and ``.text`` section bounds once for fast slicing.
+
+    Returns ``None`` when ``extract_bytes_at_va`` has been monkeypatched or the
+    image has no ``.text`` section covering ``info.text_va``.
+    """
+    from rebrew.formats import binary_loader as _bl
+
+    if extract_bytes_at_va is not _bl.extract_bytes_at_va:
+        return None
+    sec = section_at_va(info, info.text_va)
+    if sec is None:
+        return None
+    raw = info.data
+    sec_va = sec.va
+    sec_mapped = sec.size if sec.size > 0 else sec.raw_size
+    sec_end = sec_va + sec_mapped
+    return raw, len(raw), sec_va, sec_end, sec.file_offset, sec.raw_size
+
+
+# ---------------------------------------------------------------------------
 # Call scanning
 # ---------------------------------------------------------------------------
+
+
+def _x86_call_window(
+    code: bytes,
+    va: int,
+    registry_vas: set[int],
+    *,
+    is_32_or_64: bool,
+    addr_mask: int,
+    unpack_i32: Any,
+) -> bytes | None:
+    """Narrow *code* to the prefix ending at the last reachable x86 direct ``call``.
+
+    Every x86 immediate ``call`` decoded as mnemonic ``"call"`` carries opcode
+    ``0xE8``.  On x86-32/64 we also check whether any ``0xE8`` displacement can
+    reach a target in *registry_vas* (or carries a preceding ``0x66`` prefix for
+    16-bit operand override), skipping Capstone completely for functions that
+    cannot emit any in-registry edge.  Truncating at ``last_e8 + 15`` (max x86
+    instruction length) preserves exact decoding of every instruction covering
+    or preceding ``last_e8``.
+    """
+    code_len = len(code)
+    pos = code.find(0xE8)
+    if pos < 0:
+        return None
+    if not is_32_or_64:
+        last_e8 = code.rfind(0xE8)
+        end = last_e8 + 15
+        return code if end >= code_len else code[:end]
+
+    code_find = code.find
+    last_hit = -1
+    while pos >= 0:
+        matched = False
+        if pos + 5 <= code_len:
+            rel32 = unpack_i32(code, pos + 1)[0]
+            cand = (va + pos + 5 + rel32) & addr_mask
+            if cand in registry_vas and cand != va:
+                last_hit = pos
+                matched = True
+        if not matched and pos > 0:
+            # Preserve operand-size override `66 E8 rel16` in 32-bit mode.
+            pfx_start = pos - 14 if pos > 14 else 0
+            if code_find(0x66, pfx_start, pos) >= 0:
+                last_hit = pos
+        pos = code_find(0xE8, pos + 1)
+
+    if last_hit < 0:
+        return None
+    end = last_hit + 15
+    return code if end >= code_len else code[:end]
 
 
 def scan_call_targets(
@@ -214,28 +299,76 @@ def scan_call_targets(
         return {}
     disasm_lite = getattr(md, "disasm_lite", None)
 
+    is_x86 = False
+    is_x86_32_64 = False
+    addr_mask = 0xFFFFFFFF
+    unpack_i32: Any = None
+    if disasm_lite is not None:
+        import capstone
+
+        if isinstance(md, capstone.Cs) and arch == capstone.CS_ARCH_X86:
+            is_x86 = True
+            if (mode & (capstone.CS_MODE_32 | capstone.CS_MODE_64)) and not (
+                mode & capstone.CS_MODE_16
+            ):
+                is_x86_32_64 = True
+                unpack_i32 = struct.Struct("<i").unpack_from
+                if mode & capstone.CS_MODE_64:
+                    addr_mask = 0xFFFFFFFFFFFFFFFF
+
     registry_vas = set(registry.keys())
     call_map: dict[int, set[int]] = {}
+    call_mnems = DIRECT_CALL_MNEMONICS
+    fast_reader = _text_slice_reader(info)
+    if fast_reader is not None:
+        raw_data, raw_len, sec_va, sec_end, sec_file_off, sec_raw_size = fast_reader
 
     for va, entry in registry.items():
-        size = _canonical_size(entry)
+        raw_sz = entry.get("canonical_size", 0)
+        size = raw_sz if type(raw_sz) is int else (try_parse_int(raw_sz) or 0)
         if size <= 0:
             continue
-        code = extract_bytes_at_va(info, va, size, trim_padding=False)
+        if fast_reader is not None and sec_va <= va < sec_end:
+            offset = va - sec_va
+            avail = sec_raw_size - offset
+            if avail <= 0:
+                continue
+            max_read = min(avail, size)
+            file_pos = sec_file_off + offset
+            if file_pos < 0 or file_pos + max_read > raw_len:
+                continue
+            code: bytes | None = raw_data[file_pos : file_pos + max_read]
+        else:
+            code = extract_bytes_at_va(info, va, size, trim_padding=False)
         if not code:
             continue
+
+        if is_x86:
+            code = _x86_call_window(
+                code,
+                va,
+                registry_vas,
+                is_32_or_64=is_x86_32_64,
+                addr_mask=addr_mask,
+                unpack_i32=unpack_i32,
+            )
+            if code is None:
+                continue
 
         targets: set[int] = set()
         if disasm_lite is not None:
             for _addr, _size, mnem, op_str in disasm_lite(code, va):
-                target = direct_call_target(mnem, op_str)
-                if target is not None and target in registry_vas and target != va:
-                    targets.add(target)
+                if mnem in call_mnems:
+                    target = direct_call_target(mnem, op_str)
+                    if target is not None and target in registry_vas and target != va:
+                        targets.add(target)
         else:
             for insn in md.disasm(code, va):
-                target = direct_call_target(insn.mnemonic, insn.op_str)
-                if target is not None and target in registry_vas and target != va:
-                    targets.add(target)
+                mnem = insn.mnemonic
+                if mnem in call_mnems:
+                    target = direct_call_target(mnem, insn.op_str)
+                    if target is not None and target in registry_vas and target != va:
+                        targets.add(target)
         if targets:
             call_map[va] = targets
 
@@ -308,6 +441,9 @@ def _gap_class(
     return classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
 
 
+_DEFAULT_CLASSIFY_GAP = classify_gap
+
+
 def cluster_functions(
     registry: dict[int, RegistryEntry],
     info: BinaryInfo,
@@ -334,17 +470,18 @@ def cluster_functions(
     text_size = info.text_size
 
     text_end = text_va + text_size
-    eligible: list[tuple[int, RegistryEntry]] = []
+    eligible: list[tuple[int, int]] = []
 
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
             continue
-        size = _canonical_size(entry)
+        raw_sz = entry.get("canonical_size", 0)
+        size = raw_sz if type(raw_sz) is int else (try_parse_int(raw_sz) or 0)
         if size <= 0:
             continue
         if va < text_va or va >= text_end:
             continue
-        eligible.append((va, entry))
+        eligible.append((va, size))
 
     if not eligible:
         return []
@@ -353,44 +490,79 @@ def cluster_functions(
     arch = configured or getattr(info, "arch", "") or "x86_32"
     endian = getattr(info, "endian", "") or ""
 
-    clusters_raw: list[list[tuple[int, RegistryEntry]]] = [[eligible[0]]]
+    fast_reader = _text_slice_reader(info)
+    use_fast_classify = classify_gap is _DEFAULT_CLASSIFY_GAP
+    pad_strip = bytes(padding_bytes)
+    jt_probe = JumpTableProbe(arch, endian) if use_fast_classify else None
+    if fast_reader is not None:
+        raw_data, raw_len, sec_va, sec_end, sec_file_off, sec_raw_size = fast_reader
+
+    clusters_raw: list[list[int]] = [[eligible[0][0]]]
     gap_classes_raw: list[list[str]] = [[]]
 
+    prev_va, prev_size = eligible[0]
     for i in range(1, len(eligible)):
-        prev_va, prev_entry = eligible[i - 1]
-        curr_va, curr_entry = eligible[i]
-        prev_size = _canonical_size(prev_entry)
+        curr_va, curr_size = eligible[i]
         gap_start = prev_va + prev_size
         gap_len = curr_va - gap_start
 
         if gap_len < 0:
             # Overlap means a self-contradicting registry; fail rather than
             # inflate same-TU confidence.
-            prev_end = prev_va + prev_size
             raise ValueError(
-                f"overlapping functions 0x{prev_va:08x} (ends 0x{prev_end:08x}) "
+                f"overlapping functions 0x{prev_va:08x} (ends 0x{gap_start:08x}) "
                 f"and 0x{curr_va:08x}: fix the registry before clustering"
             )
-        gc = _gap_class(info, gap_start, gap_len, text_va, text_size, padding_bytes, arch, endian)
+        if gap_len == 0:
+            gc = "padding"
+        elif fast_reader is not None and sec_va <= gap_start < sec_end:
+            offset = gap_start - sec_va
+            avail = sec_raw_size - offset
+            if avail <= 0:
+                gc = "unknown"
+            else:
+                max_read = min(avail, gap_len)
+                file_pos = sec_file_off + offset
+                if file_pos < 0 or file_pos + max_read > raw_len:
+                    gc = "unknown"
+                else:
+                    gap_data = raw_data[file_pos : file_pos + max_read]
+                    if jt_probe is not None:
+                        if not gap_data.strip(pad_strip):
+                            gc = "padding"
+                        elif jt_probe(gap_data, text_va, text_size):
+                            gc = "jump_table"
+                        elif len(gap_data) <= 64:
+                            gc = "small_nonpadding"
+                        else:
+                            gc = "large_nonpadding"
+                    else:
+                        gc = classify_gap(gap_data, text_va, text_size, padding_bytes, arch, endian)
+        else:
+            gc = _gap_class(
+                info, gap_start, gap_len, text_va, text_size, padding_bytes, arch, endian
+            )
 
         if gc == "large_nonpadding":
-            clusters_raw.append([(curr_va, curr_entry)])
+            clusters_raw.append([curr_va])
             gap_classes_raw.append([])
         else:
-            clusters_raw[-1].append((curr_va, curr_entry))
+            clusters_raw[-1].append(curr_va)
             gap_classes_raw[-1].append(gc)
+
+        prev_va = curr_va
+        prev_size = curr_size
 
     # Pass 2 only helps multi-function clusters: a singleton cannot show a
     # static-function signal (``callers.issubset`` needs peers). Disassembling
     # every function for an all-singleton layout is pure overhead.
     call_map: dict[int, set[int]] = {}
-    if any(len(funcs) > 1 for funcs in clusters_raw):
+    if any(len(vas) > 1 for vas in clusters_raw):
         call_map = scan_call_targets(info, registry, cfg)
     caller_map = _invert_call_map(call_map) if call_map else {}
 
     result: list[TUCluster] = []
-    for cid, (funcs, gaps) in enumerate(zip(clusters_raw, gap_classes_raw, strict=True)):
-        vas = [va for va, _ in funcs]
+    for cid, (vas, gaps) in enumerate(zip(clusters_raw, gap_classes_raw, strict=True)):
         score, evidence = _contiguity_score(gaps)
 
         if call_map and len(vas) > 1:
@@ -422,28 +594,33 @@ def cluster_to_dict(
     registry: dict[int, RegistryEntry],
 ) -> dict[str, Any]:
     """Convert a TUCluster to a JSON-serializable dict."""
+    registry_get = registry.get
+    gap_classes = cluster.gap_classes
+    n_gaps = len(gap_classes)
     func_dicts: list[dict[str, Any]] = []
+    append_func = func_dicts.append
     for idx, va in enumerate(cluster.functions):
-        entry = registry.get(va, {})
-        name = entry.get("list_name") or ""
-        size = _canonical_size(entry)
-        # gap_after: gap class for the gap after this function, None for last
-        gap_after: str | None = None
-        if idx < len(cluster.gap_classes):
-            gap_after = cluster.gap_classes[idx]
-        func_dicts.append(
+        entry = registry_get(va)
+        if entry is not None:
+            name = entry.get("list_name") or ""
+            raw_sz = entry.get("canonical_size", 0)
+            size = raw_sz if type(raw_sz) is int else (try_parse_int(raw_sz) or 0)
+        else:
+            name = ""
+            size = 0
+        append_func(
             {
                 "va": f"0x{va:08X}",
                 "name": name,
                 "size": size,
-                "gap_after": gap_after,
+                "gap_after": gap_classes[idx] if idx < n_gaps else None,
             }
         )
 
     va_start = cluster.functions[0]
     va_end = cluster.functions[-1]
-    last_entry = registry.get(va_end, {})
-    last_size = _canonical_size(last_entry)
+    last_entry = registry_get(va_end)
+    last_size = _canonical_size(last_entry) if last_entry is not None else 0
     va_end_actual = va_end + last_size
 
     return {

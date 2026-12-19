@@ -12,6 +12,7 @@ Resolve the layout package, binary paths and image base from project config.
 from __future__ import annotations
 
 lazy import json
+lazy from operator import itemgetter
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -57,14 +58,25 @@ def _name_column(name: str) -> str:
     a join (a trailing zero-width joiner takes the first padding space into its
     cluster), so the padding is measured on the padded text.
     """
+    if name.isascii() and name.isprintable():
+        if len(name) >= _NAME_COLUMN:
+            return name[:_NAME_COLUMN]
+        return f"{name:<{_NAME_COLUMN}s}"
     out = name
-    while cell_len(out) > _NAME_COLUMN:
+    w = cell_len(out)
+    while w > _NAME_COLUMN:
         # Trim by grapheme, not code point: dropping one code point at a
         # time can end the column mid-cluster: a trailing ZWJ or a lone
         # emoji base whose width cell_len still counts as the full cluster.
-        out = truncate_text(out, len(out) - 1)
-    while cell_len(out) < _NAME_COLUMN:
-        out += " "
+        # Every code point contributes at most 2 cells, so stepping by
+        # (w - _NAME_COLUMN) // 2 never overshoots past a grapheme boundary.
+        step = (w - _NAME_COLUMN) >> 1
+        out = truncate_text(out, len(out) - max(1, step))
+        w = cell_len(out)
+    if w < _NAME_COLUMN:
+        out += " " * (_NAME_COLUMN - w)
+        while cell_len(out) < _NAME_COLUMN:
+            out += " "
     return out
 
 
@@ -115,9 +127,13 @@ def _section_diffs(
     reference: bytes,
     sp: dict[str, tuple[int, int, int, int]],
     sr: dict[str, tuple[int, int, int, int]],
+    *,
+    precomputed_text: tuple[int, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Compare overlapping section contents and report each side’s raw extent."""
     sections: dict[str, dict[str, Any]] = {}
+    ref_len = len(reference)
+    built_len = len(built)
     for name in sorted(set(sr) | set(sp)):
         if name not in sr or name not in sp:
             sections[name] = {"status": "missing-on-one-side"}
@@ -129,26 +145,39 @@ def _section_diffs(
         # would raise. ``_sections`` clips, but this stays safe standalone.
         span = max(
             0,
-            min(rs_r, rs_p, len(reference) - pr_r, len(built) - pr_p),
+            min(rs_r, rs_p, ref_len - pr_r, built_len - pr_p),
         )
-        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=span, offset=max(pr_r, 0))
-        built_arr = np.frombuffer(built, dtype=np.uint8, count=span, offset=max(pr_p, 0))
-        diff = int(np.count_nonzero(ref_arr != built_arr))
+        if span == 0:
+            diff = 0
+        elif name == ".text" and precomputed_text is not None and span >= precomputed_text[0]:
+            pre_n, pre_diff = precomputed_text
+            if span == pre_n:
+                diff = pre_diff
+            else:
+                tail = span - pre_n
+                r_off = max(pr_r, 0) + pre_n
+                p_off = max(pr_p, 0) + pre_n
+                ref_arr = np.frombuffer(reference, dtype=np.uint8, count=tail, offset=r_off)
+                built_arr = np.frombuffer(built, dtype=np.uint8, count=tail, offset=p_off)
+                diff = pre_diff + int(np.count_nonzero(ref_arr != built_arr))
+        else:
+            ref_arr = np.frombuffer(reference, dtype=np.uint8, count=span, offset=max(pr_r, 0))
+            built_arr = np.frombuffer(built, dtype=np.uint8, count=span, offset=max(pr_p, 0))
+            diff = int(np.count_nonzero(ref_arr != built_arr))
         sections[name] = {"ref_raw": rs_r, "built_raw": rs_p, "differing": diff, "span": span}
 
     return sections
 
 
-def residue_report(
-    built: bytes, reference: bytes, bad: list[tuple[int, int, str]], image_base: int
+def _residue_report_with_sections(
+    built: bytes,
+    reference: bytes,
+    bad: list[tuple[int, int, str]],
+    image_base: int,
+    sr: dict[str, tuple[int, int, int, int]],
+    sp: dict[str, tuple[int, int, int, int]],
 ) -> dict[str, Any]:
-    """Section diffs plus per-function attribution of remaining .text bytes.
-
-    Both images must carry a ``.text`` section; a missing one means there is
-    nothing to attribute, so this raises :class:`ResidueError` rather than
-    reporting a zero residue for an image that was never compared.
-    """
-    sr, sp = _sections(reference), _sections(built)
+    """Core of :func:`residue_report` reusing pre-parsed PE section tables."""
     for label, table in (("reference", sr), ("built", sp)):
         if ".text" not in table:
             raise ResidueError(f"{label} image has no .text section")
@@ -176,78 +205,99 @@ def residue_report(
     # leaves those bytes "outside". Clamp survivors to the compared span:
     # an extent starting at or past ``n`` owns no diff, and clamping keeps
     # a hostile lo/size past int64 from overflowing the searchsorted
-    # lanes below (``np.fromiter(..., dtype=np.int64)`` raises on it)
+    # lanes below (``np.array(..., dtype=np.int64)`` raises on it)
     # without moving any diff -- every clamped start still sorts after
     # every in-span start, and a clamped end still covers the tail.
     # Sort key is lo only (stable): a full tuple sort would reorder
     # same-start duplicates by name and change which row owns the extent.
-    ordered = sorted(
-        (
-            (min(lo, n), min(size, n), name)
-            for lo, size, name in bad
-            if type(lo) is int and type(size) is int and lo >= 0 and size >= 0
-        ),
-        key=lambda row: row[0],
-    )
-    extents: list[tuple[int, int, str]] = []
-    for idx, (lo, size, name) in enumerate(ordered):
-        if extents and lo == extents[-1][0]:
-            continue  # duplicate rows share a start; the first one owns it
-        # ``ordered`` is sorted by lo, so the next distinct start is the
-        # extent end (bisect_right on ``starts`` resolves to the same row,
-        # skipping all same-lo duplicates).
-        nxt = idx + 1
-        while nxt < len(ordered) and ordered[nxt][0] == lo:
-            nxt += 1
-        end = ordered[nxt][0] if nxt < len(ordered) else lo + size
-        extents.append((lo, end, name))
-
-    # ``diffs`` is ascending, so each extent's share is two vectorized bisections.
+    diff_count = int(diffs.size)
     counts: dict[str, int] = {}
     first: dict[str, int] = {}
-    if extents and diffs.size:
-        los_arr = np.fromiter((lo for lo, _, _ in extents), dtype=np.int64, count=len(extents))
-        ends_arr = np.fromiter((end for _, end, _ in extents), dtype=np.int64, count=len(extents))
-        lefts = np.searchsorted(diffs, los_arr, side="left")
-        rights = np.searchsorted(diffs, ends_arr, side="left")
-        for idx, (_lo, _end, name) in enumerate(extents):
-            left = int(lefts[idx])
-            right = int(rights[idx])
-            if right > left:
-                counts[name] = counts.get(name, 0) + (right - left)
-                first.setdefault(name, int(diffs[left]))
-    outside = int(diffs.size) - sum(counts.values())
-    # ``outside > 0``: a negative remainder (hostile overlapping *bad* rows
-    # double-counting) must not IndexError on ``diffs[len(diffs)]`` below or
-    # invent an outside row that over-accounts the text.
-    if outside > 0:
-        # Extents tile [first start, last end), so residue outside them is
-        # either before the first function or after the last one.
-        if extents and int(np.searchsorted(diffs, extents[0][0], side="left")) == 0:
-            after = int(np.searchsorted(diffs, extents[-1][1], side="left"))
-            # Guard the empty-after case the same way: overlapping attribution
-            # can leave outside > 0 with no diff past the last end.
-            first_outside = int(diffs[0]) if after >= int(diffs.size) else int(diffs[after])
+    outside = diff_count
+
+    if diff_count:
+        filtered = [
+            (min(n, lo), min(n, size), name)
+            for lo, size, name in bad
+            if type(lo) is int and type(size) is int and lo >= 0 and size >= 0
+        ]
+        filtered.sort(key=itemgetter(0))
+        starts: list[int] = []
+        names: list[str] = []
+        starts_append = starts.append
+        names_append = names.append
+        last_lo = -1
+        last_size = 0
+        for lo, size, name in filtered:
+            if lo == last_lo:
+                continue  # duplicate rows share a start; the first one owns it
+            starts_append(lo)
+            names_append(name)
+            last_lo = lo
+            last_size = size
+
+        if starts:
+            # Extents tile [starts[0], last_lo + last_size), so one searchsorted
+            # yields every extent's [left, right) plus the boundary positions
+            # needed for outside attribution.
+            starts_append(last_lo + last_size)
+            bounds = np.searchsorted(diffs, np.array(starts, dtype=np.int64), side="left")
+            deltas = bounds[1:] - bounds[:-1]
+            nz = np.flatnonzero(deltas)
+            inside = 0
+            if nz.size:
+                first_diffs = diffs[bounds[nz]].tolist()
+                nz_deltas = deltas[nz].tolist()
+                for idx, delta, first_diff in zip(nz.tolist(), nz_deltas, first_diffs, strict=True):
+                    name = names[idx]
+                    counts[name] = counts.get(name, 0) + delta
+                    if name not in first:
+                        first[name] = first_diff
+                    inside += delta
+            outside = diff_count - inside
+            if outside > 0:
+                if int(bounds[0]) == 0:
+                    after = int(bounds[-1])
+                    first_outside = int(diffs[0]) if after >= diff_count else int(diffs[after])
+                else:
+                    first_outside = int(diffs[0])
+                counts["<outside the non-matching functions>"] = outside
+                first["<outside the non-matching functions>"] = first_outside
         else:
-            first_outside = int(diffs[0])
-        counts["<outside the non-matching functions>"] = outside
-        first["<outside the non-matching functions>"] = first_outside
+            counts["<outside the non-matching functions>"] = outside
+            first["<outside the non-matching functions>"] = int(diffs[0])
+
+    base_va = t_rva + image_base
     funcs = [
-        {"name": name, "bytes": count, "first_diff_va": hex(first[name] + t_rva + image_base)}
-        for name, count in sorted(counts.items(), key=lambda kv: -kv[1])
+        {"name": name, "bytes": count, "first_diff_va": hex(first[name] + base_va)}
+        for name, count in sorted(counts.items(), key=itemgetter(1), reverse=True)
     ]
     return {
-        "text_differing": len(diffs),
+        "text_differing": diff_count,
         "text_size": n,
         # Floored like every progress figure: round-to-nearest reads a
         # 19999/20000 .text (one byte still differing) as 100.0%.
-        "text_percent": floor_pct(len(diffs), n, 2),
-        "inside_nonmatching": len(diffs) - outside,
+        "text_percent": floor_pct(diff_count, n, 2),
+        "inside_nonmatching": diff_count - outside,
         "outside": outside,
         "nonmatching_count": len(bad),
-        "sections": _section_diffs(built, reference, sp, sr),
+        "sections": _section_diffs(built, reference, sp, sr, precomputed_text=(n, diff_count)),
         "functions": funcs,
     }
+
+
+def residue_report(
+    built: bytes, reference: bytes, bad: list[tuple[int, int, str]], image_base: int
+) -> dict[str, Any]:
+    """Section diffs plus per-function attribution of remaining .text bytes.
+
+    Both images must carry a ``.text`` section; a missing one means there is
+    nothing to attribute, so this raises :class:`ResidueError` rather than
+    reporting a zero residue for an image that was never compared.
+    """
+    return _residue_report_with_sections(
+        built, reference, bad, image_base, _sections(reference), _sections(built)
+    )
 
 
 def _nonmatching_from_cache(cfg: Any, image_base: int, text_rva: int) -> list[tuple[int, int, str]]:
@@ -417,27 +467,29 @@ def main(
             "(run 'rebrew build layout')"
         )
     info_b = load_binary(built_path)
+    original = info_b.data if type(info_b.data) is bytes else bytes(info_b.data)
     try:
         # No package: alignment was not measured. ``(0, 0, 0, 0)`` routes to
         # the unmeasured note; a fabricated ``(1, 1, 1, 1)`` would pass the
         # gate silently on zero evidence.
-        cover = map_coverage(bytes(info_b.data), meta, info_b) if meta else (0, 0, 0, 0)
+        cover = map_coverage(original, meta, info_b) if meta else (0, 0, 0, 0)
     except ValueError as exc:
         console.print(f"WARNING: layout-map coverage unavailable: {untrusted_ident(exc)}")
     else:
         note = layout_map_gate_note(cover)
         if note:
             console.print(note)
-    original = bytes(info_b.data)
     patched = bytearray(original)
+    before = original
+    before_secs: dict[str, tuple[int, int, int, int]] | None = None
+    orig_secs: dict[str, tuple[int, int, int, int]] | None = None
     fixers = []
     if meta is not None:
         # Same geometry-reuse rule as postlink.run_fixers: re-parse only
-        # when the previous fixer changed the buffer; ``before`` is the
-        # re-parse input, materialized once.
+        # when the previous fixer changed the buffer; ``before`` tracks the
+        # current bytes snapshot and is only re-materialized on change.
         geometry_current = False
         for name in FIXER_ORDER:
-            before = bytes(patched)
             # A failed re-parse must not silently reuse stale geometry: the
             # residue figure would then measure a patch at pre-rewrite
             # offsets. Name it on this fixer's row (and the console line)
@@ -465,12 +517,19 @@ def main(
             changed_sections = {}
             if report.changed:
                 after = bytes(patched)
-                changes = _section_diffs(after, before, _sections(after), _sections(before))
+                if before_secs is None:
+                    before_secs = _sections(before)
+                    if before is original:
+                        orig_secs = before_secs
+                after_secs = _sections(after)
+                changes = _section_diffs(after, before, after_secs, before_secs)
                 changed_sections = {
                     section: row
                     for section, row in changes.items()
                     if row.get("status") or row["differing"] or row["ref_raw"] != row["built_raw"]
                 }
+                before = after
+                before_secs = after_secs
             result["section_changes"] = changed_sections
             fixers.append(result)
             sections_note = ", ".join(untrusted_ident(sec) for sec in changed_sections)
@@ -487,16 +546,29 @@ def main(
             raise ResidueError("reference image has no .text section")
         bad = _nonmatching_from_cache(cfg, image_base, sr[".text"][0])
         stage = "postlink" if meta is not None else "input"
-        final = bytes(patched) if meta is not None else original
-        summary = residue_report(final, reference, bad, image_base)
+        final = before if meta is not None else original
+        sp = before_secs if (meta is not None and before_secs is not None) else _sections(final)
+        summary = _residue_report_with_sections(final, reference, bad, image_base, sr, sp)
+        final_equal = final == reference
         measurements: dict[str, dict[str, Any]] = {
-            stage: {"whole_file_equal": final == reference, "sections": summary["sections"]}
+            stage: {"whole_file_equal": final_equal, "sections": summary["sections"]}
         }
         if meta is not None:
-            measurements["input"] = {
-                "whole_file_equal": original == reference,
-                "sections": _section_diffs(original, reference, _sections(original), sr),
-            }
+            if final is original:
+                measurements["input"] = {
+                    "whole_file_equal": final_equal,
+                    "sections": {k: dict(v) for k, v in summary["sections"].items()},
+                }
+            else:
+                measurements["input"] = {
+                    "whole_file_equal": original == reference,
+                    "sections": _section_diffs(
+                        original,
+                        reference,
+                        orig_secs if orig_secs is not None else _sections(original),
+                        sr,
+                    ),
+                }
         summary.update(stage=stage, measurements=measurements, fixers=fixers)
     except ResidueError as exc:
         error_exit(str(exc), json_mode=json_output)

@@ -175,6 +175,20 @@ def _build_needles() -> tuple[tuple[str, bytes], ...]:
 _TABLE_NEEDLES: tuple[tuple[str, bytes], ...] = _build_needles()
 
 
+#: Byte tables have a single encoding, so their matches never overlap an earlier encoding.
+_BYTE_NEEDLES: tuple[tuple[str, bytes, int], ...] = tuple(
+    (name, needle, len(needle)) for name, needle in _BYTE_TABLES if needle
+)
+
+#: Word tables paired as ``(name, le_needle, be_needle, length)`` so big-endian only checks
+#: overlaps when little-endian actually produced a hit in the same section.
+_WORD_NEEDLE_PAIRS: tuple[tuple[str, bytes, bytes, int], ...] = tuple(
+    (name, le := _pack_words(words, "little"), _pack_words(words, "big"), len(le))
+    for name, words in _WORD_TABLES
+    if words
+)
+
+
 # ---------------------------------------------------------------------------
 # Constant-table detection
 # ---------------------------------------------------------------------------
@@ -190,6 +204,100 @@ def _overlaps(intervals: list[tuple[int, int]], start: int, end: int) -> bool:
     return at > 0 and intervals[at - 1][1] > start
 
 
+def _scan_section_span(
+    section_name: str,
+    section_va: int,
+    blob: bytes,
+    span_start: int,
+    span_end: int,
+    out: list[dict[str, Any]],
+) -> None:
+    """Search ``blob[span_start:span_end]`` for all embedded constant tables without slicing."""
+    span_len = span_end - span_start
+    if span_len <= 0:
+        return
+    blob_find = blob.find
+    va_base = section_va - span_start
+    out_append = out.append
+
+    for name, needle, nlen in _BYTE_NEEDLES:
+        if nlen > span_len:
+            continue
+        limit = span_end - nlen
+        search_from = span_start
+        while search_from <= limit:
+            offset = blob_find(needle, search_from, span_end)
+            if offset < 0:
+                break
+            out_append(
+                {
+                    "kind": "constant",
+                    "name": name,
+                    "va": va_base + offset,
+                    "section": section_name,
+                    "confidence": _HIGH_CONFIDENCE,
+                }
+            )
+            search_from = offset + nlen
+
+    for name, le_needle, be_needle, nlen in _WORD_NEEDLE_PAIRS:
+        if nlen > span_len:
+            continue
+        limit = span_end - nlen
+        le_hits: list[tuple[int, int]] = []
+        search_from = span_start
+        while search_from <= limit:
+            offset = blob_find(le_needle, search_from, span_end)
+            if offset < 0:
+                break
+            end = offset + nlen
+            le_hits.append((offset, end))
+            out_append(
+                {
+                    "kind": "constant",
+                    "name": name,
+                    "va": va_base + offset,
+                    "section": section_name,
+                    "confidence": _HIGH_CONFIDENCE,
+                }
+            )
+            search_from = end
+
+        search_from = span_start
+        if le_hits:
+            while search_from <= limit:
+                offset = blob_find(be_needle, search_from, span_end)
+                if offset < 0:
+                    break
+                end = offset + nlen
+                if not _overlaps(le_hits, offset, end):
+                    out_append(
+                        {
+                            "kind": "constant",
+                            "name": name,
+                            "va": va_base + offset,
+                            "section": section_name,
+                            "confidence": _HIGH_CONFIDENCE,
+                        }
+                    )
+                search_from = end
+        else:
+            while search_from <= limit:
+                offset = blob_find(be_needle, search_from, span_end)
+                if offset < 0:
+                    break
+                out_append(
+                    {
+                        "kind": "constant",
+                        "name": name,
+                        "va": va_base + offset,
+                        "section": section_name,
+                        "confidence": _HIGH_CONFIDENCE,
+                    }
+                )
+                search_from = offset + nlen
+
+
 def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[str, Any]]:
     """Find embedded crypto constant tables in *sections*.
 
@@ -201,35 +309,7 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
     """
     out: list[dict[str, Any]] = []
     for section_name, section_va, blob in sections:
-        # Per table name (its encodings share one), the sorted spans of the hits reported.
-        covered: dict[str, list[tuple[int, int]]] = {}
-        for name, needle in _TABLE_NEEDLES:
-            if not needle or len(needle) > len(blob):
-                continue
-            earlier = covered.get(name, [])
-            # One needle's hits come in order and cannot overlap (the search resumes at a hit's
-            # end), so they are tested against earlier encodings' hits only and merged after.
-            found: list[tuple[int, int]] = []
-            search_from = 0
-            while search_from <= len(blob) - len(needle):
-                offset = blob.find(needle, search_from)
-                if offset < 0:
-                    break
-                end = offset + len(needle)
-                if not _overlaps(earlier, offset, end):
-                    found.append((offset, end))
-                    out.append(
-                        {
-                            "kind": "constant",
-                            "name": name,
-                            "va": section_va + offset,
-                            "section": section_name,
-                            "confidence": _HIGH_CONFIDENCE,
-                        }
-                    )
-                search_from = end
-            if found:
-                covered[name] = sorted(earlier + found)
+        _scan_section_span(section_name, section_va, blob, 0, len(blob), out)
     out.sort(key=lambda finding: (finding["va"], finding["name"]))
     return out
 
@@ -239,63 +319,111 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
 # ---------------------------------------------------------------------------
 
 
-#: ``(group, pattern, regex)`` per ``_NAME_PATTERNS`` entry, in order. A
-#: ``*`` pattern is an anchored glob (``*`` spans no ``\\n``, so a name
-#: containing one never matches a glob — the pre-``fnmatch`` meaning, kept);
-#: a pattern without one is a substring test (``.*`` either side, DOTALL).
-_NAME_MATCHERS: tuple[tuple[str, str, re.Pattern[str]], ...] = tuple(
-    (
-        group,
-        pattern,
-        re.compile(
-            "[^\\n]*".join(re.escape(part) for part in pattern.casefold().split("*"))
-            if "*" in pattern
-            else ".*" + re.escape(pattern.casefold()) + ".*",
-            re.DOTALL,
-        ),
-    )
-    for group, pattern in _NAME_PATTERNS
-)
+def _build_fast_name_tables() -> (
+    tuple[
+        dict[str, tuple[str, ...]],
+        frozenset[str],
+        tuple[str, ...],
+        tuple[tuple[bool, str, str, str], ...],
+    ]
+    | None
+):
+    """Build direct prefix/substring lookup tables when all patterns fit that shape.
 
-#: One literal every matching name must contain, per pattern: the whole
-#: pattern for a substring test, the first non-empty ``*``-segment for a
-#: glob.  A name holding none of them matches no pattern, so its 18
-#: fullmatches collapse to this one scan; a name holding one still runs
-#: the regexes in order, which stay the authority (newline, anchoring).
-#: ``None`` when some pattern needs no literal (``*`` / empty) — then
-#: the filter would skip real hits and stays disabled.
-_ANY_LITERAL_RE: re.Pattern[str] | None = (
-    re.compile(
-        "|".join(
-            re.escape(
-                pattern.casefold()
-                if "*" not in pattern
-                else next(seg for seg in pattern.casefold().split("*") if seg)
-            )
-            for _group, pattern in _NAME_PATTERNS
-        )
-    )
-    if all(
-        pattern.casefold()
-        if "*" not in pattern
-        else next((s for s in pattern.casefold().split("*") if s), "")
-        for _group, pattern in _NAME_PATTERNS
-    )
-    else None
+    Returns ``None`` if any entry uses a non-trailing wildcard (falls back to
+    regex matchers).
+    """
+    prefix_groups: dict[str, list[str]] = {}
+    raw_prefix2: set[str] = set()
+    substrings: list[str] = []
+    ordered: list[tuple[bool, str, str, str]] = []
+    for group, pattern in _NAME_PATTERNS:
+        folded = pattern.casefold()
+        if "*" not in folded:
+            if not folded:
+                return None
+            substrings.append(folded)
+            ordered.append((False, folded, group, pattern))
+        elif (
+            folded.endswith("*")
+            and folded.count("*") == 1
+            and len(folded) > 2
+            and "\n" not in folded
+            and folded[:2].isascii()
+        ):
+            prefix = folded[:-1]
+            prefix_groups.setdefault(prefix[0], []).append(prefix)
+            c0, c1 = prefix[0], prefix[1]
+            for a in (c0, c0.upper()):
+                for b in (c1, c1.upper()):
+                    raw_prefix2.add(a + b)
+            ordered.append((True, prefix, group, pattern))
+        else:
+            return None
+    by_first = {ch: tuple(prefixes) for ch, prefixes in prefix_groups.items()}
+    return by_first, frozenset(raw_prefix2), tuple(substrings), tuple(ordered)
+
+
+_FAST_NAME_TABLES = _build_fast_name_tables()
+_PREFIX_BY_FIRST: dict[str, tuple[str, ...]] = (
+    _FAST_NAME_TABLES[0] if _FAST_NAME_TABLES is not None else {}
 )
+_RAW_PREFIX2: frozenset[str] = (
+    _FAST_NAME_TABLES[1] if _FAST_NAME_TABLES is not None else frozenset()
+)
+_SUBSTRING_LITERALS: tuple[str, ...] = _FAST_NAME_TABLES[2] if _FAST_NAME_TABLES is not None else ()
+_ORDERED_FAST_MATCHERS: tuple[tuple[bool, str, str, str], ...] = (
+    _FAST_NAME_TABLES[3] if _FAST_NAME_TABLES is not None else ()
+)
+_NAME_MATCHERS_CACHE: tuple[tuple[str, str, re.Pattern[str]], ...] | None = None
+
+
+def _regex_name_matchers() -> tuple[tuple[str, str, re.Pattern[str]], ...]:
+    """Lazily compile regex fallback matchers only if fast tables cannot represent ``_NAME_PATTERNS``."""
+    global _NAME_MATCHERS_CACHE
+    if _NAME_MATCHERS_CACHE is None:
+        _NAME_MATCHERS_CACHE = tuple(
+            (
+                group,
+                pattern,
+                re.compile(
+                    "[^\\n]*".join(re.escape(part) for part in pattern.casefold().split("*"))
+                    if "*" in pattern
+                    else ".*" + re.escape(pattern.casefold()) + ".*",
+                    re.DOTALL,
+                ),
+            )
+            for group, pattern in _NAME_PATTERNS
+        )
+    return _NAME_MATCHERS_CACHE
 
 
 def _match_pattern(name: str) -> tuple[str, str] | None:
     """Return ``(group, pattern)`` for the first pattern matching *name*."""
+    if not name:
+        return None
     # casefold, not lower: ſ (U+017F) folds to s, so a symbol spelling
     # "ſha256" matches SHA* where lower() leaves it unmatched.
     folded = name.casefold()
-    # No necessary literal present: no pattern can match, so skip all
-    # fullmatches.  The converse is not claimed — the loop below
-    # re-checks through the regexes in order.
-    if _ANY_LITERAL_RE is not None and _ANY_LITERAL_RE.search(folded) is None:
+    if _FAST_NAME_TABLES is not None:
+        prefixes = _PREFIX_BY_FIRST.get(folded[0])
+        has_hit = bool(prefixes and folded.startswith(prefixes))
+        if not has_hit:
+            for sub in _SUBSTRING_LITERALS:
+                if sub in folded:
+                    has_hit = True
+                    break
+        if not has_hit:
+            return None
+        has_nl = "\n" in folded
+        for is_prefix, literal, group, pattern in _ORDERED_FAST_MATCHERS:
+            if is_prefix:
+                if not has_nl and folded.startswith(literal):
+                    return group, pattern
+            elif literal in folded:
+                return group, pattern
         return None
-    for group, pattern, regex in _NAME_MATCHERS:
+    for group, pattern, regex in _regex_name_matchers():
         if regex.fullmatch(folded):
             return group, pattern
     return None
@@ -312,28 +440,98 @@ def name_findings(
     never listed twice at two confidences.
     """
     out: list[dict[str, Any]] = []
+    out_append = out.append
     seen: set[str] = set()
-    sources: list[tuple[list[str], str, str]] = [
-        ([str(record.get("name") or "") for record in imports], "import", _HIGH_CONFIDENCE),
-        (list(function_names), "name", _MEDIUM_CONFIDENCE),
-    ]
-    for names, kind, confidence in sources:
-        for name in names:
-            if not name or name in seen:
-                continue
-            match = _match_pattern(name)
-            if match is None:
-                continue
-            group, pattern = match
-            seen.add(name)
-            out.append(
-                {
-                    "kind": kind,
-                    "name": name,
-                    "detail": f"{group} ({pattern})",
-                    "confidence": confidence,
-                }
-            )
+    seen_add = seen.add
+
+    fast = _FAST_NAME_TABLES is not None
+    raw_prefix2 = _RAW_PREFIX2
+    prefix_get = _PREFIX_BY_FIRST.get
+    substrings = _SUBSTRING_LITERALS
+    ordered = _ORDERED_FAST_MATCHERS
+
+    def _emit_ordered(name: str, folded: str, kind: str, confidence: str) -> None:
+        has_nl = "\n" in folded
+        for is_prefix, literal, group, pattern in ordered:
+            if is_prefix:
+                if not has_nl and folded.startswith(literal):
+                    seen_add(name)
+                    out_append(
+                        {
+                            "kind": kind,
+                            "name": name,
+                            "detail": f"{group} ({pattern})",
+                            "confidence": confidence,
+                        }
+                    )
+                    return
+            elif literal in folded:
+                seen_add(name)
+                out_append(
+                    {
+                        "kind": kind,
+                        "name": name,
+                        "detail": f"{group} ({pattern})",
+                        "confidence": confidence,
+                    }
+                )
+                return
+
+    def _scan_names(names_iter: Sequence[str] | list[str], kind: str, confidence: str) -> None:
+        if fast:
+            active_subs = substrings
+            if len(names_iter) >= 64 and substrings:
+                # One C-level pass over the batch skips per-name substring scans when absent.
+                joined_folded = "\x00".join(names_iter).casefold()
+                active_subs = tuple(sub for sub in substrings if sub in joined_folded)
+            if not active_subs:
+                for name in names_iter:
+                    if not name or name in seen:
+                        continue
+                    head2 = name[:2]
+                    if head2 not in raw_prefix2 and head2.isascii():
+                        continue
+                    folded = name.casefold()
+                    prefixes = prefix_get(folded[0])
+                    if prefixes is not None and folded.startswith(prefixes):
+                        _emit_ordered(name, folded, kind, confidence)
+            else:
+                for name in names_iter:
+                    if not name or name in seen:
+                        continue
+                    folded = name.casefold()
+                    prefixes = prefix_get(folded[0])
+                    if (prefixes is not None and folded.startswith(prefixes)) or any(
+                        sub in folded for sub in active_subs
+                    ):
+                        _emit_ordered(name, folded, kind, confidence)
+        else:
+            for name in names_iter:
+                if not name or name in seen:
+                    continue
+                match = _match_pattern(name)
+                if match is None:
+                    continue
+                group, pattern = match
+                seen_add(name)
+                out_append(
+                    {
+                        "kind": kind,
+                        "name": name,
+                        "detail": f"{group} ({pattern})",
+                        "confidence": confidence,
+                    }
+                )
+
+    if imports:
+        import_names = [
+            raw if type(raw) is str else str(raw)
+            for record in imports
+            if (raw := record.get("name"))
+        ]
+        _scan_names(import_names, "import", _HIGH_CONFIDENCE)
+    if function_names:
+        _scan_names(function_names, "name", _MEDIUM_CONFIDENCE)
     return out
 
 
@@ -349,15 +547,33 @@ def _data_sections(info: Any) -> list[tuple[str, int, bytes]]:
     skipped.  Bytes are clamped to the file length.
     """
     raw = info.data
+    raw_len = len(raw)
     out: list[tuple[str, int, bytes]] = []
     for name, section in info.sections.items():
         if name in _CODE_SECTIONS or name.endswith(".__text"):
             continue
         start = section.file_offset
-        end = min(start + section.raw_size, len(raw))
+        end = min(start + section.raw_size, raw_len)
         if start < 0 or start >= end:
             continue
         out.append((name, section.va, raw[start:end]))
+    return out
+
+
+def _constant_findings_from_info(info: Any) -> list[dict[str, Any]]:
+    """Search data sections directly inside ``info.data`` without copying section slices."""
+    raw = info.data
+    raw_len = len(raw)
+    out: list[dict[str, Any]] = []
+    for name, section in info.sections.items():
+        if name in _CODE_SECTIONS or name.endswith(".__text"):
+            continue
+        start = section.file_offset
+        end = min(start + section.raw_size, raw_len)
+        if start < 0 or start >= end:
+            continue
+        _scan_section_span(name, section.va, raw, start, end, out)
+    out.sort(key=lambda finding: (finding["va"], finding["name"]))
     return out
 
 
@@ -384,8 +600,8 @@ def crypto_scan(
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot parse binary {path}: {exc}") from exc
 
-    findings = constant_findings(_data_sections(info))
-    findings.extend(name_findings(parse_imports(path), list(function_names or [])))
+    findings = _constant_findings_from_info(info)
+    findings.extend(name_findings(parse_imports(path), function_names or ()))
     findings.sort(key=lambda finding: (finding["confidence"], finding["name"]))
 
     by_confidence = dict.fromkeys(_CONFIDENCE_LEVELS, 0)

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
-lazy from itertools import pairwise
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -30,10 +29,10 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.catalog.loaders import cached_function_list
-lazy from rebrew.catalog.registry import RegistryEntry, build_function_registry
+lazy from rebrew.catalog.registry import JumpTableProbe, RegistryEntry, build_function_registry
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
-lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_at_va
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import TerminalTable, atomic_write_text, try_parse_int, untrusted_ident
 
@@ -136,14 +135,18 @@ def _text_functions(registry: dict[int, RegistryEntry], info: BinaryInfo) -> lis
     lo = info.text_va
     hi = info.text_va + info.text_size if info.text_size > 0 else (1 << 64) - 1
     out: list[tuple[int, int]] = []
-    for va in sorted(registry):
+    out_append = out.append
+    for va, entry in sorted(registry.items()):
         if not lo <= va < hi:
             continue
-        entry = registry[va]
         if entry.get("is_thunk"):
             continue
-        parsed_size = try_parse_int(entry.get("canonical_size", 0))
-        out.append((va, parsed_size if parsed_size is not None and parsed_size > 0 else 0))
+        raw_sz = entry.get("canonical_size", 0)
+        if type(raw_sz) is int:
+            out_append((va, max(0, raw_sz)))
+        else:
+            parsed_size = try_parse_int(raw_sz)
+            out_append((va, parsed_size if parsed_size is not None and parsed_size > 0 else 0))
     return out
 
 
@@ -154,7 +157,7 @@ def _alignment_histogram(vas: list[int]) -> dict[int, int]:
         # A negative VA is corrupt, not aligned: Python ``-16 % 16 == 0``
         # would count it as a 16-aligned function start.
         if va >= 0:
-            hist[va % 16] += 1
+            hist[va & 15] += 1
     return hist
 
 
@@ -172,31 +175,87 @@ def _gap_rows(
     info: BinaryInfo, funcs: list[tuple[int, int]]
 ) -> tuple[dict[str, int], list[dict[str, Any]]]:
     """Classify every inter-function gap; sizeless entries carry no extent."""
-    sized = [(va, size) for va, size in funcs if size > 0]
     hist = dict.fromkeys(_GAP_CLASSES, 0)
     rows: list[dict[str, Any]] = []
-    for (va, size), (next_va, _next_size) in pairwise(sized):
-        start = va + size
+    rows_append = rows.append
+
+    text_va = info.text_va
+    text_size = info.text_size
+    arch = getattr(info, "arch", "") or "x86_32"
+    endian = getattr(info, "endian", "") or ""
+
+    from rebrew import cu_map as _cm
+    from rebrew.formats import binary_loader as _bl
+
+    use_fast_extract = extract_bytes_at_va is _bl.extract_bytes_at_va
+    use_fast_classify = classify_gap is _cm.classify_gap
+    sec = section_at_va(info, text_va) if use_fast_extract else None
+    raw_data: bytes = b""
+    raw_len = 0
+    sec_va = 0
+    sec_end = 0
+    sec_file_off = 0
+    sec_raw_size = 0
+    if sec is not None:
+        raw_data = info.data
+        raw_len = len(raw_data)
+        sec_va = sec.va
+        sec_end = sec_va + (sec.size if sec.size > 0 else sec.raw_size)
+        sec_file_off = sec.file_offset
+        sec_raw_size = sec.raw_size
+    jt_probe = JumpTableProbe(arch, endian) if use_fast_classify else None
+    pad_strip = b"\xcc\x90"
+
+    has_prev = False
+    prev_va = 0
+    prev_size = 0
+    for next_va, next_size in funcs:
+        if next_size <= 0:
+            continue
+        if not has_prev:
+            prev_va = next_va
+            prev_size = next_size
+            has_prev = True
+            continue
+        start = prev_va + prev_size
         length = next_va - start
+        prev_va = next_va
+        prev_size = next_size
         if length < 0:
             cls = "overlap"
         elif length == 0:
             cls = "adjacent"
         else:
-            data = extract_bytes_at_va(info, start, length, trim_padding=False)
-            cls = (
-                "large_nonpadding"
-                if data is None
-                else classify_gap(
-                    data,
-                    info.text_va,
-                    info.text_size,
-                    arch=getattr(info, "arch", "") or "x86_32",
-                    endian=getattr(info, "endian", "") or "",
-                )
-            )
+            data: bytes | None
+            if sec is not None and sec_va <= start < sec_end:
+                offset = start - sec_va
+                avail = sec_raw_size - offset
+                if avail <= 0:
+                    data = b""
+                else:
+                    max_read = min(avail, length)
+                    file_pos = sec_file_off + offset
+                    if file_pos < 0 or file_pos + max_read > raw_len:
+                        data = None
+                    else:
+                        data = raw_data[file_pos : file_pos + max_read]
+            else:
+                data = extract_bytes_at_va(info, start, length, trim_padding=False)
+            if data is None:
+                cls = "large_nonpadding"
+            elif jt_probe is not None:
+                if not data or not data.strip(pad_strip):
+                    cls = "padding"
+                elif jt_probe(data, text_va, text_size):
+                    cls = "jump_table"
+                elif len(data) <= 64:
+                    cls = "small_nonpadding"
+                else:
+                    cls = "large_nonpadding"
+            else:
+                cls = classify_gap(data, text_va, text_size, arch=arch, endian=endian)
         hist[cls] += 1
-        rows.append({"start": start, "end": next_va, "length": length, "class": cls})
+        rows_append({"start": start, "end": next_va, "length": length, "class": cls})
     return hist, rows
 
 
@@ -205,12 +264,16 @@ def _reloc_pages(pe: lief.PE.Binary | None, image_base: int) -> tuple[list[dict[
     counts: dict[int, int] = {}
     total = 0
     if pe is not None:
+        highlow = _RELOC_HIGHLOW
         for block in pe.relocations:
-            page = int(block.virtual_address) & ~0xFFF
+            page_count = 0
             for entry in block.entries:
-                if int(entry.type) == _RELOC_HIGHLOW:
-                    counts[page] = counts.get(page, 0) + 1
-                    total += 1
+                if entry.type == highlow:
+                    page_count += 1
+            if page_count:
+                page = int(block.virtual_address) & ~0xFFF
+                counts[page] = counts.get(page, 0) + page_count
+                total += page_count
     pages = [
         {
             "page_rva": rva,
@@ -354,37 +417,46 @@ def write_text_map(manifest: Manifest, out_dir: Path) -> list[str]:
             what="section table: 'name va virtual_size raw_size file_offset characteristics'"
         )
         + "".join(
-            f"{s['name']} 0x{s['va']:x} 0x{s['virtual_size']:x} "
-            f"0x{s['raw_size']:x} 0x{s['file_offset']:x} 0x{s['characteristics']:08x}\n"
-            for s in manifest["sections"]
+            [
+                f"{s['name']} 0x{s['va']:x} 0x{s['virtual_size']:x} "
+                f"0x{s['raw_size']:x} 0x{s['file_offset']:x} 0x{s['characteristics']:08x}\n"
+                for s in manifest["sections"]
+            ]
         ),
     )
     gaps = manifest["gaps"]
+    gap_lines = [
+        f"0x{g['start']:x} 0x{g['end']:x} -0x{-ln:x} {g['class']}\n"
+        if (ln := g["length"]) < 0
+        else f"0x{g['start']:x} 0x{g['end']:x} 0x{ln:x} {g['class']}\n"
+        for g in gaps["rows"]
+    ]
     _write(
         "gaps.txt",
         head.format(what="inter-function gaps: 'start_va end_va length class'")
         + "# histogram: "
         + " ".join(f"{cls}={gaps['histogram'][cls]}" for cls in _GAP_CLASSES)
         + "\n"
-        + "".join(
-            f"0x{g['start']:x} 0x{g['end']:x} {_fmt_gap_length(g['length'])} {g['class']}\n"
-            for g in gaps["rows"]
-        ),
+        + "".join(gap_lines),
     )
     _write(
         "iat.txt",
         head.format(what="IAT slots in descriptor order: 'slot_va dll!symbol'")
         + "".join(
-            f"0x{s['slot_va']:x} {s['dll']}!{s['name'] if s['name'] else '#' + str(s['ordinal'])}\n"
-            for s in manifest["iat"]
+            [
+                f"0x{s['slot_va']:x} {s['dll']}!{s['name'] if s['name'] else '#' + str(s['ordinal'])}\n"
+                for s in manifest["iat"]
+            ]
         ),
     )
     _write(
         "exports.txt",
         head.format(what="exports: 'name @ordinal va'")
         + "".join(
-            f"{e['name'] or 'ORDINAL_' + str(e['ordinal'])} @{e['ordinal']} 0x{e['va']:x}\n"
-            for e in manifest["exports"]
+            [
+                f"{e['name'] or 'ORDINAL_' + str(e['ordinal'])} @{e['ordinal']} 0x{e['va']:x}\n"
+                for e in manifest["exports"]
+            ]
         ),
     )
     return written
