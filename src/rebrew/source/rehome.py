@@ -65,29 +65,36 @@ def _defined_names(path: Path) -> set[str]:
 
 
 def _rows_naming(
-    cfg: Any, path: Path
+    cfg: Any,
+    path: Path,
+    *,
+    stored: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> tuple[list[tuple[str, int, dict[str, Any]]], list[tuple[str, int, dict[str, Any]]]]:
     """Function rows and data rows, across every module, whose ``file`` names *rel*."""
     from rebrew.metadata.bindings import function_rows_for_file
-    from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import identity_file, load_metadata, stored_file_matches
+    from rebrew.metadata.data import data_file_index
+    from rebrew.metadata.functions import identity_file, load_metadata
 
     metadata_dir = cfg.metadata_dir
     rel = identity_file(path, metadata_dir)
+    if stored is None:
+        stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    if data_index is None:
+        data_index = data_file_index(metadata_dir, copy=False)
+    rel_norm = rel.replace("\\", "/") if "\\" in rel else rel
+    if not rel_norm.isascii():
+        rel_norm = unicodedata.normalize("NFC", rel_norm)
     return (
         sorted(
             function_rows_for_file(
                 path,
                 metadata_dir,
-                load_metadata(metadata_dir, deepcopy=False, slim=True),
+                stored,
                 project_root=cfg.root,
             )
         ),
-        sorted(
-            (module, va, entry)
-            for (module, va), entry in load_data_metadata(metadata_dir, deepcopy=False).items()
-            if stored_file_matches(str(entry.get("file") or ""), rel)
-        ),
+        sorted(data_index.get(rel_norm, ())),
     )
 
 
@@ -101,16 +108,24 @@ def _split_bind(value: str) -> tuple[str, str | None]:
     return value, None
 
 
-def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
+def _check_definition_ownership(
+    cfg: Any,
+    rows: list[dict[str, Any]],
+    *,
+    stored: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> None:
     """Refuse a source definition already claimed at another VA in its target."""
     from rebrew.metadata.binding_history import retired_binding
     from rebrew.metadata.bindings import function_rows_for_file
     from rebrew.metadata.functions import load_metadata
     from rebrew.utils import preset_module_key
 
+    if not rows:
+        return
     # The property probes the stores for every ancestor; read it once.
     metadata_dir = cfg.metadata_dir
-    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    if stored is None:
+        stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     changes = {
         (row["module"], row["va"]): stored.get((row["module"], row["va"]), {}) | row["identity"]
         for row in rows
@@ -118,43 +133,66 @@ def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
     if len(changes) != len(rows):
         raise ValueError("rehome repeats a function address")
     # Providers come from the stored index (identity-keyed, built once);
-    # the pending changes overlay those provider lists. Merging the stores
-    # into a fresh dict first made every lookup rebuild the O(rows) file
-    # index (measured ~200x on a 3k-row store).
-    providers_cache: dict[Path, list[tuple[str, int, dict[str, Any]]]] = {}
+    # the pending changes overlay those provider lists. Index non-retired
+    # providers per destination once so bulk moves stay O(P + K) instead of
+    # O(K * (P + K)).
     by_dest: dict[Path, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in changes.items():
         root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
         by_dest.setdefault(root / entry["file"], []).append((module, va, entry))
     _mod_key = preset_module_key
+    mod_key_cache: dict[str, str] = {}
+    dest_index_cache: dict[
+        Path,
+        tuple[
+            dict[tuple[str, str], list[tuple[int, str, int]]],
+            dict[tuple[str, str], list[tuple[int, str, int]]],
+        ],
+    ] = {}
     for (module, va), entry in changes.items():
         root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
         dest = root / entry["file"]
-        providers = providers_cache.get(dest)
-        if providers is None:
-            providers = providers_cache[dest] = function_rows_for_file(
-                dest, metadata_dir, stored, project_root=cfg.root
+        dest_idx = dest_index_cache.get(dest)
+        if dest_idx is None:
+            providers = function_rows_for_file(dest, metadata_dir, stored, project_root=cfg.root)
+            moved_list = by_dest[dest]
+            moved = {(m, v) for m, v, _e in moved_list}
+            effective_providers = [p for p in providers if (p[0], p[1]) not in moved]
+            effective_providers.extend(moved_list)
+            by_name: dict[tuple[str, str], list[tuple[int, str, int]]] = {}
+            by_sym: dict[tuple[str, str], list[tuple[int, str, int]]] = {}
+            for pos, (other_module, other_va, other) in enumerate(effective_providers):
+                if retired_binding(other):
+                    continue
+                omk = mod_key_cache.get(other_module)
+                if omk is None:
+                    omk = mod_key_cache[other_module] = _mod_key(other_module)
+                oname = _row_name(other)
+                by_name.setdefault((omk, oname), []).append((pos, other_module, other_va))
+                osym = other.get("symbol")
+                if osym:
+                    by_sym.setdefault((omk, osym), []).append((pos, other_module, other_va))
+            dest_idx = dest_index_cache[dest] = (by_name, by_sym)
+        by_name, by_sym = dest_idx
+        module_key = mod_key_cache.get(module)
+        if module_key is None:
+            module_key = mod_key_cache[module] = _mod_key(module)
+        hit: tuple[int, str, int] | None = None
+        for cand in by_name.get((module_key, _row_name(entry)), ()):
+            if cand[2] != va:
+                hit = cand
+                break
+        sym = entry.get("symbol")
+        if sym:
+            for cand in by_sym.get((module_key, sym), ()):
+                if cand[2] != va:
+                    if hit is None or cand[0] < hit[0]:
+                        hit = cand
+                    break
+        if hit is not None:
+            raise ValueError(
+                f"replacement definition/symbol already belongs to {hit[1]}.0x{hit[2]:x}"
             )
-        # The moved row's own stored entry must not read as a rival claim;
-        # fellow moved rows join as providers so two rows claiming one
-        # definition (or one row vs a batch mate) still collide.
-        moved = {(m, v) for m, v, _e in by_dest[dest]}
-        effective_providers = [p for p in providers if (p[0], p[1]) not in moved]
-        effective_providers.extend(by_dest[dest])
-        module_key = _mod_key(module)
-        for other_module, other_va, other in effective_providers:
-            if (
-                other_va != va
-                and _mod_key(other_module) == module_key
-                and not retired_binding(other)
-                and (
-                    _row_name(other) == _row_name(entry)
-                    or (entry.get("symbol") and other.get("symbol") == entry["symbol"])
-                )
-            ):
-                raise ValueError(
-                    f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
-                )
 
 
 def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> list[dict[str, Any]]:
@@ -188,8 +226,11 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     # re-hashes the whole store each time.  Entries are only read here.
     stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     module_key = unicodedata.normalize("NFC", module)
+    source_by_value: dict[str, Path] = {}
     defined_by_path: dict[Path, set[str]] = {}
+    identity_by_dest: dict[tuple[Path, bool], str] = {}
     rows: list[dict[str, Any]] = []
+    updates: list[dict[str, Any]] = []
     evidence_moves: list[tuple[Path, Path, str, str]] = []
     for spec in specs:
         va_s, sep, value = spec.partition("=")
@@ -205,15 +246,23 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
             raise ValueError(f"no function row at {module}.0x{va:x}")
         value, bind = _split_bind(value)
         name = bind or old_name
-        path = _source(cfg, value)
+        path = source_by_value.get(value)
+        if path is None:
+            path = source_by_value[value] = _source(cfg, value)
         # Specs often name one destination file for many rows; parse it once.
         defined = defined_by_path.get(path)
         if defined is None:
             defined = defined_by_path[path] = _defined_names(path)
         if not _defines(path, defined, name, entry):
             raise ValueError(f"{value} does not define {name}")
-        owner_root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
-        identity = validate_identity_file(identity_file(path, owner_root))
+        is_library = entry.get("kind") == "LIBRARY"
+        owner_root = cfg.root if is_library else metadata_dir
+        dest_key = (path, is_library)
+        identity = identity_by_dest.get(dest_key)
+        if identity is None:
+            identity = identity_by_dest[dest_key] = validate_identity_file(
+                identity_file(path, owner_root)
+            )
         old_file = str(entry.get("file") or "")
         if old_file and old_file != identity and name == old_name:
             evidence_moves.append((owner_root / old_file, path, name, module))
@@ -223,25 +272,27 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
             "old_file": old_file,
             "file": identity,
         }
+        update_identity: dict[str, Any] = {"file": identity}
         if bind is not None and bind != old_name:
             old_symbol = str(entry.get("symbol") or f"_{old_name}")
+            new_symbol = redecorated_symbol(old_symbol, bind)
             row["old_name"] = old_name
-            row["symbol"] = redecorated_symbol(old_symbol, bind)
+            row["symbol"] = new_symbol
+            update_identity["name"] = name
+            update_identity["symbol"] = new_symbol
         rows.append(row)
-    updates = [
-        {
-            "module": module,
-            "va": try_parse_int(r["va"], base=16) or 0,
-            "identity": {"file": r["file"]}
-            | ({"name": r["name"], "symbol": r["symbol"]} if "symbol" in r else {}),
-            # Dedup token for a replayed bulk rehome from the old file; a row
-            # already at its destination keeps the origin an earlier move
-            # stamped, so only an actual file change (re)stamps it.
-            "fields": {"moved_from": r["old_file"]} if r["old_file"] != r["file"] else {},
-        }
-        for r in rows
-    ]
-    _check_definition_ownership(cfg, updates)
+        updates.append(
+            {
+                "module": module,
+                "va": va,
+                "identity": update_identity,
+                # Dedup token for a replayed bulk rehome from the old file; a row
+                # already at its destination keeps the origin an earlier move
+                # stamped, so only an actual file change (re)stamps it.
+                "fields": {"moved_from": old_file} if old_file != identity else {},
+            }
+        )
+    _check_definition_ownership(cfg, updates, stored=stored)
     _follow_assembly_evidence(cfg, definitions=evidence_moves, dry_run=True)
     if not dry_run:
         record_function_rows(metadata_dir, updates, overwrite_name=True, updated_by="rehome")
@@ -265,25 +316,31 @@ def retarget_file(
     still refuses. A partial first pass (functions moved, data not yet)
     still has rows naming *old* and completes normally.
     """
-    from rebrew.metadata.data import set_data_fields_batch
+    from rebrew.metadata.data import data_file_index, set_data_fields_batch
     from rebrew.metadata.functions import (
         identity_file,
+        load_metadata,
         record_function_rows,
         stored_file_matches,
         validate_identity_file,
     )
 
+    metadata_dir = cfg.metadata_dir
     old_path = Path(old) if Path(old).is_absolute() else cfg.root / old
-    old_rel = validate_identity_file(identity_file(old_path, cfg.metadata_dir))
+    old_rel = validate_identity_file(identity_file(old_path, metadata_dir))
     new_path = _source(cfg, new)
-    new_rel = validate_identity_file(identity_file(new_path, cfg.metadata_dir))
+    new_rel = validate_identity_file(identity_file(new_path, metadata_dir))
     if old_rel == new_rel:
         raise ValueError(f"--from and --to name the same file: {new_rel}")
-    functions, data = _rows_naming(cfg, old_path)
+    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    data_index = data_file_index(metadata_dir, copy=False)
+    functions, data = _rows_naming(cfg, old_path, stored=stored, data_index=data_index)
     if not functions and not data:
         # Replay only when a row at *new* records this move as its origin;
         # an unstamped (or differently stamped) occupant is a mistype.
-        landed_functions, landed_data = _rows_naming(cfg, new_path)
+        landed_functions, landed_data = _rows_naming(
+            cfg, new_path, stored=stored, data_index=data_index
+        )
         replay_functions = [
             {
                 "module": module,
@@ -311,22 +368,38 @@ def retarget_file(
         if replay_functions or replay_data:
             return replay_functions, replay_data
         raise ValueError(f"no function or data row names {old_rel}")
-    defined = _defined_names(new_path)
+    defined = _defined_names(new_path) if functions else set()
+    new_lib_rel: str | None = None
     function_rows: list[dict[str, Any]] = []
+    updates: list[dict[str, Any]] = []
     for module, va, entry in functions:
         name = _row_name(entry)
         if not name:
             raise ValueError(f"function row {module}.0x{va:x} has no name to check in {new}")
         if not _defines(new_path, defined, name, entry):
             raise ValueError(f"{new} does not define {name} ({module}.0x{va:x})")
-        owner_root = cfg.root if entry.get("kind") == "LIBRARY" else cfg.metadata_dir
+        if entry.get("kind") == "LIBRARY":
+            if new_lib_rel is None:
+                new_lib_rel = validate_identity_file(identity_file(new_path, cfg.root))
+            dest_rel = new_lib_rel
+        else:
+            dest_rel = new_rel
         function_rows.append(
             {
                 "module": module,
                 "va": f"0x{va:x}",
                 "name": name,
                 "old_file": str(entry.get("file") or ""),
-                "file": validate_identity_file(identity_file(new_path, owner_root)),
+                "file": dest_rel,
+            }
+        )
+        updates.append(
+            {
+                "module": module,
+                "va": va,
+                "identity": {"file": dest_rel},
+                # Dedup token a replayed run checks; see the docstring.
+                "fields": {"moved_from": old_rel},
             }
         )
     data_rows = [
@@ -339,32 +412,24 @@ def retarget_file(
         }
         for module, va, entry in data
     ]
-    updates = [
-        {
-            "module": row["module"],
-            "va": try_parse_int(row["va"], base=16) or 0,
-            "identity": {"file": row["file"]},
-            # Dedup token a replayed run checks; see the docstring.
-            "fields": {"moved_from": old_rel},
-        }
-        for row in function_rows
-    ]
-    _check_definition_ownership(cfg, updates)
+    _check_definition_ownership(cfg, updates, stored=stored)
     _follow_assembly_evidence(cfg, [(old_path, new_path)], dry_run=True)
     if not dry_run:
-        record_function_rows(cfg.metadata_dir, updates, updated_by="rehome")
-        set_data_fields_batch(
-            cfg.metadata_dir,
-            [
-                {
-                    "module": module,
-                    "va": va,
-                    "fields": {"file": new_rel, "moved_from": old_rel},
-                    "updated_by": "rehome",
-                }
-                for module, va, _entry in data
-            ],
-        )
+        if updates:
+            record_function_rows(metadata_dir, updates, updated_by="rehome")
+        if data:
+            set_data_fields_batch(
+                metadata_dir,
+                [
+                    {
+                        "module": module,
+                        "va": va,
+                        "fields": {"file": new_rel, "moved_from": old_rel},
+                        "updated_by": "rehome",
+                    }
+                    for module, va, _entry in data
+                ],
+            )
         _follow_assembly_evidence(cfg, [(old_path, new_path)])
     return function_rows, data_rows
 
@@ -384,6 +449,8 @@ def _follow_assembly_evidence(
     cannot follow, or an invalid store, raises :class:`ValueError`; callers
     run it with *dry_run* first, before writing any row.
     """
+    if not definitions and not files:
+        return
     from rebrew.metadata.source_provenance import move_definition_provenance, move_source_provenance
 
     directory = cfg.metadata_dir.resolve()

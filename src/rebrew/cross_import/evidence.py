@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 lazy import csv
 lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter, defaultdict
+lazy from decimal import Decimal
 lazy from difflib import SequenceMatcher
 lazy from pathlib import Path
 lazy from typing import Any
+
+lazy from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
 lazy from rebrew.compare.alignment import floored_dice_percent
 lazy from rebrew.config import ProjectConfig, target_module
@@ -23,6 +27,20 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.utils import parse_int_literal, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
+
+_WIDTH_MASKS = (
+    0xFFFFFFFF,
+    0xFF,
+    0xFFFF,
+    0xFFFFFF,
+    0xFFFFFFFF,
+    0xFFFFFFFFFF,
+    0xFFFFFFFFFFFF,
+    0xFFFFFFFFFFFFFF,
+    0xFFFFFFFFFFFFFFFF,
+)
+_HEX5_RE = re.compile(r"0x[0-9a-fA-F]{5,}")
+_X86_32_LITE_DECODER: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,11 +74,64 @@ def _quick_below(matcher: SequenceMatcher[str], cut: float) -> bool:
     the gates usable (finite), so *cut* is finite here; a non-finite
     quick ratio prunes nothing.
     """
-    from decimal import Decimal
-
     quick = matcher.quick_ratio()
+    pct = quick * 100.0
+    if pct < cut - 1e-9:
+        return True
+    if pct > cut + 1e-9:
+        return False
     try:
         return Decimal(repr(quick)) * 100 < Decimal(repr(cut))
+    except ValueError, ArithmeticError:
+        return False
+
+
+def _mnemonic_counts(seq: tuple[str, ...]) -> dict[str, int]:
+    """Count mnemonic frequencies in *seq* for O(min(|A|, |B|)) quick_ratio bounds."""
+    counts: dict[str, int] = {}
+    for tok in seq:
+        counts[tok] = counts.get(tok, 0) + 1
+    return counts
+
+
+def _quick_ratio_below(
+    len_a: int,
+    counts_a: dict[str, int],
+    len_b: int,
+    counts_b: dict[str, int],
+    cut: float,
+    cut_dec: Decimal,
+) -> bool:
+    """Exact equivalent of :func:`_quick_below` using precomputed frequency dicts.
+
+    Avoids constructing or mutating a ``SequenceMatcher`` (and rebuilding its
+    ``b2j`` index) for pairs pruned by ``real_quick_ratio`` or ``quick_ratio``.
+    """
+    total = len_a + len_b
+    if total == 0:
+        quick = 1.0
+    else:
+        min_len = min(len_a, len_b)
+        if 200.0 * min_len / total < cut - 1e-9:
+            return True
+        if len(counts_a) <= len(counts_b):
+            small, big = counts_a, counts_b
+        else:
+            small, big = counts_b, counts_a
+        matches = 0
+        big_get = big.get
+        for tok, ca in small.items():
+            cb = big_get(tok)
+            if cb is not None:
+                matches += min(ca, cb)
+        quick = 2.0 * matches / total
+    pct = quick * 100.0
+    if pct < cut - 1e-9:
+        return True
+    if pct > cut + 1e-9:
+        return False
+    try:
+        return Decimal(repr(quick)) * 100 < cut_dec
     except ValueError, ArithmeticError:
         return False
 
@@ -77,50 +148,124 @@ def _image_probe(image: Any) -> tuple[int, int, int, int, Any]:
     return image.text_va, image.text_va + image.text_size, min_va, max_va, in_section
 
 
+def _x86_32_lite_decoder(decoder: Any) -> Any:
+    """Return a shared detail-free x86-32 Capstone decoder when *decoder* matches it."""
+    global _X86_32_LITE_DECODER
+    import capstone
+
+    if (
+        getattr(decoder, "arch", None) == capstone.CS_ARCH_X86
+        and getattr(decoder, "mode", None) == capstone.CS_MODE_32
+        and not getattr(decoder, "skipdata", False)
+    ):
+        if _X86_32_LITE_DECODER is None:
+            _X86_32_LITE_DECODER = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        return _X86_32_LITE_DECODER
+    return None
+
+
+def _inspect_insn(
+    insn: Any,
+    insn_bytes: bytes,
+    text_lo: int,
+    text_hi: int,
+    min_va: int,
+    max_va: int,
+    in_section: Any,
+) -> tuple[bytes, tuple[tuple[int, int], ...]]:
+    """Extract code references and mask 4-byte section addresses from one detailed insn."""
+    op_imm = X86_OP_IMM
+    op_mem = X86_OP_MEM
+    masks = _WIDTH_MASKS
+    raw: bytearray | None = None
+    code_refs: list[tuple[int, int]] | None = None
+    for index, operand in enumerate(insn.operands):
+        op_type = operand.type
+        if op_type == op_imm:
+            offset, width = insn.imm_offset, insn.imm_size
+            # Width-sized mask: ``& 0xFFFFFFFF`` dropped the high half of a
+            # 64-bit absolute (PE32+ ``mov r64, imm64`` into .text above 4G
+            # never matched ``text_lo``), while still folding Capstone's
+            # sign-extended 32-bit immediates back to unsigned dwords.
+            value = operand.imm & (masks[width] if 0 < width <= 8 else 0xFFFFFFFF)
+        elif op_type == op_mem and operand.mem.base == 0 and operand.mem.index == 0:
+            offset, width = insn.disp_offset, insn.disp_size
+            value = operand.mem.disp & (masks[width] if 0 < width <= 8 else 0xFFFFFFFF)
+        else:
+            continue
+        if text_lo <= value < text_hi:
+            if code_refs is None:
+                code_refs = [(index, value)]
+            else:
+                code_refs.append((index, value))
+        if width == 4 and min_va <= value < max_va and in_section(value):
+            if raw is None:
+                raw = bytearray(insn_bytes)
+            raw[offset : offset + 4] = b"\0\0\0\0"
+    return (
+        bytes(raw) if raw is not None else insn_bytes,
+        tuple(code_refs) if code_refs is not None else (),
+    )
+
+
 def _decode(
     decoder: Any,
     content: bytes,
     va: int,
     *,
     probe: tuple[int, int, int, int, Any],
+    lite_decoder: Any = None,
 ) -> Instructions | None:
-    from capstone.x86 import X86_OP_IMM, X86_OP_MEM
-
     text_lo, text_hi, min_va, max_va, in_section = probe
     mnemonics: list[str] = []
     masked: list[bytes] = []
     references: list[tuple[tuple[int, int], ...]] = []
     total_len = 0
-    for insn in decoder.disasm(content, va):
-        raw: bytearray | None = None
-        code_refs: list[tuple[int, int]] = []
-        for index, operand in enumerate(insn.operands):
-            op_type = operand.type
-            if op_type == X86_OP_IMM:
-                offset, width = insn.imm_offset, insn.imm_size
-                # Width-sized mask: ``& 0xFFFFFFFF`` dropped the high half of a
-                # 64-bit absolute (PE32+ ``mov r64, imm64`` into .text above 4G
-                # never matched ``text_lo``), while still folding Capstone's
-                # sign-extended 32-bit immediates back to unsigned dwords.
-                value = operand.imm & ((1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF)
-            elif op_type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
-                offset, width = insn.disp_offset, insn.disp_size
-                value = operand.mem.disp & (
-                    (1 << (8 * width)) - 1 if 0 < width <= 8 else 0xFFFFFFFF
-                )
-            else:
+
+    # Fast path for standard user-mode x86-32 images: any address in
+    # (0xFFFF, 0x80000000) formats in Capstone Intel syntax as `0x` + 5+ hex
+    # digits, and 1/2-byte or negative 4-byte operands cannot fall in that
+    # band. Disassemble with detail-free `disasm_lite` and invoke detail
+    # decoding only on instructions whose operand text contains a 5+ hex-digit
+    # literal.
+    if text_lo > 0xFFFF and min_va > 0xFFFF and text_hi < 0x80000000 and max_va < 0x80000000:
+        lite = lite_decoder if lite_decoder is not None else _x86_32_lite_decoder(decoder)
+    else:
+        lite = None
+
+    if lite is not None:
+        hex5_search = _HEX5_RE.search
+        disasm_one = decoder.disasm
+        for addr, size, mnem, op_str in lite.disasm_lite(content, va):
+            insn_bytes = content[total_len : total_len + size]
+            total_len += size
+            mnemonics.append(mnem)
+            if hex5_search(op_str) is None:
+                masked.append(insn_bytes)
+                references.append(())
                 continue
-            if text_lo <= value < text_hi:
-                code_refs.append((index, value))
-            if width == 4 and min_va <= value < max_va and in_section(value):
-                if raw is None:
-                    raw = bytearray(insn.bytes)
-                raw[offset : offset + 4] = b"\0\0\0\0"
-        insn_bytes = bytes(raw) if raw is not None else bytes(insn.bytes)
-        total_len += len(insn_bytes)
-        mnemonics.append(insn.mnemonic)
-        masked.append(insn_bytes)
-        references.append(tuple(code_refs))
+            insn = next(disasm_one(insn_bytes, addr, count=1), None)
+            if insn is None:
+                masked.append(insn_bytes)
+                references.append(())
+                continue
+            mbytes, refs = _inspect_insn(
+                insn, insn_bytes, text_lo, text_hi, min_va, max_va, in_section
+            )
+            masked.append(mbytes)
+            references.append(refs)
+    else:
+        for insn in decoder.disasm(content, va):
+            size = insn.size
+            insn_bytes = content[total_len : total_len + size]
+            total_len += size
+            mnemonics.append(insn.mnemonic)
+            mbytes, refs = _inspect_insn(
+                insn, insn_bytes, text_lo, text_hi, min_va, max_va, in_section
+            )
+            masked.append(mbytes)
+            references.append(refs)
+
     if not masked or total_len != len(content):
         return None
     return Instructions(tuple(mnemonics), tuple(masked), tuple(references), len(content))
@@ -202,6 +347,9 @@ def pairing_candidates(
         if 0 < index < len(in_order) and in_order[index - 1][1] < in_order[index][1]:
             groups[index].append(destination)
     unanchored_donors = sorted(donors.keys() - anchored_source)
+    min_score_dec = Decimal(repr(min_score))
+    donor_counts_cache: dict[int, dict[str, int]] = {}
+    dest_counts_cache: dict[int, dict[str, int]] = {}
     for index, dest_vas in groups.items():
         lo, hi = in_order[index - 1][1], in_order[index][1]
         source_vas = unanchored_donors[
@@ -231,9 +379,23 @@ def pairing_candidates(
                         "conflict": not balanced,
                     }
                 )
+        # Index gap donors by size so each destination fragment only visits the [4/5, 5/4] band.
+        gap_donors: list[tuple[int, int, tuple[str, ...], int, dict[str, int]]] = []
+        for source in source_vas:
+            donor = donors[source]
+            if donor.size > 0:
+                d_counts = donor_counts_cache.get(source)
+                if d_counts is None:
+                    d_counts = donor_counts_cache[source] = _mnemonic_counts(donor.mnemonics)
+                gap_donors.append(
+                    (donor.size, source, donor.mnemonics, len(donor.mnemonics), d_counts)
+                )
+        gap_donors.sort(key=lambda item: item[0])
+        gap_donor_sizes = [item[0] for item in gap_donors]
         for at, destination in enumerate(dest_vas):
             unit: list[int] = []
             content: tuple[str, ...] = ()
+            content_counts: dict[str, int] = {}
             size = 0
             for fragment in dest_vas[at : at + 3]:
                 if unit and destination + size != fragment:
@@ -242,20 +404,46 @@ def pairing_candidates(
                 unit.append(fragment)
                 size += decoded.size
                 content += decoded.mnemonics
-                # The score is SequenceMatcher(None, content, donor, autojunk=False).ratio().
-                # quick_ratio() bounds it from above, so the prune drops only scores
-                # below min_score, which no item reports. Compared on the
-                # shortest-repr decimals: the float product sits 1 ulp below
-                # an exact boundary (100 * 0.575 == 57.49999999999999) and
-                # would prune a pair whose exact score meets the gate.
-                matcher = SequenceMatcher(None, content, (), autojunk=False)
+                if len(unit) == 1:
+                    cached_dc = dest_counts_cache.get(fragment)
+                    if cached_dc is None:
+                        cached_dc = dest_counts_cache[fragment] = _mnemonic_counts(
+                            decoded.mnemonics
+                        )
+                    content_counts = cached_dc
+                else:
+                    if len(unit) == 2:
+                        content_counts = dict(content_counts)
+                    for tok in decoded.mnemonics:
+                        content_counts[tok] = content_counts.get(tok, 0) + 1
+                if size <= 0 or not gap_donors:
+                    continue
+                lo_i = bisect_left(gap_donor_sizes, (4 * size + 4) // 5)
+                hi_i = bisect_right(gap_donor_sizes, (5 * size) // 4)
+                if lo_i == hi_i:
+                    continue
+                content_len = len(content)
+                matcher: SequenceMatcher[str] | None = None
                 scored: list[tuple[float, int]] = []
-                for source in source_vas:
-                    if not _size_within_band(size, donors[source].size):
+                for idx in range(lo_i, hi_i):
+                    _, source, donor_mnems, donor_len, donor_counts = gap_donors[idx]
+                    if content == donor_mnems:
+                        score = floored_dice_percent(content_len, content_len + donor_len)
+                        scored.append((score, source))
                         continue
-                    matcher.set_seq2(donors[source].mnemonics)
-                    if _quick_below(matcher, min_score):
+                    if _quick_ratio_below(
+                        content_len,
+                        content_counts,
+                        donor_len,
+                        donor_counts,
+                        min_score,
+                        min_score_dec,
+                    ):
                         continue
+                    if matcher is None:
+                        matcher = SequenceMatcher(None, content, donor_mnems, autojunk=False)
+                    else:
+                        matcher.set_seq2(donor_mnems)
                     # Floor before the gate so a just-below score cannot pass
                     # as raw float then display as the boundary (round-up).
                     # Integer lane from the matching-block count (like
@@ -265,8 +453,7 @@ def pairing_candidates(
                     # is 57.49999999999999) and floor to 57.499999, failing a
                     # 57.5 gate its exact score meets.
                     _matches = sum(block.size for block in matcher.get_matching_blocks())
-                    _total = len(content) + len(donors[source].mnemonics)
-                    score = floored_dice_percent(_matches, _total)
+                    score = floored_dice_percent(_matches, content_len + donor_len)
                     scored.append((score, source))
                 ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
@@ -324,33 +511,53 @@ def global_pair_candidates(
         return []
     by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
     by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    cut = min_score - min_gap
+    cut_dec = Decimal(repr(cut))
     # Index destinations by size so each donor only scores the 4/5..5/4 band.
     dest_by_size = sorted(
-        (right.size, destination, right.mnemonics)
+        (
+            right.size,
+            destination,
+            right.mnemonics,
+            len(right.mnemonics),
+            _mnemonic_counts(right.mnemonics),
+        )
         for destination, right in destinations.items()
         if right.size > 0
     )
-    dest_sizes = [sz for sz, _, _ in dest_by_size]
+    dest_sizes = [item[0] for item in dest_by_size]
     for source, left in donors.items():
         left_size = left.size
         if left_size <= 0:
             continue
-        matcher = SequenceMatcher(None, (), left.mnemonics, autojunk=False)
         lo_i = bisect_left(dest_sizes, (4 * left_size + 4) // 5)
         hi_i = bisect_right(dest_sizes, (5 * left_size) // 4)
+        if lo_i == hi_i:
+            continue
+        left_mnems = left.mnemonics
+        left_len = len(left_mnems)
+        left_counts = _mnemonic_counts(left_mnems)
+        matcher: SequenceMatcher[str] | None = None
         for idx in range(lo_i, hi_i):
-            _, destination, right_mnems = dest_by_size[idx]
-            matcher.set_seq1(right_mnems)
-            if _quick_below(matcher, min_score - min_gap):
+            _, destination, right_mnems, right_len, right_counts = dest_by_size[idx]
+            if right_mnems == left_mnems:
+                score = floored_dice_percent(left_len, left_len + right_len)
+                by_source[source].append((score, destination))
+                by_destination[destination].append((score, source))
                 continue
+            if _quick_ratio_below(right_len, right_counts, left_len, left_counts, cut, cut_dec):
+                continue
+            if matcher is None:
+                matcher = SequenceMatcher(None, right_mnems, left_mnems, autojunk=False)
+            else:
+                matcher.set_seq1(right_mnems)
             # Floor before ranking/gates so the reported score and the
             # min_score / min_gap decisions share one decimal. Integer lane
             # from the matching-block count: the float product sits 1 ulp
             # below an exact decimal score (57.5 reads 57.49999999999999)
             # and would floor below a gate its exact score meets.
             _matches = sum(block.size for block in matcher.get_matching_blocks())
-            _total = len(left.mnemonics) + len(right_mnems)
-            score = floored_dice_percent(_matches, _total)
+            score = floored_dice_percent(_matches, left_len + right_len)
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):
@@ -397,6 +604,7 @@ def collect_pairing_evidence(
         raise ValueError("related pairing evidence currently requires two 32-bit x86 targets")
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     decoder.detail = True
+    lite_decoder = _x86_32_lite_decoder(decoder)
 
     source_probe = _image_probe(source_image)
     destination_probe = _image_probe(destination_image)
@@ -407,7 +615,8 @@ def collect_pairing_evidence(
         return {
             va: code
             for va, raw in rows.items()
-            if (code := _decode(decoder, raw, va, probe=probe)) is not None
+            if (code := _decode(decoder, raw, va, probe=probe, lite_decoder=lite_decoder))
+            is not None
         }
 
     def shared_rows(cfg: ProjectConfig) -> dict[tuple[str, str], tuple[int, int]]:
@@ -416,17 +625,21 @@ def collect_pairing_evidence(
         for (row_module, va), row in load_metadata(
             cfg.metadata_dir, deepcopy=False, slim=True
         ).items():
-            file, name, size = row.get("file"), row.get("name"), row.get("size")
-            size_i = try_parse_int(size)
-            if (
-                row_module == module
-                and row.get("kind") == "FUNCTION"
-                and canonical_status(str(row.get("status") or "")) in MATCHED_STATUSES
-                and file
-                and name
-                and size_i is not None
-                and size_i > 0
-            ):
+            if row_module != module or row.get("kind") != "FUNCTION":
+                continue
+            status = row.get("status")
+            if not status or canonical_status(str(status)) not in MATCHED_STATUSES:
+                continue
+            file = row.get("file")
+            name = row.get("name")
+            if not file or not name:
+                continue
+            size = row.get("size")
+            if isinstance(size, int) and not isinstance(size, bool):
+                size_i: int | None = size
+            else:
+                size_i = try_parse_int(size)
+            if size_i is not None and size_i > 0:
                 candidates[file, name].append((va, size_i))
         return {key: rows[0] for key, rows in candidates.items() if len(rows) == 1}
 
@@ -443,8 +656,16 @@ def collect_pairing_evidence(
         if left in source_raw and right in destination_raw:
             old = donors.get(left)
             if old is None or old.size != len(source_raw[left]):
-                old = _decode(decoder, source_raw[left], left, probe=source_probe)
-            new = _decode(decoder, destination_raw[right], right, probe=destination_probe)
+                old = _decode(
+                    decoder, source_raw[left], left, probe=source_probe, lite_decoder=lite_decoder
+                )
+            new = _decode(
+                decoder,
+                destination_raw[right],
+                right,
+                probe=destination_probe,
+                lite_decoder=lite_decoder,
+            )
             if old is not None and new is not None and old.mnemonics == new.mnemonics:
                 callers.append((old, new))
                 anchors.add((left, right))

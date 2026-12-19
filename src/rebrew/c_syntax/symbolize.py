@@ -48,26 +48,37 @@ def defined_data_rows(cfg: Any, link_symbols: set[str], *, unique: bool = False)
 
     rows: list[DataRow] = []
     module_visible: dict[str, bool] = {}
+    safe_ident = is_safe_c_ident
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
-        name = str(fields.get("name") or "")
-        if not name:
-            continue
         visible = module_visible.get(module)
         if visible is None:
             visible = bool(module_visible_to_target(module, cfg))
             module_visible[module] = visible
-        if (
-            not visible
-            or fields.get("storage_kind") in ("span", "import")
-            or (unique and (fields.get("storage_kind") == "alias" or not fields.get("size")))
-        ):
+        if not visible:
             continue
-        symbol = str(fields.get("link_symbol") or f"_{name}")
+        raw_name = fields.get("name")
+        if not raw_name:
+            continue
+        storage_kind = fields.get("storage_kind")
+        if storage_kind in {"span", "import"}:
+            continue
+        raw_size = fields.get("size")
+        if unique and (storage_kind == "alias" or not raw_size):
+            continue
+        raw_link_sym = fields.get("link_symbol")
+        symbol = str(raw_link_sym) if raw_link_sym else f"_{raw_name}"
+        if symbol not in link_symbols or not symbol.startswith("_"):
+            continue
         c_name = symbol[1:]
-        if symbol not in link_symbols or not symbol.startswith("_") or not is_safe_c_ident(c_name):
+        if not safe_ident(c_name):
             continue
-        rows.append(DataRow(va, max(try_parse_int(fields.get("size") or 1) or 1, 1), c_name))
-    return sorted(rows, key=lambda row: (row.va, row.name))
+        if isinstance(raw_size, int) and not isinstance(raw_size, bool):
+            size = max(1, raw_size)
+        else:
+            size = max(1, try_parse_int(raw_size or 1) or 1)
+        rows.append(DataRow(va, size, c_name))
+    rows.sort(key=lambda row: (row.va, row.name))
+    return rows
 
 
 def symbolic_expression(
@@ -82,7 +93,10 @@ def symbolic_expression(
     the backward scan stops once every earlier row ends at or before *value*,
     instead of walking all rows starting before *value* on a gap miss.
     """
-    for index in range(bisect.bisect_right(starts, value) - 1, -1, -1):
+    hi = bisect.bisect_right(starts, value)
+    if hi == 0 or (ends_prefix_max is not None and ends_prefix_max[hi - 1] <= value):
+        return None
+    for index in range(hi - 1, -1, -1):
         if ends_prefix_max is not None and ends_prefix_max[index] <= value:
             break
         row = rows[index]
@@ -90,6 +104,28 @@ def symbolic_expression(
             offset = value - row.va
             return f"&{row.name}" if offset == 0 else f"((char *) &{row.name} + {offset:#x})"
     return None
+
+
+def _unique_symbolic_expression(
+    value: int, rows: list[DataRow], starts: list[int], ends_prefix_max: list[int]
+) -> str | None:
+    """Return the symbolic expression for *value* only when exactly one row contains it."""
+    hi = bisect.bisect_right(starts, value)
+    if hi == 0 or ends_prefix_max[hi - 1] <= value:
+        return None
+    match: DataRow | None = None
+    for index in range(hi - 1, -1, -1):
+        if ends_prefix_max[index] <= value:
+            break
+        row = rows[index]
+        if value < row.va + row.size:
+            if match is not None:
+                return None
+            match = row
+    if match is None:
+        return None
+    offset = value - match.va
+    return f"&{match.name}" if offset == 0 else f"((char *) &{match.name} + {offset:#x})"
 
 
 def _containing_rows(
@@ -139,6 +175,25 @@ class SiteReport:
     unlinked: list[str]
 
 
+def _index_functions_by_object(symbols: list[Any]) -> dict[str, dict[str, int]]:
+    """Group function symbol VAs by folded object basename once per link map."""
+    by_object: dict[str, dict[str, int]] = {}
+    obj_key_cache: dict[str, str] = {}
+    for sym in symbols:
+        if not sym.is_function:
+            continue
+        raw_obj = sym.object
+        key = obj_key_cache.get(raw_obj)
+        if key is None:
+            key = obj_key_cache[raw_obj] = fold_ident(PureWindowsPath(raw_obj).name)
+        bucket = by_object.get(key)
+        if bucket is None:
+            by_object[key] = {sym.name: sym.va}
+        else:
+            bucket[sym.name] = sym.va
+    return by_object
+
+
 @dataclass(slots=True)
 class RelocationImages:
     """Binary/map state shared across :func:`missing_relocations` for one build.
@@ -157,6 +212,7 @@ class RelocationImages:
     ref_starts: list[int]
     got_starts: list[int]
     widths: dict[int, int]
+    functions_by_object: dict[str, dict[str, int]] | None = None
 
 
 def relocation_images(
@@ -194,6 +250,7 @@ def relocation_images(
         ref_starts=[address for address, _ in ref_spans],
         got_starts=[address for address, _ in got_spans],
         widths=dict(ref_spans),
+        functions_by_object=_index_functions_by_object(symbols),
     )
 
 
@@ -206,6 +263,7 @@ def missing_relocations(
     unique: bool = False,
     images: RelocationImages | None = None,
     image_cache: dict[tuple[str, str, bool], RelocationImages] | None = None,
+    annotations: list[Any] | None = None,
 ) -> SiteReport:
     """Reference-relocated operands the raw link lacks in *source*'s functions.
 
@@ -226,12 +284,22 @@ def missing_relocations(
             images = relocation_images(cfg, built, link_map, unique=unique)
             image_cache[key] = images
     cache = images if images is not None else relocation_images(cfg, built, link_map, unique=unique)
+    by_obj = cache.functions_by_object
+    if by_obj is None:
+        by_obj = cache.functions_by_object = _index_functions_by_object(cache.symbols)
     objects = object_names(source)
-    built_functions = {
-        sym.name: sym.va
-        for sym in cache.symbols
-        if sym.is_function and fold_ident(PureWindowsPath(sym.object).name) in objects
-    }
+    matched_buckets = [bucket for name in objects if (bucket := by_obj.get(name)) is not None]
+    if not matched_buckets:
+        built_functions: dict[str, int] = {}
+    elif len(matched_buckets) == 1:
+        built_functions = matched_buckets[0]
+    else:
+        # Both net.c.obj and net.obj present in one map: preserve exact last-wins symbol order.
+        built_functions = {
+            sym.name: sym.va
+            for sym in cache.symbols
+            if sym.is_function and fold_ident(PureWindowsPath(sym.object).name) in objects
+        }
     rows = cache.rows
     row_starts = cache.row_starts
     row_ends_prefix_max = cache.row_ends_prefix_max
@@ -244,13 +312,15 @@ def missing_relocations(
 
     report = SiteReport({}, [], [])
     claimed: set[tuple[str, int]] = set()
-    annotations = read_source_bindings(
-        source,
-        target_name=target_module(cfg),
-        base_dir=cfg.root,
-        metadata_dir=cfg.metadata_dir,
-        project_root=getattr(cfg, "root", None),
-    )
+    if annotations is None:
+        annotations = read_source_bindings(
+            source,
+            target_name=target_module(cfg),
+            base_dir=cfg.root,
+            metadata_dir=cfg.metadata_dir,
+            project_root=getattr(cfg, "root", None),
+        )
+    bisect_left = bisect.bisect_left
     for ann in annotations:
         if not ann.is_function or ann.size <= 0:
             continue
@@ -259,26 +329,38 @@ def missing_relocations(
         if built_va is None:
             report.unlinked.append(symbol or f"0x{ann.va:08x}")
             continue
+        ref_lo = bisect_left(ref_starts, ann.va)
+        ref_hi = bisect_left(ref_starts, ann.va + ann.size)
+        if ref_lo == ref_hi:
+            continue
         function = c_name_from_symbol(symbol)
-        missing = _sites_in(ref_spans, ref_starts, ann.va, ann.size) - _sites_in(
-            got_spans, got_starts, built_va, ann.size
-        )
+        ref_offsets = {ref_spans[i][0] - ann.va for i in range(ref_lo, ref_hi)}
+        got_lo = bisect_left(got_starts, built_va)
+        got_hi = bisect_left(got_starts, built_va + ann.size)
+        if got_lo < got_hi:
+            missing = ref_offsets - {got_spans[i][0] - built_va for i in range(got_lo, got_hi)}
+        else:
+            missing = ref_offsets
+        if not missing:
+            continue
         for offset in sorted(missing):
             site = ann.va + offset
             raw = extract_bytes_at_va(reference, site, widths[site], trim_padding=False)
             if raw is None:
                 continue
             value = int.from_bytes(raw, "little")
-            expression = symbolic_expression(value, rows, row_starts, row_ends_prefix_max)
             if unique:
-                key = function, value
-                if (
-                    key in claimed
-                    or _containing_rows(value, rows, row_starts, row_ends_prefix_max) != 1
-                ):
+                claim_key = (function, value)
+                if claim_key in claimed:
                     report.targets.get(function, {}).pop(value, None)
                     expression = None
-                claimed.add(key)
+                else:
+                    claimed.add(claim_key)
+                    expression = _unique_symbolic_expression(
+                        value, rows, row_starts, row_ends_prefix_max
+                    )
+            else:
+                expression = symbolic_expression(value, rows, row_starts, row_ends_prefix_max)
             if expression is None:
                 report.unresolved.append(
                     {"function": function, "site": f"0x{site:08x}", "value": f"0x{value:08x}"}
@@ -377,11 +459,15 @@ def symbolize_code(
     images = relocation_images(cfg, built, link_map)
     if images.reference.arch != "x86_32":
         raise ValueError("symbolizing code and imports currently requires a 32-bit x86 target")
-    report = missing_relocations(cfg, source, built, link_map, images=images)
     module = target_module(cfg) or ""
     bindings = read_source_bindings(
-        source, target_name=module, metadata_dir=cfg.metadata_dir, project_root=cfg.root
+        source,
+        target_name=module,
+        base_dir=cfg.root,
+        metadata_dir=cfg.metadata_dir,
+        project_root=cfg.root,
     )
+    report = missing_relocations(cfg, source, built, link_map, images=images, annotations=bindings)
     contexts = {
         resolve_compile_overrides_cached(cfg, source.parent, row.toolchain, row.cflags, module)
         for row in bindings
@@ -419,7 +505,13 @@ def symbolize_code(
     declared: dict[str, int] = {}
     defined: dict[str, int] = {}
     for node in tree.root_node.named_children:
-        if node.type not in {"declaration", "function_definition"}:
+        node_type = node.type
+        if node_type == "declaration":
+            # A function_declarator always carries a parameter list `(...)`;
+            # skip struct/typedef/variable declarations from included headers.
+            if raw.find(b"(", node.start_byte, node.end_byte) < 0:
+                continue
+        elif node_type != "function_definition":
             continue
         for child in node.children_by_field_name("declarator"):
             if not declares_function(child):
@@ -427,12 +519,14 @@ def symbolize_code(
             name = find_function_name_in_node(child, raw)
             if name:
                 declared.setdefault(name, node.start_byte)
-                if node.type == "function_definition":
+                if node_type == "function_definition":
                     defined[name] = node.start_byte
     targets: dict[str, dict[int, str]] = {}
     skipped = set(skip)
-    for item in report.unresolved:
-        function, value = item["function"], int(item["value"], 16)
+    parsed_unresolved = [
+        (item, item["function"], int(item["value"], 16)) for item in report.unresolved
+    ]
+    for _item, function, value in parsed_unresolved:
         name = names.get(value)
         if (
             function not in skipped
@@ -448,8 +542,7 @@ def symbolize_code(
     )
     rewritten_sites = {(item["function"], int(item["value"], 16)) for item in items}
     unresolved = []
-    for item in report.unresolved:
-        function, value = item["function"], int(item["value"], 16)
+    for item, function, value in parsed_unresolved:
         if function not in skipped and (function, value) not in rewritten_sites:
             reason = "no eligible declaration before this function"
             if value in targets.get(function, {}):

@@ -35,8 +35,23 @@ _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 
 _HASH_FIELDS = ("source_hash", "headers_hash", "context_hash", "binary_hash")
 _FIELDS = frozenset(
-    ["file", "symbol", "size", "native_size", "extent", "evidence", "offsets", "cflags"]
-) | set(_HASH_FIELDS)
+    (
+        "file",
+        "symbol",
+        "size",
+        "native_size",
+        "extent",
+        "evidence",
+        "offsets",
+        "cflags",
+        *_HASH_FIELDS,
+    )
+)
+_DOC_KEYS = frozenset(("format", "types"))
+_ALLOWED_FIELDS = _FIELDS | frozenset(("path_history", "path_revalidation_required"))
+_HISTORY_FIELDS = _FIELDS | frozenset(("freshness",))
+_EXTENTS = frozenset(("allocation", "stride"))
+_BAD_FILE_RE = re.compile(r'[\\"\n\r]')
 
 
 @lru_cache(maxsize=16)
@@ -45,6 +60,14 @@ def _struct_spec_query(language: Any) -> Any:
     from tree_sitter import Query
 
     return Query(language, "(struct_specifier) @s")
+
+
+@lru_cache(maxsize=16)
+def _typedef_decl_query(language: Any) -> Any:
+    """Return a cached tree-sitter query matching typedef declarators."""
+    from tree_sitter import Query
+
+    return Query(language, "(type_definition declarator: (_) @d)")
 
 
 def struct_definition_names(source: str) -> set[str]:
@@ -60,17 +83,28 @@ def struct_definition_names(source: str) -> set[str]:
     ):
         if node.child_by_field_name("body") is None:
             continue
+        inc = 2 if node.has_error else 1
+        tag = node.child_by_field_name("name")
+        tag_name = (
+            raw[tag.start_byte : tag.end_byte].decode("utf-8", errors="surrogateescape")
+            if tag is not None and tag.type == "type_identifier"
+            else None
+        )
         parent = node.parent
-        name_nodes = [node.child_by_field_name("name")]
-        if parent is not None and parent.type == "type_definition":
-            name_nodes.append(parent.child_by_field_name("declarator"))
-        names = {
-            raw[n.start_byte : n.end_byte].decode("utf-8", errors="surrogateescape")
-            for n in name_nodes
-            if n is not None and n.type == "type_identifier"
-        }
-        for name in names:
-            counts[name] = counts.get(name, 0) + (2 if node.has_error else 1)
+        decl = (
+            parent.child_by_field_name("declarator")
+            if parent is not None and parent.type == "type_definition"
+            else None
+        )
+        decl_name = (
+            raw[decl.start_byte : decl.end_byte].decode("utf-8", errors="surrogateescape")
+            if decl is not None and decl.type == "type_identifier"
+            else None
+        )
+        if tag_name is not None:
+            counts[tag_name] = counts.get(tag_name, 0) + inc
+        if decl_name is not None and decl_name != tag_name:
+            counts[decl_name] = counts.get(decl_name, 0) + inc
     return {name for name, count in counts.items() if count == 1}
 
 
@@ -87,7 +121,8 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
     raises ``ValueError`` for the first violation.
     """
     if (
-        set(doc) != {"format", "types"}
+        not isinstance(doc, dict)
+        or doc.keys() != _DOC_KEYS
         or not isinstance(doc["format"], int)
         or isinstance(doc["format"], bool)
         or doc["format"] != 1
@@ -96,69 +131,79 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
         raise ValueError("type metadata requires format = 1 and a types table")
     records: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
+    valid_modules: set[str] = set()
+    valid_files: set[str] = set()
+    type_id_match = _TYPE_IDENTITY_RE.fullmatch
+    ident_match = _IDENTIFIER.fullmatch
+    sha_match = _SHA256_HEX_RE.fullmatch
+    bad_file_search = _BAD_FILE_RE.search
     for identity, modules in doc["types"].items():
         if (
             not isinstance(identity, str)
-            or not _TYPE_IDENTITY_RE.fullmatch(identity)
+            or not type_id_match(identity)
             or not isinstance(modules, dict)
             or not modules
         ):
             raise ValueError(f"invalid type identity {identity!r}")
         for module, entry in modules.items():
-            if (
-                not isinstance(module, str)
-                or not module
-                or preset_module_key(module) != module
-                or not isinstance(entry, dict)
-                or not _FIELDS
-                <= set(entry)
-                <= _FIELDS | {"path_history", "path_revalidation_required"}
-            ):
+            if not isinstance(module, str) or not module:
+                raise ValueError(f"invalid type record {identity!r}:{module!r}")
+            if module not in valid_modules:
+                if preset_module_key(module) != module:
+                    raise ValueError(f"invalid type record {identity!r}:{module!r}")
+                valid_modules.add(module)
+            if not isinstance(entry, dict) or not (_FIELDS <= entry.keys() <= _ALLOWED_FIELDS):
                 raise ValueError(f"invalid type record {identity!r}:{module!r}")
             file, symbol = entry["file"], entry["symbol"]
-            if (
-                not isinstance(file, str)
-                or not file
-                or validate_identity_file(file) != file
-                or not is_folded_suffix(Path(file), ".c", ".h")
-                or any(c in file for c in ("\\", '"', "\n", "\r"))
-            ):
+            if not isinstance(file, str) or not file:
                 raise ValueError("type file must be a contained C source or header")
-            if not isinstance(symbol, str) or not _IDENTIFIER.fullmatch(symbol):
-                raise ValueError("type symbol must be a C identifier")
-            for field in ("size", "native_size"):
+            if file not in valid_files:
                 if (
-                    not isinstance(entry[field], int)
-                    or isinstance(entry[field], bool)
-                    or entry[field] <= 0
+                    validate_identity_file(file) != file
+                    or not is_folded_suffix(Path(file), ".c", ".h")
+                    or bad_file_search(file) is not None
                 ):
-                    raise ValueError(f"type {field} must be a positive integer")
+                    raise ValueError("type file must be a contained C source or header")
+                valid_files.add(file)
+            if not isinstance(symbol, str) or not ident_match(symbol):
+                raise ValueError("type symbol must be a C identifier")
+            size = entry["size"]
+            native_size = entry["native_size"]
+            if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                raise ValueError("type size must be a positive integer")
             if (
-                entry["size"] > entry["native_size"]
-                or not isinstance(entry["extent"], str)
-                or entry["extent"] not in {"allocation", "stride"}
+                not isinstance(native_size, int)
+                or isinstance(native_size, bool)
+                or native_size <= 0
             ):
+                raise ValueError("type native_size must be a positive integer")
+            extent = entry["extent"]
+            if size > native_size or not isinstance(extent, str) or extent not in _EXTENTS:
                 raise ValueError("C view must fit the evidenced native allocation or stride")
+            evidence = entry["evidence"]
             if (
-                not isinstance(entry["evidence"], str)
-                or not entry["evidence"].strip()
-                or not within_char_limit(entry["evidence"], 2000)
+                not isinstance(evidence, str)
+                or not evidence.strip()
+                or not within_char_limit(evidence, 2000)
             ):
                 raise ValueError("type evidence must contain 1–2000 characters")
             if not isinstance(entry["cflags"], str):
                 raise ValueError("type cflags must be a string")
             offsets = entry["offsets"]
-            if not isinstance(offsets, dict) or any(
-                not isinstance(k, str)
-                or not _IDENTIFIER.fullmatch(k)
-                or not isinstance(v, int)
-                or isinstance(v, bool)
-                or not 0 <= v < entry["size"]
-                for k, v in offsets.items()
-            ):
+            if not isinstance(offsets, dict):
                 raise ValueError("type offsets require member identifiers within the C view")
+            for k, v in offsets.items():
+                if (
+                    not isinstance(k, str)
+                    or not ident_match(k)
+                    or not isinstance(v, int)
+                    or isinstance(v, bool)
+                    or not 0 <= v < size
+                ):
+                    raise ValueError("type offsets require member identifiers within the C view")
             for field in _HASH_FIELDS:
-                if not isinstance(entry[field], str) or not _SHA256_HEX_RE.fullmatch(entry[field]):
+                hval = entry[field]
+                if not isinstance(hval, str) or not sha_match(hval):
                     raise ValueError(f"invalid type {field}")
             if (
                 "path_revalidation_required" in entry
@@ -172,7 +217,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
                 for prior in history:
                     if (
                         not isinstance(prior, dict)
-                        or set(prior) != _FIELDS | {"freshness"}
+                        or prior.keys() != _HISTORY_FIELDS
                         or prior["freshness"] != "unassessed"
                     ):
                         raise ValueError("invalid type path history")
@@ -191,13 +236,34 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
     return records
 
 
+def _read_validated_types(
+    store: Any, *, roundtrip: bool = False
+) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+    """Read *store* and capture flattened rows from the single validation pass."""
+    validated_doc: Any = None
+    validated_rows: list[dict[str, Any]] | None = None
+
+    def _validate(doc: Any) -> list[dict[str, Any]]:
+        nonlocal validated_doc, validated_rows
+        rows = validate_type_document(doc)
+        validated_doc = doc
+        validated_rows = rows
+        return rows
+
+    doc = store.read("type metadata", validate=_validate, roundtrip=roundtrip)
+    if validated_doc is doc and validated_rows is not None:
+        return doc, validated_rows
+    return doc, None
+
+
 def load_types(directory: Path) -> list[dict[str, Any]]:
     """Read and validate the managed store, without creating it."""
     path = directory / TYPE_METADATA_FILENAME
     store = metadata_store(path)
     if not store.exists():
         return []
-    return validate_type_document(store.read("type metadata", validate=validate_type_document))
+    doc, rows = _read_validated_types(store)
+    return rows if rows is not None else validate_type_document(doc)
 
 
 _CONTEXT_KEYS = (
@@ -221,6 +287,7 @@ def _context_digest(cfg: ProjectConfig, cflags: str, *, portable: bool) -> str:
     ``migrate_context_hashes`` can recognise them.
     """
     root = resolved_path(Path(cfg.root)) if portable and getattr(cfg, "root", None) else None
+    root_prefix = f"{root}/" if root is not None else ""
 
     def spell(value: object) -> str:
         if root is not None and isinstance(value, (str, Path)) and str(value):
@@ -228,24 +295,17 @@ def _context_digest(cfg: ProjectConfig, cflags: str, *, portable: bool) -> str:
             resolved = resolved_path(p)
             if p.is_absolute() and resolved.is_relative_to(root):
                 return resolved.relative_to(root).as_posix()
-        return str(value).replace(f"{root}/", "") if root is not None else str(value)
+        return str(value).replace(root_prefix, "") if root is not None else str(value)
 
     context = {key: spell(getattr(cfg, key, "")) for key in _CONTEXT_KEYS}
     context["cflags"] = cflags
     return hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _inputs(
-    cfg: ProjectConfig,
-    file: Path,
-    symbol: str,
-    cflags: str,
-    *,
-    binary_hash: str | None = None,
-) -> dict[str, str]:
+def _file_source_info(file: Path) -> tuple[set[str], str]:
+    """Read *file* once and return ``(struct_names, source_sha256)``."""
     source, encoding = read_source_text(file)
-    if symbol not in struct_definition_names(source):
-        raise ValueError(f"{symbol!r} has no unique parseable struct definition in {file}")
+    names = struct_definition_names(source)
     # Hash the bytes just decoded instead of re-reading the file: the caller
     # already holds the whole text, so a second open+read per type row (the
     # migrate/check loops call this once per record) is pure I/O.  Safe only
@@ -260,10 +320,46 @@ def _inputs(
             source_hash = None
     if source_hash is None:
         source_hash = sha256_file(file)
+    return names, source_hash
+
+
+def _inputs(
+    cfg: ProjectConfig,
+    file: Path,
+    symbol: str,
+    cflags: str,
+    *,
+    binary_hash: str | None = None,
+    file_cache: dict[Path, tuple[set[str], str]] | None = None,
+    headers_cache: dict[tuple[Path, str], str] | None = None,
+    context_cache: dict[tuple[str, bool], str] | None = None,
+) -> dict[str, str]:
+    if file_cache is not None and file in file_cache:
+        names, source_hash = file_cache[file]
+    else:
+        names, source_hash = _file_source_info(file)
+        if file_cache is not None:
+            file_cache[file] = (names, source_hash)
+    if symbol not in names:
+        raise ValueError(f"{symbol!r} has no unique parseable struct definition in {file}")
+    if headers_cache is not None:
+        hkey = (file, cflags)
+        headers_hash = headers_cache.get(hkey)
+        if headers_hash is None:
+            headers_hash = headers_cache[hkey] = entry_headers_fp(cfg, file, cflags)
+    else:
+        headers_hash = entry_headers_fp(cfg, file, cflags)
+    if context_cache is not None:
+        ckey = (cflags, True)
+        context_hash = context_cache.get(ckey)
+        if context_hash is None:
+            context_hash = context_cache[ckey] = _context_digest(cfg, cflags, portable=True)
+    else:
+        context_hash = _context_digest(cfg, cflags, portable=True)
     return {
         "source_hash": source_hash,
-        "headers_hash": entry_headers_fp(cfg, file, cflags),
-        "context_hash": _context_digest(cfg, cflags, portable=True),
+        "headers_hash": headers_hash,
+        "context_hash": context_hash,
         "binary_hash": binary_hash or sha256_file(cfg.target_binary),
     }
 
@@ -276,21 +372,20 @@ def compile_type(cfg: ProjectConfig, record: dict[str, Any]) -> None:
     file = (cfg.metadata_dir / record["file"]).resolve()
     file.relative_to(cfg.metadata_dir.resolve())
     source, _ = read_source_text(file)
-    tree, _ = parse_c_source(mask_msvc_syntax(source))
     # A bare tag requires `struct`; a typedef name is already a type expression.
     spelling = record["symbol"]
-    pending = [tree.root_node]
     typedef = False
-    while pending:
-        node = pending.pop()
-        pending.extend(node.children)
-        declarator = node.child_by_field_name("declarator")
-        if (
-            node.type == "type_definition"
-            and declarator is not None
-            and declarator.text.decode("utf-8", errors="surrogateescape") == spelling
+    if "typedef" in source:
+        from tree_sitter import QueryCursor
+
+        tree, raw = parse_c_source(mask_msvc_syntax(source))
+        spelling_bytes = spelling.encode("utf-8", errors="surrogateescape")
+        for declarator in (
+            QueryCursor(_typedef_decl_query(tree.language)).captures(tree.root_node).get("d", ())
         ):
-            typedef = True
+            if raw[declarator.start_byte : declarator.end_byte] == spelling_bytes:
+                typedef = True
+                break
     if not typedef:
         spelling = "struct " + spelling
     assertions = [f"sizeof({spelling}) == {record['size']}"]
@@ -346,9 +441,9 @@ def bind_type(
 ) -> dict[str, Any]:
     """Bind or refresh one stable identity after compiler validation, atomically."""
     directory = cfg.metadata_dir.resolve()
-    root = Path(
-        getattr(cfg, "root", None) or metadata_store(directory / TYPE_METADATA_FILENAME).root
-    )
+    path = directory / TYPE_METADATA_FILENAME
+    selected_store = metadata_store(path)
+    root = Path(getattr(cfg, "root", None) or selected_store.root)
     config = root / "rebrew-project.toml"
 
     def config_snapshot() -> tuple[bytes | None, dict[str, Any]]:
@@ -377,15 +472,14 @@ def bind_type(
         **_inputs(cfg, file, symbol, flags),
     }
     record = validate_type_document({"format": 1, "types": {identity: {module: entry}}})[0]
-    path = directory / TYPE_METADATA_FILENAME
-    selected_store = metadata_store(path)
     before_digest = selected_store.digest()
-    preview = selected_store.read("type metadata", validate=validate_type_document, roundtrip=True)
-    if metadata_store(path).exists():
-        validate_type_document(preview)
+    preview, preview_rows = _read_validated_types(selected_store, roundtrip=False)
+    if selected_store.exists():
+        if preview_rows is None:
+            validate_type_document(preview)
     else:
         preview["format"] = 1
-        preview["types"] = tomlkit.table()
+        preview["types"] = {}
     previous = preview["types"].get(identity, {}).get(module, {})
     if previous.get("path_history"):
         entry["path_history"] = previous["path_history"]
@@ -423,31 +517,46 @@ def bind_type(
         validate_after=validate_inputs,
         allow_unconfigured=True,
     ):
-        doc = metadata_store(path).read(
-            "type metadata", validate=validate_type_document, roundtrip=True
-        )
-        if metadata_store(path).exists():
-            validate_type_document(doc)
+        tx_store = metadata_store(path)
+        doc, doc_rows = _read_validated_types(tx_store, roundtrip=True)
+        if tx_store.exists():
+            if doc_rows is None:
+                validate_type_document(doc)
         else:
             doc["format"] = 1
             doc["types"] = tomlkit.table()
-        if metadata_store(path).digest() != before_digest:
+        if tx_store.digest() != before_digest:
             raise ValueError("type metadata changed during compilation; retry after reviewing it")
         if doc["types"].get(identity, {}).get(module) == entry:
             return report
         doc["types"].setdefault(identity, {})[module] = entry
         validate_type_document(doc)
-        metadata_store(path).write(doc, "type metadata")
+        tx_store.write(doc, "type metadata")
     return report
 
 
-def _inputs_match(cfg: ProjectConfig, record: dict[str, Any], inputs: dict[str, str]) -> bool:
+def _inputs_match(
+    cfg: ProjectConfig,
+    record: dict[str, Any],
+    inputs: dict[str, str],
+    *,
+    context_cache: dict[tuple[str, bool], str] | None = None,
+) -> bool:
     """True when *record* is fresh; a context digest stored with absolute paths counts in place."""
     stale = {key for key, value in inputs.items() if record[key] != value}
-    return not stale or (
-        stale == {"context_hash"}
-        and record["context_hash"] == _context_digest(cfg, record["cflags"], portable=False)
-    )
+    if not stale:
+        return True
+    if stale != {"context_hash"}:
+        return False
+    cflags = record["cflags"]
+    if context_cache is not None:
+        ckey = (cflags, False)
+        legacy = context_cache.get(ckey)
+        if legacy is None:
+            legacy = context_cache[ckey] = _context_digest(cfg, cflags, portable=False)
+    else:
+        legacy = _context_digest(cfg, cflags, portable=False)
+    return bool(record["context_hash"] == legacy)
 
 
 def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list[str]:
@@ -464,29 +573,51 @@ def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list
         store = metadata_store(directory / TYPE_METADATA_FILENAME)
         if not store.exists():
             return []
-        doc = store.read("type metadata", validate=validate_type_document, roundtrip=True)
-        migrated: list[str] = []
+        doc, records = _read_validated_types(store, roundtrip=False)
+        if records is None:
+            records = validate_type_document(doc)
+        updates: list[tuple[str, str]] = []
         resolved_directory = resolved_path(directory)
         # Every row measures the same target binary; hash once, as in check_types.
         binary_hash: str | None = None
-        for record in validate_type_document(doc):
+        file_cache: dict[Path, tuple[set[str], str]] = {}
+        headers_cache: dict[tuple[Path, str], str] = {}
+        context_cache: dict[tuple[str, bool], str] = {}
+        for record in records:
             if record["module"] != module or record.get("path_revalidation_required"):
                 continue
             file = resolved_path(directory / record["file"])
             file.relative_to(resolved_directory)
             if binary_hash is None:
                 binary_hash = sha256_file(cfg.target_binary)
-            inputs = _inputs(cfg, file, record["symbol"], record["cflags"], binary_hash=binary_hash)
-            legacy = _context_digest(cfg, record["cflags"], portable=False)
+            cflags = record["cflags"]
+            inputs = _inputs(
+                cfg,
+                file,
+                record["symbol"],
+                cflags,
+                binary_hash=binary_hash,
+                file_cache=file_cache,
+                headers_cache=headers_cache,
+                context_cache=context_cache,
+            )
+            legacy_key = (cflags, False)
+            legacy = context_cache.get(legacy_key)
+            if legacy is None:
+                legacy = context_cache[legacy_key] = _context_digest(cfg, cflags, portable=False)
             if record["context_hash"] == legacy != inputs["context_hash"] and all(
                 record[key] == inputs[key] for key in _HASH_FIELDS if key != "context_hash"
             ):
-                doc["types"][record["id"]][module]["context_hash"] = inputs["context_hash"]
-                migrated.append(record["id"])
-        if migrated and not dry_run:
-            validate_type_document(doc)
-            store.write(doc, "type metadata")
-        return migrated
+                updates.append((record["id"], inputs["context_hash"]))
+        if updates and not dry_run:
+            roundtrip_doc = store.read(
+                "type metadata", validate=validate_type_document, roundtrip=True
+            )
+            for type_id, context_hash in updates:
+                roundtrip_doc["types"][type_id][module]["context_hash"] = context_hash
+            validate_type_document(roundtrip_doc)
+            store.write(roundtrip_doc, "type metadata")
+        return [type_id for type_id, _ in updates]
 
 
 def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[dict[str, str]]:
@@ -498,9 +629,13 @@ def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[di
         return [{"id": "", "module": cfg.module, "issue": f"invalid type store: {exc}"}]
     target_module = preset_module_key(cfg.module)
     known = {preset_module_key(m) for m in (getattr(cfg, "target_modules", None) or [cfg.module])}
-    # Every record measures the same target binary. Hash it on the first
-    # usable record instead of re-reading the image once per record.
+    # Every record measures the same target binary, and many records share one
+    # header or cflags; cache file parses, header fingerprints, and context
+    # digests across the loop instead of repeating them per record.
     binary_hash: str | None = None
+    file_cache: dict[Path, tuple[set[str], str]] = {}
+    headers_cache: dict[tuple[Path, str], str] = {}
+    context_cache: dict[tuple[str, bool], str] = {}
     resolved_metadata_dir = resolved_path(cfg.metadata_dir)
     for record in records:
         issue = ""
@@ -517,9 +652,16 @@ def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[di
                 if binary_hash is None:
                     binary_hash = sha256_file(cfg.target_binary)
                 inputs = _inputs(
-                    cfg, file, record["symbol"], record["cflags"], binary_hash=binary_hash
+                    cfg,
+                    file,
+                    record["symbol"],
+                    record["cflags"],
+                    binary_hash=binary_hash,
+                    file_cache=file_cache,
+                    headers_cache=headers_cache,
+                    context_cache=context_cache,
                 )
-                if not _inputs_match(cfg, record, inputs):
+                if not _inputs_match(cfg, record, inputs, context_cache=context_cache):
                     issue = "stale type evidence: source, headers, compiler context or native binary changed; review and rebind"
                 elif compile_layouts:
                     compile_type(cfg, record)

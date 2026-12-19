@@ -54,6 +54,8 @@ def _diagnose_one(
     iat_region: frozenset[int] | None = None,
     explain_defs: bool = False,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    batch_workdir: Path | None = None,
+    compiled_objs: dict[tuple[Path, str | None, str], str] | None = None,
 ) -> dict[str, Any]:
     """Compile and classify ONE function; returns the analysis result.
 
@@ -73,6 +75,11 @@ def _diagnose_one(
     flushes them in one read-modify-write, so a batch pass does not pay two
     full store rewrites per function.
 
+    When *batch_workdir* and *compiled_objs* are given (batch mode), successful
+    compilations are reused across candidate functions that share the same
+    ``(source_path, toolchain, cflags)`` translation unit without creating a
+    fresh temp directory per function.
+
     The result dict gains a ``blocker_written`` key (bool).  Raises
     :class:`_DiagnoseError` when the target bytes cannot be extracted or the
     source does not compile — single mode turns that into an error_exit,
@@ -81,7 +88,7 @@ def _diagnose_one(
 
     from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va, smart_reloc_compare
     from rebrew.compiler.compile import compile_to_obj
-    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.compiler.overrides import resolve_compile_overrides_cached
     from rebrew.formats.binary_loader import extract_raw_bytes
     from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 
@@ -89,36 +96,52 @@ def _diagnose_one(
     if not target_bytes:
         raise _DiagnoseError(f"Failed to extract target bytes at 0x{va_int:08x}")
 
-    toolchain, cflags = resolve_compile_overrides(
+    toolchain, cflags = resolve_compile_overrides_cached(
         cfg,
         resolved_path(Path(source_path)).parent,
         getattr(ann, "toolchain", ""),
         getattr(ann, "cflags", ""),
         getattr(ann, "module", ""),
     )
-    from rebrew.compiler.temp_dirs import writable_temp_dir
-
-    workdir = writable_temp_dir("rebrew_near_diag_")
-    try:
-        obj_path, err = compile_to_obj(
-            cfg, source_path, cflags.split(), workdir, toolchain=toolchain
-        )
+    symbol = ann.symbol or ""
+    if batch_workdir is not None and compiled_objs is not None:
+        obj_key = (source_path, toolchain, cflags)
+        obj_path: str | None = compiled_objs.get(obj_key)
         if obj_path is None:
-            raise _DiagnoseError(f"Compile error: {err}")
-        symbol = ann.symbol or ""
+            tu_dir = batch_workdir / f"tu_{len(compiled_objs)}"
+            tu_dir.mkdir(exist_ok=True)
+            obj_path, err = compile_to_obj(
+                cfg, source_path, cflags.split(), tu_dir, toolchain=toolchain
+            )
+            if obj_path is None:
+                raise _DiagnoseError(f"Compile error: {err}")
+            compiled_objs[obj_key] = obj_path
         compiled_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, symbol)
         if compiled_bytes is None:
             raise _DiagnoseError(f"Symbol '{symbol or '(none)'}' not found in compiled .obj")
-    finally:
-        from rebrew.compiler.temp_dirs import remove_temp_dir
+    else:
+        from rebrew.compiler.temp_dirs import writable_temp_dir
 
+        workdir = writable_temp_dir("rebrew_near_diag_")
         try:
-            remove_temp_dir(workdir)
-        except OSError as exc:
-            console.print(
-                f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
-                f"(leaving for stale sweep): {exc}"
+            obj_path, err = compile_to_obj(
+                cfg, source_path, cflags.split(), workdir, toolchain=toolchain
             )
+            if obj_path is None:
+                raise _DiagnoseError(f"Compile error: {err}")
+            compiled_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, symbol)
+            if compiled_bytes is None:
+                raise _DiagnoseError(f"Symbol '{symbol or '(none)'}' not found in compiled .obj")
+        finally:
+            from rebrew.compiler.temp_dirs import remove_temp_dir
+
+            try:
+                remove_temp_dir(workdir)
+            except OSError as exc:
+                console.print(
+                    f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
+                    f"(leaving for stale sweep): {exc}"
+                )
 
     # Mask ONLY reloc sites passing the DIR32/REL32 validation `rebrew test` /
     # `rebrew verify` apply: an invalid reloc (wrong call target or global
@@ -250,7 +273,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     can continue.
     """
     from rebrew.config import target_module
-    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.bindings import iter_source_bindings, read_source_bindings
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
 
@@ -264,24 +287,48 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     candidates: list[tuple[Path, Any]] = []
     all_annos: list[Any] = []
     skipped_files: list[str] = []
-    for src in sources:
+    batched: list[tuple[Path, list[Any]]] | None = None
+    if getattr(read_source_bindings, "__module__", "") == "rebrew.metadata.bindings":
         try:
-            annos = read_source_bindings(
-                src,
-                target_name=tm,
+            # Share store/data indexes and syntax cache across all sources and
+            # skip cloning nested evidence dicts that --all never reads.
+            batched = iter_source_bindings(
+                sources,
+                target=tm,
                 metadata_dir=metadata_dir,
                 project_root=project_root,
                 function_entries=function_entries,
+                include_evidence=False,
             )
-        except Exception as exc:  # continue the batch on file failure
-            skipped_files.append(f"{src.name}: {exc}")
-            continue
-        all_annos.extend(annos)
-        for a in annos:
-            # As prove --all: SIZE_MISMATCH functions also get blocker notes,
-            # not only NEAR_MATCHING.
-            if a.status in NEAR_MATCH_CANDIDATE_STATUSES and a.size:
-                candidates.append((src, a))
+        except Exception:
+            batched = None
+    if batched is not None:
+        for src, annos in batched:
+            all_annos.extend(annos)
+            for a in annos:
+                # As prove --all: SIZE_MISMATCH functions also get blocker notes,
+                # not only NEAR_MATCHING.
+                if a.status in NEAR_MATCH_CANDIDATE_STATUSES and a.size:
+                    candidates.append((src, a))
+    else:
+        for src in sources:
+            try:
+                annos = read_source_bindings(
+                    src,
+                    target_name=tm,
+                    metadata_dir=metadata_dir,
+                    project_root=project_root,
+                    function_entries=function_entries,
+                )
+            except Exception as exc:  # continue the batch on file failure
+                skipped_files.append(f"{src.name}: {exc}")
+                continue
+            all_annos.extend(annos)
+            for a in annos:
+                # As prove --all: SIZE_MISMATCH functions also get blocker notes,
+                # not only NEAR_MATCHING.
+                if a.status in NEAR_MATCH_CANDIDATE_STATUSES and a.size:
+                    candidates.append((src, a))
 
     if not candidates:
         if json_output:
@@ -304,6 +351,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         console.print(f"\n[bold]Diagnosing {len(candidates)} candidate function(s)[/bold]\n")
 
     from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
+    from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
 
     name_to_va = build_name_to_va(cfg, annotations=all_annos)
     # One IAT set for the batch: build_iat_region otherwise re-stats the
@@ -313,63 +361,76 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     failed = 0
     results: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []
-    for i, (src, ann) in enumerate(candidates, 1):
-        symbol = ann.symbol or src.name
-        if not json_output:
-            console.print(
-                f"[bold][{i}/{len(candidates)}][/bold] {untrusted_ident(symbol)} (0x{ann.va:08x})"
-            )
-        entry: dict[str, Any] = {
-            "source": str(src),
-            "symbol": symbol,
-            "va": f"0x{ann.va:08x}",
-            "verdict": None,
-            "suggestion": None,
-            "mutations": [],
-            "blocker_written": False,
-            "error": None,
-        }
-        try:
-            result = _diagnose_one(
-                cfg,
-                src,
-                ann,
-                ann.va,
-                ann.size,
-                fix_blocker,
-                dry_run,
-                name_to_va=name_to_va,
-                pending=pending,
-                iat_region=iat_region,
-                function_entries=function_entries,
-            )
-        except _DiagnoseError as e:
-            failed += 1
+    batch_workdir = writable_temp_dir("rebrew_near_diag_")
+    compiled_objs: dict[tuple[Path, str | None, str], str] = {}
+    try:
+        for i, (src, ann) in enumerate(candidates, 1):
+            symbol = ann.symbol or src.name
             if not json_output:
-                console.print(f"  [yellow]ERROR:[/yellow] {e}")
-            entry["error"] = str(e)
-            results.append(entry)
-            continue
-        classified += 1
-        if not json_output:
-            console.print(
-                f"  [bold]{result['verdict']}[/bold] — {untrusted_ident(truncate_text(result['suggestion'], 60))}"
-            )
-            _print_first_mismatch(console, result.get("first_mismatch"), indent="    ")
-            if result.get("mutations"):
                 console.print(
-                    "    [dim]GA mutations to try:[/dim] " + ", ".join(result["mutations"])
+                    f"[bold][{i}/{len(candidates)}][/bold] {untrusted_ident(symbol)} (0x{ann.va:08x})"
                 )
-        entry.update(
-            {
-                "verdict": result["verdict"],
-                "suggestion": result["suggestion"],
-                "mutations": result.get("mutations", []),
-                "first_mismatch": result.get("first_mismatch"),
-                "blocker_written": result["blocker_written"],
+            entry: dict[str, Any] = {
+                "source": str(src),
+                "symbol": symbol,
+                "va": f"0x{ann.va:08x}",
+                "verdict": None,
+                "suggestion": None,
+                "mutations": [],
+                "blocker_written": False,
+                "error": None,
             }
-        )
-        results.append(entry)
+            try:
+                result = _diagnose_one(
+                    cfg,
+                    src,
+                    ann,
+                    ann.va,
+                    ann.size,
+                    fix_blocker,
+                    dry_run,
+                    name_to_va=name_to_va,
+                    pending=pending,
+                    iat_region=iat_region,
+                    function_entries=function_entries,
+                    batch_workdir=batch_workdir,
+                    compiled_objs=compiled_objs,
+                )
+            except _DiagnoseError as e:
+                failed += 1
+                if not json_output:
+                    console.print(f"  [yellow]ERROR:[/yellow] {e}")
+                entry["error"] = str(e)
+                results.append(entry)
+                continue
+            classified += 1
+            if not json_output:
+                console.print(
+                    f"  [bold]{result['verdict']}[/bold] — {untrusted_ident(truncate_text(result['suggestion'], 60))}"
+                )
+                _print_first_mismatch(console, result.get("first_mismatch"), indent="    ")
+                if result.get("mutations"):
+                    console.print(
+                        "    [dim]GA mutations to try:[/dim] " + ", ".join(result["mutations"])
+                    )
+            entry.update(
+                {
+                    "verdict": result["verdict"],
+                    "suggestion": result["suggestion"],
+                    "mutations": result.get("mutations", []),
+                    "first_mismatch": result.get("first_mismatch"),
+                    "blocker_written": result["blocker_written"],
+                }
+            )
+            results.append(entry)
+    finally:
+        try:
+            remove_temp_dir(batch_workdir)
+        except OSError as exc:
+            console.print(
+                f"[yellow]warning:[/yellow] could not remove temp dir {batch_workdir} "
+                f"(leaving for stale sweep): {exc}"
+            )
 
     if pending:
         # One read-modify-write for every BLOCKER + STATUS; the per-function
