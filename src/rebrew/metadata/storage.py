@@ -12,7 +12,6 @@ from collections.abc import Callable, Generator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol, cast, runtime_checkable
-lazy import hashlib
 lazy import os
 
 from cachetools import LRUCache
@@ -25,7 +24,7 @@ lazy from rebrew.metadata.pgsql import PgsqlStore, validate_pgsql_settings
 lazy from rebrew.metadata.replication import JOURNAL_PATH, RoutedStore
 lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.registry import iter_optional_provider_dicts
-lazy from rebrew.utils import load_tomllib
+lazy from rebrew.utils import load_tomllib, sha256_file
 lazy from rebrew.workspace.config import CONFIG_NAME, walk_up_to_root
 
 Fingerprint = tuple[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str], ...]
@@ -147,16 +146,14 @@ def available_metadata_backends() -> tuple[str, ...]:
 
 
 _BUILTIN_BACKEND_NAMES: frozenset[str] = frozenset({"toml", "sqlite", "pgsql"})
+_METADATA_SECTION_KEYS: frozenset[str] = frozenset(
+    {"backend", "read_backends", "write_backends", "pgsql"}
+)
 
 
 def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Validate independent ordered readers and replicated write destinations."""
-    if not isinstance(raw, dict) or set(raw) - {
-        "backend",
-        "read_backends",
-        "write_backends",
-        "pgsql",
-    }:
+    if not isinstance(raw, dict) or not _METADATA_SECTION_KEYS.issuperset(raw):
         raise ValueError("[metadata] accepts backend, read_backends, write_backends and pgsql")
     if "backend" in raw and "read_backends" in raw:
         raise ValueError("choose backend or read_backends, not both")
@@ -174,18 +171,18 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
             raise ValueError(
                 f"unknown metadata backend in {key}; expected a nonempty list from {known}"
             )
-        if any(name not in _BUILTIN_BACKEND_NAMES for name in names):
+        if not _BUILTIN_BACKEND_NAMES.issuperset(names):
             if known is None:
                 known = available_metadata_backends()
             if any(name not in known for name in names):
                 raise ValueError(
                     f"unknown metadata backend in {key}; expected a nonempty list from {known}"
                 )
-        if len(set(names)) != len(names):
+        if len(names) > 1 and len(set(names)) != len(names):
             raise ValueError(f"[metadata].{key} must not contain duplicates")
     assert isinstance(reads, list)
     assert isinstance(writes, list)
-    if "pgsql" in (*reads, *writes) or "pgsql" in raw:
+    if "pgsql" in reads or "pgsql" in writes or "pgsql" in raw:
         validate_pgsql_settings(raw.get("pgsql"))
     return tuple(reads), tuple(writes)
 
@@ -237,19 +234,22 @@ def _nearer_markers(directory: str, project: str) -> tuple[_MarkerProbe, ...] | 
 
 def _project_root(directory: Path) -> _ProjectRoute:
     """Find the project and reuse the config identity checked by the marker walk."""
-    spelling = str(directory)
+    spelling = os.fspath(directory)
     with _PROJECT_ROOTS_LOCK:
         cached = _PROJECT_ROOTS.get(spelling)
-    if (
-        cached is not None
-        and all(
-            not os.path.islink(directory)  # ruff: ignore[os-path-islink] -- the marker cache uses strings
-            and _config_identity(marker, OSError) is None
-            for directory, marker in cached[2]
-        )
-        and _config_identity(cached[1], OSError) == cached[0][2]
-    ):
-        return cached[0]
+    if cached is not None:
+        cached_route, config_str, cached_markers = cached
+        if _config_identity(config_str, OSError) == cached_route[2]:
+            if not cached_markers:
+                return cached_route
+            for marker_dir, marker_path in cached_markers:
+                if (
+                    os.path.islink(marker_dir)  # ruff: ignore[os-path-islink] -- the marker cache uses strings
+                    or _config_identity(marker_path, OSError) is not None
+                ):
+                    break
+            else:
+                return cached_route
     walked = walk_up_to_root(directory)
     project = directory if walked is None else walked
     config = project / CONFIG_NAME
@@ -298,11 +298,13 @@ def _builtin_store(path: Path, backend: str, project: Path) -> MetadataStore:
     ``state``/``root`` are plain paths and the backend contract is stateless, so
     repeated resolution need not allocate a new object on every cached read.
     """
-    factories: dict[str, BackendFactory] = {
-        "toml": TomlStore,
-        "sqlite": cast("BackendFactory", SqliteStore),
-    }
-    return factories[backend](path, project)
+    if backend == "toml":
+        return TomlStore(path, project)
+    if backend == "sqlite":
+        return cast("MetadataStore", SqliteStore(path, project))
+    if backend == "pgsql":
+        return cast("MetadataStore", PgsqlStore(path, project))
+    raise KeyError(backend)
 
 
 def _lazy_sqlite_store(path: Path, root: Path) -> MetadataStore:
@@ -313,28 +315,15 @@ def _is_builtin_sqlite_factory(factory: BackendFactory) -> bool:
     return factory is _lazy_sqlite_store or factory is SqliteStore
 
 
-def metadata_store(
-    path: Path, *, backend: str | None = None, root: Path | None = None
+def _select_store_for_root(
+    path: Path,
+    project: Path,
+    config: Path,
+    config_identity: _ConfigIdentity | None,
+    *,
+    backend: str | None,
+    routes: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
 ) -> MetadataStore:
-    """Resolve a logical filename to the project's selected storage backend.
-
-    An explicit backend is for reviewed imports/exports and backend tests. Every
-    normal caller uses the project selection. Non-metadata files retain TOML
-    locking, especially rebrew-project.toml itself.
-    """
-    if not path.is_absolute():
-        path = path.absolute()
-    if path.name not in METADATA_FILENAMES:
-        return TomlStore(path, path.parent)
-    pinned = (_PINNED_STORES.get() or {}).get(path)
-    if pinned is not None and backend is None and (root is None or root.resolve() == pinned.root):
-        return pinned
-    if root is None:
-        project, config, config_identity = _project_root(path.parent)
-    else:
-        project = root.resolve()
-        config = project / CONFIG_NAME
-        config_identity = _config_identity(config)
     if backend is None and config_identity is not None:
         # Common case in one lookup: the project selects the backend and its
         # config is unchanged since the store was built.
@@ -342,7 +331,7 @@ def metadata_store(
             selected = _SELECTED_STORES.get(path)
         if selected is not None and selected[0] == config_identity and selected[1].root == project:
             return selected[1]
-        reads, writes = _configured_routes(config, config_identity)
+        reads, writes = _configured_routes(config, config_identity) if routes is None else routes
         store: MetadataStore
         if len(reads) > 1 or len(writes) > 1 or reads != writes:
             factories = {
@@ -383,6 +372,38 @@ def metadata_store(
     if not isinstance(store, MetadataStore):
         raise ValueError(f"metadata backend {backend!r} does not implement MetadataStore")
     return store
+
+
+def metadata_store(
+    path: Path, *, backend: str | None = None, root: Path | None = None
+) -> MetadataStore:
+    """Resolve a logical filename to the project's selected storage backend.
+
+    An explicit backend is for reviewed imports/exports and backend tests. Every
+    normal caller uses the project selection. Non-metadata files retain TOML
+    locking, especially rebrew-project.toml itself.
+    """
+    if not path.is_absolute():
+        path = path.absolute()
+    if path.name not in METADATA_FILENAMES:
+        return TomlStore(path, path.parent)
+    pinned_map = _PINNED_STORES.get()
+    if pinned_map is not None and backend is None:
+        pinned = pinned_map.get(path)
+        if pinned is not None and (root is None or root.resolve() == pinned.root):
+            return pinned
+    if root is None:
+        project, config, config_identity = _project_root(path.parent)
+    else:
+        project = root.resolve()
+        config = project / CONFIG_NAME
+        config_identity = _config_identity(config)
+    if backend is None and config_identity is not None:
+        with _SELECTED_STORES_LOCK:
+            selected = _SELECTED_STORES.get(path)
+        if selected is not None and selected[0] == config_identity and selected[1].root == project:
+            return selected[1]
+    return _select_store_for_root(path, project, config, config_identity, backend=backend)
 
 
 def read_metadata_readonly(store: MetadataStore, description: str) -> dict[str, Any]:
@@ -426,21 +447,56 @@ def metadata_write_lock(directory: Path, filename: str) -> Generator[None]:
         yield
 
 
-def project_metadata_stores(
+def _discover_project_metadata_stores(
     directory: Path, *, backend: str | None = None, recursive: bool = False
-) -> tuple[MetadataStore, ...]:
-    """Discover logical metadata documents without exposing physical backend layout."""
+) -> tuple[MetadataStore, tuple[MetadataStore, ...]]:
     selected = metadata_store(directory / "rebrew-functions.toml", backend=backend)
     paths = selected.documents(recursive=recursive)
     if any(path.name not in METADATA_FILENAMES for path in paths):
         raise ValueError(f"{selected.location}: unrecognized managed metadata document")
-    return tuple(metadata_store(path, backend=backend, root=selected.root) for path in paths)
+    if not paths:
+        return selected, ()
+    project = selected.root
+    config = project / CONFIG_NAME
+    config_identity = _config_identity(config)
+    routes = (
+        _configured_routes(config, config_identity)
+        if backend is None and config_identity is not None
+        else None
+    )
+    pinned_map = _PINNED_STORES.get()
+    stores: list[MetadataStore] = []
+    for path in paths:
+        abs_path = path if path.is_absolute() else path.absolute()
+        if pinned_map is not None and backend is None:
+            pinned = pinned_map.get(abs_path)
+            if pinned is not None and pinned.root == project:
+                stores.append(pinned)
+                continue
+        stores.append(
+            _select_store_for_root(
+                abs_path,
+                project,
+                config,
+                config_identity,
+                backend=backend,
+                routes=routes,
+            )
+        )
+    return selected, tuple(stores)
+
+
+def project_metadata_stores(
+    directory: Path, *, backend: str | None = None, recursive: bool = False
+) -> tuple[MetadataStore, ...]:
+    """Discover logical metadata documents without exposing physical backend layout."""
+    _, stores = _discover_project_metadata_stores(directory, backend=backend, recursive=recursive)
+    return stores
 
 
 def metadata_inputs(directory: Path) -> tuple[Path, ...]:
     """Physical metadata inputs for live caches, build dependencies and watchers."""
-    stores = project_metadata_stores(directory)
-    selected = metadata_store(directory / "rebrew-functions.toml")
+    selected, stores = _discover_project_metadata_stores(directory)
     return tuple(sorted({path for store in (*stores, selected) for path in store.inputs()}))
 
 
@@ -456,7 +512,12 @@ def snapshot_input(path: Path) -> bytes:
 
 def input_digest(path: Path) -> str:
     """Hash a mixed review input without bypassing metadata storage."""
-    return hashlib.sha256(snapshot_input(path)).hexdigest()
+    if path.name in METADATA_FILENAMES:
+        digest = metadata_store(path).digest()
+        if digest is None:
+            raise FileNotFoundError(path)
+        return digest
+    return sha256_file(path)
 
 
 def input_exists(path: Path) -> bool:
@@ -499,7 +560,7 @@ def named_documents_token(
         store = metadata_store(root / name, root=root)
     journal: tuple[object, ...] = ()
     if isinstance(store, RoutedStore):
-        journal = TomlStore(root / JOURNAL_PATH, root).fingerprint()
+        journal = metadata_fingerprint(root / JOURNAL_PATH)
         primary = store.read_backends[0]
         if type(store) is RoutedStore and _is_builtin_sqlite_factory(store.factories[primary]):
             store = _builtin_store(store.path, "sqlite", store.root)

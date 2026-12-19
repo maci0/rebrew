@@ -1,7 +1,7 @@
 """Coordinated metadata and source-file edits with failure rollback."""
 
 from contextlib import ExitStack, contextmanager
-from stat import S_ISREG
+from stat import S_ISLNK, S_ISREG
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -17,7 +17,7 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.source.discovery import is_folded_suffix
+lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_bytes,
     fsync_path,
@@ -27,6 +27,65 @@ lazy from rebrew.utils import (
     sha256_file,
     unlink_readonly,
 )
+
+_DISCOVERY_SUFFIXES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp")
+_DISCOVERY_SUFFIXES_SET = frozenset(_DISCOVERY_SUFFIXES)
+
+
+def _lstat_or_none(path: Path) -> os.stat_result | None:
+    try:
+        return path.lstat()
+    except OSError:
+        return None
+
+
+def _has_discovery_suffix(name: str) -> bool:
+    if not name:
+        return False
+    if name[0] == ".":
+        return is_folded_suffix(Path(name), *_DISCOVERY_SUFFIXES)
+    dot = name.rfind(".")
+    if dot <= 0:
+        return False
+    suffix = name[dot:]
+    if suffix in _DISCOVERY_SUFFIXES_SET:
+        return True
+    if suffix.isascii():
+        return suffix.lower() in _DISCOVERY_SUFFIXES_SET
+    return is_folded_suffix(Path(name), *_DISCOVERY_SUFFIXES)
+
+
+def _classify_discovery_entry(entry: os.DirEntry[str], name: str) -> int:
+    """Return 1 for a non-symlink directory, 2 for a matching source file, else 0."""
+    try:
+        if entry.is_dir(follow_symlinks=False):
+            return 1
+        if _has_discovery_suffix(name) and entry.is_file(follow_symlinks=True):
+            return 2
+    except OSError:
+        return 0
+    return 0
+
+
+def _discover_source_names(root: Path) -> list[str]:
+    names: list[str] = []
+    sep = os.sep
+    stack: list[tuple[str | Path, str]] = [(root, "")]
+    while stack:
+        current, prefix = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    name = entry.name
+                    kind = _classify_discovery_entry(entry, name)
+                    if kind == 1:
+                        stack.append((entry.path, f"{prefix}{name}{sep}"))
+                    elif kind == 2:
+                        names.append(f"{prefix}{name}")
+        except OSError:
+            continue
+    names.sort()
+    return names
 
 
 def _unlink_one_name(
@@ -94,7 +153,7 @@ def coordinated_inputs(
         result[str(path)] = (
             metadata_store(path).digest()
             if path.name in managed_names
-            else sha256_file(path)
+            else sha256_file(path, _st=stat)
             if stat is not None and S_ISREG(stat.st_mode)
             else None
         )
@@ -106,20 +165,30 @@ def coordinated_inputs(
     for root in sorted({resolved_path(p) for p in discovery_roots or []}):
         if not root.is_dir():
             raise ValueError(f"source discovery root is missing: {root}")
-        names = sorted(
-            str(p.relative_to(root))
-            for p in root.rglob("*")
-            if p.is_file() and is_folded_suffix(p, ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp")
-        )
+        names = _discover_source_names(root)
         result["discovery:" + str(root)] = hashlib.sha256(
             json.dumps(names).encode("utf-8")
         ).hexdigest()
+    project_root: Path | None = None
     for name in sorted(managed_names):
-        store = metadata_store(directory / name)
-        result[str(directory / name)] = store.digest()
-    config = metadata_store(directory / "rebrew-functions.toml").root / "rebrew-project.toml"
+        doc_path = directory / name
+        store = metadata_store(doc_path)
+        if name == "rebrew-functions.toml":
+            project_root = store.root
+        result[str(doc_path)] = store.digest()
+    if project_root is None:
+        project_root = metadata_store(directory / "rebrew-functions.toml").root
+    config = project_root / "rebrew-project.toml"
     result["path-identity:" + str(config.absolute())] = path_identity_digest(config)
-    result[str(config)] = sha256_file(config) if config.is_file() else None
+    try:
+        config_stat = config.stat()
+    except OSError:
+        config_stat = None
+    result[str(config)] = (
+        sha256_file(config, _st=config_stat)
+        if config_stat is not None and S_ISREG(config_stat.st_mode)
+        else None
+    )
     return result
 
 
@@ -187,15 +256,18 @@ class CoordinatedStage(dict[Path, Path]):
     def is_unchanged_publication(self, path: Path) -> bool:
         """True only when the path still contains the inode and bytes we published."""
         expected = self.published.get(path)
-        if expected is None or path.is_symlink() or not path.is_file():
+        if expected is None:
             return False
-        stat = path.stat()
-        return (
-            stat.st_dev,
-            stat.st_ino,
-            sha256_file(path),
-            stat.st_mode & 0o777,
-        ) == expected
+        stat = _lstat_or_none(path)
+        if stat is None or not S_ISREG(stat.st_mode):
+            return False
+        if (stat.st_dev, stat.st_ino, stat.st_mode & 0o777) != (
+            expected[0],
+            expected[1],
+            expected[3],
+        ):
+            return False
+        return sha256_file(path, _st=stat) == expected[2]
 
     def remove_publication(self, path: Path) -> None:
         """Quarantine the current path before checking whether it is ours."""
@@ -213,15 +285,10 @@ class CoordinatedStage(dict[Path, Path]):
         try:
             stat = held.lstat()
             unchanged = (
-                not held.is_symlink()
-                and held.is_file()
-                and (
-                    stat.st_dev,
-                    stat.st_ino,
-                    sha256_file(held),
-                    stat.st_mode & 0o777,
-                )
-                == expected
+                S_ISREG(stat.st_mode)
+                and (stat.st_dev, stat.st_ino, stat.st_mode & 0o777)
+                == (expected[0], expected[1], expected[3])
+                and sha256_file(held, _st=stat) == expected[2]
             )
             if unchanged:
                 _unlink_one_name(held)
@@ -236,7 +303,7 @@ class CoordinatedStage(dict[Path, Path]):
             _unlink_one_name(held, survivor=path, survivor_mode=stat.st_mode & 0o777)
             raise FileExistsError(f"concurrent output preserved at {path}")
         except BaseException:
-            if held.exists() or held.is_symlink():
+            if _lstat_or_none(held) is not None:
                 logging.getLogger(__name__).warning("rollback retained output at %s", held)
             raise
 
@@ -280,7 +347,8 @@ def coordinated_transaction(
     stage_paths = sorted({p.absolute() for p in (stage if stage is not None else sources)})
     if not set(stage_paths) <= set(paths):
         raise ValueError("staged files must be included in selected source inputs")
-    base = [directory / name for name in sorted(managed_metadata_filenames())]
+    managed_names = managed_metadata_filenames()
+    base = [directory / name for name in sorted(managed_names)]
     project_root = metadata_store(base[0]).root
     # Resolve each watched path once: the filter and the value both need
     # it, and the comprehension otherwise stats the same path twice.
@@ -290,7 +358,7 @@ def coordinated_transaction(
             *(
                 resolved
                 for p in watched or []
-                if p.name in managed_metadata_filenames()
+                if p.name in managed_names
                 for resolved in (p.resolve(),)
                 if resolved.is_relative_to(project_root)
             ),
@@ -300,20 +368,23 @@ def coordinated_transaction(
     # ``fold_suffix`` (NFC + casefold), not plain ``lower()``: an NFD suffix
     # from a decomposing volume must match the NFC ``extra_suffixes`` the
     # caller configured, as discovery already folds it.
-    from rebrew.source.discovery import fold_suffix
-
-    admitted = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"} | {
-        fold_suffix(suffix) for suffix in extra_suffixes
-    }
+    admitted = (
+        _DISCOVERY_SUFFIXES_SET | {fold_suffix(suffix) for suffix in extra_suffixes}
+        if extra_suffixes
+        else _DISCOVERY_SUFFIXES_SET
+    )
     # One memoized resolve per path: the containment check here and the
     # staged-key lookups below share the same resolved spelling.
     resolved_paths: dict[Path, Path] = {path: resolved_path(path) for path in paths}
     for path in paths:
         if fold_suffix(path.suffix) not in admitted:
             raise ValueError(f"only C/C++ source files can be staged: {path}")
-        if path.is_symlink() or not resolved_paths[path].is_relative_to(project_root):
+        st = _lstat_or_none(path)
+        if (st is not None and S_ISLNK(st.st_mode)) or not resolved_paths[path].is_relative_to(
+            project_root
+        ):
             raise ValueError(f"source must be a non-symlink inside the project: {path}")
-        if path.exists() and not path.is_file():
+        if st is not None and not S_ISREG(st.st_mode):
             raise ValueError(f"source is not a regular file: {path}")
     if any(store.name != stores[0].name for store in stores) or stores[0].name not in {
         "toml",
@@ -352,9 +423,10 @@ def coordinated_transaction(
                 if stores[0].name == "toml":
                     for store in stores:
                         for path in toml_fragment_paths(store):
-                            if path.is_symlink():
+                            frag_stat = path.lstat()
+                            if S_ISLNK(frag_stat.st_mode):
                                 raise ValueError(f"metadata fragment is a symlink: {path}")
-                            original[path] = (path.read_bytes(), path.stat().st_mode & 0o777)
+                            original[path] = (path.read_bytes(), frag_stat.st_mode & 0o777)
                 snapshotted = True
                 # Resolved spellings key expected_inputs; reuse the resolves
                 # above and the same key after the yield.
@@ -364,13 +436,14 @@ def coordinated_transaction(
                     expected = expected_inputs.get(key)
                     expected_mode = expected_inputs.get("source-mode:" + key)
                     if expected is None:
-                        if path.exists() or path.is_symlink():
+                        if _lstat_or_none(path) is not None:
                             raise FileExistsError(
                                 f"unreviewed source appeared during staging: {path}"
                             )
                         absent.add(path)
                         continue
-                    if path.is_symlink() or not path.is_file():
+                    live_check = _lstat_or_none(path)
+                    if live_check is None or not S_ISREG(live_check.st_mode):
                         raise ValueError(f"source changed or disappeared during staging: {path}")
                     fd, name = tempfile.mkstemp(prefix=".rebrew-stage-", dir=path.parent)
                     os.close(fd)
@@ -393,16 +466,17 @@ def coordinated_transaction(
                         _unlink_one_name(backup)
                         raise
                     staged[path] = backup
+                    backup_stat = _lstat_or_none(backup)
                     if (
-                        backup.is_symlink()
-                        or not backup.is_file()
-                        or not os.path.samestat(original_stat, backup.lstat())
-                        or sha256_file(backup) != expected
-                        or oct(backup.stat().st_mode & 0o777) != expected_mode
+                        backup_stat is None
+                        or not S_ISREG(backup_stat.st_mode)
+                        or not os.path.samestat(original_stat, backup_stat)
+                        or oct(backup_stat.st_mode & 0o777) != expected_mode
+                        or sha256_file(backup, _st=backup_stat) != expected
                     ):
                         raise ValueError(f"source changed during staging; edit preserved: {path}")
                 for path in stage_paths:
-                    if path.exists() or path.is_symlink():
+                    if _lstat_or_none(path) is not None:
                         raise FileExistsError(
                             f"source reappeared during staging; edit preserved: {path}"
                         )
@@ -411,12 +485,13 @@ def coordinated_transaction(
                     validate_after()
                 for path, backup in staged.items():
                     key = resolved_keys[path]
+                    backup_stat = _lstat_or_none(backup)
                     if (
-                        backup.is_symlink()
-                        or not backup.is_file()
-                        or sha256_file(backup) != expected_inputs.get(key)
-                        or oct(backup.stat().st_mode & 0o777)
+                        backup_stat is None
+                        or not S_ISREG(backup_stat.st_mode)
+                        or oct(backup_stat.st_mode & 0o777)
                         != expected_inputs.get("source-mode:" + key)
+                        or sha256_file(backup, _st=backup_stat) != expected_inputs.get(key)
                     ):
                         raise ValueError(f"staged original changed during edit: {path}")
                 for path in stage_paths:
@@ -425,17 +500,26 @@ def coordinated_transaction(
                             raise ValueError(
                                 f"published source changed during edit; edit preserved: {path}"
                             )
-                    elif path.exists() or path.is_symlink():
+                    elif _lstat_or_none(path) is not None:
                         raise FileExistsError(
                             f"source reappeared during edit; edit preserved: {path}"
                         )
                 for path in set(paths) - set(stage_paths):
                     key = str(resolved_paths[path])
-                    digest = sha256_file(path) if path.is_file() else None
-                    source_mode = oct(path.stat().st_mode & 0o777) if path.is_file() else None
-                    if digest != expected_inputs.get(key) or source_mode != expected_inputs.get(
-                        "source-mode:" + key
-                    ):
+                    try:
+                        ro_stat = path.stat()
+                    except OSError:
+                        ro_stat = None
+                    if ro_stat is not None and S_ISREG(ro_stat.st_mode):
+                        source_mode: str | None = oct(ro_stat.st_mode & 0o777)
+                        if source_mode != expected_inputs.get("source-mode:" + key):
+                            raise ValueError(f"read-only source changed during edit: {path}")
+                        digest: str | None = sha256_file(path, _st=ro_stat)
+                    else:
+                        if expected_inputs.get("source-mode:" + key) is not None:
+                            raise ValueError(f"read-only source changed during edit: {path}")
+                        digest = None
+                    if digest != expected_inputs.get(key):
                         raise ValueError(f"read-only source changed during edit: {path}")
         except BaseException as original_error:
             failures: list[BaseException] = []
@@ -455,7 +539,7 @@ def coordinated_transaction(
                 try:
                     if path not in staged and path not in staged.published:
                         continue
-                    if path.exists() or path.is_symlink():
+                    if _lstat_or_none(path) is not None:
                         try:
                             staged.remove_publication(path)
                         except OSError as exc:
@@ -471,12 +555,13 @@ def coordinated_transaction(
                         # of a checked regular source). publish_new_file
                         # falls back to an exclusive copy where the volume
                         # has no hard links; a lost race keeps the backup.
-                        if not publish_new_file(staged[path], path):
+                        backup_path = staged[path]
+                        if not publish_new_file(backup_path, path):
                             raise FileExistsError(f"output exists at {path}")
                         _unlink_one_name(
-                            staged[path],
+                            backup_path,
                             survivor=path,
-                            survivor_mode=staged[path].stat().st_mode & 0o777,
+                            survivor_mode=backup_path.stat().st_mode & 0o777,
                         )
                 except OSError as exc:
                     failures.append(exc)

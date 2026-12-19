@@ -23,7 +23,7 @@ lazy from rebrew.compiler.recompile_client import Attribution
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DisassembleRequest:
     project_dir: str
     va: int
@@ -33,31 +33,31 @@ class DisassembleRequest:
     arch: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DisassembleBytesRequest:
     code: bytes
     va: int
     arch: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AddressRequest:
     project_dir: str
     sha256: str
     va: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SizedAddressRequest(AddressRequest):
     size: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class XrefsRequest(AddressRequest):
     kinds: list[str] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecompileRequest:
     project_dir: str
     sha256: str
@@ -67,12 +67,12 @@ class DecompileRequest:
     rebrew_target: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProjectRequest:
     project_dir: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BinaryFile:
     binary_id: int
     sha256: str
@@ -81,7 +81,7 @@ class BinaryFile:
     url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CoverageInputEntry:
     path: str
     present: bool
@@ -90,7 +90,7 @@ class CoverageInputEntry:
     size: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CoverageInput:
     """The retained coverage envelope; a request that sends one sends every field."""
 
@@ -109,7 +109,7 @@ def _no_coverage_input() -> CoverageInput:
     return CoverageInput(0, "", "", "", "", [], "", "")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CoverageVerification:
     verification_id: str
     source: str
@@ -124,7 +124,7 @@ class CoverageVerification:
     result_digest: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReportRequest:
     binary_id: int
     project_dir: str
@@ -139,14 +139,14 @@ class ReportRequest:
     verification_records: list[CoverageVerification] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SecurityScanRequest:
     binary_id: int
     project_dir: str
     min_severity: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AnalyseRequest:
     binary_id: int
     sha256: str
@@ -156,7 +156,7 @@ class AnalyseRequest:
     project_id: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ImportArchiveRequest:
     binary_id: int
     sha256: str
@@ -166,21 +166,21 @@ class ImportArchiveRequest:
     project_id: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ImportRequest:
     project_dir: str
     snapshots: str = ""
     build_db: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OperandFunction:
     va: int
     size: int
     locations: list[tuple[int, int]]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OperandLocationsRequest:
     sha256: str
     functions: list[OperandFunction]
@@ -188,14 +188,14 @@ class OperandLocationsRequest:
     url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class IdentifyLibraryRequest:
     project_dir: str
     #: also load signature files whose architecture the index does not state (D3-data8-061)
     include_unknown_architecture: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class StructsRequest:
     binary_id: int
     project_dir: str
@@ -203,13 +203,13 @@ class StructsRequest:
     limit: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Extent:
     va: int
     size: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FunctionDigestsRequest:
     sha256: str
     functions: list[Extent]
@@ -217,25 +217,25 @@ class FunctionDigestsRequest:
     url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class StoredFile:
     sha256: str
     file: str = ""
     url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SplatRequest:
     config: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TargetRequest:
     project_dir: str
     sha256: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CoverageReportRequest(TargetRequest):
     files: list[RetainedFile] = field(default_factory=list)
     rebrew_target: str = ""
@@ -246,12 +246,12 @@ class CoverageReportRequest(TargetRequest):
     verification_records: list[CoverageVerification] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DataListRequest(CoverageReportRequest):
     """Same retained-snapshot and coverage-input contract as :class:`CoverageReportRequest`."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReferenceFlirtRequest:
     project_dir: str
     format: str
@@ -260,7 +260,7 @@ class ReferenceFlirtRequest:
     sha256: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VerifyRequest:
     project_dir: str
     source: str = ""
@@ -280,7 +280,7 @@ class VerifyRequest:
     attribution: Attribution | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ApplyCandidateRequest:
     """``verify_function`` in promote mode: the same retained inputs, and the files it changed come back."""
 
@@ -300,7 +300,7 @@ class ApplyCandidateRequest:
     attribution: Attribution | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VerifyTargetRequest:
     project_dir: str
     sha256: str = ""
@@ -314,7 +314,7 @@ class VerifyTargetRequest:
     attribution: Attribution | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BuildRequest:
     project_dir: str
     sha256: str = ""
@@ -327,7 +327,7 @@ class BuildRequest:
     attribution: Attribution | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SkeletonRequest:
     project_dir: str
     va: int
@@ -335,7 +335,7 @@ class SkeletonRequest:
     name: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RetainedFile:
     """One file of a retained manifest: its snapshot-relative ``path``, SHA-256 and size.
 
@@ -350,51 +350,51 @@ class RetainedFile:
     url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VocabularyRequest:
     """No fields: the vocabulary is the worker's own."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReleaseRequest:
     """No fields: the release is the worker's own."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CheckCflagsRequest:
     cflags: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class IdentifierRename:
     old: str
     new: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RenameIdentifierRequest:
     source: str
     renames: list[IdentifierRename]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FileSetRequest:
     files: list[RetainedFile]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MetadataDiffRequest:
     before: list[RetainedFile]
     after: list[RetainedFile]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MetadataCarryRequest:
     capture: list[RetainedFile]
     target: list[RetainedFile]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecompileSnapshotRequest:
     project_dir: str
     sha256: str
@@ -414,7 +414,7 @@ class DecompileSnapshotRequest:
     attested_registry_digest: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SecuritySnapshotRequest:
     project_dir: str
     sha256: str
@@ -433,7 +433,7 @@ class SecuritySnapshotRequest:
     attested_registry_digest: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FlagSearchRequest:
     source: str
     source_sha256: str
@@ -454,7 +454,7 @@ class FlagSearchRequest:
     attribution: Attribution | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DataSetRequest:
     project_dir: str
     va: int
@@ -472,7 +472,7 @@ class DataSetRequest:
     dry_run: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SnapshotMutationRequest:
     files: list[RetainedFile]
     rebrew_target: str

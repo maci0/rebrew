@@ -10,8 +10,12 @@ lazy import json
 lazy import unicodedata
 lazy from collections.abc import Generator
 lazy from pathlib import Path
+lazy from stat import S_ISREG
 
-lazy from rebrew.metadata.sqlite import DATABASE_FILENAME
+lazy from rebrew.config import load_config
+lazy from rebrew.metadata.replication import STATE_PATH
+lazy from rebrew.metadata.sqlite import DATABASE_FILENAME, metadata_database_documents
+lazy from rebrew.metadata.storage import managed_metadata_filenames
 lazy from rebrew.ops.core import (
     ANALYSIS_REPORT_PATH,
     MAX_READSET_BYTES,
@@ -25,6 +29,7 @@ lazy from rebrew.ops.staging import (
     confined_snapshot_config,
     retained_target_snapshot,
 )
+lazy from rebrew.utils import portable_path_parts, sha256_file
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,55 +50,70 @@ _REGISTRY_FILE = "rebrew-functions.toml"
 _SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 _HEX32_RE = re.compile(r"[0-9a-f]{32}")
 
+_MANIFEST_KEYS = frozenset({"complete", "exclusions", "files", "origin", "version"})
+_MANIFEST_ITEM_KEYS = frozenset({"digest", "path", "size"})
+_FORBIDDEN_MANIFEST_PARTS = frozenset({".git", ".hg", ".jj", ".gitattributes"})
+_CAPTURE_V3_META_KEYS = frozenset({"files", "documents"})
+_CAPTURE_V3_FILE_KEYS = frozenset({"path", "sha256"})
+_CAPTURE_V2_META_KEYS = frozenset({"backend", "path", "documents", "migration_input_digest"})
+_CAPTURE_DOC_KEYS = frozenset({"path", "logical_sha256"})
+_CAPTURE_REQUIRED_KEYS = frozenset({"version", "binary_sha256", "target", "entries"})
+_CAPTURE_ALLOWED_KEYS = frozenset(
+    {
+        "version",
+        "binary_sha256",
+        "target",
+        "inventory_path",
+        "report_path",
+        "metadata",
+        "entries",
+    }
+)
+_CAPTURE_ENTRY_REQUIRED_KEYS = frozenset({"path", "kind", "size", "digest"})
+_HASH_CHUNK_BYTES = 65536
+
 
 def _valid_path(path: str) -> bool:
-    from rebrew.utils import portable_path_parts
-
     parts = portable_path_parts(path)
+    if not parts or len(parts) > 32:
+        return False
+    # ASCII paths are valid UTF-8, byte-length == char-length, and already NFC.
+    if path.isascii():
+        return len(path) <= 1024
     try:
         encoded = path.encode("utf-8")
     except UnicodeEncodeError:
         return False
-    # ASCII paths are already NFC; skip normalize on the common probe.
-    return (
-        bool(parts)
-        and len(encoded) <= 1024
-        and len(parts) <= 32
-        and (path.isascii() or unicodedata.normalize("NFC", path) == path)
-    )
+    return len(encoded) <= 1024 and unicodedata.normalize("NFC", path) == path
 
 
 def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Reject duplicate keys while decoding a retained snapshot request."""
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate manifest key")
-        out[key] = value
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("duplicate manifest key")
     return out
 
 
 def _validate_manifest(req: Any) -> None:
-
     try:
-        if type(req.source_manifest) is not str:
+        source_manifest = req.source_manifest
+        if type(source_manifest) is not str:
             raise ValueError("manifest must be a string")
-        encoded = req.source_manifest.encode("utf-8")
+        encoded = source_manifest.encode("utf-8")
         if len(encoded) > 2 * 1024 * 1024:
             raise ValueError("manifest too large")
-        manifest = json.loads(req.source_manifest, object_pairs_hook=unique_json_object)
+        manifest = json.loads(source_manifest, object_pairs_hook=unique_json_object)
         if (
-            json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
-                "utf-8"
-            )
-            != encoded
+            json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            != source_manifest
         ):
             raise ValueError("noncanonical manifest")
         if hashlib.sha256(encoded).hexdigest() != req.source_snapshot_sha256:
             raise ValueError("manifest digest differs")
         if (
             type(manifest) is not dict
-            or set(manifest) != {"complete", "exclusions", "files", "origin", "version"}
+            or manifest.keys() != _MANIFEST_KEYS
             or manifest["complete"] is not True
             or manifest["exclusions"] != []
             or manifest["origin"] not in ("files", "tree")
@@ -106,32 +126,41 @@ def _validate_manifest(req: Any) -> None:
             raise ValueError("invalid complete manifest")
         previous = ""
         total = 0
+        has_config = False
+        sha_fullmatch = _SHA256_HEX_RE.fullmatch
         for item, entry in zip(manifest["files"], req.files, strict=True):
+            entry_path = entry.path
+            entry_digest = entry.digest
+            entry_size = entry.size
             if (
                 not isinstance(item, dict)
                 or type(item) is not dict
-                or set(item) != {"digest", "path", "size"}
+                or item.keys() != _MANIFEST_ITEM_KEYS
                 or type(item["path"]) is not str
                 or type(item["digest"]) is not str
                 or type(item["size"]) is not int
-                or (item["path"], item["digest"], item["size"])
-                != (entry.path, entry.digest, entry.size)
-                or not _SHA256_HEX_RE.fullmatch(entry.digest)
-                or not 0 <= entry.size <= 1024 * 1024
-                or not _valid_path(entry.path)
-                or entry.path <= previous
-                or any(
-                    part in (".git", ".hg", ".jj", ".gitattributes") or part.startswith(".relumea-")
-                    for part in entry.path.split("/")
+                or item["path"] != entry_path
+                or item["digest"] != entry_digest
+                or item["size"] != entry_size
+                or not sha_fullmatch(entry_digest)
+                or not 0 <= entry_size <= 1024 * 1024
+                or not _valid_path(entry_path)
+                or entry_path <= previous
+                or (
+                    (entry_path.startswith(".") or "/." in entry_path)
+                    and any(
+                        part in _FORBIDDEN_MANIFEST_PARTS or part.startswith(".relumea-")
+                        for part in entry_path.split("/")
+                    )
                 )
                 or bool(entry.key) == bool(entry.url)
             ):
                 raise ValueError("invalid manifest entry")
-            previous = entry.path
-            total += entry.size
-        if total > 32 * 1024 * 1024 or not any(
-            entry.path == "rebrew-project.toml" for entry in req.files
-        ):
+            if entry_path == "rebrew-project.toml":
+                has_config = True
+            previous = entry_path
+            total += entry_size
+        if total > 32 * 1024 * 1024 or not has_config:
             raise ValueError("invalid manifest bounds or missing project config")
     except KeyError, TypeError, ValueError, RecursionError:
         raise invalid_request("invalid retained source manifest") from None
@@ -142,90 +171,97 @@ def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
 
     Version 3 names the store in ``files``; version 2 in ``backend`` and ``path``.
     """
-    from rebrew.metadata.replication import STATE_PATH
-    from rebrew.metadata.storage import managed_metadata_filenames
-
+    sha_fullmatch = _SHA256_HEX_RE.fullmatch
     if version == 3:
         files = value.get("files") if type(value) is dict else None
         if (
             type(value) is not dict
-            or set(value) != {"files", "documents"}
+            or value.keys() != _CAPTURE_V3_META_KEYS
             or type(files) is not list
             or len(files) != 1
             or type(files[0]) is not dict
-            or set(files[0]) != {"path", "sha256"}
+            or files[0].keys() != _CAPTURE_V3_FILE_KEYS
             or files[0]["path"] != DATABASE_FILENAME
             or type(files[0]["sha256"]) is not str
-            or not _SHA256_HEX_RE.fullmatch(files[0]["sha256"])
+            or not sha_fullmatch(files[0]["sha256"])
         ):
             raise _CaptureRefusal("invalid capture metadata")
         canonical: dict[str, Any] = {"files": [dict(files[0])]}
     elif (
         type(value) is not dict
-        or set(value) != {"backend", "path", "documents", "migration_input_digest"}
+        or value.keys() != _CAPTURE_V2_META_KEYS
         or value["backend"] != "sqlite"
         or value["path"] != DATABASE_FILENAME
         or type(value["migration_input_digest"]) is not str
-        or not _SHA256_HEX_RE.fullmatch(value["migration_input_digest"])
+        or not sha_fullmatch(value["migration_input_digest"])
     ):
         raise _CaptureRefusal("invalid capture metadata")
     else:
         canonical = {"backend": "sqlite", "path": DATABASE_FILENAME}
-    if type(value["documents"]) is not list or not 1 <= len(value["documents"]) <= ops_binding(
-        "MAX_READSET_FILES", MAX_READSET_FILES
-    ):
+    max_files = ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
+    if type(value["documents"]) is not list or not 1 <= len(value["documents"]) <= max_files:
         raise _CaptureRefusal("invalid capture metadata")
+    managed_names = managed_metadata_filenames()
     documents = []
     previous = b""
     for item in value["documents"]:
         if (
             type(item) is not dict
-            or set(item) != {"path", "logical_sha256"}
+            or item.keys() != _CAPTURE_DOC_KEYS
             or type(item["path"]) is not str
             or type(item["logical_sha256"]) is not str
-            or not _valid_path(item["path"])
-            or item["path"].encode("utf-8") <= previous
-            or (
-                item["path"].rsplit("/", 1)[-1] not in managed_metadata_filenames()
-                and item["path"] != STATE_PATH
-            )
-            or not _SHA256_HEX_RE.fullmatch(item["logical_sha256"])
         ):
             raise _CaptureRefusal("invalid capture metadata document")
-        previous = item["path"].encode("utf-8")
-        documents.append({"path": item["path"], "logical_sha256": item["logical_sha256"]})
+        doc_path = item["path"]
+        doc_sha = item["logical_sha256"]
+        if not _valid_path(doc_path):
+            raise _CaptureRefusal("invalid capture metadata document")
+        doc_path_bytes = doc_path.encode("utf-8")
+        if (
+            doc_path_bytes <= previous
+            or (doc_path.rsplit("/", 1)[-1] not in managed_names and doc_path != STATE_PATH)
+            or not sha_fullmatch(doc_sha)
+        ):
+            raise _CaptureRefusal("invalid capture metadata document")
+        previous = doc_path_bytes
+        documents.append({"path": doc_path, "logical_sha256": doc_sha})
     canonical["documents"] = documents
     if version == 2:
         canonical["migration_input_digest"] = value["migration_input_digest"]
     return canonical
 
 
-def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
-    from rebrew.metadata.sqlite import metadata_database_documents
+def _verify_file_size_and_digest(source: Path, expected_size: int, expected_digest: str) -> bool:
+    hasher = hashlib.sha256()
+    read_total = 0
+    with source.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK_BYTES):
+            read_total += len(chunk)
+            if read_total > expected_size:
+                return False
+            hasher.update(chunk)
+    return read_total == expected_size and hasher.hexdigest() == expected_digest
 
+
+def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
     try:
-        if type(req.analysis_manifest) is not str:
+        analysis_manifest = req.analysis_manifest
+        if type(analysis_manifest) is not str:
             raise _CaptureRefusal("capture must be a string")
         # The request bound (``ops.MAX_REQUEST_BYTES``) bounds the manifest text.
-        raw = req.analysis_manifest.encode("utf-8")
+        raw = analysis_manifest.encode("utf-8")
         if hashlib.sha256(raw).hexdigest() != req.analysis_manifest_sha256:
             raise _CaptureRefusal("capture digest differs")
-        capture = json.loads(req.analysis_manifest, object_pairs_hook=unique_json_object)
+        capture = json.loads(analysis_manifest, object_pairs_hook=unique_json_object)
+        max_files = ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
+        max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
+        max_bytes = ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
         # Version 1 keeps its registry as TOML; versions 2 and 3 keep every metadata
         # document in the captured SQLite store its ``metadata`` descriptor lists.
         if (
             type(capture) is not dict
-            or not {"version", "binary_sha256", "target", "entries"} <= set(capture)
-            or set(capture)
-            - {
-                "version",
-                "binary_sha256",
-                "target",
-                "inventory_path",
-                "report_path",
-                "metadata",
-                "entries",
-            }
+            or not capture.keys() >= _CAPTURE_REQUIRED_KEYS
+            or not _CAPTURE_ALLOWED_KEYS.issuperset(capture)
             or type(capture["version"]) is not int
             or capture["version"] not in (1, 2, 3)
             or ("metadata" in capture) != (capture["version"] != 1)
@@ -234,9 +270,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             or type(capture["entries"]) is not list
             # One stub per discovered function: the bound rebrew's own capture
             # (``ops.capture_fresh_analysis``) and the backend store use.
-            or not 1
-            <= len(capture["entries"])
-            <= ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
+            or not 1 <= len(capture["entries"]) <= max_files
             or not _HEX32_RE.fullmatch(req.generation)
         ):
             raise _CaptureRefusal("invalid capture")
@@ -244,16 +278,22 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
         refs = iter(req.analysis_files)
         selected: dict[str, Any] = {}
         reserved: dict[str, dict[str, Any]] = {}
+        reserved_ancestors: set[str] = set()
         total = 0
         previous = ""
         binary_path = ""
         binary_size = 0
         baseline_config = False
+        sha_fullmatch = _SHA256_HEX_RE.fullmatch
         for item in capture["entries"]:
-            if type(item) is not dict or not {"path", "kind", "size", "digest"} <= item.keys():
+            if type(item) is not dict or not item.keys() >= _CAPTURE_ENTRY_REQUIRED_KEYS:
                 raise _CaptureRefusal("invalid capture entry")
-            path, kind, size, digest = (item[k] for k in ("path", "kind", "size", "digest"))
-            role, key = item.get("role", ""), item.get("object_key", "")
+            path = item["path"]
+            kind = item["kind"]
+            size = item["size"]
+            digest = item["digest"]
+            role = item.get("role", "")
+            key = item.get("object_key", "")
             if (
                 type(path) is not str
                 or type(kind) is not str
@@ -270,13 +310,21 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             row: dict[str, Any] = {"path": path, "kind": kind}
             if role:
                 row["role"] = role
-            row.update(size=size, digest=digest)
+            row["size"] = size
+            row["digest"] = digest
             if key:
                 row["object_key"] = key
             if row != item:
                 raise _CaptureRefusal("invalid capture fields")
             ordered.append(row)
             reserved[path] = item
+            slash = path.rfind("/")
+            while slash > 0:
+                ancestor = path[:slash]
+                if ancestor in reserved_ancestors:
+                    break
+                reserved_ancestors.add(ancestor)
+                slash = path.rfind("/", 0, slash)
             if kind == "absent":
                 if role or key or size or digest:
                     raise _CaptureRefusal("invalid absent capture")
@@ -288,29 +336,32 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 if (
                     role not in ("source", "analysis")
                     or not key
-                    or size > ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
-                    or not _SHA256_HEX_RE.fullmatch(digest)
+                    or size > max_file_bytes
+                    or not sha_fullmatch(digest)
                 ):
                     raise _CaptureRefusal("invalid file capture")
                 entry = next(refs)
                 if (
-                    (entry.path, entry.digest, entry.size) != (path, digest, size)
+                    entry.path != path
+                    or entry.digest != digest
+                    or entry.size != size
                     or bool(entry.key) == bool(entry.url)
                     or (entry.key and entry.key != key)
                 ):
                     raise _CaptureRefusal(f"capture object differs {path}")
                 total += size
-                if role == "analysis" and path != "rebrew-project.toml":
-                    selected[path] = entry
-                if role == "analysis" and path == "rebrew-project.toml":
-                    baseline_config = True
+                if role == "analysis":
+                    if path == "rebrew-project.toml":
+                        baseline_config = True
+                    else:
+                        selected[path] = entry
             else:
                 raise _CaptureRefusal("invalid capture kind")
         if (
             next(refs, None) is not None
             or not binary_path
             or not baseline_config
-            or total > ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
+            or total > max_bytes
         ):
             raise _CaptureRefusal("invalid capture bounds")
         for field in ("inventory_path", "report_path"):
@@ -353,59 +404,62 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
             ):
                 raise _CaptureRefusal("capture metadata store is not an analysis file")
         canonical["entries"] = ordered
-        if json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode("utf-8") != raw:
+        if json.dumps(canonical, ensure_ascii=False, separators=(",", ":")) != analysis_manifest:
             raise _CaptureRefusal("noncanonical capture")
+        inventory_path = capture.get("inventory_path")
+        registry = DATABASE_FILENAME if documents else _REGISTRY_FILE
         for entry in req.files:
-            for path in reserved:
-                if entry.path.startswith(path + "/") or path.startswith(entry.path + "/"):
-                    raise _CaptureRefusal(f"overlapping capture paths {entry.path}")
-            prior = reserved.get(entry.path)
+            entry_path = entry.path
+            if entry_path in reserved_ancestors:
+                raise _CaptureRefusal(f"overlapping capture paths {entry_path}")
+            slash = entry_path.rfind("/")
+            while slash > 0:
+                if entry_path[:slash] in reserved:
+                    raise _CaptureRefusal(f"overlapping capture paths {entry_path}")
+                slash = entry_path.rfind("/", 0, slash)
+            prior = reserved.get(entry_path)
             if (
                 prior
-                and entry.path in (binary_path, capture.get("inventory_path"))
+                and entry_path in (binary_path, inventory_path)
                 and (entry.digest, entry.size) == (prior["digest"], prior["size"])
             ):
                 # A published copy of the captured binary or inventory (the backend's
                 # identicalToCapture rule): the captured entry is the one staged.
                 continue
-            if entry.path in documents:
+            if entry_path in documents:
                 # Nothing reads a TOML copy beside the SQLite store, attested or not.
                 raise invalid_request(
-                    f"source {entry.path} cannot replace the analysis capture's SQLite metadata"
+                    f"source {entry_path} cannot replace the analysis capture's SQLite metadata"
                 )
             # A source may carry only the registry an applied proposal attested: the TOML
             # registry over version 1, the SQLite store over later versions.
-            registry = DATABASE_FILENAME if documents else _REGISTRY_FILE
-            if entry.path in (DATABASE_FILENAME, _REGISTRY_FILE) and not (
-                entry.path == registry
+            if entry_path in (DATABASE_FILENAME, _REGISTRY_FILE) and not (
+                entry_path == registry
                 and req.attested_registry_digest
                 and entry.digest == req.attested_registry_digest
             ):
-                raise _CaptureRefusal(f"protected capture path {entry.path}")
+                raise _CaptureRefusal(f"protected capture path {entry_path}")
             if prior and not (
                 prior["kind"] == "file"
                 and (
                     (
-                        entry.path in ("rebrew-project.toml", registry)
+                        entry_path in ("rebrew-project.toml", registry)
                         and prior.get("role") == "analysis"
                     )
                     or (
-                        entry.path not in ("rebrew-project.toml", registry)
+                        entry_path not in ("rebrew-project.toml", registry)
                         and prior.get("role") == "source"
                     )
                 )
             ):
-                raise _CaptureRefusal(f"protected capture path {entry.path}")
-            if entry.path == DATABASE_FILENAME:
+                raise _CaptureRefusal(f"protected capture path {entry_path}")
+            if entry_path == DATABASE_FILENAME:
                 attested_store = entry
-            selected[entry.path] = entry
+            selected[entry_path] = entry
+        get_binary_file = ops_binding("binary_file", binary_file)
         for entry in req.analysis_files:
-            with ops_binding("binary_file", binary_file)(
-                config, entry.key, entry.url, entry.digest, "key"
-            ) as source:
-                with source.open("rb") as handle:
-                    data = handle.read(entry.size + 1)
-                if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.digest:
+            with get_binary_file(config, entry.key, entry.url, entry.digest, "key") as source:
+                if not _verify_file_size_and_digest(source, entry.size, entry.digest):
                     raise _CaptureRefusal(f"capture content differs {entry.path}")
                 if (
                     documents
@@ -416,7 +470,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
         if attested_store is not None:
             # The attested store replaces the captured one whole; it must still be a
             # closed, valid store holding the function registry.
-            with ops_binding("binary_file", binary_file)(
+            with get_binary_file(
                 config, attested_store.key, attested_store.url, attested_store.digest, "key"
             ) as source:
                 if _REGISTRY_FILE not in metadata_database_documents(source):
@@ -438,9 +492,6 @@ def retained_snapshot(
     config, and yields a ``verify_files`` callable that re-checks every
     captured file for symlink or substitution drift.
     """
-    from rebrew.config import load_config
-    from rebrew.utils import sha256_file
-
     _validate_manifest(req)
     try:
         revision_size = len(req.source_revision.encode("utf-8"))
@@ -468,20 +519,29 @@ def retained_snapshot(
             or cfg.target_binary.stat().st_size != binary_size
         ):
             raise invalid_request("retained binary differs from analysis capture")
-        retained: set[Path] = {root / entry.path for entry in merged}
+        verify_entries = tuple((root / entry.path, entry.size, entry.digest) for entry in merged)
+        retained: set[Path] = {path for path, _, _ in verify_entries}
+        parent_set: set[Path] = set()
+        for path, _, _ in verify_entries:
+            parent = path.parent
+            while parent != root and parent not in parent_set:
+                parent_set.add(parent)
+                parent = parent.parent
+        parent_dirs = tuple(parent_set)
 
         def verify_files() -> None:
-            for entry in merged:
-                path = root / entry.path
-                parents = [
-                    root.joinpath(*path.relative_to(root).parts[:i])
-                    for i in range(1, len(path.relative_to(root).parts) + 1)
-                ]
+            for parent_dir in parent_dirs:
+                if parent_dir.is_symlink():
+                    raise invalid_request("retained source changed during operation")
+            for path, expected_size, expected_digest in verify_entries:
+                try:
+                    st = path.lstat()
+                except OSError:
+                    raise invalid_request("retained source changed during operation") from None
                 if (
-                    any(part.is_symlink() for part in parents)
-                    or not path.is_file()
-                    or path.stat().st_size != entry.size
-                    or sha256_file(path) != entry.digest
+                    not S_ISREG(st.st_mode)
+                    or st.st_size != expected_size
+                    or sha256_file(path, _st=st) != expected_digest
                 ):
                     raise invalid_request("retained source changed during operation")
 

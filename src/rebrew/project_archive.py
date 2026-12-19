@@ -21,6 +21,7 @@ from typing import IO, TYPE_CHECKING, override
 lazy import bz2
 lazy import gzip
 lazy import lzma
+lazy import os
 lazy import struct
 lazy import tarfile
 lazy import unicodedata
@@ -99,12 +100,15 @@ class _DecodedReader(io.RawIOBase):
     """A decompressing stream that refuses the archive when its compressed data is damaged."""
 
     def __init__(self, stream: io.BufferedIOBase | IO[bytes]) -> None:
-        self._stream = stream
+        self._stream: io.BufferedIOBase | IO[bytes] | None = stream
 
     @override
     def read(self, size: int = -1) -> bytes:
+        stream = self._stream
+        if stream is None:
+            return b""
         try:
-            return self._stream.read(size)
+            return stream.read(size)
         except (OSError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError) as exc:
             raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
 
@@ -115,9 +119,10 @@ class _DecodedReader(io.RawIOBase):
         # which ``_members`` owns via its own ``with``.  Super marks this
         # reader closed, so retained references report closed too.
         stream = self._stream
-        self._stream = io.BytesIO()
+        self._stream = None
         try:
-            stream.close()
+            if stream is not None:
+                stream.close()
         finally:
             super().close()
 
@@ -184,23 +189,32 @@ def _zip_central_directory(
     the tail this walk already read instead of a second open and tail read.
     """
     file_size = raw.seek(0, io.SEEK_END)
-    tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
-    raw.seek(tail_start)
-    tail = raw.read()
-    found = len(tail) - _END_RECORD.size
-    if found < 0 or not (tail.startswith(_END_SIGNATURE, found) and tail.endswith(_NO_COMMENT)):
-        found = tail.rfind(_END_SIGNATURE)
-    if found < 0 or found + _END_RECORD.size > len(tail):
+    end_size = _END_RECORD.size
+    if file_size < end_size:
         return None
-    # The comment length is the record's last field; the record ends at EOF
-    # only when found + size + comment lands on the file size.  A lookalike
-    # signature inside tar member data is followed by padding, so it fails.
-    ends_at_eof = (
-        tail_start + found + _END_RECORD.size + _END_RECORD.unpack_from(tail, found)[-1]
-        == file_size
-    )
-    directory_end = tail_start + found
-    directory_size = _END_RECORD.unpack_from(tail, found)[_END_DIRECTORY_SIZE]
+    # Fast path for comment-free zips: probe only the final 22 bytes instead of
+    # reading up to 64 KiB from the tail.
+    raw.seek(file_size - end_size)
+    end_bytes = raw.read(end_size)
+    if end_bytes.startswith(_END_SIGNATURE) and end_bytes.endswith(_NO_COMMENT):
+        end_fields = _END_RECORD.unpack(end_bytes)
+        ends_at_eof = True
+        directory_end = file_size - end_size
+        directory_size = end_fields[_END_DIRECTORY_SIZE]
+    else:
+        tail_start = max(0, file_size - end_size - _MAX_COMMENT_BYTES)
+        raw.seek(tail_start)
+        tail = raw.read()
+        found = tail.rfind(_END_SIGNATURE)
+        if found < 0 or found + end_size > len(tail):
+            return None
+        end_fields = _END_RECORD.unpack_from(tail, found)
+        # The comment length is the record's last field; the record ends at EOF
+        # only when found + size + comment lands on the file size.  A lookalike
+        # signature inside tar member data is followed by padding, so it fails.
+        ends_at_eof = tail_start + found + end_size + end_fields[-1] == file_size
+        directory_end = tail_start + found
+        directory_size = end_fields[_END_DIRECTORY_SIZE]
     locator_at = directory_end - _ZIP64_LOCATOR.size
     if locator_at >= 0:
         raw.seek(locator_at)
@@ -225,17 +239,6 @@ def _zip_central_directory(
         return None
     raw.seek(start)
     return raw.read(directory_size), ends_at_eof
-
-
-def _zip_central_directory_bytes(archive: Path) -> tuple[bytes, bool] | None:
-    """The archive's central directory bytes, read once; None when there is none.
-
-    One open and one directory read serve both the zip test and the entry
-    bound below: each used to seek and read the directory (and, for an
-    empty one, the tail) again on its own open.
-    """
-    with archive.open("rb") as raw:
-        return _zip_central_directory(raw)
 
 
 def _is_zip(central: tuple[bytes, bool] | None) -> bool:
@@ -271,84 +274,91 @@ def _refuse_too_many_zip_records(central: bytes | None) -> None:
     """
     if central is None:
         return  # ZipFile names the damage
-    position = records = 0
-    while position + _CENTRAL_RECORD_BYTES <= len(central):
-        lengths = _CENTRAL_RECORD_LENGTHS.unpack_from(central, position + _CENTRAL_LENGTHS_AT)
-        position += _CENTRAL_RECORD_BYTES + sum(lengths)
+    position = 0
+    records = 0
+    end = len(central) - _CENTRAL_RECORD_BYTES
+    max_entries = ARCHIVE_MAX_ENTRIES
+    unpack_from = _CENTRAL_RECORD_LENGTHS.unpack_from
+    while position <= end:
+        name_len, extra_len, comment_len = unpack_from(central, position + _CENTRAL_LENGTHS_AT)
+        position += _CENTRAL_RECORD_BYTES + name_len + extra_len + comment_len
         records += 1
-        if records > ARCHIVE_MAX_ENTRIES:
-            raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")
+        if records > max_entries:
+            raise ProjectArchiveError(f"the archive has more than {max_entries} entries")
 
 
 def _members(
     archive: Path,
 ) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
-    located = _zip_central_directory_bytes(archive)
-    central = located[0] if located is not None else None
-    if _is_zip(located):
-        _refuse_too_many_zip_records(central)
-        with zipfile.ZipFile(archive) as zipped:
-            for info in zipped.infolist():
-                mode = (info.external_attr >> 16) & 0o170000 if info.create_system == 3 else 0
-                is_dir = info.is_dir()
-                refusal = "" if mode in (0, 0o100000, 0o040000) else _NOT_REGULAR
-                if refusal or is_dir:
-                    yield info.filename, is_dir, 0, None, refusal
-                    continue
-                try:
-                    reader = zipped.open(info)
-                except NotImplementedError:  # Deflate64, PKWARE implode, ...
-                    raise ProjectArchiveError(
-                        f"archive member {truncate_text(info.filename, 200)!r} uses a compression"
-                        " method rebrew cannot read"
-                    ) from None
-                except RuntimeError:  # zipfile's refusal of an encrypted member
-                    raise ProjectArchiveError(
-                        f"archive member {truncate_text(info.filename, 200)!r} is encrypted,"
-                        " which rebrew cannot read"
-                    ) from None
-                with reader:
-                    # Zip headers store sizes as unsigned; a hostile ZipInfo
-                    # mutation or future parser quirk with a negative size
-                    # would skip the byte-budget pre-check (``n > bound`` is
-                    # false for negatives) and shrink nothing useful.
-                    if type(info.file_size) is not int or info.file_size < 0:
+    with archive.open("rb") as raw:
+        located = _zip_central_directory(raw)
+        if _is_zip(located):
+            central = located[0] if located is not None else None
+            _refuse_too_many_zip_records(central)
+            raw.seek(0)
+            with zipfile.ZipFile(raw) as zipped:
+                for info in zipped.infolist():
+                    mode = (info.external_attr >> 16) & 0o170000 if info.create_system == 3 else 0
+                    is_dir = info.is_dir()
+                    refusal = "" if mode in (0, 0o100000, 0o040000) else _NOT_REGULAR
+                    if refusal or is_dir:
+                        yield info.filename, is_dir, 0, None, refusal
+                        continue
+                    try:
+                        reader = zipped.open(info)
+                    except NotImplementedError:  # Deflate64, PKWARE implode, ...
                         raise ProjectArchiveError(
-                            f"archive member {truncate_text(info.filename, 200)!r} declares a"
-                            " negative or non-integer size"
-                        )
-                    yield info.filename, False, info.file_size, _DecodedReader(reader), ""
-        return
-    with archive.open("rb") as raw, _decompressed(raw) as stream:
-        bounded = _BoundedReader(stream)
-        with _open_tar(bounded) as tarred:
-            while (member := tarred.next()) is not None:
-                if member.isdir():
-                    yield member.name, True, 0, None, ""
-                elif member.isreg():
-                    # A negative size (pax override or mutated TarInfo) would
-                    # shrink the header bound and pass ``declared > remaining``
-                    # because negatives compare below every non-negative budget.
-                    if type(member.size) is not int or member.size < 0:
+                            f"archive member {truncate_text(info.filename, 200)!r} uses a"
+                            " compression method rebrew cannot read"
+                        ) from None
+                    except RuntimeError:  # zipfile's refusal of an encrypted member
                         raise ProjectArchiveError(
-                            f"archive member {truncate_text(member.name, 200)!r} declares a"
-                            " negative or non-integer size"
-                        )
-                    bounded.limit += member.size
-                    source = tarred.extractfile(member)
-                    if source is None:
-                        yield member.name, False, 0, None, _NOT_REGULAR
+                            f"archive member {truncate_text(info.filename, 200)!r} is encrypted,"
+                            " which rebrew cannot read"
+                        ) from None
+                    with reader:
+                        # Zip headers store sizes as unsigned; a hostile ZipInfo
+                        # mutation or future parser quirk with a negative size
+                        # would skip the byte-budget pre-check (``n > bound`` is
+                        # false for negatives) and shrink nothing useful.
+                        if type(info.file_size) is not int or info.file_size < 0:
+                            raise ProjectArchiveError(
+                                f"archive member {truncate_text(info.filename, 200)!r} declares a"
+                                " negative or non-integer size"
+                            )
+                        yield info.filename, False, info.file_size, _DecodedReader(reader), ""
+            return
+        raw.seek(0)
+        with _decompressed(raw) as stream:
+            bounded = _BoundedReader(stream)
+            with _open_tar(bounded) as tarred:
+                while (member := tarred.next()) is not None:
+                    if member.isdir():
+                        yield member.name, True, 0, None, ""
+                    elif member.isreg():
+                        # A negative size (pax override or mutated TarInfo) would
+                        # shrink the header bound and pass ``declared > remaining``
+                        # because negatives compare below every non-negative budget.
+                        if type(member.size) is not int or member.size < 0:
+                            raise ProjectArchiveError(
+                                f"archive member {truncate_text(member.name, 200)!r} declares a"
+                                " negative or non-integer size"
+                            )
+                        bounded.limit += member.size
+                        source = tarred.extractfile(member)
+                        if source is None:
+                            yield member.name, False, 0, None, _NOT_REGULAR
+                        else:
+                            # Hand the caller a reader that owns the member
+                            # stream: closing it releases the stream's hold on
+                            # the tar file deterministically, instead of leaving
+                            # one open stream per member until GC.
+                            with source:
+                                yield member.name, False, member.size, _DecodedReader(source), ""
                     else:
-                        # Hand the caller a reader that owns the member
-                        # stream: closing it releases the stream's hold on
-                        # the tar file deterministically, instead of leaving
-                        # one open stream per member until GC.
-                        with source:
-                            yield member.name, False, member.size, _DecodedReader(source), ""
-                else:
-                    yield member.name, False, 0, None, _NOT_REGULAR
-                bounded.limit = bounded.position + ARCHIVE_MAX_HEADER_BYTES
+                        yield member.name, False, 0, None, _NOT_REGULAR
+                    bounded.limit = bounded.position + ARCHIVE_MAX_HEADER_BYTES
 
 
 def _close_reader_on_advance(
@@ -376,6 +386,11 @@ def _close_reader_on_advance(
             close()
 
 
+def _shown(raw: str) -> str:
+    """Grapheme-safe display cut, computed only on refusal paths."""
+    return truncate_text(raw, 200)
+
+
 def _unpack(archive: Path, into: Path) -> int:
     """Write every allowed member of *archive* under *into*, refusing the archive at its first refused member.
 
@@ -384,93 +399,131 @@ def _unpack(archive: Path, into: Path) -> int:
     seen: set[str] = set()
     files: set[str] = set()
     dirs: set[str] = set()  # every directory a written member makes, named or implied
+    created_dirs: set[tuple[str, ...]] = {()}
     entries = 0
     total = 0
     skipped = 0
+    max_entries = ARCHIVE_MAX_ENTRIES
+    max_bytes = ARCHIVE_MAX_BYTES
+    engine_state_dirs = ENGINE_STATE_DIRS
+    has_fchmod = hasattr(os, "fchmod")
     for raw, is_dir, declared, reader, refusal in _close_reader_on_advance(_members(archive)):
         name = raw.removeprefix("./").rstrip("/") if is_dir else raw.removeprefix("./")
-        # Display-only cut: grapheme-safe so a combining sequence or flag
-        # in a hostile name is not split mid-cluster in the refusal.
-        shown = truncate_text(raw, 200)
         entries += 1
-        if entries > ARCHIVE_MAX_ENTRIES:
-            raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")
+        if entries > max_entries:
+            raise ProjectArchiveError(f"the archive has more than {max_entries} entries")
         if refusal:
-            raise ProjectArchiveError(f"archive member {shown!r} {refusal}")
+            raise ProjectArchiveError(f"archive member {_shown(raw)!r} {refusal}")
         # ASCII archive names are already NFC; skip normalize per member.
-        parts = portable_path_parts(name if name.isascii() else unicodedata.normalize("NFC", name))
+        is_ascii = name.isascii()
+        parts = portable_path_parts(name if is_ascii else unicodedata.normalize("NFC", name))
         # portable_path_parts already refuses "", ".", ".." parts; the raw
         # leading-slash check covers "/abs", while a backslash drive or
         # UNC head ("C:\..", "\\srv\..") loses its separators to the split
         # and must not pass as a relative project path either.
         if not parts or raw.startswith(("/", "\\")):
             raise ProjectArchiveError(
-                f"archive member {shown!r} is not a relative path inside the project"
+                f"archive member {_shown(raw)!r} is not a relative path inside the project"
             )
-        # Byte lengths without encoding ASCII parts (the common case):
-        # encode only non-ASCII parts, where UTF-8/surrogateescape bytes
-        # differ from the character count.
-        joined_bytes = len(parts) - 1
-        part_too_long = False
-        for part in parts:
-            part_bytes = len(part) if part.isascii() else len(part.encode(errors="surrogateescape"))
-            joined_bytes += part_bytes
-            part_too_long = part_too_long or part_bytes > ARCHIVE_MAX_NAME_PART_BYTES
-        if part_too_long or joined_bytes > ARCHIVE_MAX_NAME_BYTES:
-            raise ProjectArchiveError(
-                f"archive member {shown!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
-                f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"
-            )
-        # Folded prefixes once: parent-is-file and dirs.update both walked the
-        # same join/casefold per depth (O(depth^2) string rebuilds).
-        folded_prefixes: list[str] = []
-        acc = ""
-        for part in parts:
-            acc = f"{acc}/{part}" if acc else part
-            folded_prefixes.append(acc.casefold())
-        folded = folded_prefixes[-1]
-        if folded in seen:
-            raise ProjectArchiveError(f"archive member {shown!r} repeats an earlier name")
-        if any(prefix in files for prefix in folded_prefixes[:-1]):
-            raise ProjectArchiveError(f"archive member {shown!r} lies under a file")
-        seen.add(folded)
-        if ENGINE_STATE_DIRS.intersection(parts):
-            skipped += 1
-            # Read past its data, within the byte bound: a tar stream bounds the next
-            # member's headers from where this member's data ends.
-            while reader is not None and (chunk := reader.read(_CHUNK)):
-                total += len(chunk)
-                if total > ARCHIVE_MAX_BYTES:
-                    raise ProjectArchiveError(
-                        f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
-                    )
-            continue
-        if not is_dir and folded in dirs:
-            raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
-        dirs.update(folded_prefixes if is_dir else folded_prefixes[:-1])
+        # Byte lengths: an ASCII name within the single-part cap (255 bytes)
+        # satisfies both per-part and total limits automatically.
+        if not (is_ascii and len(name) <= ARCHIVE_MAX_NAME_PART_BYTES):
+            joined_bytes = len(parts) - 1
+            part_too_long = False
+            for part in parts:
+                part_bytes = (
+                    len(part)
+                    if is_ascii or part.isascii()
+                    else len(part.encode(errors="surrogateescape"))
+                )
+                joined_bytes += part_bytes
+                part_too_long = part_too_long or part_bytes > ARCHIVE_MAX_NAME_PART_BYTES
+            if part_too_long or joined_bytes > ARCHIVE_MAX_NAME_BYTES:
+                raise ProjectArchiveError(
+                    f"archive member {_shown(raw)!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
+                    f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"
+                )
+        # Fold each part once in linear time instead of re-casefolding the
+        # growing prefix at every depth.
+        if len(parts) == 1:
+            folded = parts[0].lower() if is_ascii else parts[0].casefold()
+            if folded in seen:
+                raise ProjectArchiveError(f"archive member {_shown(raw)!r} repeats an earlier name")
+            seen.add(folded)
+            if not engine_state_dirs.isdisjoint(parts):
+                skipped += 1
+                while reader is not None and (chunk := reader.read(_CHUNK)):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ProjectArchiveError(
+                            f"the archive unpacks to more than {max_bytes} bytes"
+                        )
+                continue
+            if not is_dir and folded in dirs:
+                raise ProjectArchiveError(f"archive member {_shown(raw)!r} is also a directory")
+            if is_dir:
+                dirs.add(folded)
+        else:
+            folded_prefixes: list[str] = []
+            acc = ""
+            for part in parts:
+                folded_part = part.lower() if is_ascii else part.casefold()
+                acc = f"{acc}/{folded_part}" if acc else folded_part
+                folded_prefixes.append(acc)
+            folded = folded_prefixes[-1]
+            if folded in seen:
+                raise ProjectArchiveError(f"archive member {_shown(raw)!r} repeats an earlier name")
+            for prefix in folded_prefixes[:-1]:
+                if prefix in files:
+                    raise ProjectArchiveError(f"archive member {_shown(raw)!r} lies under a file")
+            seen.add(folded)
+            if not engine_state_dirs.isdisjoint(parts):
+                skipped += 1
+                # Read past its data, within the byte bound: a tar stream bounds the next
+                # member's headers from where this member's data ends.
+                while reader is not None and (chunk := reader.read(_CHUNK)):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ProjectArchiveError(
+                            f"the archive unpacks to more than {max_bytes} bytes"
+                        )
+                continue
+            if not is_dir and folded in dirs:
+                raise ProjectArchiveError(f"archive member {_shown(raw)!r} is also a directory")
+            dirs.update(folded_prefixes if is_dir else folded_prefixes[:-1])
         target = into.joinpath(*parts)
         # Declared size is the member's uncompressed claim. Negatives must not
         # skip this gate (``-1 > bound`` is false) and invent a free pass.
-        if type(declared) is not int or declared < 0 or declared > ARCHIVE_MAX_BYTES - total:
-            raise ProjectArchiveError(f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes")
+        if type(declared) is not int or declared < 0 or declared > max_bytes - total:
+            raise ProjectArchiveError(f"the archive unpacks to more than {max_bytes} bytes")
         # Member reads raise ProjectArchiveError (_DecodedReader), so an OSError
         # here is the worker's own write failing, not the archive's damage.
         try:
             if is_dir:
-                target.mkdir(parents=True, exist_ok=True)
+                if parts not in created_dirs:
+                    target.mkdir(parents=True, exist_ok=True)
+                    for i in range(1, len(parts) + 1):
+                        created_dirs.add(parts[:i])
                 continue
             files.add(folded)
-            target.parent.mkdir(parents=True, exist_ok=True)
+            parent_parts = parts[:-1]
+            if parent_parts not in created_dirs:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                for i in range(1, len(parent_parts) + 1):
+                    created_dirs.add(parent_parts[:i])
             with target.open("xb") as out:
-                source = reader if reader is not None else io.BytesIO()
-                while chunk := source.read(_CHUNK):
-                    total += len(chunk)
-                    if total > ARCHIVE_MAX_BYTES:
-                        raise ProjectArchiveError(
-                            f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
-                        )
-                    out.write(chunk)
-            target.chmod(0o644)
+                if reader is not None:
+                    while chunk := reader.read(_CHUNK):
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise ProjectArchiveError(
+                                f"the archive unpacks to more than {max_bytes} bytes"
+                            )
+                        out.write(chunk)
+                if has_fchmod:
+                    os.fchmod(out.fileno(), 0o644)
+            if not has_fchmod:
+                target.chmod(0o644)
         except OSError as exc:
             raise _WriteFailed(exc) from exc
     return skipped

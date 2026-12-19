@@ -34,11 +34,12 @@ lazy import os
 lazy import stat
 lazy import sys
 lazy from collections.abc import Callable, Iterator
-lazy from importlib.metadata import entry_points
+lazy from importlib.metadata import EntryPoints, entry_points
 lazy from pathlib import Path
 lazy from typing import Any
 
 from rebrew.errors import RebrewError
+lazy from rebrew.utils import is_racy_stat
 
 
 class RegistryError(RebrewError, RuntimeError):
@@ -86,16 +87,29 @@ class Registration:
 
 #: ``(key, entry_points())`` from the last scan; see :func:`_installed_entry_points`.
 _entry_points_snapshot: tuple[tuple[Any, ...], Any] | None = None
+#: ``(eps, {group: tuple[EntryPoint, ...]})`` index for stdlib ``EntryPoints``.
+_entry_points_by_group: tuple[Any, dict[str, tuple[Any, ...]]] | None = None
 _entry_points_lock = threading.Lock()
 
 
-_IMPORT_DIRECTORY_CONTENTS: dict[str, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
+_IMPORT_DIRECTORY_CONTENTS: dict[
+    str, tuple[tuple[int, ...], tuple[Any, ...], tuple[str, ...], bool]
+] = {}
+_ABS_SYS_PATH_CACHE: dict[str, tuple[Path, str]] = {}
 _IMPORT_DIRECTORY_LOCK = threading.Lock()
 
 
+_DIST_METADATA_SUFFIXES = (".dist-info", ".egg-info")
+_DIST_INFO_TAIL = ("o", "O")
+
+
 def _is_dist_metadata(name: str) -> bool:
+    if not name.endswith(_DIST_INFO_TAIL):
+        return False
+    if name.endswith(_DIST_METADATA_SUFFIXES) or name == "egg-info":
+        return True
     low = name.lower()
-    return low.endswith((".dist-info", ".egg-info")) or low == "egg-info"
+    return low.endswith(_DIST_METADATA_SUFFIXES) or low == "egg-info"
 
 
 def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
@@ -104,9 +118,11 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
     Stat each import path, listing it only when its directory changes. Adding,
     removing or replacing distribution metadata invalidates discovery; creating
     a report or a cache file beside it does not re-read every installed package.
-    A rename of a distribution directory keeps the parent's stamp (same size,
-    link count and tick), so the listing's names are part of the fingerprint
-    and a cached listing is rechecked by name before reuse.
+    A rename of a distribution directory inside one timestamp tick keeps the
+    parent's stamp (same size, link count and tick), so directories whose stamp
+    was still inside the racy stat window at scan time are rechecked by name
+    before reuse and promoted to settled only after a post-window recheck;
+    entries already settled at scan time skip the redundant ``os.scandir`` walk.
 
     The directory stamp includes the directory's size and link count, and the
     listing records each entry's size as well: a distribution installed or
@@ -117,17 +133,37 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
     on an already-cached directory still changes the key.
     """
     out: list[tuple[Any, ...]] = []
+    seen_in_call: dict[str, Any] = {}
     for entry in sys.path:
-        path = Path(entry).absolute()
-        path_str = str(path)
+        entry_str = entry if type(entry) is str else str(entry)
+        resolved: tuple[Path, str] | None = None
+        if type(entry) is str:
+            with _IMPORT_DIRECTORY_LOCK:
+                resolved = _ABS_SYS_PATH_CACHE.get(entry)
+        if resolved is None:
+            raw_path = Path(entry)
+            path = raw_path.absolute()
+            path_str = str(path)
+            if type(entry) is str and raw_path.is_absolute():
+                with _IMPORT_DIRECTORY_LOCK:
+                    _ABS_SYS_PATH_CACHE[entry] = (path, path_str)
+                    if len(_ABS_SYS_PATH_CACHE) > 256:
+                        del _ABS_SYS_PATH_CACHE[next(iter(_ABS_SYS_PATH_CACHE))]
+        else:
+            path, path_str = resolved
+        if path_str in seen_in_call:
+            out.append((entry_str, path_str, seen_in_call[path_str]))
+            continue
         try:
             info = path.stat()
         except OSError:
-            out.append((str(entry), path_str, None))
+            seen_in_call[path_str] = None
+            out.append((entry_str, path_str, None))
             continue
         stamp = (info.st_mtime_ns, info.st_ctime_ns, info.st_ino, info.st_size, info.st_nlink)
         if not stat.S_ISDIR(info.st_mode):
-            out.append((str(entry), path_str, stamp))
+            seen_in_call[path_str] = stamp
+            out.append((entry_str, path_str, stamp))
             continue
         with _IMPORT_DIRECTORY_LOCK:
             cached = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
@@ -135,25 +171,71 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
         if cached is not None and cached[0] != stamp:
             cached = None
         if cached is not None:
-            # A dist-info rename inside one tick leaves the parent stamp
-            # unchanged; only a name recheck catches it without listing on
-            # every call (the members themselves still avoid a rescan).
-            try:
-                with os.scandir(path) as entries:
-                    names = tuple(
-                        sorted(item.name for item in entries if _is_dist_metadata(item.name))
-                    )
-            except OSError:
-                names = ()
-            if names == tuple(member[0] for member in cached[1]):
+            if cached[3]:
                 members = cached[1]
             else:
-                cached = None
-        if cached is None:
+                # Cached while the directory was still inside the racy stat
+                # window (or after an OSError): recheck names in one pass so a
+                # same-tick rename cannot linger once the window expires.
+                matched: list[os.DirEntry[str]] | None = None
+                try:
+                    with os.scandir(path) as entries:
+                        matched = [item for item in entries if _is_dist_metadata(item.name)]
+                except OSError:
+                    matched = None
+                if matched is None:
+                    members = (stamp,)
+                else:
+                    matched.sort(key=lambda item: item.name)
+                    names = tuple(item.name for item in matched)
+                    now_settled = not is_racy_stat(max(stamp[0], stamp[1]))
+                    if names == cached[2]:
+                        members = cached[1]
+                        if now_settled:
+                            with _IMPORT_DIRECTORY_LOCK:
+                                raced = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
+                                if raced is None or (raced[0] == stamp and raced[2] == names):
+                                    _IMPORT_DIRECTORY_CONTENTS[path_str] = (
+                                        stamp,
+                                        members,
+                                        names,
+                                        True,
+                                    )
+                    else:
+                        scan_ok = False
+                        try:
+                            members = tuple(
+                                (item.name, st.st_mtime_ns, item.inode(), st.st_size)
+                                for item in matched
+                                if (st := item.stat()) is not None
+                            )
+                            scan_ok = True
+                        except OSError:
+                            members = (stamp,)
+                        if scan_ok:
+                            with _IMPORT_DIRECTORY_LOCK:
+                                raced = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
+                                if raced is not None and raced[0][0] > stamp[0]:
+                                    members = raced[1]
+                                else:
+                                    _IMPORT_DIRECTORY_CONTENTS[path_str] = (
+                                        stamp,
+                                        members,
+                                        names,
+                                        now_settled,
+                                    )
+                                    while len(_IMPORT_DIRECTORY_CONTENTS) > 128:
+                                        del _IMPORT_DIRECTORY_CONTENTS[
+                                            next(iter(_IMPORT_DIRECTORY_CONTENTS))
+                                        ]
+        else:
             # The scan and both stats stay outside the lock: a directory on a
             # slow or network filesystem would otherwise stall every other
             # fingerprint reader for the whole listing, and the lock is also
             # what guards the dict's own mutations.
+            names = ()
+            settled = False
+            scan_ok = False
             try:
                 with os.scandir(path) as entries:
                     members = tuple(
@@ -163,26 +245,31 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
                             if _is_dist_metadata(item.name) and (st := item.stat()) is not None
                         )
                     )
+                names = tuple(member[0] for member in members)
+                settled = not is_racy_stat(max(stamp[0], stamp[1]))
+                scan_ok = True
             except OSError:
                 members = (stamp,)
-            with _IMPORT_DIRECTORY_LOCK:
-                # A peer may have stored during the scan. Adopt its entry if
-                # its mtime is strictly newer; overwriting it with this scan
-                # (taken before a mid-scan plugin install) would cache older
-                # members and return a stale fingerprint. Equal mtimes keep
-                # this scan: a same-tick rename keeps the mtime, and this
-                # scan saw it. Compare mtime, not the full stamp: a removal
-                # drops the link count, reading as "older". Past the cap,
-                # evict the oldest path, not the whole map (a clear drops
-                # directories a peer just scanned).
-                raced = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
-                if raced is not None and raced[0][0] > stamp[0]:
-                    members = raced[1]
-                else:
-                    _IMPORT_DIRECTORY_CONTENTS[path_str] = (stamp, members)
-                    while len(_IMPORT_DIRECTORY_CONTENTS) > 128:
-                        del _IMPORT_DIRECTORY_CONTENTS[next(iter(_IMPORT_DIRECTORY_CONTENTS))]
-        out.append((str(entry), path_str, members))
+            if scan_ok:
+                with _IMPORT_DIRECTORY_LOCK:
+                    # A peer may have stored during the scan. Adopt its entry if
+                    # its mtime is strictly newer; overwriting it with this scan
+                    # (taken before a mid-scan plugin install) would cache older
+                    # members and return a stale fingerprint. Equal mtimes keep
+                    # this scan: a same-tick rename keeps the mtime, and this
+                    # scan saw it. Compare mtime, not the full stamp: a removal
+                    # drops the link count, reading as "older". Past the cap,
+                    # evict the oldest path, not the whole map (a clear drops
+                    # directories a peer just scanned).
+                    raced = _IMPORT_DIRECTORY_CONTENTS.get(path_str)
+                    if raced is not None and raced[0][0] > stamp[0]:
+                        members = raced[1]
+                    else:
+                        _IMPORT_DIRECTORY_CONTENTS[path_str] = (stamp, members, names, settled)
+                        while len(_IMPORT_DIRECTORY_CONTENTS) > 128:
+                            del _IMPORT_DIRECTORY_CONTENTS[next(iter(_IMPORT_DIRECTORY_CONTENTS))]
+        seen_in_call[path_str] = members
+        out.append((entry_str, path_str, members))
     return tuple(out)
 
 
@@ -200,7 +287,7 @@ def _installed_entry_points() -> Any:
     that check-then-read can observe the tuple reference before its body is
     visible (same barrier rule as :func:`rebrew.utils.numpy_module`).
     """
-    global _entry_points_snapshot
+    global _entry_points_snapshot, _entry_points_by_group
     key = (entry_points, _sys_path_fingerprint())
     with _entry_points_lock:
         snapshot = _entry_points_snapshot
@@ -208,7 +295,27 @@ def _installed_entry_points() -> Any:
             return snapshot[1]
         eps = entry_points()
         _entry_points_snapshot = (key, eps)
+        _entry_points_by_group = None
         return eps
+
+
+def _select_entry_points(eps: Any, group: str) -> Any:
+    """Select *group* from *eps*, indexing stdlib ``EntryPoints`` once."""
+    global _entry_points_by_group
+    if not isinstance(eps, EntryPoints):
+        return eps.select(group=group)
+    with _entry_points_lock:
+        indexed = _entry_points_by_group
+        if indexed is not None and indexed[0] is eps:
+            return indexed[1].get(group, ())
+    grouped: dict[str, list[Any]] = {}
+    for ep in eps:
+        grouped.setdefault(ep.group, []).append(ep)
+    table = {grp: tuple(items) for grp, items in grouped.items()}
+    with _entry_points_lock:
+        if _entry_points_snapshot is not None and _entry_points_snapshot[1] is eps:
+            _entry_points_by_group = (eps, table)
+    return table.get(group, ())
 
 
 def entry_point_registrations(group: str) -> list[Registration]:
@@ -220,10 +327,12 @@ def entry_point_registrations(group: str) -> list[Registration]:
     group (a bad plugin must not brick the importing module).
     """
     out: list[Registration] = []
-    log = logging.getLogger(__name__)
-    for ep in _installed_entry_points().select(group=group):
+    log: logging.Logger | None = None
+    for ep in _select_entry_points(_installed_entry_points(), group):
         module, sep, attr = ep.value.partition(":")
         if not module:
+            if log is None:
+                log = logging.getLogger(__name__)
             log.warning(
                 "skipping bad registration in group %r: %s = %r "
                 "(expected 'module' or 'module:attr')",
@@ -482,11 +591,12 @@ def refresh_all() -> dict[str, int]:
     their owning group, not an atomic generation spanning different groups.
 
     """
-    global _entry_points_snapshot
+    global _entry_points_snapshot, _entry_points_by_group
 
     with _REFRESH_ALL_LOCK:
         with _entry_points_lock:
             _entry_points_snapshot = None
+            _entry_points_by_group = None
         counts: dict[str, int] = {}
         modules: dict[str, Any] = {}
         for group, module, refresh, how in _REFRESH_STEPS:
