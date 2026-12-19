@@ -5,9 +5,10 @@ from __future__ import annotations
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rich.console import Group
 lazy from rich.markup import escape
 lazy from rich.panel import Panel
-lazy from rich.text import Text
+lazy from rich.text import Span, Text
 
 from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
 lazy from rebrew.present import BAR_WIDTH, filled_cells, ratio_bar
@@ -34,9 +35,17 @@ __all__ = [
 # Same display order as ``status_style.DISPLAY_STATUSES`` (byte-matched, PROVEN, then
 # NEAR/STUB).
 STATUS_ORDER = list(DISPLAY_STATUSES)
+_STATUS_ORDER_SET: frozenset[str] = frozenset(STATUS_ORDER)
 
 # Row ticks. Shorter than the headline bar so the table stays one line.
 TICK_WIDTH = 16
+
+
+def _styled_text(text: str, style: str) -> Text:
+    """Span-styled ``Text`` matching Rich markup output without markup parsing."""
+    if not text:
+        return Text("")
+    return Text(text, spans=[Span(0, len(text), style)])
 
 
 def ticks(part: float, whole: float) -> str:
@@ -145,33 +154,36 @@ def data_block(report: StatusReport) -> list[Any]:
     for label, count, color in rows:
         if count == 0:
             continue
-        ratio = (
-            (
-                f"[{color}]{floor_pct(count, total)}%[/{color}]",
-                f"[{color}]{ticks(count, total)}[/{color}]",
+        if show_symbol_pct:
+            table.add_row(
+                _styled_text(label, color),
+                _styled_text(str(count), color),
+                _styled_text(f"{floor_pct(count, total)}%", color),
+                _styled_text(ticks(count, total), color),
             )
-            if show_symbol_pct
-            else ()
-        )
-        table.add_row(f"[{color}]{label}[/{color}]", f"[{color}]{count}[/{color}]", *ratio)
-    sections = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
-    sections.add_column("Section", no_wrap=True)
-    for label in ("Verified", "Drift", "Unchecked", "Total"):
-        sections.add_column(label, justify="right", no_wrap=True)
-    for name in ordered_data_sections(report.data_sections):
-        counts = report.data_sections[name]
-        section_total = counts["verified"] + counts["drift"] + counts["unchecked"]
-        sections.add_row(
-            escape(name),
-            str(counts["verified"]),
-            str(counts["drift"]),
-            str(counts["unchecked"]),
-            str(section_total),
-        )
+        else:
+            table.add_row(_styled_text(label, color), _styled_text(str(count), color))
     block.append(header)
     block.append(table)
-    if sections.row_count:
-        block.extend([Text(""), sections])
+    if report.data_sections:
+        sections = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
+        sections.add_column("Section", no_wrap=True)
+        for label in ("Verified", "Drift", "Unchecked", "Total"):
+            sections.add_column(label, justify="right", no_wrap=True)
+        for name in ordered_data_sections(report.data_sections):
+            counts = report.data_sections[name]
+            verified = counts["verified"]
+            drift = counts["drift"]
+            unchecked = counts["unchecked"]
+            sections.add_row(
+                Text(name),
+                Text(str(verified)),
+                Text(str(drift)),
+                Text(str(unchecked)),
+                Text(str(verified + drift + unchecked)),
+            )
+        if sections.row_count:
+            block.extend([Text(""), sections])
     return block
 
 
@@ -235,9 +247,15 @@ def file_rows(report: StatusReport) -> list[Any]:
         table.add_column("File region", no_wrap=True)
         for label in ("Same bytes", "Different / missing", "Total bytes"):
             table.add_column(label, justify="right", no_wrap=True)
+        max_gap_name = ""
+        max_region_gap = -1
         for name, counts in report.file_sections.items():
             same, total = counts["matched_bytes"], counts["total_bytes"]
-            table.add_row(escape(name), f"{same:,}", f"{total - same:,}", f"{total:,}")
+            diff = total - same
+            table.add_row(Text(name), Text(f"{same:,}"), Text(f"{diff:,}"), Text(f"{total:,}"))
+            if diff > max_region_gap:
+                max_region_gap = diff
+                max_gap_name = name
         rows.append(table)
         text_on_disk = report.file_sections.get(".text", {}).get("total_bytes", 0)
         if text_on_disk and report.total_text_bytes and text_on_disk != report.total_text_bytes:
@@ -252,14 +270,10 @@ def file_rows(report: StatusReport) -> list[Any]:
             )
         else:
             rows.append(Text("File regions are on-disk sizes, including alignment.", style="dim"))
-        if gap:
-            name, counts = max(
-                report.file_sections.items(),
-                key=lambda item: item[1]["total_bytes"] - item[1]["matched_bytes"],
+        if gap and max_region_gap > 0:
+            rows.append(
+                Text(f"Largest gap: {max_gap_name} {max_region_gap:,}B of {gap:,}B", style="dim")
             )
-            region_gap = counts["total_bytes"] - counts["matched_bytes"]
-            if region_gap:
-                rows.append(Text(f"Largest gap: {name} {region_gap:,}B of {gap:,}B", style="dim"))
         rows.append(Text(""))
     return rows
 
@@ -304,31 +318,38 @@ def render_terminal(report: StatusReport) -> None:
     status_table = breakdown_table(byte_counts=show_bytes, percent=not byte_percentages)
     status_table.columns[0].header = "Status"
 
-    def ratio_cells(part: float, *, color: str) -> tuple[str, ...]:
-        if byte_percentages:
-            return ()
-        return (
-            f"[{color}]{floor_pct(part, denominator)}%[/{color}]",
-            f"[{color}]{ticks(part, denominator)}[/{color}]",
-        )
-
     def add_status_row(label: str, count: int, color: str, byte_key: str) -> None:
         size = report.status_bytes.get(byte_key, 0)
-        part = size if byte_percentages else count
-        status_table.add_row(
-            f"[{color}]{label}[/{color}]",
-            f"[{color}]{count}[/{color}]",
-            *([f"{size:,}"] if show_bytes else []),
-            *ratio_cells(part, color=color),
-        )
+        label_cell = _styled_text(label, color)
+        count_cell = _styled_text(str(count), color)
+        if byte_percentages:
+            status_table.add_row(label_cell, count_cell, Text(f"{size:,}"))
+        elif show_bytes:
+            status_table.add_row(
+                label_cell,
+                count_cell,
+                Text(f"{size:,}"),
+                _styled_text(f"{floor_pct(count, denominator)}%", color),
+                _styled_text(ticks(count, denominator), color),
+            )
+        else:
+            status_table.add_row(
+                label_cell,
+                count_cell,
+                _styled_text(f"{floor_pct(count, denominator)}%", color),
+                _styled_text(ticks(count, denominator), color),
+            )
 
     for status in STATUS_ORDER:
         if count := report.status_counts.get(status, 0):
             add_status_row(status, count, STATUS_COLORS.get(status, "white"), status)
 
-    for status in sorted(set(report.status_counts) - set(STATUS_ORDER)):
-        if count := report.status_counts[status]:
-            add_status_row(escape(status), count, STATUS_COLORS.get(status, "red"), status)
+    extra_statuses = [s for s in report.status_counts if s not in _STATUS_ORDER_SET]
+    if extra_statuses:
+        extra_statuses.sort()
+        for status in extra_statuses:
+            if count := report.status_counts[status]:
+                add_status_row(status, count, STATUS_COLORS.get(status, "red"), status)
 
     # Functions without a source file: the rows then add up to the total.
     if (no_source := report.total_functions - report.covered_functions) > 0:
@@ -348,20 +369,30 @@ def render_terminal(report: StatusReport) -> None:
         ):
             if size is not None:
                 color = STATUS_COLORS.get(label, "dim")
-                status_table.add_row(
-                    f"[{color}]{label}[/{color}]",
-                    count_text,
-                    f"{size:,}",
-                    *ratio_cells(size, color=color),
-                )
+                if byte_percentages:
+                    status_table.add_row(
+                        _styled_text(label, color),
+                        Text(count_text),
+                        Text(f"{size:,}"),
+                    )
+                else:
+                    status_table.add_row(
+                        _styled_text(label, color),
+                        Text(count_text),
+                        Text(f"{size:,}"),
+                        _styled_text(f"{floor_pct(size, denominator)}%", color),
+                        _styled_text(ticks(size, denominator), color),
+                    )
 
-    summary_lines: list[str] = []
+    summary_texts: list[Text] = []
 
     if proven:
-        summary_lines.append(
-            f"[{STATUS_COLORS['PROVEN']}]{proven} PROVEN[/{STATUS_COLORS['PROVEN']}]"
-            "  [dim]semantically equivalent, bytes still"
-            " differ (not byte-matched)[/dim]"
+        summary_texts.append(
+            Text.assemble(
+                (f"{proven} PROVEN", STATUS_COLORS["PROVEN"]),
+                "  ",
+                ("semantically equivalent, bytes still differ (not byte-matched)", "dim"),
+            )
         )
 
     # Naked reconstructions: byte-exact via generated asm, NOT decompiled.
@@ -371,16 +402,25 @@ def render_terminal(report: StatusReport) -> None:
         # A function count, same split as decompiled_pct. A bare percentage
         # here sat under the code-account percentage and read as a second one.
         decompiled = max(0, report.matched_functions - report.naked_matched)
-        summary_lines.append(
-            f"{decompiled}/{report.total_functions} functions decompiled"
-            f"  [dim]({report.naked_matched} naked reconstructions, {report.naked_bytes:,}B"
-            " byte-exact but not decompiled; implement the C bodies)[/dim]"
+        summary_texts.append(
+            Text.assemble(
+                f"{decompiled}/{report.total_functions} functions decompiled  ",
+                (
+                    (
+                        f"({report.naked_matched} naked reconstructions, {report.naked_bytes:,}B"
+                        " byte-exact but not decompiled; implement the C bodies)"
+                    ),
+                    "dim",
+                ),
+            )
         )
 
     if report.embedded_data_bytes:
-        summary_lines.append(
-            f"Embedded data  {report.embedded_data_matched_bytes:,}/{report.embedded_data_bytes:,}B"
-            " match at their raw-link addresses"
+        summary_texts.append(
+            Text(
+                f"Embedded data  {report.embedded_data_matched_bytes:,}/{report.embedded_data_bytes:,}B"
+                " match at their raw-link addresses"
+            )
         )
 
     # Repeat the gap only when the status table is not already a byte ledger.
@@ -390,23 +430,27 @@ def render_terminal(report: StatusReport) -> None:
         and report.padding_bytes is not None
         and report.unattributed_bytes is not None
     ):
-        summary_lines.append(
-            "[dim]"
-            f"UNMATCHED {report.unmatched_bytes:,}B"
-            f"    PADDING {report.padding_bytes:,}B"
-            f"    NO_FUNCTION {report.unattributed_bytes:,}B"
-            "[/dim]"
+        summary_texts.append(
+            _styled_text(
+                f"UNMATCHED {report.unmatched_bytes:,}B"
+                f"    PADDING {report.padding_bytes:,}B"
+                f"    NO_FUNCTION {report.unattributed_bytes:,}B",
+                "dim",
+            )
         )
 
-    summary_lines.append(f"[dim]{report.source_files} source files scanned[/dim]")
+    summary_texts.append(_styled_text(f"{report.source_files} source files scanned", "dim"))
 
     if report.load_error:
         # Replaces "No functions yet": the zero counts are unmeasured, not
         # measured as zero, and the operator needs the cause to act.
-        # Escape the exception text: it carries project-file content (paths,
-        # TOML keys) that would otherwise be parsed as Rich markup.
-        summary_lines.append(
-            f"[red]inventory load failed[/red]  [dim]{escape(report.load_error)}[/dim]"
+        # Direct Text construction keeps project-file content literal.
+        summary_texts.append(
+            Text.assemble(
+                ("inventory load failed", "red"),
+                "  ",
+                (report.load_error, "dim"),
+            )
         )
     # Pointer to the next action: todo names the prioritized work once
     # functions exist; with none, todo has nothing to list, so name the
@@ -414,48 +458,66 @@ def render_terminal(report: StatusReport) -> None:
     # failure above already named its cause, and a zero count there is
     # unmeasured rather than empty, so neither replaces the intake pointer.
     if report.total_functions > 0:
-        summary_lines.append("[bold]Next[/bold]  rebrew todo")
+        summary_texts.append(Text.assemble(("Next", "bold"), "  rebrew todo"))
     elif not report.load_error:
-        summary_lines.append(
-            "[dim]No functions yet[/dim]  [dim]Run rebrew intake <binary> to discover functions.[/dim]"
+        summary_texts.append(
+            Text.assemble(
+                ("No functions yet", "dim"),
+                "  ",
+                ("Run rebrew intake <binary> to discover functions.", "dim"),
+            )
         )
 
     if report.verify_info is not None:
         v = report.verify_info
         verify_color = "green" if v.failed == 0 else "yellow"
-        stale_suffix = "  [yellow]stale[/yellow]" if v.stale else ""
-        summary_lines.append(
-            f"Verify cache  [{verify_color}]{v.passed - v.library_passed}/"
-            f"{v.total - v.library_total} byte-matched[/{verify_color}]"
-            f", [red]{v.failed - (v.library_total - v.library_passed)} failed[/red]"
-            + (
-                f", {v.library_passed}/{v.library_total} compiled libraries"
-                if v.library_total
-                else ""
-            )
-            + f"  [dim]{v.timestamp}[/dim]{stale_suffix}"
-        )
+        verify_parts: list[str | tuple[str, str]] = [
+            "Verify cache  ",
+            (
+                f"{v.passed - v.library_passed}/{v.total - v.library_total} byte-matched",
+                verify_color,
+            ),
+            ", ",
+            (f"{v.failed - (v.library_total - v.library_passed)} failed", "red"),
+        ]
+        if v.library_total:
+            verify_parts.append(f", {v.library_passed}/{v.library_total} compiled libraries")
+        verify_parts.append("  ")
+        verify_parts.append((v.timestamp, "dim"))
+        if v.stale:
+            verify_parts.append("  ")
+            verify_parts.append(("stale", "yellow"))
+        summary_texts.append(Text.assemble(*verify_parts))
         # Effective-status overlay: verify results override metadata statuses.
         if report.verify_overrides:
-            summary_lines.append(
-                f"[dim]Effective status: {report.verify_overrides} function(s) overridden"
-                " by verify cache (metadata says otherwise — see the rebrew repo's"
-                " docs/ANNOTATIONS.md)[/dim]"
+            summary_texts.append(
+                _styled_text(
+                    f"Effective status: {report.verify_overrides} function(s) overridden"
+                    " by verify cache (metadata says otherwise — see the rebrew repo's"
+                    " docs/ANNOTATIONS.md)",
+                    "dim",
+                )
             )
         if report.verify_missing_size:
-            summary_lines.append(
-                f"[{STATUS_COLORS['MISSING_SIZE']}]{report.verify_missing_size} function(s) MISSING_SIZE"
-                f"[/{STATUS_COLORS['MISSING_SIZE']}]"
-                " — set SIZE via metadata (rebrew cfg set) then re-run verify"
+            summary_texts.append(
+                Text.assemble(
+                    (
+                        f"{report.verify_missing_size} function(s) MISSING_SIZE",
+                        STATUS_COLORS["MISSING_SIZE"],
+                    ),
+                    " — set SIZE via metadata (rebrew cfg set) then re-run verify",
+                )
             )
         if report.effective_matches:
-            summary_lines.append(
-                f"[{STATUS_COLORS['NEAR_MATCHING']}]{report.effective_matches} effective match(es)"
-                f"[/{STATUS_COLORS['NEAR_MATCHING']}]"
-                " — register-allocation-only delta, prove candidates"
+            summary_texts.append(
+                Text.assemble(
+                    (
+                        f"{report.effective_matches} effective match(es)",
+                        STATUS_COLORS["NEAR_MATCHING"],
+                    ),
+                    " — register-allocation-only delta, prove candidates",
+                )
             )
-
-    from rich.console import Group
 
     # The linked file leads. The code account under it is a different measure.
     panel_rows: list[Any] = file_rows(report)
@@ -489,9 +551,7 @@ def render_terminal(report: StatusReport) -> None:
     if rendered_data_block:
         panel_rows.append(Text(""))
         panel_rows.extend(rendered_data_block)
-    panel_content = Group(
-        *panel_rows, Text(""), *[Text.from_markup(line) for line in summary_lines]
-    )
+    panel_content = Group(*panel_rows, Text(""), *summary_texts)
 
     panel = Panel(panel_content, title=panel_title(report), border_style="blue", expand=False)
     console.print(panel)

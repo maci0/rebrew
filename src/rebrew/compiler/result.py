@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, Self, cast, get_args
-lazy import dataclasses
 lazy import logging
 lazy import math
 lazy from collections.abc import Mapping
@@ -66,7 +65,7 @@ class CompareResultError(RebrewError, ValueError):
     STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "matched", "status")
 
 
-@dataclass
+@dataclass(slots=True)
 class CompareResult:
     """Result of a compile-and-compare operation.
 
@@ -125,7 +124,7 @@ class CompareResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize comparison result to a JSON-safe dictionary."""
-        return {
+        out: dict[str, Any] = {
             "matched": self.matched,
             "status": self.status,
             "match_percent": self.match_percent,
@@ -142,45 +141,39 @@ class CompareResult:
             "effective_match": self.effective_match,
             "context_hash": self.context_hash,
             "error": self.error.to_dict() if self.error is not None else None,
-            **(
-                {"relocation_bindings": self.relocation_bindings}
-                if self.relocation_bindings is not None
-                else {}
-            ),
-            **({"remote_compile": self.remote_compile} if self.remote_compile is not None else {}),
-            **({"instructions": self.instructions} if self.instructions is not None else {}),
-            # Object evidence the other verdict writers already emit (see
-            # verify/test.py's ``object_evidence``: relocation_sha256,
-            # relocation_symbols, self_relocations). Keys are int offsets,
-            # so they travel as ``[offset, name]`` / ``[offset, target]``
-            # pairs sorted by offset: JSON object keys would stringify
-            # them and lose the int type ``from_dict`` restores.
-            **(
-                {"object_relocation_sha256": self.object_relocation_sha256}
-                if self.object_relocation_sha256 is not None
-                else {}
-            ),
-            **(
-                {"reloc_symbols": [[off, name] for off, name in sorted(self.reloc_symbols.items())]}
-                if self.reloc_symbols
-                else {}
-            ),
-            **(
-                {
-                    "self_relocations": [
-                        [off, target] for off, target in sorted(self.self_relocations.items())
-                    ]
-                }
-                if self.self_relocations
-                else {}
-            ),
         }
+        if self.relocation_bindings is not None:
+            out["relocation_bindings"] = self.relocation_bindings
+        if self.remote_compile is not None:
+            out["remote_compile"] = self.remote_compile
+        if self.instructions is not None:
+            out["instructions"] = self.instructions
+        # Object evidence the other verdict writers already emit (see
+        # verify/test.py's ``object_evidence``: relocation_sha256,
+        # relocation_symbols, self_relocations). Keys are int offsets,
+        # so they travel as ``[offset, name]`` / ``[offset, target]``
+        # pairs sorted by offset: JSON object keys would stringify
+        # them and lose the int type ``from_dict`` restores.
+        if self.object_relocation_sha256 is not None:
+            out["object_relocation_sha256"] = self.object_relocation_sha256
+        if self.reloc_symbols:
+            out["reloc_symbols"] = [[off, name] for off, name in sorted(self.reloc_symbols.items())]
+        if self.self_relocations:
+            out["self_relocations"] = [
+                [off, target] for off, target in sorted(self.self_relocations.items())
+            ]
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         """Construct a :class:`CompareResult` from a dictionary (e.g. from :meth:`to_dict`)."""
-        valid_fields = {f.name for f in dataclasses.fields(cls)}
-        kwargs = {k: v for k, v in data.items() if k in valid_fields}
+        valid_fields = (
+            _COMPARE_RESULT_FIELDS if cls is CompareResult else frozenset(cls.__dataclass_fields__)
+        )
+        if type(data) is dict and data.keys() <= valid_fields:
+            kwargs = data.copy()
+        else:
+            kwargs = {k: v for k, v in data.items() if k in valid_fields}
         kwargs.setdefault("obj_bytes", None)
         kwargs.setdefault("reloc_offsets", None)
         kwargs.setdefault("message", "")
@@ -200,51 +193,63 @@ class CompareResult:
         # The type checker cannot narrow ``in frozenset[str]`` to the Literal.
         assert isinstance(status, str)
         status_hint = cast("CompareStatus", status)
-        for field_name in ("self_relocations", "reloc_symbols"):
-            raw_table = kwargs.get(field_name)
-            if raw_table is None:
-                continue
-            pairs: list[tuple[Any, Any]] = []
-            if isinstance(raw_table, Mapping):
-                pairs = list(raw_table.items())
-            elif isinstance(raw_table, (list, tuple)):
-                for item in raw_table:
-                    if not isinstance(item, (list, tuple)) or len(item) != 2:
-                        raise CompareResultError(
-                            f"CompareResult.from_dict got {field_name} pair {item!r}, "
-                            "expected [offset, value]",
-                            matched=bool(kwargs.get("matched")),
-                            status=status_hint,
-                        )
-                    pairs.append((item[0], item[1]))
-            else:
-                raise CompareResultError(
-                    f"CompareResult.from_dict got {field_name} {raw_table!r}, "
-                    "expected a list of [offset, value] pairs",
-                    matched=bool(kwargs.get("matched")),
-                    status=status_hint,
-                )
-            table: dict[Any, Any] = {}
-            for offset, value in pairs:
-                if isinstance(offset, bool) or not isinstance(offset, int):
+        if "self_relocations" in kwargs or "reloc_symbols" in kwargs:
+            for field_name in ("self_relocations", "reloc_symbols"):
+                raw_table = kwargs.get(field_name)
+                if raw_table is None:
+                    continue
+                table: dict[Any, Any] = {}
+                if isinstance(raw_table, (list, tuple)):
+                    for item in raw_table:
+                        if not isinstance(item, (list, tuple)) or len(item) != 2:
+                            raise CompareResultError(
+                                f"CompareResult.from_dict got {field_name} pair {item!r}, "
+                                "expected [offset, value]",
+                                matched=bool(kwargs.get("matched")),
+                                status=status_hint,
+                            )
+                        offset, value = item
+                        if type(offset) is not int and (
+                            isinstance(offset, bool) or not isinstance(offset, int)
+                        ):
+                            raise CompareResultError(
+                                f"CompareResult.from_dict got {field_name} offset {offset!r}, "
+                                "expected an int",
+                                matched=bool(kwargs.get("matched")),
+                                status=status_hint,
+                            )
+                        table[offset] = value
+                elif type(raw_table) is dict or isinstance(raw_table, Mapping):
+                    for offset, value in raw_table.items():
+                        if type(offset) is not int and (
+                            isinstance(offset, bool) or not isinstance(offset, int)
+                        ):
+                            raise CompareResultError(
+                                f"CompareResult.from_dict got {field_name} offset {offset!r}, "
+                                "expected an int",
+                                matched=bool(kwargs.get("matched")),
+                                status=status_hint,
+                            )
+                        table[offset] = value
+                else:
                     raise CompareResultError(
-                        f"CompareResult.from_dict got {field_name} offset {offset!r}, "
-                        "expected an int",
+                        f"CompareResult.from_dict got {field_name} {raw_table!r}, "
+                        "expected a list of [offset, value] pairs",
                         matched=bool(kwargs.get("matched")),
                         status=status_hint,
                     )
-                table[offset] = value
-            kwargs[field_name] = table
+                kwargs[field_name] = table
         raw_error = kwargs.get("error")
-        if isinstance(raw_error, Mapping):
-            kwargs["error"] = RebrewError.from_dict(raw_error)
-        elif raw_error is not None:
-            raise CompareResultError(
-                f"CompareResult.from_dict got error {raw_error!r}, "
-                "expected None or a serialized error mapping",
-                matched=bool(kwargs.get("matched")),
-                status=status_hint,
-            )
+        if raw_error is not None:
+            if type(raw_error) is dict or isinstance(raw_error, Mapping):
+                kwargs["error"] = RebrewError.from_dict(raw_error)
+            else:
+                raise CompareResultError(
+                    f"CompareResult.from_dict got error {raw_error!r}, "
+                    "expected None or a serialized error mapping",
+                    matched=bool(kwargs.get("matched")),
+                    status=status_hint,
+                )
         try:
             return cls(**kwargs)
         except TypeError as exc:
@@ -253,6 +258,10 @@ class CompareResult:
                 matched=bool(kwargs.get("matched")),
                 status=status_hint,
             ) from exc
+
+
+#: Cached field-name set for :meth:`CompareResult.from_dict`.
+_COMPARE_RESULT_FIELDS: frozenset[str] = frozenset(CompareResult.__dataclass_fields__)
 
 
 #: Compare statuses that mean the compiled bytes equal the target (after
@@ -299,6 +308,8 @@ def service_unavailable(error: RebrewError | None) -> bool:
     ``compile`` re-exports, so defining the predicate above it forced a
     function-local import back up into the compile stack.
     """
+    if error is None:
+        return False
     from rebrew.compiler.recompile_client import RecompileError
     from rebrew.compiler.toolchain import CompilerNotOffered
 
@@ -415,6 +426,8 @@ def clears_blocker(status: str, source: Path) -> bool:
 
 def is_matched(status: str) -> bool:
     """True when *status* is byte-matched (EXACT or RELOC; PROVEN is not)."""
+    if status in MATCHED_STATUSES:
+        return True
     return canonical_status(status) in MATCHED_STATUSES
 
 
@@ -432,9 +445,10 @@ def classify_match_status(
     return "STUB"
 
 
-#: Below this compared length the one-shot big-int XOR gaps beat NumPy
+#: Below this compared length the one-shot big-int XOR beats NumPy
 #: setup (measured crossover ~600 bytes at typical reloc density).
 _COUNT_MISMATCH_NP_THRESHOLD = 512
+_ZERO4 = b"\x00\x00\x00\x00"
 
 
 def _count_compare_mismatches(
@@ -445,56 +459,77 @@ def _count_compare_mismatches(
     """Return ``(mismatches, cmp_len)`` with each reloc's 4-byte span masked.
 
     A mismatch is a nonzero byte in the XOR of the two buffers, so the
-    gaps between reloc spans count via big-int XOR plus ``bytes.count``
-    in C words. Below :data:`_COUNT_MISMATCH_NP_THRESHOLD` that lane runs
-    directly; above it the shared :func:`rebrew.utils.numpy_module`
-    probe's NumPy lane runs when numpy is present, else the same XOR
-    lane (same contract as ``ne_compare`` / fingerprints, so tests can
-    force each lane through the probe).
+    XOR lane computes a single big-int XOR, zeroes any 4-byte reloc spans
+    in place, and counts zero bytes in C. Below
+    :data:`_COUNT_MISMATCH_NP_THRESHOLD` that lane runs directly; above it
+    the shared :func:`rebrew.utils.numpy_module` probe's NumPy lane runs
+    when numpy is present, else the same XOR lane (same contract as
+    ``ne_compare`` / fingerprints, so tests can force each lane through
+    the probe).
     """
-    cmp_len = min(len(target_bytes), len(obj_bytes))
+    t_len = len(target_bytes)
+    o_len = len(obj_bytes)
+    cmp_len = min(t_len, o_len)
     if cmp_len == 0:
         return 0, 0
-    # Reloc spans as sorted disjoint intervals, shared by both lanes:
-    # overlapping/adjacent 4-byte spans merge so each byte is masked once.
-    # NumPy lane clears those slices in place on the diff mask instead of
-    # allocating a second cmp_len bool array per compare; the XOR lane
-    # counts only the gaps between intervals.
-    spans: list[tuple[int, int]] = []
-    for r in sorted(relocs):
-        if 0 <= r < cmp_len:
-            end = min(r + 4, cmp_len)
-            if spans and r <= spans[-1][1]:
-                if end > spans[-1][1]:
-                    spans[-1] = (spans[-1][0], end)
-            else:
-                spans.append((r, end))
     if cmp_len >= _COUNT_MISMATCH_NP_THRESHOLD:
         np = numpy_module()
         if np is not None:
             t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=cmp_len)
             o_arr = np.frombuffer(obj_bytes, dtype=np.uint8, count=cmp_len)
             diff_mask = t_arr != o_arr
-            for start, end in spans:
-                diff_mask[start:end] = False
+            if relocs:
+                if len(relocs) <= 8:
+                    for r in relocs:
+                        if 0 <= r < cmp_len:
+                            diff_mask[r : r + 4] = False
+                else:
+                    r_arr = np.asarray(relocs, dtype=np.intp)
+                    r_arr = r_arr[(r_arr >= 0) & (r_arr < cmp_len)]
+                    if r_arr.size:
+                        last = cmp_len - 1
+                        diff_mask[r_arr] = False
+                        diff_mask[np.minimum(r_arr + 1, last)] = False
+                        diff_mask[np.minimum(r_arr + 2, last)] = False
+                        diff_mask[np.minimum(r_arr + 3, last)] = False
             return int(np.count_nonzero(diff_mask)), cmp_len
-    mismatches = 0
-    cursor = 0
-    for start, end in spans:
-        if start > cursor:
-            width = start - cursor
-            xor = int.from_bytes(target_bytes[cursor:start], "little") ^ int.from_bytes(
-                obj_bytes[cursor:start], "little"
-            )
-            mismatches += width - xor.to_bytes(width, "little").count(0)
-        cursor = end
-    if cmp_len > cursor:
-        width = cmp_len - cursor
-        xor = int.from_bytes(target_bytes[cursor:cmp_len], "little") ^ int.from_bytes(
-            obj_bytes[cursor:cmp_len], "little"
-        )
-        mismatches += width - xor.to_bytes(width, "little").count(0)
-    return mismatches, cmp_len
+    t_seg = target_bytes if t_len == cmp_len else memoryview(target_bytes)[:cmp_len]
+    o_seg = obj_bytes if o_len == cmp_len else memoryview(obj_bytes)[:cmp_len]
+    xor = int.from_bytes(t_seg, "little") ^ int.from_bytes(o_seg, "little")
+    if xor == 0:
+        return 0, cmp_len
+    if not relocs:
+        return cmp_len - xor.to_bytes(cmp_len, "little").count(0), cmp_len
+    diff = bytearray(xor.to_bytes(cmp_len, "little"))
+    full_limit = cmp_len - 4
+    for r in relocs:
+        if 0 <= r <= full_limit:
+            diff[r : r + 4] = _ZERO4
+        elif 0 <= r < cmp_len:
+            diff[r:cmp_len] = bytes(cmp_len - r)
+    return cmp_len - diff.count(0), cmp_len
+
+
+def _fail_compare_result(
+    status: CompareStatus,
+    message: str,
+    *,
+    obj: bytes | None = None,
+    reloc_list: list[int] | None = None,
+    err: RebrewError | None = None,
+) -> CompareResult:
+    """Build a non-matched failure verdict with zero match counts."""
+    return CompareResult(
+        matched=False,
+        status=status,
+        match_percent=0.0,
+        delta=0,
+        obj_bytes=obj,
+        reloc_offsets=reloc_list,
+        message=message,
+        match_count=0,
+        error=err,
+    )
 
 
 def classify_compare_result(
@@ -540,42 +575,23 @@ def classify_compare_result(
             full_obj_bytes=full_obj_bytes,
         )
 
-    def _fail(
-        status: CompareStatus,
-        message: str,
-        *,
-        obj: bytes | None = None,
-        reloc_list: list[int] | None = None,
-        err: RebrewError | None = error,
-    ) -> CompareResult:
-        return CompareResult(
-            matched=False,
-            status=status,
-            match_percent=0.0,
-            delta=0,
-            obj_bytes=obj,
-            reloc_offsets=reloc_list,
-            message=message,
-            match_count=0,
-            error=err,
-        )
+    if error is not None:
+        if service_unavailable(error):
+            from rebrew.compiler.toolchain import CompilerNotOffered
 
-    if service_unavailable(error):
-        from rebrew.compiler.toolchain import CompilerNotOffered
+            why = "" if isinstance(error, CompilerNotOffered) else " (service unavailable)"
+            return _fail_compare_result("NOT_RUN", f"not run{why}: {error}", err=error)
 
-        why = "" if isinstance(error, CompilerNotOffered) else " (service unavailable)"
-        return _fail("NOT_RUN", f"not run{why}: {error}")
+        from rebrew.compiler.toolchain import ToolchainError
 
-    from rebrew.compiler.toolchain import ToolchainError
-
-    if isinstance(error, ToolchainError):
-        return _fail("NOT_RUN", f"not run (toolchain): {error}")
-    if "EXTRACT_ERROR" in msg:
-        return _fail("EXTRACT_ERROR", msg)
-    if "COMPILE_ERROR" in msg or obj_bytes is None:
-        return _fail("COMPILE_ERROR", msg)
-    if "MISSING" in msg:
-        return _fail(
+        if isinstance(error, ToolchainError):
+            return _fail_compare_result("NOT_RUN", f"not run (toolchain): {error}", err=error)
+    if msg and "EXTRACT_ERROR" in msg:
+        return _fail_compare_result("EXTRACT_ERROR", msg, err=error)
+    if obj_bytes is None or (msg and "COMPILE_ERROR" in msg):
+        return _fail_compare_result("COMPILE_ERROR", msg, err=error)
+    if msg and "MISSING" in msg:
+        return _fail_compare_result(
             "MISSING_SIZE" if "SIZE" in msg else "MISSING_FILE",
             msg,
             obj=obj_bytes,
@@ -599,7 +615,7 @@ def classify_compare_result(
         # charged the 5 missing bytes twice (delta 11 for 1 diff + 5 missing).
         delta = max(abs(target_len - len(obj_bytes)), size_delta) + mismatches
 
-    if size_mismatch or "SIZE_MISMATCH" in msg:
+    if size_mismatch or (msg and "SIZE_MISMATCH" in msg):
         orig_cand = full_obj_size if full_obj_size is not None else len(obj_bytes or b"")
         orig_tgt = full_target_size if full_target_size is not None else len(target_bytes or b"")
         status: CompareStatus

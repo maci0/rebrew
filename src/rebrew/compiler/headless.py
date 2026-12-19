@@ -30,21 +30,29 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from pathlib import Path
 lazy import atexit
 lazy import contextlib
+lazy import io
 lazy import os
 lazy import secrets
 lazy import shutil
 lazy import socket
+lazy import stat
 lazy import struct
 lazy import subprocess
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
+lazy from pathlib import Path
+lazy from typing import Any
 
 lazy from rebrew.config import XVFB_DISPLAY_ENV, check_env_display
-lazy from rebrew.utils import process_env_snapshot, publish_process_env
+lazy from rebrew.utils import (
+    file_lock,
+    process_env_snapshot,
+    publish_process_env,
+    stop_process_tree,
+)
 
 log = logging.getLogger(__name__)
 
@@ -84,19 +92,32 @@ _XVFB_DISPLAY_RANGE = range(90, 200)
 #: (called under it) invokes the reap.
 _XVFB_INIT_LOCK = threading.RLock()
 
-#: Socket dir X servers bind (patchable in tests).  Xvfb binds under
-#: ``TMPDIR`` (falling back to ``/tmp``), so :func:`_xvfb_socket_dir` reads
-#: it at call time rather than freezing ``/tmp`` at import: a sandboxed/CI
-#: run with ``TMPDIR`` on another filesystem would otherwise probe a dir
-#: Xvfb never writes to.  Tests monkeypatch ``_XVFB_SOCKET_DIR``; when that
-#: value still equals the import-time default, the live ``TMPDIR`` dir wins.
-_XVFB_DEFAULT_SOCKET_DIR = Path(tempfile.gettempdir()) / ".X11-unix"
-_XVFB_SOCKET_DIR = _XVFB_DEFAULT_SOCKET_DIR
+
+def __getattr__(name: str) -> Any:
+    """Lazily materialize socket-dir defaults so importing headless skips tempfile."""
+    if name in ("_XVFB_DEFAULT_SOCKET_DIR", "_XVFB_SOCKET_DIR"):
+        default = Path(tempfile.gettempdir()) / ".X11-unix"
+        ns = globals()
+        ns["_XVFB_DEFAULT_SOCKET_DIR"] = default
+        ns.setdefault("_XVFB_SOCKET_DIR", default)
+        return ns[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _xvfb_socket_dir() -> Path:
-    if _XVFB_DEFAULT_SOCKET_DIR != _XVFB_SOCKET_DIR:
-        return _XVFB_SOCKET_DIR
+    """Socket dir X servers bind (patchable in tests via ``_XVFB_SOCKET_DIR``).
+
+    Xvfb binds under ``TMPDIR`` (falling back to ``/tmp``), so this reads
+    ``tempfile.gettempdir()`` at call time rather than freezing ``/tmp`` at
+    import: a sandboxed/CI run with ``TMPDIR`` on another filesystem would
+    otherwise probe a dir Xvfb never writes to. When tests monkeypatch
+    ``_XVFB_SOCKET_DIR`` away from ``_XVFB_DEFAULT_SOCKET_DIR``, that override
+    wins.
+    """
+    ns = globals()
+    override = ns.get("_XVFB_SOCKET_DIR")
+    if override is not None and override != ns.get("_XVFB_DEFAULT_SOCKET_DIR"):
+        return override
     return Path(tempfile.gettempdir()) / ".X11-unix"
 
 
@@ -118,7 +139,8 @@ _xvfb_atexit_registered = False
 def _proc_environ(pid: int) -> dict[str, str]:
     """Environment of process *pid* (``/proc`` walk, no external tool)."""
     try:
-        raw = (Path("/proc") / str(pid) / "environ").read_bytes()
+        with io.FileIO(f"/proc/{pid}/environ", "rb") as fh:
+            raw = fh.read()
     except OSError:
         return {}
     env: dict[str, str] = {}
@@ -143,7 +165,7 @@ def _readable_cookie(path: Path) -> Path | None:
         st = path.stat()
     except OSError:
         return None
-    if not path.is_file():
+    if not stat.S_ISREG(st.st_mode):
         return None
     if hasattr(os, "geteuid"):
         if st.st_uid != os.geteuid() or st.st_mode & 0o077:
@@ -269,8 +291,11 @@ def _server_auth_state(pid: int) -> Path | bool | None:
     holds for another user's server too.
     """
     try:
-        raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+        with io.FileIO(f"/proc/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
     except OSError:
+        return None
+    if b"Xvfb" not in raw:
         return None
     tokens = raw.decode("utf-8", "replace").replace("\0", " ").split()
     if not _XVFB_PROC_RE.search(" ".join(tokens)):
@@ -374,24 +399,22 @@ def _running_xvfb_displays() -> dict[str, int]:
     """
     out: dict[str, int] = {}
     try:
-        proc_dir = Path("/proc")
-        if not proc_dir.is_dir():
-            return out
-        for entry in proc_dir.iterdir():
-            if not (entry.name.isascii() and entry.name.isdigit()):
-                continue
-            try:
-                cmdline = (
-                    (entry / "cmdline")
-                    .read_bytes()
-                    .replace(b"\0", b" ")
-                    .decode("utf-8", errors="replace")
-                )
-            except OSError:
-                continue
-            m = _XVFB_PROC_RE.search(cmdline)
-            if m is not None:
-                out[m.group(1)] = int(entry.name)
+        with os.scandir("/proc") as entries:
+            for entry in entries:
+                name = entry.name
+                if not (name.isascii() and name.isdigit()):
+                    continue
+                try:
+                    with io.FileIO(f"/proc/{name}/cmdline", "rb") as fh:
+                        raw = fh.read()
+                except OSError:
+                    continue
+                if b"Xvfb" not in raw:
+                    continue
+                cmdline = raw.replace(b"\0", b" ").decode("utf-8", errors="replace")
+                m = _XVFB_PROC_RE.search(cmdline)
+                if m is not None:
+                    out[m.group(1)] = int(name)
     except OSError:
         pass
     return out
@@ -406,8 +429,9 @@ def _pick_free_display() -> str | None:
     then accept the winner's socket as its own.  The caller falls back to
     ``xvfb-run``, which owns its display reservation.
     """
+    sock_dir = _xvfb_socket_dir()
     for n in _XVFB_DISPLAY_RANGE:
-        if not (_xvfb_socket_dir() / f"X{n}").exists():
+        if not (sock_dir / f"X{n}").exists():
             return f":{n}"
     return None
 
@@ -441,20 +465,23 @@ def _wait_for_socket(
     sock = _xvfb_socket_dir() / f"X{display.removeprefix(':')}"
     deadline = now() + timeout
     proc_pid = getattr(proc, "pid", None)
+    check_proc_owner = isinstance(proc_pid, int) and proc_pid > 0
+    has_proc = Path("/proc").is_dir() if check_proc_owner else False
+    server_disp = _server_display(display) if has_proc else ""
     while now() < deadline:
         # A child that exited did not publish a server, even if another
         # process's socket is already at this display.
         if proc is not None and proc.poll() is not None:
             return False
         if sock.exists():
-            if not isinstance(proc_pid, int) or proc_pid <= 0:
+            if not check_proc_owner:
                 return True
-            if Path("/proc").is_dir():
+            if has_proc:
                 # The socket path alone cannot say which server bound it.
                 # A lost display race leaves a peer's Xvfb owning it while
                 # our child is still exiting; accepting that socket pairs
                 # our cookie with a server that will refuse it.
-                if _running_xvfb_displays().get(_server_display(display)) == proc_pid:
+                if _running_xvfb_displays().get(server_disp) == proc_pid:
                     return True
             else:
                 return True
@@ -477,8 +504,6 @@ def _shutdown_xvfb(proc: subprocess.Popen[bytes]) -> None:
     pid = getattr(proc, "pid", None)
     if isinstance(pid, int) and pid > 1:
         try:
-            from rebrew.utils import stop_process_tree
-
             stop_process_tree(proc)
             return
         except Exception as exc:
@@ -663,8 +688,6 @@ def _ensure_xvfb_locked() -> str | None:
     # winner's socket then appears under the loser, whose ``proc`` may still
     # be alive long enough for the probe to accept it.  The lock is scoped to
     # the spawn path; adopting an existing server needs no reservation.
-    from rebrew.utils import file_lock
-
     with file_lock(Path(tempfile.gettempdir()) / "rebrew-xvfb-start.lock"):
         display = _pick_free_display()
         if display is None:

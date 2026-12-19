@@ -50,8 +50,16 @@ lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
 lazy from rebrew.utils import TerminalTable, atomic_write_text, floor_pct, untrusted_ident
 
-#: ``char gap_XXXXXXXX[N];`` rows in a generated padding file.
-_GAP_DECL_RE = re.compile(r"char gap_([0-9a-fA-F]{8})\[(\d+)\];")
+#: ``char gap_XXXXXXXX[N];`` rows in a generated padding file (compiled lazily).
+_GAP_DECL_RE: re.Pattern[str] | None = None
+
+
+def _gap_decl_re() -> re.Pattern[str]:
+    global _GAP_DECL_RE
+    if _GAP_DECL_RE is None:
+        _GAP_DECL_RE = re.compile(r"char gap_([0-9a-fA-F]{8})\[(\d+)\];")
+    return _GAP_DECL_RE
+
 
 app = typer.Typer(
     help="Inspect global data, edit metadata, and generate declarations and layout repairs.",
@@ -163,7 +171,7 @@ def _generate_bss_fix(
             else:
                 console.print(f"[yellow]{message}[/yellow]")
             return
-        for m in _GAP_DECL_RE.finditer(existing_text):
+        for m in _gap_decl_re().finditer(existing_text):
             existing_decls[int(m.group(1), 16)] = int(m.group(2))
 
     if not report.gaps and not existing_decls:
@@ -611,63 +619,6 @@ def _execute_data(
                 console.print(f"  {untrusted_ident(f)}: {n}")
         return
 
-    # One shared source/header walk; a missing tree scans empty without a warning.
-    tree = scan_files(src_dir) if src_dir.exists() else []
-    scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
-
-    sections: dict[str, dict[str, Any]] = {}
-    # ``unread`` reason for the sections, None when they were read
-    bin_exists = bin_path.exists()
-    sections_unread: str | None = None if bin_exists else MISSING
-    bin_info: Any = None  # single lazy binary parse, shared with data dispatch
-    if bin_exists:
-        try:
-            from rebrew.binary.sections import sections_from_info
-            from rebrew.formats.binary_loader import load_binary
-
-            bin_info = load_binary(bin_path)
-            sections = sections_from_info(bin_info)
-        except (ImportError, OSError, KeyError, ValueError) as exc:
-            # Warn: section-derived views (global sections, out-of-range VA
-            # check, BSS layout) degrade, and the BSS report would blame globals.
-            console.print(
-                f"[yellow]warning:[/yellow] cannot read sections from "
-                f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
-                "global sections, the out-of-range VA check and the BSS layout "
-                "report are omitted"
-            )
-            bin_info = None
-            sections = {}
-            sections_unread = SCAN_FAILED
-        enrich_with_sections(scan, sections)
-
-        # enrich_with_sections already classified every addressed global; an
-        # empty section means the VA fell outside every positive-size range.
-        # Re-walking those ranges here was a second O(globals × sections) pass.
-        if any(s.get("va") is not None and s.get("size") for s in sections.values()):
-            out_of_range = [
-                (name, g.va) for name, g in scan.globals.items() if g.has_address and not g.section
-            ]
-            if out_of_range:
-                console.print(
-                    f"[yellow]warning:[/yellow] {len(out_of_range)} annotated global(s) "
-                    "fall outside every PE section range: "
-                    + ", ".join(f"{untrusted_ident(n)}@0x{va:x}" for n, va in out_of_range[:8])
-                )
-
-    data_anns = scan_data_annotations(src_dir, cfg=cfg, scanned=tree)
-    scan.data_annotations = data_anns
-
-    # Presentation helpers — CLI-only; keep library imports of scan_globals free
-    # of Rich / annotate writers.
-    from rebrew.data.render import (
-        render_bss,
-        render_dispatch,
-        render_globals,
-        render_summary,
-        section_summary,
-    )
-
     if link_map is not None and (bss or fix_bss or dispatch):
         command = "fix-bss" if fix_bss else "bss" if bss else "dispatch"
         console.print(
@@ -675,39 +626,31 @@ def _execute_data(
             "only `data list` loads library owners from a link map"
         )
 
-    if bss or fix_bss:
-        bss_report = verify_bss_layout(scan, sections)
-        if fix_bss:
-            _generate_bss_fix(
-                bss_report,
-                src_dir,
-                # Non-empty: the anchor parser rejects an ADDRESS anchor without a module.
-                target_module(cfg),
-                metadata_dir=cfg.metadata_dir,
-                dry_run=dry_run,
-                json_output=json_output,
-            )
-            return
-
-        if json_output:
-            json_print(bss_report.to_dict())
-        else:
-            console.print()
-            render_bss(console, bss_report)
-        return
+    bin_exists = bin_path.exists()
 
     if dispatch:
         if not bin_exists:
             error_exit("target binary not found (needed for data dispatch)", json_mode=json_output)
 
+        bin_info: Any = None
+        try:
+            from rebrew.formats.binary_loader import load_binary, section_dict
+
+            bin_info = load_binary(bin_path)
+        except (ImportError, OSError, KeyError, ValueError) as exc:
+            console.print(
+                f"[yellow]warning:[/yellow] cannot read sections from "
+                f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
+                "global sections, the out-of-range VA check and the BSS layout "
+                "report are omitted"
+            )
+            bin_info = None
         if bin_info is None:
             error_exit(
                 "target binary could not be parsed (needed for data dispatch)",
                 json_mode=json_output,
             )
         binary_data = bin_info.data
-        from rebrew.formats.binary_loader import section_dict
-
         sec_dict = section_dict(bin_info)
 
         # Build known functions map from reversed source files, then merge in
@@ -727,8 +670,74 @@ def _execute_data(
             items = [t.to_dict() for t in tables]
             json_print({"items": items, "total": len(items)})
         else:
+            from rebrew.data.render import render_dispatch
+
             console.print()
             render_dispatch(console, tables)
+        return
+
+    # One shared source/header walk; a missing tree scans empty without a warning.
+    tree = scan_files(src_dir) if src_dir.exists() else []
+    scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
+
+    sections: dict[str, dict[str, Any]] = {}
+    # ``unread`` reason for the sections, None when they were read
+    sections_unread: str | None = None if bin_exists else MISSING
+    if bin_exists:
+        try:
+            from rebrew.binary.sections import sections_from_info
+            from rebrew.formats.binary_loader import load_binary
+
+            bin_info = load_binary(bin_path)
+            sections = sections_from_info(bin_info)
+        except (ImportError, OSError, KeyError, ValueError) as exc:
+            # Warn: section-derived views (global sections, out-of-range VA
+            # check, BSS layout) degrade, and the BSS report would blame globals.
+            console.print(
+                f"[yellow]warning:[/yellow] cannot read sections from "
+                f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
+                "global sections, the out-of-range VA check and the BSS layout "
+                "report are omitted"
+            )
+            sections = {}
+            sections_unread = SCAN_FAILED
+        enrich_with_sections(scan, sections)
+
+        # enrich_with_sections already classified every addressed global; an
+        # empty section means the VA fell outside every positive-size range.
+        # Re-walking those ranges here was a second O(globals × sections) pass.
+        if any(s.get("va") is not None and s.get("size") for s in sections.values()):
+            out_of_range = [
+                (name, g.va) for name, g in scan.globals.items() if g.has_address and not g.section
+            ]
+            if out_of_range:
+                console.print(
+                    f"[yellow]warning:[/yellow] {len(out_of_range)} annotated global(s) "
+                    "fall outside every PE section range: "
+                    + ", ".join(f"{untrusted_ident(n)}@0x{va:x}" for n, va in out_of_range[:8])
+                )
+
+    if bss or fix_bss:
+        bss_report = verify_bss_layout(scan, sections)
+        if fix_bss:
+            _generate_bss_fix(
+                bss_report,
+                src_dir,
+                # Non-empty: the anchor parser rejects an ADDRESS anchor without a module.
+                target_module(cfg),
+                metadata_dir=cfg.metadata_dir,
+                dry_run=dry_run,
+                json_output=json_output,
+            )
+            return
+
+        if json_output:
+            json_print(bss_report.to_dict())
+        else:
+            from rebrew.data.render import render_bss
+
+            console.print()
+            render_bss(console, bss_report)
         return
 
     from rebrew.data.ownership import enrich_library_owners
@@ -739,64 +748,105 @@ def _execute_data(
         error_exit(f"cannot read link map: {exc}", json_mode=json_output)
 
     if json_output:
-        data = scan.to_dict()
-        if conflicts:
-            # --conflicts filters JSON like the Rich path; summary counts describe the filtered set.
-            conflict_names = {c["name"] for c in scan.type_conflicts}
-            data["globals"] = {
-                k: v for k, v in data["globals"].items() if v["name"] in conflict_names
-            }
-            data["summary"]["total"] = len(data["globals"])
-            data["summary"]["annotated"] = sum(
-                1 for g in data["globals"].values() if g["annotated"]
-            )
-            data["summary"]["unannotated"] = data["summary"]["total"] - data["summary"]["annotated"]
-            data["summary"]["multiple_definitions"] = sum(
-                len(g["defined_in"]) > 1 for g in data["globals"].values()
-            )
-            data["summary"]["library_owned"] = sum(
-                bool(g["library_owners"]) for g in data["globals"].values()
-            )
-        data["sections"] = (
+        # Only JSON output includes ``data_annotations`` / ``summary.data_entries``;
+        # skipping the extra walk on text/BSS/dispatch views avoids scanning all
+        # source files twice when annotations are never emitted.
+        scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=tree)
+        sections_json = (
             None
             if sections_unread is not None
             else {
                 name: {"va": f"0x{s['va']:08x}", "size": s["size"]} for name, s in sections.items()
             }
         )
-        data["unread"] = (
+        unread_json = (
             [] if sections_unread is None else [{"section": "sections", "reason": sections_unread}]
         )
         if summary:
+            from rebrew.data.render import section_summary
+
             # --summary composes with --json: emit a structured section progress view.
+            data = scan.to_dict()
+            if conflicts:
+                conflict_names = {c["name"] for c in scan.type_conflicts}
+                data["globals"] = (
+                    {k: v for k, v in data["globals"].items() if v["name"] in conflict_names}
+                    if conflict_names
+                    else {}
+                )
+            data["sections"] = sections_json
+            data["unread"] = unread_json
             data["summary"] = {
                 "sections": section_summary(scan, sections),
                 "conflicts": len(scan.type_conflicts),
             }
         else:
-            # Page the globals dict after filters; summary.total stays the unpaged count.
-            ordered = list(data["globals"].items())
-            total = len(ordered)
-            paged = ordered[offset:]
-            if limit is not None:
-                paged = paged[:limit]
-            data["globals"] = dict(paged)
+            # Compute unpaged summary counts directly on GlobalEntry objects and
+            # serialize only the globals inside the requested page.
+            globals_map = scan.globals
+            if conflicts:
+                conflict_names = {c["name"] for c in scan.type_conflicts}
+                filtered_keys = (
+                    sorted(k for k, g in globals_map.items() if g.name in conflict_names)
+                    if conflict_names
+                    else []
+                )
+                count_entries = (globals_map[k] for k in filtered_keys)
+            else:
+                filtered_keys = sorted(globals_map)
+                count_entries = globals_map.values()
+            annotated = 0
+            multiple_definitions = 0
+            library_owned = 0
+            for g in count_entries:
+                if g.annotated:
+                    annotated += 1
+                if len(g.defined_in) > 1:
+                    multiple_definitions += 1
+                if g.library_owners:
+                    library_owned += 1
+            total = len(filtered_keys)
+            paged_keys = (
+                filtered_keys[offset : offset + limit]
+                if limit is not None
+                else filtered_keys[offset:]
+            )
             if selected_fields:
-                data["globals"] = {
-                    k: {key: row[key] for key in selected_fields if key in row}
-                    for k, row in data["globals"].items()
-                }
-            data["count"] = total
-            data["offset"] = offset
-            data["limit"] = limit
-            data["truncated"] = page_truncated(total, offset, len(paged))
-            # Clispec collection envelope: `items` mirrors the paged globals
-            # (already field-projected above); `globals` stays as the dict
-            # view existing consumers read.
-            data["items"] = list(data["globals"].values())
-            data["total"] = total
+                globals_out: dict[str, dict[str, Any]] = {}
+                for k in paged_keys:
+                    row = globals_map[k].to_dict()
+                    globals_out[k] = {key: row[key] for key in selected_fields if key in row}
+            else:
+                globals_out = {k: globals_map[k].to_dict() for k in paged_keys}
+            data = {
+                "globals": globals_out,
+                "data_annotations": scan.data_annotations,
+                "type_conflicts": scan.type_conflicts,
+                "summary": {
+                    "total": total,
+                    "annotated": annotated,
+                    "unannotated": total - annotated,
+                    "data_entries": len(scan.data_annotations),
+                    "conflicts": len(scan.type_conflicts),
+                    "multiple_definitions": multiple_definitions,
+                    "library_owned": library_owned,
+                },
+                "sections": sections_json,
+                "unread": unread_json,
+                "count": total,
+                "offset": offset,
+                "limit": limit,
+                "truncated": page_truncated(total, offset, len(paged_keys)),
+                # Clispec collection envelope: `items` mirrors the paged globals
+                # (already field-projected above); `globals` stays as the dict
+                # view existing consumers read.
+                "items": list(globals_out.values()),
+                "total": total,
+            }
         json_print(data)
         return
+
+    from rebrew.data.render import render_globals, render_summary
 
     console.print()
 

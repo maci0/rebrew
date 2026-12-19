@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Breaking:** `rebrew.buildsys.cmake_flags_collect` no longer re-exports `resolved_parent_str`; import it from `rebrew.utils`. It was an incidental import, not a documented API.
+- **Perf:** Wave 19 hot-path rewrites in `c_syntax` (`missing_relocations` 53x, `check_types` 14x), `source/rehome` (`migrate_context_hashes` 28x), `cross_import` (`_check_definition_ownership` 17x), `compare/near_diag` (batch 3.2x), `registry` (`_sys_path_fingerprint` 20x), `metadata/storage`, `ops/requests`, `status/render`, `coverage/input_contract` (`plan_coverage_readset` 13x) and `data/cli` (`execute_data` ~3x). Microbenchmark medians; output is unchanged.
+
 - **Fix:** `verify --data` reads Borland OMF libraries in `external_libs` instead of aborting with "OMF library unsupported here". OMF members supply no private data-symbol evidence ([#127](https://github.com/maci0/rebrew/issues/127)).
 
 ## [6.169.0] - 2026-12-18
