@@ -783,6 +783,10 @@ def _publish_doc_cache(
     global _METADATA_DOC_PUBLISH_SEQ
     evicted: Any = None
     replaced: Any = None
+    # Allocate the entry tuple before taking the lock so a post-decode cyclic
+    # GC triggered by the first allocation after resume_cyclic_gc() runs outside
+    # _METADATA_DOC_CACHE_LOCK instead of stalling concurrent cache lookups.
+    entry = (cache_key, result)
     with _METADATA_DOC_CACHE_LOCK:
         cached = target_cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:
@@ -793,7 +797,7 @@ def _publish_doc_cache(
             oldest = next(iter(target_cache))
             evicted = target_cache.pop(oldest, None)
         replaced = cached
-        target_cache[path] = (cache_key, result)
+        target_cache[path] = entry
         _METADATA_DOC_PUBLISH_SEQ += 1
     # Drop evicted/replaced dict graphs outside the lock so CPython's
     # deallocation of 150k+ nested dicts never stalls peer cache lookups.
