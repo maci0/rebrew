@@ -1954,29 +1954,37 @@ _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
 def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[Any, Any]:
     """Fast shallow copy for plain dicts of atomic values (or nested flat string dicts)."""
     if type(value) is dict:
+        if not value:
+            return {}
         atomic = _BINDING_ATOMIC_TYPES
         if deep_fallback:
             for k, v in value.items():
-                if type(k) not in atomic or type(v) not in atomic:
+                if (type(k) is not str and type(k) not in atomic) or (
+                    type(v) is not str and type(v) not in atomic
+                ):
                     return copy.deepcopy(value)
             return value.copy()
         all_atomic = True
         for v in value.values():
-            if type(v) not in atomic:
+            if type(v) is not str and type(v) not in atomic:
                 all_atomic = False
                 break
         if all_atomic:
             return value.copy()
         out: dict[Any, Any] = {}
         for k, v in value.items():
-            if type(v) is dict:
+            tv = type(v)
+            if tv is dict:
+                if not v:
+                    out[k] = {}
+                    continue
                 flat_str = True
                 for sk, sv in v.items():
                     if type(sk) is not str or type(sv) is not str:
                         flat_str = False
                         break
                 out[k] = v.copy() if flat_str else clone_plain(v)
-            elif type(v) in atomic:
+            elif tv is str or tv in atomic:
                 out[k] = v
             else:
                 out[k] = clone_plain(v)
@@ -2064,9 +2072,10 @@ def apply_metadata_entry(
 
     status = get("status", missing)
     if status is not missing:
+        fast_statuses = KNOWN_STATUSES
         ann.status = (
             status
-            if type(status) is str and status in KNOWN_STATUSES
+            if type(status) is str and status in fast_statuses
             else canonical_status(str(status))
         )
 

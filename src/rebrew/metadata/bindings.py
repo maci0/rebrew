@@ -1277,16 +1277,22 @@ def _function_annotations_from_metadata(
     include_evidence: bool = True,
     relative_path: str | None = None,
     display_path: str | None = None,
+    apply_fn: Any = None,
+    target_key: str | None = None,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
-    from rebrew.metadata.functions import apply_metadata_entry, load_metadata
+    if apply_fn is None:
+        from rebrew.metadata.functions import apply_metadata_entry
+
+        apply_fn = apply_metadata_entry
 
     if rows is None:
-        entries_by_key = (
-            load_metadata(metadata_dir, deepcopy=False)
-            if function_entries is None
-            else function_entries
-        )
+        if function_entries is None:
+            from rebrew.metadata.functions import load_metadata
+
+            entries_by_key = load_metadata(metadata_dir, deepcopy=False)
+        else:
+            entries_by_key = function_entries
         effective_root = project_root or _binding_project_root(metadata_dir)
         file_index = _metadata_file_index(entries_by_key, copy=False)
         rows = _indexed_function_rows(
@@ -1320,11 +1326,12 @@ def _function_annotations_from_metadata(
     prototypes: _DefinitionPrototypes | None = None
     # The target spelling is fixed for this file; folding it once keeps a
     # whole-tree pass from normalizing the same name per metadata row.
-    target_key = (
-        target_name
-        if target_name and target_name.isascii() and target_name.isupper()
-        else (preset_module_key(target_name) if target_name else "")
-    )
+    if target_key is None:
+        target_key = (
+            target_name
+            if target_name and target_name.isascii() and target_name.isupper()
+            else (preset_module_key(target_name) if target_name else "")
+        )
     for module, va, entry in rows:
         if (
             target_key
@@ -1344,7 +1351,7 @@ def _function_annotations_from_metadata(
             name=name if type(name) is str else str(name),
             filepath=rel,
         )
-        apply_metadata_entry(ann, entry, include_evidence=include_evidence)
+        apply_fn(ann, entry, include_evidence=include_evidence)
         if prototypes_needed:
             if anchored_prototypes is not None and ann.name in anchored_prototypes:
                 ann.prototype = anchored_prototypes[ann.name]
@@ -1750,7 +1757,22 @@ def iter_source_bindings(
     # pure string work, while ``relpath`` would realpath both sides per file.
     metadata_root: Path | None = None
     metadata_root_str = ""
+    meta_prefix = ""
+    meta_prefix_len = 0
+    base_prefix = ""
+    base_prefix_len = 0
+    if base_dir is not None and os.sep == "/":
+        base_str = os.fspath(base_dir)
+        if base_str.startswith("/"):
+            base_prefix = base_str if base_str.endswith("/") else base_str + "/"
+            base_prefix_len = len(base_prefix)
     metadata_ready = False
+    apply_fn: Any = None
+    target_key = (
+        target
+        if target and target.isascii() and target.isupper()
+        else (preset_module_key(target) if target else "")
+    )
     syntax_cache: dict[tuple[str, str], Any] = {}
     anchor_sidecar: dict[str, list[Any]] | None = None
     sidecar_dirty = False
@@ -1760,8 +1782,9 @@ def iter_source_bindings(
         # Reuse store indexes across files.
         if metadata_dir is not None and not metadata_ready:
             from rebrew.metadata.data import data_file_index, load_data_metadata
-            from rebrew.metadata.functions import load_metadata
+            from rebrew.metadata.functions import apply_metadata_entry, load_metadata
 
+            apply_fn = apply_metadata_entry
             metadata_dir = resolve_metadata_dir(metadata_dir)
             project_root = project_root or _binding_project_root(metadata_dir)
             if function_entries is None:
@@ -1773,11 +1796,25 @@ def iter_source_bindings(
             data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
             metadata_root = metadata_dir.resolve()
             metadata_root_str = str(metadata_root)
+            if os.sep == "/" and metadata_root_str.startswith("/"):
+                meta_prefix = (
+                    metadata_root_str
+                    if metadata_root_str.endswith("/")
+                    else metadata_root_str + "/"
+                )
+                meta_prefix_len = len(meta_prefix)
             if inventory_only and check_sources:
                 anchor_sidecar = _load_anchor_sidecar(metadata_root)
             metadata_ready = True
         src_str = os.fspath(src)
-        if metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
+        if (
+            meta_prefix
+            and src_str.startswith(meta_prefix)
+            and "/../" not in src_str
+            and "/./" not in src_str
+        ):
+            store_rel = src_str[meta_prefix_len:]
+        elif metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
             child = posix_child(src_str, metadata_root_str)
             if child is not None:
                 store_rel = child or "."
@@ -1808,18 +1845,24 @@ def iter_source_bindings(
             data_rows = data_index.get(store_rel)
             fetched_data_rows = data_rows if data_rows is not None else []
             if rows or data_rows:
-                display_rel = (
-                    src.name
-                    if base_dir is None
-                    else (
-                        store_rel
-                        if metadata_root is not None
-                        and base_dir == metadata_root
-                        and store_rel
-                        and store_rel != "."
-                        else rel_display_path(src, base_dir)
-                    )
-                )
+                if base_dir is None:
+                    display_rel = src.name
+                elif (
+                    base_prefix
+                    and src_str.startswith(base_prefix)
+                    and "/../" not in src_str
+                    and "/./" not in src_str
+                ):
+                    display_rel = src_str[base_prefix_len:]
+                elif (
+                    metadata_root is not None
+                    and base_dir == metadata_root
+                    and store_rel
+                    and store_rel != "."
+                ):
+                    display_rel = store_rel
+                else:
+                    display_rel = rel_display_path(src, base_dir)
                 annos = _function_annotations_from_metadata(
                     src,
                     target,
@@ -1830,6 +1873,8 @@ def iter_source_bindings(
                     rows=rows,
                     include_evidence=include_evidence,
                     display_path=display_rel,
+                    apply_fn=apply_fn,
+                    target_key=target_key,
                 )
                 if data_rows:
                     annos.extend(
