@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.175.0] - 2026-12-20
+
 - **Perf:** Wave 49 (output/public surface byte-identical): `doctor/{integrations,__init__}.py` defers `console` resolution, adds local `_external_ranges`, probes `angr` via `find_spec`, and lazily imports `flirt` so `rebrew doctor --json` runs `typer=False cli=False cap=False` with peak RSS **132.9 MiB (-46.8% vs Wave 44)**; `data/cli.py` wires `data_annotation_files` into all `data list` flag combinations and `app/main.py` uses an ASCII-guarded `msgspec.json.encode` fast path for non-TTY `data list --json` (5.1 MB encode **58.7 to 26.8 ms / 2.19x**, peak RSS **139.1 MiB / -38.5% vs Wave 44**).
 
 - **Perf:** Wave 48 (output/public surface byte-identical): `data/scan.py` & `data/runner.py` collect `data_annotation_files` during `scan_globals` and pass them to `scan_data_annotations` (skipping **5,266 / 5,545 files = 95%** of the second `iter_source_bindings` pass; `guild-copy` `rebrew data list --json` drops 1,625 to **1,185.9 ms / 3.88x vs Wave 44** and RSS **144.0 MiB / -82.3 MiB vs Wave 44**); `doctor/cli.py` split + `app/main.py` `_fast_dispatch` for `rebrew doctor [--target T] --json` cuts peak RSS to **136.4 MiB (-45.4% vs Wave 44)** with zero breaking public-surface changes.
