@@ -326,6 +326,80 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
     seen_add = seen.add
     line_breaks = _LINE_BREAKS
     bare_match = _BARE_KEY_MATCH
+    if "\r" not in text and "\n [" not in text and "\n\t[" not in text:
+        text_find = text.find
+        text_len = len(text)
+        pos = 0
+        if text.startswith("["):
+            line = 0
+            bstart = 2 if text_len > 1 and text[1] == "[" else 1
+            bend = text_find("\n", bstart)
+            body = text[bstart:] if bend < 0 else text[bstart:bend]
+            pos = text_len if bend < 0 else bend
+            first = _first_key(body)
+            if first is None:
+                return None
+            seen_add(first)
+            key = first
+            key_len = len(first)
+            key_is_bare = bool(key_len) and bare_match(first) is not None
+            if not key_is_bare and '"' not in first and "\\" not in first:
+                key_quoted = f'"{first}"'
+                key_quoted_len = key_len + 2
+            else:
+                key_quoted = ""
+                key_quoted_len = 0
+            start = 0
+        while True:
+            idx = text_find("\n[", pos)
+            if idx < 0:
+                break
+            line = idx + 1
+            bstart = idx + 3 if idx + 2 < text_len and text[idx + 2] == "[" else idx + 2
+            bend = text_find("\n", bstart)
+            body = text[bstart:] if bend < 0 else text[bstart:bend]
+            pos = text_len if bend < 0 else bend
+            if (
+                key_quoted
+                and body.startswith(key_quoted)
+                and len(body) > key_quoted_len
+                and body[key_quoted_len] in ".]"
+            ):
+                continue
+            if (
+                key_is_bare
+                and body.startswith(key)
+                and len(body) > key_len
+                and body[key_len] in ".]"
+            ):
+                continue
+            first = _first_key(body)
+            if first is None:
+                return None
+            if first == key:
+                continue
+            if first in seen:
+                return None
+            seen_add(first)
+            if key:
+                chunks_append(_Chunk(text[start:line], key))
+            else:
+                preamble = text[start:line]
+            key = first
+            key_len = len(first)
+            key_is_bare = bool(key_len) and bare_match(first) is not None
+            if not key_is_bare and '"' not in first and "\\" not in first:
+                key_quoted = f'"{first}"'
+                key_quoted_len = key_len + 2
+            else:
+                key_quoted = ""
+                key_quoted_len = 0
+            start = line
+        if key:
+            chunks_append(_Chunk(text[start:], key))
+        else:
+            preamble = text[start:]
+        return preamble, chunks
     for header in _HEADER_BODY.finditer(text):
         line = header.start()
         if line:
@@ -462,19 +536,44 @@ def _records(preamble: str, chunks: list[_Chunk]) -> Split | None:
         known = [records_get(chunk.raw) for chunk in chunks]
     records: list[tuple[str, str, Any]] = []
     parsed: list[tuple[str, Any]] = []
+    bulk_values: dict[str, Any] | None = None
+    missing_chunks = [
+        (chunk.keys[0], chunk.raw)
+        for chunk, record in zip(chunks, known, strict=True)
+        if record is None
+    ]
+    if len(missing_chunks) >= 32:
+        missing_keys = [k for k, _ in missing_chunks]
+        if len(set(missing_keys)) == len(missing_keys) and all(
+            raw.endswith(("\n", "\r")) for _, raw in missing_chunks[:-1]
+        ):
+            try:
+                candidate = rendered_toml.loads("".join(raw for _, raw in missing_chunks))
+            except tomllib.TOMLDecodeError:
+                candidate = None
+            if (
+                candidate is not None
+                and len(candidate) == len(missing_keys)
+                and all(k in candidate for k in missing_keys)
+            ):
+                bulk_values = candidate
     for chunk, record in zip(chunks, known, strict=True):
         key = chunk.keys[0]
         if key in head:
             return None
         if record is None:
-            try:
-                values = rendered_toml.loads(chunk.raw)
-            except tomllib.TOMLDecodeError:
-                return None
-            if list(values) != [key]:
-                return None
-            record = (chunk.raw, values[key])
-            parsed.append(record)
+            if bulk_values is not None:
+                record = (chunk.raw, bulk_values[key])
+                parsed.append(record)
+            else:
+                try:
+                    values = rendered_toml.loads(chunk.raw)
+                except tomllib.TOMLDecodeError:
+                    return None
+                if list(values) != [key]:
+                    return None
+                record = (chunk.raw, values[key])
+                parsed.append(record)
         records.append((key, *record))
     with _RECORDS_LOCK:
         for record in known:
