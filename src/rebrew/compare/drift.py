@@ -102,29 +102,40 @@ def branch_targets(code: bytes, md: Any) -> dict[int, tuple[int, int]]:
     def _parse_direct(mnemonic: str, op_str: str) -> int | None:
         if not mnemonic.startswith("j"):
             return None
+        text = op_str.strip()
+        if text.startswith(("0x", "0X")):
+            try:
+                return int(text, 16)
+            except ValueError:
+                return None
         try:
-            return parse_int_literal(op_str.strip())
+            return parse_int_literal(text)
         except ValueError:
             return None  # indirect (register/memory) branch: no static target
 
     if not has_detail and hasattr(md, "disasm_lite"):
         for address, size, mnemonic, op_str in md.disasm_lite(code, 0):
-            target = _parse_direct(mnemonic, op_str)
-            if target is not None and 0 <= target < code_len:
-                out[address] = (size, target)
+            if mnemonic.startswith("j"):
+                target = _parse_direct(mnemonic, op_str)
+                if target is not None and 0 <= target < code_len:
+                    out[address] = (size, target)
         return out
     from capstone import CS_GRP_JUMP
     from capstone.x86 import X86_OP_IMM
 
+    grp_jump = CS_GRP_JUMP
+    op_imm = X86_OP_IMM
     for insn in md.disasm(code, 0):
         if has_detail:
-            if not insn.group(CS_GRP_JUMP):
+            if not insn.group(grp_jump):
                 continue
             ops = insn.operands
-            if not ops or ops[0].type != X86_OP_IMM:
+            if not ops or ops[0].type != op_imm:
                 continue
             target = int(ops[0].imm)
         else:
+            if not insn.mnemonic.startswith("j"):
+                continue
             parsed = _parse_direct(insn.mnemonic, insn.op_str)
             if parsed is None:
                 continue
@@ -201,32 +212,41 @@ def derive_regions(windows: list[DriftWindow]) -> list[DerivedRegion]:
     # drift.
     from bisect import bisect_left
 
-    indexed = list(enumerate(windows))
-    ordered = sorted(indexed, key=lambda pair: pair[1].lo)
-    los = [w.lo for _, w in ordered]
-    best: dict[tuple[int, int], tuple[DriftWindow, DriftWindow, int]] = {}
+    if len(windows) < 2:
+        return []
+    ordered = sorted(
+        ((w.lo, w.hi, w.hi - w.lo, w.drift, idx, w) for idx, w in enumerate(windows)),
+        key=lambda row: row[0],
+    )
+    los = [row[0] for row in ordered]
+    n_ord = len(ordered)
+    best: dict[tuple[int, int], tuple[DriftWindow, DriftWindow, int, int]] = {}
     for outer in windows:
-        for index, inner in ordered[bisect_left(los, outer.lo) :]:
-            if inner.lo > outer.hi:
+        o_lo = outer.lo
+        o_hi = outer.hi
+        o_width = o_hi - o_lo
+        o_drift = outer.drift
+        key = (o_lo, o_hi)
+        prev = best.get(key)
+        best_width = prev[2] if prev is not None else -1
+        best_index = prev[3] if prev is not None else -1
+        for j in range(bisect_left(los, o_lo), n_ord):
+            i_lo, i_hi, i_width, i_drift, index, inner = ordered[j]
+            if i_lo > o_hi:
                 break
-            if (inner.lo, inner.hi) == (outer.lo, outer.hi):
+            if i_hi > o_hi or i_width >= o_width:
                 continue
-            if inner.hi > outer.hi or inner.lo < outer.lo:
+            if i_width < best_width or (i_width == best_width and index >= best_index):
                 continue
-            if inner.width >= outer.width:
+            if o_drift == i_drift:
                 continue
-            if outer.drift - inner.drift == 0:
-                continue
-            key = (outer.lo, outer.hi)
-            prev = best.get(key)
-            if (
-                prev is None
-                or inner.width > prev[1].width
-                or (inner.width == prev[1].width and index < prev[2])
-            ):
-                best[key] = (outer, inner, index)
+            best_width = i_width
+            best_index = index
+            prev = (outer, inner, i_width, index)
+        if prev is not None:
+            best[key] = prev
 
     return [
         DerivedRegion(outer=outer, inner=inner, drift=outer.drift - inner.drift)
-        for outer, inner, _index in (best[k] for k in sorted(best))
+        for outer, inner, _w, _index in (best[k] for k in sorted(best))
     ]

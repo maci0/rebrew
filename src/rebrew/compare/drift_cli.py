@@ -17,12 +17,12 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     CFLAGS_HELP,
     EXIT_ERROR,
     SIZE_HELP,
     SOURCE_HELP,
-    TargetOption,
     console,
     error_exit,
     json_print,

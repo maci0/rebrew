@@ -12,7 +12,7 @@ lazy import logging
 lazy from collections.abc import Callable
 lazy from typing import Any
 
-lazy from capstone.x86 import X86_OP_REG
+lazy from capstone.x86 import X86_OP_IMM, X86_OP_REG
 
 lazy from rebrew.utils import parse_int_literal
 
@@ -120,7 +120,7 @@ def dispatch_operand_insn(insn: Any, entry_width: int) -> tuple[str | None, int]
     return None
 
 
-def _insn_operands(insn: Any) -> list[Any] | None:
+def _insn_operands(insn: Any) -> Any | None:
     """``insn.operands`` or ``None`` when Capstone detail operands are unreadable.
 
     ``disasm_lite`` instructions raise ``CsError`` on ``.operands`` (detail
@@ -142,7 +142,7 @@ def _insn_operands(insn: Any) -> list[Any] | None:
         return None
     if ops is None:
         return None
-    return list(ops)
+    return ops
 
 
 def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
@@ -150,8 +150,6 @@ def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
     ops = _insn_operands(insn)
     if ops is None:
         return None
-    from capstone.x86 import X86_OP_IMM
-
     if len(ops) == 2 and ops[0].type == X86_OP_REG and ops[1].type == X86_OP_IMM:
         return str(insn.reg_name(ops[0].reg)), int(ops[1].imm)
     return None
@@ -166,6 +164,10 @@ def _insn_reg_reg(insn: Any) -> tuple[str, str] | None:
     if len(ops) == 2 and ops[0].type == X86_OP_REG and ops[1].type == X86_OP_REG:
         return str(insn.reg_name(ops[0].reg)), str(insn.reg_name(ops[1].reg))
     return None
+
+
+def _parse_hex(s: str) -> int:
+    return int(s, 16)
 
 
 def _reg_imm_or_regex(
@@ -192,7 +194,8 @@ def index_bound(window: list[Any], index_reg: str | None) -> int | None:
     copies = _index_source_regs(window, index_reg)
     for k in range(len(window) - 1, -1, -1):
         prev = window[k]
-        if prev.mnemonic == "cmp":
+        mnemonic = prev.mnemonic
+        if mnemonic == "cmp":
             pair = _reg_imm_or_regex(prev, _CMP_IMM_RE, parse_int_literal, search=True)
             if pair is None or pair[0] not in copies:
                 continue
@@ -202,8 +205,8 @@ def index_bound(window: list[Any], index_reg: str | None) -> int | None:
                 if below and value == 0:
                     continue
                 return value - 1 if below else value
-        elif prev.mnemonic == "and":
-            pair = _reg_imm_or_regex(prev, _MASK_RE, lambda s: int(s, 16))
+        elif mnemonic == "and":
+            pair = _reg_imm_or_regex(prev, _MASK_RE, _parse_hex)
             if pair is not None and pair[0] == index_reg and _is_index_mask(pair[1]):
                 return pair[1]
     return None

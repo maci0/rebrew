@@ -26,16 +26,16 @@ import typer
 
 from rebrew.binsync import diff, export, importer, init, overlay
 from rebrew.binsync.repo import ROOT_BRANCH, USER_HELP, fetch_peers, is_binsync_repo
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, git_failure, run_git, validate_remote
+lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
+lazy from rebrew.cli import (
     CREATE_MISSING_HELP,
-    TargetOption,
     console,
     error_exit,
     json_print,
     require_config,
 )
-lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, git_failure, run_git, validate_remote
-lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.config import ProjectConfig
 
 log = logging.getLogger(__name__)

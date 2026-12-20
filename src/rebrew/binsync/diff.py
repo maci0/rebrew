@@ -13,15 +13,7 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import (
-    EXIT_MISMATCH,
-    TargetOption,
-    console,
-    error_exit,
-    json_print,
-    require_config,
-    run_standalone,
-)
+from rebrew.cli import TargetOption
 lazy from rebrew.binsync.importer import is_meaningful, resolve_state_dir, same_function_name
 lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
@@ -35,6 +27,14 @@ lazy from rebrew.binsync.state import (
     sync_health,
     sync_health_messages,
     sync_record_in_module,
+)
+lazy from rebrew.cli import (
+    EXIT_MISMATCH,
+    console,
+    error_exit,
+    json_print,
+    require_config,
+    run_standalone,
 )
 lazy from rebrew.utils import TerminalTable, fold_ident, preset_module_key, strip_body
 
