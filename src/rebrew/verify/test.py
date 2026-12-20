@@ -1241,14 +1241,12 @@ def _read_name_map_payload(path: Path) -> dict[str, Any] | None:
 
 def _valid_name_map(mapping: object) -> dict[str, int] | None:
     """Copy *mapping* when every VA is an integer. A bool VA is a cache miss."""
-    if not isinstance(mapping, dict):
+    if type(mapping) is not dict:
         return None
-    loaded: dict[str, int] = {}
     for name, va in mapping.items():
-        if not isinstance(name, str) or not is_json_int(va):
+        if type(name) is not str or type(va) is not int:
             return None
-        loaded[name] = va
-    return loaded
+    return dict(mapping)
 
 
 def _scan_fact_ok(facts: object) -> TypeGuard[dict[str, Any]]:

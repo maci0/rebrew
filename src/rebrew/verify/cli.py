@@ -2626,12 +2626,9 @@ def scope_entries(
     library_excluded = 0
     excluded_keys: set[str] = set()
     all_keys = {f"0x{e.va:08x}" for e in unique_entries}
-    # Exclude library functions from compilation, cached results, and size audits.
-    if skip_libraries:
-        lib_vas = _library_vas(cfg, unique_entries) & {e.va for e in unique_entries}
-        if lib_vas:
-            unique_entries = [e for e in unique_entries if e.va not in lib_vas]
-            library_excluded = len(lib_vas)
+    if origin_filter:
+        want = preset_module_key(origin_filter)
+        unique_entries = [e for e in unique_entries if preset_module_key(e.module or "") == want]
     if batch_dir:
         raw_dir = Path(batch_dir)
         if raw_dir.is_absolute():
@@ -2647,19 +2644,19 @@ def scope_entries(
             )
         # Path-aware containment on resolved paths (a string prefix matched
         # `game_dll_extra` under `game_dll` and broke on `..`). Resolve the base
-        # once: resolve() stats every component, so per-entry resolution cost
-        # O(entries × depth) identical syscalls.
+        # once and memoize per unique filepath: 100k entries share ~10k files.
         reversed_root = Path(cfg.reversed_dir).resolve()
-        # resolved_path memoizes on lstat identity; bare resolve() re-walks
-        # every component per entry.
-        unique_entries = [
-            e
-            for e in unique_entries
-            if resolved_path(reversed_root / e.filepath).is_relative_to(batch_root)
-        ]
-    if origin_filter:
-        want = preset_module_key(origin_filter)
-        unique_entries = [e for e in unique_entries if preset_module_key(e.module or "") == want]
+        dir_ok: dict[str, bool] = {}
+        filtered_dir: list[SourceBinding] = []
+        for e in unique_entries:
+            fp = e.filepath
+            ok = dir_ok.get(fp)
+            if ok is None:
+                ok = resolved_path(reversed_root / fp).is_relative_to(batch_root)
+                dir_ok[fp] = ok
+            if ok:
+                filtered_dir.append(e)
+        unique_entries = filtered_dir
     if batch_file:
         raw = Path(batch_file)
         if raw.is_absolute():
@@ -2670,9 +2667,24 @@ def scope_entries(
             root_hit = (Path(cfg.root) / raw).resolve()
             target = root_hit if root_hit.is_file() else (Path(cfg.reversed_dir) / raw).resolve()
         reversed_root = Path(cfg.reversed_dir).resolve()
-        unique_entries = [
-            e for e in unique_entries if resolved_path(reversed_root / e.filepath) == target
-        ]
+        file_ok: dict[str, bool] = {}
+        filtered_file: list[SourceBinding] = []
+        for e in unique_entries:
+            fp = e.filepath
+            ok = file_ok.get(fp)
+            if ok is None:
+                ok = resolved_path(reversed_root / fp) == target
+                file_ok[fp] = ok
+            if ok:
+                filtered_file.append(e)
+        unique_entries = filtered_file
+    # Exclude library functions from compilation, cached results, and size audits
+    # after narrowing to the requested file/dir/module scope.
+    if skip_libraries and unique_entries:
+        lib_vas = _library_vas(cfg, unique_entries) & {e.va for e in unique_entries}
+        if lib_vas:
+            unique_entries = [e for e in unique_entries if e.va not in lib_vas]
+            library_excluded = len(lib_vas)
     if not unique_entries and (batch_dir or origin_filter or batch_file):
         # A scope filter that matched nothing (a mistyped --dir or --module)
         # would otherwise verify zero functions and exit green.  --skip-libraries is
