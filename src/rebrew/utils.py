@@ -73,6 +73,7 @@ lazy import shlex
 lazy import signal
 lazy import stat
 lazy import subprocess
+lazy import sys
 lazy import time
 lazy import tomllib
 lazy import unicodedata
@@ -703,7 +704,10 @@ def untrusted_text(value: object) -> str:
     screen clears), and a right-to-left override would reorder a neighbouring
     column to read as a different name or status.
     """
-    return rich_escape(untrusted_literal(value))
+    cleaned = untrusted_literal(value)
+    if "[" not in cleaned and "\\" not in cleaned:
+        return cleaned
+    return rich_escape(cleaned)
 
 
 if TYPE_CHECKING:
@@ -770,6 +774,7 @@ def _get_target_safe_console_cls() -> type[Any]:
         return _TARGET_SAFE_CONSOLE_CLS
 
 
+_SIMPLE_RICH_MARKUP_RE = re.compile(r"\[/?[a-z][a-z0-9_ ]*\]")
 _LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock")
 
 
@@ -844,6 +849,36 @@ class _LazyConsole:
         if real is not None:
             real.redetect_color_system()
 
+    def _fast_print(self, *objects: Any, **kwargs: Any) -> None:
+        """Fast-path simple non-TTY stderr lines without importing ``rich``."""
+        with self._lock:
+            real = self._real
+            color_disabled = self._color_disabled
+        if real is not None:
+            type(real).print(real, *objects, **kwargs)
+            return
+        if (
+            (not kwargs or (len(kwargs) == 1 and "style" in kwargs))
+            and len(objects) == 1
+            and type(objects[0]) is str
+            and not os.environ.get("FORCE_COLOR")
+            and _console_width_from_env() is None
+        ):
+            is_tty = True
+            if not color_disabled:
+                try:
+                    is_tty = bool(sys.stderr.isatty())
+                except AttributeError, ValueError, OSError:
+                    is_tty = False
+            if color_disabled or not is_tty:
+                raw = untrusted_literal(objects[0])
+                if "\\[" not in raw:
+                    plain = _SIMPLE_RICH_MARKUP_RE.sub("", raw) if "[" in raw else raw
+                    if "[" not in plain and "]" not in plain:
+                        sys.stderr.write(f"{plain}\n")
+                        return
+        self._materialize().print(*objects, **kwargs)
+
     # `with` looks these up on the type, so __getattr__ cannot forward them; rich's
     # Live and Progress enter their console.
     def __enter__(self) -> Any:
@@ -857,6 +892,8 @@ class _LazyConsole:
         # pytest's monkeypatch read the real console's and delete `width` on undo.
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)
+        if name == "print" and self._real is None:
+            return self._fast_print
         return getattr(self._materialize(), name)
 
     @override
