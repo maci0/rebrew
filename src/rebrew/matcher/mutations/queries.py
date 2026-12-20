@@ -8,7 +8,7 @@ for the tree-sitter queries at import.
 from __future__ import annotations
 
 import re
-lazy import threading
+import threading
 lazy from typing import Any
 
 lazy import tree_sitter as ts
@@ -322,6 +322,10 @@ def _extract_any_of_groups(source: str) -> tuple[tuple[bytes, ...], ...]:
     return tuple(groups)
 
 
+_COMPILED_QUERIES: dict[tuple[ts.Language, str], Any] = {}
+_COMPILED_QUERIES_LOCK = threading.Lock()
+
+
 class LazyQuery:
     """Defer tree-sitter query compilation until first use.
 
@@ -376,9 +380,16 @@ class LazyQuery:
         the critical section is one load.
         """
         with self._lock:
-            if self._query is None:
-                self._query = ts.Query(self._lang, self._source)
-            return self._query
+            query = self._query
+            if query is None:
+                key = (self._lang, self._source)
+                with _COMPILED_QUERIES_LOCK:
+                    query = _COMPILED_QUERIES.get(key)
+                    if query is None:
+                        query = ts.Query(self._lang, self._source)
+                        _COMPILED_QUERIES[key] = query
+                self._query = query
+            return query
 
 
 def _q(source: str) -> LazyQuery:

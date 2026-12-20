@@ -1134,12 +1134,13 @@ def _zero_reloc_fields_raw(
     n = len(b)
     opi = 0
     has_addr_override = False
-    while opi < n and b[opi] in _PREFIX_BYTES:
-        if b[opi] == 0x67:
-            has_addr_override = True
-        opi += 1
-    if opi >= n:
-        opi = 0
+    if b and b[0] in _PREFIX_BYTES:
+        while opi < n and b[opi] in _PREFIX_BYTES:
+            if b[opi] == 0x67:
+                has_addr_override = True
+            opi += 1
+        if opi >= n:
+            opi = 0
     op0 = b[opi] if n else 0
     after = opi + 1
     # _zero_reloc_common inlined verbatim (same semantics): on this
@@ -1154,10 +1155,8 @@ def _zero_reloc_fields_raw(
             _zero_u32_at(out, addr, after + 1)
         return
     if op0 == 0x68 or 0xB8 <= op0 <= 0xBF:
-        if after + 4 <= n:
-            imm = int.from_bytes(b[after : after + 4], byteorder="little")
-            if imm > _PUSH_IMM_MIN:
-                _zero_u32_at(out, addr, after)
+        if after + 4 <= n and _UNPACK_U32(b, after)[0] > _PUSH_IMM_MIN:
+            _zero_u32_at(out, addr, after)
         return
     if (
         size >= after + 5
@@ -1186,7 +1185,7 @@ def _zero_reloc_fields_raw(
                 elif rm == 4 and after + 1 < n and (b[after + 1] & 7) == 5:
                     disp_off = after + 2
             if disp_off and disp_off + 4 <= n:
-                disp = int.from_bytes(b[disp_off : disp_off + 4], "little", signed=True)
+                disp = _UNPACK_I32(b, disp_off)[0]
                 if disp > _DISP_ABS_MIN or disp < -_DISP_ABS_MIN:
                     _zero_u32_at(out, addr, disp_off)
             return
@@ -1211,10 +1210,16 @@ _REG_MASK_INSN_MAX = 4096
 _register_mask_insns: OrderedDict[tuple[bytes, int, int], tuple[int, int]] = OrderedDict()
 _register_mask_insns_lock = threading.Lock()
 _DIFF_DISASM_CACHE_MAX = 64
+_NORM_MNEMS_CACHE_MAX = 64
 
 
 def _diff_full_cache() -> OrderedDict[
-    tuple[bytes, int, int], list[tuple[int, int, str, str, bytes, str, str]]
+    tuple[bytes, int, int],
+    tuple[
+        list[tuple[int, int, str, str, bytes, str, str]],
+        list[tuple[int, int, str, str, bytes]],
+        dict[int, int],
+    ],
 ]:
     cache = getattr(_cs_tls, "diff_full_cache", None)
     if cache is None:
@@ -1223,7 +1228,9 @@ def _diff_full_cache() -> OrderedDict[
     return cache
 
 
-def _diff_summary_cache() -> OrderedDict[bytes, list[tuple[int, int, str]]]:
+def _diff_summary_cache() -> OrderedDict[
+    bytes, tuple[list[tuple[int, int, str]], dict[int, int], list[str]]
+]:
     cache = getattr(_cs_tls, "diff_summary_cache", None)
     if cache is None:
         cache = OrderedDict()
@@ -1231,8 +1238,34 @@ def _diff_summary_cache() -> OrderedDict[bytes, list[tuple[int, int, str]]]:
     return cache
 
 
+def _norm_mnems_cache() -> OrderedDict[tuple[bytes, int, int], tuple[bytes, tuple[str, ...]]]:
+    cache = getattr(_cs_tls, "norm_mnems_cache", None)
+    if cache is None:
+        cache = OrderedDict()
+        _cs_tls.norm_mnems_cache = cache
+    return cache
+
+
+def _normalize_and_mnems_cached(
+    code: bytes, cs_arch: int, cs_mode: int
+) -> tuple[bytes, tuple[str, ...]]:
+    """Cached wrapper around :func:`_normalize_and_mnems_x86_32` returning an immutable mnemonic tuple."""
+    cache = _norm_mnems_cache()
+    key = (code, cs_arch, cs_mode)
+    hit = cache.get(key)
+    if hit is not None:
+        cache.move_to_end(key)
+        return hit
+    norm, mnems = _normalize_and_mnems_x86_32(code, cs_arch, cs_mode)
+    entry = (norm, tuple(mnems))
+    cache[key] = entry
+    if len(cache) > _NORM_MNEMS_CACHE_MAX:
+        cache.popitem(last=False)
+    return entry
+
+
 def clear_register_mask_cache() -> None:
-    """Drop every cached register-mask instruction entry (and thread-local diff disasm caches)."""
+    """Drop every cached register-mask instruction entry (and thread-local diff/norm caches)."""
     with _register_mask_insns_lock:
         _register_mask_insns.clear()
     fc = getattr(_cs_tls, "diff_full_cache", None)
@@ -1241,6 +1274,9 @@ def clear_register_mask_cache() -> None:
     sc = getattr(_cs_tls, "diff_summary_cache", None)
     if sc is not None:
         sc.clear()
+    nc = getattr(_cs_tls, "norm_mnems_cache", None)
+    if nc is not None:
+        nc.clear()
 
 
 def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
@@ -1486,8 +1522,8 @@ def score_candidate(
         return Score(0, 0.0, 0.0, 0.0, prologue_bonus)
 
     reloc_score = 0.0
-    cand_mnems: list[str] | None = None
-    target_mnems: list[str] | None = None
+    cand_mnems: list[str] | tuple[str, ...] | None = None
+    target_mnems: list[str] | tuple[str, ...] | None = None
     if reloc_offsets is not None:
         if reloc_active:
             # Unmasked diffs were already counted above: reuse the count.
@@ -1500,8 +1536,11 @@ def score_candidate(
             norm_target = _pre_norm_target
             norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
         else:
-            norm_target, target_mnems = _normalize_and_mnems_x86_32(target_bytes, cs_arch, cs_mode)
-            norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
+            norm_target, target_mnems = _normalize_and_mnems_cached(target_bytes, cs_arch, cs_mode)
+            norm_cand, cand_mnems_list = _normalize_and_mnems_x86_32(
+                candidate_bytes, cs_arch, cs_mode
+            )
+            cand_mnems = tuple(cand_mnems_list)
         if min_len > 0:
             if np is not None:
                 nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
@@ -1571,7 +1610,9 @@ def score_candidate(
     )
 
 
-def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
+def _mnemonic_edits(
+    target: list[str] | tuple[str, ...], candidate: list[str] | tuple[str, ...]
+) -> tuple[int, int]:
     """Count replaced instructions and the longest equal run of the LCS alignment."""
     end_a = end_b = total_diffed = longest_run = 0
     # The final zero-length block also counts any trailing replacement.
@@ -2070,10 +2111,12 @@ def diff_functions(
         t_summary_hit = sc.get(target_bytes)
         if t_summary_hit is not None:
             sc.move_to_end(target_bytes)
-            t_summary = t_summary_hit
+            t_summary, t_addr_map, t_mnems = t_summary_hit
         else:
             t_summary, _, _ = _disasm_and_norm_summary_x86_32(target_bytes, normalize=False)
-            sc[target_bytes] = t_summary
+            t_addr_map = {a: idx for idx, (a, _, _) in enumerate(t_summary)}
+            t_mnems = [m for _, _, m in t_summary]
+            sc[target_bytes] = (t_summary, t_addr_map, t_mnems)
             if len(sc) > _DIFF_DISASM_CACHE_MAX:
                 sc.popitem(last=False)
         prefix = _common_prefix_len(target_bytes, candidate_bytes)
@@ -2100,11 +2143,7 @@ def diff_functions(
                 suf = _common_suffix_len(target_bytes, candidate_bytes, prefix)
                 if suf >= 8:
                     resync_start = len(target_bytes) - suf
-                    resync_map = {
-                        t_summary[idx][0]: idx
-                        for idx in range(prefix_insns, n_t)
-                        if t_summary[idx][0] >= resync_start
-                    }
+                    resync_map = t_addr_map
             c_tail, _, resync_idx = _disasm_and_norm_summary_x86_32(
                 candidate_bytes,
                 normalize=False,
@@ -2142,7 +2181,7 @@ def diff_functions(
         )
         has_invalid = bool(invalid_mask)
         invalid_prefix = _invalid_prefix(invalid_mask) if has_invalid else []
-        target_mnems = [m for _, _, m in t_summary]
+        target_mnems = list(t_mnems)
         cand_mnems = [m for _, _, m in c_summary]
         n_c = len(c_summary)
         n_pair = min(n_t, n_c)
@@ -2227,7 +2266,7 @@ def diff_functions(
         t_cached = fc.get(fkey)
         if t_cached is not None:
             fc.move_to_end(fkey)
-            target_preformatted = t_cached
+            target_preformatted, target_insns, target_addr_map = t_cached
         else:
             target_preformatted = [
                 (
@@ -2241,10 +2280,13 @@ def diff_functions(
                 )
                 for addr, size, mnem, op in md.disasm_lite(target_bytes, 0)
             ]
-            fc[fkey] = target_preformatted
+            target_insns = [(a, s, m, o, b) for a, s, m, o, b, _, _ in target_preformatted]
+            target_addr_map = {
+                a: idx for idx, (a, _, _, _, _, _, _) in enumerate(target_preformatted)
+            }
+            fc[fkey] = (target_preformatted, target_insns, target_addr_map)
             if len(fc) > _DIFF_DISASM_CACHE_MAX:
                 fc.popitem(last=False)
-        target_insns = [(a, s, m, o, b) for a, s, m, o, b, _, _ in target_preformatted]
         prefix = _common_prefix_len(target_bytes, candidate_bytes)
         prefix_insns = 0
         n_t_i = len(target_preformatted)
@@ -2262,17 +2304,25 @@ def diff_functions(
             stopped_in_prefix = resume_off < prefix
         if stopped_in_prefix or resume_off >= len(candidate_bytes):
             cand_insns = target_insns[:prefix_insns]
-        elif prefix_insns:
-            cand_insns = target_insns[:prefix_insns]
-            cand_insns.extend(
-                (addr, size, mnem, op, candidate_bytes[addr : addr + size])
-                for addr, size, mnem, op in md.disasm_lite(candidate_bytes[resume_off:], resume_off)
-            )
         else:
-            cand_insns = [
-                (addr, size, mnem, op, candidate_bytes[addr : addr + size])
-                for addr, size, mnem, op in md.disasm_lite(candidate_bytes, 0)
-            ]
+            cand_insns = target_insns[:prefix_insns] if prefix_insns else []
+            resync_start = -1
+            if len(target_bytes) == len(candidate_bytes):
+                suf = _common_suffix_len(target_bytes, candidate_bytes, prefix)
+                if suf >= 8:
+                    resync_start = len(target_bytes) - suf
+            resync_idx = -1
+            cand_append = cand_insns.append
+            addr_get = target_addr_map.get if resync_start >= 0 else None
+            for addr, size, mnem, op in md.disasm_lite(candidate_bytes[resume_off:], resume_off):
+                if addr_get is not None and addr >= resync_start:
+                    hit_idx = addr_get(addr)
+                    if hit_idx is not None:
+                        resync_idx = hit_idx
+                        break
+                cand_append((addr, size, mnem, op, candidate_bytes[addr : addr + size]))
+            if resync_idx >= 0:
+                cand_insns.extend(target_insns[resync_idx:])
 
     lazy_x86_norm = False
     if reloc_offsets is not None:
@@ -2298,10 +2348,14 @@ def diff_functions(
         md is not None
         and reloc_offsets is not None
         and norm_target == norm_cand
-        and _insn_addr_size_streams_differ(target_insns, cand_insns)
+        and _insn_addr_size_streams_differ(
+            target_preformatted if target_preformatted is not None else target_insns, cand_insns
+        )
     ):
+        ref_insns = target_preformatted if target_preformatted is not None else target_insns
         cand_insns = []
-        for addr, size, _mnem, _op, _raw in target_insns:
+        for entry in ref_insns:
+            addr, size = entry[0], entry[1]
             raw = candidate_bytes[addr : addr + size]
             decoded = next(md.disasm_lite(raw, addr), None)
             if decoded is not None and decoded[1] == size:
@@ -2332,7 +2386,7 @@ def diff_functions(
     invalid_reloc_count = 0
     reg_count = 0
     mismatch_count = 0
-    n_t_insns = len(target_insns)
+    n_t_insns = len(target_preformatted) if target_preformatted is not None else len(target_insns)
     n_c_insns = len(cand_insns)
     max_insns = max(n_t_insns, n_c_insns)
     md_det_box_full: list[capstone.Cs | None] = [None]
