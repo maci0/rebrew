@@ -3763,6 +3763,116 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_coverage_catalog, json_mode=json_output)
         return True
 
+    if (
+        cmd == "cfg"
+        and len(rest) == 3
+        and rest[0] == "target"
+        and rest[1] == "list"
+        and rest[2] == "--json"
+    ):
+
+        def _run_cfg_target_list_json() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            cfg_mod = _import_mod("rebrew.config")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            toml_path = root / "rebrew-project.toml"
+            if not toml_path.exists():
+                _fast_write_error("error", f"{toml_path} not found.")
+                sys.exit(2)
+            try:
+                doc = cfg_mod.load_project_toml(toml_path)
+            except Exception as exc:
+                if type(exc).__name__ == "ConfigError":
+                    _fast_write_error("error", f"Config error: {exc}")
+                    sys.exit(2)
+                raise
+            targets = doc.get("targets", {})
+            if not targets:
+                _fast_json_print({"items": [], "total": 0})
+                return
+            project = doc.get("project", {})
+            default_target = project.get("default_target") if isinstance(project, dict) else None
+            effective_default = default_target or next(iter(targets))
+            result = [
+                {
+                    "name": name,
+                    "binary": tgt.get("binary", "?"),
+                    "arch": tgt.get("arch", "?"),
+                    "default": name == effective_default,
+                }
+                for name, tgt in targets.items()
+            ]
+            _fast_json_print({"items": result, "total": len(result)})
+
+        _run_fast_callable(_run_cfg_target_list_json, json_mode=True)
+        return True
+
+    if cmd == "library" and rest and rest[0] == "list":
+        json_output = False
+        root_arg_lib: str | None = None
+        i = 1
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif not tok.startswith("-") and root_arg_lib is None:
+                root_arg_lib = tok
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_library_list_json() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            storage_mod = _import_mod("rebrew.metadata.storage")
+            start = Path(root_arg_lib if root_arg_lib is not None else ".").resolve()
+            base = ws_cfg.walk_up_to_root(start) or start
+            lib_file = "rebrew-libraries.toml"
+            stores = {
+                store.path
+                for store in storage_mod.project_metadata_stores(base, recursive=True)
+                if store.path.name == lib_file
+            }
+            found = []
+            if stores:
+                fn_mod = _import_mod("rebrew.metadata.functions")
+                for p in sorted(stores):
+                    meta = fn_mod.parse_library_metadata(p)
+                    merged, presets = fn_mod.apply_library_presets(meta)
+                    found.append(
+                        {
+                            "file": str(p),
+                            "library": str(merged.get("library", "")),
+                            "toolchain": str(merged.get("toolchain", "")),
+                            "cflags": str(merged.get("cflags", "")),
+                            "presets": list(presets),
+                        }
+                    )
+            _fast_json_print(
+                {
+                    "items": found,
+                    "total": len(found),
+                    "offset": 0,
+                    "limit": None,
+                    "truncated": False,
+                }
+            )
+
+        _run_fast_callable(_run_library_list_json, json_mode=True)
+        return True
+
     return False
 
 
