@@ -25,6 +25,7 @@ console output, so ``rebrew.compare.near_analysis`` and the command both import 
 
 from __future__ import annotations
 
+import functools
 lazy import logging
 lazy from typing import Any
 
@@ -42,6 +43,7 @@ _PUSH_16_OPS: frozenset[str] = frozenset(("pusha", "pushaw"))
 _POP_16_OPS: frozenset[str] = frozenset(("popa", "popaw"))
 
 
+@functools.lru_cache(maxsize=2048)
 def _parse_bp_slot_fast(op_str: str) -> tuple[bool, int | None]:
     """Parse a single ``[ebp/bp/rbp +/- imm]`` displacement from *op_str*.
 
@@ -131,21 +133,29 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     frame_pointer = False
     ret_popping = 0
     slots: set[int] = set()
+    slots_add = slots.add
     prev_push_bp = False
+    code_find = code.find
+    bp_names = _BP_NAMES
+    fp_mov_ops = _FP_MOV_OPS
+    sp_prefixes = _SP_PREFIXES
+    push_all_ops = _PUSH_ALL_OPS
+    pop_all_ops = _POP_ALL_OPS
+    parse_bp_slot = _parse_bp_slot_fast
 
     try:
         lite_iter = md_lite.disasm_lite(code, va)
         for addr, size, mnem, op_str in lite_iter:
-            if not frame_pointer and prev_push_bp and mnem == "mov" and op_str in _FP_MOV_OPS:
+            if not frame_pointer and prev_push_bp and mnem == "mov" and op_str in fp_mov_ops:
                 frame_pointer = True
-            prev_push_bp = mnem == "push" and op_str in _BP_NAMES
+            prev_push_bp = mnem == "push" and op_str in bp_names
 
             detail_insn: Any = None
             if mnem in ("push", "pop"):
                 off = addr - va
                 # Fast path when no 0x66 operand-size override prefix is present
                 # in the instruction bytes (overwhelming majority of push/pop).
-                if 0x66 not in code[off : off + min(size, 4)]:
+                if code_find(0x66, off, off + min(size, 4)) < 0:
                     stack_word = word
                 else:
                     detail_insn = _detail_insn(addr, size)
@@ -156,11 +166,11 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
                         if word == 8 and detail_insn.rex & 8:
                             stack_word = 8
                 esp += -stack_word if mnem == "push" else stack_word
-            elif mnem in _PUSH_ALL_OPS:
+            elif mnem in push_all_ops:
                 esp -= 16 if mnem in _PUSH_16_OPS else 32
-            elif mnem in _POP_ALL_OPS:
+            elif mnem in pop_all_ops:
                 esp += 16 if mnem in _POP_16_OPS else 32
-            elif mnem in ("sub", "add") and op_str.startswith(_SP_PREFIXES):
+            elif mnem in ("sub", "add") and op_str.startswith(sp_prefixes):
                 rhs = op_str.split(", ", 1)[1]
                 try:
                     imm = parse_int_literal(rhs)
@@ -176,7 +186,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
                             and ops[1].type == x86_op_imm
                         ):
                             esp += -int(ops[1].imm) if mnem == "sub" else int(ops[1].imm)
-            elif mnem == "lea" and op_str.startswith(_SP_PREFIXES):
+            elif mnem == "lea" and op_str.startswith(sp_prefixes):
                 detail_insn = _detail_insn(addr, size)
                 if detail_insn is not None and sp_regs is not None:
                     ops = detail_insn.operands
@@ -212,11 +222,11 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
                         if ops and ops[0].type == x86_op_imm:
                             ret_popping = int(ops[0].imm)
 
-            if "bp" in op_str and "[" in op_str:
-                handled, disp = _parse_bp_slot_fast(op_str)
+            if "[" in op_str and "bp" in op_str:
+                handled, disp = parse_bp_slot(op_str)
                 if handled:
                     if disp is not None:
-                        slots.add(disp)
+                        slots_add(disp)
                 else:
                     if detail_insn is None:
                         detail_insn = _detail_insn(addr, size)
@@ -227,7 +237,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
                                 and op.mem.base in bp_regs
                                 and op.mem.disp != 0
                             ):
-                                slots.add(int(op.mem.disp))
+                                slots_add(int(op.mem.disp))
 
             min_esp = min(min_esp, esp)
     except Exception:  # degenerate input yields an empty frame
@@ -277,8 +287,8 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
             "(ret N pops N bytes of arguments)"
         )
 
-    t_slots, c_slots = set(target["slots"]), set(compiled["slots"])
     if target["frame_pointer"] and compiled["frame_pointer"]:
+        t_slots, c_slots = set(target["slots"]), set(compiled["slots"])
         only_t = sorted(t_slots - c_slots)
         only_c = sorted(c_slots - t_slots)
         if only_t or only_c:

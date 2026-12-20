@@ -97,23 +97,28 @@ def _tokenize_op_str(
     return tuple(out)
 
 
-def _masked(raw: bytes, start: int, relocs: set[int]) -> bytes:
+def _masked(raw: bytes, start: int, sorted_relocs: list[int]) -> bytes:
     """*raw* (at offset *start* of the rebuilt code) with relocation bytes zeroed.
 
-    Zeroes only the relocation offsets that land in this span instead of
-    rebuilding byte by byte: *relocs* is one function's fields (a handful
-    of 4-byte spans), so the scan is O(relocs), not O(len(raw)).
+    Binary-searches *sorted_relocs* to zero only the offsets inside
+    ``[start, start + len(raw))`` in O(log R + k) instead of scanning every
+    relocation offset in the function per mismatched instruction.
     """
-    if not relocs:
+    if not sorted_relocs:
         return raw
+    idx = bisect.bisect_left(sorted_relocs, start)
+    n = len(sorted_relocs)
     end = start + len(raw)
-    out: bytearray | None = None
-    for offset in relocs:
-        if start <= offset < end:
-            if out is None:
-                out = bytearray(raw)
-            out[offset - start] = 0
-    return bytes(out) if out is not None else raw
+    if idx >= n or sorted_relocs[idx] >= end:
+        return raw
+    out = bytearray(raw)
+    while idx < n:
+        offset = sorted_relocs[idx]
+        if offset >= end:
+            break
+        out[offset - start] = 0
+        idx += 1
+    return bytes(out)
 
 
 def instruction_diff(
@@ -155,14 +160,14 @@ def instruction_diff(
     resolved = apply_self_relocations(rebuilt, va, self_relocations) if self_relocations else None
     left = _decode(target[:MAX_BYTES], va, cs_arch, cs_mode, read_image, None)
     right = _decode(rebuilt, va, cs_arch, cs_mode, read_image, resolved)
-    relocs = {o + i for o in reloc_offsets for i in range(RELOC_FIELD_BYTES)}
+    sorted_relocs = sorted({o + i for o in reloc_offsets for i in range(RELOC_FIELD_BYTES)})
     invalid = {o + i for o in invalid_reloc_offsets for i in range(RELOC_FIELD_BYTES)}
     has_invalid = bool(invalid)
     # Sorted byte offsets: the per-instruction overlap test below is one
     # bisect instead of probing every byte of the instruction.
     sorted_invalid = sorted(invalid)
     has_resolved = resolved is not None
-    has_relocs = bool(relocs)
+    has_relocs = bool(sorted_relocs)
 
     # A function repeats few distinct instruction texts: each is normalized
     # once per diff.
@@ -215,7 +220,7 @@ def instruction_diff(
                 has_relocs
                 and a.size == b.size
                 and valid
-                and _masked(a.raw, start, relocs) == _masked(b.raw, start, relocs)
+                and _masked(a.raw, start, sorted_relocs) == _masked(b.raw, start, sorted_relocs)
             ):
                 rows_append({"op": "equal", "left": i, "right": j, "reloc": True})
             else:
@@ -238,6 +243,10 @@ def instruction_diff(
     ]
     values: dict[tuple[str, Any], int] = {}
     values_get = values.get
+    plain_cache: dict[
+        tuple[tuple[int, int, str, Any], ...], tuple[tuple[int, int, str, int], ...]
+    ] = {}
+    plain_cache_get = plain_cache.get
     left_spans: list[list[dict[str, Any]]] = [[] for _ in left]
     right_spans: list[list[dict[str, Any]]] = [[] for _ in right]
 
@@ -264,15 +273,22 @@ def instruction_diff(
         return out
 
     def _spans_plain(toks: tuple[tuple[int, int, str, Any], ...]) -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
-        for start, end, kind, value in toks:
-            vkey = (kind, value)
-            vid = values_get(vkey)
-            if vid is None:
-                vid = len(values)
-                values[vkey] = vid
-            out.append({"start": start, "end": end, "kind": kind, "value": vid})
-        return out
+        cached = plain_cache_get(toks)
+        if cached is None:
+            resolved_toks: list[tuple[int, int, str, int]] = []
+            for start, end, kind, value in toks:
+                vkey = (kind, value)
+                vid = values_get(vkey)
+                if vid is None:
+                    vid = len(values)
+                    values[vkey] = vid
+                resolved_toks.append((start, end, kind, vid))
+            cached = tuple(resolved_toks)
+            plain_cache[toks] = cached
+        return [
+            {"start": start, "end": end, "kind": kind, "value": vid}
+            for start, end, kind, vid in cached
+        ]
 
     for row in rows:
         i = row["left"]
@@ -335,11 +351,11 @@ def record_instructions(cfg: Any, result: CompareResult, target: bytes, va: int)
     original listing against itself, which a reader gets from the target
     alone (the ``rebrew.instruction_listing`` op), so it is not recorded.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes
-
     rebuilt = result.full_obj_bytes if result.full_obj_bytes is not None else result.obj_bytes
     if result.status == "EXACT" or not rebuilt:
         return
+    from rebrew.formats.binary_loader import extract_raw_bytes
+
     result.instructions = instruction_diff(
         target,
         rebuilt,

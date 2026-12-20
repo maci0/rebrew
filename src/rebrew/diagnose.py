@@ -26,8 +26,8 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
@@ -87,9 +87,11 @@ def _warnings_for(
 
     func_tc = (func_step or {}).get("toolchain") or ""
     lib_tc = (lib_step or {}).get("toolchain") or ""
-    known = known_toolchains if known_toolchains is not None else ", ".join(sorted(TOOLCHAINS))
+    known = known_toolchains
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
+            if known is None:
+                known = ", ".join(sorted(TOOLCHAINS))
             warnings.append(f"{label} declares unknown toolchain {name!r} (known: {known})")
 
     if lib_step and lib_step.get("presets"):
@@ -123,6 +125,8 @@ def diagnose_source(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     preset_table: dict[str, dict[str, str]] | None = None,
+    override_cache: dict[tuple[Path, str, str, str], tuple[str | None, str, list[dict[str, Any]]]]
+    | None = None,
 ) -> dict[str, Any]:
     """The full resolution trace + validation for one source file.
 
@@ -131,12 +135,13 @@ def diagnose_source(
     A file with no annotations still reports the project-default chain.
 
     A batch caller diagnosing a whole page passes one read-only snapshot of
-    both stores (*function_entries* / *data_entries*, ``deepcopy=False``) and
-    the preset table, so the walk fingerprints each store once instead of
+    both stores (*function_entries* / *data_entries*, ``deepcopy=False``),
+    the preset table, and an *override_cache* keyed by
+    ``(source_dir, module, toolchain, cflags)`` so the walk fingerprints each
+    store and walks ``rebrew-libraries.toml`` per directory once instead of
     once per source; omitted arguments are read here as before."""
     from rebrew.buildsys.check import target_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
-    from rebrew.compiler.toolchain import TOOLCHAINS
     from rebrew.metadata.functions import all_library_presets
 
     annos = read_source_bindings(
@@ -153,20 +158,21 @@ def diagnose_source(
     # a batch caller shares one table across the page.
     if preset_table is None:
         preset_table = all_library_presets()
-    known_toolchains = ", ".join(sorted(TOOLCHAINS))
 
-    # Same (module, toolchain, cflags) share one parent-walk result; a multi-
-    # function TU otherwise re-walks rebrew-libraries.toml per annotation.
-    override_cache: dict[tuple[str, str, str], tuple[str | None, str, list[dict[str, Any]]]] = {}
+    # Same (source.parent, module, toolchain, cflags) share one parent-walk
+    # result; a multi-function TU or multi-file directory otherwise re-walks
+    # rebrew-libraries.toml per annotation.
+    cache = override_cache if override_cache is not None else {}
+    source_dir = source.parent
 
     def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
-        key = (module, fn_toolchain, fn_cflags)
-        cached = override_cache.get(key)
+        key = (source_dir, module, fn_toolchain, fn_cflags)
+        cached = cache.get(key)
         if cached is None:
             cached = resolve_overrides_steps(
-                cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
+                cfg, source_dir, fn_toolchain or None, fn_cflags or None, module
             )
-            override_cache[key] = cached
+            cache[key] = cached
         toolchain, cflags, base_steps = cached
         steps = list(base_steps)
         if pin_toolchain or pin_cflags:
@@ -186,9 +192,7 @@ def diagnose_source(
                 "toolchain": toolchain or getattr(cfg, "compiler_profile", ""),
                 "cflags": cflags,
             },
-            "warnings": _warnings_for(
-                steps, toolchain, presets=preset_table, known_toolchains=known_toolchains
-            ),
+            "warnings": _warnings_for(steps, toolchain, presets=preset_table),
         }
 
     functions = [
@@ -295,24 +299,31 @@ def main(
     truncated = page_truncated(total, offset_val, len(paged))
     # Diagnose only the page: a directory walk can name thousands of sources,
     # and each one re-reads bindings and library overrides. One read-only
-    # snapshot of both stores (and the preset table) serves the whole page,
-    # so the walk fingerprints each store once, not once per source.
-    from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import all_library_presets, load_metadata
+    # snapshot of both stores, the preset table, and a directory override cache
+    # serve the whole page so each store/directory is resolved once.
+    if paged:
+        from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import all_library_presets, load_metadata
 
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-    preset_table = all_library_presets()
-    results = [
-        diagnose_source(
-            cfg,
-            src,
-            function_entries=function_entries,
-            data_entries=data_entries,
-            preset_table=preset_table,
-        )
-        for src in paged
-    ]
+        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+        data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+        preset_table = all_library_presets()
+        override_cache: dict[
+            tuple[Path, str, str, str], tuple[str | None, str, list[dict[str, Any]]]
+        ] = {}
+        results = [
+            diagnose_source(
+                cfg,
+                src,
+                function_entries=function_entries,
+                data_entries=data_entries,
+                preset_table=preset_table,
+                override_cache=override_cache,
+            )
+            for src in paged
+        ]
+    else:
+        results = []
     if json_output:
         json_print(
             {

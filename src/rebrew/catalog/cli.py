@@ -21,9 +21,10 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    RootOption,
-    TargetOption,
+from rebrew.cli import RootOption, TargetOption
+lazy from rebrew.catalog.grid import covered_bytes
+lazy from rebrew.catalog.pipeline import build_catalog_data
+lazy from rebrew.cli import (
     confirm_abort,
     console,
     error_exit,
@@ -31,8 +32,6 @@ from rebrew.cli import (
     require_config,
     run_standalone,
 )
-lazy from rebrew.catalog.grid import covered_bytes
-lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.utils import floor_pct, try_parse_int, untrusted_ident
@@ -93,10 +92,14 @@ def run_catalog(
         for e in entries:
             by_va.setdefault(e["va"], []).append(e)
 
-    covered = covered_bytes(
-        by_va,
-        {va: reg["canonical_size"] for va, reg in registry.items()},
-        section=(getattr(cfg, "text_va", 0), text_size),
+    covered = (
+        covered_bytes(
+            by_va,
+            {va: reg["canonical_size"] for va, reg in registry.items()},
+            section=(getattr(cfg, "text_va", 0), text_size),
+        )
+        if by_va
+        else 0
     )
     identified_pct = floor_pct(covered, text_size)
 
@@ -139,9 +142,9 @@ def run_catalog(
         console.print()
         console.print(f"Inventory functions: {inventory_count}, IAT thunks: {thunk_count}")
 
-    from rebrew.utils import atomic_write_text
-
     if export_ghidra_labels:
+        from rebrew.utils import atomic_write_text
+
         data = bundle["data"]
         labels_path = reversed_dir / "ghidra_data_labels.json"
         text_sec = data.get("sections", {}).get(".text")
@@ -235,7 +238,7 @@ def run_catalog(
     payload: dict[str, Any] = {
         "target": target,
         "annotations": len(entries),
-        "unique_vas": len({e["va"] for e in entries}),
+        "unique_vas": len(by_va) if (summary or json_output) else len({e["va"] for e in entries}),
         "registry": len(registry),
         "identified_bytes": covered,
         "text_size": text_size,

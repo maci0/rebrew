@@ -150,14 +150,19 @@ def collect_all(
 
         return bool(angr_available())
 
-    def _infer_module(name: str, mod: str) -> str:
-        if "rebrew.library.identify" not in sys.modules:
-            bare = name.lstrip("_")
-            if not bare or bare.startswith(("FUN_", "sub_", "fcn.", "LAB_", "DAT_", "UNK_")):
-                return mod
-        from rebrew.library.identify import infer_module
+    _infer_mod_fn: Any = None
 
-        return infer_module(name, mod)
+    def _infer_module(name: str, mod: str) -> str:
+        nonlocal _infer_mod_fn
+        if _infer_mod_fn is None:
+            if "rebrew.library.identify" not in sys.modules:
+                bare = name.lstrip("_")
+                if not bare or bare.startswith(("FUN_", "sub_", "fcn.", "LAB_", "DAT_", "UNK_")):
+                    return mod
+            from rebrew.library.identify import infer_module
+
+            _infer_mod_fn = infer_module
+        return _infer_mod_fn(name, mod)
 
     def _copied_ranges(target_cfg: ProjectConfig) -> list[tuple[int, int]]:
         if "rebrew.status.collect" not in sys.modules and "rebrew.status" not in sys.modules:
@@ -168,16 +173,21 @@ def collect_all(
 
         return postlink_copied_ranges(target_cfg)
 
-    def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-        if (
-            not copied
-            and "rebrew.status.collect" not in sys.modules
-            and "rebrew.status" not in sys.modules
-        ):
-            return False
-        from rebrew.status.collect import span_is_copied
+    _span_is_copied_fn: Any = None
 
-        return span_is_copied(va, size, copied)
+    def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
+        nonlocal _span_is_copied_fn
+        if _span_is_copied_fn is None:
+            if (
+                not copied
+                and "rebrew.status.collect" not in sys.modules
+                and "rebrew.status" not in sys.modules
+            ):
+                return False
+            from rebrew.status.collect import span_is_copied
+
+            _span_is_copied_fn = span_is_copied
+        return _span_is_copied_fn(va, size, copied)
 
     def _find_built_image(
         root: Path, binary_name: str, explicit: Path | None = None

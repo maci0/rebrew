@@ -42,7 +42,15 @@ lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
 logger = logging.getLogger(__name__)
 
 
-_stdout_console = make_stdout_console()
+_stdout_console: Any = None
+
+
+def _get_stdout_console() -> Any:
+    global _stdout_console
+    if _stdout_console is None:
+        _stdout_console = make_stdout_console()
+    return _stdout_console
+
 
 _SKILLS_DIR = Path(__file__).parent / "agent-skills"
 
@@ -67,7 +75,8 @@ def read_skill_md(path: Path) -> str:
     directory and frontmatter spellings of the same name, which then fail
     every equality comparison against the other side.
     """
-    return unicodedata.normalize("NFC", path.read_text(encoding="utf-8-sig"))
+    text = path.read_text(encoding="utf-8-sig")
+    return text if text.isascii() else unicodedata.normalize("NFC", text)
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -77,7 +86,8 @@ def parse_frontmatter(text: str) -> dict[str, str]:
     Block strings are stripped of trailing whitespace for display.  Values
     are normalized to NFC so every consumer compares one spelling.
     """
-    m = _FRONTMATTER_RE.match(unicodedata.normalize("NFC", text))
+    normalized = text if text.isascii() else unicodedata.normalize("NFC", text)
+    m = _FRONTMATTER_RE.match(normalized)
     if not m:
         return {}
     result: dict[str, str] = {}
@@ -112,7 +122,8 @@ def safe_skill_name(name: str) -> str:
     or its parent, so it is refused; a leading dot followed by other characters
     (``.evil``) is a valid in-directory component and is kept.
     """
-    safe = _SAFE_SKILL_NAME_RE.sub("-", unicodedata.normalize("NFC", name)).strip("-")
+    folded = name if name.isascii() else unicodedata.normalize("NFC", name)
+    safe = _SAFE_SKILL_NAME_RE.sub("-", folded).strip("-")
     if not safe or not safe.strip("."):
         return ""
     return safe
@@ -129,7 +140,10 @@ def _scan_skills_dir(skills_dir: Path, origin: str = "packaged") -> list[dict[st
             continue
         text = read_skill_md(skill_md)
         fm = parse_frontmatter(text)
-        name = fm.get("name") or unicodedata.normalize("NFC", skill_dir.name)
+        dir_name = skill_dir.name
+        name = fm.get("name") or (
+            dir_name if dir_name.isascii() else unicodedata.normalize("NFC", dir_name)
+        )
         description = fm.get("description", "")
         # First sentence, not first period: "rebrew init" triggers contain ".".
         first = _FIRST_SENTENCE_RE.split(description, maxsplit=1)[0]
@@ -228,14 +242,15 @@ def _find_skill(name: str) -> Path | None:
     ``iterdir`` pass, not a full frontmatter scan.
     """
     roots = [r for r in (user_skills_dir(), _SKILLS_DIR) if r is not None]
-    want = unicodedata.normalize("NFC", name)
+    want = name if name.isascii() else unicodedata.normalize("NFC", name)
     for root in roots:
         for skill_dir in sorted(root.iterdir()) if root.is_dir() else []:
             skill_md = skill_dir / "SKILL.md"
             if not skill_md.is_file():
                 continue
             # Match by directory name or frontmatter name
-            if unicodedata.normalize("NFC", skill_dir.name) == want:
+            dir_name = skill_dir.name
+            if (dir_name if dir_name.isascii() else unicodedata.normalize("NFC", dir_name)) == want:
                 return skill_md
             text = read_skill_md(skill_md)
             fm = parse_frontmatter(text)
@@ -307,7 +322,7 @@ def list_skills(
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
         table.add_row(name, s["first_line"] or truncate_text(s["description"], 80))
-    _stdout_console.print(table)
+    _get_stdout_console().print(table)
 
 
 @app.command(
@@ -353,7 +368,7 @@ def show_skill(
     try:
         from rich.markdown import Markdown
 
-        _stdout_console.print(Markdown(text))
+        _get_stdout_console().print(Markdown(text))
     except Exception as exc:
         logger.debug("markdown render failed: %s", exc)
         print(text, end="")
