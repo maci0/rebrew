@@ -3718,6 +3718,77 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_data_list, json_mode=True)
         return True
 
+    if cmd == "data" and rest and rest[0] == "bss":
+        sub = rest[1:]
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--json":
+                json_output = True
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_data_bss() -> None:
+            cfg_mod = _import_mod("rebrew.config")
+            try:
+                cfg = cfg_mod.load_config(target=target)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                _fast_write_error("config_error", str(exc))
+                sys.exit(2)
+            bl_mod = _import_mod("rebrew.formats.binary_loader")
+            disc_mod = _import_mod("rebrew.source.discovery")
+            scan_mod = _import_mod("rebrew.data.scan")
+            utils_mod = _import_mod("rebrew.utils")
+            src_dir = cfg.reversed_dir
+            bin_path = cfg.target_binary
+            bin_exists = bin_path is not None and bin_path.exists()
+            with bl_mod.cache_pe_layouts():
+                tree = disc_mod.scan_files(src_dir) if src_dir.exists() else []
+                scan = scan_mod.scan_globals(src_dir, cfg=cfg, scanned=tree)
+                sections: dict[str, dict[str, Any]] = {}
+                if bin_exists and bin_path is not None:
+                    try:
+                        sec_mod = _import_mod("rebrew.binary.sections")
+                        bin_info = bl_mod.load_binary(bin_path)
+                        sections = sec_mod.sections_from_info(bin_info)
+                    except (ImportError, OSError, KeyError, ValueError) as exc:
+                        utils_mod.console.print(
+                            f"[yellow]warning:[/yellow] cannot read sections from "
+                            f"{utils_mod.untrusted_ident(bin_path)} ({utils_mod.untrusted_ident(exc)}); "
+                            "global sections, the out-of-range VA check and the BSS layout "
+                            "report are omitted"
+                        )
+                        sections = {}
+                    scan_mod.enrich_with_sections(scan, sections)
+                    if any(s.get("va") is not None and s.get("size") for s in sections.values()):
+                        out_of_range = [
+                            (name, g.va)
+                            for name, g in scan.globals.items()
+                            if g.has_address and not g.section
+                        ]
+                        if out_of_range:
+                            utils_mod.console.print(
+                                f"[yellow]warning:[/yellow] {len(out_of_range)} annotated global(s) "
+                                "fall outside every PE section range: "
+                                + ", ".join(
+                                    f"{utils_mod.untrusted_ident(n)}@0x{va:x}"
+                                    for n, va in out_of_range[:8]
+                                )
+                            )
+                bss_report = scan_mod.verify_bss_layout(scan, sections)
+                _fast_json_print(bss_report.to_dict())
+
+        _run_fast_callable(_run_data_bss, json_mode=True)
+        return True
+
     if cmd == "doctor":
         json_output = False
         target = None
