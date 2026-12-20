@@ -915,8 +915,27 @@ def _role_file_record(raw: Any) -> dict[str, Any] | None:
     if type(v0) is not int or type(v1) is not int or type(v2) is not int or type(v3) is not int:
         return None
     facts = raw.get("facts")
-    if not _usable_role_facts(facts):
+    if type(facts) is not dict:
         return None
+    apply = facts.get("apply")
+    if (
+        type(apply) is not bool
+        or type(facts.get("header")) is not bool
+        or type(facts.get("fname")) is not str
+        or type(facts.get("bindings")) is not list
+        or type(facts.get("externs")) is not list
+    ):
+        return None
+    if apply:
+        roles = facts.get("roles")
+        if type(roles) is not list or len(roles) != 3:
+            return None
+        for part in roles:
+            if type(part) is not list:
+                return None
+            for name in part:
+                if type(name) is not str:
+                    return None
     return raw
 
 
@@ -1231,9 +1250,18 @@ def _apply_scan_file_facts(
         return
     raw_fname = facts["fname"]
     fname = raw_fname if type(raw_fname) is str else str(raw_fname)
-    if not raw_bindings:
-        # Fast path: no data bindings in this file, so skip building
-        # intermediate _CachedExtern objects and annotated_names sets.
+    has_data_b = False
+    if raw_bindings:
+        for _rb in raw_bindings:
+            if type(_rb) is dict and _rb.get("data"):
+                has_data_b = True
+                break
+    if not has_data_b:
+        # Fast path: no data bindings in this file (function-only bindings are
+        # ignored by _bind_stored_data_rows), so skip _CachedBinding,
+        # _CachedExtern, annotated_names, and target_scope entirely.
+        if not raw_externs:
+            return
         if len(raw_externs) == 1:
             row0 = raw_externs[0]
             if type(row0) is dict:
@@ -1508,6 +1536,10 @@ def scan_globals(
             role_files_snapshot = dict(role_cache["files"])
         role_files_get = role_files_snapshot.get
     dir_cache: dict[str, str] = {}
+    by_key_get = by_key.get
+    by_name_get = by_name.get
+    type_by_name_get = type_by_name.get
+    seen_externs: dict[str, str] = {}
     try:
         for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
             fact_key, file_stamp = _fast_path_key_and_stamp(cfile, dir_cache)
@@ -1571,14 +1603,82 @@ def scan_globals(
                 recorded_facts[fact_key] = facts
             if facts.get("header") and type(facts.get("fname")) is str:
                 header_files.add(facts["fname"])
-            if data_annotation_files is not None:
-                raw_b = facts.get("bindings")
-                if raw_b:
-                    for row in raw_b:
-                        if type(row) is dict and row.get("data"):
-                            data_annotation_files.append(cfile)
-                            break
+            raw_b = facts.get("bindings")
+            has_data_b = False
+            if raw_b:
+                for row in raw_b:
+                    if type(row) is dict and row.get("data"):
+                        has_data_b = True
+                        break
+            if has_data_b and data_annotation_files is not None:
+                data_annotation_files.append(cfile)
             if not facts["apply"]:
+                continue
+            if not has_data_b:
+                raw_e = facts["externs"]
+                if not raw_e:
+                    continue
+                raw_fn = facts["fname"]
+                fn = raw_fn if type(raw_fn) is str else str(raw_fn)
+                if len(raw_e) == 1:
+                    row0 = raw_e[0]
+                    if type(row0) is dict:
+                        ev_n0 = row0.get("name")
+                        ev_t0 = row0.get("type")
+                        ev_name = ev_n0 if type(ev_n0) is str else str(ev_n0 or "")
+                        ev_type = ev_t0 if type(ev_t0) is str else str(ev_t0 or "")
+                        ekey = (ev_name, None)
+                        ent = by_key_get(ekey)
+                        if ent is None:
+                            ent = by_name_get(ev_name)
+                        if ent is None:
+                            ent = GlobalEntry(name=ev_name, type_str=ev_type)
+                            _remember(ent, ekey)
+                        ent_decl = ent._declared
+                        if fn not in ent_decl:
+                            ent_decl.add(fn)
+                            ent.declared_in.append(fn)
+                        if ev_type:
+                            tb = type_by_name_get(ev_name)
+                            if tb is not None:
+                                lst = tb.get(ev_type)
+                                if lst is not None:
+                                    lst.append(fn)
+                                else:
+                                    tb[ev_type] = [fn]
+                            else:
+                                type_by_name[ev_name][ev_type].append(fn)
+                    continue
+                seen_externs.clear()
+                for row in raw_e:
+                    if type(row) is dict:
+                        ev_nr = row.get("name")
+                        ev_tr = row.get("type")
+                        seen_externs[ev_nr if type(ev_nr) is str else str(ev_nr or "")] = (
+                            ev_tr if type(ev_tr) is str else str(ev_tr or "")
+                        )
+                for ev_name, ev_type in seen_externs.items():
+                    ekey = (ev_name, None)
+                    ent = by_key_get(ekey)
+                    if ent is None:
+                        ent = by_name_get(ev_name)
+                    if ent is None:
+                        ent = GlobalEntry(name=ev_name, type_str=ev_type)
+                        _remember(ent, ekey)
+                    ent_decl = ent._declared
+                    if fn not in ent_decl:
+                        ent_decl.add(fn)
+                        ent.declared_in.append(fn)
+                    if ev_type:
+                        tb = type_by_name_get(ev_name)
+                        if tb is not None:
+                            lst = tb.get(ev_type)
+                            if lst is not None:
+                                lst.append(fn)
+                            else:
+                                tb[ev_type] = [fn]
+                        else:
+                            type_by_name[ev_name][ev_type].append(fn)
                 continue
             _apply_scan_file_facts(
                 facts,
