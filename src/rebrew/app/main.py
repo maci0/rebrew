@@ -2521,8 +2521,13 @@ def _fast_cmake_sources_dry_run(var: str, target: str | None) -> bool:
     return True
 
 
-def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> bool:
-    """Run ``rebrew build cmake-flags --dry-run`` without importing ``typer`` or ``rebrew.cli``."""
+def _fast_cmake_flags_dry_run(
+    cmake_target: str | None,
+    target: str | None,
+    *,
+    output_path: str | None = None,
+) -> bool:
+    """Run ``rebrew build cmake-flags`` without importing ``typer`` or ``rebrew.cli``."""
     import hashlib
 
     cf_mod = _import_mod("rebrew.buildsys.cmake_flags_collect")
@@ -2538,6 +2543,28 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
         source_strs = iter_source_strs(cfg.reversed_dir, cfg)
     except Exception:
         return False
+
+    def _finish_cmake_flags(text: str, n_files: int | None = None) -> bool:
+        if output_path is None:
+            print(text)
+            return True
+        from pathlib import Path
+
+        utils_mod = _import_mod("rebrew.utils")
+        utils_mod.atomic_write_text(Path(output_path), text)
+        count = (
+            n_files
+            if n_files is not None
+            else (
+                text.count("APPEND_STRING\n    PROPERTY COMPILE_FLAGS ")
+                if cmake_target is not None
+                else text.count('set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/')
+            )
+        )
+        utils_mod.console.print(
+            f"[green]cmake-flags:[/green] wrote {output_path} ({count} source files)"
+        )
+        return True
 
     cache_path: Any = None
     cache_key: dict[str, Any] | None = None
@@ -2565,8 +2592,7 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
             cache_path = cfg.root / ".rebrew" / "metadata-doc" / f"cmake-flags.{slug}.json"
             cached_text = _cmake_cache_hit(cache_path, cache_key)
             if cached_text is not None:
-                print(cached_text)
-                return True
+                return _finish_cmake_flags(cached_text)
 
     unindexed: list[str] = []
     try:
@@ -2588,8 +2614,7 @@ def _fast_cmake_flags_dry_run(cmake_target: str | None, target: str | None) -> b
     text = cf_mod.render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
     if cache_path is not None and cache_key is not None:
         _cmake_cache_write(cache_path, cache_key, unindexed, text)
-    print(text)
-    return True
+    return _finish_cmake_flags(text, n_files=len(emit))
 
 
 def _fast_payload_cache_hit(cache_path: Any, key: dict[str, Any]) -> dict[str, Any] | None:
@@ -3491,10 +3516,13 @@ def _fast_dispatch(argv: list[str]) -> bool:
 
         def _run_cmake_flags() -> None:
             if (
-                dry_run
-                and not json_output
+                not json_output
                 and sources_file_str is None
-                and _fast_cmake_flags_dry_run(cmake_target, target)
+                and _fast_cmake_flags_dry_run(
+                    cmake_target,
+                    target,
+                    output_path=None if dry_run else output_str,
+                )
             ):
                 return
             from pathlib import Path
