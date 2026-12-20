@@ -2010,7 +2010,7 @@ def _fast_prepare_run() -> None:
     # ``-v``/``-q`` cannot appear here (the fast scanner rejects them), so
     # the defaults apply, including ``REBREW_LOG_LEVEL``.
     with contextlib.suppress(Exception):
-        _import_mod("rebrew.cli").configure_logging()
+        _import_mod("rebrew.cli_logging").configure_logging()
     constants = sys.modules.get("rebrew.config.constants")
     if constants is None:
         try:
