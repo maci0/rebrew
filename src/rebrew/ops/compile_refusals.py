@@ -152,6 +152,7 @@ def retained_compile_refusal(cfg: Any, sources: Iterable[Path]) -> None:
     # many TUs share a parent, so resolve once per (parent, flags) pair.
     flag_sets = (cfg.cflags, *cfg.cflags_presets.values())
     dirs_by_parent_flags: dict[tuple[Path, str], tuple[str, ...]] = {}
+    checked_items: set[str] = set()
     root = Path(cfg.root)
     for source in source_list:
         parent = source.parent
@@ -164,10 +165,13 @@ def retained_compile_refusal(cfg: Any, sources: Iterable[Path]) -> None:
                 )
                 dirs_by_parent_flags[key] = items
             for item in items:
+                if item in checked_items:
+                    continue
                 if "\\" in item or not resolved_path(Path(item)).is_relative_to(root):
                     raise invalid_request(
                         "compiler include directory escapes the retained snapshot"
                     )
+                checked_items.add(item)
     remote_header_refusal(cfg, source_list)
 
 

@@ -22,14 +22,14 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.catalog import cached_function_list
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
     require_config,
 )
-lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import target_module
 lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings

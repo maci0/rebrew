@@ -57,6 +57,11 @@ def rewrite_diff(path: Path, root: Path, before: str, after: str) -> str:
     )
 
 
+_MISSING_COMPARISON_STATUSES = frozenset(
+    {"SKIPPED", "NOT_RUN", "EXTRACT_ERROR", "COMPILE_ERROR", "ERROR"}
+)
+
+
 def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dict[str, Any]]:
     measurements = {}
     for source in sources:
@@ -100,13 +105,9 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                     # nothing. Other targets' rows must not stand in.
                     raise ValueError(f"target {target} returned no comparison results")
                 for row in rows:
-                    if row["status"] in {
-                        "SKIPPED",
-                        "NOT_RUN",
-                        "EXTRACT_ERROR",
-                        "COMPILE_ERROR",
-                        "ERROR",
-                    } or not isinstance(row.get("object_evidence"), dict):
+                    if row["status"] in _MISSING_COMPARISON_STATUSES or not isinstance(
+                        row.get("object_evidence"), dict
+                    ):
                         raise ValueError("missing comparison")
                     parsed_va = try_parse_int(row["va"], base=16)
                     if parsed_va is None or parsed_va < 0:
@@ -115,19 +116,17 @@ def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dic
                     if identity in measurements:
                         raise ValueError("duplicate comparison")
                     measurements[identity] = {
-                        field: row[field]
-                        for field in (
-                            "symbol",
-                            "status",
-                            "size",
-                            "obj_size",
-                            "match_count",
-                            "total",
-                            "reloc_count",
-                            "mismatches",
-                            "object_evidence",
-                        )
-                    } | {"relocation_bindings": row.get("relocation_bindings")}
+                        "symbol": row["symbol"],
+                        "status": row["status"],
+                        "size": row["size"],
+                        "obj_size": row["obj_size"],
+                        "match_count": row["match_count"],
+                        "total": row["total"],
+                        "reloc_count": row["reloc_count"],
+                        "mismatches": row["mismatches"],
+                        "object_evidence": row["object_evidence"],
+                        "relocation_bindings": row.get("relocation_bindings"),
+                    }
                     saw_comparison = True
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(

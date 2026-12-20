@@ -4,9 +4,9 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import RootOption
+lazy from rebrew.cli import (
     CACHE_STATS_FIELDS,
-    RootOption,
     confirm_abort,
     console,
     error_exit,

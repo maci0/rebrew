@@ -158,10 +158,13 @@ def main(
         error_exit("--cmake-target must be a CMake build target name", json_mode=json_output)
     requested: dict[str, Path] = {}
     if sources_file is not None:
+        root = cfg.root
         for line in sources_file.read_text(encoding="utf-8-sig").splitlines():
             rel = config_path(line.strip()).as_posix()
-            if rel and (cfg.root / rel).is_file():
-                requested[rel] = (cfg.root / rel).resolve()
+            if rel:
+                candidate = root / rel
+                if candidate.is_file():
+                    requested[rel] = candidate.resolve()
     selected_str = {os.fspath(p) for p in requested.values()} if sources_file is not None else None
     files_str, problems, notes = _collect_str(cfg, cfg.module, source_paths_str=selected_str)
 
