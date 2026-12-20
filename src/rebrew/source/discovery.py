@@ -108,13 +108,15 @@ def dir_is_excluded(name: str) -> bool:
     return name.casefold() in _EXCLUDE_DIRS_FOLDED
 
 
+_OS_SEP = os.sep
+_OS_ALTSEP = os.altsep
+
+
 def _str_basename(path_str: str) -> str:
     """Return the final path component of *path_str* without building a ``Path``."""
-    sep = os.sep
-    idx = path_str.rfind(sep)
-    altsep = os.altsep
-    if altsep:
-        alt_idx = path_str.rfind(altsep)
+    idx = path_str.rfind(_OS_SEP)
+    if _OS_ALTSEP:
+        alt_idx = path_str.rfind(_OS_ALTSEP)
         idx = max(idx, alt_idx)
     return path_str[idx + 1 :] if idx >= 0 else path_str
 

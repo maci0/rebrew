@@ -607,6 +607,10 @@ def load_data(
                     else:
                         fb.append((module, va, entry))
 
+    tree_scanned: Sequence[str | Path] | None = tree
+    if tree and type(tree[0]) is not str:
+        fspath = _os.fspath
+        tree_scanned = [fspath(p) for p in tree]
     if source_bindings is not None:
         for cfile, entries in source_bindings:
             if not entries:
@@ -618,7 +622,7 @@ def load_data(
         unindexed: list[str] = []
         data_kinds = DATA_KINDS
         source_vas_add = source_vas.add
-        for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree):
+        for cfile_str in iter_source_strs(src_dir, cfg, scanned=tree_scanned):
             res_parent_str, fname = _resolved_parent_str(cfile_str, dir_cache)
             fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
             meta_rel = (
@@ -807,7 +811,7 @@ def load_data(
     # at the same VA must not replace this target's function.
     from rebrew.source.discovery import iter_library_header_strs
 
-    lib_headers = iter_library_header_strs(src_dir, cfg, scanned=tree)
+    lib_headers = iter_library_header_strs(src_dir, cfg, scanned=tree_scanned)
     if lib_headers:
         for hfile_str in lib_headers:
             res_parent_str, fname = _resolved_parent_str(hfile_str, dir_cache)
