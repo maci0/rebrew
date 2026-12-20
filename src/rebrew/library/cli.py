@@ -94,7 +94,9 @@ def headers_cmd(
         # metadata mapping can dwarf that subset.
         library_entries = [
             ((module, va), row)
-            for (module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            for (module, va), row in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items()
             if row.get("kind") == "LIBRARY" and row.get("file")
         ]
         for (module, va), row in sorted(library_entries, key=lambda item: item[0]):
@@ -220,7 +222,7 @@ def bind_source_cmd(
     store = metadata_store(cfg.metadata_dir / METADATA_FILENAME)
     digest = store.digest()
     target_module_name = preset_module_key(target_module(cfg))
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     known = any(
         entry.va == address and preset_module_key(entry.module or "") == target_module_name
         for header in iter_library_headers(cfg.reversed_dir, cfg)

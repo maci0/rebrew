@@ -302,7 +302,7 @@ def load_target_functions(cfg: ProjectConfig) -> list[TargetFunction]:
     by_va: dict[int, tuple[int, str]] = {}
 
     # 1. Seed from rebrew-functions.toml metadata rows for this target module.
-    meta = load_metadata(cfg.metadata_dir, deepcopy=False)
+    meta = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for (mod, va), entry in meta.items():
         if mod != cfg.module:
             continue
@@ -699,7 +699,7 @@ def apply_library_matches(
 
     Returns ``(applied_count, skipped_existing_count)``.
     """
-    existing = load_metadata(cfg.metadata_dir, deepcopy=False)
+    existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     module = cfg.module
     updates: list[dict[str, Any]] = []
     skipped_existing = 0

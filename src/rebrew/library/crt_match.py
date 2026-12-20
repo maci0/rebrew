@@ -912,7 +912,7 @@ def main(
         # resolve the module and rewrote the whole store).
         from rebrew.metadata.functions import load_metadata, set_fields_batch
 
-        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
         best_by_va = best_matches_by_va(matches)
 
         batch: list[dict[str, Any]] = []
