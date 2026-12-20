@@ -1570,9 +1570,9 @@ def _walk_include_path_checked(
     candidate = base_candidate
     call_cache = _CALL_DIR_CACHE.get()
     rp_cache = _CALL_REALPATH_CACHE.get()
-    in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
     fresh = _CALL_FRESH_LISTING.get()
     walk_cache = _CALL_WALK_RESULT_CACHE.get() if not fresh else None
+    in_scope: bool | None = None
     parts_key = parts if type(parts) is tuple else tuple(parts)
     walk_key = (base_candidate, parts_key)
     st: os.stat_result | None
@@ -1598,15 +1598,19 @@ def _walk_include_path_checked(
         try:
             directory_st = os.stat(candidate)  # ruff: ignore[os-stat] -- include-walk hot path
         except FileNotFoundError, NotADirectoryError:
-            if can_cache_walk and not in_scope and walk_cache is not None:
-                with _CALL_WALK_CACHE_LOCK:
-                    walk_cache[walk_key] = None
+            if can_cache_walk and walk_cache is not None:
+                in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+                if not in_scope:
+                    with _CALL_WALK_CACHE_LOCK:
+                        walk_cache[walk_key] = None
             return None
         if (directory_st.st_mode & 0o170000) != 0o040000:
             return None
         st = directory_st
-        if can_cache_walk and in_scope and is_racy_stat(st.st_mtime_ns):
-            can_cache_walk = False
+        if can_cache_walk:
+            in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+            if in_scope and is_racy_stat(st.st_mtime_ns):
+                can_cache_walk = False
     all_canonical = rp_cache is not None
     last = len(parts) - 1
     for index, part in enumerate(parts):
@@ -1674,8 +1678,11 @@ def _walk_include_path_checked(
         fmt = st.st_mode & 0o170000
         if fmt != (0o100000 if index == last else 0o040000):
             return None
-        if can_cache_walk and in_scope and is_racy_stat(st.st_mtime_ns):
-            can_cache_walk = False
+        if can_cache_walk:
+            if in_scope is None:
+                in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+            if in_scope and is_racy_stat(st.st_mtime_ns):
+                can_cache_walk = False
         candidate = child
     if all_canonical and rp_cache is not None:
         if real_base is None:
@@ -2101,15 +2108,23 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
     memo key nor a reached-header stat sees it. Nested quoted includes use
     the winning spelling and can also search its canonical parent.
     """
-    token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
-    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    call_cache = _CALL_DIR_CACHE.get()
+    if call_cache is None:
+        call_cache = {}
+        token = _CALL_DIR_CACHE.set(call_cache)
+    else:
+        token = None
+    rp_cache = _CALL_REALPATH_CACHE.get()
+    if rp_cache is None:
+        rp_cache = {}
+        rp_token = _CALL_REALPATH_CACHE.set(rp_cache)
+    else:
+        rp_token = None
     # On POSIX, _DIR_INDEX validates (dev, ino, mtime_ns, ctime_ns, size) with
     # mtime+ctime racy guards — any create, delete, rename, or utime-restore
     # moves ctime_ns and forces a fresh scandir. Non-POSIX keeps fresh re-lists.
     fresh_token = _CALL_FRESH_LISTING.set(True) if os.name != "posix" else None
     try:
-        call_cache = _CALL_DIR_CACHE.get()
-        rp_cache = _CALL_REALPATH_CACHE.get()
         # Local per-call caches of directory listings and canonical-base flags so
         # relative include probes (both single- and multi-component) avoid repeated
         # Path, ContextVar, lock, and _walk_include_path_checked overhead.
