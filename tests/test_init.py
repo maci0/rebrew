@@ -977,7 +977,7 @@ class TestInitAgentSkills:
         lock. Concurrent lint scaffold checks that share the memo must still
         get a coherent copy with the build outside it.
         """
-        import rebrew.init as init_mod
+        import rebrew.init_skills as init_mod
 
         monkeypatch.setattr(init_mod, "_PACKAGED_SKILL_CACHE", None)
         held_during_read: list[bool] = []
@@ -999,7 +999,8 @@ class TestInitAgentSkills:
         assert again is not files
 
     def test_agents_md_lists_every_packaged_skill(self) -> None:
-        from rebrew.init import _AGENT_SKILLS_SRC, _AGENTS_MD_TEMPLATE
+        from rebrew.init import _AGENTS_MD_TEMPLATE
+        from rebrew.init_skills import AGENT_SKILLS_SRC as _AGENT_SKILLS_SRC
 
         template = _AGENTS_MD_TEMPLATE.read_text(encoding="utf-8")
         table = template.split("## Agent Skills", 1)[1]
@@ -1018,7 +1019,7 @@ class TestInitAgentSkills:
         skills_dir = tmp_path / ".agents" / "skills"
         assert skills_dir.is_dir()
         subdirs = sorted(d.name for d in skills_dir.iterdir() if d.is_dir())
-        from rebrew.init import _AGENT_SKILLS_SRC
+        from rebrew.init_skills import AGENT_SKILLS_SRC as _AGENT_SKILLS_SRC
 
         expected = sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir())
         # >=5 passes if one skill stops copying but a stray dir appears;
@@ -1134,7 +1135,7 @@ def test_iter_skill_tree_files_warns_on_unresolvable_entry(
     """An entry whose resolve() fails is warned, not silently dropped."""
     import logging
 
-    from rebrew import init as init_mod
+    from rebrew import init_skills as init_mod
 
     root = tmp_path / "skill"
     root.mkdir()
@@ -1149,7 +1150,7 @@ def test_iter_skill_tree_files_warns_on_unresolvable_entry(
         return real_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(Path, "resolve", flaky_resolve)
-    with caplog.at_level(logging.WARNING, logger="rebrew.init"):
+    with caplog.at_level(logging.WARNING, logger="rebrew.init_skills"):
         found = init_mod._iter_skill_tree_files(root)
     assert bad not in found
     assert (root / "SKILL.md") in found

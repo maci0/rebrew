@@ -3685,7 +3685,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
             from pathlib import Path
 
             files_arg = [Path(f) for f in file_args] if file_args else None
-            _load_cmd_main("rebrew.lint")(
+            _load_cmd_main("rebrew.lint", "run_lint")(
                 fix=fix,
                 dry_run=dry_run,
                 quiet=quiet,

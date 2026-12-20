@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 39 (output/public surface byte-identical): `catalog/loaders.py` adds a racy-stat-safe slim JSON sidecar (`inventory-cache.<name>`, `>= 512 KiB`) shrinking `guild-copy`'s 5.46 MiB inventory to **231 KiB (24.2x smaller)** and cutting `read_function_structure` **4.04x min / 3.76x med** (14.87 to **3.68 ms**); `lint` splits Typer CLI wrappers into `lint/cli.py` and extracts `init_skills.py` so `rebrew.lint.run_lint` runs with zero `typer` / `rebrew.cli` / `init` imports (`guild:lint --json` 381.2 to **356.0 ms**, zero breaking public-surface changes).
+
 ## [6.172.0] - 2026-12-20
 
 - **Perf:** Wave 37 (output byte-identical): wired `omit_history=True` (`.nohist.json`, 14.26 vs 27.00 MiB) into 4 verified verification-only callers (`naming.py:374`, `catalog/inventory.py:109`, `coverage/db.py:509`, `source/units.py:213`), cutting `guild-copy` `status --json` peak RSS nearly in half (**191.6 to 98.1 MiB / -48.8%**); added `TestOmitHistorySidecar` coverage in `tests/test_metadata_doc.py`.

@@ -19,15 +19,18 @@ lazy from collections import Counter
 lazy from pathlib import Path
 lazy from typing import Any, override
 
-import typer
 lazy import msgspec
 lazy from rich.text import Text
 
-from rebrew.cli import AllTargetsOption, TargetOption, option_default
 lazy from rebrew.cli import EXIT_MISMATCH, all_targets_run, console, error_exit, json_print
+lazy from rebrew.cli import AllTargetsOption as AllTargetsOption
+lazy from rebrew.cli import TargetOption as TargetOption
+lazy from rebrew.cli import option_default as option_default
 lazy from rebrew.config import ProjectConfig, load_config
 lazy from rebrew.lint.cflags import RedundantFunctionCflags, RedundantPreset, drop_redundant_presets
 lazy from rebrew.lint.cflags import check_redundant_cflags as check_redundant_cflags
+lazy from rebrew.lint.cli import app as app
+lazy from rebrew.lint.cli import main as main
 lazy from rebrew.lint.metadata_rules import LintResult as LintResult
 lazy from rebrew.lint.metadata_rules import MissingSection as MissingSection
 lazy from rebrew.lint.metadata_rules import check_E001_kind as check_E001_kind
@@ -240,7 +243,7 @@ def _deserialize_lint_results(raw: list[Any]) -> list[LintResult]:
 
 
 def _check_W033_agent_scaffold(cfg: ProjectConfig) -> list[LintResult]:
-    from rebrew.init import agent_skill_files
+    from rebrew.init_skills import agent_skill_files
 
     return check_W033_agent_scaffold(cfg, skill_files_fn=agent_skill_files)
 
@@ -323,64 +326,24 @@ def _print_summary(results: list[LintResult]) -> None:
     console.print(table)
 
 
-app = typer.Typer(
-    help="Check C source bindings, metadata, and project conventions.",
-    rich_markup_mode="rich",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew lint\n\n"
-        "  rebrew lint src/game/foo.c --quiet\n\n"
-        "  rebrew lint --summary\n\n"
-        "  rebrew lint --fix --dry-run\n\n"
-        "  rebrew lint --json\n\n"
-        "[dim]Checks C bindings, dedicated metadata, compiler flags, project style, storage declarations, and scaffold drift. Optional ADDRESS comments bind the next definition; all identity/state stays in format-3 function metadata and format-2 data metadata. Unsupported inline state is diagnosed, not migrated.[/dim]\n\n"
-        "[bold]Fixes:[/bold]\n\n"
-        "  --fix removes redundant compiler flags and backfills known SECTION metadata. Preview with --dry-run; other findings require review.\n\n"
-        "[bold]Common findings:[/bold]\n\n"
-        "  E001: missing metadata identity or support purpose; E013: duplicate VA.\n\n"
-        "  E023: whole-function naked assembly instead of reconstructed C.\n\n"
-        "  W005: STUB without BLOCKER; W016: data without SECTION metadata.\n\n"
-        "  E024: unsupported inline state; W028: bound VA absent from function inventory.\n\n"
-        "  W029: redundant flags; W031: metadata schema/provenance problem.\n\n"
-        "  W033-W035: scaffold, file identity, or module drift.\n\n"
-    ),
-)
-
-
-@app.callback(invoke_without_command=True)
-def main(
-    fix: bool = typer.Option(
-        False,
-        "--fix",
-        help=("Remove redundant compiler flags and backfill SECTION metadata (W016)"),
-    ),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
-    quiet: bool = typer.Option(False, "--quiet", "-q", help="Only show errors, suppress warnings"),
-    pedantic: bool = typer.Option(
-        False,
-        "--pedantic",
-        help="Warn on functions that have not been renamed yet to a meaningful name",
-    ),
-    files: list[Path] | None = typer.Argument(
-        None, help="Specific files to check (defaults to all *.c in project)"
-    ),
-    summary: bool = typer.Option(
-        False, "--summary", help="Print status and binding-kind breakdown"
-    ),
-    warnings_as_errors: bool = typer.Option(
-        False, "--warnings-as-errors", help="Exit 1 for lint warnings as well as errors"
-    ),
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
-    target: str | None = TargetOption,
-    all_targets: bool = AllTargetsOption,
+def run_lint(
+    fix: bool = False,
+    dry_run: bool = False,
+    quiet: bool = False,
+    pedantic: bool = False,
+    files: list[Path] | None = None,
+    summary: bool = False,
+    warnings_as_errors: bool = False,
+    json_output: bool = False,
+    target: str | None = None,
+    all_targets: bool = False,
 ) -> None:
-    """Check C source bindings, metadata, and project conventions."""
-    all_targets = option_default(all_targets, False)
-    if all_targets_run(
+    """Check C source bindings, metadata, and project conventions (Typer-free)."""
+    if all_targets and all_targets_run(
         target=target,
         all_targets=all_targets,
         json_mode=json_output,
-        run_one=lambda n: main(
+        run_one=lambda n: run_lint(
             fix=fix,
             dry_run=dry_run,
             quiet=quiet,
@@ -1212,7 +1175,24 @@ def main(
             "warnings": warning_count,
             "files": files_out,
         }
-        json_print(output)
+        import json
+        import sys
+
+        if "rebrew.cli" in sys.modules:
+            json_print(output)
+        else:
+            try:
+                text = json.dumps(
+                    output,
+                    indent=2 if sys.stdout.isatty() else None,
+                    separators=None if sys.stdout.isatty() else (",", ":"),
+                    allow_nan=False,
+                )
+            except TypeError, ValueError:
+                json_print(output)
+            else:
+                sys.stdout.write(text + "\n")
+                sys.stdout.flush()
     else:
         pass_style = "green" if error_count == 0 else "red"
         err_style = "red" if error_count > 0 else ""
@@ -1323,7 +1303,9 @@ def main(
                     console.print(f"\n[green]Fixed:[/green] {'; '.join(parts)}")
 
     if error_count > 0 or (warnings_as_errors is True and warning_count > 0):
-        raise typer.Exit(code=EXIT_MISMATCH)
+        import sys
+
+        raise SystemExit(EXIT_MISMATCH if "rebrew.cli" in sys.modules else 1)
 
 
 if __debug__:
@@ -1421,9 +1403,9 @@ if __debug__:
 
 def main_entry() -> None:
     """Run the Typer CLI application."""
-    from rebrew.cli import run_standalone
+    from rebrew.lint.cli import main_entry as _cli_main_entry
 
-    run_standalone(main)
+    _cli_main_entry()
 
 
 if __name__ == "__main__":
