@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+## [6.178.0] - 2026-12-20
+
+- **Perf:** Waves 56–57 (`1x -> 100k` scaling, output/public surface byte-identical):
+  - `coverage/toml.py` adds a bounded simple-string cache, direct loops replacing `<genexpr>`, and an atomic streaming TOML writer (`_write_coverage_toml_stream`), cutting clean `100k` `rebrew coverage export` (101.99 MiB output) from 45,079 ms / 3,566 MiB to **22,093.3 ms / 1,060.0 MiB (2.04x faster, -2,506 MiB / -70.3% RSS)**, `1k` **2.26x** (1,605.1 to 710.9 ms), and `10k` **1.38x** (3,685.8 to 2,679.2 ms) (`80e900a5`, `69fd4694`).
+  - `metadata/lazydoc.py` adds a pure-C `text.find("\n[", pos)` `_segment` fast path and bulk `rendered_toml.loads(...)`, cutting `update_statuses_batch(10k, 50 updates)` from 2,166.0 to **1,301.9 ms (1.66x)** and `{deserialize}` from **10,042 to 4 calls** (`d129475f`).
+  - `compare/coff_reloc.py:build_name_to_va` (`include_data=False`, direct `name_to_va.get(...)`), `verify/cli.py:_library_header_rows` (`slim=True`, `kinds=frozenset({"LIBRARY"})`, `include_evidence=False`), and `function_providers.py:compiled_source_annotations` drop clean `100k` `verify_single` from 13,416 to **11,800.6 ms (-1,615 ms)**, `doctor @100k` from 9,941 to **8,772.0 ms (-1,169 ms)**, and eliminate `build_name_to_va` from `test_single @100k` top hotspots (`90d71e32`, `9594a9a5`).
+  - `app/main.py` adds zero-Typer/zero-Rich/zero-`tree_sitter` `_fast_dispatch` (`[F/F/F/F/T/F]`) for `rebrew data bss --json`: `1k` 440.0 to **254.4 ms (1.73x)**, `10k` 689.0 to **505.9 ms (1.36x)**, `100k` 3,058 to **2,906.5 ms** / **-14.2 MiB RSS** (`f6d012ff`).
+  - `orphans.py:find_orphans` switches to string discovery and direct miss tracking, cutting `100k` calls from **1,185,361 to 675,306 (-43.0%)** (`33bdeb27`).
+
 ## [6.177.0] - 2026-12-20
 
 - **Perf:** Milestone — all 14 benchmarked `guild-copy` CLI commands now run with `typer=F cli=F rich=F tree_sitter=F capstone=F httpx=F`, and 10/14 are `[FFFFFFF]` (only `sqlite3` remains on `doctor`, `status`, `lint`, and `library list`).
