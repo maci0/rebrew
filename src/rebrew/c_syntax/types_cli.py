@@ -185,7 +185,7 @@ def check(
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.c_syntax.type_metadata import check_types
     from rebrew.c_syntax.types import StructDef, check_struct, parse_structs
-    from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
+    from rebrew.source.discovery import iter_sources, scan_files
     from rebrew.utils import is_racy_stat
 
     _utf16_32_boms = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")
@@ -254,12 +254,8 @@ def check(
     if cache_dirty or (cached_files and len(next_cached_files) != len(cached_files)):
         _save_type_struct_cache(cache_path, next_cached_files)
     # Fold suffix case/NFD (discovery contract) so X.DEC.C is not missed on
-    # case-sensitive filesystems; files_with_ext already skips symlinks.
-    dec_files = [
-        p
-        for p in files_with_ext(cfg.reversed_dir, {".c"}, scanned=tree)
-        if p.name.casefold().endswith(".dec.c")
-    ]
+    # case-sensitive filesystems; skip symlinks to match files_with_ext.
+    dec_files = [p for p in tree if p.name.casefold().endswith(".dec.c") and not p.is_symlink()]
     evidence = collect_evidence(dec_files)
     findings: list[dict[str, Any]] = []
     if evidence:

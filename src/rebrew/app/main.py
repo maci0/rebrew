@@ -4048,6 +4048,108 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_skills_list_json, json_mode=True)
         return True
 
+    if cmd == "types" and rest and rest[0] == "check":
+        sub = rest[1:]
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--json":
+                json_output = True
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_types_check_json() -> None:
+            cfg_mod = _import_mod("rebrew.config")
+            try:
+                cfg = cfg_mod.load_config(target=target)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                _fast_write_error("config_error", str(exc))
+                sys.exit(2)
+            disc_mod = _import_mod("rebrew.source.discovery")
+            utils_mod = _import_mod("rebrew.utils")
+            tree = disc_mod.scan_files(cfg.reversed_dir)
+            if any(p.name.casefold().endswith(".dec.c") for p in tree):
+                _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                    compile_layouts=False, json_output=True, target=target
+                )
+                return
+            import msgspec
+
+            cache_path = cfg.metadata_dir / ".rebrew" / "type-structs.json"
+            try:
+                payload = msgspec.json.decode(cache_path.read_bytes())
+            except OSError, TypeError, ValueError:
+                payload = None
+            cached_files = (
+                payload.get("files")
+                if type(payload) is dict and payload.get("version") == 1
+                else None
+            )
+            if type(cached_files) is not dict or os.name != "posix":
+                _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                    compile_layouts=False, json_output=True, target=target
+                )
+                return
+            is_racy = utils_mod.is_racy_stat
+            lstat = os.lstat
+            seen_keys: set[str] = set()
+            struct_names: set[str] = set()
+            for raw_path in disc_mod.iter_source_strs(cfg.reversed_dir, cfg, scanned=tree):
+                try:
+                    lst = lstat(raw_path)
+                except OSError:
+                    _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                        compile_layouts=False, json_output=True, target=target
+                    )
+                    return
+                if (lst.st_mode & 0o170000) == 0o120000 or is_racy(lst.st_mtime_ns):
+                    _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                        compile_layouts=False, json_output=True, target=target
+                    )
+                    return
+                hit = cached_files.get(raw_path)
+                if type(hit) is not dict or hit.get("stamp") != [
+                    lst.st_mtime_ns,
+                    lst.st_size,
+                    lst.st_ino,
+                    lst.st_ctime_ns,
+                ]:
+                    _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                        compile_layouts=False, json_output=True, target=target
+                    )
+                    return
+                raw_structs = hit.get("structs")
+                if type(raw_structs) is not dict:
+                    _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                        compile_layouts=False, json_output=True, target=target
+                    )
+                    return
+                seen_keys.add(raw_path)
+                struct_names.update(raw_structs)
+            if len(seen_keys) != len(cached_files):
+                _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
+                    compile_layouts=False, json_output=True, target=target
+                )
+                return
+            tmeta_mod = _import_mod("rebrew.c_syntax.type_metadata")
+            bindings = tmeta_mod.check_types(cfg, compile_layouts=False)
+            _fast_json_print(
+                {"structs": len(struct_names), "findings": [], "type_findings": bindings}
+            )
+            if bindings:
+                sys.exit(1)
+
+        _run_fast_callable(_run_types_check_json, json_mode=True)
+        return True
+
     return False
 
 
