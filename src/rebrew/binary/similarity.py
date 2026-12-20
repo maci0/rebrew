@@ -292,12 +292,14 @@ def _best_matches(
         row_ar = row_ar_full[:n_rows]
         raw_max = block[row_ar, idx]
         # Floor is monotone, so an earlier column can only tie the raw argmax
-        # after 6-decimal flooring if it lies within 2e-6 of raw_max. Floor
-        # only those rare near-tie rows in full; floor the winning vector once.
-        # Bare floor (like ``_score_block``): round-then-floor lifts
-        # ``nextafter(95, 0)`` onto the ``>= 95`` bucket / ``--min-score`` cut.
-        tie_rows = np.flatnonzero(np.count_nonzero(block >= (raw_max[:, None] - 2e-6), axis=1) > 1)
+        # after 6-decimal flooring if it lies within 2e-6 of raw_max. Mask the
+        # winning entry below every valid score (>= 0.0) and check row maxima
+        # without allocating an (n_rows, n_b) boolean temporary; restore only
+        # when near-ties exist.
+        block[row_ar, idx] = -1.0
+        tie_rows = np.flatnonzero(block.max(axis=1) >= (raw_max - 2e-6))
         if tie_rows.size:
+            block[row_ar, idx] = raw_max
             sub = block[tie_rows]
             sub *= scale_f
             np.floor(sub, out=sub)
