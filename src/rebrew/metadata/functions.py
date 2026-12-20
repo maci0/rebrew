@@ -233,6 +233,7 @@ def load_metadata(
     *,
     deepcopy: bool = True,
     slim: bool = False,
+    omit_history: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Load ``rebrew-functions.toml`` and its ``.d/*.toml`` fragments from *directory*.
 
@@ -254,10 +255,16 @@ def load_metadata(
     ``.slim.json`` projection sidecar unless the full table is already warm
     in memory.
 
+    When *omit_history* is True (and *slim* is False), callers that need
+    ``verification`` but never read ``binding_history`` or ``status_history``
+    may be served from the on-demand ``.nohist.json`` projection sidecar
+    unless the full table is already warm in memory.
+
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
         deepcopy: Isolate the returned mapping from the process cache.
         slim: Allow reading the compact projection omitting ``verification``/``status_history``.
+        omit_history: Allow reading the on-demand projection omitting ``binding_history``/``status_history``.
 
     """
     dir_path = resolve_metadata_dir(directory)
@@ -276,6 +283,7 @@ def load_metadata(
         known_fields=_KNOWN_METADATA_FIELDS,
         resolved=True,
         slim=slim,
+        omit_history=omit_history,
     )
 
 

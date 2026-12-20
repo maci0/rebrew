@@ -2804,6 +2804,7 @@ def _validate_extra(source: Path) -> None:
             in {
                 "rebrew-functions.toml.json",
                 "rebrew-functions.toml.slim.json",
+                "rebrew-functions.toml.nohist.json",
                 "rebrew-data.toml.json",
             }
         ):

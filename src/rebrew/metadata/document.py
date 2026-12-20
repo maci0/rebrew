@@ -286,6 +286,8 @@ MetadataDocCache = dict[Path, tuple[MetadataDocFingerprint, dict[tuple[str, int]
 
 _SLIM_OMIT_FIELDS: frozenset[str] = frozenset({"verification", "status_history"})
 _SLIM_DOC_CACHE: MetadataDocCache = {}
+_NOHIST_OMIT_FIELDS: frozenset[str] = frozenset({"binding_history", "status_history"})
+_NOHIST_DOC_CACHE: MetadataDocCache = {}
 
 
 def pop_metadata_doc_cache(
@@ -305,17 +307,21 @@ def pop_metadata_doc_cache(
     global _METADATA_DOC_PUBLISH_SEQ
     sidecar = _doc_cache_file(path)
     slim_sidecar = _slim_doc_cache_file(path)
+    nohist_sidecar = _nohist_doc_cache_file(path)
     from rebrew.metadata.storage import digest_sidecar_path
 
     digest_sidecar = digest_sidecar_path(path)
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
         _SLIM_DOC_CACHE.pop(path, None)
+        _NOHIST_DOC_CACHE.pop(path, None)
         _WRITTEN_DOC_CACHES.pop(sidecar, None)
         _WRITTEN_DOC_CACHES.pop(slim_sidecar, None)
+        _WRITTEN_DOC_CACHES.pop(nohist_sidecar, None)
         _METADATA_DOC_PUBLISH_SEQ += 1
     sidecar.unlink(missing_ok=True)
     slim_sidecar.unlink(missing_ok=True)
+    nohist_sidecar.unlink(missing_ok=True)
     digest_sidecar.unlink(missing_ok=True)
 
 
@@ -360,9 +366,15 @@ def clear_metadata_doc_cache(
         # iteration`` (and can miss a just-published path's sidecar).
         paths = list(cache) if cold else []
         if cold:
-            paths += [p for p in _SLIM_DOC_CACHE if p not in cache]
+            seen_paths = set(paths)
+            for extra in (_SLIM_DOC_CACHE, _NOHIST_DOC_CACHE):
+                for p in extra:
+                    if p not in seen_paths:
+                        seen_paths.add(p)
+                        paths.append(p)
         cache.clear()
         _SLIM_DOC_CACHE.clear()
+        _NOHIST_DOC_CACHE.clear()
         _METADATA_DOC_PUBLISH_SEQ += 1
         if cold:
             from rebrew.metadata.storage import digest_sidecar_path
@@ -371,6 +383,7 @@ def clear_metadata_doc_cache(
                 for sidecar in (
                     _doc_cache_file(path),
                     _slim_doc_cache_file(path),
+                    _nohist_doc_cache_file(path),
                     digest_sidecar_path(path),
                 ):
                     _WRITTEN_DOC_CACHES.pop(sidecar, None)
@@ -407,6 +420,11 @@ def _doc_cache_file(path: Path) -> Path:
 def _slim_doc_cache_file(path: Path) -> Path:
     """Inventory-only projection sidecar omitting verification/history blobs."""
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.slim.json"
+
+
+def _nohist_doc_cache_file(path: Path) -> Path:
+    """On-demand projection sidecar omitting binding_history/status_history (keeps verification)."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.nohist.json"
 
 
 _KNOWN_FIELDS_SORTED_CACHE: dict[frozenset[str], list[str]] = {}
@@ -690,6 +708,68 @@ def _write_sidecar(cache_path: Path, token: list[Any], rows: list[Any], label: s
     return True
 
 
+def _write_projection_doc_cache(
+    path: Path,
+    fingerprint: Fingerprint,
+    known_fields: frozenset[str] | None,
+    result: dict[tuple[str, int], dict[str, Any]],
+    digest: str | None,
+    *,
+    cache_path: Path,
+    omit_a: str,
+    omit_b: str,
+    label: str,
+    token: list[Any] | None = None,
+    hdr_bytes: bytes | None = None,
+    pre_encoded_rows: bytes | None = None,
+) -> None:
+    """Write an ``RBM1`` projection sidecar omitting *omit_a* and *omit_b*."""
+    if digest is None or not _is_functions_store(path):
+        return
+    proj_rows: dict[tuple[str, int], dict[str, Any]] | None = None
+    for key, fields in result.items():
+        has_a = omit_a in fields
+        has_b = omit_b in fields
+        if has_a or has_b:
+            if proj_rows is None:
+                proj_rows = result.copy()
+            proj_fields = fields.copy()
+            if has_a:
+                del proj_fields[omit_a]
+            if has_b:
+                del proj_fields[omit_b]
+            proj_rows[key] = proj_fields
+    resolved_token = (
+        token if token is not None else _fingerprint_token(fingerprint, known_fields, digest)
+    )
+    resolved_hdr = (
+        hdr_bytes
+        if hdr_bytes is not None
+        else msgspec.json.encode([_DOC_CACHE_VERSION, resolved_token])
+    )
+    if proj_rows is None and pre_encoded_rows is not None:
+        rows_bytes = pre_encoded_rows
+    else:
+        target_rows = result if proj_rows is None else proj_rows
+        try:
+            rows_bytes = msgspec.msgpack.encode(target_rows)
+        except OverflowError, TypeError:
+            _write_sidecar(
+                cache_path,
+                resolved_token,
+                [(module, va, fields) for (module, va), fields in target_rows.items()],
+                label,
+            )
+            return
+    body = _MSGPACK_MAGIC + len(resolved_hdr).to_bytes(4, "little") + resolved_hdr + rows_bytes
+    try:
+        atomic_write_bytes(cache_path, body, durable=False)
+    except OSError as exc:
+        logger.debug("%s write skipped for %s: %s", label, cache_path, exc)
+        return
+    _record_written_sidecar(cache_path, resolved_token)
+
+
 def _write_slim_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
@@ -702,51 +782,48 @@ def _write_slim_doc_cache(
     pre_encoded_rows: bytes | None = None,
 ) -> None:
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
-    if digest is None or not _is_functions_store(path):
-        return
-    slim_rows: dict[tuple[str, int], dict[str, Any]] | None = None
-    for key, fields in result.items():
-        has_verif = "verification" in fields
-        has_hist = "status_history" in fields
-        if has_verif or has_hist:
-            if slim_rows is None:
-                slim_rows = result.copy()
-            slim_fields = fields.copy()
-            if has_verif:
-                del slim_fields["verification"]
-            if has_hist:
-                del slim_fields["status_history"]
-            slim_rows[key] = slim_fields
-    resolved_token = (
-        token if token is not None else _fingerprint_token(fingerprint, known_fields, digest)
+    _write_projection_doc_cache(
+        path,
+        fingerprint,
+        known_fields,
+        result,
+        digest,
+        cache_path=_slim_doc_cache_file(path),
+        omit_a="verification",
+        omit_b="status_history",
+        label="slim metadata doc cache",
+        token=token,
+        hdr_bytes=hdr_bytes,
+        pre_encoded_rows=pre_encoded_rows,
     )
-    cache_path = _slim_doc_cache_file(path)
-    resolved_hdr = (
-        hdr_bytes
-        if hdr_bytes is not None
-        else msgspec.json.encode([_DOC_CACHE_VERSION, resolved_token])
+
+
+def _write_nohist_doc_cache(
+    path: Path,
+    fingerprint: Fingerprint,
+    known_fields: frozenset[str] | None,
+    result: dict[tuple[str, int], dict[str, Any]],
+    digest: str | None = None,
+    *,
+    token: list[Any] | None = None,
+    hdr_bytes: bytes | None = None,
+    pre_encoded_rows: bytes | None = None,
+) -> None:
+    """Write the on-demand no-history projection sidecar for ``rebrew-functions.toml``."""
+    _write_projection_doc_cache(
+        path,
+        fingerprint,
+        known_fields,
+        result,
+        digest,
+        cache_path=_nohist_doc_cache_file(path),
+        omit_a="binding_history",
+        omit_b="status_history",
+        label="nohist metadata doc cache",
+        token=token,
+        hdr_bytes=hdr_bytes,
+        pre_encoded_rows=pre_encoded_rows,
     )
-    if slim_rows is None and pre_encoded_rows is not None:
-        rows_bytes = pre_encoded_rows
-    else:
-        target_rows = result if slim_rows is None else slim_rows
-        try:
-            rows_bytes = msgspec.msgpack.encode(target_rows)
-        except OverflowError, TypeError:
-            _write_sidecar(
-                cache_path,
-                resolved_token,
-                [(module, va, fields) for (module, va), fields in target_rows.items()],
-                "slim metadata doc cache",
-            )
-            return
-    body = _MSGPACK_MAGIC + len(resolved_hdr).to_bytes(4, "little") + resolved_hdr + rows_bytes
-    try:
-        atomic_write_bytes(cache_path, body, durable=False)
-    except OSError as exc:
-        logger.debug("slim metadata doc cache write skipped for %s: %s", cache_path, exc)
-        return
-    _record_written_sidecar(cache_path, resolved_token)
 
 
 def _write_doc_cache(
@@ -849,6 +926,7 @@ def load_metadata_doc(
     known_fields: frozenset[str] | None = None,
     resolved: bool = False,
     slim: bool = False,
+    omit_history: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     """Parse a qualified-key store into ``{(module, va): fields}``.
 
@@ -874,6 +952,12 @@ def load_metadata_doc(
     ``status_history`` may be answered from the compact ``.slim.json``
     projection sidecar (~6x smaller) unless the full table is already warm
     in memory.
+
+    When *omit_history* is True and *slim* is False (``rebrew-functions.toml``
+    only), callers that need ``verification`` but never read
+    ``binding_history`` or ``status_history`` may be answered from the
+    on-demand ``.nohist.json`` projection sidecar unless the full table is
+    already warm in memory.
     """
     if not resolved:
         # Not resolved_path: its memo keys on the leaf's lstat and misses a
@@ -914,6 +998,7 @@ def load_metadata_doc(
                 deepcopy=deepcopy,
                 known_fields=known_fields,
                 slim=slim,
+                omit_history=omit_history,
             )
     return _load_metadata_doc_in_scope(
         path,
@@ -924,6 +1009,7 @@ def load_metadata_doc(
         deepcopy=deepcopy,
         known_fields=known_fields,
         slim=slim,
+        omit_history=omit_history,
     )
 
 
@@ -937,6 +1023,7 @@ def _load_metadata_doc_in_scope(
     deepcopy: bool,
     known_fields: frozenset[str] | None,
     slim: bool,
+    omit_history: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
     try:
         current_fp = store.fingerprint()
@@ -986,7 +1073,8 @@ def _load_metadata_doc_in_scope(
     # reader.
     fields_key = _known_fields_key(known_fields)
     cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
-    use_slim: bool | None = None
+    want_nohist = omit_history and not slim
+    is_fn_store: bool | None = None
     with _METADATA_DOC_CACHE_LOCK:
         publish_seq = _METADATA_DOC_PUBLISH_SEQ
         cached = cache.get(path)
@@ -998,9 +1086,16 @@ def _load_metadata_doc_in_scope(
         if hit is None and slim:
             slim_cached = _SLIM_DOC_CACHE.get(path)
             if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
-                use_slim = _is_functions_store(path)
-                if use_slim:
+                is_fn_store = _is_functions_store(path)
+                if is_fn_store:
                     hit = slim_cached[1]
+        if hit is None and want_nohist:
+            nohist_cached = _NOHIST_DOC_CACHE.get(path)
+            if nohist_cached is not None and nohist_cached[0] == cache_key and digest is not None:
+                if is_fn_store is None:
+                    is_fn_store = _is_functions_store(path)
+                if is_fn_store:
+                    hit = nohist_cached[1]
     if hit is not None:
         # Deep copy outside the lock: callers mutate entries (merge
         # overlays, status promotion); aliasing would corrupt the cache,
@@ -1008,8 +1103,10 @@ def _load_metadata_doc_in_scope(
         # ``_METADATA_DOC_CACHE_LOCK`` across it starved verify/status
         # workers that share this memo (same shape as the TOML cache).
         return clone_plain(hit) if deepcopy else hit
-    if use_slim is None:
-        use_slim = slim and _is_functions_store(path)
+    if (slim or want_nohist) and is_fn_store is None:
+        is_fn_store = _is_functions_store(path)
+    use_slim = slim and bool(is_fn_store)
+    use_nohist = want_nohist and bool(is_fn_store)
     if use_slim:
         slim_result = _read_doc_cache(
             path,
@@ -1023,11 +1120,26 @@ def _load_metadata_doc_in_scope(
                 _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
             )
             return clone_plain(published) if deepcopy else published
+    elif use_nohist:
+        nohist_result = _read_doc_cache(
+            path,
+            current_fp,
+            known_fields,
+            digest,
+            cache_path=_nohist_doc_cache_file(path),
+        )
+        if nohist_result is not None:
+            published = _publish_doc_cache(
+                _NOHIST_DOC_CACHE, path, cache_key, digest, publish_seq, nohist_result
+            )
+            return clone_plain(published) if deepcopy else published
     result = _read_doc_cache(path, current_fp, known_fields, digest)
     if result is not None:
         published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
         if use_slim:
             _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
+        elif use_nohist:
+            _write_nohist_doc_cache(path, current_fp, known_fields, published, digest)
         return clone_plain(published) if deepcopy else published
     parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
 
@@ -1061,6 +1173,8 @@ def _load_metadata_doc_in_scope(
     published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
     if published is result:
         _write_doc_cache(path, current_fp, known_fields, result, digest)
+        if use_nohist:
+            _write_nohist_doc_cache(path, current_fp, known_fields, result, digest)
     # Deep copy for the same reason as the cache-hit path above.
     return clone_plain(published) if deepcopy else published
 
