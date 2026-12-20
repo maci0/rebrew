@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     EXIT_ERROR,
     EXIT_MISMATCH,
     SOURCE_HELP,
-    TargetOption,
     console,
     error_exit,
     json_print,

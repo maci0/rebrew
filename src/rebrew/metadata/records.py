@@ -114,6 +114,11 @@ def metadata_records(doc: Any, path: Path) -> Iterator[tuple[tuple[str, ...], An
 
     if not isinstance(doc, dict):
         raise MetadataStorageError(f"{name}: expected a table, got {type(doc).__name__}")
+    if depths is None and not is_functions:
+        for key, value in doc.items():
+            if key != "format":
+                yield (key,), value
+        return
     for key, value in doc.items():
         if key == "source" and is_functions:
             if not isinstance(value, dict):

@@ -133,6 +133,17 @@ class GhidraDataLabel:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> GhidraDataLabel:
         """Build from a Ghidra export dict. All fields have safe defaults."""
-        va = try_parse_int(d.get("va")) or 0
-        size = try_parse_int(d.get("size")) or 0
-        return cls(va, size, _coerce_str(d.get("label")), _coerce_state(d.get("state")))
+        raw_va = d.get("va")
+        va = raw_va if type(raw_va) is int else (try_parse_int(raw_va) or 0)
+        raw_size = d.get("size")
+        size = raw_size if type(raw_size) is int else (try_parse_int(raw_size) or 0)
+        raw_label = d.get("label")
+        raw_state = d.get("state")
+        return cls(
+            va,
+            size,
+            raw_label if isinstance(raw_label, str) else "",
+            raw_state
+            if isinstance(raw_state, str) and raw_state in GHIDRA_LABEL_STATES
+            else "data",
+        )
