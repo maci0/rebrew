@@ -485,13 +485,21 @@ def _segment_fast_x86_32_sim(
             bi1 = 0
             total1 = 0
             last_c = b""
+            prev_c = b""
             clen1 = 0
             rt1: int | None = None
             tk1 = 0
             bnds1: frozenset[int] = frozenset()
+            pclen1 = 0
+            prt1: int | None = None
+            ptk1 = 0
+            pbnds1: frozenset[int] = frozenset()
             last_uc = b""
+            prev_uc = b""
             last_ic = 0
+            prev_ic = 0
             last_gm_app: Any = None
+            prev_gm_app: Any = None
             last_sc = b""
             last_sr = -1
             sic1 = sg1 = sic2 = sg2 = 0
@@ -504,11 +512,20 @@ def _segment_fast_x86_32_sim(
 
             for ch in chunks:
                 if ch != last_c:
-                    info1 = cinfo_get(ch)
-                    if info1 is None:
-                        info1 = _chunk_info_x86_32(ch)
-                    clen1, rt1, tk1, bnds1 = info1
-                    last_c = ch
+                    if ch == prev_c:
+                        last_c, prev_c = prev_c, last_c
+                        clen1, pclen1 = pclen1, clen1
+                        rt1, prt1 = prt1, rt1
+                        tk1, ptk1 = ptk1, tk1
+                        bnds1, pbnds1 = pbnds1, bnds1
+                    else:
+                        info1 = cinfo_get(ch)
+                        if info1 is None:
+                            info1 = _chunk_info_x86_32(ch)
+                        prev_c = last_c
+                        pclen1, prt1, ptk1, pbnds1 = clen1, rt1, tk1, bnds1
+                        clen1, rt1, tk1, bnds1 = info1
+                        last_c = ch
                 end1 = pos1 + clen1
                 if rt1 is not None and rt1 < 0:
                     ok_1pass = False
@@ -565,12 +582,18 @@ def _segment_fast_x86_32_sim(
                         p_bi = -1
 
                 if ch != last_uc:
-                    c_hit = blk_get_1(ch)
-                    if c_hit is None:
-                        c_hit = _reg_cand(ch)
-                    last_ic, last_g = c_hit
-                    last_gm_app = member_appends_1[last_g]
-                    last_uc = ch
+                    if ch == prev_uc:
+                        last_uc, prev_uc = prev_uc, last_uc
+                        last_ic, prev_ic = prev_ic, last_ic
+                        last_gm_app, prev_gm_app = prev_gm_app, last_gm_app
+                    else:
+                        c_hit = blk_get_1(ch)
+                        if c_hit is None:
+                            c_hit = _reg_cand(ch)
+                        prev_uc, prev_ic, prev_gm_app = last_uc, last_ic, last_gm_app
+                        last_ic, last_g = c_hit
+                        last_gm_app = member_appends_1[last_g]
+                        last_uc = ch
                 last_gm_app(bi1)
                 total1 += last_ic
                 last_bi = bi1
@@ -629,13 +652,21 @@ def _segment_fast_x86_32_sim(
             bi1 = 0
             total1 = 0
             last_c = b""
+            prev_c = b""
             clen1 = 0
             rt1 = None
             tk1 = 0
             bnds1 = frozenset()
+            pclen1 = 0
+            prt1 = None
+            ptk1 = 0
+            pbnds1 = frozenset()
             last_uc = b""
+            prev_uc = b""
             last_ic = 0
+            prev_ic = 0
             last_g = -1
+            prev_g = -1
             last_sc = b""
             last_sr = -1
             sic1 = sg1 = sic2 = sg2 = 0
@@ -646,11 +677,20 @@ def _segment_fast_x86_32_sim(
 
             for ch in chunks:
                 if ch != last_c:
-                    info1 = cinfo_get(ch)
-                    if info1 is None:
-                        info1 = _chunk_info_x86_32(ch)
-                    clen1, rt1, tk1, bnds1 = info1
-                    last_c = ch
+                    if ch == prev_c:
+                        last_c, prev_c = prev_c, last_c
+                        clen1, pclen1 = pclen1, clen1
+                        rt1, prt1 = prt1, rt1
+                        tk1, ptk1 = ptk1, tk1
+                        bnds1, pbnds1 = pbnds1, bnds1
+                    else:
+                        info1 = cinfo_get(ch)
+                        if info1 is None:
+                            info1 = _chunk_info_x86_32(ch)
+                        prev_c = last_c
+                        pclen1, prt1, ptk1, pbnds1 = clen1, rt1, tk1, bnds1
+                        clen1, rt1, tk1, bnds1 = info1
+                        last_c = ch
                 end1 = pos1 + clen1
                 if rt1 is not None and rt1 < 0:
                     ok_1pass = False
@@ -707,11 +747,17 @@ def _segment_fast_x86_32_sim(
                         p_bi = -1
 
                 if ch != last_uc:
-                    c_hit = blk_get_1(ch)
-                    if c_hit is None:
-                        c_hit = _reg_tgt(ch)
-                    last_ic, last_g = c_hit
-                    last_uc = ch
+                    if ch == prev_uc:
+                        last_uc, prev_uc = prev_uc, last_uc
+                        last_ic, prev_ic = prev_ic, last_ic
+                        last_g, prev_g = prev_g, last_g
+                    else:
+                        c_hit = blk_get_1(ch)
+                        if c_hit is None:
+                            c_hit = _reg_tgt(ch)
+                        prev_uc, prev_ic, prev_g = last_uc, last_ic, last_g
+                        last_ic, last_g = c_hit
+                        last_uc = ch
                 go_app_1(last_g)
                 sz_app_1(last_ic)
                 total1 += last_ic

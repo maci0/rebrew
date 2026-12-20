@@ -2809,22 +2809,63 @@ def read_source_text(filepath: Path) -> tuple[str, str]:
     scan_globals).  A content-digest parse memo still re-reads every file;
     this layer skips the syscall+decode when the inode metadata is unchanged.
     """
-    resolved = resolved_path(filepath)
-    try:
-        st = resolved.stat()
-    except OSError:
-        # Fall through to a direct read so the caller's OSError path matches
-        # the pre-cache behaviour (missing file, permission, etc.).
-        data = filepath.read_bytes()
-        encoding = detect_source_encoding(data)
-        return data.decode(encoding, errors="replace"), encoding
-    memo_key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    # A fresh file may sit on a coarse stat tick: an equal-size rewrite then
-    # shares this key while its bytes differ, so no memo entry is trusted
-    # inside the window (git's racily-clean rule) and none is published
-    # under a fresh stat either — the next call re-reads until the file
-    # ages out.  Outside the window the stat key is trusted, as before.
-    racy = is_racy_stat(st.st_mtime_ns)
+    resolved_str = ""
+    st: os.stat_result | None = None
+    racy = False
+    if os.name == "posix" and type(filepath) is _CONCRETE_PATH_TYPE:
+        raw = os.fspath(filepath)
+        if raw.startswith("/") and "//" not in raw and (not raw.endswith("/") or len(raw) == 1):
+            try:
+                st_l = os.lstat(raw)
+            except OSError:
+                data = filepath.read_bytes()
+                if data.isascii():
+                    return data.decode("utf-8"), "utf-8"
+                encoding = detect_source_encoding(data)
+                return data.decode(encoding, errors="replace"), encoding
+            if (st_l.st_mode & 0o170000) != 0o120000:
+                lkey = (raw, st_l.st_mtime_ns, st_l.st_size, st_l.st_ino, st_l.st_ctime_ns)
+                racy = is_racy_stat(st_l.st_mtime_ns)
+                if not racy:
+                    hit_path = _RESOLVED_PATHS.get(lkey)
+                    if hit_path is not None:
+                        resolved = hit_path
+                        resolved_str = os.fspath(hit_path)
+                        st = st_l
+                if st is None:
+                    parent_str, _, name = raw.rpartition("/")
+                    if name and name not in {".", ".."}:
+                        if not parent_str:
+                            resolved_str = raw
+                        else:
+                            parent_res = _resolve_posix_str(parent_str)
+                            resolved_str = (
+                                f"/{name}" if parent_res == "/" else f"{parent_res}/{name}"
+                            )
+                        resolved = filepath if resolved_str == raw else Path(resolved_str)
+                        if not racy:
+                            _RESOLVED_PATHS.put(lkey, resolved)
+                        st = st_l
+    if st is None:
+        resolved = resolved_path(filepath)
+        resolved_str = os.fspath(resolved)
+        try:
+            st = resolved.stat()
+        except OSError:
+            # Fall through to a direct read so the caller's OSError path matches
+            # the pre-cache behaviour (missing file, permission, etc.).
+            data = filepath.read_bytes()
+            if data.isascii():
+                return data.decode("utf-8"), "utf-8"
+            encoding = detect_source_encoding(data)
+            return data.decode(encoding, errors="replace"), encoding
+        # A fresh file may sit on a coarse stat tick: an equal-size rewrite then
+        # shares this key while its bytes differ, so no memo entry is trusted
+        # inside the window (git's racily-clean rule) and none is published
+        # under a fresh stat either — the next call re-reads until the file
+        # ages out.  Outside the window the stat key is trusted, as before.
+        racy = is_racy_stat(st.st_mtime_ns)
+    memo_key = (resolved_str, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     if racy:
         with _SOURCE_TEXT_MEMO_LOCK:
             stale = _SOURCE_TEXT_MEMO.get(memo_key)
@@ -2838,8 +2879,12 @@ def read_source_text(filepath: Path) -> tuple[str, str]:
                 _SOURCE_TEXT_MEMO.move_to_end(memo_key)
                 return hit[0], hit[1]
     data = resolved.read_bytes()
-    encoding = detect_source_encoding(data)
-    text = data.decode(encoding, errors="replace")
+    if data.isascii():
+        encoding = "utf-8"
+        text = data.decode("utf-8")
+    else:
+        encoding = detect_source_encoding(data)
+        text = data.decode(encoding, errors="replace")
     if not racy:
         with _SOURCE_TEXT_MEMO_LOCK:
             _memo_store(memo_key, (text, encoding, data))
