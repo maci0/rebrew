@@ -23,16 +23,8 @@ import typer
 lazy import msgspec
 lazy from rich.text import Text
 
-from rebrew.cli import (
-    EXIT_MISMATCH,
-    AllTargetsOption,
-    TargetOption,
-    all_targets_run,
-    console,
-    error_exit,
-    json_print,
-    option_default,
-)
+from rebrew.cli import AllTargetsOption, TargetOption, option_default
+lazy from rebrew.cli import EXIT_MISMATCH, all_targets_run, console, error_exit, json_print
 lazy from rebrew.config import ProjectConfig, load_config
 lazy from rebrew.lint.cflags import RedundantFunctionCflags, RedundantPreset, drop_redundant_presets
 lazy from rebrew.lint.cflags import check_redundant_cflags as check_redundant_cflags
