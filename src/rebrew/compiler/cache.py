@@ -3469,6 +3469,7 @@ def _closure_carries_time_macros(
     forced_directives: list[str] | None = None,
     has_forced_directives: bool = True,
     flags_style: str | None = None,
+    forced_msvc_safe: bool = False,
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
 
@@ -3508,7 +3509,7 @@ def _closure_carries_time_macros(
         "\n".join(directives),
         source_dir,
         inc_tuple,
-        pre_resolved=pre_resolved_forced if not check_msvc else None,
+        pre_resolved=pre_resolved_forced if (not check_msvc or forced_msvc_safe) else None,
         check_msvc=check_msvc,
     )
     if ftm_cache is not None and not result and pre_resolved_forced is not None:
@@ -3756,13 +3757,14 @@ def _forced_include_fingerprint_with_closure(
     str | None,
     list[str] | None,
     tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None,
+    bool,
 ]:
-    """Pin forced headers and return ``(digest, directives, closure_obs)``."""
+    """Pin forced headers and return ``(digest, directives, closure_obs, msvc_safe)``."""
     directives = _forced_include_directives(cflags)
     if directives is None:
-        return os.urandom(32).hex(), None, None
+        return os.urandom(32).hex(), None, None, False
     if not directives:
-        return None, [], None
+        return None, [], None, True
 
     # POSIX forced includes look in the compiler working directory before
     # the include path. The staged working directory has no project headers.
@@ -3776,25 +3778,38 @@ def _forced_include_fingerprint_with_closure(
             fc_hit = forced_cache.get(fc_key)
         if fc_hit is not None:
             if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
-                return os.urandom(32).hex(), directives, fc_hit[1]
-            return fc_hit[0], directives, fc_hit[1]
+                return os.urandom(32).hex(), directives, fc_hit[1], False
+            return fc_hit[0], directives, fc_hit[1], False
     paths, fallback, observed = _resolve_include_paths_with_stats(
         "\n".join(directives), source_dir, inc_tuple, check_msvc=False
     )
     obs_pair = (fallback, observed)
     if observed is None:
-        return os.urandom(32).hex(), directives, obs_pair
+        return os.urandom(32).hex(), directives, obs_pair, False
     if fallback:
-        return dir_fingerprint_hash(source_dir, include_dirs), directives, obs_pair
+        return dir_fingerprint_hash(source_dir, include_dirs), directives, obs_pair, False
     # A forced header can define a macro used as a later include operand.
     # That closure is unknown to the literal scanner and cannot be cached.
     if any(kind == "nonliteral" for kind, _ in include_specs(source_content)):
-        return os.urandom(32).hex(), directives, obs_pair
+        return os.urandom(32).hex(), directives, obs_pair, False
     if not paths:
         if forced_cache is not None:
             with _CALL_WALK_CACHE_LOCK:
                 forced_cache[fc_key] = (_NO_DEPS_HASH, obs_pair)
-        return _NO_DEPS_HASH, directives, obs_pair
+        return _NO_DEPS_HASH, directives, obs_pair, False
+    # A closure of leaf headers with no backslash/drive/absolute spelling
+    # resolves identically under MSVC parent-stack rules, so the caller's
+    # time-macro check can reuse obs_pair without re-resolving.
+    msvc_safe = False
+    if len(paths) == len(observed) and not any(
+        "\\" in d or ":" in d or d.startswith('#include "/') for d in directives
+    ):
+        with _HEADER_FILE_LOCK:
+            msvc_safe = all(
+                (hf := _HEADER_FILE_CACHE.get((p, obs[0], obs[1], obs[2], obs[3]))) is not None
+                and not hf[1]
+                for p, obs in zip(paths, observed, strict=True)
+            )
     ident = (
         paths,
         source_dir,
@@ -3810,7 +3825,7 @@ def _forced_include_fingerprint_with_closure(
         ):
             with _CALL_WALK_CACHE_LOCK:
                 forced_cache[fc_key] = (cached, obs_pair)
-        return cached, directives, obs_pair
+        return cached, directives, obs_pair, msvc_safe
     digest = _hash_header_entries(paths, observed, source_dir, include_dirs)
     _HEADER_DIGESTS.put(ident, digest)
     if forced_cache is not None and all(
@@ -3818,7 +3833,7 @@ def _forced_include_fingerprint_with_closure(
     ):
         with _CALL_WALK_CACHE_LOCK:
             forced_cache[fc_key] = (digest, obs_pair)
-    return digest, directives, obs_pair
+    return digest, directives, obs_pair, msvc_safe
 
 
 def forced_include_fingerprint(
@@ -3906,8 +3921,10 @@ def compile_cache_key(
         headers, closure_obs = _header_dependency_hash_with_closure(
             source_content, source_dir, include_dirs, flags_style=flags_style
         )
-        forced, forced_dirs, forced_obs = _forced_include_fingerprint_with_closure(
-            source_content, cflags, source_dir, include_dirs
+        forced, forced_dirs, forced_obs, forced_msvc_safe = (
+            _forced_include_fingerprint_with_closure(
+                source_content, cflags, source_dir, include_dirs
+            )
         )
         h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
         h.update(
@@ -3929,6 +3946,7 @@ def compile_cache_key(
             forced_directives=forced_dirs,
             has_forced_directives=forced_dirs != [],
             flags_style=flags_style,
+            forced_msvc_safe=forced_msvc_safe,
         ):
             # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
             # clock (and, for ``__DATE__``, the host zone), so the same source
