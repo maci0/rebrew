@@ -1615,6 +1615,7 @@ def scan_data_annotations(
     SIZE/SECTION/NOTE are overlaid from ``rebrew-data.toml`` metadata if present.
     Returns a list of dicts with: va, name, size, section, note, filepath.
     """
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.data import load_data_metadata, merge_into_data_binding
 
     entries: list[dict[str, Any]] = []
@@ -1629,23 +1630,25 @@ def scan_data_annotations(
     # One read-only load for the whole walk: the per-annotation lookup below
     # otherwise re-stats and deep-copies the row for every data binding.
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-    # Same for the function store: read_source_bindings re-reads and
-    # re-fingerprints it once per file unless the batch hands it over.
+    # Same for the function store: iter_source_bindings re-uses this snapshot
+    # across the whole batch instead of re-reading and re-fingerprinting it.
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
-    for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
-        rel_name = rel_display_path(cfile, src_dir)
-        for ann in read_source_bindings(
-            cfile,
-            target_name=target,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            # The data list records identity, size, and section. Calling
-            # conventions are a function-verify concern.
-            with_prototypes=False,
-            function_entries=function_entries,
-            data_entries=data_entries,
-        ):
+    sources = iter_sources_and_headers(src_dir, cfg, scanned=scanned)
+    for cfile, annos in iter_source_bindings(
+        sources,
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        base_dir=None,
+        inventory_only=True,
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
+        rel_name: str | None = None
+        for ann in annos:
             if ann.is_data:
+                if rel_name is None:
+                    rel_name = rel_display_path(cfile, src_dir)
                 # Metadata root is cfg.metadata_dir; cfile.parent would
                 # silently no-op the overlay when the two dirs differ.
                 merge_into_data_binding(ann, metadata_dir, entries=data_entries)
