@@ -2637,11 +2637,6 @@ def cfg_similarity(
                 "matched_blocks": 0,
             }
 
-    order_t: Any = (
-        range(n_t)
-        if min(sizes_t) == max(sizes_t)
-        else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
-    )
     score_weight = 0.0
     u_t = len(t_unique)
     u_c = len(c_unique)
@@ -2676,85 +2671,141 @@ def cfg_similarity(
 
         c_pos = [0] * u_c
         c_len = [len(m) for m in c_members]
-        next_ci = [m[0] for m in c_members]
         # Per target group ut, pre-sort candidate groups with positive score descending.
         # When the top available group has a strictly higher score than the next available
         # group (the common case), matching is O(1) without scanning all active groups.
         ranked_ucs: list[list[int]] = []
         ranked_len: list[int] = []
         has_ties = False
+        top_untied = True
         for ut in range(u_t):
             srow = sim_rows[ut]
             pos_ucs = [uc for uc in range(u_c) if srow[uc] > 0.0]
             pos_ucs.sort(key=srow.__getitem__, reverse=True)
             ranked_ucs.append(pos_ucs)
             ranked_len.append(len(pos_ucs))
-            if not has_ties:
-                for k in range(len(pos_ucs) - 1):
+            if len(pos_ucs) > 1 and srow[pos_ucs[0]] == srow[pos_ucs[1]]:
+                top_untied = False
+                has_ties = True
+            elif not has_ties:
+                for k in range(1, len(pos_ucs) - 1):
                     if srow[pos_ucs[k]] == srow[pos_ucs[k + 1]]:
                         has_ties = True
                         break
-        rank_ptr = [0] * u_t
         to_float = float
         use_to_float = to_float is not _BUILTIN_FLOAT
         match_arr = [-1] * n_t
         matched_count = 0
-        if not has_ties and not use_to_float:
-            for ti in order_t:
-                ut = t_group_of[ti]
-                ranked = ranked_ucs[ut]
-                p = rank_ptr[ut]
-                n_ranked = ranked_len[ut]
-                while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
-                    p += 1
-                rank_ptr[ut] = p
-                if p >= n_ranked:
-                    continue
-                best_uc = ranked[p]
-                cur = c_pos[best_uc]
-                match_arr[ti] = c_members[best_uc][cur]
-                c_pos[best_uc] = cur + 1
-                score_weight += sim_rows[ut][best_uc] * sizes_t[ti]
-                matched_count += 1
-                if matched_count == n_c:
-                    break
-        else:
-            for ti in order_t:
-                ut = t_group_of[ti]
-                ranked = ranked_ucs[ut]
-                p = rank_ptr[ut]
-                n_ranked = ranked_len[ut]
-                while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
-                    p += 1
-                rank_ptr[ut] = p
-                if p >= n_ranked:
-                    continue
-                srow = sim_rows[ut]
-                best_uc = ranked[p]
-                best_score = srow[best_uc]
-                q = p + 1
-                if q < n_ranked and srow[ranked[q]] == best_score:
-                    best_c = next_ci[best_uc]
-                    while q < n_ranked and srow[ranked[q]] == best_score:
-                        uc2 = ranked[q]
-                        if c_pos[uc2] < c_len[uc2]:
-                            ci2 = next_ci[uc2]
-                            if ci2 < best_c:
-                                best_uc = uc2
-                                best_c = ci2
-                        q += 1
-                else:
-                    best_c = next_ci[best_uc]
-                match_arr[ti] = best_c
-                score_weight += (to_float(best_score) if use_to_float else best_score) * sizes_t[ti]
-                matched_count += 1
-                if matched_count == n_c:
-                    break
-                nxt = c_pos[best_uc] + 1
-                c_pos[best_uc] = nxt
-                if nxt < c_len[best_uc]:
-                    next_ci[best_uc] = c_members[best_uc][nxt]
+        # Fast path when every target group has a distinct strictly-top candidate
+        # group with enough members: avoids order_t sorting and per-block rank scans.
+        one_to_one = False
+        top_uc: list[int] = []
+        top_score: list[float] = []
+        top_list: list[list[int]] = []
+        if top_untied and not use_to_float and u_t <= u_c:
+            top_uc = [r[0] if r else -1 for r in ranked_ucs]
+            if all(uc >= 0 for uc in top_uc) and len(set(top_uc)) == u_t:
+                t_members: list[list[int]] = [[] for _ in range(u_t)]
+                for ti, ut in enumerate(t_group_of):
+                    t_members[ut].append(ti)
+                if all(len(t_members[ut]) <= c_len[top_uc[ut]] for ut in range(u_t)):
+                    one_to_one = True
+                    for ut in range(u_t):
+                        t_ms = t_members[ut]
+                        if not t_ms:
+                            continue
+                        uc_best = top_uc[ut]
+                        c_ms = c_members[uc_best]
+                        for ti, ci in zip(t_ms, c_ms, strict=False):
+                            match_arr[ti] = ci
+                        ut_size = sizes_t[t_ms[0]]
+                        score_weight += sim_rows[ut][uc_best] * (len(t_ms) * ut_size)
+                        matched_count += len(t_ms)
+        if not one_to_one:
+            order_t: Any = (
+                range(n_t)
+                if min(sizes_t) == max(sizes_t)
+                else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
+            )
+            rank_ptr = [0] * u_t
+            if not has_ties and not use_to_float:
+                if not top_uc:
+                    top_uc = [r[0] if r else -1 for r in ranked_ucs]
+                top_score = [sim_rows[ut][r[0]] if r else 0.0 for ut, r in enumerate(ranked_ucs)]
+                top_list = [c_members[uc] if uc >= 0 else [] for uc in top_uc]
+                t_more_than_c = n_t > n_c
+                for ti in order_t:
+                    ut = t_group_of[ti]
+                    best_uc = top_uc[ut]
+                    if best_uc < 0:
+                        continue
+                    cur = c_pos[best_uc]
+                    if cur >= c_len[best_uc]:
+                        ranked = ranked_ucs[ut]
+                        p = rank_ptr[ut] + 1
+                        n_ranked = ranked_len[ut]
+                        while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
+                            p += 1
+                        rank_ptr[ut] = p
+                        if p >= n_ranked:
+                            top_uc[ut] = -1
+                            continue
+                        best_uc = ranked[p]
+                        top_uc[ut] = best_uc
+                        top_score[ut] = sim_rows[ut][best_uc]
+                        top_list[ut] = c_members[best_uc]
+                        cur = c_pos[best_uc]
+                    match_arr[ti] = top_list[ut][cur]
+                    c_pos[best_uc] = cur + 1
+                    score_weight += top_score[ut] * sizes_t[ti]
+                    matched_count += 1
+                    if t_more_than_c and matched_count == n_c:
+                        break
+            else:
+                next_ci = [m[0] for m in c_members]
+                for ti in order_t:
+                    ut = t_group_of[ti]
+                    ranked = ranked_ucs[ut]
+                    p = rank_ptr[ut]
+                    n_ranked = ranked_len[ut]
+                    while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
+                        p += 1
+                    rank_ptr[ut] = p
+                    if p >= n_ranked:
+                        continue
+                    srow = sim_rows[ut]
+                    best_uc = ranked[p]
+                    best_score = srow[best_uc]
+                    q = p + 1
+                    if q < n_ranked and srow[ranked[q]] == best_score:
+                        best_c = next_ci[best_uc]
+                        while q < n_ranked and srow[ranked[q]] == best_score:
+                            uc2 = ranked[q]
+                            if c_pos[uc2] < c_len[uc2]:
+                                ci2 = next_ci[uc2]
+                                if ci2 < best_c:
+                                    best_uc = uc2
+                                    best_c = ci2
+                            q += 1
+                    else:
+                        best_c = next_ci[best_uc]
+                    match_arr[ti] = best_c
+                    score_weight += (
+                        to_float(best_score) if use_to_float else best_score
+                    ) * sizes_t[ti]
+                    matched_count += 1
+                    if matched_count == n_c:
+                        break
+                    nxt = c_pos[best_uc] + 1
+                    c_pos[best_uc] = nxt
+                    if nxt < c_len[best_uc]:
+                        next_ci[best_uc] = c_members[best_uc][nxt]
     else:
+        order_t = (
+            range(n_t)
+            if min(sizes_t) == max(sizes_t)
+            else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
+        )
         vocab: dict[str, int] = {}
         vocab_get = vocab.get
         for th, _ in t_unique:
