@@ -1224,7 +1224,8 @@ def _apply_scan_file_facts(
     raw_externs = facts["externs"]
     if not raw_bindings and not raw_externs:
         return
-    fname = str(facts["fname"])
+    raw_fname = facts["fname"]
+    fname = raw_fname if type(raw_fname) is str else str(raw_fname)
     if not raw_bindings:
         # Fast path: no data bindings in this file, so skip building
         # intermediate _CachedExtern objects and annotated_names sets.
@@ -1244,7 +1245,15 @@ def _apply_scan_file_facts(
                     remember(entry, key)
                 entry.declare(fname)
                 if ev_type:
-                    type_by_name[ev_name][ev_type].append(fname)
+                    tb = type_by_name.get(ev_name)
+                    if tb is not None:
+                        lst = tb.get(ev_type)
+                        if lst is not None:
+                            lst.append(fname)
+                        else:
+                            tb[ev_type] = [fname]
+                    else:
+                        type_by_name[ev_name][ev_type].append(fname)
             return
         seen_externs: dict[str, str] = {}
         for row in raw_externs:
@@ -1256,6 +1265,7 @@ def _apply_scan_file_facts(
                 ] = ev_type_raw if type(ev_type_raw) is str else str(ev_type_raw or "")
         by_key_get = by_key.get
         by_name_get = by_name.get
+        type_by_name_get = type_by_name.get
         for ev_name, ev_type in seen_externs.items():
             key = (ev_name, None)
             entry = by_key_get(key)
@@ -1266,7 +1276,15 @@ def _apply_scan_file_facts(
                 remember(entry, key)
             entry.declare(fname)
             if ev_type:
-                type_by_name[ev_name][ev_type].append(fname)
+                tb = type_by_name_get(ev_name)
+                if tb is not None:
+                    lst = tb.get(ev_type)
+                    if lst is not None:
+                        lst.append(fname)
+                    else:
+                        tb[ev_type] = [fname]
+                else:
+                    type_by_name[ev_name][ev_type].append(fname)
         return
     is_header = bool(facts["header"])
     bindings: list[_CachedBinding] = []
@@ -1478,6 +1496,11 @@ def scan_globals(
     # fingerprint, target, and source stamp replays those facts and does not
     # parse the file again. The reloc map keeps its own name cover.
     role_cache = _begin_role_cache(metadata_dir, cfg) if record_roles else None
+    role_files_get: Any = None
+    if role_cache is not None:
+        with role_cache["lock"]:
+            role_files_snapshot = dict(role_cache["files"])
+        role_files_get = role_files_snapshot.get
     dir_cache: dict[str, str] = {}
     try:
         for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
@@ -1492,16 +1515,30 @@ def scan_globals(
             ):
                 continue
             from_role_cache = False
-            facts = (
-                _role_cache_facts(role_cache, cfile, path_key=fact_key, stamp=file_stamp)
-                if role_cache is not None
-                else None
-            )
-            if facts is not None:
-                if _restore_roles(facts, file_roles):
-                    from_role_cache = True
-                else:
-                    facts = None
+            facts: dict[str, Any] | None = None
+            if (
+                role_files_get is not None
+                and file_stamp is not None
+                and not is_racy_stat(file_stamp[0])
+            ):
+                record = role_files_get(fact_key)
+                if type(record) is dict and record.get("stamp") == file_stamp:
+                    cand_facts = record.get("facts")
+                    if type(cand_facts) is dict:
+                        if not cand_facts.get("apply"):
+                            facts = cand_facts
+                            from_role_cache = True
+                        else:
+                            roles = cand_facts.get("roles")
+                            rfname = cand_facts.get("fname")
+                            if type(rfname) is str and type(roles) is list and len(roles) == 3:
+                                file_roles[rfname] = (
+                                    set(roles[0]),
+                                    set(roles[1]),
+                                    set(roles[2]),
+                                )
+                                facts = cand_facts
+                                from_role_cache = True
             if facts is None:
                 facts = cached_facts.get(fact_key) if cached_facts is not None else None
             if not from_role_cache and not _usable_scan_fact(facts):
@@ -1526,7 +1563,7 @@ def scan_globals(
                 continue
             if recorded_facts is not None:
                 recorded_facts[fact_key] = facts
-            if facts.get("header") and isinstance(facts.get("fname"), str):
+            if facts.get("header") and type(facts.get("fname")) is str:
                 header_files.add(facts["fname"])
             if not facts["apply"]:
                 continue
