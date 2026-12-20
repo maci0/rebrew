@@ -1573,7 +1573,7 @@ def _walk_include_path_checked(
     in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
     fresh = _CALL_FRESH_LISTING.get()
     walk_cache = _CALL_WALK_RESULT_CACHE.get() if not fresh else None
-    parts_key = tuple(parts)
+    parts_key = parts if type(parts) is tuple else tuple(parts)
     walk_key = (base_candidate, parts_key)
     st: os.stat_result | None
     first_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
@@ -1586,7 +1586,7 @@ def _walk_include_path_checked(
                     return None
                 if lexical is not None:
                     lexical.append(cached_walk)
-                return Path(cached_walk[1])
+                return _include_path(cached_walk[1])
             if call_cache is not None:
                 first_listing = call_cache.get(candidate)
             if rp_cache is not None:
@@ -1602,7 +1602,7 @@ def _walk_include_path_checked(
                 with _CALL_WALK_CACHE_LOCK:
                     walk_cache[walk_key] = None
             return None
-        if not stat.S_ISDIR(directory_st.st_mode):
+        if (directory_st.st_mode & 0o170000) != 0o040000:
             return None
         st = directory_st
         if can_cache_walk and in_scope and is_racy_stat(st.st_mtime_ns):
@@ -1671,8 +1671,8 @@ def _walk_include_path_checked(
                 st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
                 return None
-        mode = st.st_mode
-        if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
+        fmt = st.st_mode & 0o170000
+        if fmt != (0o100000 if index == last else 0o040000):
             return None
         if can_cache_walk and in_scope and is_racy_stat(st.st_mtime_ns):
             can_cache_walk = False
@@ -1694,7 +1694,7 @@ def _walk_include_path_checked(
             walk_cache[walk_key] = (candidate, resolved)
     if lexical is not None:
         lexical.append((candidate, resolved))
-    return Path(resolved)
+    return _include_path(resolved)
 
 
 def _realpath_cached(rp_cache: dict[str, str], candidate: str) -> str:
@@ -2929,7 +2929,12 @@ def _scan_include_closure_impl(
                         if base_dir == source_path
                         else list(dict.fromkeys((base_dir, *search_dirs)))
                     )
-                    if track_msvc and msvc_differs_out is not None and not msvc_differs_out[0]:
+                    if (
+                        track_msvc
+                        and msvc_differs_out is not None
+                        and not msvc_differs_out[0]
+                        and not (base_dir == source_path and not msvc_parents)
+                    ):
                         msvc_dirs = list(dict.fromkeys((base_dir, *msvc_parents, *include_paths)))
                         if dirs != msvc_dirs:
                             msvc_differs_out[0] = True
@@ -3006,7 +3011,11 @@ def _scan_include_closure_impl(
                 found_str = resolved
                 alias_parent = None
                 if shadow is not None:
-                    alias_parent = _include_spelling_parent(spelled) if spelled != resolved else ""
+                    alias_parent = (
+                        _include_spelling_parent(spelled, _CALL_REALPATH_CACHE.get())
+                        if spelled != resolved
+                        else ""
+                    )
                     shadow.append(
                         (
                             "escape-winner" if escaped else "winner",
