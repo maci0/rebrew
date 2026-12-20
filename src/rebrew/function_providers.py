@@ -299,12 +299,14 @@ def compiled_source_annotations(
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
     skip_vas: AbstractSet[int] | None = None,
+    kinds: AbstractSet[str] | None = None,
 ) -> list[SourceBinding]:
     """Read target-scoped compiled identities independently of source-tree discovery.
 
     Binding replaces a migrated header's file identity with its compiled source.
     The source can sit outside reversed_dir; missing sources remain candidates.
     Pass *skip_vas* to omit VAs already bound from in-tree sources.
+    Pass *kinds* to restrict returned rows before allocating bindings.
     """
     if metadata is None:
         metadata_dir = getattr(cfg, "metadata_dir", None)
@@ -315,41 +317,50 @@ def compiled_source_annotations(
     root, metadata_base, reversed_dir, real_parents, base_facts = compiled_source_binder_context(
         cfg
     )
+    allowed_kinds = kinds if kinds is not None else frozenset({"FUNCTION", "LIBRARY"})
     filepath_cache: dict[tuple[bool, str], str] = {}
     results: list[SourceBinding] = []
+    append_result = results.append
+    sb_cls = SourceBinding
     last_module: str | None = None
     last_module_ok = False
     for (module, va), entry in metadata.items():
         if skip_vas is not None and va in skip_vas:
+            continue
+        kind = entry.get("kind")
+        if kind not in allowed_kinds:
             continue
         if module != last_module:
             last_module = module
             last_module_ok = preset_module_key(module) == target_module_name
         if not last_module_ok:
             continue
-        kind = entry.get("kind")
-        if kind not in {"FUNCTION", "LIBRARY"}:
-            continue
         stored = entry.get("file") or ""
         if not isinstance(stored, str):
             stored = str(stored)
-        cache_key = (kind == "LIBRARY", stored)
+        is_lib = kind == "LIBRARY"
+        cache_key = (is_lib, stored)
         cached_rel = filepath_cache.get(cache_key)
         if cached_rel is None and not compiled_suffix(stored):
             continue
-        annotation = SourceBinding(
-            module=module,
-            va=va,
-            name=str(entry.get("name") or ""),
-            symbol=str(entry.get("symbol") or ""),
-            kind=str(kind),
+        name = entry.get("name") or ""
+        sym = entry.get("symbol") or ""
+        annotation = sb_cls(
+            va,
+            0,
+            name if type(name) is str else str(name),
+            sym if type(sym) is str else str(sym),
+            module,
+            kind=kind if type(kind) is str else str(kind),
         )
         apply_metadata_entry(annotation, entry, include_evidence=include_evidence)
         if cached_rel is not None:
             annotation.filepath = cached_rel
-            annotation.symbol = str(entry.get("symbol") or annotation.symbol)
-            annotation.status = str(entry.get("status") or "STUB")
-            results.append(annotation)
+            sym_val = entry.get("symbol") or annotation.symbol
+            annotation.symbol = sym_val if type(sym_val) is str else str(sym_val)
+            status_val = entry.get("status") or "STUB"
+            annotation.status = status_val if type(status_val) is str else str(status_val)
+            append_result(annotation)
             continue
         bound = bind_compiled_row(
             cfg,

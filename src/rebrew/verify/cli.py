@@ -2831,9 +2831,12 @@ def _library_header_rows(cfg: Any) -> Mapping[int, Mapping[str, str]]:
                     "name": e.name,
                     "symbol": e.symbol,
                 }
-    for entry in compiled_source_annotations(cfg, metadata=function_entries):
-        if entry.kind != "LIBRARY":
-            continue
+    for entry in compiled_source_annotations(
+        cfg,
+        metadata=function_entries,
+        include_evidence=False,
+        kinds=frozenset({"LIBRARY"}),
+    ):
         rows[entry.va] = {
             "kind": "LIBRARY",
             "module": entry.module,
