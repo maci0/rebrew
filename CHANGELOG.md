@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.171.0] - 2026-12-20
+
 - **Perf:** Wave 33 (output/digests byte-identical): `binary/similarity.py` masks the winning column to `-1.0` instead of allocating an `(n_rows, n_b)` boolean tie array (tie check **-44.0% / 1.79x**, `binary_similarity_aggregate` workload **136.1 to 106.6 ms / -21.7% / 1.28x**); `metadata/bindings.py` upgrades 4 more verified `load_metadata` sites to `slim=True` / `slim=not include_evidence`; `metadata/document.py` skips redundant `msgspec` encode in `_write_slim_doc_cache` when no row has `verification`/`status_history` and hoists `issuperset` in `parse_metadata_doc`; `formats/omf16.py` inlines `_omf_index` on `0xA0`/`0x90` (`omf16_relocs` **-3.3%**).
 
 - **Perf:** Wave 32 (output/digests byte-identical): rolled out verified `slim=True` / `slim_metadata=True` reads across `catalog/pipeline.py`, `coverage/report.py`, `library/cli.py`, `library/crt_match.py`, and `match_lib.py` (`guild:coverage catalog --json` drops 1,303.3 to **943.4 ms**, sub-second / **2.75x vs Wave 26** and **3.85x vs Wave 20**); `depgraph.py` bypasses `QueryCursor.captures` on plain parameter and uninitialized local declarations (halves cursor calls 10,560 to 5,280 / -50%).
