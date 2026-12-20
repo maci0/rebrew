@@ -300,13 +300,16 @@ def compiled_source_annotations(
     include_evidence: bool = True,
     skip_vas: AbstractSet[int] | None = None,
     kinds: AbstractSet[str] | None = None,
+    only_files: AbstractSet[str] | None = None,
+    only_vas: AbstractSet[int] | None = None,
 ) -> list[SourceBinding]:
     """Read target-scoped compiled identities independently of source-tree discovery.
 
     Binding replaces a migrated header's file identity with its compiled source.
     The source can sit outside reversed_dir; missing sources remain candidates.
     Pass *skip_vas* to omit VAs already bound from in-tree sources.
-    Pass *kinds* to restrict returned rows before allocating bindings.
+    Pass *kinds*, *only_files*, or *only_vas* to restrict returned rows before
+    allocating bindings.
     """
     if metadata is None:
         metadata_dir = getattr(cfg, "metadata_dir", None)
@@ -325,6 +328,8 @@ def compiled_source_annotations(
     last_module: str | None = None
     last_module_ok = False
     for (module, va), entry in metadata.items():
+        if only_vas is not None and va not in only_vas:
+            continue
         if skip_vas is not None and va in skip_vas:
             continue
         kind = entry.get("kind")
@@ -338,6 +343,8 @@ def compiled_source_annotations(
         stored = entry.get("file") or ""
         if not isinstance(stored, str):
             stored = str(stored)
+        if only_files is not None and stored.replace("\\", "/") not in only_files:
+            continue
         is_lib = kind == "LIBRARY"
         cache_key = (is_lib, stored)
         cached_rel = filepath_cache.get(cache_key)
