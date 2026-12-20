@@ -193,7 +193,6 @@ def find_orphans(
     from rebrew.metadata.bindings import FUNCTION_KINDS
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
-    from rebrew.source.discovery import iter_library_headers, iter_sources
     from rebrew.utils import (
         detect_source_encoding,
         posix_dir_prefix,
@@ -268,6 +267,12 @@ def find_orphans(
     if not fn_candidates and not data_candidates:
         return [], []
 
+    from rebrew.source.discovery import (
+        iter_library_header_strs,
+        iter_source_strs,
+        scan_file_strs,
+    )
+
     metadata_root_str = os.fspath(resolved_path(cfg.metadata_dir))
     project_root = getattr(cfg, "root", None)
     project_root_str = (
@@ -277,10 +282,11 @@ def find_orphans(
     dir_cache: dict[str, str] = {}
     meta_rel_cache: dict[str, str] = {}
     proj_rel_cache: dict[str, str] = {}
+    _norm_nfc = unicodedata.normalize
 
-    def _path_rels(path: Path) -> tuple[str, str]:
-        res_parent, fname = resolved_parent_str(os.fspath(path), dir_cache)
-        fname_nfc = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
+    def _path_rels_str(path_str: str) -> tuple[str, str]:
+        res_parent, fname = resolved_parent_str(path_str, dir_cache)
+        fname_nfc = fname if fname.isascii() else _norm_nfc("NFC", fname)
         meta_rel = posix_dir_prefix(res_parent, metadata_root_str, meta_rel_cache) + fname_nfc
         if same_roots:
             return meta_rel, meta_rel
@@ -291,67 +297,87 @@ def find_orphans(
         if not raw or type(raw) is not str:
             return ""
         norm = raw if "\\" not in raw else raw.replace("\\", "/")
-        return norm if norm.isascii() else unicodedata.normalize("NFC", norm)
+        return norm if norm.isascii() else _norm_nfc("NFC", norm)
 
-    if scanned is None and fn_candidates:
-        from rebrew.source.discovery import scan_files
+    _str_type = str
+    scanned_strs: list[str] | None = (
+        [os.fspath(p) for p in scanned] if scanned is not None else None
+    )
+    if scanned_strs is None and fn_candidates:
+        scanned_strs = scan_file_strs(cfg.reversed_dir) if cfg.reversed_dir.exists() else []
 
-        scanned = scan_files(cfg.reversed_dir) if cfg.reversed_dir.exists() else []
-
-    sources = list(iter_sources(cfg.reversed_dir, cfg, scanned=scanned))
+    source_strs = list(iter_source_strs(cfg.reversed_dir, cfg, scanned=scanned_strs))
     src_meta_rels: set[str] = set()
     src_proj_rels: set[str] = set()
-    for p in sources:
-        mrel, prel = _path_rels(p)
-        src_meta_rels.add(mrel)
-        src_proj_rels.add(prel)
+    src_meta_add = src_meta_rels.add
+    src_proj_add = src_proj_rels.add
+    for p_str in source_strs:
+        mrel, prel = _path_rels_str(p_str)
+        src_meta_add(mrel)
+        if not same_roots:
+            src_proj_add(prel)
+    if same_roots:
+        src_proj_rels = src_meta_rels
 
     lib_meta_rels: set[str] = set()
     lib_proj_rels: set[str] = set()
     if fn_candidates:
-        for h in iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned):
-            mrel, prel = _path_rels(h)
-            lib_meta_rels.add(mrel)
-            lib_proj_rels.add(prel)
+        lib_meta_add = lib_meta_rels.add
+        lib_proj_add = lib_proj_rels.add
+        for h_str in iter_library_header_strs(cfg.reversed_dir, cfg, scanned=scanned_strs):
+            mrel, prel = _path_rels_str(h_str)
+            lib_meta_add(mrel)
+            if not same_roots:
+                lib_proj_add(prel)
+        if same_roots:
+            lib_proj_rels = lib_meta_rels
 
-    live: set[tuple[str, int]] = set()
-    data_live: set[tuple[str, int]] = set()
-
+    fn_remaining: set[tuple[str, int]] = set()
+    fn_rem_add = fn_remaining.add
     for key in fn_candidates:
         row = fn_entries[key]
-        stored = _norm_stored(row.get("file"))
-        if not stored:
+        raw_f = row.get("file")
+        if not raw_f or type(raw_f) is not _str_type:
+            fn_rem_add(key)
             continue
-        is_lib = row.get("kind") == "LIBRARY"
-        if is_lib:
+        stored = _norm_stored(raw_f) if "\\" in raw_f or not raw_f.isascii() else raw_f
+        if row.get("kind") == "LIBRARY":
             if stored in src_proj_rels or stored in lib_proj_rels or stored in lib_meta_rels:
-                live.add(key)
-        elif stored in src_meta_rels:
-            live.add(key)
-
-    for key in data_candidates:
-        fn_row = fn_entries.get(key)
-        if fn_row is not None and fn_row.get("kind", "") not in FUNCTION_KINDS:
-            stored = _norm_stored(fn_row.get("file"))
-            if stored and stored in src_meta_rels:
-                data_live.add(key)
                 continue
-        d_row = data_entries[key]
-        d_stored = _norm_stored(d_row.get("file"))
-        if d_stored and d_stored in src_meta_rels:
-            data_live.add(key)
+        elif stored in src_meta_rels:
+            continue
+        fn_rem_add(key)
 
-    fn_remaining = fn_candidates - live
+    data_remaining: set[tuple[str, int]] = set()
+    data_rem_add = data_remaining.add
+    fn_get = fn_entries.get
+    for key in data_candidates:
+        fn_row = fn_get(key)
+        if fn_row is not None and fn_row.get("kind", "") not in FUNCTION_KINDS:
+            raw_f = fn_row.get("file")
+            if raw_f and type(raw_f) is _str_type:
+                stored = raw_f if "\\" not in raw_f and raw_f.isascii() else _norm_stored(raw_f)
+                if stored in src_meta_rels:
+                    continue
+        d_raw = data_entries[key].get("file")
+        if d_raw and type(d_raw) is _str_type:
+            d_stored = d_raw if "\\" not in d_raw and d_raw.isascii() else _norm_stored(d_raw)
+            if d_stored in src_meta_rels:
+                continue
+        data_rem_add(key)
+
     if fn_remaining:
         from rebrew.function_providers import compiled_source_annotations
 
+        live_fn: set[tuple[str, int]] = set()
         for entry in compiled_source_annotations(cfg, metadata=fn_entries, include_evidence=False):
             key = (getattr(entry, "module", "") or "", int(entry.va))
             if key in fn_remaining:
-                live.add(key)
-        fn_remaining = fn_candidates - live
+                live_fn.add(key)
+        if live_fn:
+            fn_remaining -= live_fn
 
-    data_remaining = data_candidates - data_live
+    sources = [Path(s) for s in source_strs] if (fn_remaining or data_remaining) else []
     any_remaining = fn_remaining | data_remaining
     if any_remaining:
         from rebrew.config.address_comments import (
@@ -427,18 +453,14 @@ def find_orphans(
             for anchor in parse_address_anchors(text, syntax=syntax):
                 key = (anchor.module, anchor.va)
                 if key in fn_pending:
-                    live.add(key)
                     fn_pending.discard(key)
                 if anchor.kind == "DATA" and key in data_pending:
-                    data_live.add(key)
                     data_pending.discard(key)
+        fn_remaining = fn_pending
+        data_remaining = data_pending
 
-    fn_orphans = [
-        (module, va, "rebrew-functions.toml") for (module, va) in sorted(fn_candidates - live)
-    ]
-    data_orphans = [
-        (module, va, "rebrew-data.toml") for (module, va) in sorted(data_candidates - data_live)
-    ]
+    fn_orphans = [(module, va, "rebrew-functions.toml") for (module, va) in sorted(fn_remaining)]
+    data_orphans = [(module, va, "rebrew-data.toml") for (module, va) in sorted(data_remaining)]
     return fn_orphans, data_orphans
 
 
