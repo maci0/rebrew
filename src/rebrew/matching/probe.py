@@ -23,11 +23,8 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    CFLAGS_HELP,
-    SIZE_HELP,
-    SOURCE_HELP,
-    TargetOption,
+from rebrew.cli import CFLAGS_HELP, SIZE_HELP, SOURCE_HELP, TargetOption
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
@@ -74,9 +71,18 @@ def matched_reloc_count(ref_raw: bytes, cand: bytes, relocs: set[int], size: int
     limit = min(size, len(cand), len(ref_raw))
     if limit <= 0:
         return 0
-    xor = int.from_bytes(ref_raw[:limit], "little") ^ int.from_bytes(cand[:limit], "little")
+    ref_slice = ref_raw[:limit]
+    cand_slice = cand[:limit]
+    if ref_slice == cand_slice:
+        return limit
+    xor = int.from_bytes(ref_slice, "little") ^ int.from_bytes(cand_slice, "little")
     equal = xor.to_bytes(limit, "little").count(0)
-    differing_relocs = sum(1 for i in relocs if 0 <= i < limit and ref_raw[i] != cand[i])
+    if not relocs:
+        return equal
+    differing_relocs = 0
+    for i in relocs:
+        if 0 <= i < limit and ref_slice[i] != cand_slice[i]:
+            differing_relocs += 1
     return equal + differing_relocs
 
 

@@ -101,31 +101,37 @@ def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int,
     """
     # One slot per caller tag: a single shared slot thrashes when two
     # callers alternate between different sources, never hitting.
-    slot = f"entry_{caller}"
-    cached = getattr(_LEXICAL_VIEW_LOCAL, slot, None)
+    cached = _LEXICAL_VIEW_LOCAL.__dict__.get(caller)
     if cached is not None and cached[0] == raw:
         return cached[1], cached[2]
+    mask = _MASK
     if _LEXICAL_SCAN_RE.search(raw) is not None:
-        lexical = bytearray(_LEXICAL_TOKEN_RE.sub(lambda m: m.group(0).translate(_MASK), raw))
+        lexical = bytearray(_LEXICAL_TOKEN_RE.sub(lambda m: m.group(0).translate(mask), raw))
     else:
         lexical = bytearray(raw)
 
     directives: list[tuple[int, int, bytes]] = []
     consumed = 0
+    raw_len = len(raw)
+    find_nl = raw.find
+    append_dir = directives.append
     for match in _DIRECTIVE.finditer(lexical):
-        if match.start() < consumed:
+        m_start = match.start()
+        if m_start < consumed:
             continue
-        end = raw.find(b"\n", match.end())
-        end = len(raw) if end < 0 else end + 1
-        while raw[match.start() : end].rstrip(b"\r\n").endswith(b"\\") and end < len(raw):
-            following = raw.find(b"\n", end)
-            end = len(raw) if following < 0 else following + 1
+        line_start = m_start
+        end = find_nl(b"\n", match.end())
+        end = raw_len if end < 0 else end + 1
+        while end < raw_len and raw[line_start:end].rstrip(b"\r\n").endswith(b"\\"):
+            line_start = end
+            following = find_nl(b"\n", end)
+            end = raw_len if following < 0 else following + 1
         consumed = end
-        directives.append((match.start(), end, match[1]))
-        lexical[match.start() : end] = raw[match.start() : end].translate(_MASK)
+        append_dir((m_start, end, match[1]))
+        lexical[m_start:end] = raw[m_start:end].translate(mask)
     result_lex = bytes(lexical)
     result_dirs = tuple(directives)
-    setattr(_LEXICAL_VIEW_LOCAL, slot, (raw, result_lex, result_dirs))
+    _LEXICAL_VIEW_LOCAL.__dict__[caller] = (raw, result_lex, result_dirs)
     return result_lex, result_dirs
 
 
@@ -136,6 +142,8 @@ def top_level_blocks(raw: bytes) -> list[tuple[int, int]]:
     The spans cover *raw* from the start; text after the last closing brace is
     not a block.
     """
+    if b"{" not in raw or b"}" not in raw:
+        return []
     lexical, _directives = _lexical_view(raw, "top_level")
     blocks: list[tuple[int, int]] = []
     start = depth = 0
@@ -198,16 +206,16 @@ def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Ite
                     break
             else:
                 variants.append(wanted)
+    mask = _MASK
+    n_fragments = len(fragments)
     for chosen in [{}, *variants]:
-        picks = [chosen.get(index, 0) for index in range(len(fragments))]
         result = bytearray(raw)
-        for index, group in enumerate(fragments):
-            ranges = [*group.directives]
-            ranges.extend(
-                span
-                for alternative, span in enumerate(group.branches)
-                if alternative != picks[index]
-            )
-            for start, end in ranges:
-                result[start:end] = raw[start:end].translate(_MASK)
+        for index in range(n_fragments):
+            group = fragments[index]
+            pick = chosen.get(index, 0)
+            for start, end in group.directives:
+                result[start:end] = raw[start:end].translate(mask)
+            for alternative, (start, end) in enumerate(group.branches):
+                if alternative != pick:
+                    result[start:end] = raw[start:end].translate(mask)
         yield bytes(result)

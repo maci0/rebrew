@@ -83,7 +83,7 @@ def rewrite_code_operands(
     skipped: set[str],
 ) -> tuple[str, list[dict[str, Any]]]:
     """Rewrite only eligible AST sites in uniquely identified function bodies."""
-    if not targets:
+    if not targets or not any(targets.values()):
         return text, []
 
     tree, masked = parse_c_source(mask_msvc_syntax(text))
@@ -100,7 +100,10 @@ def rewrite_code_operands(
     site_cursor = QueryCursor(call_q if imports else num_q)
     site_key = "c" if imports else "n"
     for name, definition in definitions:
-        if not name or name in skipped or counts[name] != 1 or name not in targets:
+        if not name or name in skipped or counts[name] != 1:
+            continue
+        fn_targets = targets.get(name)
+        if not fn_targets:
             continue
         body = definition.child_by_field_name("body")
         if body is None or body.has_error:
@@ -125,7 +128,7 @@ def rewrite_code_operands(
                 address = _number(node, masked)
                 region = node
                 cast = "(int) " if parent.type == "argument_list" else ""
-            symbol = targets[name].get(address) if address is not None else None
+            symbol = fn_targets.get(address) if address is not None else None
             if symbol is None or region is None or symbol in declared_locally:
                 continue
             expression = f"{cast}{symbol}"
@@ -160,7 +163,7 @@ def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
 
 def raw_string_sites(text: str) -> list[tuple[int, int, int]]:
     """Find character/void pointer casts of integer addresses inside function bodies."""
-    if "*" not in text or "(" not in text:
+    if "*" not in text or "(" not in text or ("char" not in text and "void" not in text):
         return []
 
     tree, raw = parse_c_source(mask_msvc_syntax(text))
@@ -182,12 +185,13 @@ def raw_string_sites(text: str) -> list[tuple[int, int, int]]:
             pointer = kind.child_by_field_name("declarator")
             if (
                 pointee is not None
-                and node_text(pointee, raw) in {"char", "void"}
+                and raw[pointee.start_byte : pointee.end_byte] in (b"char", b"void")
                 and pointer is not None
                 and pointer.type == "abstract_pointer_declarator"
                 and not pointer.named_children
                 and all(
-                    child.type != "type_qualifier" or node_text(child, raw) == "const"
+                    child.type != "type_qualifier"
+                    or raw[child.start_byte : child.end_byte] == b"const"
                     for child in kind.named_children
                 )
             ):

@@ -26,8 +26,9 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import TargetOption
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
+lazy from rebrew.cli import EXIT_ERROR, console, error_exit, json_print, require_config
 lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_text
 
 #: First line of the ``--compile-check`` failure banner written into the

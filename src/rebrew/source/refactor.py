@@ -68,10 +68,11 @@ def _has_no_annotations(text: str) -> bool:
                 return False
             if args.kwarg is not None and args.kwarg.annotation is not None:
                 return False
-            if any(
-                arg.annotation is not None
-                for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]
-            ):
+            if any(arg.annotation is not None for arg in args.posonlyargs):
+                return False
+            if any(arg.annotation is not None for arg in args.args):
+                return False
+            if any(arg.annotation is not None for arg in args.kwonlyargs):
                 return False
     return True
 
@@ -91,15 +92,16 @@ def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     lines = split_source_lines(text)
     num_lines = len(lines)
     too_long = num_lines > 500
-    # One pass for the three line counts: a per-line ``upper()`` copy and
-    # three list walks collapse into one walk, exact same predicates.
+    # One pass for the three line counts; skip per-line upper() when the file
+    # contains no TODO at all.
     many_todos = 0
     for_loop_count = 0
     while_loop_count = 0
+    has_todo = "TODO" in text.upper()
     for line in lines:
-        if "TODO" in line.upper():
+        if has_todo and "TODO" in line.upper():
             many_todos += 1
-        stripped = line.strip()
+        stripped = line.lstrip()
         if stripped.startswith("for "):
             for_loop_count += 1
         elif stripped.startswith("while "):
