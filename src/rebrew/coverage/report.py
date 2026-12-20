@@ -974,7 +974,11 @@ def _collect_functions(
     tree = scanned if scanned is not None else scan_files(reversed_path)
     if trusted is not None:
         inventory = trusted_function_list(cfg)
-        trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
+        trusted.bind(
+            cfg,
+            scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree, slim_metadata=True),
+            inventory,
+        )
         sizes = trusted_function_sizes(inventory)
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
@@ -1862,7 +1866,9 @@ def _render_graph(
         if trusted is not None:
             inventory = trusted_function_list(cfg)
             entries = trusted.bind(
-                cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
+                cfg,
+                scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned, slim_metadata=True),
+                inventory,
             )
             sizes = trusted_function_sizes(inventory)
             # Resolve each distinct path once; nodes repeat files.
@@ -2321,11 +2327,17 @@ def decomp_dev_report(
             cfg,
             sources,
             metadata_root,
-            load_metadata(metadata_root, deepcopy=False),
+            load_metadata(metadata_root, deepcopy=False, slim=True),
         )
         trusted.bind(
             cfg,
-            scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree, source_bindings=per_source),
+            scan_reversed_dir(
+                cfg.reversed_dir,
+                cfg=cfg,
+                scanned=tree,
+                source_bindings=per_source,
+                slim_metadata=True,
+            ),
             inventory,
         )
         sizes = trusted_function_sizes(inventory)

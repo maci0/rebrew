@@ -54,6 +54,7 @@ def build_catalog_data(
             inventory_only=True,
             similarity=(trusted is None),
             scanned=scanned,
+            slim_metadata=True,
         )
         if scanned is not None
         else scan_reversed_dir(
@@ -61,6 +62,7 @@ def build_catalog_data(
             cfg=cfg,
             inventory_only=True,
             similarity=(trusted is None),
+            slim_metadata=True,
         )
     )
 

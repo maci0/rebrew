@@ -82,7 +82,11 @@ class TestCatalogCli:
         monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", scan)
         result = catalog_pipeline.build_catalog_data(cfg, with_data=False, progress=False)
         scan.assert_called_once_with(
-            cfg.reversed_dir, cfg=cfg, inventory_only=True, similarity=True
+            cfg.reversed_dir,
+            cfg=cfg,
+            inventory_only=True,
+            similarity=True,
+            slim_metadata=True,
         )
         # The mock interaction alone passes even if build_catalog_data
         # drops the scan result; pin that entries reach the returned dict.
