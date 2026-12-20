@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.170.0] - 2026-12-20
+
 - **Perf:** Wave 29 (structural wins, output/cache keys byte-identical): `metadata/bindings.py` adds a persistent racy-stat-safe `source-anchors.json` cache under `.rebrew/metadata-doc/` (cold-process `iter_source_bindings` on 5,291 `guild-copy` files drops **2,501.3 to 468.2 ms, 5.34x / -2,033 ms**); `binary/cfg_ged.py` super-chunks closed `jcc +2` diamonds with RLE batching (`list.append` -84.3%, 250-diamond microbench 7.90x, `cfg_blocks` 199.7 to **191.6 ms / 11.80x vs Baseline**); `compiler/cache.py` reuses `_CALL_REALPATH_CACHE` in `_header_key_entries` (dropping `Path.__init__`/`__str__` from top 15) and `matcher/compiler.py` deduplicates `include_dirs`.
 
 - **Perf:** Wave 28: full metadata doc cache now writes compact `RBM1` MessagePack sidecars (`_DOC_CACHE_VERSION` bumped 2 to 3; JSON fallback retained on `(OverflowError, TypeError)` and legacy JSON reader kept). On `guild-copy`'s 30.46 MiB `rebrew-functions.toml` cache, decode drops **253.6 to 190.6 ms (1.33x / -63 ms)** and size drops 30.46 to 27.00 MiB. `metadata/sqlite.py` recovery validates both `RBM1` and legacy JSON sidecars.
