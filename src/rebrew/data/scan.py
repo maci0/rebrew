@@ -579,7 +579,7 @@ def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str
                 except OSError:
                     parent_str = replace_lone_surrogates(parent_key)
                 dir_cache[parent_key] = parent_str
-            name = replace_lone_surrogates(name_raw)
+            name = name_raw if name_raw.isascii() else replace_lone_surrogates(name_raw)
             key = f"/{name}" if parent_str == "/" else f"{parent_str}/{name}"
             return key, stamp
     return _path_key(path), stamp
@@ -905,14 +905,19 @@ def _usable_role_facts(facts: object) -> bool:
     return True
 
 
-def _role_file_record(raw: object) -> dict[str, Any] | None:
+def _role_file_record(raw: Any) -> dict[str, Any] | None:
     if type(raw) is not dict:
         return None
-    stamp = _stamp_list(raw.get("stamp"))
-    facts = raw.get("facts")
-    if stamp is None or not _usable_role_facts(facts):
+    stamp = raw.get("stamp")
+    if type(stamp) is not list or len(stamp) != 4:
         return None
-    return {"stamp": stamp, "facts": facts}
+    v0, v1, v2, v3 = stamp
+    if type(v0) is not int or type(v1) is not int or type(v2) is not int or type(v3) is not int:
+        return None
+    facts = raw.get("facts")
+    if not _usable_role_facts(facts):
+        return None
+    return raw
 
 
 def _begin_role_cache(metadata_dir: Path, cfg: ProjectConfig | None) -> dict[str, Any]:
@@ -1669,9 +1674,48 @@ def scan_globals(
                 for entry in entries_by_name.get(name, ()):
                     if entry.type_str not in c_types:
                         entry.type_str = next(iter(c_types))
-        shapes = (
-            [array_type_shape(t, int_bits=int_bits) for t in compared] if len(compared) > 1 else []
-        )
+        if len(compared) > 1:
+            shapes = []
+            for t in compared:
+                shape: tuple[str, tuple[int | str | None, ...]] | None = None
+                if "[" in t and t.endswith("]"):
+                    base_part, _sep, dim_part = t[:-1].partition("[")
+                    base_s = base_part.strip()
+                    dim_s = dim_part.strip()
+                    if (
+                        base_s
+                        and base_s.isidentifier()
+                        and "[" not in dim_s
+                        and base_s
+                        not in {
+                            "const",
+                            "volatile",
+                            "restrict",
+                            "struct",
+                            "union",
+                            "enum",
+                            "signed",
+                            "unsigned",
+                        }
+                    ):
+                        if dim_s == "":
+                            shape = (base_s, (None,))
+                        elif dim_s.isascii() and dim_s.isdigit() and len(dim_s) <= 9:
+                            val = int(dim_s)
+                            if val > 0:
+                                shape = (base_s, (val,))
+                        elif dim_s.startswith(("0x", "0X")) and 2 < len(dim_s) <= 10:
+                            try:
+                                val = int(dim_s, 16)
+                            except ValueError:
+                                val = 0
+                            if val > 0:
+                                shape = (base_s, (val,))
+                shapes.append(
+                    shape if shape is not None else array_type_shape(t, int_bits=int_bits)
+                )
+        else:
+            shapes = []
         if any(
             left_base != right_base
             or len(left_dims) != len(right_dims)
