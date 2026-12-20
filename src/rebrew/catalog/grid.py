@@ -401,13 +401,18 @@ def build_coverage_data(
     ``ValueError`` for a zero-fill section larger than the 2 GiB image limit.
     """
     by_va: dict[int, list[SourceBinding]] = {}
+    by_va_get = by_va.get
     for e in entries:
         # GLOBAL/DATA bindings describe data globals, not code functions
         if e.is_data:
             continue
-        by_va.setdefault(e.va, []).append(e)
+        va = e.va
+        bucket = by_va_get(va)
+        if bucket is None:
+            by_va[va] = [e]
+        else:
+            bucket.append(e)
 
-    unique_vas = set(by_va)
     funcs_by_va: dict[int, Mapping[str, Any]] = {f["va"]: f for f in funcs}
 
     sections: dict[str, Any] = {}
@@ -527,7 +532,7 @@ def build_coverage_data(
     sec_sorted_starts, sec_info = _build_section_index(sections)
     walk_extents = {name: _walk_extent(name, data, _bin_info) for name, data in sections.items()}
     function_starts = sorted(
-        unique_vas | funcs_by_va.keys() | (registry or {}).keys() | thunk_offsets.keys()
+        by_va.keys() | funcs_by_va.keys() | (registry or {}).keys() | thunk_offsets.keys()
     )
 
     # Count emitted functions so the summary excludes fn_vas without a
@@ -540,6 +545,7 @@ def build_coverage_data(
 
     functions: dict[str, _GridFunction] = {}
     emitted_fn_vas: list[tuple[int, str, _GridFunction]] = []
+    emitted_fn_vas_append = emitted_fn_vas.append
     emitted_by_va: dict[int, list[SourceBinding]] = {}
     # Filtering the sorted superset above keeps order: one sort serves the
     # next-start lookup and this emission walk.
@@ -549,10 +555,24 @@ def build_coverage_data(
     reg_get = registry.get if registry else None
     funcs_by_va_get = funcs_by_va.get
     matched_statuses = MATCHED_STATUSES
+    sha256_fn = hashlib.sha256
+    # Cache last matched section bounds across sorted VAs (99%+ stay in .text).
+    cached_sec_lo = 0
+    cached_sec_hi = -1
+    cached_sec_name = ".text"
+    cached_sec_file_base = 0
+    cached_sec_text_base = 0
+    cached_sec_in_bin = False
+    cached_sec_backed = 0
+    cached_sec_zero_fill = True
+    sec_meta_by_name = {
+        name: (data["va"], data["va"] + data["size"], data["fileOffset"], data.get("textOffset", 0))
+        for name, data in sections.items()
+    }
     for start_idx, va in enumerate(function_starts):
-        if va not in unique_vas:
+        elist = by_va_get(va)
+        if elist is None:
             continue
-        elist = by_va[va]
         if len(elist) == 1:
             e = elist[0]
         else:
@@ -572,13 +592,32 @@ def build_coverage_data(
                     e = entry
                     best_rank = rank
 
-        sec_name = ".text"
-        file_off = 0
-        text_off = 0
-        sec_result = _lookup_section(va, sec_sorted_starts, sec_info)
-        found_in_section = sec_result is not None
-        if sec_result is not None:
-            sec_name, file_off, text_off = sec_result
+        if cached_sec_lo <= va < cached_sec_hi:
+            found_in_section = True
+            sec_name = cached_sec_name
+            file_off = cached_sec_file_base + (va - cached_sec_lo)
+            text_off = cached_sec_text_base + (va - cached_sec_lo)
+        else:
+            sec_name = ".text"
+            file_off = 0
+            text_off = 0
+            sec_result = _lookup_section(va, sec_sorted_starts, sec_info)
+            found_in_section = sec_result is not None
+            if sec_result is not None:
+                sec_name, file_off, text_off = sec_result
+                sm = sec_meta_by_name.get(sec_name)
+                if sm is not None:
+                    s_lo, s_hi, _s_foff, _s_toff = sm
+                    cached_sec_lo = s_lo
+                    cached_sec_hi = s_hi
+                    cached_sec_name = sec_name
+                    cached_sec_file_base = file_off - (va - s_lo)
+                    cached_sec_text_base = text_off - (va - s_lo)
+                    cached_sec_in_bin = bin_sections is not None and sec_name in bin_sections
+                    if cached_sec_in_bin:
+                        cached_sec_backed, cached_sec_zero_fill = walk_extents[sec_name]
+                    else:
+                        cached_sec_backed, cached_sec_zero_fill = 0, True
 
         # Skip a VA outside every section: it has no file offset, and a
         # negative one would violate the retired SQLite schema's CHECK
@@ -651,11 +690,17 @@ def build_coverage_data(
         fn_hash = ""
         if (
             bin_data is not None
-            and sec_result is not None
-            and bin_sections is not None
-            and sec_name in bin_sections
+            and found_in_section
+            and (
+                cached_sec_in_bin
+                if cached_sec_lo <= va < cached_sec_hi
+                else (bin_sections is not None and sec_name in bin_sections)
+            )
         ):
-            backed_size, zero_fill = walk_extents[sec_name]
+            if cached_sec_lo <= va < cached_sec_hi:
+                backed_size, zero_fill = cached_sec_backed, cached_sec_zero_fill
+            else:
+                backed_size, zero_fill = walk_extents[sec_name]
             if not zero_fill and file_off >= 0 and text_off < backed_size:
                 rem_backed = backed_size - text_off
                 hash_size = min(rem_backed, canonical_size)
@@ -665,7 +710,7 @@ def build_coverage_data(
                     hash_size = min(hash_size, gap_to_next)
                 raw = bin_data[file_off : file_off + hash_size].rstrip(b"\x90\xcc")
                 if raw:
-                    fn_hash = hashlib.sha256(raw).hexdigest()
+                    fn_hash = sha256_fn(raw).hexdigest()
 
         va_hex = f"0x{va:08x}"
         fn_dict: _GridFunction = {
@@ -680,7 +725,7 @@ def build_coverage_data(
             "fileOffset": file_off,
             "textOffset": text_off,
             "sha256": fn_hash,
-            "files": [x.filepath for x in elist],
+            "files": [e.filepath] if len(elist) == 1 else [x.filepath for x in elist],
             "detected_by": reg_field("detected_by", []) if reg_field is not None else [],
             "size_by_tool": reg_field("size_by_tool", {}) if reg_field is not None else {},
             # The registry has one source (the inventory, list_name); the
@@ -696,7 +741,7 @@ def build_coverage_data(
             "updated_at": e_updated_at,
         }
         functions[va_hex] = fn_dict
-        emitted_fn_vas.append((va, va_hex, fn_dict))
+        emitted_fn_vas_append((va, va_hex, fn_dict))
         emitted_fn_count += 1
         emitted_by_va[va] = elist
         if e_status in matched_statuses:
