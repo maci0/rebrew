@@ -51,13 +51,13 @@ lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
-    atomic_write_text,
     console,
     file_lock,
     floor_pct,
     shell_join,
     toml_safe,
 )
+lazy from rebrew.utils import atomic_write_text as atomic_write_text
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
@@ -846,6 +846,126 @@ def render_coverage_toml(
     return "\n".join(lines) + "\n"
 
 
+def _format_row_inline(columns: tuple[str, ...], row: tuple[Any, ...]) -> str:
+    """Render one column-aligned tuple directly as a TOML inline table without allocating a dict."""
+    parts: list[str] = []
+    parts_append = parts.append
+    key_fn = _key
+    for col, v in zip(columns, row[1:], strict=True):
+        rk = key_fn(col)
+        vt = type(v)
+        if vt is str:
+            rv = _string(v)
+        elif vt is int:
+            rv = str(v)
+        elif vt is bool:
+            rv = "true" if v else "false"
+        elif v is None:
+            rv = '""'
+        else:
+            rv = _value(v)
+        parts_append(f"{rk} = {rv}")
+    return "{" + ", ".join(parts) + "}"
+
+
+def _write_coverage_toml_stream(
+    path: Path,
+    target_name: str,
+    data: dict[str, Any],
+    *,
+    previous: dict[str, Any] | None = None,
+    verify_rows: Sequence[tuple[Any, ...]] | None = None,
+    now: datetime | None = None,
+    history: Sequence[Mapping[str, Any]] | None = None,
+) -> None:
+    """Stream normalized coverage TOML directly to a temp file and atomically replace *path*."""
+    import os
+    import tempfile
+
+    if previous and previous.get("version") != _TOML_VERSION:
+        log.warning(
+            "coverage_toml: prior document for %s carries version %r, not %r; "
+            "the rebuild carries no history",
+            target_name,
+            previous.get("version"),
+            _TOML_VERSION,
+        )
+    prev = previous if previous is not None and previous.get("version") == _TOML_VERSION else {}
+    fn_rows = dedupe_by_va(
+        _function_rows(target_name, data), target_name=target_name, table="function"
+    )
+    g_rows = dedupe_by_va(_global_rows(target_name, data), target_name=target_name, table="global")
+    fn_rows.sort(key=_row_va)
+    g_rows.sort(key=_row_va)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n", buffering=262144) as out:
+            write = out.write
+            indent = _ROW_INDENT
+            write(f"{_HEADER}\nversion = {_TOML_VERSION}\n{_kv('target', target_name)}\n")
+
+            def _emit_tuple_block(
+                name: str, columns: tuple[str, ...], rows: Sequence[tuple[Any, ...]]
+            ) -> None:
+                k = _key(name)
+                if not rows:
+                    write(f"{k} = []\n")
+                    return
+                write(f"{k} = [\n")
+                for row in rows:
+                    write(f"{indent}{_format_row_inline(columns, row)},\n")
+                write("]\n")
+
+            def _emit_dict_block(name: str, rows: Sequence[Any]) -> None:
+                k = _key(name)
+                if not rows:
+                    write(f"{k} = []\n")
+                    return
+                write(f"{k} = [\n")
+                val_fn = _value
+                for row in rows:
+                    write(f"{indent}{val_fn(row)},\n")
+                write("]\n")
+
+            _emit_tuple_block("functions", _FUNCTION_COLUMNS, fn_rows)
+            _emit_tuple_block("globals", _GLOBAL_COLUMNS, g_rows)
+            if verify_rows is None:
+                previous_rows = prev.get("verify_results")
+                verify_list: list[Any] = (
+                    [dict(row) for row in previous_rows if isinstance(row, dict)]
+                    if isinstance(previous_rows, list)
+                    else []
+                )
+                _emit_dict_block("verify_results", verify_list)
+            else:
+                _emit_tuple_block("verify_results", _VERIFY_RESULTS_COLUMNS, verify_rows)
+
+            history_rows = (
+                history
+                if history is not None
+                else _merge_history(prev.get("functions"), prev.get("history"), fn_rows, now=now)
+            )
+            _emit_dict_block("history", history_rows)
+
+            write(f"\n[metadata]\n{_kv('paths', dict(data.get('paths', {})))}\n")
+            sections: dict[str, Any] = data.get("sections", {})
+            for sec_name, section in sections.items():
+                sec = _section_document(target_name, sec_name, section)
+                write(f"\n[sections.{_key(sec_name)}]\n")
+                for name in _SECTION_COLUMNS:
+                    write(f"{_kv(name, sec[name])}\n")
+                _emit_dict_block("cells", sec["cells"])
+            out.flush()
+            os.fsync(out.fileno())
+        tmp_path.chmod(0o644)
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _record_coverage_export(root_dir: Path, db_directory: Path) -> None:
     """Append *db_directory* to ``<root>/.rebrew/coverage-exports.json``.
 
@@ -970,16 +1090,14 @@ def write_coverage_toml(
                 stamp,
                 cfg=cfg,
             )
-            atomic_write_text(
+            _write_coverage_toml_stream(
                 path,
-                render_coverage_toml(
-                    target_name,
-                    data,
-                    previous=previous,
-                    verify_rows=verify_rows,
-                    now=now,
-                    history=history,
-                ),
+                target_name,
+                data,
+                previous=previous,
+                verify_rows=verify_rows,
+                now=now,
+                history=history,
             )
         written.append(path)
     return written
