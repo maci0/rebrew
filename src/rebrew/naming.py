@@ -660,14 +660,57 @@ def load_data(
                     kind_str in data_kinds or kind_str.upper() in data_kinds
                 ):
                     continue
-                existing[va] = _row_from_raw(rel_name, module, entry, kind_str)
+                raw_size = entry.get("size")
+                if type(raw_size) is int:
+                    size_str = str(raw_size)
+                elif raw_size is None:
+                    size_str = "0"
+                else:
+                    try:
+                        size_str = str(as_metadata_int(raw_size))
+                    except ValueError, TypeError:
+                        size_str = "0"
+                raw_status = entry.get("status")
+                if raw_status is None:
+                    status_str = ""
+                elif type(raw_status) is str and raw_status in fast_statuses:
+                    status_str = raw_status
+                else:
+                    status_str = stored_status_str(raw_status)
+                blocker = entry.get("blocker", "")
+                raw_delta = entry.get("blocker_delta")
+                if raw_delta is None:
+                    delta_str = ""
+                elif type(raw_delta) is int:
+                    delta_str = str(raw_delta)
+                else:
+                    try:
+                        delta_str = str(as_metadata_int(raw_delta))
+                    except ValueError, TypeError:
+                        delta_str = ""
+                symbol = entry.get("symbol", "")
+                source = entry.get("source", "")
+                existing[va] = {
+                    "filename": rel_name,
+                    "size": size_str,
+                    "status": status_str,
+                    "module": module or "",
+                    "kind": kind_str,
+                    "blocker": blocker if type(blocker) is str else str(blocker),
+                    "blocker_delta": delta_str,
+                    "symbol": symbol if type(symbol) is str else str(symbol),
+                    "source": source if type(source) is str else str(source),
+                }
                 covered_vas[va] = rel_name
-                if (
-                    not target_key
-                    or module == module_name
-                    or preset_module_key(module or "") == target_key
-                ):
+                if not target_key or module == module_name:
                     source_vas_add(va)
+                else:
+                    mkey = mod_keys_get(module)
+                    if mkey is None:
+                        mkey = preset_module_key(module or "")
+                        mod_keys[module] = mkey
+                    if mkey == target_key:
+                        source_vas_add(va)
 
         if unindexed:
             custom_syntax = bool(getattr(cfg, "address_comments", None))

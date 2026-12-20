@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 34 (output/cache keys/digests byte-identical): `binary/cfg_ged.py` handles mid-instruction forward jumps inside diamond head blocks (eliminating 100% of 1-pass fallbacks and `set.add` calls; total calls **-44.4%**) and caches identity match lists (`cfg_blocks` 161.8 to **137.4 ms CPU / -15.1% / 16.46x vs Baseline**); `compiler/cache.py` inlines POSIX mode checks, reuses `_include_path` and `_CALL_REALPATH_CACHE`, and skips redundant `msvc_dirs` (`_scan_specs` self time **138.4 to 68.9 ms / 2.01x**, `posix.lstat` **-1,012 calls**); `naming.py` inlines `_row_from_raw` in the hot loop and reuses `mod_keys_get` (`guild-rebrew` warm `load_data` 215.3 to **182.2 ms / -15.3%**).
+
 ## [6.171.0] - 2026-12-20
 
 - **Perf:** Wave 33 (output/digests byte-identical): `binary/similarity.py` masks the winning column to `-1.0` instead of allocating an `(n_rows, n_b)` boolean tie array (tie check **-44.0% / 1.79x**, `binary_similarity_aggregate` workload **136.1 to 106.6 ms / -21.7% / 1.28x**); `metadata/bindings.py` upgrades 4 more verified `load_metadata` sites to `slim=True` / `slim=not include_evidence`; `metadata/document.py` skips redundant `msgspec` encode in `_write_slim_doc_cache` when no row has `verification`/`status_history` and hoists `issuperset` in `parse_metadata_doc`; `formats/omf16.py` inlines `_omf_index` on `0xA0`/`0x90` (`omf16_relocs` **-3.3%**).
