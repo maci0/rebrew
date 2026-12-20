@@ -2494,8 +2494,16 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
         _invocation_args_json = False
         _invocation_no_input = False
 
+    def _argv_requests_help(argv: list[str]) -> bool:
+        for tok in argv:
+            if tok == "--":
+                return False
+            if tok in ("--help", "-h"):
+                return True
+        return False
+
     def entry() -> None:
-        if skip_metadata:
+        if skip_metadata or _argv_requests_help(sys.argv[1:]):
             if isinstance(app, typer.Typer):
                 add_global_options(exit_130_on_interrupt(typer.main.get_command(app)))()
             else:
