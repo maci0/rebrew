@@ -695,6 +695,7 @@ def build_name_to_va(
                     inventory_only=True,
                     function_entries=functions,
                     include_evidence=False,
+                    include_data=False,
                 ):
                     annotations.extend(rows)
             else:
@@ -728,6 +729,7 @@ def build_name_to_va(
                             inventory_only=True,
                             function_entries=functions,
                             include_evidence=False,
+                            include_data=False,
                         )
                     )
                     for path in uncached_sources:
@@ -760,11 +762,18 @@ def build_name_to_va(
             ann_name = getattr(ann, "name", None)
             ann_va = getattr(ann, "va", None)
             if isinstance(ann_name, str) and ann_name and isinstance(ann_va, int):
-                for name in {ann_name, getattr(ann, "symbol", "")} - {""}:
-                    if name in name_to_va and name_to_va[name] != ann_va:
-                        ambiguous_names.add(name)
+                prev_va = name_to_va.get(ann_name)
+                if prev_va is not None and prev_va != ann_va:
+                    ambiguous_names.add(ann_name)
+                else:
+                    name_to_va[ann_name] = ann_va
+                ann_sym = getattr(ann, "symbol", "")
+                if ann_sym and ann_sym != ann_name:
+                    prev_sym_va = name_to_va.get(ann_sym)
+                    if prev_sym_va is not None and prev_sym_va != ann_va:
+                        ambiguous_names.add(ann_sym)
                     else:
-                        name_to_va[name] = ann_va
+                        name_to_va[ann_sym] = ann_va
         if ambiguous_names:
             ambiguous_keys: set[str] = set()
             for name in ambiguous_names:
@@ -790,9 +799,9 @@ def build_name_to_va(
         native_binary_hash: str | None = None
         for (owner, va), entry in functions.items():
             if (
-                preset_module_key(owner) != active_module_key
-                or entry.get("kind") != "LIBRARY"
+                entry.get("kind") != "LIBRARY"
                 or not entry.get("native_identity")
+                or preset_module_key(owner) != active_module_key
             ):
                 continue
             receipt = validate_native_identity(entry["native_identity"])

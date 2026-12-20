@@ -2801,7 +2801,9 @@ def _library_header_rows(cfg: Any) -> Mapping[int, Mapping[str, str]]:
     if cached is not None:
         return cached
     function_entries = (
-        load_metadata(Path(metadata_dir), deepcopy=False) if metadata_dir is not None else None
+        load_metadata(Path(metadata_dir), deepcopy=False, slim=True)
+        if metadata_dir is not None
+        else None
     )
     rows: dict[int, dict[str, str]] = {}
     for header in headers:
