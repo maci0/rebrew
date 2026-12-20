@@ -1506,6 +1506,7 @@ def _check_stored_rows(
     function_entries: dict[tuple[str, int], dict[str, Any]],
     *,
     syntax: Any = None,
+    text: str | None = None,
 ) -> list[SourceBinding] | None:
     """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
@@ -1519,13 +1520,8 @@ def _check_stored_rows(
     a function or variable no stored row of this file holds: the caller reads
     that source in full.
     """
-    from rebrew.metadata.binding_history import (
-        historical_source_anchor,
-        retired_source_elsewhere,
-        validated_history,
-    )
-
-    text, _ = read_source_text(src)
+    if text is None:
+        text, _ = read_source_text(src)
     if syntax is None:
         from rebrew.config import address_comments_for_file
 
@@ -1544,24 +1540,48 @@ def _check_stored_rows(
         raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
     if not anchors:
         return annos
-    # preset_module_key is lru-cached in utils, so rows, data-name, and keep
-    # passes share one fold without a per-call dict.
     _mod_key = preset_module_key
-    rows = {(_mod_key(ann.module), ann.va): ann for ann in annos if not ann.is_data}
+    target_key = (
+        target
+        if target and target.isascii() and target.isupper()
+        else (_mod_key(target) if target else "")
+    )
+    rows: dict[tuple[str, int], SourceBinding] = {}
     data_names: dict[tuple[str, int], set[str]] = {}
     for ann in annos:
+        amod = ann.module
+        akey = (
+            target_key
+            if target_key and amod == target
+            else (amod if amod.isascii() and amod.isupper() else _mod_key(amod))
+        )
         if ann.is_data:
-            data_names.setdefault((_mod_key(ann.module), ann.va), set()).add(ann.name)
-    target_key = preset_module_key(target) if target else ""
+            dnames = data_names.get((akey, ann.va))
+            if dnames is None:
+                data_names[akey, ann.va] = {ann.name}
+            else:
+                dnames.add(ann.name)
+        else:
+            rows[akey, ann.va] = ann
     named: dict[tuple[str, int], str] = {}
     unrowed = False
+    history_funcs: tuple[Any, Any, Any] | None = None
     for anchor in anchors:
-        key = (_mod_key(anchor.module), anchor.va)
-        if target_key and key[0] != target_key:
+        amod = anchor.module
+        akey = (
+            target_key
+            if target_key and amod == target
+            else (amod if amod.isascii() and amod.isupper() else _mod_key(amod))
+        )
+        if target_key and akey != target_key:
             continue
+        key = (akey, anchor.va)
         if anchor.kind != "FUNCTION":
             # The full read binds a variable anchor to an unnamed or same-named row.
-            unrowed = unrowed or not data_names.get(key, set()) & {"", anchor.name}
+            if not unrowed:
+                dnames = data_names.get(key)
+                if not dnames or ("" not in dnames and anchor.name not in dnames):
+                    unrowed = True
             continue
         row = rows.get(key)
         if row is None:
@@ -1570,16 +1590,32 @@ def _check_stored_rows(
             return None
         elif row.name and anchor.name != row.name:
             stored = function_entries.get((row.module, row.va), {})
-            history = validated_history(stored) if stored.get("binding_history") else []
-            if history and (
-                historical_source_anchor(
-                    stored, src, anchor.name, metadata_dir, project_root, validated=history
+            if stored.get("binding_history"):
+                if history_funcs is None:
+                    from rebrew.metadata.binding_history import (
+                        historical_source_anchor,
+                        retired_source_elsewhere,
+                        validated_history,
+                    )
+
+                    history_funcs = (
+                        historical_source_anchor,
+                        retired_source_elsewhere,
+                        validated_history,
+                    )
+                historical_source_anchor, retired_source_elsewhere, validated_history = (
+                    history_funcs
                 )
-                or retired_source_elsewhere(
-                    stored, anchor.name, src, metadata_dir, project_root, validated=history
-                )
-            ):
-                continue
+                history = validated_history(stored)
+                if history and (
+                    historical_source_anchor(
+                        stored, src, anchor.name, metadata_dir, project_root, validated=history
+                    )
+                    or retired_source_elsewhere(
+                        stored, anchor.name, src, metadata_dir, project_root, validated=history
+                    )
+                ):
+                    continue
         claimed = named.setdefault(key, anchor.name)
         if claimed != anchor.name:
             raise SourceRefusal(
@@ -1592,7 +1628,16 @@ def _check_stored_rows(
         return None
     kept: list[SourceBinding] = []
     for ann in annos:
-        anchored = None if ann.is_data else named.get((_mod_key(ann.module), ann.va))
+        if ann.is_data:
+            kept.append(ann)
+            continue
+        amod = ann.module
+        akey = (
+            target_key
+            if target_key and amod == target
+            else (amod if amod.isascii() and amod.isupper() else _mod_key(amod))
+        )
+        anchored = named.get((akey, ann.va))
         if anchored is not None and ann.name and anchored != ann.name:
             _record_conflict(ann.module, ann.va)
             if _STRICT_BINDINGS.get():
@@ -1696,6 +1741,9 @@ def iter_source_bindings(
             store_rel = ""
         if not store_rel.isascii():
             store_rel = unicodedata.normalize("NFC", store_rel)
+        preread_text: str | None = None
+        preread_syntax: Any = None
+        fetched_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
         if (
             inventory_only
             and metadata_dir is not None
@@ -1707,7 +1755,8 @@ def iter_source_bindings(
             rows = _indexed_function_rows(
                 src, metadata_dir, project_root, function_index, relative_path=store_rel
             )
-            data_rows = data_index.get(store_rel, [])
+            data_rows = data_index.get(store_rel)
+            fetched_data_rows = data_rows if data_rows is not None else []
             if rows or data_rows:
                 display_rel = (
                     src.name
@@ -1757,6 +1806,8 @@ def iter_source_bindings(
                             src, module=target, project_root=project_root
                         )
                         syntax_cache[syn_key] = cached_syntax
+                    preread_syntax = cached_syntax
+                    preread_text, _ = read_source_text(src)
                     checked = _check_stored_rows(
                         src,
                         target,
@@ -1765,6 +1816,7 @@ def iter_source_bindings(
                         annos,
                         function_entries,
                         syntax=cached_syntax,
+                        text=preread_text,
                     )
                 else:
                     checked = annos
@@ -1772,17 +1824,42 @@ def iter_source_bindings(
                     if checked:
                         results.append((src, checked))
                     continue
-        preloaded_data = data_index.get(store_rel, []) if metadata_root is not None else None
-        annos = read_source_bindings(
-            src,
-            target_name=target,
-            base_dir=base_dir,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            function_entries=function_entries,
-            data_entries=data_entries,
-            preloaded_data_rows=preloaded_data,
-        )
+        if metadata_root is not None:
+            preloaded_data: list[tuple[str, int, dict[str, Any]]] | None = (
+                fetched_data_rows
+                if fetched_data_rows is not None
+                else data_index.get(store_rel, [])
+            )
+        else:
+            preloaded_data = None
+        if preread_text is not None and _REUSED_BINDINGS.get() is None:
+            annos = source_bindings(
+                preread_text,
+                src,
+                target,
+                base_dir,
+                metadata_dir,
+                project_root=project_root,
+                function_entries=function_entries,
+                data_entries=data_entries,
+                preloaded_data_rows=preloaded_data,
+                syntax=preread_syntax,
+                check_forbidden_comments=False,
+                include_evidence=include_evidence,
+                resolved_metadata_dir=metadata_dir,
+                relative_path=store_rel or None,
+            )
+        else:
+            annos = read_source_bindings(
+                src,
+                target_name=target,
+                base_dir=base_dir,
+                metadata_dir=metadata_dir,
+                project_root=project_root,
+                function_entries=function_entries,
+                data_entries=data_entries,
+                preloaded_data_rows=preloaded_data,
+            )
         if annos:
             results.append((src, annos))
     return results

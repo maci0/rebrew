@@ -309,9 +309,10 @@ def parse_address_anchors(
         check_address_comment_pattern(syntax.regex)
     key = (source, syntax)
     with _ANCHOR_LOCK:
-        if key in _ANCHOR_CACHE:
+        cached = _ANCHOR_CACHE.get(key)
+        if cached is not None:
             _ANCHOR_CACHE.move_to_end(key)
-            return list(_ANCHOR_CACHE[key])
+            return list(cached)
     result = _parse_address_anchors(source, syntax)
     _refuse_same_module_stack(result)
     if len(source) <= _ANCHOR_CACHE_MAX_CHARS:
@@ -334,6 +335,8 @@ def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
     A function body may stack one module's anchors (identical copies at several
     VAs); a variable has one address per target.
     """
+    if len(anchors) <= 1:
+        return
     seen: dict[tuple[str, int], AddressAnchor] = {}
     symbols: dict[tuple[str, int], str] = {}
     for anchor in anchors:
