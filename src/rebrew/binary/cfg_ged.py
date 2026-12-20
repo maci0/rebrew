@@ -456,8 +456,8 @@ def _segment_fast_x86_32_sim(
             members_app_1 = members_1.append
             member_appends_1: list[Callable[[int], None]] = []
             mapp_app_1 = member_appends_1.append
-            edge_set_1: set[int] = set()
-            es_add_1 = edge_set_1.add
+            edge_list_1: list[int] = []
+            el_app_1 = edge_list_1.append
 
             def _reg_cand(raw_blk: bytes) -> tuple[int, int]:
                 c = blk_get_1(raw_blk)
@@ -533,7 +533,7 @@ def _segment_fast_x86_32_sim(
                 if p_bi >= 0 and p_off < end1:
                     rel1 = p_off - pos1
                     if rel1 == 0:
-                        es_add_1((p_bi << shift) | bi1)
+                        el_app_1((p_bi << shift) | bi1)
                         p_bi = -1
                     elif rel1 in bnds1:
                         if ch != last_sc or rel1 != last_sr:
@@ -550,11 +550,11 @@ def _segment_fast_x86_32_sim(
                             last_sr = rel1
                             gm1_app = member_appends_1[sg1]
                             gm2_app = member_appends_1[sg2]
-                        es_add_1((p_bi << shift) | (bi1 + 1))
+                        el_app_1((p_bi << shift) | (bi1 + 1))
                         if p_tk == 1:
-                            es_add_1((p_bi << shift) | bi1)
+                            el_app_1((p_bi << shift) | bi1)
                         p_bi = -1
-                        es_add_1((bi1 << shift) | (bi1 + 1))
+                        el_app_1((bi1 << shift) | (bi1 + 1))
                         gm1_app(bi1)
                         gm2_app(bi1 + 1)
                         total1 += sic1 + sic2
@@ -569,16 +569,16 @@ def _segment_fast_x86_32_sim(
                                         p_off = tgt
                                         p_tk = tk1
                                     elif tk1 == 1 and end1 < n:
-                                        es_add_1((last_bi << shift) | bi1)
+                                        el_app_1((last_bi << shift) | bi1)
                                 elif tk1 == 1 and end1 < n:
-                                    es_add_1((last_bi << shift) | bi1)
+                                    el_app_1((last_bi << shift) | bi1)
                         elif end1 < n:
-                            es_add_1((last_bi << shift) | bi1)
+                            el_app_1((last_bi << shift) | bi1)
                         pos1 = end1
                         continue
                     else:
                         if p_tk == 1:
-                            es_add_1((p_bi << shift) | bi1)
+                            el_app_1((p_bi << shift) | bi1)
                         p_bi = -1
 
                 if ch != last_uc:
@@ -610,17 +610,17 @@ def _segment_fast_x86_32_sim(
                                 p_off = tgt
                                 p_tk = tk1
                             elif tk1 == 1 and end1 < n:
-                                es_add_1((last_bi << shift) | bi1)
+                                el_app_1((last_bi << shift) | bi1)
                         elif tk1 == 1 and end1 < n:
-                            es_add_1((last_bi << shift) | bi1)
+                            el_app_1((last_bi << shift) | bi1)
                 elif end1 < n:
-                    es_add_1((last_bi << shift) | bi1)
+                    el_app_1((last_bi << shift) | bi1)
                 pos1 = end1
 
             if ok_1pass and p_bi < 0:
                 if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
                     return None
-                return bi1, total1, [], unique_1, members_1, [], edge_set_1
+                return bi1, total1, [], unique_1, members_1, [], edge_list_1
         else:
             group_of_1: list[int] = []
             sizes_1: list[int] = []
@@ -2560,7 +2560,8 @@ def cfg_similarity(
     te_is_set = isinstance(te, set)
     ce_is_set = isinstance(ce, set)
     te_is_packed = te_is_set or (bool(te) and type(te[0]) is int)
-    if te_is_packed and ce_is_set:
+    ce_is_packed = ce_is_set or (bool(ce) and type(ce[0]) is int)
+    if te_is_packed and ce_is_packed:
         te_packed: Any = te
         if (
             matched_count == n_t
@@ -2568,18 +2569,28 @@ def cfg_similarity(
             and match_arr[n_t - 1] == n_t - 1
             and match_arr == list(range(n_t))
         ):
-            edge_matches = len(te & ce) if te_is_set else len(ce.intersection(te))
-        elif matched_count == n_t:
-            for e in te_packed:
-                if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce:
-                    edge_matches += 1
+            if not te_is_set and not ce_is_set and te == ce:
+                edge_matches = len(te)
+            elif te_is_set and ce_is_set:
+                edge_matches = len(te & ce)
+            elif ce_is_set:
+                edge_matches = len(ce) - len(ce.difference(te))
+            else:
+                ce_set = set(ce)
+                edge_matches = len(ce_set) - len(ce_set.difference(te))
         else:
-            for e in te_packed:
-                ma = match_arr[e >> shift]
-                if ma >= 0:
-                    mb = match_arr[e & mask]
-                    if mb >= 0 and ((ma << shift) | mb) in ce:
+            ce_lookup = ce if ce_is_set else set(ce)
+            if matched_count == n_t:
+                for e in te_packed:
+                    if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce_lookup:
                         edge_matches += 1
+            else:
+                for e in te_packed:
+                    ma = match_arr[e >> shift]
+                    if ma >= 0:
+                        mb = match_arr[e & mask]
+                        if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
+                            edge_matches += 1
     elif te_is_packed:
         te_packed_2: Any = te
         ce_set = set(ce)
@@ -2594,17 +2605,18 @@ def cfg_similarity(
                     mb = match_arr[e & mask]
                     if mb >= 0 and (ma, mb) in ce_set:
                         edge_matches += 1
-    elif ce_is_set:
+    elif ce_is_packed:
+        ce_lookup = ce if ce_is_set else set(ce)
         if matched_count == n_t:
             for a, b in te:
-                if ((match_arr[a] << shift) | match_arr[b]) in ce:
+                if ((match_arr[a] << shift) | match_arr[b]) in ce_lookup:
                     edge_matches += 1
         else:
             for a, b in te:
                 ma = match_arr[a]
                 if ma >= 0:
                     mb = match_arr[b]
-                    if mb >= 0 and ((ma << shift) | mb) in ce:
+                    if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
                         edge_matches += 1
     else:
         ce_set = set(ce)
