@@ -7,16 +7,16 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy import rebrew.formats.ne_analysis as ne_analysis
+lazy from rebrew.cli import (
     EXIT_MISMATCH,
-    TargetOption,
     console,
     error_exit,
     json_print,
     require_config,
     resolve_binary_arg,
 )
-lazy import rebrew.formats.ne_analysis as ne_analysis
 lazy from rebrew.config import DEFAULT_CONTENT_WINDOW
 lazy from rebrew.formats.ne_analysis import (
     NeImage,
@@ -97,11 +97,12 @@ def compare_images(
                 "relocation_types": dict(rtypes),
             }
         )
-    same_offset_bytes = same_byte_count(a.data, b.data)
+    identical = a.data == b.data
+    same_offset_bytes = len(a.data) if identical else same_byte_count(a.data, b.data)
     return {
         "original": inventories[0],
         "rebuilt": inventories[1],
-        "identical": a.data == b.data,
+        "identical": identical,
         "same_offset_bytes": same_offset_bytes,
         "original_bytes": total,
         "rebuilt_bytes": len(b.data),

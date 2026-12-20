@@ -163,11 +163,13 @@ def compare_ne_function(built: bytes, target: bytes, va: int, size: int) -> Comp
             size_mismatch=True,
             size_delta=size - len(actual.raw),
         )
-    diffs = sum(
-        1
-        for i, (a, b) in enumerate(zip(actual.loaded, expected.loaded, strict=True))
-        if a != b and i not in masked
-    )
+    width = len(actual.loaded)
+    xor_bytes = (
+        int.from_bytes(actual.loaded, "little") ^ int.from_bytes(expected.loaded, "little")
+    ).to_bytes(width, "little")
+    diffs = width - xor_bytes.count(0)
+    if masked and diffs:
+        diffs -= sum(1 for i in masked if xor_bytes[i])
     if diffs == 0:
         return classify_compare_result(
             True,

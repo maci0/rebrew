@@ -107,12 +107,10 @@ def compare(
                 if a_chunk == b_chunk:
                     continue
                 width = end - base
-                xor_bytes = (
-                    int.from_bytes(a_chunk, "little") ^ int.from_bytes(b_chunk, "little")
-                ).to_bytes(width, "little")
-                diff_bytes += width - xor_bytes.count(0)
-                if diff_bytes and first_diff == limit:
-                    first_diff = base + width - len(xor_bytes.lstrip(b"\0"))
+                xor_int = int.from_bytes(a_chunk, "little") ^ int.from_bytes(b_chunk, "little")
+                if first_diff == limit:
+                    first_diff = base + ((xor_int & -xor_int).bit_length() - 1) // 8
+                diff_bytes += width - xor_int.to_bytes(width, "little").count(0)
             report["first_diff_offset"] = first_diff
             report["diff_bytes"] = diff_bytes
             report["size_delta"] = len(a_bytes) - len(b_bytes)
