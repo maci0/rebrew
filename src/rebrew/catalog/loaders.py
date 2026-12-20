@@ -9,6 +9,7 @@ from typing import Any
 lazy import warnings
 lazy from collections import Counter
 lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Set as AbstractSet
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
@@ -843,6 +844,7 @@ def scan_reversed_dir(
     similarity: bool = True,
     check_sources: bool = True,
     slim_metadata: bool = False,
+    only_files: AbstractSet[str] | None = None,
 ) -> list[SourceBinding]:
     """Scan source files and ``library_*.h`` headers under *reversed_dir*.
 
@@ -853,7 +855,8 @@ def scan_reversed_dir(
     identities without reading their sources.  *slim_metadata* lets callers
     that never read ``verification`` or ``status_history`` load the compact
     slim metadata projection (default False so callers such as ``verify``
-    retain ``entry.verification``).
+    retain ``entry.verification``).  *only_files* restricts metadata-backed
+    binding and compiled-source loading to the named files.
 
     Loads the dedicated function store once: ``cfg.metadata_dir`` when *cfg*
     is provided, otherwise *reversed_dir* itself.  Its volatile fields (STATUS,
@@ -896,6 +899,7 @@ def scan_reversed_dir(
             inventory_only=True,
             function_entries=metadata,
             check_sources=check_sources,
+            only_files=only_files,
         ):
             entries.extend(parsed)
     else:
@@ -990,7 +994,7 @@ def scan_reversed_dir(
             if _module_kept(entry.module or "") and (entry.module, entry.va) not in seen:
                 entries.append(bind_row(entry))
                 seen.add((entry.module, entry.va))
-        for entry in compiled_source_annotations(cfg, metadata=metadata):
+        for entry in compiled_source_annotations(cfg, metadata=metadata, only_files=only_files):
             if (entry.module, entry.va) not in seen:
                 entries.append(entry)
                 seen.add((entry.module, entry.va))

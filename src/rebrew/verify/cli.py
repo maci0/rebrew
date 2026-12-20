@@ -2914,15 +2914,24 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
     """
     from rebrew.naming import external_vas
 
-    rows: dict[int, Mapping[str, str]] = {
-        e.va: {
-            "kind": getattr(e, "kind", "") or "",
-            "module": getattr(e, "module", "") or "",
-        }
-        for e in entries
-    }
+    ext_libs = getattr(cfg, "external_libs", None)
+    ext_keys = {preset_module_key(m) for m in (ext_libs or ())}
+    mod_cache: dict[str, bool] = {"": False}
+    rows: dict[int, Mapping[str, str]] = {}
+    for e in entries:
+        kind = getattr(e, "kind", "") or ""
+        mod = getattr(e, "module", "") or ""
+        if kind == "LIBRARY":
+            rows[e.va] = {"kind": kind, "module": mod}
+        elif ext_keys:
+            is_ext = mod_cache.get(mod)
+            if is_ext is None:
+                is_ext = preset_module_key(mod) in ext_keys
+                mod_cache[mod] = is_ext
+            if is_ext:
+                rows[e.va] = {"kind": kind, "module": mod}
     rows.update(_library_header_rows(cfg))
-    return external_vas(rows, getattr(cfg, "external_libs", None))
+    return external_vas(rows, ext_libs)
 
 
 def _recompile_keeps_verdict(
