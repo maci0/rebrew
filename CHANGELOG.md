@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 42 (output/public surface byte-identical): extracted `TerminalTable` and `ContextThreadPoolExecutor` into leaf module `rebrew.utils_runtime` with PEP 810 `lazy` re-exports in `rebrew.utils` (cold `import rebrew.utils` drops **104.7 to 57.4 ms / -45.2% / 1.82x** with `rich.table=False`, `concurrent.futures=False`, `logging=False`); extracted Typer-free `rebrew.catalog.runner` and wired `_fast_dispatch` for `rebrew coverage catalog` (`typer=False cli=False`, peak RSS **126.8 to 112.7 MiB / -14.1 MiB**).
+
 - **Perf:** Wave 41 (output/public surface byte-identical): `lint/__init__.py` gates its import-time `mkdtemp`/W031 fold-back self-check behind `REBREW_SELFCHECK=1`, cutting `import rebrew.lint` **116.6 to 43.5 ms (2.68x / -73.1 ms)**; `metadata/bindings.py` adds a `same_roots` fast path and direct `os.stat(src_str)` in `iter_source_bindings`, eliminating 5,305 `_indexed_function_rows` calls and list copies on `guild-copy`.
 
 - **Perf:** Wave 40 (output/public surface byte-identical): extracted Typer-free `rebrew.cli_logging` from `rebrew.cli` and routed `app/main.py:_fast_prepare_run()` through it, removing `typer` and `rebrew.cli` imports from all fast-path CLI commands (`rebrew lint --json` drops to **340.0 ms / 55.0 MiB**, `rebrew status --json` to **95.2 MiB**, `rebrew data status --json` to **156.9 ms / 30.5 MiB**, all verified `typer=False cli=False`).

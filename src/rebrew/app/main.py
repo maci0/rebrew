@@ -3701,6 +3701,68 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_lint, json_mode=json_output)
         return True
 
+    if cmd == "coverage" and rest and rest[0] == "catalog":
+        summary = False
+        export_ghidra_labels = False
+        json_output = False
+        target = None
+        root_arg: str | None = None
+        i = 1
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif tok == "--summary":
+                summary = True
+            elif tok == "--export-ghidra-labels":
+                export_ghidra_labels = True
+            elif tok == "--root" and i + 1 < n and not rest[i + 1].startswith("-"):
+                root_arg = rest[i + 1]
+                i += 1
+            elif tok.startswith("--root="):
+                root_arg = tok.split("=", 1)[1]
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+
+        def _run_coverage_catalog() -> None:
+            from pathlib import Path
+
+            cfg_mod = _import_mod("rebrew.config")
+            load_config = cfg_mod.load_config
+            root_path = Path(root_arg) if root_arg is not None else None
+            try:
+                cfg = load_config(root=root_path, target=target)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                if json_output:
+                    _fast_write_error("config_error", str(exc))
+                else:
+                    sys.stderr.write(f"error: {exc}\n")
+                sys.exit(2)
+            run_catalog = _load_cmd_main("rebrew.catalog.runner", "run_catalog")
+            try:
+                payload = run_catalog(
+                    cfg,
+                    summary=summary,
+                    export_ghidra_labels=export_ghidra_labels,
+                    fix_sizes=False,
+                    json_output=json_output,
+                )
+            except ValueError as exc:
+                if json_output:
+                    _fast_write_error("error", str(exc))
+                else:
+                    sys.stderr.write(f"error: {exc}\n")
+                sys.exit(2)
+            if json_output:
+                _fast_json_print(payload)
+
+        _run_fast_callable(_run_coverage_catalog, json_mode=json_output)
+        return True
+
     return False
 
 
