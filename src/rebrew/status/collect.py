@@ -1854,6 +1854,9 @@ def collect_status(
     matched_statuses = MATCHED_STATUSES
     status_bytes = report.status_bytes
     module_status = report.module_status
+    status_counts_get = status_counts.get
+    status_bytes_get = status_bytes.get
+    module_status_get = module_status.get
     size_by_va_get = size_by_va.get
     next_start_get = next_start_map.get
     verify_statuses_get = verify_statuses.get
@@ -1873,7 +1876,7 @@ def collect_status(
                 derived_starts.add(span_va)
             if trusted is None:
                 matched_bytes += size
-                status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
+                status_bytes["LIBRARY"] = status_bytes_get("LIBRARY", 0) + size
             else:
                 # Trusted coverage reads the project's classification as which
                 # code is library, never as a match: only a trusted verdict
@@ -1883,23 +1886,22 @@ def collect_status(
                     report.library_verified += 1
                     report.library_verified_bytes += size
                     matched_bytes += size
-                    status_bytes["LIBRARY"] = status_bytes.get("LIBRARY", 0) + size
+                    status_bytes["LIBRARY"] = status_bytes_get("LIBRARY", 0) + size
             spans_append((span_va, size))
             # Bucketed as LIBRARY: a status left over from before the row was
             # identified as library code would read as reversing progress.
             module = info.get("module") or "?"
-            mod_bucket = module_status.get(module)
+            mod_bucket = module_status_get(module)
             if mod_bucket is None:
                 module_status[module] = {"LIBRARY": 1}
             else:
                 mod_bucket["LIBRARY"] = mod_bucket.get("LIBRARY", 0) + 1
             continue
-        info_get = info.get
-        ann_status = info_get("status", "STUB")
+        ann_status = info.get("status", "STUB")
         # Naked reconstruction (`source = "naked"`): byte-exact via a generated
         # skeleton, reproduced, not decompiled (ct-recomp's NAKED_REQUIRED vs
         # PURE_C_EXACT). Read from the source annotation to survive status churn.
-        naked = info_get("source") == "naked"
+        naked = info.get("source") == "naked"
         v_status = verify_statuses_get(va) if has_verify_statuses else None
         if v_status is None and ann_status in fast_statuses:
             effective = ann_status
@@ -1913,8 +1915,8 @@ def collect_status(
             v_det = verify_details_get(va)
             if v_det is not None and v_det[1] and effective not in matched_statuses:
                 effective_matches += 1
-        status_counts[effective] = status_counts.get(effective, 0) + 1
-        score = info_get("similarity")
+        status_counts[effective] = status_counts_get(effective, 0) + 1
+        score = info.get("similarity")
         if score is not None and effective == ann_status:
             # Hand-edited non-finite/non-numeric similarity: one NaN poisons
             # the mean and breaks JSON output (allow_nan=False). Out-of-range
@@ -1933,7 +1935,7 @@ def collect_status(
             if math.isfinite(score_value) and 0.0 <= score_value <= 100.0:
                 similarity_values.setdefault(effective, []).append(score_value)
 
-        raw_size = info_get("size")
+        raw_size = info.get("size")
         if type(raw_size) is int and raw_size >= 0:
             annotated = raw_size
         elif type(raw_size) is str and raw_size.isascii() and raw_size.isdigit():
@@ -1955,7 +1957,7 @@ def collect_status(
         else:
             span_va = va
 
-        status_bytes[effective] = status_bytes.get(effective, 0) + size
+        status_bytes[effective] = status_bytes_get(effective, 0) + size
         spans_append((span_va, size))
         if effective in matched_statuses:
             if naked:
@@ -1964,8 +1966,8 @@ def collect_status(
             matched_bytes += size
         else:
             unmatched_bytes += size
-        module = info_get("module") or "?"
-        mod_bucket = module_status.get(module)
+        module = info.get("module") or "?"
+        mod_bucket = module_status_get(module)
         if mod_bucket is None:
             module_status[module] = {effective: 1}
         else:
