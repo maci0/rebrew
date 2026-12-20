@@ -206,19 +206,23 @@ def findings(
             )
         raw = path.read_bytes()
         sites = pointer_cast_literals(raw.decode("utf-8", errors="surrogateescape"))
-        counts = Counter((site.function, site.value) for site in sites)
-        # One newline-offset scan serves every site; per-site prefix recounts
-        # cost O(file x sites).
-        newline_offsets: list[int] = []
-        _pos = raw.find(b"\n")
-        while _pos >= 0:
-            newline_offsets.append(_pos)
-            _pos = raw.find(b"\n", _pos + 1)
         casts = []
-        for site in sites:
-            line = bisect.bisect_left(newline_offsets, site.start) + 1
-            if counts[site.function, site.value] == 1 and (selected is None or line in selected):
-                casts.append((site, line))
+        if sites:
+            counts = Counter((site.function, site.value) for site in sites)
+            # One newline-offset scan serves every site; per-site prefix recounts
+            # cost O(file x sites).
+            newline_offsets: list[int] = []
+            _pos = raw.find(b"\n")
+            while _pos >= 0:
+                newline_offsets.append(_pos)
+                _pos = raw.find(b"\n", _pos + 1)
+            bisect_left = bisect.bisect_left
+            for site in sites:
+                line = bisect_left(newline_offsets, site.start) + 1
+                if counts[site.function, site.value] == 1 and (
+                    selected is None or line in selected
+                ):
+                    casts.append((site, line))
         for cfg in targets:
             if file in unknown_contexts[cfg.target_name]:
                 unavailable.append(

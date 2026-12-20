@@ -2,16 +2,18 @@
 
 from dataclasses import dataclass, field
 lazy import bisect
-lazy from collections.abc import Generator
 lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
     PREPROC_BRANCH_TYPES,
     declares_function,
     find_function_name_in_node,
+    mask_msvc_syntax,
     node_text,
     parse_c_structure,
-    walk_tree,
+)
+lazy from rebrew.c_syntax.parser import (
+    walk_tree as walk_tree,
 )
 
 __all__ = [
@@ -121,53 +123,62 @@ def _extern_line(node: Any, raw: bytes) -> str | None:
 
 
 def _declaration_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan:
-    words = {
-        node_text(child, raw) for child in node.children if child.type == "storage_class_specifier"
-    }
-    if "typedef" in words:
+    is_typedef = False
+    is_extern = False
+    is_static = False
+    for child in node.children:
+        if child.type == "storage_class_specifier":
+            word = raw[child.start_byte : child.end_byte]
+            if word == b"typedef":
+                is_typedef = True
+                break
+            if word == b"extern":
+                is_extern = True
+            elif word == b"static":
+                is_static = True
+    if is_typedef:
         return SourceSpan("preamble", node.start_byte, node.end_byte)
     declarators = node.children_by_field_name("declarator")
     if not declarators:
         return SourceSpan("preamble", node.start_byte, node.end_byte)
-    if all(declares_function(item) for item in declarators):
+    non_funcs = [item for item in declarators if not declares_function(item)]
+    if not non_funcs:
         return SourceSpan("preamble", node.start_byte, node.end_byte)
-    has_value = any(
+    if is_extern and not any(
         item.type == "init_declarator" and item.child_by_field_name("value") is not None
         for item in declarators
-    )
-    if "extern" in words and not has_value:
+    ):
         return SourceSpan("preamble", node.start_byte, node.end_byte)
-    names = tuple(
-        name
-        for item in declarators
-        if not declares_function(item) and (name := _declarator_name(item, raw))
-    )
+    names = tuple(name for item in non_funcs if (name := _declarator_name(item, raw)))
     uncertain = len(declarators) != 1 or len(names) != 1
     return SourceSpan(
         "storage",
         node.start_byte,
         node.end_byte,
         name=names[0] if len(names) == 1 else "",
-        static="static" in words,
+        static=is_static,
         inside_pp=inside_pp,
-        extern_line=None if uncertain or "static" in words else _extern_line(node, raw),
+        extern_line=None if uncertain or is_static else _extern_line(node, raw),
         names=names,
     )
 
 
 def _contains_code(node: Any, raw: bytes) -> bool:
-    def step(node: Any) -> Generator[Any, bool, bool]:
-        if node.type == "function_definition":
-            return True
-        if node.type == "declaration":
-            return _declaration_span(node, raw, inside_pp=False).kind == "storage"
-        for child in node.named_children:
-            if (yield child):
-                return True
-        return False
-
     # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
-    return walk_tree(node, step)
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        ctype = cur.type
+        if ctype == "function_definition":
+            return True
+        if ctype == "declaration":
+            if _declaration_span(cur, raw, inside_pp=False).kind == "storage":
+                return True
+            continue
+        named = cur.named_children
+        if named:
+            stack.extend(reversed(named))
+    return False
 
 
 def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | None:
@@ -175,14 +186,19 @@ def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | No
     name = find_function_name_in_node(declarator, raw) if declarator is not None else None
     if not name:
         return None
-    compound = next((child for child in node.children if child.type == "compound_statement"), None)
+    compound = None
+    static = False
+    for child in node.children:
+        ctype = child.type
+        if ctype == "compound_statement":
+            compound = child
+        elif ctype == "storage_class_specifier" and (
+            raw[child.start_byte : child.end_byte] == b"static"
+        ):
+            static = True
     proto = ""
     if compound is not None:
         proto = " ".join(decode_span(raw, node.start_byte, compound.start_byte).split())
-    static = any(
-        child.type == "storage_class_specifier" and node_text(child, raw) == "static"
-        for child in node.children
-    )
     return SourceSpan(
         "function",
         node.start_byte,
@@ -194,63 +210,63 @@ def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | No
     )
 
 
-def _collect_spans(node: Any, raw: bytes, acc: list[SourceSpan]) -> None:
+def _collect_spans(root_children: list[Any], raw: bytes, acc: list[SourceSpan]) -> None:
     # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
     # Top-level children start outside any conditional region.
-    walk_tree((node, False), lambda item: _span_step(item[0], raw, item[1], acc))
-
-
-def _span_step(
-    node: Any, raw: bytes, inside_pp: bool, acc: list[SourceSpan]
-) -> Generator[tuple[Any, bool]]:
-    """One node of :func:`_collect_spans`: its spans, or its children to visit (with ``inside_pp``)."""
-    if node.type == "function_definition":
-        span = _function_span(node, raw, inside_pp=inside_pp)
-        acc.append(
-            span
-            if span is not None
-            else SourceSpan("function", node.start_byte, node.end_byte, inside_pp=inside_pp)
-        )
-        return
-    if node.type in PREPROC_BRANCH_TYPES:
-        if _contains_code(node, raw):
-            # The directive's condition (``#if A > 1``) or macro name (``#ifdef A``) is no
-            # top-level construct of its own.
-            heading = {
-                (child.start_byte, child.end_byte)
-                for field in ("condition", "name")
-                if (child := node.child_by_field_name(field)) is not None
-            }
-            for child in node.named_children:
-                if (child.start_byte, child.end_byte) not in heading:
-                    yield child, True
-        else:
-            acc.append(SourceSpan("preamble", node.start_byte, node.end_byte))
-        return
-    if node.type == "declaration":
-        acc.append(_declaration_span(node, raw, inside_pp=inside_pp))
-        return
-    if node.type in _PREAMBLE_TYPES or node.type == "comment":
-        kind = "comment" if node.type == "comment" else "preamble"
-        end = node.end_byte
-        # `struct t {...};` parses as a bare specifier followed by an anonymous
-        # `;`.  The named-children walk never sees the `;`, so the span ended
-        # at `}` and every merged preamble lost it.
-        follower = node.next_sibling
-        if kind == "preamble" and follower is not None and follower.type == ";":
-            end = follower.end_byte
-        acc.append(SourceSpan(kind, node.start_byte, end))
-        return
-    # Any other top-level construct (``DEFINE_GUID(...);``, ``extern "C" { ... }``, a parse
-    # error) is no definition, declaration or preamble; an empty statement (``;``) is nothing.
-    if node_text(node, raw).strip() != ";":
-        acc.append(SourceSpan("unclassified", node.start_byte, node.end_byte, inside_pp=inside_pp))
+    preamble_types = _PREAMBLE_TYPES
+    pp_branch_types = PREPROC_BRANCH_TYPES
+    append = acc.append
+    stack: list[tuple[Any, bool]] = [(child, False) for child in reversed(root_children)]
+    while stack:
+        node, inside_pp = stack.pop()
+        ntype = node.type
+        if ntype == "comment":
+            append(SourceSpan("comment", node.start_byte, node.end_byte))
+            continue
+        if ntype == "function_definition":
+            span = _function_span(node, raw, inside_pp=inside_pp)
+            append(
+                span
+                if span is not None
+                else SourceSpan("function", node.start_byte, node.end_byte, inside_pp=inside_pp)
+            )
+            continue
+        if ntype == "declaration":
+            append(_declaration_span(node, raw, inside_pp=inside_pp))
+            continue
+        if ntype in preamble_types:
+            end = node.end_byte
+            # `struct t {...};` parses as a bare specifier followed by an anonymous
+            # `;`.  The named-children walk never sees the `;`, so the span ended
+            # at `}` and every merged preamble lost it.
+            follower = node.next_sibling
+            if follower is not None and follower.type == ";":
+                end = follower.end_byte
+            append(SourceSpan("preamble", node.start_byte, end))
+            continue
+        if ntype in pp_branch_types:
+            if _contains_code(node, raw):
+                # The directive's condition (``#if A > 1``) or macro name (``#ifdef A``) is no
+                # top-level construct of its own.
+                heading = {
+                    (child.start_byte, child.end_byte)
+                    for field in ("condition", "name")
+                    if (child := node.child_by_field_name(field)) is not None
+                }
+                for child in reversed(node.named_children):
+                    if (child.start_byte, child.end_byte) not in heading:
+                        stack.append((child, True))
+            else:
+                append(SourceSpan("preamble", node.start_byte, node.end_byte))
+            continue
+        # Any other top-level construct (``DEFINE_GUID(...);``, ``extern "C" { ... }``, a parse
+        # error) is no definition, declaration or preamble; an empty statement (``;``) is nothing.
+        if raw[node.start_byte : node.end_byte].strip() != b";":
+            append(SourceSpan("unclassified", node.start_byte, node.end_byte, inside_pp=inside_pp))
 
 
 def mask_for_parse(raw: bytes) -> bytes:
     """*raw* with MSVC extensions blanked at unchanged byte offsets via ``c_syntax.parser``."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax
-
     text = raw.decode("utf-8", errors="surrogateescape")
     return mask_msvc_syntax(text).encode("utf-8", errors="surrogateescape")
 
@@ -270,45 +286,44 @@ def source_layout(text: str) -> tuple[bytes, list[SourceSpan]]:
     by index into the returned list.
     """
     raw = text.encode("utf-8", errors="surrogateescape")
-    tree, _, conditional_regions = parse_c_structure(mask_for_parse(raw))
+    masked = mask_msvc_syntax(text).encode("utf-8", errors="surrogateescape")
+    tree, _, conditional_regions = parse_c_structure(masked)
     spans: list[SourceSpan] = []
-    for child in tree.root_node.named_children:
-        _collect_spans(child, raw, spans)
+    _collect_spans(tree.root_node.named_children, raw, spans)
     # Furthest end over regions sorted by start: a span lies in some region
     # when the prefix maximum of regions starting at or before it reaches past
     # its start. The per-span ``any`` over every region was quadratic on a
     # file with many ``#if`` regions.
-    region_starts: list[int] = []
-    region_max_end: list[int] = []
-    for start, end in sorted(conditional_regions):
-        region_starts.append(start)
-        region_max_end.append(max(region_max_end[-1] if region_max_end else 0, end))
-    for span in spans:
-        if span.kind not in {"function", "storage"}:
-            continue
-        index = bisect.bisect_right(region_starts, span.start) - 1
-        if index >= 0 and region_max_end[index] > span.start:
-            span.inside_pp = True
-    spans.sort(key=lambda span: span.start)
-    for index, span in enumerate(spans):
-        if span.kind != "comment":
-            continue
-        owner: SourceSpan | None = None
-        cursor = span.end
-        # Index rather than ``spans[index + 1:]``: the slice copied the whole
-        # remaining list once per comment.
-        for next_index in range(index + 1, len(spans)):
-            nxt = spans[next_index]
-            if not gap_is_blank(raw, cursor, nxt.start):
-                break
-            if nxt.kind == "comment":
-                cursor = nxt.end
+    if conditional_regions:
+        region_starts: list[int] = []
+        region_max_end: list[int] = []
+        max_end = 0
+        for start, end in sorted(conditional_regions):
+            region_starts.append(start)
+            max_end = max(max_end, end)
+            region_max_end.append(max_end)
+        bisect_right = bisect.bisect_right
+        for span in spans:
+            if span.kind not in {"function", "storage"}:
                 continue
-            if nxt.kind in {"function", "storage"}:
-                owner = nxt
-            break
-        if owner is not None:
-            owner.attached.append(index)
+            index = bisect_right(region_starts, span.start) - 1
+            if index >= 0 and region_max_end[index] > span.start:
+                span.inside_pp = True
+    spans.sort(key=lambda span: span.start)
+    pending_comments: list[int] = []
+    last_comment_end = 0
+    for index, span in enumerate(spans):
+        if span.kind == "comment":
+            if pending_comments and not gap_is_blank(raw, last_comment_end, span.start):
+                pending_comments.clear()
+            pending_comments.append(index)
+            last_comment_end = span.end
+        elif pending_comments:
+            if span.kind in {"function", "storage"} and gap_is_blank(
+                raw, last_comment_end, span.start
+            ):
+                span.attached.extend(pending_comments)
+            pending_comments.clear()
     return raw, spans
 
 

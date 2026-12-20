@@ -20,9 +20,8 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    SOURCE_HELP,
-    TargetOption,
+from rebrew.cli import SOURCE_HELP, TargetOption
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,

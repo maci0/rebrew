@@ -7,11 +7,10 @@ export directories are explicit caller inputs, not workspace configuration.
 
 from __future__ import annotations
 
+from _thread import allocate_lock
 lazy import os
-lazy import threading
 lazy import tomllib
 lazy import unicodedata
-lazy from collections import OrderedDict
 lazy from pathlib import Path
 lazy from stat import S_ISREG
 lazy from typing import Any
@@ -30,7 +29,10 @@ def config_path(rel: str | Path) -> Path:
     Absolute Windows drive paths (``C:/…``) stay non-absolute on POSIX and
     are left for the caller to reject.
     """
-    return Path(os.fspath(rel).replace("\\", "/"))
+    raw = os.fspath(rel)
+    if "\\" in raw:
+        return Path(raw.replace("\\", "/"))
+    return rel if isinstance(rel, Path) else Path(raw)
 
 
 #: Default reversed-source root when a target sets no ``reversed_dir``.
@@ -55,10 +57,10 @@ class WorkspaceConfigError(RebrewError):
 #: Discovery walks per source file (10,900-file trees: ``address_comments_for_file``
 #: per file); a walk is one ``resolve`` plus one ``stat`` per ancestor.
 _WALK_UP_MAX = 512
-_WALK_UP_LOCK = threading.Lock()
-_WALK_UP_CACHE: OrderedDict[
-    str, tuple[tuple[tuple[int, int, int, int] | None, ...], Path | None]
-] = OrderedDict()
+_WALK_UP_LOCK = allocate_lock()
+_WALK_UP_CACHE: dict[
+    str, tuple[tuple[tuple[Path, tuple[int, int, int, int] | None], ...], Path | None]
+] = {}
 
 
 def _walk_up_stamp(candidate: Path) -> tuple[int, int, int, int] | None:
@@ -73,15 +75,16 @@ def _walk_up_stamp(candidate: Path) -> tuple[int, int, int, int] | None:
 
 def _walk_up_uncached(
     candidate: Path,
-) -> tuple[Path | None, tuple[tuple[int, int, int, int] | None, ...]]:
-    stamps: list[tuple[int, int, int, int] | None] = []
+) -> tuple[Path | None, tuple[tuple[Path, tuple[int, int, int, int] | None], ...]]:
+    entries: list[tuple[Path, tuple[int, int, int, int] | None]] = []
     while candidate != candidate.parent:
-        stamps.append(_walk_up_stamp(candidate))
-        if stamps[-1] is not None:
-            return candidate, tuple(stamps)
+        stamp = _walk_up_stamp(candidate)
+        entries.append((candidate, stamp))
+        if stamp is not None:
+            return candidate, tuple(entries)
         candidate = candidate.parent
-    stamps.append(_walk_up_stamp(candidate))
-    return None, tuple(stamps)
+    entries.append((candidate, _walk_up_stamp(candidate)))
+    return None, tuple(entries)
 
 
 def walk_up_to_root(start: Path | str) -> Path | None:
@@ -96,7 +99,7 @@ def walk_up_to_root(start: Path | str) -> Path | None:
     # source file (10,900-file trees), and a repeat resolve per file dominated.
     from rebrew.utils import resolved_path
 
-    candidate = resolved_path(Path(start))
+    candidate = resolved_path(start if isinstance(start, Path) else Path(start))
     key = str(candidate)
     # Snapshot under the lock; re-stat the walk *outside* it.  Holding
     # ``_WALK_UP_LOCK`` across ``_walk_up_stamp`` (one stat per ancestor)
@@ -106,15 +109,11 @@ def walk_up_to_root(start: Path | str) -> Path | None:
         hit = _WALK_UP_CACHE.get(key)
     if hit is not None:
         stamps, found = hit
-        current = candidate
         matched = True
-        for stamp in stamps:
-            if _walk_up_stamp(current) != stamp:
+        for ancestor, stamp in stamps:
+            if _walk_up_stamp(ancestor) != stamp:
                 matched = False
                 break
-            if stamp is not None:
-                break
-            current = current.parent
         if matched:
             with _WALK_UP_LOCK:
                 peer = _WALK_UP_CACHE.get(key)
@@ -122,7 +121,8 @@ def walk_up_to_root(start: Path | str) -> Path | None:
                 # validated (or an identical peer republish).  A third
                 # entry means our stamps no longer describe the map.
                 if peer is hit or (peer is not None and peer[0] == stamps):
-                    _WALK_UP_CACHE.move_to_end(key)
+                    del _WALK_UP_CACHE[key]
+                    _WALK_UP_CACHE[key] = peer
                     return peer[1]
         else:
             with _WALK_UP_LOCK:
@@ -136,13 +136,9 @@ def walk_up_to_root(start: Path | str) -> Path | None:
     # older tree can finish after a peer's fresher publish and clobber it
     # with a stale ``(stamps, found)`` until the next hit-path revalidation
     # (same live-stamp guard as the COFF / project-toml memos).
-    current = candidate
-    for stamp in stamps:
-        if _walk_up_stamp(current) != stamp:
+    for ancestor, stamp in stamps:
+        if _walk_up_stamp(ancestor) != stamp:
             return found
-        if stamp is not None:
-            break
-        current = current.parent
     with _WALK_UP_LOCK:
         peer = _WALK_UP_CACHE.get(key)
         # Do not clobber a peer with different stamps: that peer may be the
@@ -151,7 +147,7 @@ def walk_up_to_root(start: Path | str) -> Path | None:
         if peer is None or peer[0] == stamps:
             _WALK_UP_CACHE[key] = (stamps, found)
             while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
-                _WALK_UP_CACHE.popitem(last=False)
+                del _WALK_UP_CACHE[next(iter(_WALK_UP_CACHE))]
     return found
 
 

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 21 (microbenchmark medians, output unchanged): `linked_exact._first_diff` 603x (binary search `memcmp`); `cmake_cache._ordinary_text` 30x (`#` span pruning); `diagnose` 5.4x on 200 guild-rebrew sources; `binary/score` 3.4x exact / 2.5x near-exact; `artifact_checks.link_providers` 3.2x; `data/pair.plan_pairs` 3.1x; `source/layout` 2.9x; `workspace/config` import 2.1x and `walk_up_to_root` 1.95x; `solutions_db._collect_best` 1.59x; `source_schema.validate_source_document` 1.49x; `stack_analysis` 1.30x; CLI imports (`skills`, `catalog`, `diagnose`, `blocker`, `review_fixes`, `solutions_db`) 24-34% faster with lazy `rebrew.cli` / console imports.
+
 - **Perf:** Wave 20 (microbenchmark medians, output unchanged): `dfm` form parse 6.3x and encode 5.9x; `locate_body` up to 30x on an early match; `cross_import --dry-run --candidates-only` 5.3x; `metadata_sets` refuse-foreign scan 18.7x and import time 119 to 38 ms; `profile_families` 14.6x; `validate_7z_listing` 26x on a fresh destination (a non-empty destination keeps the per-entry symlink resolve); `pe_image_base` 25x; `types check` on guild-rebrew 14% faster; CLI modules import 27-31% faster with lazy `rebrew.cli` imports.
 
 - **Breaking:** `rebrew.buildsys.cmake_flags_collect` no longer re-exports `resolved_parent_str`; import it from `rebrew.utils`. It was an incidental import, not a documented API.

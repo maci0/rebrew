@@ -20,6 +20,16 @@ _WIN_RESERVED_STEMS = frozenset(
 )
 
 
+_WIN_INVALID_RE = re.compile(
+    r'[<>:"|?*]|(?:^|/)(?:(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|[ .]*(?:/|\Z))|(?!\.\.?(?:/|\Z))[^/]*[ .](?:/|\Z))',
+    re.IGNORECASE | re.ASCII,
+)
+_NON_CANONICAL_RE = re.compile(
+    r'[\\<>:"|?*]|//|\.\.|^\s|\s\Z|^/|^\./|/\./|/\.\Z|/\Z|[ .](?:/|\Z)|(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|\Z)',
+    re.IGNORECASE | re.ASCII,
+)
+
+
 def validate_identity_file(value: str) -> str:
     """Validate and return a trimmed, relative file identity.
 
@@ -48,14 +58,8 @@ def validate_identity_file(value: str) -> str:
     # ``<>:"|?*`` in names; an identity passing here must resolve to the
     # same file on every claimed host. Mirrors the lint W034 fast-path
     # regex in ``lint.metadata_rules``.
-    for part in normalised.split("/"):
-        stem = part.rstrip(" .").split(".", 1)[0].upper()
-        if (
-            stem in _WIN_RESERVED_STEMS
-            or not set(part).isdisjoint('<>:"|?*')
-            or (part not in ("", ".", "..") and part[-1] in " .")
-        ):
-            raise ValueError(f"file {value!r} is not a valid Windows file identity")
+    if _WIN_INVALID_RE.search(normalised) is not None:
+        raise ValueError(f"file {value!r} is not a valid Windows file identity")
     # Parse path components only when the spelling could contain a parent segment.
     if ".." in normalised and ".." in PurePosixPath(normalised).parts:
         raise ValueError(f"file {value!r} must not escape the project with '..'")
@@ -86,31 +90,17 @@ def _is_canonical_identity_file(file: Any) -> bool:
         # Stored identities are NFC; an NFD key never equals the
         # identity_file(...) lookup (selection support_modules).
         return False
-    if (
-        "\\" in file
-        or ".." in file
-        or file.startswith("/")
-        or (len(file) > 1 and file[1] == ":")
-        or file[0].isspace()
-        or file[-1].isspace()
-        or any(p and p[-1] in " ." for p in file.split("/"))
-        or not set(file).isdisjoint('<>:"|?*')
-        or any(p.split(".", 1)[0].upper() in _WIN_RESERVED_STEMS for p in file.split("/"))
-    ):
-        # Rare spellings keep the legacy verdicts (and raises) exactly.
-        try:
-            return (
-                validate_identity_file(file) == file
-                and PurePosixPath(file).as_posix() == file
-                and "\\" not in file
-            )
-        except ValueError:
-            return False
-    # Canonical POSIX spellings have no empty or ``.`` component and no
-    # trailing slash (``PurePosixPath`` would rewrite them).
-    return not (
-        "//" in file or file.startswith("./") or "/./" in file or file.endswith(("/.", "/"))
-    )
+    if _NON_CANONICAL_RE.search(file) is None and (len(file) <= 1 or file[1] != ":"):
+        return True
+    # Rare spellings keep the legacy verdicts (and raises) exactly.
+    try:
+        return (
+            validate_identity_file(file) == file
+            and PurePosixPath(file).as_posix() == file
+            and "\\" not in file
+        )
+    except ValueError:
+        return False
 
 
 #: Table depth under a file key: ``definitions`` is symbol -> module -> entry,
@@ -209,8 +199,14 @@ def validate_source_document(
     definitions = document["definitions"]
     if not isinstance(definitions, dict):
         raise ValueError("source provenance definitions must be a table")
-    records = []
+    records: list[AssemblyProvenance] = []
+    append = records.append
     hex_match = _HEX_SHA256_RE.match
+    safe_c_ident = is_safe_c_ident
+    module_key = preset_module_key
+    char_limit = within_char_limit
+    valid_modules: set[str] = set()
+    prov_cls = AssemblyProvenance
     for file, symbols in _nfc_keyed(definitions, 2).items():
         if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source provenance file {file!r}")
@@ -221,32 +217,31 @@ def validate_source_document(
                 not isinstance(symbol, str)
                 # A C symbol, not a Python identifier: isidentifier() accepts
                 # café/名前, which no C definition can carry.
-                or not is_safe_c_ident(symbol)
+                or not safe_c_ident(symbol)
                 or not isinstance(modules, dict)
             ):
                 raise ValueError(f"invalid source definition {file!r}: {symbol!r}")
             for module, entry in modules.items():
-                if (
-                    not isinstance(module, str)
-                    or not module
-                    or preset_module_key(module) != module
-                    or not isinstance(entry, dict)
-                ):
+                if module not in valid_modules:
+                    if not isinstance(module, str) or not module or module_key(module) != module:
+                        raise ValueError(f"invalid source provenance module {module!r}")
+                    valid_modules.add(module)
+                if not isinstance(entry, dict):
                     raise ValueError(f"invalid source provenance module {module!r}")
                 if len(entry) != 2 or "source_hash" not in entry or "evidence" not in entry:
                     raise ValueError(f"invalid source provenance fields for {symbol!r}")
                 digest, evidence = entry["source_hash"], entry["evidence"]
-                if not isinstance(digest, str) or hex_match(digest) is None:
+                if not isinstance(digest, str) or len(digest) != 64 or hex_match(digest) is None:
                     raise ValueError(f"invalid source hash for {symbol!r}")
                 if (
                     not isinstance(evidence, str)
                     or not evidence.strip()
-                    or not within_char_limit(evidence, 2000)
+                    or not char_limit(evidence, 2000)
                 ):
                     raise ValueError(
                         f"original-assembly evidence for {symbol!r} must contain 1–2000 characters"
                     )
-                records.append(AssemblyProvenance(file, symbol, module, digest, evidence))
+                append(prov_cls(file, symbol, module, digest, evidence))
     return tuple(records), files
 
 
@@ -259,25 +254,29 @@ def validate_source_files(files: Any) -> tuple[SourceFilePurpose, ...]:
     """Validate target-scoped support purposes without assigning addresses."""
     if not isinstance(files, dict):
         raise ValueError("source metadata files must be a table")
-    records = []
+    records: list[SourceFilePurpose] = []
+    append = records.append
+    module_key = preset_module_key
+    valid_modules: set[str] = set()
+    purpose_cls = SourceFilePurpose
     for file, modules in _nfc_keyed(files, 1).items():
         if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source metadata file {file!r}")
         if not isinstance(modules, dict):
             raise ValueError(f"source file targets for {file!r} must be a table")
         for module, entry in modules.items():
-            if (
-                not isinstance(module, str)
-                or not module
-                or preset_module_key(module) != module
-                or not isinstance(entry, dict)
-            ):
+            if module not in valid_modules:
+                if not isinstance(module, str) or not module or module_key(module) != module:
+                    raise ValueError(f"invalid source file target {module!r}")
+                valid_modules.add(module)
+            if not isinstance(entry, dict):
                 raise ValueError(f"invalid source file target {module!r}")
             if (
-                set(entry) != {"purpose"}
+                len(entry) != 1
+                or "purpose" not in entry
                 or not isinstance(entry["purpose"], str)
                 or not entry["purpose"].strip()
             ):
                 raise ValueError(f"source support file {file!r} requires a non-empty purpose")
-            records.append(SourceFilePurpose(file, module, entry["purpose"]))
+            append(purpose_cls(file, module, entry["purpose"]))
     return tuple(records)

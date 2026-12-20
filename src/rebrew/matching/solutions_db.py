@@ -15,8 +15,8 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     console,
     json_print,
     page_truncated,
@@ -66,6 +66,8 @@ def _collect_best(cfg: Any) -> list[dict[str, Any]]:
     from rebrew.matcher import iter_ga_runs
 
     best: dict[tuple[str, str, str], dict[str, Any]] = {}
+    best_score: dict[tuple[str, str, str], int | float | None] = {}
+    isfinite = math.isfinite
     # Streamed, not windowed: the aggregate folds every record the log ever
     # held, so a long log cannot hide a function's best older run behind the
     # newest N records.  Records arrive oldest first, so a later record
@@ -77,28 +79,42 @@ def _collect_best(cfg: Any) -> list[dict[str, Any]]:
         # identified by its symbol there).  Keying on VA alone collapsed every
         # solved function of a target onto ("TARGET", ""), so the table showed
         # one arbitrary fingerprint per target and dropped the rest.
-        key = (str(rec.get("target", "")), str(rec.get("va", "")), str(rec.get("symbol", "")))
-        cur = best.get(key)
+        t_val = rec.get("target", "")
+        v_val = rec.get("va", "")
+        s_val = rec.get("symbol", "")
+        key = (
+            t_val if type(t_val) is str else str(t_val),
+            v_val if type(v_val) is str else str(v_val),
+            s_val if type(s_val) is str else str(s_val),
+        )
         score = rec.get("score")
         # The log is hand-editable JSON: only a number ranks, anything else
         # reads as an unscored run. Non-finite and deeply negative values
         # (``-1e308``, ``NaN``) would stick as "best" forever because
         # ``finite <= nan`` is false and no real GA fitness is below -100
         # (same floor :class:`~rebrew.matcher.core.GACheckpoint` uses).
-        if (
-            isinstance(score, bool)
-            or not isinstance(score, (int, float))
-            or (isinstance(score, float) and not math.isfinite(score))
-            or score < -100.0
-        ):
+        if isinstance(score, float):
+            if not isfinite(score) or score < -100.0:
+                score = None
+        elif type(score) is int:
+            if score < -100.0:
+                score = None
+        else:
             score = None
-        if cur is None or (
-            score is not None and (cur.get("score") is None or score <= cur["score"])
-        ):
+        if key not in best:
             entry = dict(rec)
             if "score" in entry:
                 entry["score"] = score
             best[key] = entry
+            best_score[key] = score
+        elif score is not None:
+            cur_score = best_score[key]
+            if cur_score is None or score <= cur_score:
+                entry = dict(rec)
+                if "score" in entry:
+                    entry["score"] = score
+                best[key] = entry
+                best_score[key] = score
     return [best[k] for k in sorted(best)]
 
 

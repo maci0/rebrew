@@ -13,8 +13,9 @@ lazy from typing import Any
 import typer
 lazy import yaml
 
-from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print, require_config
+from rebrew.cli import EXPECTED_DIGEST_HELP
 lazy from rebrew.c_syntax.parser import find_function_name_in_node, iter_c_nodes
+lazy from rebrew.cli import console, error_exit, json_print, require_config
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.metadata.coordinated import coordinated_inputs
 lazy from rebrew.source.c_rename import ParsedSource
@@ -179,7 +180,29 @@ def _body_view(raw: bytes) -> tuple[list[tuple[str, bytes]], list[bytes], list[b
     static_data = []
     last = 0
     for node in iter_c_nodes(parsed.tree.root_node):
-        if node.type.startswith("preproc_"):
+        ntype = node.type
+        if ntype == "function_definition":
+            body = node.child_by_field_name("body")
+            declarator = node.child_by_field_name("declarator")
+            name = (
+                find_function_name_in_node(declarator, parsed.data)
+                if declarator is not None
+                else None
+            )
+            if body is None or not name or body.start_byte < last:
+                raise ValueError("function bodies could not be isolated")
+            outside.append(raw[last : body.start_byte])
+            bodies.append((name, raw[body.start_byte : body.end_byte]))
+            last = body.end_byte
+        elif ntype == "string_literal":
+            static_data.append(raw[node.start_byte : node.end_byte])
+        elif ntype == "declaration":
+            if any(
+                child.type == "storage_class_specifier" and child.text == b"static"
+                for child in node.named_children
+            ):
+                static_data.append(raw[node.start_byte : node.end_byte])
+        elif ntype.startswith("preproc_"):
             # Line continuations belong to the directive before its controlled body.
             # Split on ``\n`` only: ``bytes.splitlines`` also breaks on
             # VT/FF/NEL bytes that can sit inside a directive comment.
@@ -188,26 +211,6 @@ def _body_view(raw: bytes) -> tuple[list[tuple[str, bytes]], list[bytes], list[b
                 static_data.append(line)
                 if not line.endswith(b"\\"):
                     break
-        if node.type == "string_literal" or (
-            node.type == "declaration"
-            and any(
-                child.type == "storage_class_specifier" and child.text == b"static"
-                for child in node.named_children
-            )
-        ):
-            static_data.append(raw[node.start_byte : node.end_byte])
-        if node.type != "function_definition":
-            continue
-        body = node.child_by_field_name("body")
-        declarator = node.child_by_field_name("declarator")
-        name = (
-            find_function_name_in_node(declarator, parsed.data) if declarator is not None else None
-        )
-        if body is None or not name or body.start_byte < last:
-            raise ValueError("function bodies could not be isolated")
-        outside.append(raw[last : body.start_byte])
-        bodies.append((name, raw[body.start_byte : body.end_byte]))
-        last = body.end_byte
     return bodies, [*outside, raw[last:]], static_data
 
 
