@@ -82,6 +82,87 @@ def collect_evidence(files: list[Path]) -> dict[str, dict[int, int]]:
     }
 
 
+_TYPE_STRUCT_CACHE_VERSION = 1
+_TYPE_STRUCT_CACHE_NAME = "type-structs.json"
+
+
+def _load_type_struct_cache(cache_path: Path) -> dict[str, Any]:
+    """Load the persistent ``type-structs.json`` cache, or return an empty map."""
+    import msgspec
+
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return {}
+    try:
+        payload = msgspec.json.decode(raw)
+    except TypeError, ValueError:
+        return {}
+    if type(payload) is not dict or payload.get("version") != _TYPE_STRUCT_CACHE_VERSION:
+        return {}
+    files = payload.get("files")
+    return files if type(files) is dict else {}
+
+
+def _save_type_struct_cache(cache_path: Path, files: dict[str, Any]) -> None:
+    """Atomically persist ``type-structs.json``; ignore read-only directory errors."""
+    import msgspec
+
+    from rebrew.utils import atomic_write_bytes
+
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"version": _TYPE_STRUCT_CACHE_VERSION, "files": files}
+        atomic_write_bytes(cache_path, msgspec.json.encode(payload))
+    except OSError as exc:
+        logging.getLogger(__name__).debug(
+            "could not write type-structs cache %s: %s", cache_path, exc
+        )
+
+
+def _decode_cached_structs(raw_structs: Any, struct_cls: Any) -> dict[str, Any] | None:
+    """Rebuild ``{name: StructDef}`` from one cached file entry, or None if invalid."""
+    if type(raw_structs) is not dict:
+        return None
+    out: dict[str, Any] = {}
+    for name, entry in raw_structs.items():
+        if type(name) is not str or type(entry) is not list or len(entry) != 4:
+            return None
+        size, complete, alignment, raw_fields = entry
+        if (
+            type(size) is not int
+            or type(complete) is not bool
+            or type(alignment) is not int
+            or type(raw_fields) is not list
+        ):
+            return None
+        fields: list[tuple[str, str, int]] = []
+        for f in raw_fields:
+            if type(f) is not list or len(f) != 3:
+                return None
+            fn, ft, fo = f
+            if type(fn) is not str or type(ft) is not str or type(fo) is not int:
+                return None
+            fields.append((fn, ft, fo))
+        out[name] = struct_cls(
+            name=name, fields=fields, size=size, complete=complete, alignment=alignment
+        )
+    return out
+
+
+def _encode_cached_structs(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Serialize ``{name: StructDef}`` to compact JSON-friendly lists."""
+    return {
+        name: [
+            s.size,
+            s.complete,
+            s.alignment,
+            [[fn, ft, fo] for fn, ft, fo in s.fields],
+        ]
+        for name, s in parsed.items()
+    }
+
+
 @app.command(
     "check",
     epilog=(
@@ -98,28 +179,80 @@ def check(
     target: str | None = TargetOption,
 ) -> None:
     """Check declared structs against decompiler offset evidence."""
+    import os
     import unicodedata
 
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.c_syntax.type_metadata import check_types
-    from rebrew.c_syntax.types import check_struct, parse_structs
+    from rebrew.c_syntax.types import StructDef, check_struct, parse_structs
     from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
+    from rebrew.utils import is_racy_stat
 
     _utf16_32_boms = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")
     # One scandir feeds both the declared-struct walk and the .dec.c filter.
     tree = scan_files(cfg.reversed_dir)
+    cache_path = cfg.metadata_dir / ".rebrew" / _TYPE_STRUCT_CACHE_NAME
+    cached_files = _load_type_struct_cache(cache_path)
+    next_cached_files: dict[str, Any] = {}
+    cache_dirty = False
+    is_posix = os.name == "posix"
     declared: dict[str, Any] = {}
     for src in iter_sources(cfg.reversed_dir, cfg, scanned=tree):
+        raw_path = os.fspath(src)
+        stamp: list[int] | None = None
+        can_cache = False
+        try:
+            lst = os.lstat(raw_path)
+            if (lst.st_mode & 0o170000) != 0o120000 and is_posix:
+                stamp = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
+                can_cache = not is_racy_stat(lst.st_mtime_ns)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("skipping unreadable source %s: %s", src, exc)
+            continue
+        if can_cache and stamp is not None:
+            hit = cached_files.get(raw_path)
+            if type(hit) is dict and hit.get("stamp") == stamp:
+                decoded = _decode_cached_structs(hit.get("structs"), StructDef)
+                if decoded is not None:
+                    next_cached_files[raw_path] = hit
+                    for name, struct in decoded.items():
+                        declared.setdefault(name, struct)
+                    continue
         try:
             raw = src.read_bytes()
         except OSError as exc:
             logging.getLogger(__name__).warning("skipping unreadable source %s: %s", src, exc)
             continue
         if (b"struct" not in raw or b"{" not in raw) and not raw.startswith(_utf16_32_boms):
-            continue
-        text = raw.decode(detect_source_encoding(raw), errors="replace")
-        for name, struct in parse_structs(text).items():
+            parsed_structs: dict[str, Any] = {}
+        else:
+            text = raw.decode(detect_source_encoding(raw), errors="replace")
+            parsed_structs = parse_structs(text)
+        for name, struct in parsed_structs.items():
             declared.setdefault(name, struct)
+        if can_cache and stamp is not None:
+            try:
+                lst_after = os.lstat(raw_path)
+                if (
+                    (lst_after.st_mode & 0o170000) != 0o120000
+                    and [
+                        lst_after.st_mtime_ns,
+                        lst_after.st_size,
+                        lst_after.st_ino,
+                        lst_after.st_ctime_ns,
+                    ]
+                    == stamp
+                    and not is_racy_stat(lst_after.st_mtime_ns)
+                ):
+                    next_cached_files[raw_path] = {
+                        "stamp": stamp,
+                        "structs": _encode_cached_structs(parsed_structs),
+                    }
+                    cache_dirty = True
+            except OSError:
+                pass
+    if cache_dirty or (cached_files and len(next_cached_files) != len(cached_files)):
+        _save_type_struct_cache(cache_path, next_cached_files)
     # Fold suffix case/NFD (discovery contract) so X.DEC.C is not missed on
     # case-sensitive filesystems; files_with_ext already skips symlinks.
     dec_files = [
