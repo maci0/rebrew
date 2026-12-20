@@ -25,6 +25,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import (
+    atomic_write_bytes,
     is_racy_stat,
     parse_int_literal,
     preset_module_key,
@@ -100,6 +101,91 @@ def _inventory_row_list_type() -> Any:
         return _INVENTORY_ROW_LIST_TYPE
 
 
+_STRUCTURE_SIDECAR_VERSION = 1
+_STRUCTURE_SIDECAR_MIN_BYTES = 512 * 1024
+_STRUCTURE_SIDECAR_DECODER: Any = None
+
+
+def _structure_sidecar_decoder() -> Any:
+    global _STRUCTURE_SIDECAR_DECODER
+    with _structure_json_cache_lock:
+        cached = _STRUCTURE_SIDECAR_DECODER
+        if cached is not None:
+            return cached
+
+    class _StructureSidecar(msgspec.Struct):
+        v: int
+        fp: str
+        rows: list[tuple[int, int, str, str]]
+        dropped: list[tuple[str, int]]
+
+    decoder = msgspec.json.Decoder(type=_StructureSidecar)
+    with _structure_json_cache_lock:
+        if _STRUCTURE_SIDECAR_DECODER is None:
+            _STRUCTURE_SIDECAR_DECODER = decoder
+        return _STRUCTURE_SIDECAR_DECODER
+
+
+def _structure_sidecar_path(path: Path) -> Path | None:
+    """Return ``.rebrew/metadata-doc/inventory-cache.<name>`` only if ``.rebrew`` already exists."""
+    name = (
+        f"inventory-cache.{path.name}"
+        if path.name.endswith(".json")
+        else f"inventory-cache.{path.name}.json"
+    )
+    for parent in (path.parent, path.parent.parent):
+        rebrew_dir = parent / ".rebrew"
+        if rebrew_dir.is_dir():
+            return rebrew_dir / "metadata-doc" / name
+    return None
+
+
+def _read_structure_sidecar(
+    path: Path, fp: str
+) -> tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]] | None:
+    if not fp:
+        return None
+    cache_path = _structure_sidecar_path(path)
+    if cache_path is None:
+        return None
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    try:
+        payload = _structure_sidecar_decoder().decode(raw)
+    except ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if payload.v != _STRUCTURE_SIDECAR_VERSION or payload.fp != fp:
+        return None
+    return (tuple(payload.rows), tuple(payload.dropped))
+
+
+def _write_structure_sidecar(
+    path: Path,
+    fp: str,
+    parsed: tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]],
+) -> None:
+    if not fp:
+        return
+    cache_path = _structure_sidecar_path(path)
+    if cache_path is None:
+        return
+    rows, dropped = parsed
+    body = msgspec.json.encode(
+        {
+            "v": _STRUCTURE_SIDECAR_VERSION,
+            "fp": fp,
+            "rows": rows,
+            "dropped": dropped,
+        }
+    )
+    try:
+        atomic_write_bytes(cache_path, body, durable=False)
+    except OSError:
+        return
+
+
 def _parse_structure_rows(
     path: Path,
 ) -> tuple[tuple[tuple[int, int, str, str], ...], tuple[tuple[str, int], ...]]:
@@ -111,6 +197,27 @@ def _parse_structure_rows(
         cached = _structure_json_cache.get(key)
     if cached is not None and cached[0] == fp:
         return cached[2]
+    sidecar_parsed = _read_structure_sidecar(path, fp)
+    if sidecar_parsed is not None:
+        with _structure_json_cache_lock:
+            cached = _structure_json_cache.get(key)
+            if cached is not None and cached[0] == fp:
+                return cached[2]
+            if _inventory_fingerprint(key) != fp:
+                return sidecar_parsed
+            stale = _structure_json_cache.pop(key, None)
+            if stale is not None:
+                _structure_json_chars -= stale[1]
+            cost = len(sidecar_parsed[0]) * 64
+            _structure_json_cache[key] = (fp, cost, sidecar_parsed)
+            _structure_json_chars += cost
+            while (
+                _structure_json_chars > _STRUCTURE_JSON_CACHE_MAX_CHARS
+                and len(_structure_json_cache) > 1
+            ):
+                oldest = next(iter(_structure_json_cache))
+                _structure_json_chars -= _structure_json_cache.pop(oldest)[1]
+        return sidecar_parsed
     payload = _read_json_bytes(path)
     typed_rows: list[Any] | None = None
     try:
@@ -207,6 +314,7 @@ def _parse_structure_rows(
             rows_append((entry.va, entry.size, name, tool_name))
     parsed = (tuple(rows), tuple(dropped.items()))
     cost = len(payload)
+    write_sidecar = False
     with _structure_json_cache_lock:
         # A peer may have published this revision while we decoded.
         cached = _structure_json_cache.get(key)
@@ -224,12 +332,15 @@ def _parse_structure_rows(
             _structure_json_chars -= stale[1]
         _structure_json_cache[key] = (fp, cost, parsed)
         _structure_json_chars += cost
+        write_sidecar = cost >= _STRUCTURE_SIDECAR_MIN_BYTES
         while (
             _structure_json_chars > _STRUCTURE_JSON_CACHE_MAX_CHARS
             and len(_structure_json_cache) > 1
         ):
             oldest = next(iter(_structure_json_cache))
             _structure_json_chars -= _structure_json_cache.pop(oldest)[1]
+    if write_sidecar:
+        _write_structure_sidecar(path, fp, parsed)
     return parsed
 
 
