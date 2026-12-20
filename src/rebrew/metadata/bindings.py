@@ -1332,6 +1332,8 @@ def _function_annotations_from_metadata(
             if target_name and target_name.isascii() and target_name.isupper()
             else (preset_module_key(target_name) if target_name else "")
         )
+    sb_cls = SourceBinding
+    results_append = results.append
     for module, va, entry in rows:
         if (
             target_key
@@ -1343,12 +1345,13 @@ def _function_annotations_from_metadata(
         kind = entry.get("kind", "FUNCTION")
         symbol = entry.get("symbol", "")
         name = entry.get("name", "")
-        ann = SourceBinding(
-            va=va,
-            module=module,
+        ann = sb_cls(
+            va,
+            0,
+            name if type(name) is str else str(name),
+            symbol if type(symbol) is str else str(symbol),
+            module,
             kind=kind if type(kind) is str else str(kind),
-            symbol=symbol if type(symbol) is str else str(symbol),
-            name=name if type(name) is str else str(name),
             filepath=rel,
         )
         apply_fn(ann, entry, include_evidence=include_evidence)
@@ -1359,7 +1362,7 @@ def _function_annotations_from_metadata(
                 if prototypes is None:
                     prototypes = _DefinitionPrototypes(filepath, text)
                 ann.prototype = prototypes.get(ann.name)
-        results.append(ann)
+        results_append(ann)
     return results
 
 
@@ -1716,6 +1719,7 @@ def iter_source_bindings(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
     check_sources: bool = True,
+    include_data: bool = True,
 ) -> list[tuple[Path, list[SourceBinding]]]:
     """Load bindings from each source in *sources*; the first failing source raises.
 
@@ -1745,6 +1749,8 @@ def iter_source_bindings(
             read in full; the full read derives that symbol from the anchor
             (``_Name@8`` for a ``__stdcall`` prototype). Readers that serve the
             stored identity as is pass False.
+        include_data: When False, skip loading ``rebrew-data.toml`` up front
+            (for callers that only inspect function rows / binding conflicts).
 
     """
     from rebrew.metadata.functions import resolve_metadata_dir
@@ -1783,7 +1789,6 @@ def iter_source_bindings(
     for src in sources:
         # Reuse store indexes across files.
         if metadata_dir is not None and not metadata_ready:
-            from rebrew.metadata.data import data_file_index, load_data_metadata
             from rebrew.metadata.functions import apply_metadata_entry, load_metadata
 
             apply_fn = apply_metadata_entry
@@ -1797,8 +1802,11 @@ def iter_source_bindings(
                     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
                 else:
                     function_entries = load_metadata(metadata_dir, deepcopy=False)
-            data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-            data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
+            if include_data:
+                from rebrew.metadata.data import data_file_index, load_data_metadata
+
+                data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+                data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
             metadata_root = metadata_dir.resolve()
             metadata_root_str = str(metadata_root)
             if os.sep == "/" and metadata_root_str.startswith("/"):
@@ -1850,7 +1858,7 @@ def iter_source_bindings(
                 rows = _indexed_function_rows(
                     src, metadata_dir, project_root, function_index, relative_path=store_rel
                 )
-            data_rows = data_index.get(store_rel)
+            data_rows = data_index.get(store_rel) if data_index else None
             fetched_data_rows = data_rows if data_rows is not None else []
             if rows or data_rows:
                 if base_dir is None:
@@ -1997,7 +2005,7 @@ def iter_source_bindings(
                     if checked:
                         results.append((src, checked))
                     continue
-        if metadata_root is not None:
+        if metadata_root is not None and include_data:
             preloaded_data: list[tuple[str, int, dict[str, Any]]] | None = (
                 fetched_data_rows
                 if fetched_data_rows is not None

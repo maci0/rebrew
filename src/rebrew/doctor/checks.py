@@ -1142,6 +1142,7 @@ def check_function_bindings(
             project_root=getattr(cfg, "root", None),
             inventory_only=True,
             include_evidence=False,
+            include_data=False,
         )
     if not conflicts:
         return CheckResult(
