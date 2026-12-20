@@ -1461,7 +1461,10 @@ def _dir_watch_changed(watch: dict[str, tuple[int, int, int, int, int]], *, leng
 
 
 def _folded_children(
-    directory: str, st: os.stat_result | None = None
+    directory: str,
+    st: os.stat_result | None = None,
+    *,
+    _skip_call_cache: bool = False,
 ) -> dict[str, tuple[tuple[str, int], ...]]:
     """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
@@ -1474,7 +1477,7 @@ def _folded_children(
     global _dir_index_names
     fresh = _CALL_FRESH_LISTING.get()
     call_cache = _CALL_DIR_CACHE.get()
-    if call_cache is not None:
+    if not _skip_call_cache and call_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
             hit = call_cache.get(directory)
         if hit is not None:
@@ -1495,16 +1498,18 @@ def _folded_children(
     # the window a child created in the same tick leaves the identity unchanged.
     # ``st_ctime_ns`` is part of *identity*, so a utime-restore misses on
     # identity mismatch even when mtime is backdated.
-    racy = is_racy_stat(st.st_mtime_ns)
-    if not fresh and cached is not None and cached[0] == identity and not racy:
-        if call_cache is not None:
-            with _CALL_WALK_CACHE_LOCK:
-                call_cache[directory] = cached[1]
-        if watch_pending and watch is not None:
-            # Count from the trusted index already in hand: O(1) from stored size.
-            with _CALL_WALK_CACHE_LOCK:
-                watch.setdefault(directory, (*identity[:4], cached[2]))
-        return cached[1]
+    racy: bool | None = None
+    if not fresh and cached is not None and cached[0] == identity:
+        racy = is_racy_stat(st.st_mtime_ns)
+        if not racy:
+            if call_cache is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    call_cache[directory] = cached[1]
+            if watch_pending and watch is not None:
+                # Count from the trusted index already in hand: O(1) from stored size.
+                with _CALL_WALK_CACHE_LOCK:
+                    watch.setdefault(directory, (*identity[:4], cached[2]))
+            return cached[1]
     index: dict[str, tuple[tuple[str, int], ...]] = {}
     index_get = index.get
     isascii = str.isascii
@@ -1531,6 +1536,8 @@ def _folded_children(
                 index[folded] = (item,)
             else:
                 index[folded] = (*prev, item)
+    if racy is None:
+        racy = is_racy_stat(st.st_mtime_ns)
     if watch_pending and watch is not None:
         with _CALL_WALK_CACHE_LOCK:
             watch.setdefault(directory, (*identity[:4], size))
@@ -1612,6 +1619,13 @@ def _walk_include_path_checked(
         folded = part.casefold() if part.isascii() else fold_name(part)
         if index == 0 and first_listing is not None:
             matches = first_listing.get(folded, ())
+        elif call_cache is not None:
+            with _CALL_WALK_CACHE_LOCK:
+                sub_listing = call_cache.get(candidate)
+            if sub_listing is not None:
+                matches = sub_listing.get(folded, ())
+            else:
+                matches = _folded_children(candidate, st, _skip_call_cache=True).get(folded, ())
         else:
             matches = _folded_children(candidate, st).get(folded, ())
         if len(matches) > 1:
@@ -2101,17 +2115,18 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
         # Path, ContextVar, lock, and _walk_include_path_checked overhead.
         dir_listings: dict[str, dict[str, tuple[tuple[str, int], ...]] | None] = {}
         dir_canonical: dict[str, bool] = {}
+        _missing: Any = object()
 
         def _dir_listing(d: str) -> dict[str, tuple[tuple[str, int], ...]] | None:
-            if d in dir_listings:
-                return dir_listings[d]
-            cached_listing: dict[str, tuple[tuple[str, int], ...]] | None = None
+            local = dir_listings.get(d, _missing)
+            if local is not _missing:
+                return local
             if call_cache is not None:
                 with _CALL_WALK_CACHE_LOCK:
                     cached_listing = call_cache.get(d)
-            if cached_listing is not None:
-                dir_listings[d] = cached_listing
-                return cached_listing
+                if cached_listing is not None:
+                    dir_listings[d] = cached_listing
+                    return cached_listing
             try:
                 st = os.stat(d)  # ruff: ignore[os-stat] -- include-walk hot path
             except FileNotFoundError, NotADirectoryError:
@@ -2121,7 +2136,7 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
                 dir_listings[d] = None
                 return None
             try:
-                listing = _folded_children(d, st)
+                listing = _folded_children(d, st, _skip_call_cache=True)
             except OSError as exc:
                 raise ValueError("cannot inspect an include search path") from exc
             dir_listings[d] = listing
@@ -2277,6 +2292,7 @@ def _include_closure_valid(closure: _Closure) -> bool:
     paths, _, observed, misses, shadows = closure
     token = _CALL_DIR_CACHE.set({}) if _CALL_DIR_CACHE.get() is None else None
     rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    walk_token = _CALL_WALK_RESULT_CACHE.set({}) if _CALL_WALK_RESULT_CACHE.get() is None else None
     try:
         return (
             _header_stats(paths) == observed
@@ -2289,6 +2305,8 @@ def _include_closure_valid(closure: _Closure) -> bool:
         # the tree, so the closure is stale and the caller re-resolves.
         return False
     finally:
+        if walk_token is not None:
+            _CALL_WALK_RESULT_CACHE.reset(walk_token)
         if rp_token is not None:
             _CALL_REALPATH_CACHE.reset(rp_token)
         if token is not None:
