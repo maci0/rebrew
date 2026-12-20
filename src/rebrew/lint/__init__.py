@@ -1308,13 +1308,14 @@ def run_lint(
         raise SystemExit(EXIT_MISMATCH if "rebrew.cli" in sys.modules else 1)
 
 
-if __debug__:
-    # Helper-thread W031 fold-back self-check (same precedent as the numpy/
-    # scalar lane checks in matcher/scoring): ``main`` submits
-    # ``check_W031_metadata_store`` on a one-worker helper with private
-    # copies of ``raw_docs``/``store_lint_cache`` and folds them back after
-    # the join so ``check_W034_identity_paths`` reads the same docs the
-    # inline path would. A dropped fold-back re-reads the store uncached;
+if __debug__ and os.environ.get("REBREW_SELFCHECK"):
+    # Helper-thread W031 fold-back self-check (opt-in via REBREW_SELFCHECK=1
+    # so normal CLI invocations do not pay ~89 ms of import-time mkdtemp/I/O
+    # and eager metadata_rules/bindings/functions imports).
+    # ``main`` submits ``check_W031_metadata_store`` on a one-worker helper
+    # with private copies of ``raw_docs``/``store_lint_cache`` and folds them
+    # back after the join so ``check_W034_identity_paths`` reads the same docs
+    # the inline path would. A dropped fold-back re-reads the store uncached;
     # a cache primed with ``([], [])`` silences a real W034 finding. Pin
     # both: the memo dicts must equal the inline dicts, and W034 seeded
     # from them must match the inline W034 exactly (finding present).
