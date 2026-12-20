@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 30 (output/cache keys byte-identical): `binary/cfg_ged.py` adds a 1-to-1 unique-group matching fast path and per-group array pre-resolution in `cfg_similarity` (`cfg_blocks` 178.9 to **169.6-176.2 ms**, **13.3x vs Baseline**); `matcher/scoring.py` adds a bounded per-thread `_zero_reloc_insn_cache` (`full diff` **-20.5% / 1.26x**, `summary_only (reg=True)` **-27.6% / 1.38x**, `structural_similarity` **-12.9%**, `diff_structural` **82.9 ms**); `metadata/bindings.py` and `functions.py` hoist POSIX prefix slicing, `apply_metadata_entry`, and empty-dict/str fast paths (`iter_source_bindings` warm **-9.3%**, cold **1.81x** on 5,291 `guild-copy` files).
+
 - **Deps:** Upgraded locked dependencies to latest Python 3.15-compatible releases (`typer` 0.29.5, `ruff` 0.17.8, `ty` 1.5.0, `bitarray` 3.13.0, `filelock` 4.7.0, `platformdirs` 4.16.0, `protobuf` 7.37.1, `python-discovery` 1.9.15, `virtualenv` 21.19.0) and synced `tools/licenses.py` and `NOTICE`.
 
 ## [6.170.0] - 2026-12-20

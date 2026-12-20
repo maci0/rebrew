@@ -1264,6 +1264,17 @@ def _normalize_and_mnems_cached(
     return entry
 
 
+_ZERO_RELOC_INSN_MAX = 2048
+
+
+def _zero_reloc_insn_cache() -> dict[tuple[bytes, int, int], bytes]:
+    cache = getattr(_cs_tls, "zero_reloc_insn_cache", None)
+    if cache is None:
+        cache = {}
+        _cs_tls.zero_reloc_insn_cache = cache
+    return cache
+
+
 def clear_register_mask_cache() -> None:
     """Drop every cached register-mask instruction entry (and thread-local diff/norm caches)."""
     with _register_mask_insns_lock:
@@ -1277,6 +1288,9 @@ def clear_register_mask_cache() -> None:
     nc = getattr(_cs_tls, "norm_mnems_cache", None)
     if nc is not None:
         nc.clear()
+    zc = getattr(_cs_tls, "zero_reloc_insn_cache", None)
+    if zc is not None:
+        zc.clear()
 
 
 def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> bytes:
@@ -2048,13 +2062,24 @@ def _zero_reloc_single_insn(
     size = len(b)
     if size < 5:
         return b
+    cache = _zero_reloc_insn_cache()
+    key = (b, cs_arch, cs_mode)
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
     md_det = md_det_box[0]
     if md_det is None:
         md_det = get_cs(cs_arch, cs_mode, detail=True)
         md_det_box[0] = md_det
     buf = bytearray(b)
     _zero_reloc_fields_raw(0, size, b, buf, md_det)
-    return bytes(buf)
+    res = bytes(buf)
+    if res == b:
+        res = b
+    if len(cache) >= _ZERO_RELOC_INSN_MAX:
+        cache.clear()
+    cache[key] = res
+    return res
 
 
 def diff_functions(
