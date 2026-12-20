@@ -274,6 +274,10 @@ _X86_CHUNK_RE = re.compile(
 _CHUNK_INFO_CACHE: dict[bytes, tuple[int, int | None, int, frozenset[int]]] = {}
 _CHUNK_INFO_CACHE_MAX = 4096
 
+#: Bounded cache of pure block histograms: ``raw_blk -> (icnt, hkey, (hist, norm))``.
+_BLK_HIST_CACHE: dict[bytes, tuple[int, Any, tuple[dict[str, int], float]]] = {}
+_BLK_HIST_CACHE_MAX = 4096
+
 #: Packed-int edge bit shift (``(src << _EDGE_SHIFT) | dst``) for O(1) tuple-free edge lookup.
 _EDGE_SHIFT = 20
 _EDGE_MAX_BLOCKS = 1 << _EDGE_SHIFT
@@ -366,6 +370,36 @@ def _decode_fast_slice(chunk: bytes) -> list[str]:
     return out
 
 
+def _blk_hist_x86_32(raw_blk: bytes) -> tuple[int, Any, tuple[dict[str, int], float]]:
+    """Decode and hash a fast-path x86-32 block slice with bounded memoization."""
+    hit = _BLK_HIST_CACHE.get(raw_blk)
+    if hit is not None:
+        return hit
+    mnems = _decode_fast_slice(raw_blk)
+    icnt = len(mnems)
+    if icnt == 2:
+        m0, m1 = mnems[0], mnems[1]
+        hkey: Any = (m0, m1) if m0 <= m1 else (m1, m0)
+        pair: tuple[dict[str, int], float] = (
+            ({m0: 2}, 2.0) if m0 == m1 else ({m0: 1, m1: 1}, _SQRT2)
+        )
+    elif icnt == 1:
+        m0 = mnems[0]
+        hkey = m0
+        pair = ({m0: 1}, 1.0)
+    else:
+        h: dict[str, int] = {}
+        for m in mnems:
+            h[m] = h.get(m, 0) + 1
+        hkey = frozenset(h.items())
+        pair = (h, math.sqrt(sum(v * v for v in h.values())))
+    entry = (icnt, hkey, pair)
+    if len(_BLK_HIST_CACHE) >= _BLK_HIST_CACHE_MAX:
+        _BLK_HIST_CACHE.clear()
+    _BLK_HIST_CACHE[raw_blk] = entry
+    return entry
+
+
 def _segment_fast_x86_32_sim(
     code: bytes,
     va: int,
@@ -392,13 +426,15 @@ def _segment_fast_x86_32_sim(
     when all bytes in *code* are fast-path x86-32 instructions, or ``None`` to fall back
     to :func:`_segment_fast`.  When *want_edge_set* is True and the block count fits in
     ``_EDGE_MAX_BLOCKS``, *edges* is a ``set[int]`` of packed ``(src << _EDGE_SHIFT) | dst``
-    entries; otherwise it is ``list[tuple[int, int]]``.
+    entries; otherwise in the single-pass lane it may be a deduplicated ``list[int]`` of
+    packed entries, or ``list[tuple[int, int]]`` in the fallback.
     """
     n = len(code)
     if n < 64:
         return None
     chunks = _X86_CHUNK_RE.findall(code)
     cinfo_get = _CHUNK_INFO_CACHE.get
+    bhist_get = _BLK_HIST_CACHE.get
 
     # Single-pass fast path for va == 0 with non-overlapping forward jumps:
     # avoids building raw_chunks, target_list, block_of_off, and jump_blocks.
@@ -406,142 +442,147 @@ def _segment_fast_x86_32_sim(
         (collect_members and not collect_group_of and not collect_sizes and want_edge_set)
         or (collect_group_of and collect_sizes and not collect_members)
     ):
-        is_cand = collect_members
+        shift = _EDGE_SHIFT
         blk_cache_1: dict[bytes, tuple[int, int]] = {}
         blk_get_1 = blk_cache_1.get
         split_cache_1: dict[tuple[bytes, int], tuple[int, int, int, int]] = {}
         split_get_1 = split_cache_1.get
         key_to_grp_1: dict[Any, int] = {}
         unique_1: list[tuple[dict[str, int], float]] = []
-        group_of_1: list[int] = []
-        members_1: list[list[int]] = []
-        sizes_1: list[int] = []
-        edge_set_1: set[int] = set()
-        es_add_1 = edge_set_1.add
-        go_app_1 = group_of_1.append
-        sz_app_1 = sizes_1.append
-        shift = _EDGE_SHIFT
-        sqrt = math.sqrt
-        sqrt2 = _SQRT2
+        unique_app_1 = unique_1.append
 
-        def _reg_1(raw_blk: bytes) -> tuple[int, int]:
-            c = blk_get_1(raw_blk)
-            if c is not None:
-                return c
-            mnems = _decode_fast_slice(raw_blk)
-            icnt = len(mnems)
-            if icnt == 2:
-                m0, m1 = mnems[0], mnems[1]
-                hk: Any = (m0, m1) if m0 <= m1 else (m1, m0)
-                g_opt = key_to_grp_1.get(hk)
+        if collect_members:
+            members_1: list[list[int]] = []
+            members_app_1 = members_1.append
+            member_appends_1: list[Callable[[int], None]] = []
+            mapp_app_1 = member_appends_1.append
+            edge_set_1: set[int] = set()
+            es_add_1 = edge_set_1.add
+
+            def _reg_cand(raw_blk: bytes) -> tuple[int, int]:
+                c = blk_get_1(raw_blk)
+                if c is not None:
+                    return c
+                bentry = bhist_get(raw_blk)
+                if bentry is None:
+                    bentry = _blk_hist_x86_32(raw_blk)
+                icnt, hkey, pair = bentry
+                g_opt = key_to_grp_1.get(hkey)
                 if g_opt is None:
                     gid = len(unique_1)
-                    key_to_grp_1[hk] = gid
-                    unique_1.append(({m0: 2}, 2.0) if m0 == m1 else ({m0: 1, m1: 1}, sqrt2))
-                    if is_cand:
-                        members_1.append([])
+                    key_to_grp_1[hkey] = gid
+                    unique_app_1(pair)
+                    mlst: list[int] = []
+                    members_app_1(mlst)
+                    mapp_app_1(mlst.append)
                 else:
                     gid = g_opt
-            elif icnt == 1:
-                m0 = mnems[0]
-                g_opt = key_to_grp_1.get(m0)
-                if g_opt is None:
-                    gid = len(unique_1)
-                    key_to_grp_1[m0] = gid
-                    unique_1.append(({m0: 1}, 1.0))
-                    if is_cand:
-                        members_1.append([])
-                else:
-                    gid = g_opt
-            else:
-                h: dict[str, int] = {}
-                for m in mnems:
-                    h[m] = h.get(m, 0) + 1
-                hk = frozenset(h.items())
-                g_opt = key_to_grp_1.get(hk)
-                if g_opt is None:
-                    gid = len(unique_1)
-                    key_to_grp_1[hk] = gid
-                    unique_1.append((h, sqrt(sum(v * v for v in h.values()))))
-                    if is_cand:
-                        members_1.append([])
-                else:
-                    gid = g_opt
-            res = (icnt, gid)
-            blk_cache_1[raw_blk] = res
-            return res
+                res = (icnt, gid)
+                blk_cache_1[raw_blk] = res
+                return res
 
-        pos1 = 0
-        bi1 = 0
-        total1 = 0
-        last_c = b""
-        clen1 = 0
-        rt1: int | None = None
-        tk1 = 0
-        bnds1: frozenset[int] = frozenset()
-        last_sc = b""
-        last_sr = -1
-        sic1 = sg1 = sic2 = sg2 = 0
-        gm1_app: Any = None
-        gm2_app: Any = None
-        p_bi = -1
-        p_off = -1
-        p_tk = 0
-        ok_1pass = True
+            pos1 = 0
+            bi1 = 0
+            total1 = 0
+            last_c = b""
+            clen1 = 0
+            rt1: int | None = None
+            tk1 = 0
+            bnds1: frozenset[int] = frozenset()
+            last_uc = b""
+            last_ic = 0
+            last_gm_app: Any = None
+            last_sc = b""
+            last_sr = -1
+            sic1 = sg1 = sic2 = sg2 = 0
+            gm1_app: Any = None
+            gm2_app: Any = None
+            p_bi = -1
+            p_off = -1
+            p_tk = 0
+            ok_1pass = True
 
-        for ch in chunks:
-            if ch != last_c:
-                info1 = cinfo_get(ch)
-                if info1 is None:
-                    info1 = _chunk_info_x86_32(ch)
-                clen1, rt1, tk1, bnds1 = info1
-                last_c = ch
-            end1 = pos1 + clen1
-            if rt1 is not None and rt1 < 0:
-                ok_1pass = False
-                break
-            if p_bi >= 0 and p_off < end1:
-                rel1 = p_off - pos1
-                if rel1 == 0:
-                    es_add_1((p_bi << shift) | bi1)
-                    p_bi = -1
-                    # Unsplit block follows below.
-                elif rel1 in bnds1:
-                    if ch != last_sc or rel1 != last_sr:
-                        sk = (ch, rel1)
-                        sc = split_get_1(sk)
-                        if sc is None:
-                            sic1, sg1 = _reg_1(ch[:rel1])
-                            sic2, sg2 = _reg_1(ch[rel1:])
-                            sc = (sic1, sg1, sic2, sg2)
-                            split_cache_1[sk] = sc
-                        else:
-                            sic1, sg1, sic2, sg2 = sc
-                        last_sc = ch
-                        last_sr = rel1
-                        if is_cand:
-                            gm1_app = members_1[sg1].append
-                            gm2_app = members_1[sg2].append
-                    es_add_1((p_bi << shift) | (bi1 + 1))
-                    if p_tk == 1:
+            for ch in chunks:
+                if ch != last_c:
+                    info1 = cinfo_get(ch)
+                    if info1 is None:
+                        info1 = _chunk_info_x86_32(ch)
+                    clen1, rt1, tk1, bnds1 = info1
+                    last_c = ch
+                end1 = pos1 + clen1
+                if rt1 is not None and rt1 < 0:
+                    ok_1pass = False
+                    break
+                if p_bi >= 0 and p_off < end1:
+                    rel1 = p_off - pos1
+                    if rel1 == 0:
                         es_add_1((p_bi << shift) | bi1)
-                    p_bi = -1
-                    es_add_1((bi1 << shift) | (bi1 + 1))
-                    if is_cand:
+                        p_bi = -1
+                    elif rel1 in bnds1:
+                        if ch != last_sc or rel1 != last_sr:
+                            sk = (ch, rel1)
+                            sc = split_get_1(sk)
+                            if sc is None:
+                                sic1, sg1 = _reg_cand(ch[:rel1])
+                                sic2, sg2 = _reg_cand(ch[rel1:])
+                                sc = (sic1, sg1, sic2, sg2)
+                                split_cache_1[sk] = sc
+                            else:
+                                sic1, sg1, sic2, sg2 = sc
+                            last_sc = ch
+                            last_sr = rel1
+                            gm1_app = member_appends_1[sg1]
+                            gm2_app = member_appends_1[sg2]
+                        es_add_1((p_bi << shift) | (bi1 + 1))
+                        if p_tk == 1:
+                            es_add_1((p_bi << shift) | bi1)
+                        p_bi = -1
+                        es_add_1((bi1 << shift) | (bi1 + 1))
                         gm1_app(bi1)
                         gm2_app(bi1 + 1)
+                        total1 += sic1 + sic2
+                        last_bi = bi1 + 1
+                        bi1 += 2
+                        if tk1:
+                            if tk1 != 3:
+                                if rt1 is not None:
+                                    tgt = end1 + rt1
+                                    if 10 <= tgt < n:
+                                        p_bi = last_bi
+                                        p_off = tgt
+                                        p_tk = tk1
+                                    elif tk1 == 1 and end1 < n:
+                                        es_add_1((last_bi << shift) | bi1)
+                                elif tk1 == 1 and end1 < n:
+                                    es_add_1((last_bi << shift) | bi1)
+                        elif end1 < n:
+                            es_add_1((last_bi << shift) | bi1)
+                        pos1 = end1
+                        continue
                     else:
-                        go_app_1(sg1)
-                        go_app_1(sg2)
-                        sz_app_1(sic1)
-                        sz_app_1(sic2)
-                    total1 += sic1 + sic2
-                    last_bi = bi1 + 1
-                    bi1 += 2
-                    if tk1 in {1, 2}:
+                        if p_tk == 1:
+                            es_add_1((p_bi << shift) | bi1)
+                        p_bi = -1
+
+                if ch != last_uc:
+                    c_hit = blk_get_1(ch)
+                    if c_hit is None:
+                        c_hit = _reg_cand(ch)
+                    last_ic, last_g = c_hit
+                    last_gm_app = member_appends_1[last_g]
+                    last_uc = ch
+                last_gm_app(bi1)
+                total1 += last_ic
+                last_bi = bi1
+                bi1 += 1
+                if tk1:
+                    if tk1 != 3:
                         if rt1 is not None:
                             tgt = end1 + rt1
                             if 10 <= tgt < n:
+                                if p_bi >= 0:
+                                    ok_1pass = False
+                                    break
                                 p_bi = last_bi
                                 p_off = tgt
                                 p_tk = tk1
@@ -549,50 +590,156 @@ def _segment_fast_x86_32_sim(
                                 es_add_1((last_bi << shift) | bi1)
                         elif tk1 == 1 and end1 < n:
                             es_add_1((last_bi << shift) | bi1)
-                    elif tk1 == 0 and end1 < n:
-                        es_add_1((last_bi << shift) | bi1)
-                    pos1 = end1
-                    continue
-                else:
-                    # Target landed mid-instruction: no split, only fallthrough if jcc.
-                    if p_tk == 1:
-                        es_add_1((p_bi << shift) | bi1)
-                    p_bi = -1
-
-            c_hit = blk_get_1(ch)
-            if c_hit is None:
-                c_hit = _reg_1(ch)
-            ic, g = c_hit
-            if is_cand:
-                members_1[g].append(bi1)
-            else:
-                go_app_1(g)
-                sz_app_1(ic)
-            total1 += ic
-            last_bi = bi1
-            bi1 += 1
-            if tk1 in {1, 2}:
-                if rt1 is not None:
-                    tgt = end1 + rt1
-                    if 10 <= tgt < n:
-                        if p_bi >= 0:
-                            ok_1pass = False
-                            break
-                        p_bi = last_bi
-                        p_off = tgt
-                        p_tk = tk1
-                    elif tk1 == 1 and end1 < n:
-                        es_add_1((last_bi << shift) | bi1)
-                elif tk1 == 1 and end1 < n:
+                elif end1 < n:
                     es_add_1((last_bi << shift) | bi1)
-            elif tk1 == 0 and end1 < n:
-                es_add_1((last_bi << shift) | bi1)
-            pos1 = end1
+                pos1 = end1
 
-        if ok_1pass and p_bi < 0:
-            if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
-                return None
-            return bi1, total1, group_of_1, unique_1, members_1, sizes_1, edge_set_1
+            if ok_1pass and p_bi < 0:
+                if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
+                    return None
+                return bi1, total1, [], unique_1, members_1, [], edge_set_1
+        else:
+            group_of_1: list[int] = []
+            sizes_1: list[int] = []
+            edge_list_1: list[int] = []
+            el_app_1 = edge_list_1.append
+            go_app_1 = group_of_1.append
+            sz_app_1 = sizes_1.append
+
+            def _reg_tgt(raw_blk: bytes) -> tuple[int, int]:
+                c = blk_get_1(raw_blk)
+                if c is not None:
+                    return c
+                bentry = bhist_get(raw_blk)
+                if bentry is None:
+                    bentry = _blk_hist_x86_32(raw_blk)
+                icnt, hkey, pair = bentry
+                g_opt = key_to_grp_1.get(hkey)
+                if g_opt is None:
+                    gid = len(unique_1)
+                    key_to_grp_1[hkey] = gid
+                    unique_app_1(pair)
+                else:
+                    gid = g_opt
+                res = (icnt, gid)
+                blk_cache_1[raw_blk] = res
+                return res
+
+            pos1 = 0
+            bi1 = 0
+            total1 = 0
+            last_c = b""
+            clen1 = 0
+            rt1 = None
+            tk1 = 0
+            bnds1 = frozenset()
+            last_uc = b""
+            last_ic = 0
+            last_g = -1
+            last_sc = b""
+            last_sr = -1
+            sic1 = sg1 = sic2 = sg2 = 0
+            p_bi = -1
+            p_off = -1
+            p_tk = 0
+            ok_1pass = True
+
+            for ch in chunks:
+                if ch != last_c:
+                    info1 = cinfo_get(ch)
+                    if info1 is None:
+                        info1 = _chunk_info_x86_32(ch)
+                    clen1, rt1, tk1, bnds1 = info1
+                    last_c = ch
+                end1 = pos1 + clen1
+                if rt1 is not None and rt1 < 0:
+                    ok_1pass = False
+                    break
+                if p_bi >= 0 and p_off < end1:
+                    rel1 = p_off - pos1
+                    if rel1 == 0:
+                        el_app_1((p_bi << shift) | bi1)
+                        p_bi = -1
+                    elif rel1 in bnds1:
+                        if ch != last_sc or rel1 != last_sr:
+                            sk = (ch, rel1)
+                            sc = split_get_1(sk)
+                            if sc is None:
+                                sic1, sg1 = _reg_tgt(ch[:rel1])
+                                sic2, sg2 = _reg_tgt(ch[rel1:])
+                                sc = (sic1, sg1, sic2, sg2)
+                                split_cache_1[sk] = sc
+                            else:
+                                sic1, sg1, sic2, sg2 = sc
+                            last_sc = ch
+                            last_sr = rel1
+                        el_app_1((p_bi << shift) | (bi1 + 1))
+                        if p_tk == 1:
+                            el_app_1((p_bi << shift) | bi1)
+                        p_bi = -1
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                        go_app_1(sg1)
+                        go_app_1(sg2)
+                        sz_app_1(sic1)
+                        sz_app_1(sic2)
+                        total1 += sic1 + sic2
+                        last_bi = bi1 + 1
+                        bi1 += 2
+                        if tk1:
+                            if tk1 != 3:
+                                if rt1 is not None:
+                                    tgt = end1 + rt1
+                                    if 10 <= tgt < n:
+                                        p_bi = last_bi
+                                        p_off = tgt
+                                        p_tk = tk1
+                                    elif tk1 == 1 and end1 < n:
+                                        el_app_1((last_bi << shift) | bi1)
+                                elif tk1 == 1 and end1 < n:
+                                    el_app_1((last_bi << shift) | bi1)
+                        elif end1 < n:
+                            el_app_1((last_bi << shift) | bi1)
+                        pos1 = end1
+                        continue
+                    else:
+                        if p_tk == 1:
+                            el_app_1((p_bi << shift) | bi1)
+                        p_bi = -1
+
+                if ch != last_uc:
+                    c_hit = blk_get_1(ch)
+                    if c_hit is None:
+                        c_hit = _reg_tgt(ch)
+                    last_ic, last_g = c_hit
+                    last_uc = ch
+                go_app_1(last_g)
+                sz_app_1(last_ic)
+                total1 += last_ic
+                last_bi = bi1
+                bi1 += 1
+                if tk1:
+                    if tk1 != 3:
+                        if rt1 is not None:
+                            tgt = end1 + rt1
+                            if 10 <= tgt < n:
+                                if p_bi >= 0:
+                                    ok_1pass = False
+                                    break
+                                p_bi = last_bi
+                                p_off = tgt
+                                p_tk = tk1
+                            elif tk1 == 1 and end1 < n:
+                                el_app_1((last_bi << shift) | bi1)
+                        elif tk1 == 1 and end1 < n:
+                            el_app_1((last_bi << shift) | bi1)
+                elif end1 < n:
+                    el_app_1((last_bi << shift) | bi1)
+                pos1 = end1
+
+            if ok_1pass and p_bi < 0:
+                if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
+                    return None
+                return bi1, total1, group_of_1, unique_1, [], sizes_1, edge_list_1
 
     raw_chunks: list[tuple[int, int, bytes, int | None, int, frozenset[int]]] = []
     raw_append = raw_chunks.append
@@ -665,8 +812,6 @@ def _segment_fast_x86_32_sim(
     jump_blocks: list[tuple[int, int | None, int]] = []
 
     jump_append = jump_blocks.append
-    sqrt = math.sqrt
-    sqrt2 = _SQRT2
     total_insns = 0
     bi = 0
 
@@ -674,45 +819,19 @@ def _segment_fast_x86_32_sim(
         cached = blk_cache_get(raw_blk)
         if cached is not None:
             return cached
-        mnems = _decode_fast_slice(raw_blk)
-        icnt = len(mnems)
-        if icnt == 2:
-            m0, m1 = mnems[0], mnems[1]
-            hkey: Any = (m0, m1) if m0 <= m1 else (m1, m0)
-            gid_opt = key_to_group.get(hkey)
-            if gid_opt is None:
-                gid = len(unique_hists)
-                key_to_group[hkey] = gid
-                unique_hists.append(({m0: 2}, 2.0) if m0 == m1 else ({m0: 1, m1: 1}, sqrt2))
-                if collect_members:
-                    group_members.append([])
-            else:
-                gid = gid_opt
-        elif icnt == 1:
-            m0 = mnems[0]
-            gid_opt = key_to_group.get(m0)
-            if gid_opt is None:
-                gid = len(unique_hists)
-                key_to_group[m0] = gid
-                unique_hists.append(({m0: 1}, 1.0))
-                if collect_members:
-                    group_members.append([])
-            else:
-                gid = gid_opt
+        bentry = bhist_get(raw_blk)
+        if bentry is None:
+            bentry = _blk_hist_x86_32(raw_blk)
+        icnt, hkey, pair = bentry
+        gid_opt = key_to_group.get(hkey)
+        if gid_opt is None:
+            gid = len(unique_hists)
+            key_to_group[hkey] = gid
+            unique_hists.append(pair)
+            if collect_members:
+                group_members.append([])
         else:
-            h: dict[str, int] = {}
-            for m in mnems:
-                h[m] = h.get(m, 0) + 1
-            hkey = frozenset(h.items())
-            gid_opt = key_to_group.get(hkey)
-            if gid_opt is None:
-                gid = len(unique_hists)
-                key_to_group[hkey] = gid
-                unique_hists.append((h, sqrt(sum(v * v for v in h.values()))))
-                if collect_members:
-                    group_members.append([])
-            else:
-                gid = gid_opt
+            gid = gid_opt
         res = (icnt, gid)
         blk_cache[raw_blk] = res
         return res
@@ -2197,7 +2316,11 @@ def cfg_similarity(
                 "matched_blocks": 0,
             }
 
-    order_t = sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
+    order_t: Any = (
+        range(n_t)
+        if min(sizes_t) == max(sizes_t)
+        else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
+    )
     score_weight = 0.0
     u_t = len(t_unique)
     u_c = len(c_unique)
@@ -2390,28 +2513,36 @@ def cfg_similarity(
     mask = (1 << shift) - 1
     te_is_set = isinstance(te, set)
     ce_is_set = isinstance(ce, set)
-    if te_is_set and ce_is_set:
-        if matched_count == n_t and match_arr == list(range(n_t)):
-            edge_matches = len(te & ce)
+    te_is_packed = te_is_set or (bool(te) and type(te[0]) is int)
+    if te_is_packed and ce_is_set:
+        te_packed: Any = te
+        if (
+            matched_count == n_t
+            and match_arr[0] == 0
+            and match_arr[n_t - 1] == n_t - 1
+            and match_arr == list(range(n_t))
+        ):
+            edge_matches = len(te & ce) if te_is_set else len(ce.intersection(te))
         elif matched_count == n_t:
-            for e in te:
+            for e in te_packed:
                 if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce:
                     edge_matches += 1
         else:
-            for e in te:
+            for e in te_packed:
                 ma = match_arr[e >> shift]
                 if ma >= 0:
                     mb = match_arr[e & mask]
                     if mb >= 0 and ((ma << shift) | mb) in ce:
                         edge_matches += 1
-    elif te_is_set:
+    elif te_is_packed:
+        te_packed_2: Any = te
         ce_set = set(ce)
         if matched_count == n_t:
-            for e in te:
+            for e in te_packed_2:
                 if (match_arr[e >> shift], match_arr[e & mask]) in ce_set:
                     edge_matches += 1
         else:
-            for e in te:
+            for e in te_packed_2:
                 ma = match_arr[e >> shift]
                 if ma >= 0:
                     mb = match_arr[e & mask]
@@ -2455,15 +2586,29 @@ def cfg_similarity(
     node_fin = isfinite(node_sim)
     edge_fin = isfinite(edge_sim)
     if node_fin:
-        node_pct = (
-            100.0 if node_sim >= 1.0 else 0.0 if node_sim <= 0.0 else floor_pct(node_sim, 1.0, 1)
-        )
+        if node_sim >= 1.0:
+            node_pct = 100.0
+        elif node_sim <= 0.0:
+            node_pct = 0.0
+        else:
+            node_scaled = node_sim * 1000.0
+            if 0.0 < node_scaled < 1000.0 and abs(node_scaled - round(node_scaled)) > 1e-9:
+                node_pct = math.floor(node_scaled) / 10
+            else:
+                node_pct = floor_pct(node_sim, 1.0, 1)
     else:
         node_pct = 0.0
     if edge_fin:
-        edge_pct = (
-            100.0 if edge_sim >= 1.0 else 0.0 if edge_sim <= 0.0 else floor_pct(edge_sim, 1.0, 1)
-        )
+        if edge_sim >= 1.0:
+            edge_pct = 100.0
+        elif edge_sim <= 0.0:
+            edge_pct = 0.0
+        else:
+            edge_scaled = edge_sim * 1000.0
+            if 0.0 < edge_scaled < 1000.0 and abs(edge_scaled - round(edge_scaled)) > 1e-9:
+                edge_pct = math.floor(edge_scaled) / 10
+            else:
+                edge_pct = floor_pct(edge_sim, 1.0, 1)
     else:
         edge_pct = 0.0
 

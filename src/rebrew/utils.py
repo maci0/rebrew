@@ -1766,16 +1766,19 @@ def is_racy_stat(mtime_ns: int) -> bool:
     except Exception as exc:  # logging stamps with wall time, which is known-good here
         logger.warning("monotonic clock unreadable; treating stat as racy: %s", exc)
         return True
+    racy_ns = _RACY_NS
     # Steady-state lock-free fast path: ``_RACY_ANCHOR`` is an immutable
     # 2-tuple, so a reference read never observes a torn pair. Only initial
     # anchor creation or a detected clock step acquires ``_RACY_ANCHOR_LOCK``.
     anchor = _RACY_ANCHOR
     if anchor is not None:
         wall0, mono0 = anchor
-        if abs((now_ns - wall0) - (mono_ns - mono0)) <= _RACY_NS:
-            if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
+        dmono = mono_ns - mono0
+        diff = (now_ns - wall0) - dmono
+        if -racy_ns <= diff <= racy_ns:
+            if dmono < racy_ns and mtime_ns >= wall0:
                 return True
-            return now_ns - mtime_ns < _RACY_NS
+            return now_ns - mtime_ns < racy_ns
     # The anchor check, step detection, and re-anchor are one compound
     # read-modify-write on the pair: a worker that snapshotted the pair
     # before a step must not re-anchor over (or be judged by) a peer's
@@ -1786,17 +1789,19 @@ def is_racy_stat(mtime_ns: int) -> bool:
         anchor = _RACY_ANCHOR
         if anchor is None:
             _RACY_ANCHOR = (now_ns, mono_ns)
-            return now_ns - mtime_ns < _RACY_NS
+            return now_ns - mtime_ns < racy_ns
         wall0, mono0 = anchor
+        dmono = mono_ns - mono0
+        diff = (now_ns - wall0) - dmono
         # Wall advanced more/less than monotonic since the anchor by more
         # than the window: a step happened.  Re-anchor; files stamped
         # after the old anchor may be same-tick rewrites a step hid.
-        if abs((now_ns - wall0) - (mono_ns - mono0)) > _RACY_NS:
+        if diff > racy_ns or diff < -racy_ns:
             _RACY_ANCHOR = (now_ns, mono_ns)
             return True
-        if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
+        if dmono < racy_ns and mtime_ns >= wall0:
             return True
-        return now_ns - mtime_ns < _RACY_NS
+        return now_ns - mtime_ns < racy_ns
 
 
 class BoundedLRU[K, V]:
@@ -1825,10 +1830,10 @@ class BoundedLRU[K, V]:
     def get(self, key: K, default: V | None = None) -> V | None:
         """Cached value for *key*, or *default*; thread-safe."""
         with self.lock:
-            cache = self._cache
-            if key in cache:
-                return cache[key]
-            return default
+            try:
+                return self._cache[key]
+            except KeyError:
+                return default
 
     def put(self, key: K, value: V) -> None:
         """Store *value*; silently drops when the size bound is exceeded."""
@@ -1879,7 +1884,7 @@ def _resolve_posix_str(raw: str) -> str:
         hit = _RESOLVED_PATHS.get(key)
         if hit is not None:
             return os.fspath(hit)
-    if not stat.S_ISLNK(st.st_mode):
+    if (st.st_mode & 0o170000) != 0o120000:
         parent_str, _, name = raw.rpartition("/")
         if name and name not in {".", ".."}:
             if not parent_str:
@@ -1914,7 +1919,7 @@ def resolved_path(path: Path) -> Path:
     """
     if os.name == "posix" and type(path) is _CONCRETE_PATH_TYPE:
         raw = os.fspath(path)
-        if raw.startswith("/") and "//" not in raw and (len(raw) == 1 or not raw.endswith("/")):
+        if raw.startswith("/") and "//" not in raw and (not raw.endswith("/") or len(raw) == 1):
             try:
                 st = os.lstat(raw)
             except OSError:
@@ -1925,7 +1930,7 @@ def resolved_path(path: Path) -> Path:
                 hit = _RESOLVED_PATHS.get(key)
                 if hit is not None:
                     return hit
-            if not stat.S_ISLNK(st.st_mode):
+            if (st.st_mode & 0o170000) != 0o120000:
                 parent_str, _, name = raw.rpartition("/")
                 if name and name not in {".", ".."}:
                     if not parent_str:
