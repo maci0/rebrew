@@ -3480,16 +3480,19 @@ def find_variable_roles(
     _type = type
     _BodyEnd_cls = _BodyEnd
 
-    def walk(root: Any) -> None:
-        nonlocal uses, body_depth
-        # Entries run in source order: a node with its scope's shadows and whether it is at file
-        # scope, the end of a function body, or a declarator's name turning local.
-        stack: list[Any] = [(root, set(), True)]
-        stack_pop = stack.pop
-        stack_append = stack.append
-        uses_add = uses.add
-        src_find = src.find
-        captures = _id_cursor.captures
+    definitions_add = definitions.add
+    declarations_add = declarations.add
+    uses_add = uses.add
+    track_body = function_uses is not None or global_uses is not None
+    src_find = src.find
+    captures = _id_cursor.captures
+    stack: list[Any] = []
+    stack_pop = stack.pop
+    stack_append = stack.append
+    empty_shadows: set[str] = set()
+
+    def _run_stack() -> None:
+        nonlocal uses, uses_add, body_depth
         while stack:
             item = stack_pop()
             if _type(item) is not _tuple:
@@ -3539,7 +3542,7 @@ def find_variable_roles(
                         has_extern = True
                     elif (
                         ctype == "ms_declspec_modifier"
-                        and src.find(b"dllimport", child.start_byte, child.end_byte) >= 0
+                        and src_find(b"dllimport", child.start_byte, child.end_byte) >= 0
                     ):
                         imported = True
                 steps: list[tuple[Any, set[str], bool] | _Shadow] = []
@@ -3554,9 +3557,9 @@ def find_variable_roles(
                         if variable_filter is not None and not variable_filter(name, is_definition):
                             continue
                         if is_definition:
-                            definitions.add(name)
+                            definitions_add(name)
                         else:
-                            declarations.add(name)
+                            declarations_add(name)
                     elif not has_extern:
                         steps.append(_Shadow(name, shadows))
                     if value is not None and value.type not in _skip_leaf_kinds:
@@ -3565,9 +3568,10 @@ def find_variable_roles(
                     stack_append(step)
                 continue
             if kind in {"compound_statement", "for_statement"}:
-                if node.named_child_count:
-                    local = shadows.copy()
-                    for child in reversed(node.named_children):
+                children = node.named_children
+                if children:
+                    local = shadows.copy() if shadows else set()
+                    for child in reversed(children):
                         if child.type not in _skip_leaf_kinds:
                             stack_append((child, local, False))
                 continue
@@ -3578,7 +3582,7 @@ def find_variable_roles(
                 line = node.start_point[0] + 1
                 if function_filter is not None and not function_filter(line):
                     continue
-                local = shadows.copy()
+                local = shadows.copy() if shadows else set()
                 declarator = node.child_by_field_name("declarator")
                 if declarator is not None:
                     if function_lines is not None:
@@ -3592,15 +3596,18 @@ def find_variable_roles(
                             param_name = _variable_name(part.child_by_field_name("declarator"), src)
                             if param_name:
                                 local.add(param_name)
-                        elif part.named_child_count:
-                            parts.extend(part.named_children)
+                        else:
+                            pchildren = part.named_children
+                            if pchildren:
+                                parts.extend(pchildren)
                 body = node.child_by_field_name("body")
                 if body is not None:
-                    stack_append(_BodyEnd_cls(line, uses))
-                    if function_uses is not None:
-                        uses = set()
-                        uses_add = uses.add
-                    body_depth += 1
+                    if track_body:
+                        stack_append(_BodyEnd_cls(line, uses))
+                        if function_uses is not None:
+                            uses = set()
+                            uses_add = uses.add
+                        body_depth += 1
                     stack_append((body, local, False))
                 continue
             if kind[0] == "p" and kind.startswith("preproc_"):
@@ -3615,8 +3622,9 @@ def find_variable_roles(
                         if child not in heads and child.type not in _skip_leaf_kinds:
                             stack_append((child, shadows, file_scope))
                 continue
-            if node.named_child_count:
-                for child in reversed(node.named_children):
+            children = node.named_children
+            if children:
+                for child in reversed(children):
                     ctype = child.type
                     if ctype == "identifier":
                         name = src[child.start_byte : child.end_byte].decode(
@@ -3630,9 +3638,12 @@ def find_variable_roles(
                         stack_append((child, shadows, file_scope))
 
     for variant_tree, _raw, _regions in _conditional_trees(tree, src):
-        for node in variant_tree.root_node.named_children:
+        root_children = variant_tree.root_node.named_children
+        for node in reversed(root_children):
             if node.type not in _skip_leaf_kinds:
-                walk(node)
+                stack_append((node, empty_shadows, True))
+        if stack:
+            _run_stack()
     return definitions, declarations, uses
 
 
