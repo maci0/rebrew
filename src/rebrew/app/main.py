@@ -4221,6 +4221,255 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_types_check_json, json_mode=True)
         return True
 
+    if cmd == "orphans" and rest and rest[0] == "list":
+        sub = rest[1:]
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--json":
+                json_output = True
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_orphans_list_json() -> None:
+            import unicodedata
+
+            cfg_mod = _import_mod("rebrew.config")
+            try:
+                cfg = cfg_mod.load_config(target=target)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                _fast_write_error("config_error", str(exc))
+                sys.exit(2)
+
+            inv_path = cfg_mod.inventory_path_for(cfg.reversed_dir, cfg)
+            inventory_missing = not inv_path.is_file()
+
+            loaders_mod = _import_mod("rebrew.catalog.loaders")
+            fn_mod = _import_mod("rebrew.metadata.functions")
+            data_mod = _import_mod("rebrew.metadata.data")
+            prov_mod = _import_mod("rebrew.metadata.source_provenance")
+            disc_mod = _import_mod("rebrew.source.discovery")
+            utils_mod = _import_mod("rebrew.utils")
+
+            known_vas: set[int] = set()
+            if not inventory_missing:
+                try:
+                    known_vas = {func.va for func in loaders_mod.load_function_structure(inv_path)}
+                except OSError, ValueError, KeyError, TypeError, AttributeError:
+                    _load_cmd_main("rebrew.orphans", "manage_orphans")(
+                        json_output=True, target=target
+                    )
+                    return
+
+            export_vas: set[int] = set()
+            for va in getattr(cfg, "dll_exports", {}) or {}:
+                parsed = utils_mod.try_parse_int(va)
+                if parsed is not None:
+                    export_vas.add(parsed)
+            known_vas |= export_vas
+
+            target_module_name = cfg_mod.target_module(cfg)
+            target_key = (
+                utils_mod.preset_module_key(target_module_name) if target_module_name else None
+            )
+            mod_keys: dict[str, str] = {}
+
+            def _matches_target(module: str) -> bool:
+                if target_key is None or module == target_module_name:
+                    return True
+                mkey = mod_keys.get(module)
+                if mkey is None:
+                    mkey = utils_mod.preset_module_key(module)
+                    mod_keys[module] = mkey
+                return mkey == target_key
+
+            fn_entries = fn_mod.load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+            data_entries = data_mod.load_data_metadata(cfg.metadata_dir, deepcopy=False)
+
+            has_fn_cand = any(
+                va not in known_vas
+                and (target_key is None or module == target_module_name or _matches_target(module))
+                for (module, va) in fn_entries
+            )
+            has_data_cand = any(
+                va not in export_vas
+                and (target_key is None or module == target_module_name or _matches_target(module))
+                and str(row.get("section") or "") not in (".idata", ".edata")
+                for (module, va), row in data_entries.items()
+            )
+            if has_fn_cand or has_data_cand:
+                metadata_root_str = os.fspath(utils_mod.resolved_path(cfg.metadata_dir))
+                project_root = getattr(cfg, "root", None)
+                project_root_str = (
+                    os.fspath(utils_mod.resolved_path(project_root))
+                    if project_root is not None
+                    else metadata_root_str
+                )
+                same_roots = project_root_str == metadata_root_str
+                dir_cache: dict[str, str] = {}
+                meta_rel_cache: dict[str, str] = {}
+                proj_rel_cache: dict[str, str] = {}
+                norm_nfc = unicodedata.normalize
+
+                def _rels(path_str: str) -> tuple[str, str]:
+                    res_parent, fname = utils_mod.resolved_parent_str(path_str, dir_cache)
+                    fname_nfc = fname if fname.isascii() else norm_nfc("NFC", fname)
+                    mrel = (
+                        utils_mod.posix_dir_prefix(res_parent, metadata_root_str, meta_rel_cache)
+                        + fname_nfc
+                    )
+                    if same_roots:
+                        return mrel, mrel
+                    prel = (
+                        utils_mod.posix_dir_prefix(res_parent, project_root_str, proj_rel_cache)
+                        + fname_nfc
+                    )
+                    return mrel, prel
+
+                scanned_strs = (
+                    disc_mod.scan_file_strs(cfg.reversed_dir)
+                    if has_fn_cand and cfg.reversed_dir.exists()
+                    else None
+                )
+                src_meta_rels: set[str] = set()
+                src_proj_rels: set[str] = set()
+                for p_str in disc_mod.iter_source_strs(cfg.reversed_dir, cfg, scanned=scanned_strs):
+                    mrel, prel = _rels(p_str)
+                    src_meta_rels.add(mrel)
+                    if not same_roots:
+                        src_proj_rels.add(prel)
+                if same_roots:
+                    src_proj_rels = src_meta_rels
+
+                lib_meta_rels: set[str] = set()
+                lib_proj_rels: set[str] = set()
+                if has_fn_cand:
+                    for h_str in disc_mod.iter_library_header_strs(
+                        cfg.reversed_dir, cfg, scanned=scanned_strs
+                    ):
+                        mrel, prel = _rels(h_str)
+                        lib_meta_rels.add(mrel)
+                        if not same_roots:
+                            lib_proj_rels.add(prel)
+                    if same_roots:
+                        lib_proj_rels = lib_meta_rels
+
+                str_type = str
+                if has_fn_cand:
+                    for (module, va), row in fn_entries.items():
+                        if va in known_vas:
+                            continue
+                        if (
+                            target_key is not None
+                            and module != target_module_name
+                            and not _matches_target(module)
+                        ):
+                            continue
+                        raw_f = row.get("file")
+                        if not raw_f or type(raw_f) is not str_type:
+                            _load_cmd_main("rebrew.orphans", "manage_orphans")(
+                                json_output=True, target=target
+                            )
+                            return
+                        stored = (
+                            raw_f
+                            if "\\" not in raw_f and raw_f.isascii()
+                            else norm_nfc("NFC", raw_f.replace("\\", "/"))
+                        )
+                        if row.get("kind") == "LIBRARY":
+                            if (
+                                stored not in src_proj_rels
+                                and stored not in lib_proj_rels
+                                and stored not in lib_meta_rels
+                            ):
+                                _load_cmd_main("rebrew.orphans", "manage_orphans")(
+                                    json_output=True, target=target
+                                )
+                                return
+                        elif stored not in src_meta_rels:
+                            _load_cmd_main("rebrew.orphans", "manage_orphans")(
+                                json_output=True, target=target
+                            )
+                            return
+
+                if has_data_cand:
+                    bind_mod = _import_mod("rebrew.metadata.bindings")
+                    fn_kinds = bind_mod.FUNCTION_KINDS
+                    for (module, va), row in data_entries.items():
+                        if va in export_vas:
+                            continue
+                        if (
+                            target_key is not None
+                            and module != target_module_name
+                            and not _matches_target(module)
+                        ):
+                            continue
+                        sec = row.get("section")
+                        if sec and str(sec) in (".idata", ".edata"):
+                            continue
+                        fn_row = fn_entries.get((module, va))
+                        if fn_row is not None and fn_row.get("kind", "") not in fn_kinds:
+                            rf = fn_row.get("file")
+                            if rf and type(rf) is str_type:
+                                st_fn = (
+                                    rf
+                                    if "\\" not in rf and rf.isascii()
+                                    else norm_nfc("NFC", rf.replace("\\", "/"))
+                                )
+                                if st_fn in src_meta_rels:
+                                    continue
+                        df = row.get("file")
+                        if df and type(df) is str_type:
+                            st_d = (
+                                df
+                                if "\\" not in df and df.isascii()
+                                else norm_nfc("NFC", df.replace("\\", "/"))
+                            )
+                            if st_d in src_meta_rels:
+                                continue
+                        _load_cmd_main("rebrew.orphans", "manage_orphans")(
+                            json_output=True, target=target
+                        )
+                        return
+
+            try:
+                src_records = prov_mod.load_source_files(cfg.metadata_dir)
+            except OSError, ValueError:
+                src_records = None
+            if src_records:
+                _load_cmd_main("rebrew.orphans", "manage_orphans")(json_output=True, target=target)
+                return
+
+            payload: dict[str, Any] = {
+                "items": [],
+                "total": 0,
+                "count": 0,
+                "offset": 0,
+                "limit": None,
+                "truncated": False,
+                "orphans": [],
+                "support_files": [],
+                "pruned": 0,
+            }
+            if inventory_missing:
+                payload["inventory_missing"] = True
+                payload["warning"] = (
+                    "function inventory missing; orphan classification is unmeasured "
+                    "(prune refuses until it exists)"
+                )
+            _fast_json_print(payload)
+
+        _run_fast_callable(_run_orphans_list_json, json_mode=True)
+        return True
+
     return False
 
 
