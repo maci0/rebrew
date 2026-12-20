@@ -1776,6 +1776,8 @@ def iter_source_bindings(
     syntax_cache: dict[tuple[str, str], Any] = {}
     anchor_sidecar: dict[str, list[Any]] | None = None
     sidecar_dirty = False
+    same_roots = False
+    stat_fn = os.stat
     va_key = attrgetter("va")
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
@@ -1787,6 +1789,9 @@ def iter_source_bindings(
             apply_fn = apply_metadata_entry
             metadata_dir = resolve_metadata_dir(metadata_dir)
             project_root = project_root or _binding_project_root(metadata_dir)
+            same_roots = (
+                os.fspath(project_root) == os.fspath(metadata_dir) or project_root == metadata_dir
+            )
             if function_entries is None:
                 if inventory_only and not include_evidence:
                     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
@@ -1839,9 +1844,12 @@ def iter_source_bindings(
         ):
             if function_index is None:
                 function_index = _metadata_file_index(function_entries, copy=False)
-            rows = _indexed_function_rows(
-                src, metadata_dir, project_root, function_index, relative_path=store_rel
-            )
+            if same_roots:
+                rows = function_index.get(store_rel) or []
+            else:
+                rows = _indexed_function_rows(
+                    src, metadata_dir, project_root, function_index, relative_path=store_rel
+                )
             data_rows = data_index.get(store_rel)
             fetched_data_rows = data_rows if data_rows is not None else []
             if rows or data_rows:
@@ -1906,7 +1914,7 @@ def iter_source_bindings(
                     src_stat: os.stat_result | None = None
                     if anchor_sidecar is not None and store_rel:
                         try:
-                            src_stat = src.stat()
+                            src_stat = stat_fn(src_str)
                         except OSError:
                             src_stat = None
                         if src_stat is not None and not is_racy_stat(

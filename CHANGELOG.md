@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 41 (output/public surface byte-identical): `lint/__init__.py` gates its import-time `mkdtemp`/W031 fold-back self-check behind `REBREW_SELFCHECK=1`, cutting `import rebrew.lint` **116.6 to 43.5 ms (2.68x / -73.1 ms)**; `metadata/bindings.py` adds a `same_roots` fast path and direct `os.stat(src_str)` in `iter_source_bindings`, eliminating 5,305 `_indexed_function_rows` calls and list copies on `guild-copy`.
+
 - **Perf:** Wave 40 (output/public surface byte-identical): extracted Typer-free `rebrew.cli_logging` from `rebrew.cli` and routed `app/main.py:_fast_prepare_run()` through it, removing `typer` and `rebrew.cli` imports from all fast-path CLI commands (`rebrew lint --json` drops to **340.0 ms / 55.0 MiB**, `rebrew status --json` to **95.2 MiB**, `rebrew data status --json` to **156.9 ms / 30.5 MiB**, all verified `typer=False cli=False`).
 
 - **Perf:** Wave 39 (output/public surface byte-identical): `catalog/loaders.py` adds a racy-stat-safe slim JSON sidecar (`inventory-cache.<name>`, `>= 512 KiB`) shrinking `guild-copy`'s 5.46 MiB inventory to **231 KiB (24.2x smaller)** and cutting `read_function_structure` **4.04x min / 3.76x med** (14.87 to **3.68 ms**); `lint` splits Typer CLI wrappers into `lint/cli.py` and extracts `init_skills.py` so `rebrew.lint.run_lint` runs with zero `typer` / `rebrew.cli` / `init` imports (`guild:lint --json` 381.2 to **356.0 ms**, zero breaking public-surface changes).
