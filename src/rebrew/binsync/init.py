@@ -28,8 +28,9 @@ from rebrew.binsync.repo import (
     resolve_user,
     user_branch,
 )
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import TargetOption
 lazy from rebrew.binsync.git import one_line, run_git
+lazy from rebrew.cli import console, error_exit, json_print, require_config
 lazy from rebrew.utils import atomic_write_text, file_bytes_equal, md5_file
 
 log = logging.getLogger(__name__)

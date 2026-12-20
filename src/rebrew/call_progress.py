@@ -92,7 +92,8 @@ class ProgressReporter:
                 return
             try:
                 os.write(
-                    self.fd, json.dumps({"done": done, "total": total}).encode("utf-8") + b"\n"
+                    self.fd,
+                    f'{{"done": {done}, "total": {total}}}\n'.encode("ascii"),
                 )
             except BlockingIOError:
                 return

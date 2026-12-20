@@ -30,6 +30,9 @@ WEIGHT_RELOC = 500.0  # per reloc-normalized byte difference
 WEIGHT_MNEMONIC = 200.0  # per mnemonic-level difference (0-100 scale)
 
 
+_FLOAT_MAX = 1.7976931348623157e308
+
+
 @dataclass(slots=True)
 class Score:
     """Multi-metric fitness score for a compiled candidate.
@@ -58,15 +61,13 @@ class Score:
             )
         except OverflowError:
             # A huge int length_diff (past float range) overflows the int*float term.
-            return sys.float_info.max
+            return _FLOAT_MAX
         # Saturate inf and NaN at float max.  A finite component at float max
         # weights to inf, which callers store as None, dropping a real
         # candidate from best-score tracking.  A NaN component (corrupt
         # score) never wins a comparison yet JSON-emits as bare NaN.
-        if math.isnan(total):
-            return sys.float_info.max
-        if math.isinf(total):
-            return sys.float_info.max
+        if not (-100.0 <= total <= _FLOAT_MAX):
+            return _FLOAT_MAX
         # Only the prologue bonus (>= -100) may be negative; a negative
         # length/byte/reloc score is corrupt and would pass the exact-match
         # gate (EXACT_SCORE_THRESHOLD).  The bonus alone is the lowest total
@@ -74,7 +75,7 @@ class Score:
         # ``total < prologue_bonus`` floor would then admit a total far
         # below the threshold (``Score(0,0,0,0,-1000).total == -1000``).
         if self.prologue_bonus < -100.0 or total < self.prologue_bonus:
-            return sys.float_info.max
+            return _FLOAT_MAX
         return total
 
 

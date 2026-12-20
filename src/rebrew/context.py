@@ -23,7 +23,7 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, require_config
+from rebrew.cli import TargetOption
 from rebrew.compiler.context import CONTEXT_UNIT_NAME
 lazy from rebrew.c_syntax.signature_parser import (
     parse_source_from_bytes,
@@ -31,6 +31,7 @@ lazy from rebrew.c_syntax.signature_parser import (
     signatures_from_parsed,
 )
 lazy from rebrew.c_syntax.struct_parser import definition_blocks_from_bytes
+lazy from rebrew.cli import console, require_config
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import atomic_write_text, detect_source_encoding
 
@@ -114,29 +115,30 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
                 if "enum" in kinds:
                     enums.append(text)
             parsed = parse_source_from_bytes(code_bytes)
-            if parsed is None:
-                definitions: list[tuple[str, str]] = []
-                prototypes: list[str] = []
-            else:
-                definitions = list(signatures_from_parsed(parsed))
-                prototypes = list(prototypes_from_parsed(parsed))
-            candidates = (
-                structs
-                + typedefs
-                + enums
-                + [f"{sig};" for _name, sig in definitions]
-                + [f"{sig};" for sig in prototypes]
-            )
+            definitions = list(signatures_from_parsed(parsed)) if parsed is not None else []
+            prototypes = list(prototypes_from_parsed(parsed)) if parsed is not None else []
         except (OSError, ValueError) as exc:
             # Warn because skipped files still count in file_count.
             logger.warning("context: skipping %s: %s", path, exc)
             continue
-        for block in candidates:
-            block = block.strip()
-            if not block or block in seen:
-                continue
-            seen.add(block)
-            blocks.append(block)
+        blocks_seen = seen.add
+        blocks_append = blocks.append
+        for kind_list in (structs, typedefs, enums):
+            for raw_block in kind_list:
+                block = raw_block.strip()
+                if block and block not in seen:
+                    blocks_seen(block)
+                    blocks_append(block)
+        for _name, sig in definitions:
+            block = f"{sig};".strip()
+            if block and block not in seen:
+                blocks_seen(block)
+                blocks_append(block)
+        for sig in prototypes:
+            block = f"{sig};".strip()
+            if block and block not in seen:
+                blocks_seen(block)
+                blocks_append(block)
     return blocks, len(files)
 
 
