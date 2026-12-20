@@ -420,11 +420,10 @@ def load_data(
     def _row_from_raw(
         filename: str, module: str, entry: dict[str, Any], kind_str: str | None = None
     ) -> dict[str, str]:
-        eget = entry.get
         if kind_str is None:
-            raw_kind = eget("kind", "FUNCTION")
+            raw_kind = entry.get("kind", "FUNCTION")
             kind_str = raw_kind if type(raw_kind) is str else str(raw_kind)
-        raw_size = eget("size")
+        raw_size = entry.get("size")
         if type(raw_size) is int:
             size_str = str(raw_size)
         elif raw_size is None:
@@ -434,15 +433,15 @@ def load_data(
                 size_str = str(as_metadata_int(raw_size))
             except ValueError, TypeError:
                 size_str = "0"
-        raw_status = eget("status")
+        raw_status = entry.get("status")
         if raw_status is None:
             status_str = ""
         elif type(raw_status) is str and raw_status in fast_statuses:
             status_str = raw_status
         else:
             status_str = stored_status_str(raw_status)
-        blocker = eget("blocker", "")
-        raw_delta = eget("blocker_delta")
+        blocker = entry.get("blocker", "")
+        raw_delta = entry.get("blocker_delta")
         if raw_delta is None:
             delta_str = ""
         elif type(raw_delta) is int:
@@ -452,8 +451,8 @@ def load_data(
                 delta_str = str(as_metadata_int(raw_delta))
             except ValueError, TypeError:
                 delta_str = ""
-        symbol = eget("symbol", "")
-        source = eget("source", "")
+        symbol = entry.get("symbol", "")
+        source = entry.get("source", "")
         return {
             "filename": filename,
             "size": size_str,
@@ -496,14 +495,15 @@ def load_data(
 
     sourceless_libs: list[tuple[str, int, dict[str, Any]]] = []
     has_any_similarity = False
+    norm_cache: dict[str, str] = {}
+    norm_cache_get = norm_cache.get
     if same_roots:
         for (module, va), entry in metadata.items():
             if not has_any_similarity and "similarity" in entry:
                 has_any_similarity = True
-            eget = entry.get
-            raw_file = eget("file")
+            raw_file = entry.get("file")
             if not raw_file or type(raw_file) is not str:
-                if eget("kind") == "LIBRARY" and va >= floor:
+                if entry.get("kind") == "LIBRARY" and va >= floor:
                     if module == module_name:
                         mkey = target_key
                     else:
@@ -514,11 +514,14 @@ def load_data(
                     if not module_name or mkey in own_modules:
                         sourceless_libs.append((module, va, entry))
                 continue
-            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
-            if not norm.isascii():
-                norm = nfc_norm("NFC", norm)
-            indexed_add(norm)
-            if eget("kind") == "LIBRARY":
+            norm = norm_cache_get(raw_file)
+            if norm is None:
+                norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+                if not norm.isascii():
+                    norm = nfc_norm("NFC", norm)
+                norm_cache[raw_file] = norm
+                indexed_add(norm)
+            if entry.get("kind") == "LIBRARY":
                 if module == module_name:
                     mkey = target_key
                 else:
@@ -553,10 +556,9 @@ def load_data(
         for (module, va), entry in metadata.items():
             if not has_any_similarity and "similarity" in entry:
                 has_any_similarity = True
-            eget = entry.get
-            raw_file = eget("file")
+            raw_file = entry.get("file")
             if not raw_file or type(raw_file) is not str:
-                if eget("kind") == "LIBRARY" and va >= floor:
+                if entry.get("kind") == "LIBRARY" and va >= floor:
                     if module == module_name:
                         mkey = target_key
                     else:
@@ -567,10 +569,13 @@ def load_data(
                     if not module_name or mkey in own_modules:
                         sourceless_libs.append((module, va, entry))
                 continue
-            norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
-            if not norm.isascii():
-                norm = nfc_norm("NFC", norm)
-            if eget("kind") == "LIBRARY":
+            norm = norm_cache_get(raw_file)
+            if norm is None:
+                norm = raw_file if "\\" not in raw_file else raw_file.replace("\\", "/")
+                if not norm.isascii():
+                    norm = nfc_norm("NFC", norm)
+                norm_cache[raw_file] = norm
+            if entry.get("kind") == "LIBRARY":
                 indexed_lib_add(norm)
                 if module == module_name:
                     mkey = target_key

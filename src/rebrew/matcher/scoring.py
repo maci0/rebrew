@@ -2390,7 +2390,38 @@ def diff_functions(
     n_c_insns = len(cand_insns)
     max_insns = max(n_t_insns, n_c_insns)
     md_det_box_full: list[capstone.Cs | None] = [None]
-    for i in range(max_insns):
+    start_full_i = 0
+    if (
+        not has_invalid
+        and not summary_only
+        and target_preformatted is not None
+        and disassembler is None
+        and prefix_insns > 0
+        and prefix_insns <= n_t_insns
+        and prefix_insns <= n_c_insns
+        and not (reloc_offsets is not None and norm_target == norm_cand)
+    ):
+        for i in range(prefix_insns):
+            _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
+            t_mnem_append(t_m)
+            c_mnem_append(t_m)
+            if t_bytes_hex:
+                t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+                c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+            else:
+                t_cell = None
+                c_cell = None
+            insn_append(
+                {
+                    "index": i,
+                    "match": "==",
+                    "target": t_cell,
+                    "candidate": c_cell,
+                }
+            )
+        exact_count = prefix_insns
+        start_full_i = prefix_insns
+    for i in range(start_full_i, max_insns):
         t_bytes_hex = ""
         t_disasm = ""
         t_a = t_s = 0
