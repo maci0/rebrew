@@ -3,9 +3,12 @@
 import logging
 from datetime import UTC, datetime, timedelta
 lazy import contextvars
+lazy import socket
+lazy import sys
 lazy from concurrent.futures import ThreadPoolExecutor
 lazy from pathlib import Path
 lazy from typing import Any
+lazy from urllib.parse import urlsplit
 
 lazy from rich.panel import Panel
 lazy from rich.text import Text
@@ -169,7 +172,28 @@ def check_decompilers(*, arch: str | None = None) -> CheckResult:
     from rebrew.decompiler import PACKAGED_BACKEND_MAP, REASON_TEXT, cli_backend_state
 
     x86 = arch in {"x86_16", "x86_32", "x86_64"}
-    states = [cli_backend_state(name) for name in PACKAGED_BACKEND_MAP if name != "m2c" or not x86]
+    states = []
+    for name in PACKAGED_BACKEND_MAP:
+        if name == "m2c" and x86:
+            continue
+        if name == "ghidra" and "httpx" not in sys.modules:
+            from rebrew.decompiler import BackendState, configured_ghidra_endpoint
+            from rebrew.ghidra import DEFAULT_MCP_ENDPOINT
+
+            endpoint = configured_ghidra_endpoint() or DEFAULT_MCP_ENDPOINT
+            parsed = urlsplit(endpoint)
+            if parsed.hostname and parsed.port:
+                try:
+                    with socket.create_connection((parsed.hostname, parsed.port), timeout=1.0):
+                        pass
+                except OSError:
+                    states.append(
+                        BackendState(
+                            name="ghidra", state="unreachable", reason="endpoint-unreachable"
+                        )
+                    )
+                    continue
+        states.append(cli_backend_state(name))
     available = [state.name for state in states if state.reason is None]
     missing = [f"{state.name} ({REASON_TEXT[state.reason]})" for state in states if state.reason]
     message = f"available: {', '.join(available) or 'none'}"

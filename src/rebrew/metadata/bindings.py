@@ -2561,6 +2561,7 @@ def source_bindings(
     resolved_metadata_dir: Path | None = None,
     resolved_filepath: Path | None = None,
     relative_path: str | None = None,
+    precomputed_anchors: list[Any] | None = None,
 ) -> list[SourceBinding]:
     """Join the pre-read source's address bindings with both metadata stores.
 
@@ -2603,10 +2604,13 @@ def source_bindings(
                 path=str(filepath),
                 line=line,
             )
-    try:
-        anchors = parse_address_anchors(text, syntax=syntax)
-    except ValueError as exc:
-        raise SourceRefusal(f"{filepath}: {exc}", path=str(filepath), line=None) from exc
+    if precomputed_anchors is not None:
+        anchors = precomputed_anchors
+    else:
+        try:
+            anchors = parse_address_anchors(text, syntax=syntax)
+        except ValueError as exc:
+            raise SourceRefusal(f"{filepath}: {exc}", path=str(filepath), line=None) from exc
     if preloaded_data_rows is None and data_entries is not None and metadata_dir is not None:
         from rebrew.metadata.data import data_file_index, data_rows_for_path
 
