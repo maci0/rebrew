@@ -257,6 +257,8 @@ def parse_omf16(data: bytes) -> Omf16Module:
 
     has_other_externals = False
     ledata_base: int | None = None  # offset of the last code LEDATA, for FIXUPP
+    c2_bodies_append = c2_bodies.append
+    lnames_append = lnames.append
     pos = 0
     data_len = len(data)
     while pos + 3 <= data_len:
@@ -271,13 +273,19 @@ def parse_omf16(data: bytes) -> Omf16Module:
         if t == 0xA0:
             ledata_base = None
             saw_code = True
-            segment, start = _omf_index(body, 0)
+            body_len = len(body)
+            if body_len and body[0] & 0x80 and body_len > 1:
+                segment = ((body[0] & 0x7F) << 8) | body[1]
+                start = 2
+            else:
+                segment = body[0] if body_len else 0
+                start = 1
             n_segs = len(seg_is_code)
             if n_segs and not (0 < segment <= n_segs and seg_is_code[segment - 1]):
                 continue
             off = (
                 body[start] | (body[start + 1] << 8)
-                if start + 2 <= len(body)
+                if start + 2 <= body_len
                 else int.from_bytes(body[start : start + 2], "little")
             )
             ledata_base = off
@@ -300,14 +308,15 @@ def parse_omf16(data: bytes) -> Omf16Module:
         elif t == 0xC2:  # optimized dialect: one code record per function
             ledata_base = None
             saw_code = True
-            c2_bodies.append(body)
+            c2_bodies_append(body)
         elif t in (0x9C, 0x9D) and ledata_base is not None:
             fixups.update(_fixup_slots(body, t, ledata_base, mod.external_fixups))
         elif t in (0x8C, 0xB4):  # EXTDEF / LEXTDEF
             i = 0
-            while i < len(body) - 1:
+            body_end = len(body) - 1
+            while i < body_end:
                 name_end = i + 1 + body[i]
-                if name_end >= len(body) - 1:
+                if name_end >= body_end:
                     break
                 mod.externals.append(body[i + 1 : name_end].decode("latin-1"))
                 _, i = _omf_index(body, name_end)
@@ -323,7 +332,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 nxt = i + 1 + nlen
                 if nxt > body_end:
                     break
-                lnames.append(body[i + 1 : nxt].decode("ascii", "replace"))
+                lnames_append(body[i + 1 : nxt].decode("ascii", "replace"))
                 i = nxt
             if body:
                 if body[0] != 0x00:
@@ -343,15 +352,20 @@ def parse_omf16(data: bytes) -> Omf16Module:
                 mod.use32 = True
         elif t == 0x90:  # PUBDEF: public name/offset pairs (unoptimized)
             i = 0
+            body_len = len(body)
             n_segs = len(seg_is_code)
             if n_segs:
-                _group, i = _omf_index(body, 0)
-                segment, i = _omf_index(body, i)
+                i = 2 if body_len and body[0] & 0x80 and body_len > 1 else 1
+                if i < body_len and body[i] & 0x80 and i + 1 < body_len:
+                    segment = ((body[i] & 0x7F) << 8) | body[i + 1]
+                    i += 2
+                else:
+                    segment = body[i] if i < body_len else 0
+                    i += 1
                 if segment == 0:
                     i += 2  # base frame
                 if not (0 < segment <= n_segs and seg_is_code[segment - 1]):
                     continue
-            body_len = len(body)
             while i + 3 <= body_len:
                 ln2 = body[i]
                 name_end = i + 1 + ln2
