@@ -4075,8 +4075,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 sys.exit(2)
             disc_mod = _import_mod("rebrew.source.discovery")
             utils_mod = _import_mod("rebrew.utils")
-            tree = disc_mod.scan_files(cfg.reversed_dir)
-            if any(p.name.casefold().endswith(".dec.c") for p in tree):
+            tree_strs = disc_mod.scan_file_strs(cfg.reversed_dir)
+            if any(p.casefold().endswith(".dec.c") for p in tree_strs):
                 _load_cmd_main("rebrew.c_syntax.types_cli", "check")(
                     compile_layouts=False, json_output=True, target=target
                 )
@@ -4102,7 +4102,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
             lstat = os.lstat
             seen_keys: set[str] = set()
             struct_names: set[str] = set()
-            for raw_path in disc_mod.iter_source_strs(cfg.reversed_dir, cfg, scanned=tree):
+            for raw_path in disc_mod.iter_source_strs(cfg.reversed_dir, cfg, scanned=tree_strs):
                 try:
                     lst = lstat(raw_path)
                 except OSError:
