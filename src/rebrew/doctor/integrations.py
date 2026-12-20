@@ -115,10 +115,22 @@ def check_optional_tools(
     previous_level = angr_logger.level
     angr_logger.setLevel(logging.CRITICAL)  # optional unicorn import logs an irrelevant error
     try:
-        from angr import claripy  # ruff: ignore[unused-import] -- presence probe; name unused
+        import sys
 
-        claripy_available = True
-    except ImportError:
+        if "angr" in sys.modules:
+            from angr import claripy  # ruff: ignore[unused-import] -- presence probe; name unused
+
+            claripy_available = True
+        else:
+            import importlib.util
+
+            spec = importlib.util.find_spec("angr")
+            if spec is not None and spec.submodule_search_locations:
+                claripy_available = any(
+                    (Path(loc) / "claripy").is_dir() or (Path(loc) / "claripy.py").is_file()
+                    for loc in spec.submodule_search_locations
+                )
+    except ImportError, ValueError:
         pass
     finally:
         angr_logger.setLevel(previous_level)
