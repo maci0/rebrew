@@ -1570,6 +1570,7 @@ def _check_stored_rows(
     syntax: Any = None,
     text: str | None = None,
     anchors: list[Any] | None = None,
+    include_data: bool = True,
 ) -> list[SourceBinding] | None:
     """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
@@ -1642,7 +1643,7 @@ def _check_stored_rows(
         key = (akey, anchor.va)
         if anchor.kind != "FUNCTION":
             # The full read binds a variable anchor to an unnamed or same-named row.
-            if not unrowed:
+            if include_data and not unrowed:
                 dnames = data_names.get(key)
                 if not dnames or ("" not in dnames and anchor.name not in dnames):
                     unrowed = True
@@ -2011,6 +2012,7 @@ def iter_source_bindings(
                         syntax=cached_syntax,
                         text=preread_text,
                         anchors=cached_anchors,
+                        include_data=include_data,
                     )
                 else:
                     checked = annos
