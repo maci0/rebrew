@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 37 (output byte-identical): wired `omit_history=True` (`.nohist.json`, 14.26 vs 27.00 MiB) into 4 verified verification-only callers (`naming.py:374`, `catalog/inventory.py:109`, `coverage/db.py:509`, `source/units.py:213`), cutting `guild-copy` `status --json` peak RSS nearly in half (**191.6 to 98.1 MiB / -48.8%**); added `TestOmitHistorySidecar` coverage in `tests/test_metadata_doc.py`.
+
 - **Perf:** Wave 36 (output/cache keys byte-identical): `metadata/{document,functions,sqlite}.py` adds an on-demand `omit_history=True` `RBM1` v3 projection (`rebrew-functions.toml.nohist.json`, omitting `binding_history` and `status_history` while keeping `verification` — 0 ms write cost on normal loads; cold load on 19,413-row `guild-copy` drops **605.7 to 195.7 ms / 3.09x / -410 ms**, 27 to 15 MiB); `lint/__init__.py` defers runtime `rebrew.cli` imports via PEP 810 `lazy`; `status/collect.py` removes per-row `info.get` bound-method allocations.
 
 - **Perf:** Wave 35 (output/cache keys byte-identical): `compiler/cache.py` defers `_IN_INCLUDE_CACHE_SCOPE.get()` and deduplicates `ContextVar.get()` in `shadow_unchanged` (`-8,953` `ContextVar.get` calls in `bench_guild_compile`, dropping it out of top 15); `lint/__init__.py` inlines non-racy `os.stat` tuple checks in the file-lint cache hit loop (eliminating 5,291 `_stat_tuple` calls and list allocations on `guild-copy`).

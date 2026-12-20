@@ -302,6 +302,110 @@ class TestSimilarityReadersAfterSlimSidecar:
         assert [(row[1], row[5]) for row in rows] == [(0x1000, 0.975)]
 
 
+class TestOmitHistorySidecar:
+    """``omit_history=True`` lazily builds ``.nohist.json`` keeping ``verification``."""
+
+    @staticmethod
+    def _write_store(root: Path, *, similarity: float = 97.5) -> Path:
+        store = root / "rebrew-functions.toml"
+        store.write_text(
+            "format = 3\n"
+            '["GAME.0x00001000"]\n'
+            'file = "src/f.c"\nname = "f"\nsymbol = "_f"\n'
+            'kind = "FUNCTION"\nsize = 8\nstatus = "NEAR_MATCHING"\n'
+            f"similarity = {similarity}\n"
+            'binding_history = [{event = "rebind"}]\n'
+            'status_history = [{status = "STUB"}]\n'
+            '["GAME.0x00001000".verification]\n'
+            'status = "NEAR_MATCHING"\nwriter = "verify"\n'
+            f'input_hash = "{"a" * 64}"\nsimilarity = {similarity}\n',
+            encoding="utf-8",
+        )
+        return store
+
+    def test_lazy_creation_preserves_verification_and_omits_history(self, tmp_path: Path) -> None:
+        from rebrew.metadata.document import _MSGPACK_MAGIC
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        self._write_store(tmp_path)
+        nohist = tmp_path / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.nohist.json"
+
+        # Normal load must not eagerly write .nohist.json.
+        full = load_metadata(tmp_path, deepcopy=False)
+        assert not nohist.exists()
+        assert "binding_history" in full[("GAME", 0x1000)]
+        assert "status_history" in full[("GAME", 0x1000)]
+        assert "verification" in full[("GAME", 0x1000)]
+
+        # First omit_history load creates .nohist.json lazily on demand.
+        clear_metadata_cache()
+        load_metadata(tmp_path, deepcopy=False, omit_history=True)
+        assert nohist.is_file()
+        assert nohist.read_bytes().startswith(_MSGPACK_MAGIC)
+
+        # Next cold-memory load reads .nohist.json directly: keeps verification, drops history.
+        clear_metadata_cache()
+        loaded = load_metadata(tmp_path, deepcopy=False, omit_history=True)
+        row = loaded[("GAME", 0x1000)]
+        assert row["verification"]["similarity"] == 97.5
+        assert "binding_history" not in row
+        assert "status_history" not in row
+
+    def test_invalidates_on_cold_clear_and_metadata_edit(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_metadata
+
+        self._write_store(tmp_path, similarity=90.0)
+        nohist = tmp_path / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.nohist.json"
+
+        load_metadata(tmp_path, deepcopy=False, omit_history=True)
+        assert nohist.is_file()
+
+        clear_metadata_cache(cold=True)
+        assert not nohist.exists()
+
+        # Rebuild, then edit store via writer: sidecar is retired and rebuilt fresh.
+        load_metadata(tmp_path, deepcopy=False, omit_history=True)
+        assert nohist.is_file()
+        save_metadata(
+            tmp_path,
+            {
+                ("GAME", 0x1000): {
+                    "file": "src/f.c",
+                    "name": "f",
+                    "symbol": "_f",
+                    "kind": "FUNCTION",
+                    "size": 8,
+                    "status": "EXACT",
+                    "binding_history": [{"event": "rebind"}],
+                    "status_history": [{"status": "NEAR_MATCHING"}],
+                    "verification": {"status": "EXACT", "similarity": 100.0},
+                }
+            },
+        )
+        assert not nohist.exists()
+        load_metadata(tmp_path, deepcopy=False, omit_history=True)
+        clear_metadata_cache()
+        row = load_metadata(tmp_path, deepcopy=False, omit_history=True)[("GAME", 0x1000)]
+        assert row["status"] == "EXACT"
+        assert row["verification"]["similarity"] == 100.0
+        assert "binding_history" not in row
+        assert "status_history" not in row
+
+    def test_slim_takes_precedence_over_omit_history(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        self._write_store(tmp_path)
+        nohist = tmp_path / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.nohist.json"
+        load_metadata(tmp_path, deepcopy=False)
+        clear_metadata_cache()
+        row = load_metadata(tmp_path, deepcopy=False, slim=True, omit_history=True)[
+            ("GAME", 0x1000)
+        ]
+        assert not nohist.exists()
+        assert "verification" not in row
+        assert "status_history" not in row
+
+
 class TestQualifiedKey:
     def test_with_module(self) -> None:
         from rebrew.metadata.document import qualified_key
