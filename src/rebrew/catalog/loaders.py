@@ -731,6 +731,7 @@ def scan_reversed_dir(
     source_bindings: list[tuple[Path, list[SourceBinding]]] | None = None,
     similarity: bool = True,
     check_sources: bool = True,
+    slim_metadata: bool = False,
 ) -> list[SourceBinding]:
     """Scan source files and ``library_*.h`` headers under *reversed_dir*.
 
@@ -738,7 +739,10 @@ def scan_reversed_dir(
     With *inventory_only*, metadata-backed files need no source parsing;
     declaration consumers retain prototype and anchor validation by default.
     *check_sources* goes to :func:`iter_source_bindings`: False serves stored
-    identities without reading their sources.
+    identities without reading their sources.  *slim_metadata* lets callers
+    that never read ``verification`` or ``status_history`` load the compact
+    slim metadata projection (default False so callers such as ``verify``
+    retain ``entry.verification``).
 
     Loads the dedicated function store once: ``cfg.metadata_dir`` when *cfg*
     is provided, otherwise *reversed_dir* itself.  Its volatile fields (STATUS,
@@ -758,7 +762,7 @@ def scan_reversed_dir(
     metadata_root = cfg.metadata_dir if cfg else reversed_dir
     from rebrew.metadata.functions import load_metadata
 
-    metadata = load_metadata(metadata_root, deepcopy=False)
+    metadata = load_metadata(metadata_root, deepcopy=False, slim=slim_metadata)
     tree = list(scanned) if scanned is not None else scan_files(reversed_dir)
     # One shared-tree walk feeds both filters below; before this each of
     # iter_sources/iter_library_headers re-walked cfg.shared_dir.
