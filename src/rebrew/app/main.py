@@ -3701,6 +3701,18 @@ def _fast_dispatch(argv: list[str]) -> bool:
             except (OSError, ValueError) as exc:
                 _fast_write_error("error", str(exc))
                 sys.exit(2)
+            if not sys.stdout.isatty():
+                try:
+                    import msgspec
+
+                    raw = msgspec.json.encode(payload)
+                except ImportError, TypeError, ValueError:
+                    raw = b""
+                if raw and raw.isascii():
+                    sys.stdout.buffer.write(raw)
+                    sys.stdout.buffer.write(b"\n")
+                    sys.stdout.buffer.flush()
+                    return
             _fast_json_print(payload)
 
         _run_fast_callable(_run_data_list, json_mode=True)

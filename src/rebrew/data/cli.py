@@ -678,7 +678,8 @@ def _execute_data(
 
     # One shared source/header walk; a missing tree scans empty without a warning.
     tree = scan_files(src_dir) if src_dir.exists() else []
-    scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
+    data_files: list[Path] = []
+    scan = scan_globals(src_dir, cfg=cfg, scanned=tree, data_annotation_files=data_files)
 
     sections: dict[str, dict[str, Any]] = {}
     # ``unread`` reason for the sections, None when they were read
@@ -751,7 +752,7 @@ def _execute_data(
         # Only JSON output includes ``data_annotations`` / ``summary.data_entries``;
         # skipping the extra walk on text/BSS/dispatch views avoids scanning all
         # source files twice when annotations are never emitted.
-        scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=tree)
+        scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=data_files)
         sections_json = (
             None
             if sections_unread is not None
