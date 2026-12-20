@@ -3296,27 +3296,24 @@ def _header_key_entries(
     differs from both a present and a never-existing file and the compile
     misses.
     """
-    resolved_anchors: dict[str, Path] = {}
-    anchors: list[Path] = []
-    if source_dir:
-        ra = resolved_path(Path(source_dir))
-        resolved_anchors[source_dir] = ra
-        anchors.append(ra)
-    for d in include_dirs:
-        ra = resolved_anchors.get(d)
-        if ra is None:
-            ra = resolved_path(Path(d))
-            resolved_anchors[d] = ra
-        anchors.append(ra)
-
     entries: list[tuple[int, str, str]] = []
     if os.name == "posix" and _resolved_paths and digests is not None:
         # Paths from scan_include_closure are already canonical realpaths on POSIX;
         # string prefix checks avoid per-header Path construction and lstat walks.
-        anchor_prefixes = [
-            (idx, a_str, a_str if a_str.endswith("/") else a_str + "/")
-            for idx, a_str in enumerate(str(a) for a in anchors)
-        ]
+        rp_cache = _CALL_REALPATH_CACHE.get()
+        resolved_str_anchors: dict[str, str] = {}
+        anchor_prefixes: list[tuple[int, str, str]] = []
+        raw_anchors = [source_dir, *include_dirs] if source_dir else include_dirs
+        for idx, d in enumerate(raw_anchors):
+            a_str = resolved_str_anchors.get(d)
+            if a_str is None:
+                if rp_cache is not None:
+                    with _CALL_WALK_CACHE_LOCK:
+                        a_str = rp_cache.get(d)
+                if a_str is None:
+                    a_str = str(resolved_path(_include_path(d)))
+                resolved_str_anchors[d] = a_str
+            anchor_prefixes.append((idx, a_str, a_str if a_str.endswith("/") else a_str + "/"))
         for p_str in paths:
             anchor_idx = 0
             rel = ""
@@ -3335,6 +3332,19 @@ def _header_key_entries(
             entries.append((anchor_idx, rel, digests[p_str]))
         entries.sort()
         return entries
+
+    resolved_anchors: dict[str, Path] = {}
+    anchors: list[Path] = []
+    if source_dir:
+        ra = resolved_path(Path(source_dir))
+        resolved_anchors[source_dir] = ra
+        anchors.append(ra)
+    for d in include_dirs:
+        ra = resolved_anchors.get(d)
+        if ra is None:
+            ra = resolved_path(Path(d))
+            resolved_anchors[d] = ra
+        anchors.append(ra)
 
     is_relative_to = path_is_relative_to if os.name == "posix" else Path.is_relative_to
     for p_str in paths:

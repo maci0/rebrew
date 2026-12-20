@@ -1126,7 +1126,7 @@ def build_candidate_obj_only(
         # served objects built by the old binary.  A part that cannot be
         # hashed is not an identity, so the cache is skipped.
         toolchain_id = _host_toolchain_id()
-        include_dirs = [inc_dir, *extra_inc, *extract_include_dirs(all_flags)]
+        include_dirs = list(dict.fromkeys([inc_dir, *extra_inc, *extract_include_dirs(all_flags)]))
         if toolchain_id is not None:
             cache_key = compile_cache_key(
                 source_content=source_code,
