@@ -1069,7 +1069,14 @@ def _metadata_file_index(
         raw_file = entry.get("file")
         if not raw_file:
             continue
-        stored = raw_file if type(raw_file) is str else str(raw_file)
+        if type(raw_file) is str:
+            bucket = index_get(raw_file)
+            if bucket is not None:
+                bucket.append((module, va, entry))
+                continue
+            stored = raw_file
+        else:
+            stored = str(raw_file)
         if "\\" in stored:
             stored = stored.replace("\\", "/")
         # NFC on both sides: stored identities are NFC (validate_identity_file),

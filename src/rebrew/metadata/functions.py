@@ -2014,30 +2014,29 @@ def apply_metadata_entry(
     ``origins``, ``verification``, ``locals``, ``comments``, or
     ``prove_constraints``.
     """
-    get = entry.get
     missing = _MISSING
     if include_evidence:
-        origins = get("origins")
+        origins = entry.get("origins")
         if origins is not None and isinstance(origins, dict):
             ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
-        verification = get("verification")
+        verification = entry.get("verification")
         if verification is not None and isinstance(verification, dict):
             ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
-        raw_locals = get("locals")
+        raw_locals = entry.get("locals")
         if raw_locals is not None and isinstance(raw_locals, dict):
             ann.locals = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
             }
-        raw_comments = get("comments")
+        raw_comments = entry.get("comments")
         if raw_comments is not None and isinstance(raw_comments, dict):
             ann.comments = {
                 k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
             }
-        raw_pc = get("prove_constraints")
+        raw_pc = entry.get("prove_constraints")
         if raw_pc is not None and isinstance(raw_pc, dict):
             ann.prove_constraints = clone_plain(raw_pc)
 
-    raw_size = get("size", missing)
+    raw_size = entry.get("size", missing)
     if raw_size is not missing:
         if type(raw_size) is int:
             if raw_size < 0:
@@ -2078,7 +2077,7 @@ def apply_metadata_entry(
                 else:
                     ann.size = parsed_size
 
-    status = get("status", missing)
+    status = entry.get("status", missing)
     if status is not missing:
         fast_statuses = KNOWN_STATUSES
         ann.status = (
@@ -2087,19 +2086,19 @@ def apply_metadata_entry(
             else canonical_status(str(status))
         )
 
-    cflags = get("cflags", missing)
+    cflags = entry.get("cflags", missing)
     if cflags is not missing:
         ann.cflags = cflags if type(cflags) is str else str(cflags)
 
-    toolchain = get("toolchain", missing)
+    toolchain = entry.get("toolchain", missing)
     if toolchain is not missing:
         ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
 
-    blocker = get("blocker", missing)
+    blocker = entry.get("blocker", missing)
     if blocker is not missing:
         ann.blocker = blocker if type(blocker) is str else str(blocker)
 
-    raw_delta = get("blocker_delta", missing)
+    raw_delta = entry.get("blocker_delta", missing)
     if raw_delta is not missing:
         try:
             parsed_delta = raw_delta if type(raw_delta) is int else as_metadata_int(raw_delta)
@@ -2130,49 +2129,49 @@ def apply_metadata_entry(
             else:
                 ann.blocker_delta = parsed_delta
 
-    note = get("note", missing)
+    note = entry.get("note", missing)
     if note is not missing:
         ann.note = note if type(note) is str else str(note)
 
-    ghidra = get("ghidra", missing)
+    ghidra = entry.get("ghidra", missing)
     if ghidra is not missing:
         ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
 
     if not ann.note:
-        analysis = get("analysis", missing)
+        analysis = entry.get("analysis", missing)
         if analysis is not missing:
             ann.note = analysis if type(analysis) is str else str(analysis)
 
     # METADATA_FIELD_TYPES admits str | int | bool; str() keeps it comparable to
     # the raw entry, and the SKIP check reads falsy spellings itself.
-    skip = get("skip", missing)
+    skip = entry.get("skip", missing)
     if skip is not missing:
         ann.skip = skip if type(skip) is str else str(skip)
 
-    raw_g = get("globals")
+    raw_g = entry.get("globals")
     if raw_g is not None:
         if isinstance(raw_g, list):
             ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
         elif isinstance(raw_g, str):
             ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    src_val = get("source", missing)
+    src_val = entry.get("source", missing)
     if src_val is not missing:
         ann.source = src_val if type(src_val) is str else str(src_val)
 
-    struct_val = get("struct", missing)
+    struct_val = entry.get("struct", missing)
     if struct_val is not missing:
         ann.struct = struct_val if type(struct_val) is str else str(struct_val)
 
-    callers_val = get("callers", missing)
+    callers_val = entry.get("callers", missing)
     if callers_val is not missing:
         ann.callers = callers_val if type(callers_val) is str else str(callers_val)
 
-    updated_by = get("updated_by", missing)
+    updated_by = entry.get("updated_by", missing)
     if updated_by is not missing:
         ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
 
-    updated_at = get("updated_at", missing)
+    updated_at = entry.get("updated_at", missing)
     if updated_at is not missing:
         ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
 
