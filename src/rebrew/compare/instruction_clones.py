@@ -58,6 +58,7 @@ from functools import lru_cache
 lazy import difflib
 lazy import hashlib
 lazy import heapq
+lazy import os
 lazy from types import SimpleNamespace
 lazy from typing import Any
 
@@ -686,11 +687,11 @@ def normalized_instructions(
     return _normalize_with_handle(code, va, md, use_fast)
 
 
-if __debug__:
+if __debug__ and os.environ.get("REBREW_SELFCHECK") == "1":
 
     def _check_x86_32_fast_normalize_matches_capstone() -> None:
-        # Hand decoder claims Capstone text/keys; re-check on every import so a
-        # Capstone, flag or decoder change cannot silently diverge.
+        # Hand decoder claims Capstone text/keys; opt-in via REBREW_SELFCHECK=1
+        # so importing the CLI tree never eagerly loads capstone.
         cases = (
             b"",
             bytes.fromhex("558bec83ec04c9c3"),  # prologue + leave/ret
