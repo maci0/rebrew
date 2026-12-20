@@ -392,6 +392,21 @@ def _source_visible_to_target(
     return any(module_visible_in_scope(m, scope) for m in modules)
 
 
+def _append_type_file(
+    type_by_name: dict[str, dict[str, list[str]]], name: str, type_str: str, fname: str
+) -> None:
+    """Append *fname* to ``type_by_name[name][type_str]`` using plain dicts."""
+    bucket = type_by_name.get(name)
+    if bucket is None:
+        type_by_name[name] = {type_str: [fname]}
+    else:
+        flist = bucket.get(type_str)
+        if flist is None:
+            bucket[type_str] = [fname]
+        else:
+            flist.append(fname)
+
+
 def _bind_stored_data_rows(
     *,
     cfg: ProjectConfig | None,
@@ -405,6 +420,7 @@ def _bind_stored_data_rows(
     remember: Any,
     type_by_name: dict[str, dict[str, list[str]]],
     mark: Any,
+    scope: Any = None,
 ) -> None:
     """Attach ``rebrew-data.toml`` rows for the bindings scanned from this file.
 
@@ -414,20 +430,49 @@ def _bind_stored_data_rows(
     ``(name, None)`` entry is adopted.  A header does not take a ``.c`` row,
     and it does not become the reference type.
     """
-    scope = target_scope(cfg) if cfg is not None else None
+    if scope is None and cfg is not None:
+        scope = target_scope(cfg)
+    data_get = data_entries.get
+    by_key_get = by_key.get
+    by_key_pop = by_key.pop
+    extern_get = extern_vars.get
+    annotated_add = annotated_names.add
     for binding in bindings:
         if not binding.is_data:
             continue
-        module, va = binding.module, binding.va
+        module = binding.module
+        va = binding.va
         if scope is not None and not module_visible_in_scope(module, scope):
             continue
-        entry = {**data_entries.get((module, va), {}), "name": binding.name}
-        name = str(entry.get("name") or "")
-        declared = extern_vars.get(name) if name else None
-        if data_entries.get((module, va), {}).get("name") not in {None, "", name}:
-            entry.pop("size", None)
-            entry["type"] = declared.type_str if declared is not None else ""
-        type_str = str(entry.get("type") or "")
+        raw_row = data_get((module, va))
+        b_name = binding.name
+        name = b_name if type(b_name) is str else str(b_name or "")
+        declared = extern_get(name) if name else None
+        if raw_row is not None:
+            stored_name = raw_row.get("name")
+            name_mismatch = stored_name not in (None, "", name)
+            if name_mismatch:
+                raw_size = None
+                has_size = False
+                type_str = declared.type_str if declared is not None else ""
+            else:
+                has_size = "size" in raw_row
+                raw_size = raw_row.get("size") if has_size else None
+                raw_type = raw_row.get("type")
+                type_str = raw_type if type(raw_type) is str else str(raw_type or "")
+            raw_sk = raw_row.get("storage_kind")
+            storage_kind = (raw_sk if type(raw_sk) is str else str(raw_sk)) if raw_sk else "object"
+            raw_backing = raw_row.get("backing")
+            backing = raw_backing if type(raw_backing) is str else str(raw_backing or "")
+            raw_ls = raw_row.get("link_symbol")
+            link_symbol = raw_ls if type(raw_ls) is str else str(raw_ls or "")
+        else:
+            has_size = False
+            raw_size = None
+            type_str = ""
+            storage_kind = "object"
+            backing = ""
+            link_symbol = ""
         if not type_str and declared is not None and declared.type_str:
             type_str = declared.type_str
         if not name:
@@ -436,11 +481,11 @@ def _bind_stored_data_rows(
                 stacklevel=3,
             )
             name = "unknown"
-        annotated_names.add(name)
+        annotated_add(name)
         key = (name, va)
-        bound = by_key.get(key)
+        bound = by_key_get(key)
         if bound is None:
-            bound = by_key.pop((name, None), None)
+            bound = by_key_pop((name, None), None)
             if bound is not None:
                 bound.va = va
                 bound.annotated = True
@@ -452,21 +497,28 @@ def _bind_stored_data_rows(
             bound.annotated = True
         bound.declare(fname)
         bound.module = module
-        if "size" in entry:
-            size = entry.get("size")
+        if has_size:
             # type() rejects bool: isinstance(True, int) would store size 1.
             # Negatives are refused on write; a hand-edited/corrupt row must
             # not reach BSS gap math as a back-facing frontier.
-            bound.size = size if type(size) is int and size >= 0 else None
-        bound.storage_kind = str(entry.get("storage_kind") or "object")
-        bound.backing = str(entry.get("backing") or "")
-        bound.link_symbol = str(entry.get("link_symbol") or "")
+            bound.size = raw_size if type(raw_size) is int and raw_size >= 0 else None
+        bound.storage_kind = storage_kind
+        bound.backing = backing
+        bound.link_symbol = link_symbol
         if declared is not None and declared.declaration:
             bound.declaration = declared.declaration
         if type_str and not bound.type_str:
             bound.type_str = type_str
         if type_str:
-            type_by_name[name][type_str].append(fname)
+            bucket = type_by_name.get(name)
+            if bucket is None:
+                type_by_name[name] = {type_str: [fname]}
+            else:
+                flist = bucket.get(type_str)
+                if flist is None:
+                    bucket[type_str] = [fname]
+                else:
+                    flist.append(fname)
             if not is_header:
                 mark(name, type_str)
 
@@ -1288,7 +1340,7 @@ def _apply_scan_file_facts(
                         else:
                             tb[ev_type] = [fname]
                     else:
-                        type_by_name[ev_name][ev_type].append(fname)
+                        _append_type_file(type_by_name, ev_name, ev_type, fname)
             return
         seen_externs: dict[str, str] = {}
         for row in raw_externs:
@@ -1319,7 +1371,7 @@ def _apply_scan_file_facts(
                     else:
                         tb[ev_type] = [fname]
                 else:
-                    type_by_name[ev_name][ev_type].append(fname)
+                    _append_type_file(type_by_name, ev_name, ev_type, fname)
         return
     is_header = bool(facts["header"])
     bindings: list[_CachedBinding] = []
@@ -1387,14 +1439,14 @@ def _apply_scan_file_facts(
             # declaration spelled one, so a header's `T[]` cannot become the
             # size.
             if not is_header and ev.type_str:
-                known = type_by_name[ev_name]
+                known = type_by_name.get(ev_name, {})
                 c_known = [
                     t
                     for t, files in known.items()
                     if any(path not in header_files for path in files)
                 ]
                 if not c_known:
-                    type_by_name[ev_name][ev.type_str].append(fname)
+                    _append_type_file(type_by_name, ev_name, ev.type_str, fname)
                     mark(ev_name, ev.type_str)
                     for typed_entry in entries_by_name.get(ev_name, ()):
                         if not typed_entry.type_str:
@@ -1417,7 +1469,7 @@ def _apply_scan_file_facts(
         entry.declare(fname)
 
         if ev.type_str:
-            type_by_name[ev_name][ev.type_str].append(fname)
+            _append_type_file(type_by_name, ev_name, ev.type_str, fname)
 
 
 def scan_globals(
@@ -1454,7 +1506,7 @@ def scan_globals(
     from rebrew.c_syntax.parser import array_type_shape
 
     result = ScanResult()
-    type_by_name: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    type_by_name: dict[str, dict[str, list[str]]] = {}
     # Globals key by (name, va): the same name bound at two VAs in two
     # files is two globals (a TU-local collision), not one entry whose
     # second binding is skipped.
@@ -1462,22 +1514,34 @@ def scan_globals(
     # Name → one entry with that name (same as former linear scan over values).
     by_name: dict[str, GlobalEntry] = {}
     # Name → every entry (for conflict marking without rescanning by_key).
-    entries_by_name: dict[str, list[GlobalEntry]] = defaultdict(list)
-    # Identity set per name: ``e is entry`` over the bucket was O(aliases)
-    # on every remember of a multi-keyed global.
-    entries_by_name_ids: dict[str, set[int]] = defaultdict(set)
+    entries_by_name: dict[str, list[GlobalEntry]] = {}
+    # Identity set per name (allocated only once a name has >1 entry).
+    entries_by_name_ids: dict[str, set[int]] = {}
+    _entries_by_name_get = entries_by_name.get
+    _entries_by_name_ids_get = entries_by_name_ids.get
 
     if not src_dir.exists():
         return result
 
     def _remember(entry: GlobalEntry, key: tuple[str, int | None]) -> None:
         by_key[key] = entry
-        by_name[entry.name] = entry
+        ename = entry.name
+        by_name[ename] = entry
+        bucket = _entries_by_name_get(ename)
+        if bucket is None:
+            entries_by_name[ename] = [entry]
+            return
         eid = id(entry)
-        seen = entries_by_name_ids[entry.name]
-        if eid not in seen:
+        seen = _entries_by_name_ids_get(ename)
+        if seen is None:
+            if bucket[0] is entry:
+                return
+            seen = {id(bucket[0]), eid}
+            entries_by_name_ids[ename] = seen
+            bucket.append(entry)
+        elif eid not in seen:
             seen.add(eid)
-            entries_by_name[entry.name].append(entry)
+            bucket.append(entry)
 
     # Types spelled on a .c data binding's own declaration line, in file
     # order.  These are the reference descriptions of the global, and the first
@@ -1649,7 +1713,7 @@ def scan_globals(
                                 else:
                                     tb[ev_type] = [fn]
                             else:
-                                type_by_name[ev_name][ev_type].append(fn)
+                                _append_type_file(type_by_name, ev_name, ev_type, fn)
                     continue
                 seen_externs.clear()
                 for row in raw_e:
@@ -1680,7 +1744,7 @@ def scan_globals(
                             else:
                                 tb[ev_type] = [fn]
                         else:
-                            type_by_name[ev_name][ev_type].append(fn)
+                            _append_type_file(type_by_name, ev_name, ev_type, fn)
                 continue
             _apply_scan_file_facts(
                 facts,
