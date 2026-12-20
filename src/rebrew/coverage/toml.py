@@ -846,16 +846,25 @@ def render_coverage_toml(
     return "\n".join(lines) + "\n"
 
 
-def _format_row_inline(columns: tuple[str, ...], row: tuple[Any, ...]) -> str:
+def _format_row_inline(
+    col_prefixes: tuple[str, ...],
+    row: tuple[Any, ...],
+    str_cache_get: Any,
+    str_fn: Any,
+    val_fn: Any,
+) -> str:
     """Render one column-aligned tuple directly as a TOML inline table without allocating a dict."""
     parts: list[str] = []
     parts_append = parts.append
-    key_fn = _key
-    for col, v in zip(columns, row[1:], strict=True):
-        rk = key_fn(col)
+    for prefix, v in zip(col_prefixes, row[1:], strict=True):
         vt = type(v)
         if vt is str:
-            rv = _string(v)
+            if not v:
+                rv = '""'
+            else:
+                rv = str_cache_get(v)
+                if rv is None:
+                    rv = str_fn(v)
         elif vt is int:
             rv = str(v)
         elif vt is bool:
@@ -863,8 +872,48 @@ def _format_row_inline(columns: tuple[str, ...], row: tuple[Any, ...]) -> str:
         elif v is None:
             rv = '""'
         else:
-            rv = _value(v)
-        parts_append(f"{rk} = {rv}")
+            rv = val_fn(v)
+        parts_append(prefix + rv)
+    return "{" + ", ".join(parts) + "}"
+
+
+def _format_dict_inline(
+    mapping: Mapping[Any, Any],
+    key_cache: dict[str, str],
+    key_fn: Any,
+    str_cache_get: Any,
+    str_fn: Any,
+    val_fn: Any,
+) -> str:
+    """Render one mapping as a TOML inline table using a per-export key cache."""
+    if not mapping:
+        return "{}"
+    parts: list[str] = []
+    parts_append = parts.append
+    key_get = key_cache.get
+    for k, v in mapping.items():
+        ks = k if type(k) is str else str(k)
+        rk = key_get(ks)
+        if rk is None:
+            rk = key_fn(ks) + " = "
+            key_cache[ks] = rk
+        vt = type(v)
+        if vt is str:
+            if not v:
+                rv = '""'
+            else:
+                rv = str_cache_get(v)
+                if rv is None:
+                    rv = str_fn(v)
+        elif vt is int:
+            rv = str(v)
+        elif vt is bool:
+            rv = "true" if v else "false"
+        elif v is None:
+            rv = '""'
+        else:
+            rv = val_fn(v)
+        parts_append(rk + rv)
     return "{" + ", ".join(parts) + "}"
 
 
@@ -904,29 +953,43 @@ def _write_coverage_toml_stream(
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n", buffering=262144) as out:
             write = out.write
             indent = _ROW_INDENT
+            key_fn = _key
+            str_fn = _string
+            str_cache_get = _SIMPLE_STR_CACHE.get
+            val_fn = _value
+            local_key_cache: dict[str, str] = {}
             write(f"{_HEADER}\nversion = {_TOML_VERSION}\n{_kv('target', target_name)}\n")
 
             def _emit_tuple_block(
                 name: str, columns: tuple[str, ...], rows: Sequence[tuple[Any, ...]]
             ) -> None:
-                k = _key(name)
+                k = key_fn(name)
                 if not rows:
                     write(f"{k} = []\n")
                     return
+                col_prefixes = tuple(f"{key_fn(col)} = " for col in columns)
                 write(f"{k} = [\n")
                 for row in rows:
-                    write(f"{indent}{_format_row_inline(columns, row)},\n")
+                    write(
+                        f"{indent}{_format_row_inline(col_prefixes, row, str_cache_get, str_fn, val_fn)},\n"
+                    )
                 write("]\n")
 
             def _emit_dict_block(name: str, rows: Sequence[Any]) -> None:
-                k = _key(name)
+                k = key_fn(name)
                 if not rows:
                     write(f"{k} = []\n")
                     return
                 write(f"{k} = [\n")
-                val_fn = _value
                 for row in rows:
-                    write(f"{indent}{val_fn(row)},\n")
+                    rendered = (
+                        _format_dict_inline(
+                            row, local_key_cache, key_fn, str_cache_get, str_fn, val_fn
+                        )
+                        if type(row) is dict
+                        else val_fn(row)
+                    )
+                    write(f"{indent}{rendered},\n")
                 write("]\n")
 
             _emit_tuple_block("functions", _FUNCTION_COLUMNS, fn_rows)
@@ -953,7 +1016,7 @@ def _write_coverage_toml_stream(
             sections: dict[str, Any] = data.get("sections", {})
             for sec_name, section in sections.items():
                 sec = _section_document(target_name, sec_name, section)
-                write(f"\n[sections.{_key(sec_name)}]\n")
+                write(f"\n[sections.{key_fn(sec_name)}]\n")
                 for name in _SECTION_COLUMNS:
                     write(f"{_kv(name, sec[name])}\n")
                 _emit_dict_block("cells", sec["cells"])
