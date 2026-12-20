@@ -2050,7 +2050,110 @@ def iter_source_bindings(
             )
         else:
             preloaded_data = None
-        if preread_text is not None and _REUSED_BINDINGS.get() is None:
+        if preread_text is None and (
+            inventory_only
+            and check_sources
+            and anchor_sidecar is not None
+            and store_rel
+            and _REUSED_BINDINGS.get() is None
+        ):
+            if preread_syntax is None:
+                parent_str, _, fname_str = src_str.rpartition(os.sep)
+                _, dot, ext = fname_str.rpartition(".")
+                syn_key = (parent_str, f".{ext.casefold()}" if dot else "")
+                cached_syntax = syntax_cache.get(syn_key)
+                if cached_syntax is None:
+                    from rebrew.config import address_comments_for_file
+
+                    cached_syntax = address_comments_for_file(
+                        src, module=target, project_root=project_root
+                    )
+                    syntax_cache[syn_key] = cached_syntax
+                preread_syntax = cached_syntax
+            fb_anchors: list[Any] | None = None
+            fb_stat: os.stat_result | None = None
+            try:
+                fb_stat = stat_fn(src_str)
+            except OSError:
+                fb_stat = None
+            if fb_stat is not None and not is_racy_stat(
+                max(fb_stat.st_mtime_ns, fb_stat.st_ctime_ns)
+            ):
+                sc_entry = anchor_sidecar.get(store_rel)
+                if (
+                    sc_entry is not None
+                    and len(sc_entry) == 7
+                    and sc_entry[0] == fb_stat.st_mtime_ns
+                    and sc_entry[1] == fb_stat.st_ctime_ns
+                    and sc_entry[2] == fb_stat.st_size
+                    and sc_entry[3] == fb_stat.st_ino
+                    and sc_entry[4] == preread_syntax.regex
+                    and sc_entry[5] == preread_syntax.style
+                ):
+                    try:
+                        fb_anchors = [AddressAnchor(*row) for row in sc_entry[6]]
+                    except TypeError, ValueError:
+                        fb_anchors = None
+            if fb_anchors is not None and not fb_anchors and not preloaded_data:
+                continue
+            preread_text, _ = read_source_text(src)
+            if fb_anchors is None:
+                forbidden = metadata_comments(preread_text, syntax=preread_syntax)
+                if forbidden:
+                    line, forbidden_key = forbidden[0]
+                    raise SourceRefusal(
+                        f"{src}:{line}: {forbidden_key} is not a source field; "
+                        "use dedicated metadata",
+                        path=str(src),
+                        line=line,
+                    )
+                try:
+                    fb_anchors = parse_address_anchors(preread_text, syntax=preread_syntax)
+                except ValueError as exc:
+                    raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
+                if fb_stat is not None and not is_racy_stat(
+                    max(fb_stat.st_mtime_ns, fb_stat.st_ctime_ns)
+                ):
+                    anchor_sidecar[store_rel] = [
+                        fb_stat.st_mtime_ns,
+                        fb_stat.st_ctime_ns,
+                        fb_stat.st_size,
+                        fb_stat.st_ino,
+                        preread_syntax.regex,
+                        preread_syntax.style,
+                        [
+                            [
+                                a.module,
+                                a.va,
+                                a.line,
+                                a.definition_line,
+                                a.name,
+                                a.kind,
+                                a.prototype,
+                                a.symbol,
+                            ]
+                            for a in fb_anchors
+                        ],
+                    ]
+                    sidecar_dirty = True
+            annos = source_bindings(
+                preread_text,
+                src,
+                target,
+                base_dir,
+                metadata_dir,
+                project_root=project_root,
+                function_entries=function_entries,
+                data_entries=data_entries,
+                preloaded_data_rows=preloaded_data,
+                syntax=preread_syntax,
+                check_forbidden_comments=False,
+                include_evidence=include_evidence,
+                resolved_metadata_dir=metadata_dir,
+                relative_path=store_rel or None,
+                precomputed_anchors=fb_anchors,
+            )
+        elif preread_text is not None and _REUSED_BINDINGS.get() is None:
             annos = source_bindings(
                 preread_text,
                 src,
