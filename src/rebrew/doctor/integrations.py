@@ -955,7 +955,7 @@ def render_doctor(report: DoctorReport) -> None:
     """Print the doctor panel. The title is the target name, not a filesystem path."""
     from rebrew.cli import console as _cli_console
 
-    out = resolve_pkg_hook("console", _cli_console, _cli_console)
+    out = resolve_pkg_hook("console", console, _cli_console)
     table = TerminalTable(show_header=True, header_style="bold", pad_edge=False, expand=False)
     table.add_column("", width=2, no_wrap=True)
     table.add_column("Check", width=20, no_wrap=True, overflow="ellipsis")

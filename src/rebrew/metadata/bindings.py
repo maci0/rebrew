@@ -2005,6 +2005,43 @@ def iter_source_bindings(
                     if checked:
                         results.append((src, checked))
                     continue
+            elif not include_data and check_sources and anchor_sidecar is not None and store_rel:
+                try:
+                    sc_stat = stat_fn(src_str)
+                except OSError:
+                    sc_stat = None
+                if sc_stat is not None and not is_racy_stat(
+                    max(sc_stat.st_mtime_ns, sc_stat.st_ctime_ns)
+                ):
+                    sc_entry = anchor_sidecar.get(store_rel)
+                    if (
+                        sc_entry is not None
+                        and len(sc_entry) == 7
+                        and sc_entry[0] == sc_stat.st_mtime_ns
+                        and sc_entry[1] == sc_stat.st_ctime_ns
+                        and sc_entry[2] == sc_stat.st_size
+                        and sc_entry[3] == sc_stat.st_ino
+                    ):
+                        parent_str, _, fname_str = src_str.rpartition(os.sep)
+                        _, dot, ext = fname_str.rpartition(".")
+                        syn_key = (parent_str, f".{ext.casefold()}" if dot else "")
+                        cached_syntax = syntax_cache.get(syn_key)
+                        if cached_syntax is None:
+                            from rebrew.config import address_comments_for_file
+
+                            cached_syntax = address_comments_for_file(
+                                src, module=target, project_root=project_root
+                            )
+                            syntax_cache[syn_key] = cached_syntax
+                        if (
+                            sc_entry[4] == cached_syntax.regex
+                            and sc_entry[5] == cached_syntax.style
+                            and all(
+                                type(row) is list and len(row) == 8 and row[5] != "FUNCTION"
+                                for row in sc_entry[6]
+                            )
+                        ):
+                            continue
         if metadata_root is not None and include_data:
             preloaded_data: list[tuple[str, int, dict[str, Any]]] | None = (
                 fetched_data_rows
