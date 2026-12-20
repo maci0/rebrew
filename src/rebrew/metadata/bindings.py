@@ -366,7 +366,7 @@ def has_skip_annotation(
     entries = (
         function_entries
         if function_entries is not None
-        else load_metadata(metadata_dir, deepcopy=False)
+        else load_metadata(metadata_dir, deepcopy=False, slim=True)
     )
     anns = (
         annotations
@@ -1193,7 +1193,7 @@ def file_backed_by_metadata(
     if function_entries is None:
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     if function_rows_for_file(filepath, metadata_dir, function_entries, project_root=project_root):
         return True
     # Indexed by stored file path (NFC, backslashes folded) instead of
@@ -1290,7 +1290,7 @@ def _function_annotations_from_metadata(
         if function_entries is None:
             from rebrew.metadata.functions import load_metadata
 
-            entries_by_key = load_metadata(metadata_dir, deepcopy=False)
+            entries_by_key = load_metadata(metadata_dir, deepcopy=False, slim=not include_evidence)
         else:
             entries_by_key = function_entries
         effective_root = project_root or _binding_project_root(metadata_dir)
@@ -2912,7 +2912,7 @@ def set_function_extents(directory: Path, sizes: dict[int, int], *, module: str)
     # re-reads and re-hashes the whole store on every call (the doc cache
     # validates its fingerprint by content digest). The batch write below
     # is the only write, and it happens after every comparison.
-    entries = load_metadata(directory, deepcopy=False)
+    entries = load_metadata(directory, deepcopy=False, slim=True)
     module_key = nfc_module(module)
     updates = [
         {"module": module, "va": va, "fields": {"size": size}, "updated_by": "fix-sizes"}

@@ -698,39 +698,49 @@ def _write_slim_doc_cache(
     digest: str | None = None,
     *,
     token: list[Any] | None = None,
+    hdr_bytes: bytes | None = None,
+    pre_encoded_rows: bytes | None = None,
 ) -> None:
     """Write the inventory-only slim projection sidecar for ``rebrew-functions.toml``."""
     if digest is None or not _is_functions_store(path):
         return
-    slim_rows: dict[tuple[str, int], dict[str, Any]] = {}
+    slim_rows: dict[tuple[str, int], dict[str, Any]] | None = None
     for key, fields in result.items():
         has_verif = "verification" in fields
         has_hist = "status_history" in fields
         if has_verif or has_hist:
+            if slim_rows is None:
+                slim_rows = result.copy()
             slim_fields = fields.copy()
             if has_verif:
                 del slim_fields["verification"]
             if has_hist:
                 del slim_fields["status_history"]
             slim_rows[key] = slim_fields
-        else:
-            slim_rows[key] = fields
     resolved_token = (
         token if token is not None else _fingerprint_token(fingerprint, known_fields, digest)
     )
     cache_path = _slim_doc_cache_file(path)
-    hdr_bytes = msgspec.json.encode([_DOC_CACHE_VERSION, resolved_token])
-    try:
-        rows_bytes = msgspec.msgpack.encode(slim_rows)
-    except OverflowError, TypeError:
-        _write_sidecar(
-            cache_path,
-            resolved_token,
-            [(module, va, fields) for (module, va), fields in slim_rows.items()],
-            "slim metadata doc cache",
-        )
-        return
-    body = _MSGPACK_MAGIC + len(hdr_bytes).to_bytes(4, "little") + hdr_bytes + rows_bytes
+    resolved_hdr = (
+        hdr_bytes
+        if hdr_bytes is not None
+        else msgspec.json.encode([_DOC_CACHE_VERSION, resolved_token])
+    )
+    if slim_rows is None and pre_encoded_rows is not None:
+        rows_bytes = pre_encoded_rows
+    else:
+        target_rows = result if slim_rows is None else slim_rows
+        try:
+            rows_bytes = msgspec.msgpack.encode(target_rows)
+        except OverflowError, TypeError:
+            _write_sidecar(
+                cache_path,
+                resolved_token,
+                [(module, va, fields) for (module, va), fields in target_rows.items()],
+                "slim metadata doc cache",
+            )
+            return
+    body = _MSGPACK_MAGIC + len(resolved_hdr).to_bytes(4, "little") + resolved_hdr + rows_bytes
     try:
         atomic_write_bytes(cache_path, body, durable=False)
     except OSError as exc:
@@ -762,6 +772,7 @@ def _write_doc_cache(
     token = _fingerprint_token(fingerprint, known_fields, digest)
     cache_path = _doc_cache_file(path)
     hdr_bytes = msgspec.json.encode([_DOC_CACHE_VERSION, token])
+    rows_bytes: bytes | None = None
     wrote = False
     try:
         rows_bytes = msgspec.msgpack.encode(result)
@@ -778,7 +789,16 @@ def _write_doc_cache(
         _record_written_sidecar(cache_path, token)
         wrote = True
     if wrote:
-        _write_slim_doc_cache(path, fingerprint, known_fields, result, digest, token=token)
+        _write_slim_doc_cache(
+            path,
+            fingerprint,
+            known_fields,
+            result,
+            digest,
+            token=token,
+            hdr_bytes=hdr_bytes,
+            pre_encoded_rows=rows_bytes,
+        )
 
 
 def _publish_doc_cache(
@@ -1200,6 +1220,7 @@ def parse_metadata_doc(
         )
     # Spellings the full test below accepts without calling upper/lower per key.
     lowered = _lowered_known_fields(known_fields) if known_fields is not None else None
+    issuperset = lowered.issuperset if lowered is not None else None
     check_marker_first = lowered is None or "marker_type" in lowered
     match_key = _META_KEY_MATCH
     is_func_ver = version == FUNCTION_FORMAT_VERSION
@@ -1207,6 +1228,8 @@ def parse_metadata_doc(
     hex_chars = "0123456789abcdefABCDEF"
     module_cache: dict[str, str] = {}
     module_cache_get = module_cache.get
+    last_mod = ""
+    last_norm = ""
     result: dict[tuple[str, int], dict[str, Any]] = {}
     for key, value in doc.items():
         if key == FORMAT_KEY:
@@ -1232,21 +1255,27 @@ def parse_metadata_doc(
             module, digits = m.group(1, 2)
         if not module or (type(value) is not dict and not isinstance(value, dict)):
             raise ValueError(f"{source}: expected a MODULE.0xVA table, got {key!r}")
-        norm_mod = module_cache_get(module)
-        if norm_mod is None:
-            norm_mod = module if module.isascii() else unicodedata.normalize("NFC", module)
-            module_cache[module] = norm_mod
+        if module == last_mod:
+            norm_mod = last_norm
+        else:
+            norm_mod = module_cache_get(module)
+            if norm_mod is None:
+                norm_mod = module if module.isascii() else unicodedata.normalize("NFC", module)
+                module_cache[module] = norm_mod
+            last_mod = module
+            last_norm = norm_mod
         parsed = (norm_mod, int_fn(digits, 16))
         if parsed in result:
             raise ValueError(f"{source}: duplicate metadata keys for {key!r}")
         if check_marker_first and "marker_type" in value:
             raise ValueError(f"{source}: unsupported marker_type field; current metadata uses kind")
-        if lowered is not None and not lowered.issuperset(value):
+        if issuperset is not None and not issuperset(value):
             if "marker_type" in value:
                 raise ValueError(
                     f"{source}: unsupported marker_type field; current metadata uses kind"
                 )
             assert known_fields is not None
+            assert lowered is not None
             unknown = [
                 str(k)
                 for k in value
