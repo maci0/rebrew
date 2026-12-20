@@ -1394,6 +1394,7 @@ def scan_globals(
     fact_cache: dict[str, dict[str, Any]] | None = None,
     facts_out: dict[str, dict[str, Any]] | None = None,
     scanned: Sequence[Path] | None = None,
+    data_annotation_files: list[Path] | None = None,
 ) -> ScanResult:
     """Scan reversed source files for global declarations.
 
@@ -1565,6 +1566,13 @@ def scan_globals(
                 recorded_facts[fact_key] = facts
             if facts.get("header") and type(facts.get("fname")) is str:
                 header_files.add(facts["fname"])
+            if data_annotation_files is not None:
+                raw_b = facts.get("bindings")
+                if raw_b:
+                    for row in raw_b:
+                        if type(row) is dict and row.get("data"):
+                            data_annotation_files.append(cfile)
+                            break
             if not facts["apply"]:
                 continue
             _apply_scan_file_facts(

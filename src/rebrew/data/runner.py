@@ -25,7 +25,8 @@ def run_data_list_json(cfg: Any) -> dict[str, Any]:
 
     with cache_pe_layouts():
         tree = scan_files(src_dir) if src_dir.exists() else []
-        scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
+        data_files: list[Path] = []
+        scan = scan_globals(src_dir, cfg=cfg, scanned=tree, data_annotation_files=data_files)
 
         sections: dict[str, dict[str, Any]] = {}
         sections_unread: str | None = None if bin_exists else _MISSING
@@ -60,7 +61,7 @@ def run_data_list_json(cfg: Any) -> dict[str, Any]:
                     )
 
         enrich_library_owners(scan, cfg, None)
-        scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=tree)
+        scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=data_files)
         sections_json = (
             None
             if sections_unread is not None
