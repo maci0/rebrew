@@ -193,6 +193,11 @@ _BARE_KEY_CACHE_MAX = 4096
 _ESCAPE_RE = re.compile(r'[\x00-\x1f\x7f-\uffff"\\]|[^\x00-\uffff]')
 
 
+_ESCAPE_SEARCH = _ESCAPE_RE.search
+_STR_CACHE_MAX = 4096
+_SIMPLE_STR_CACHE: dict[str, str] = {}
+
+
 def _string(value: str) -> str:
     """Render a TOML basic string.
 
@@ -200,21 +205,30 @@ def _string(value: str) -> str:
     pairs); DEL, which JSON leaves raw and TOML forbids, is escaped.
     toml_safe removes invalid characters first.
     """
-    # Printable ASCII without quotes or backslashes needs no escaping.
     if not value:
         return '""'
+    cached = _SIMPLE_STR_CACHE.get(value)
+    if cached is not None:
+        return cached
     if _ESCAPE_SEARCH(value) is None:
-        return '"' + value + '"'
+        rendered = '"' + value + '"'
+        if len(value) <= 64:
+            if len(_SIMPLE_STR_CACHE) >= _STR_CACHE_MAX:
+                _SIMPLE_STR_CACHE.clear()
+            _SIMPLE_STR_CACHE[value] = rendered
+        return rendered
     return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-_ESCAPE_SEARCH = _ESCAPE_RE.search
 
 
 @lru_cache(maxsize=_BARE_KEY_CACHE_MAX)
 def _key(name: str) -> str:
     """Render a TOML key, bare when it can be and quoted when it cannot."""
-    return name if name and all(ch in BARE_TOML_KEY_CHARS for ch in name) else _string(name)
+    if not name:
+        return '""'
+    for ch in name:
+        if ch not in BARE_TOML_KEY_CHARS:
+            return _string(name)
+    return name
 
 
 def _value(value: Any) -> str:
@@ -233,17 +247,42 @@ def _value(value: Any) -> str:
     if value_type is list or value_type is tuple:
         if not value:
             return "[]"
-        return "[" + ", ".join(_value(item) for item in value) + "]"
+        items: list[str] = []
+        items_append = items.append
+        for item in value:
+            it = type(item)
+            if it is str:
+                items_append(_string(item))
+            elif it is int:
+                items_append(str(item))
+            elif it is bool:
+                items_append("true" if item else "false")
+            elif item is None:
+                items_append('""')
+            else:
+                items_append(_value(item))
+        return "[" + ", ".join(items) + "]"
     if value_type is dict:
         if not value:
             return "{}"
-        return (
-            "{"
-            + ", ".join(
-                f"{_key(k if type(k) is str else str(k))} = {_value(v)}" for k, v in value.items()
-            )
-            + "}"
-        )
+        parts: list[str] = []
+        parts_append = parts.append
+        key_fn = _key
+        for k, v in value.items():
+            rk = key_fn(k if type(k) is str else str(k))
+            vt = type(v)
+            if vt is str:
+                rv = _string(v)
+            elif vt is int:
+                rv = str(v)
+            elif vt is bool:
+                rv = "true" if v else "false"
+            elif v is None:
+                rv = '""'
+            else:
+                rv = _value(v)
+            parts_append(f"{rk} = {rv}")
+        return "{" + ", ".join(parts) + "}"
     if value_type is float:
         return repr(value)
     if value is None:
@@ -259,9 +298,9 @@ def _value(value: Any) -> str:
     if isinstance(value, str):
         return _string(value)
     if isinstance(value, list | tuple):
-        return "[" + ", ".join(_value(item) for item in value) + "]"
+        return "[" + ", ".join([_value(item) for item in value]) + "]"
     if isinstance(value, dict):
-        return "{" + ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items()) + "}"
+        return "{" + ", ".join([f"{_key(str(k))} = {_value(v)}" for k, v in value.items()]) + "}"
     raise TypeError(f"coverage_toml: no TOML encoding for {value_type.__name__}")
 
 
@@ -277,7 +316,7 @@ def _kv_block(key: str, rows: Sequence[Any]) -> list[str]:
         return [f"{k} = []"]
     indent = _ROW_INDENT
     val = _value
-    return [f"{k} = [", *(f"{indent}{val(row)}," for row in rows), "]"]
+    return [f"{k} = [", *[f"{indent}{val(row)}," for row in rows], "]"]
 
 
 def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
@@ -318,6 +357,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
     Normalize field types and ranges before serializing rows.
     """
     rows: list[tuple[Any, ...]] = []
+    rows_append = rows.append
+    symbol_kinds = SYMBOL_KINDS
+    db_statuses = FUNCTION_DB_STATUSES
     bad_va = 0
     for va, fn in data.get("functions", {}).items():
         va_int = _parse_row_va(va, fn, "vaStart")
@@ -325,12 +367,15 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
             bad_va += 1
             continue
         fn_marker = str(fn.get("markerType") or "FUNCTION")
-        if fn_marker not in SYMBOL_KINDS:
+        if fn_marker not in symbol_kinds:
             fn_marker = "FUNCTION"
         fn_status = canonical_status(str(fn.get("status") or "UNKNOWN"))
-        if fn_status not in FUNCTION_DB_STATUSES:
+        if fn_status not in db_statuses:
             fn_status = "UNKNOWN"
-        rows.append(
+        raw_files = fn.get("files")
+        raw_det = fn.get("detected_by")
+        raw_sbt = fn.get("size_by_tool")
+        rows_append(
             (
                 target_name,
                 va_int,
@@ -348,9 +393,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 int(bool(fn.get("is_thunk", False))),
                 int(bool(fn.get("is_export", False))),
                 fn.get("sha256"),
-                toml_safe(fn.get("files", [])),
-                toml_safe(fn.get("detected_by", [])),
-                toml_safe(fn.get("size_by_tool", {})),
+                toml_safe(raw_files) if raw_files else [],
+                toml_safe(raw_det) if raw_det else [],
+                toml_safe(raw_sbt) if raw_sbt else {},
                 _opt_nonneg_int(fn.get("textOffset"), absent=None),
                 fn.get("blocker", ""),
                 _opt_nonneg_int(fn.get("blockerDelta"), absent=None),
@@ -1182,11 +1227,56 @@ def _freeze(value: Any) -> Any:
 
     Freeze nested values so one caller cannot change a later caller's view.
     """
-    if isinstance(value, dict):
-        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
-    if isinstance(value, list | tuple):
-        return tuple(_freeze(item) for item in value)
+    t = type(value)
+    if t is dict or (
+        t is not str
+        and t is not int
+        and t is not float
+        and t is not bool
+        and value is not None
+        and isinstance(value, dict)
+    ):
+        if not value:
+            return _EMPTY_PROXY
+        frozen: dict[Any, Any] = {}
+        for key, item in value.items():
+            it = type(item)
+            frozen[key] = (
+                item
+                if it is str or it is int or it is float or it is bool or item is None
+                else _freeze(item)
+            )
+        return MappingProxyType(frozen)
+    if (
+        t is list
+        or t is tuple
+        or (
+            t is not str
+            and t is not int
+            and t is not float
+            and t is not bool
+            and value is not None
+            and isinstance(value, list | tuple)
+        )
+    ):
+        if not value:
+            return ()
+        return tuple(
+            [
+                item
+                if (it := type(item)) is str
+                or it is int
+                or it is float
+                or it is bool
+                or item is None
+                else _freeze(item)
+                for item in value
+            ]
+        )
     return value
+
+
+_EMPTY_PROXY: MappingProxyType[Any, Any] = MappingProxyType({})
 
 
 def _check_unknown_keys(
