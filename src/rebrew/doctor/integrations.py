@@ -11,7 +11,6 @@ lazy from rich.panel import Panel
 lazy from rich.text import Text
 
 from rebrew import __version__
-from rebrew.cli import console
 from rebrew.doctor.checks import (
     FAIL,
     OK,
@@ -44,6 +43,7 @@ from rebrew.doctor.checks import (
     resolve_pkg_hook,
 )
 lazy import rebrew.doctor.checks as checks_mod
+lazy from rebrew.cli import console
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import TerminalTable, md5_file, read_json_text, try_parse_int

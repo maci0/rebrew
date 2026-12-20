@@ -3706,6 +3706,33 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_data_list, json_mode=True)
         return True
 
+    if cmd == "doctor":
+        json_output = False
+        target = None
+        i = 0
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_doctor_json() -> None:
+            run_doctor = _load_cmd_main("rebrew.doctor.integrations", "run_doctor")
+            report = run_doctor(target=target)
+            _fast_json_print(report.to_dict())
+            if not report.passed:
+                sys.exit(2)
+
+        _run_fast_callable(_run_doctor_json, json_mode=True)
+        return True
+
     if cmd == "lint":
         fix = False
         dry_run = False

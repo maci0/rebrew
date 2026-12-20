@@ -18,10 +18,10 @@ Usage:
 lazy import shutil as shutil
 lazy from typing import Any
 
-import typer
-
-from rebrew.cli import EXIT_ERROR, TargetOption, json_print
-from rebrew.cli import console as console
+lazy from rebrew.cli import EXIT_ERROR as EXIT_ERROR
+lazy from rebrew.cli import TargetOption as TargetOption
+lazy from rebrew.cli import console as console
+lazy from rebrew.cli import json_print as json_print
 lazy from rebrew.config import ProjectConfig as ProjectConfig
 lazy from rebrew.config import load_config as load_config
 lazy from rebrew.doctor.checks import CheckResult as CheckResult
@@ -48,6 +48,8 @@ lazy from rebrew.doctor.checks import check_target_binary as check_target_binary
 lazy from rebrew.doctor.checks import check_toolchain_alignment as base_check_toolchain_alignment
 lazy from rebrew.doctor.checks import check_toolchain_backed as check_toolchain_backed
 lazy from rebrew.doctor.checks import image_toolchain_check as image_toolchain_check
+lazy from rebrew.doctor.cli import app as app
+lazy from rebrew.doctor.cli import main as main
 lazy from rebrew.doctor.integrations import check_binsync_state as check_binsync_state
 lazy from rebrew.doctor.integrations import check_crt_linkage as check_crt_linkage
 lazy from rebrew.doctor.integrations import check_decompilers as check_decompilers
@@ -128,53 +130,11 @@ def check_opt_level(cfg: ProjectConfig) -> CheckResult:
     return base_check_opt_level(cfg, exclude_ranges_fn=external_ranges)
 
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
-_EPILOG = (
-    "[bold]Examples:[/bold]\n\n"
-    "  rebrew doctor\n\n"
-    "  rebrew doctor --target mygame\n\n"
-    "  rebrew doctor --json\n\n"
-    "[dim]Checks project configuration, target binary/architecture, toolchain and runner, include/library paths, function inventory, source directories, and metadata files. Doctor also checks source anchors against stored function identities. Use rebrew lint for the full corpus audit.[/dim]\n\n"
-    "Exit codes: 0 checks pass; 2 failed prerequisites or configuration; 130 interrupted; 141 output pipe closed.\n\n"
-)
-
-app = typer.Typer(
-    help="Diagnostic checks for rebrew project health.",
-    rich_markup_mode="rich",
-    epilog=_EPILOG,
-)
-
-
-@app.callback(invoke_without_command=True)
-def main(
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
-    target: str | None = TargetOption,
-) -> None:
-    """Run diagnostic checks on the rebrew project."""
-    report = run_doctor(target=target)
-
-    if json_output:
-        json_print(report.to_dict())
-    else:
-        render_doctor(report)
-
-    if not report.passed:
-        # A failing check is always a missing prerequisite, an unreadable
-        # config, or an unusable toolchain; never a byte mismatch, which is
-        # what EXIT_MISMATCH is reserved for.  `rebrew todo` in the same
-        # directory reports the same missing rebrew-project.toml as
-        # EXIT_ERROR, and a script must not have to special-case doctor.
-        raise typer.Exit(code=EXIT_ERROR)
-
-
 def main_entry() -> None:
     """Run the Typer CLI application."""
-    from rebrew.cli import run_standalone
+    from rebrew.doctor.cli import main_entry as _main_entry
 
-    run_standalone(main)
+    _main_entry()
 
 
 if __name__ == "__main__":

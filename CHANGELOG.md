@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 48 (output/public surface byte-identical): `data/scan.py` & `data/runner.py` collect `data_annotation_files` during `scan_globals` and pass them to `scan_data_annotations` (skipping **5,266 / 5,545 files = 95%** of the second `iter_source_bindings` pass; `guild-copy` `rebrew data list --json` drops 1,625 to **1,185.9 ms / 3.88x vs Wave 44** and RSS **144.0 MiB / -82.3 MiB vs Wave 44**); `doctor/cli.py` split + `app/main.py` `_fast_dispatch` for `rebrew doctor [--target T] --json` cuts peak RSS to **136.4 MiB (-45.4% vs Wave 44)** with zero breaking public-surface changes.
+
 - **Perf:** Wave 47 (output/public surface byte-identical): extracted Typer-free `rebrew.data.runner` and added `_fast_dispatch` for `rebrew data list [--target T] --json` (`rich=F typer=F cli=F sqlite3=F`, peak RSS **166.1 to 155.7 MiB / -70.7 MiB vs Wave 44**); `data/scan.py` snapshots `role_cache["files"]` once outside the 5,545-file loop (eliminating 5,545 lock acquisitions and 22k calls); `metadata/bindings.py` adds opt-in `include_data=False` (wired into `doctor/checks.py:check_function_bindings` to skip loading `rebrew-data.toml`) and passes the first 5 `SourceBinding` fields positionally in `_function_annotations_from_metadata`.
 
 ## [6.174.0] - 2026-12-20
