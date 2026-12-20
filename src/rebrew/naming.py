@@ -726,42 +726,94 @@ def load_data(
             # would shadow the binder that joins pre-read text with the store.
             # Keep pre-read text for files that already parsed: a second
             # ``iter_source_bindings`` pass would re-read each file from disk.
-            pending: list[tuple[Path, str, Any]] = []
+            pending: list[tuple[Path, str, Any, list[Any]]] = []
             parse_failed: list[Path] = []
             # With an explicit module (always here), address_comments_for_file
             # selects by module key only, so one resolution serves every file;
             # per file it re-stats and re-hashes the project TOML. Resolve
             # lazily so a tree with no pending file pays nothing.
+            from rebrew.metadata.anchors import AddressAnchor
+            from rebrew.utils import is_racy_stat
+
+            anchor_sidecar: dict[str, list[Any]] | None = None
+            sc_path = metadata_root / ".rebrew" / "metadata-doc" / "source-anchors.json"
+            try:
+                sc_raw = sc_path.read_bytes()
+            except OSError:
+                sc_raw = None
+            if sc_raw is not None:
+                try:
+                    import msgspec as _msgspec
+
+                    sc_payload = _msgspec.json.decode(sc_raw)
+                except ValueError, TypeError:
+                    sc_payload = None
+                if (
+                    isinstance(sc_payload, dict)
+                    and sc_payload.get("v") == 1
+                    and isinstance(sc_payload.get("entries"), dict)
+                ):
+                    anchor_sidecar = sc_payload["entries"]
             syntax_cache: dict[str, Any] = {}
             for cfile_str in unindexed:
                 cfile = Path(cfile_str)
-                try:
-                    raw = cfile.read_bytes()
-                except OSError:
-                    continue
-                if not custom_syntax:
-                    if b"ADDRESS:" not in raw:
-                        continue
-                    if target_key and not any(
-                        (mod_s := m.group(1).decode("utf-8", errors="replace")) == module_name
-                        or preset_module_key(mod_s) == target_key
-                        for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
-                    ):
-                        continue
-                text = raw.decode("utf-8", errors="replace")
+                anchors: list[Any] | None = None
                 syntax = syntax_cache.get(module_name)
                 if syntax is None:
                     syntax = address_comments_for_file(
                         cfile, module=module_name, project_root=project_root
                     )
                     syntax_cache[module_name] = syntax
-                try:
-                    anchors = parse_address_anchors(text, syntax=syntax)
-                except ValueError:
-                    # Same refusal path as a full re-read: keep raising via
-                    # ``iter_source_bindings`` so callers still see SourceRefusal.
-                    parse_failed.append(cfile)
-                    continue
+                if anchor_sidecar is not None:
+                    res_parent_str, fname = _resolved_parent_str(cfile_str, dir_cache)
+                    fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
+                    meta_rel = (
+                        _posix_dir_prefix(res_parent_str, metadata_root_str, meta_rel_dir_cache)
+                        + fname_nfc
+                    )
+                    sc_entry = anchor_sidecar.get(meta_rel)
+                    if sc_entry is not None and len(sc_entry) == 7:
+                        try:
+                            sc_stat = cfile.stat()
+                        except OSError:
+                            sc_stat = None
+                        if (
+                            sc_stat is not None
+                            and not is_racy_stat(max(sc_stat.st_mtime_ns, sc_stat.st_ctime_ns))
+                            and sc_entry[0] == sc_stat.st_mtime_ns
+                            and sc_entry[1] == sc_stat.st_ctime_ns
+                            and sc_entry[2] == sc_stat.st_size
+                            and sc_entry[3] == sc_stat.st_ino
+                            and sc_entry[4] == syntax.regex
+                            and sc_entry[5] == syntax.style
+                        ):
+                            try:
+                                anchors = [AddressAnchor(*row) for row in sc_entry[6]]
+                            except TypeError, ValueError:
+                                anchors = None
+                text: str | None = None
+                if anchors is None:
+                    try:
+                        raw = cfile.read_bytes()
+                    except OSError:
+                        continue
+                    if not custom_syntax:
+                        if b"ADDRESS:" not in raw:
+                            continue
+                        if target_key and not any(
+                            (mod_s := m.group(1).decode("utf-8", errors="replace")) == module_name
+                            or preset_module_key(mod_s) == target_key
+                            for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
+                        ):
+                            continue
+                    text = raw.decode("utf-8", errors="replace")
+                    try:
+                        anchors = parse_address_anchors(text, syntax=syntax)
+                    except ValueError:
+                        # Same refusal path as a full re-read: keep raising via
+                        # ``iter_source_bindings`` so callers still see SourceRefusal.
+                        parse_failed.append(cfile)
+                        continue
                 if any(
                     a.kind not in DATA_KINDS
                     and (
@@ -771,8 +823,13 @@ def load_data(
                     )
                     for a in anchors
                 ):
-                    pending.append((cfile, text, syntax))
-            for cfile, text, syntax in pending:
+                    if text is None:
+                        try:
+                            text = cfile.read_bytes().decode("utf-8", errors="replace")
+                        except OSError:
+                            continue
+                    pending.append((cfile, text, syntax, anchors))
+            for cfile, text, syntax, anchors in pending:
                 entries = bind_source_text(
                     text,
                     cfile,
@@ -786,6 +843,7 @@ def load_data(
                     preloaded_data_rows=[],
                     include_evidence=False,
                     syntax=syntax,
+                    precomputed_anchors=anchors,
                 )
                 if not entries:
                     continue
