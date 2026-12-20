@@ -32,7 +32,6 @@ lazy import os
 lazy import re
 lazy import shutil
 lazy from collections.abc import Mapping
-lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -65,6 +64,15 @@ from rebrew.config import (
     validate_source_directories,
     validate_target_name,
 )
+lazy from rebrew.binary.cfg_redact import (
+    PLAIN_SCALAR_TYPES as _PLAIN_SCALAR_TYPES,
+)
+lazy from rebrew.binary.cfg_redact import (
+    is_secret_key as _is_secret_key,
+)
+lazy from rebrew.binary.cfg_redact import (
+    plain_redacted as _plain_redacted,
+)
 lazy from rebrew.config import find_root
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
@@ -74,30 +82,6 @@ lazy from rebrew.utils import (
     preset_module_key,
     untrusted_ident,
 )
-
-#: Config key suffixes whose values must never be echoed to the terminal /
-#: JSON dumps (shell history and CI logs already see argv; do not double-expose).
-#: ``dsn`` covers ``[metadata.pgsql] dsn``, whose value embeds the database
-#: password in the URL authority.
-_SECRET_KEY_SUFFIXES = ("api_key", "password", "secret", "token", "dsn")
-_SECRET_KEY_SET = frozenset(_SECRET_KEY_SUFFIXES)
-_SECRET_KEY_UNDERSCORE_SUFFIXES = tuple(f"_{suffix}" for suffix in _SECRET_KEY_SUFFIXES)
-_PLAIN_SCALAR_TYPES = (str, int, float, bool, type(None))
-
-
-def _is_secret_key(key: str) -> bool:
-    """True when *key* (dotted or bare) names a credential field."""
-    leaf = key.rsplit(".", 1)[-1].lower() if "." in key else key.lower()
-    if leaf in _SECRET_KEY_SET or leaf.endswith(_SECRET_KEY_UNDERSCORE_SUFFIXES):
-        return True
-    # A segment match (`secret_key`, `tokens`, `api_keys`) names a credential
-    # too: a trailing plural ``s`` per segment folds back to the singular.
-    if "_" not in leaf:
-        return leaf.rstrip("s") in _SECRET_KEY_SET
-    segments = [segment.rstrip("s") for segment in leaf.split("_")]
-    if any(segment in _SECRET_KEY_SET for segment in segments):
-        return True
-    return any(f"{left}_{right}" in _SECRET_KEY_SET for left, right in pairwise(segments))
 
 
 def _display_config_value(key: str, value: Any) -> Any:
@@ -171,21 +155,6 @@ def _redact_secrets(obj: Any) -> Any:
         return obj
     unwrap = getattr(obj, "unwrap", None)
     return unwrap() if callable(unwrap) else obj
-
-
-def _plain_redacted(obj: Any) -> Any:
-    """Single-pass plain-Python copy of a tomlkit container with secret keys redacted."""
-    if isinstance(obj, dict):
-        return {
-            k: ("***" if _is_secret_key(str(k)) and v not in (None, "") else _plain_redacted(v))
-            for k, v in obj.items()
-        }
-    if isinstance(obj, list):
-        return [_plain_redacted(v) for v in obj]
-    if type(obj) in _PLAIN_SCALAR_TYPES:
-        return obj
-    unwrap = getattr(obj, "unwrap", None)
-    return unwrap() if callable(unwrap) else clone_plain(obj)
 
 
 def _redact_secrets_value(key: str, value: Any) -> Any:

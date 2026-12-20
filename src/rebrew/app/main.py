@@ -3976,6 +3976,78 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_library_list_json, json_mode=True)
         return True
 
+    if cmd == "toolchain" and len(rest) == 2 and rest[0] == "list" and rest[1] == "--json":
+
+        def _run_toolchain_list_json() -> None:
+            tc_mod = _import_mod("rebrew.compiler.toolchain")
+            rows = tc_mod.list_toolchains()
+            payload = {
+                "items": rows,
+                "toolchains": rows,
+                "total": len(rows),
+                "offset": 0,
+                "limit": None,
+                "truncated": False,
+                "docker_available": tc_mod.docker_available(),
+            }
+            is_tty = False
+            try:
+                is_tty = sys.stdout.isatty()
+            except AttributeError, ValueError, OSError:
+                is_tty = False
+            if not is_tty:
+                import msgspec
+
+                raw = msgspec.json.encode(payload)
+                if raw.isascii():
+                    sys.stdout.buffer.write(raw + b"\n")
+                    sys.stdout.buffer.flush()
+                    return
+            _fast_json_print(payload)
+
+        _run_fast_callable(_run_toolchain_list_json, json_mode=True)
+        return True
+
+    if cmd == "cfg" and len(rest) == 2 and rest[0] == "show" and rest[1] == "--json":
+
+        def _run_cfg_show_json() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            cfg_mod = _import_mod("rebrew.config")
+            redact_mod = _import_mod("rebrew.binary.cfg_redact")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            toml_path = root / "rebrew-project.toml"
+            if not toml_path.exists():
+                _fast_write_error("error", f"{toml_path} not found.")
+                sys.exit(2)
+            try:
+                doc = cfg_mod.load_project_toml(toml_path)
+            except Exception as exc:
+                if type(exc).__name__ == "ConfigError":
+                    _fast_write_error("error", f"Config error: {exc}")
+                    sys.exit(2)
+                raise
+            _fast_json_print(redact_mod.plain_redacted(doc))
+
+        _run_fast_callable(_run_cfg_show_json, json_mode=True)
+        return True
+
+    if cmd == "skills" and len(rest) == 2 and rest[0] == "list" and rest[1] == "--json":
+
+        def _run_skills_list_json() -> None:
+            skills_mod = _import_mod("rebrew.skills_list")
+            _fast_json_print(skills_mod.list_skills_json())
+
+        _run_fast_callable(_run_skills_list_json, json_mode=True)
+        return True
+
     return False
 
 
