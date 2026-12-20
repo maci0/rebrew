@@ -6,6 +6,7 @@ import logging
 import threading
 lazy import hashlib
 lazy import io
+lazy import os
 lazy import subprocess
 lazy import tarfile
 lazy import tempfile
@@ -158,28 +159,46 @@ class ImageHeaders:
         # refused when a parent is a symlink). The per-entry checks below
         # still resolve each destination parent against this fixed base.
         resolved_root = root.resolve()
+        root_str = str(root)
         manifest: dict[str, str] = {}
         directories: set[str] = set()
+        verified_parents: set[str] = set()
+        os_islink = os.path.islink
+        os_path_join = os.path.join
+        os_makedirs = os.makedirs
         try:
             with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
                 for entry in archive:
-                    path = PurePosixPath(entry.name)
-                    if path.is_absolute() or ".." in path.parts or "\\" in entry.name:
+                    entry_name = entry.name
+                    path = PurePosixPath(entry_name)
+                    if path.is_absolute() or ".." in path.parts or "\\" in entry_name:
                         raise ValueError("unsafe image header path")
-                    directories.update(parent.as_posix() for parent in path.parents if parent.parts)
+                    parts = path.parts
+                    if parts:
+                        key = path.as_posix()
+                        slash = key.rfind("/")
+                        while slash > 0:
+                            parent_key = key[:slash]
+                            if parent_key in directories:
+                                break
+                            directories.add(parent_key)
+                            slash = parent_key.rfind("/")
+                    else:
+                        key = ""
                     if entry.isdir():
-                        if path.parts:
-                            directories.add(path.as_posix())
-                            dir_target = root.joinpath(*path.parts)
-                            if dir_target.exists() and dir_target.is_symlink():
+                        if parts:
+                            directories.add(key)
+                            dir_str = os_path_join(root_str, *parts)
+                            if os_islink(dir_str):
                                 raise ValueError("unsafe image header path")
-                            dir_target.mkdir(parents=True, exist_ok=True)
-                            if not dir_target.resolve().is_relative_to(resolved_root):
-                                raise ValueError("unsafe image header path")
+                            if dir_str not in verified_parents:
+                                os_makedirs(dir_str, exist_ok=True)
+                                if not Path(dir_str).resolve().is_relative_to(resolved_root):
+                                    raise ValueError("unsafe image header path")
+                                verified_parents.add(dir_str)
                         continue
-                    if not entry.isfile() or not path.parts or entry.size > 100_000_000:
+                    if not entry.isfile() or not parts or entry.size > 100_000_000:
                         raise ValueError("unsupported image header entry")
-                    key = path.as_posix()
                     if key in manifest:
                         raise ValueError("duplicate image header entry")
                     stream = archive.extractfile(entry)
@@ -188,18 +207,21 @@ class ImageHeaders:
                     with stream:
                         data = stream.read()
                     manifest[key] = hashlib.sha256(data).hexdigest()
-                    destination = root.joinpath(*path.parts)
-                    if destination.exists() and destination.is_symlink():
+                    dest_str = os_path_join(root_str, *parts)
+                    if os_islink(dest_str):
                         raise ValueError("unsafe image header path")
-                    if destination.parent.exists() and destination.parent.is_symlink():
-                        raise ValueError("unsafe image header path")
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    # A hostile image can plant a symlink as a parent via a
-                    # directory member's later alias; resolve before writing
-                    # so the bytes cannot land outside the fresh tree.
-                    if not destination.parent.resolve().is_relative_to(resolved_root):
-                        raise ValueError("unsafe image header path")
-                    destination.write_bytes(data)
+                    parent_str = os_path_join(root_str, *parts[:-1]) if len(parts) > 1 else root_str
+                    if parent_str not in verified_parents:
+                        if os_islink(parent_str):
+                            raise ValueError("unsafe image header path")
+                        os_makedirs(parent_str, exist_ok=True)
+                        # A hostile image can plant a symlink as a parent via a
+                        # directory member's later alias; resolve before writing
+                        # so the bytes cannot land outside the fresh tree.
+                        if not Path(parent_str).resolve().is_relative_to(resolved_root):
+                            raise ValueError("unsafe image header path")
+                        verified_parents.add(parent_str)
+                    Path(dest_str).write_bytes(data)
         except (OSError, tarfile.TarError) as exc:
             _remove_tree_quietly(root)
             raise ValueError("invalid compiler image header archive") from exc
@@ -236,26 +258,30 @@ class ImageHeaders:
         """Reject a changed image tag or mutated extraction for one tree."""
         if self._image_id(tree["image"], backend) != tree["id"]:
             raise ValueError("compiler image changed during header review")
-        root = tree["root"]
-        actual = {}
-        directories = set()
+        root = str(tree["root"])
+        actual: dict[str, str] = {}
+        directories: set[str] = set()
         # scandir entry types come from the directory listing (no per-entry
         # stat chain: is_symlink/is_file/is_dir each re-stat), and the digest
         # streams so a large header is never pinned whole only to be hashed.
-        stack = [root]
+        file_digest = hashlib.file_digest
+        stack: list[tuple[str, str]] = [(root, "")]
         while stack:
-            for entry in stack.pop().iterdir():
-                if entry.is_symlink():
-                    raise ValueError("image header extraction changed")
-                if entry.is_dir():
-                    directories.add(entry.relative_to(root).as_posix())
-                    stack.append(entry)
-                elif entry.is_file():
-                    with entry.open("rb") as stream:
-                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                    actual[entry.relative_to(root).as_posix()] = digest
-                else:
-                    raise ValueError("image header extraction changed")
+            cur_dir, prefix = stack.pop()
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        raise ValueError("image header extraction changed")
+                    rel = f"{prefix}{entry.name}"
+                    if entry.is_dir(follow_symlinks=False):
+                        directories.add(rel)
+                        stack.append((entry.path, f"{rel}/"))
+                    elif entry.is_file(follow_symlinks=False):
+                        with Path(entry.path).open("rb") as stream:
+                            digest = file_digest(stream, "sha256").hexdigest()
+                        actual[rel] = digest
+                    else:
+                        raise ValueError("image header extraction changed")
         if actual != tree["manifest"] or directories != tree["directories"]:
             raise ValueError("image header extraction changed")
 
@@ -277,21 +303,37 @@ class ImageHeaders:
                 (str(tree["root"]), "image://" + tree["id"] + tree["include"])
                 for tree in self.trees.values()
             )
-
-        def replace(text: str) -> str:
-            for root, identity in replacements:
-                text = text.replace(root, identity)
-            return text
+        if not replacements:
+            return value
+        single = len(replacements) == 1
+        r0, id0 = replacements[0]
 
         def walk(item: Any) -> Any:
+            t = type(item)
+            if t is str:
+                if single:
+                    return item.replace(r0, id0)
+                text = item
+                for root, identity in replacements:
+                    text = text.replace(root, identity)
+                return text
+            if t is list:
+                return [walk(child) for child in item]
+            if t is dict:
+                return {walk(key): walk(child) for key, child in item.items()}
+            if t is tuple:
+                return tuple(walk(child) for child in item)
             if isinstance(item, str):
-                return replace(item)
+                text = item
+                for root, identity in replacements:
+                    text = text.replace(root, identity)
+                return text
             if isinstance(item, list):
                 return [walk(child) for child in item]
-            if isinstance(item, tuple):
-                return tuple(walk(child) for child in item)
             if isinstance(item, dict):
                 return {walk(key): walk(child) for key, child in item.items()}
+            if isinstance(item, tuple):
+                return tuple(walk(child) for child in item)
             return item
 
         return walk(value)
