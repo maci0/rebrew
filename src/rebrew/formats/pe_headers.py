@@ -14,8 +14,13 @@ reports them so the gap is visible.
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
-lazy import struct
+
+_UNPACK_U16 = struct.Struct("<H").unpack_from
+_UNPACK_U32 = struct.Struct("<I").unpack_from
+_UNPACK_SEC = struct.Struct("<8sIIII12xI").unpack_from
+_PACK_U32_INTO = struct.Struct("<I").pack_into
 
 # (offset_from_e_lfanew, size_bytes, label) for each field checked or patched.
 # Offsets are relative to the PE signature and cover COFF and PE32 optional-header fields.
@@ -87,7 +92,7 @@ def pe_lfanew(data: bytes | bytearray) -> int | None:
     """
     if len(data) < 0x40 or data[:2] != b"MZ":
         return None
-    e_lfanew = int(struct.unpack_from("<I", data, 0x3C)[0])
+    e_lfanew = int(_UNPACK_U32(data, 0x3C)[0])
     if e_lfanew + 4 > len(data) or data[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
         return None
     return e_lfanew
@@ -133,23 +138,25 @@ def sections_at(
     Entries that run past the end of *data* are omitted, so a truncated table
     yields a short tuple.  Section names decode as latin1 (byte-preserving).
     """
+    data_len = len(data)
+    unpack_sec = _UNPACK_SEC
     sections: list[PeSection] = []
     for index in range(count):
         header_offset = section_table_offset + SECTION_ENTRY_SIZE * index
-        if header_offset + SECTION_ENTRY_SIZE > len(data):
+        if header_offset + SECTION_ENTRY_SIZE > data_len:
             break
-        virtual_size, virtual_address, raw_size, raw_ptr = struct.unpack_from(
-            "<IIII", data, header_offset + 8
+        raw_name, virtual_size, virtual_address, raw_size, raw_ptr, characteristics = unpack_sec(
+            data, header_offset
         )
         sections.append(
             PeSection(
-                name=data[header_offset : header_offset + 8].rstrip(b"\x00").decode("latin1"),
+                name=raw_name.rstrip(b"\x00").decode("latin1"),
                 header_offset=header_offset,
                 virtual_size=virtual_size,
                 virtual_address=virtual_address,
                 size_of_raw_data=raw_size,
                 pointer_to_raw_data=raw_ptr,
-                characteristics=struct.unpack_from("<I", data, header_offset + 36)[0],
+                characteristics=characteristics,
             )
         )
     return tuple(sections)
@@ -160,14 +167,12 @@ def pe_layout(data: bytes | bytearray) -> PeLayout | None:
     e_lfanew = pe_lfanew(data)
     if e_lfanew is None or e_lfanew + _OPTIONAL_HEADER_OFFSET > len(data):
         return None
-    number_of_sections = int(struct.unpack_from("<H", data, e_lfanew + _COFF_NUMBER_OF_SECTIONS)[0])
-    size_of_optional_header = int(
-        struct.unpack_from("<H", data, e_lfanew + _COFF_SIZE_OF_OPTIONAL_HEADER)[0]
-    )
+    number_of_sections = int(_UNPACK_U16(data, e_lfanew + _COFF_NUMBER_OF_SECTIONS)[0])
+    size_of_optional_header = int(_UNPACK_U16(data, e_lfanew + _COFF_SIZE_OF_OPTIONAL_HEADER)[0])
     optional_header_offset = e_lfanew + _OPTIONAL_HEADER_OFFSET
     section_table_offset = optional_header_offset + size_of_optional_header
     magic = (
-        int(struct.unpack_from("<H", data, optional_header_offset)[0])
+        int(_UNPACK_U16(data, optional_header_offset)[0])
         if optional_header_offset + 2 <= len(data)
         else None
     )
@@ -196,8 +201,8 @@ def pe_header(data: bytes) -> tuple[int, int, int, int, int]:
     e = pe_lfanew(data)
     if e is None or e + _OPTIONAL_HEADER_OFFSET > len(data):
         raise ValueError("no PE signature")
-    nsec = int(struct.unpack_from("<H", data, e + _COFF_NUMBER_OF_SECTIONS)[0])
-    optsz = int(struct.unpack_from("<H", data, e + _COFF_SIZE_OF_OPTIONAL_HEADER)[0])
+    nsec = int(_UNPACK_U16(data, e + _COFF_NUMBER_OF_SECTIONS)[0])
+    optsz = int(_UNPACK_U16(data, e + _COFF_SIZE_OF_OPTIONAL_HEADER)[0])
     opt = e + _OPTIONAL_HEADER_OFFSET
     # Walkers read basereloc at optional+140 (ImageBase ends at +32), so a
     # shorter claim is truncated even when the file ends on it.
@@ -205,10 +210,10 @@ def pe_header(data: bytes) -> tuple[int, int, int, int, int]:
         raise ValueError("truncated optional header")
     if opt + optsz + SECTION_ENTRY_SIZE * nsec > len(data):
         raise ValueError("truncated section table")
-    magic = int(struct.unpack_from("<H", data, opt)[0])
+    magic = int(_UNPACK_U16(data, opt)[0])
     if magic != PE32_MAGIC:
         raise ValueError(f"unsupported optional-header magic 0x{magic:x} (PE32+ not supported)")
-    return e, nsec, optsz, opt, int(struct.unpack_from("<I", data, opt + 28)[0])
+    return e, nsec, optsz, opt, int(_UNPACK_U32(data, opt + 28)[0])
 
 
 def find_section(data: bytes | bytearray, name: str) -> PeSection | None:
@@ -230,24 +235,28 @@ def pe_image_base(data: bytes | bytearray) -> int | None:
     follows the magic rather than being assumed: a PE32+ base read at offset
     28 as a u32 returns the high half of the address.
     """
-    layout = pe_layout(data)
-    if layout is None:
+    lfanew = pe_lfanew(data)
+    if lfanew is None:
         return None
-    pos = layout.optional_header_offset
-    if layout.magic == PE32_PLUS_MAGIC:
-        if pos + 32 > len(data):
-            return None
+    pos = lfanew + _OPTIONAL_HEADER_OFFSET
+    if pos + 32 > len(data):
+        return None
+    magic = int(_UNPACK_U16(data, pos)[0])
+    if magic == PE32_PLUS_MAGIC:
         return int.from_bytes(data[pos + 24 : pos + 32], "little")
-    if layout.magic != PE32_MAGIC or pos + 32 > len(data):
+    if magic != PE32_MAGIC:
         return None
-    return int.from_bytes(data[pos + 28 : pos + 32], "little")
+    return int(_UNPACK_U32(data, pos + 28)[0])
 
 
-def _field_specs(data: bytes) -> list[tuple[int, int, str]]:
+def _field_specs(data: bytes | bytearray, lfanew: int | None = None) -> list[tuple[int, int, str]]:
     """The header-field table matching *data*'s optional-header magic."""
-    layout = pe_layout(data)
-    if layout is not None and layout.magic == PE32_PLUS_MAGIC:
-        return _FIELD_SPECS_PE32_PLUS
+    if lfanew is None:
+        lfanew = pe_lfanew(data)
+    if lfanew is not None:
+        opt = lfanew + _OPTIONAL_HEADER_OFFSET
+        if opt + 2 <= len(data) and _UNPACK_U16(data, opt)[0] == PE32_PLUS_MAGIC:
+            return _FIELD_SPECS_PE32_PLUS
     return _FIELD_SPECS
 
 
@@ -260,10 +269,11 @@ def read_pe_header_fields(data: bytes) -> dict[str, int] | None:
     lfanew = pe_lfanew(data)
     if lfanew is None:
         return None
+    data_len = len(data)
     values: dict[str, int] = {}
-    for offset, size, label in _field_specs(data):
+    for offset, size, label in _field_specs(data, lfanew):
         pos = lfanew + offset
-        if pos + size > len(data):
+        if pos + size > data_len:
             continue
         # Read exactly *size* bytes: a 4-byte unpack would raise struct.error
         # when fewer than 4 bytes remain after *pos*.
@@ -271,7 +281,7 @@ def read_pe_header_fields(data: bytes) -> dict[str, int] | None:
     return values
 
 
-def _pe_checksum(data: bytes | bytearray) -> int:
+def _pe_checksum(data: bytes | bytearray, *, lfanew: int | None = None) -> int:
     """Compute the PE checksum per the spec: sum of all 16-bit LE words with the
     checksum field itself treated as zero, plus the file length, folded.
 
@@ -283,7 +293,8 @@ def _pe_checksum(data: bytes | bytearray) -> int:
 
     mv = memoryview(data)
     buf_len = mv.nbytes
-    lfanew = pe_lfanew(data)
+    if lfanew is None:
+        lfanew = pe_lfanew(data)
     cksum_off = (lfanew + 0x58) if lfanew is not None else -1
     # Sum-then-fold equals fold-after-each here. Sum *data* without a
     # bytearray copy, add an odd trailing byte (zero high byte per spec), and
@@ -328,11 +339,12 @@ def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:
     lfanew = pe_lfanew(out)
     if lfanew is None:
         return bytes(out)
-    for offset, size, label in _field_specs(data):
+    out_len = len(out)
+    for offset, size, label in _field_specs(out, lfanew):
         if label not in PATCHABLE or label not in fields:
             continue
         pos = lfanew + offset
-        if pos + size > len(out):
+        if pos + size > out_len:
             continue
         # Write exactly *size* bytes: a 4-byte pack of 1-byte
         # linker_version_major would zero linker_version_minor and spill
@@ -342,8 +354,8 @@ def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:
     # Recompute the checksum; an optional header ending before the checksum
     # field is left as-is rather than raising struct.error.
     cksum_pos = lfanew + 0x58
-    if cksum_pos + 4 <= len(out):
-        struct.pack_into("<I", out, cksum_pos, _pe_checksum(out))
+    if cksum_pos + 4 <= out_len:
+        _PACK_U32_INTO(out, cksum_pos, _pe_checksum(out, lfanew=lfanew))
     return bytes(out)
 
 
@@ -361,10 +373,9 @@ def header_parity(
     if orig is None or cand is None:
         return []
     out: list[dict[str, object]] = []
-    for _offset, _size, label in _field_specs(original):
-        o = orig.get(label)
+    for label, o in orig.items():
         c = cand.get(label)
-        if o is None or c is None:
+        if c is None:
             continue
         out.append(
             {

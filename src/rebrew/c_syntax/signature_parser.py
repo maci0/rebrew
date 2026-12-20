@@ -13,7 +13,7 @@ import logging
 import re
 from functools import lru_cache
 lazy import unicodedata
-lazy from collections.abc import Generator, Iterator
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -21,9 +21,12 @@ lazy from tree_sitter import QueryCursor
 
 lazy from rebrew.c_syntax.parser import (
     get_ts_parser,
+    mask_msvc_syntax,
     parse_c_source,
     top_level_body_ranges,
-    walk_tree,
+)
+lazy from rebrew.c_syntax.parser import (
+    walk_tree as walk_tree,
 )
 lazy from rebrew.utils import detect_source_encoding
 
@@ -34,12 +37,22 @@ _MULTI_SPACE_RE = re.compile(r"  +")
 _RBW_RE = re.compile(r"\bRBW_\w+\b")
 _NON_NEWLINE_RE = re.compile(r"[^\r\n]")
 _BANNED_QUALS = frozenset({"const", "volatile"})
+_BANNED_QUALS_BYTES = frozenset({b"const", b"volatile"})
+_PROTO_DECL_TYPES = frozenset(
+    {"pointer_declarator", "function_declarator", "parenthesized_declarator", "declarator"}
+)
+_FUNCPTR_WRAPPER_TYPES = frozenset(
+    {
+        "pointer_declarator",
+        "abstract_pointer_declarator",
+        "array_declarator",
+        "abstract_array_declarator",
+    }
+)
 
 
 def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
     """Return ``void * name[dims]`` when *param_node* declares a function pointer, else None."""
-    from rebrew.c_syntax.parser import node_text
-
     decl = param_node.child_by_field_name("declarator")
     if decl is None:
         return None
@@ -47,19 +60,19 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
     fn_decl: Any = None
     cur: Any = decl
     while cur is not None:
-        if cur.type in ("function_declarator", "abstract_function_declarator"):
+        ctype = cur.type
+        if ctype in {"function_declarator", "abstract_function_declarator"}:
             fn_decl = cur
             break
-        if cur.type in (
-            "pointer_declarator",
-            "abstract_pointer_declarator",
-            "array_declarator",
-            "abstract_array_declarator",
-        ):
+        if ctype in _FUNCPTR_WRAPPER_TYPES:
             cur = cur.child_by_field_name("declarator")
-        elif cur.type in ("parenthesized_declarator", "abstract_parenthesized_declarator"):
-            inner = [c for c in cur.named_children if c.type != "comment"]
-            cur = inner[0] if inner else None
+        elif ctype in {"parenthesized_declarator", "abstract_parenthesized_declarator"}:
+            next_cur = None
+            for c in cur.named_children:
+                if c.type != "comment":
+                    next_cur = c
+                    break
+            cur = next_cur
         else:
             break
 
@@ -70,34 +83,44 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
     name: str | None = None
     brackets: list[str] = []
 
-    def _collect(node: Any) -> Generator[Any]:
-        nonlocal name
-        if node is None:
-            return
-        if node.type == "identifier":
-            if name is None:
-                name = node_text(node, data)
-            return
-        if node.type in ("array_declarator", "abstract_array_declarator"):
-            yield node.child_by_field_name("declarator")
-            start: int | None = None
-            end: int | None = None
-            for child in node.children:
-                if child.type == "[" and start is None:
-                    start = int(child.start_byte)
-                elif child.type == "]" and start is not None:
-                    end = int(child.end_byte)
-            if start is not None and end is not None:
-                brackets.append(data[start:end].decode("utf-8", errors="surrogateescape"))
-            return
-        if node.type in ("function_declarator", "abstract_function_declarator"):
-            yield node.child_by_field_name("declarator")
-            return
-        for child in node.named_children:
-            if child.type != "comment":
-                yield child
+    if inner_decl is not None:
+        stack: list[Any] = [inner_decl]
+        while stack:
+            item = stack.pop()
+            if type(item) is str:
+                brackets.append(item)
+                continue
+            itype = item.type
+            if itype == "identifier":
+                if name is None:
+                    name = data[item.start_byte : item.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                continue
+            if itype in {"array_declarator", "abstract_array_declarator"}:
+                start: int | None = None
+                end: int | None = None
+                for child in item.children:
+                    ch_type = child.type
+                    if ch_type == "[" and start is None:
+                        start = int(child.start_byte)
+                    elif ch_type == "]" and start is not None:
+                        end = int(child.end_byte)
+                if start is not None and end is not None:
+                    stack.append(data[start:end].decode("utf-8", errors="surrogateescape"))
+                sub = item.child_by_field_name("declarator")
+                if sub is not None:
+                    stack.append(sub)
+                continue
+            if itype in {"function_declarator", "abstract_function_declarator"}:
+                sub = item.child_by_field_name("declarator")
+                if sub is not None:
+                    stack.append(sub)
+                continue
+            for child in reversed(item.named_children):
+                if child.type != "comment":
+                    stack.append(child)
 
-    walk_tree(inner_decl, _collect)
     if name:
         return f"void * {name}{''.join(brackets)}"
     return "void *"
@@ -105,8 +128,6 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
 
 def _normalize_signature(sig: str) -> str:
     """Strip syntax that Ghidra's CParser does not accept (MSVC extensions, const/volatile, function pointers)."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text
-
     if not sig.isascii():
         sig = unicodedata.normalize("NFC", sig)
     if "\r" in sig:
@@ -119,33 +140,44 @@ def _normalize_signature(sig: str) -> str:
         masked = _RBW_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), masked)
 
     probe = masked.rstrip("; \n\t") + ";"
-    needs_ast = "//" in masked or "const" in masked or "volatile" in masked or masked.count("(") > 1
+    has_funcptr = masked.count("(") > 1
+    needs_ast = has_funcptr or "//" in masked or "const" in masked or "volatile" in masked
     if needs_ast and get_ts_parser() is not None:
         tree, data = parse_c_source(probe)
         edits: list[tuple[int, int, str]] = []
+        banned = _BANNED_QUALS_BYTES
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
-            if node.type == "comment":
+            ntype = node.type
+            if ntype == "comment":
                 # Drop ``//`` comments (flattened newlines would let them swallow
                 # later tokens); keep ``/* ... */``.
-                if data[int(node.start_byte) : int(node.start_byte) + 2] == b"//":
-                    edits.append((int(node.start_byte), int(node.end_byte), ""))
+                sb = node.start_byte
+                if data[sb : sb + 2] == b"//":
+                    edits.append((sb, node.end_byte, ""))
                 continue
-            if node.type in ("string_literal", "char_literal"):
+            if ntype in {"string_literal", "char_literal"}:
                 continue
-            if node.type == "parameter_declaration":
+            if has_funcptr and ntype == "parameter_declaration":
                 replacement = _funcptr_param_replacement(node, data)
                 if replacement is not None:
-                    edits.append((int(node.start_byte), int(node.end_byte), replacement))
+                    edits.append((node.start_byte, node.end_byte, replacement))
                     continue
-            if node.type == "type_qualifier" and node_text(node, data) in _BANNED_QUALS:
-                edits.append((int(node.start_byte), int(node.end_byte), ""))
+            if ntype == "type_qualifier":
+                sb = node.start_byte
+                eb = node.end_byte
+                if data[sb:eb] in banned:
+                    edits.append((sb, eb, ""))
+                    continue
+            elif node.child_count == 0:
+                sb = node.start_byte
+                eb = node.end_byte
+                if (eb - sb) in (5, 8) and data[sb:eb] in banned:
+                    edits.append((sb, eb, ""))
                 continue
-            if node.child_count == 0 and node_text(node, data) in _BANNED_QUALS:
-                edits.append((int(node.start_byte), int(node.end_byte), ""))
-                continue
-            stack.extend(node.children)
+            if node.child_count:
+                stack.extend(node.children)
 
         if edits:
             parts: list[bytes] = []
@@ -225,8 +257,6 @@ def parse_source_from_bytes(
     code_bytes: bytes,
 ) -> tuple[bytes, str, Any] | None:
     """Parse already-read *code_bytes* into ``(code_bytes, encoding, root)``."""
-    from rebrew.c_syntax.parser import mask_msvc_syntax
-
     if get_ts_parser() is None:
         return None
     encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
@@ -268,31 +298,27 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
     return parse_source_from_bytes(code_bytes)
 
 
+def _find_function_name(decl_node: Any, code_bytes: bytes, encoding: str) -> str | None:
+    """Iteratively find the first identifier directly inside a function_declarator."""
+    stack: list[tuple[Any, bool]] = [(decl_node, False)]
+    while stack:
+        cur, in_fn_decl = stack.pop()
+        ctype = cur.type
+        if in_fn_decl and ctype == "identifier":
+            raw_name = code_bytes[cur.start_byte : cur.end_byte].decode(encoding, errors="replace")
+            return raw_name if raw_name.isascii() else unicodedata.normalize("NFC", raw_name)
+        if cur.child_count:
+            child_in_fn = ctype == "function_declarator"
+            for child in reversed(cur.children):
+                stack.append((child, child_in_fn))
+    return None
+
+
 def signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str, str]]:
     """Yield function-definition signatures from one ``_parse_source`` result."""
 
     code_bytes, encoding, root = parsed
     fn_query, _ = _sig_queries()
-
-    def get_function_name(node: Any) -> Generator[Any, str | None, str | None]:
-        if node.type == "function_declarator":
-            for child in node.children:
-                if child.type == "identifier":
-                    raw_name = code_bytes[child.start_byte : child.end_byte].decode(
-                        encoding, errors="replace"
-                    )
-                    return (
-                        raw_name if raw_name.isascii() else unicodedata.normalize("NFC", raw_name)
-                    )
-                res = yield child
-                if res:
-                    return res
-        else:
-            for child in node.children:
-                res = yield child
-                if res:
-                    return res
-        return None
 
     nodes = QueryCursor(fn_query).captures(root).get("f", ())
     if len(nodes) > 1:
@@ -306,9 +332,10 @@ def signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str
         decl_node = None
 
         for child in node.children:
-            if child.type == "compound_statement":
+            ch_type = child.type
+            if ch_type == "compound_statement":
                 compound_stmt = child
-            elif child.type in ("function_declarator", "pointer_declarator", "declaration"):
+            elif ch_type in ("function_declarator", "pointer_declarator", "declaration"):
                 decl_node = child
 
         if not decl_node:
@@ -320,7 +347,7 @@ def signatures_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[tuple[str
             # rather than raising and dropping the file's signatures.
             sig_str = sig_bytes.decode(encoding, errors="replace")
 
-            name = walk_tree(decl_node, get_function_name)
+            name = _find_function_name(decl_node, code_bytes, encoding)
             if name:
                 yield name, _normalize_signature(sig_str)
 
@@ -337,49 +364,56 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
     yield from signatures_from_parsed(parsed)
 
 
+def _is_plain_prototype(node: Any) -> bool:
+    """True when *node* is a declaration with a plain function prototype.
+
+    Walk the declarator chain: a function_declarator reached without a
+    parenthesized_declarator is a prototype (``int *f(void);`` returns a
+    pointer — keep it), while a function-pointer variable or typedef
+    (``int (*cb)(void);``) passes through a parenthesized_declarator and is
+    skipped — the Ghidra normalization mangles those into plain ``void *``,
+    poisoning the context.
+    """
+    cur = node
+    proto_decl_types = _PROTO_DECL_TYPES
+    while cur is not None:
+        t = cur.type
+        if t == "parenthesized_declarator":
+            return False
+        if t == "function_declarator":
+            # Plain unless a parenthesized_declarator (function pointer)
+            # nests in the declarator chain outside parameter_list
+            # (pointer params inside it are fine).
+            next_node = None
+            for child in cur.children:
+                cty = child.type
+                if cty == "parameter_list":
+                    continue
+                if cty == "parenthesized_declarator":
+                    return False
+                if cty in {"pointer_declarator", "declarator"}:
+                    next_node = child
+                    break
+            if next_node is None:
+                return True
+            cur = next_node
+            continue
+        next_node = None
+        for child in cur.children:
+            if child.type in proto_decl_types:
+                next_node = child
+                break
+        if next_node is None:
+            return False
+        cur = next_node
+    return False
+
+
 def prototypes_from_parsed(parsed: tuple[bytes, str, Any]) -> Iterator[str]:
     """Yield prototype signatures from one ``_parse_source`` result."""
 
     code_bytes, encoding, root = parsed
     _, decl_query = _sig_queries()
-
-    def _is_plain_prototype(node: Any) -> bool:
-        """True when *node* is a declaration with a plain function
-        prototype.  Walk the declarator chain: a function_declarator reached
-        without a parenthesized_declarator is a prototype (``int *f(void);``
-        returns a pointer — keep it), while a function-pointer variable or
-        typedef (``int (*cb)(void);``) passes through a
-        parenthesized_declarator and is skipped — the Ghidra normalization
-        mangles those into plain ``void *``, poisoning the context."""
-
-        def chain(n: Any) -> Generator[Any, bool, bool]:
-            t = getattr(n, "type", None)
-            if t == "parenthesized_declarator":
-                return False
-            if t == "function_declarator":
-                # Plain unless a parenthesized_declarator (function pointer)
-                # nests in the declarator chain outside parameter_list
-                # (pointer params inside it are fine).
-                for child in getattr(n, "children", []):
-                    cty = getattr(child, "type", None)
-                    if cty == "parameter_list":
-                        continue
-                    if cty == "parenthesized_declarator":
-                        return False
-                    if cty in ("pointer_declarator", "declarator"):
-                        return (yield child)
-                return True
-            for child in getattr(n, "children", []):
-                if getattr(child, "type", None) in (
-                    "pointer_declarator",
-                    "function_declarator",
-                    "parenthesized_declarator",
-                    "declarator",
-                ):
-                    return (yield child)
-            return False
-
-        return walk_tree(node, chain)
 
     nodes = QueryCursor(decl_query).captures(root).get("d", ())
     if len(nodes) > 1:

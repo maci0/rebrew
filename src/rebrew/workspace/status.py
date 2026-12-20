@@ -120,25 +120,26 @@ class TrustedCoverage:
         result = []
         root = resolved_path(Path(cfg.root))
         reversed_dir = Path(cfg.reversed_dir)
-        # Many entries share one filepath: resolve each distinct path once
-        # (memoized resolver) instead of a syscall walk per function row.
-        resolved_by_filepath: dict[str, Path] = {}
+        # Many entries share one filepath: resolve and normalize each distinct
+        # path once instead of repeating Path/relative_to/NFC work per row.
+        rel_by_filepath: dict[str, str | None] = {}
         for entry in entries:
             if not entry.is_data and entry.va not in inventory:
                 continue
             rec = records.get(entry.va)
             matched = False
             if rec is not None and not entry.is_data:
-                source = resolved_by_filepath.get(entry.filepath)
-                if source is None:
-                    source = resolved_by_filepath[entry.filepath] = resolved_path(
-                        reversed_dir / entry.filepath
-                    )
-                if source.is_relative_to(root):
-                    rel = source.relative_to(root).as_posix()
-                    matched = rel == rec.source or (
-                        not rel.isascii() and unicodedata.normalize("NFC", rel) == rec.source
-                    )
+                filepath = entry.filepath
+                if filepath not in rel_by_filepath:
+                    source = resolved_path(reversed_dir / filepath)
+                    if source.is_relative_to(root):
+                        rel = source.relative_to(root).as_posix()
+                        rel_by_filepath[filepath] = (
+                            rel if rel.isascii() else unicodedata.normalize("NFC", rel)
+                        )
+                    else:
+                        rel_by_filepath[filepath] = None
+                matched = rel_by_filepath[filepath] == rec.source
             if matched:
                 if entry.va in bound:
                     raise ValueError("ambiguous trusted verification binding")
@@ -348,30 +349,33 @@ def comparison_verdict_valid(result: Mapping[str, Any], source: str, va: int, si
     requires zero relocations and RELOC requires at least one. A partial
     comparison can include relocations. A tooling failure is no verdict.
     """
-    status = result.get("status")
-    counts = [_count(result, key) for key in ("match_count", "total", "obj_size", "reloc_count")]
+    if size <= 0 or result.get("source") != source or result.get("size") != size:
+        return False
     mismatches = result.get("mismatches")
+    if not isinstance(mismatches, list):
+        return False
     raw_va = result.get("va")
+    if not isinstance(raw_va, str):
+        return False
     # parse_int_literal (hex): bare int(raw, 0) accepts underscores
     # ("0x401_000" -> 0x401000) and non-ASCII digits ("١٢" -> 12), so a
     # corrupt or hand-edited comparison row could validate against the
     # wrong address spelling. Comparison JSON always emits 0x-hex VAs.
     try:
-        address = parse_int_literal(raw_va, base=16) if isinstance(raw_va, str) else None
+        address = parse_int_literal(raw_va, base=16)
     except ValueError:
-        address = None
-    if (
-        result.get("source") != source
-        or result.get("size") != size
-        or size <= 0
-        or address != va
-        or not isinstance(mismatches, list)
-        or None in counts
-    ):
         return False
-    matches, total, obj_size, relocs = (int(count or 0) for count in counts)
+    if address != va:
+        return False
+    matches = _count(result, "match_count")
+    total = _count(result, "total")
+    obj_size = _count(result, "obj_size")
+    relocs = _count(result, "reloc_count")
+    if matches is None or total is None or obj_size is None or relocs is None:
+        return False
     if total <= 0 or matches > total:
         return False
+    status = result.get("status")
     if status in MATCHED_STATUSES:
         return (
             total == matches == obj_size == size

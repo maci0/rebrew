@@ -6,14 +6,23 @@ wire types; successful decoding does not establish recovery of event bodies.
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 from typing import Any, override
 lazy import bisect
-lazy import struct
 lazy from collections.abc import Iterator
 
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.ne_loader import segment_file_ranges
+
+_PACK_I8 = struct.Struct("<b").pack
+_PACK_I16 = struct.Struct("<h").pack
+_PACK_I32 = struct.Struct("<i").pack
+_PACK_U32 = struct.Struct("<I").pack
+_UNPACK_I16 = struct.Struct("<h").unpack_from
+_UNPACK_I32 = struct.Struct("<i").unpack_from
+_UNPACK_U32 = struct.Struct("<I").unpack_from
+_LEN_BYTES = tuple(bytes((i,)) for i in range(256))
 
 _TYPE_INT8, _TYPE_INT16, _TYPE_INT32 = 0x02, 0x03, 0x04
 _TYPE_STR, _TYPE_IDENT, _TYPE_FALSE, _TYPE_TRUE = 0x06, 0x07, 0x08, 0x09
@@ -56,6 +65,12 @@ class Component:
 
 #: Bytes cp1252 leaves undefined; a latin1 decode keeps them lossless.
 _CP1252_UNDEFINED = frozenset((0x81, 0x8D, 0x8F, 0x90, 0x9D))
+#: Latin-1 code points in 0x80..0x9F that cp1252 maps to distinct Unicode characters.
+_LATIN1_TO_CP1252: dict[int, str] = {
+    byte: bytes((byte,)).decode("cp1252")
+    for byte in range(0x80, 0xA0)
+    if byte not in _CP1252_UNDEFINED
+}
 
 
 def _decode_ansi(raw: bytes) -> str:
@@ -68,22 +83,25 @@ def _decode_ansi(raw: bytes) -> str:
     cp1252-undefined bytes keep their latin1 code point so every byte value
     round-trips.
     """
-    return "".join(
-        bytes((byte,)).decode("cp1252") if byte not in _CP1252_UNDEFINED else chr(byte)
-        for byte in raw
-    )
+    try:
+        return raw.decode("cp1252")
+    except UnicodeDecodeError:
+        return raw.decode("latin1").translate(_LATIN1_TO_CP1252)
 
 
 def _encode_ansi(text: str) -> bytes:
-    out = bytearray()
-    for char in text:
-        code = ord(char)
-        if code <= 0xFF and 0x80 <= code <= 0x9F:
-            # A C1 control character (from a latin1 decode) names its byte.
-            out.append(code)
-        else:
-            out += char.encode("cp1252")
-    return bytes(out)
+    try:
+        return text.encode("cp1252")
+    except UnicodeEncodeError:
+        out = bytearray()
+        for char in text:
+            code = ord(char)
+            if 0x80 <= code <= 0x9F:
+                # A C1 control character (from a latin1 decode) names its byte.
+                out.append(code)
+            else:
+                out += char.encode("cp1252")
+        return bytes(out)
 
 
 def _short_string(text: str, *, ansi: bool = False) -> bytes:
@@ -94,7 +112,7 @@ def _short_string(text: str, *, ansi: bool = False) -> bytes:
         raise DfmError(f"Delphi 1 short strings must be {what}") from exc
     if len(raw) > 255:
         raise DfmError("Delphi 1 short strings cannot exceed 255 bytes")
-    return bytes([len(raw)]) + raw
+    return _LEN_BYTES[len(raw)] + raw
 
 
 class Value:
@@ -119,7 +137,7 @@ class Int8(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed byte; range-checked."""
-        return struct.pack("<b", _require_int(self.value, -128, 127, "Int8"))
+        return _PACK_I8(_require_int(self.value, -128, 127, "Int8"))
 
 
 class Int16(Value):
@@ -133,7 +151,7 @@ class Int16(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed short; range-checked."""
-        return struct.pack("<h", _require_int(self.value, -32768, 32767, "Int16"))
+        return _PACK_I16(_require_int(self.value, -32768, 32767, "Int16"))
 
 
 class Int32(Value):
@@ -147,7 +165,7 @@ class Int32(Value):
     @override
     def encode(self) -> bytes:
         """Little-endian signed int; range-checked."""
-        return struct.pack("<i", _require_int(self.value, -2147483648, 2147483647, "Int32"))
+        return _PACK_I32(_require_int(self.value, -2147483648, 2147483647, "Int32"))
 
 
 class Str(Value):
@@ -202,7 +220,7 @@ class Binary(Value):
     @override
     def encode(self) -> bytes:
         """Length-word-prefixed raw bytes."""
-        return struct.pack("<I", len(self.data)) + self.data
+        return _PACK_U32(len(self.data)) + self.data
 
 
 class SetOfIdentifiers(Value):
@@ -219,9 +237,9 @@ class SetOfIdentifiers(Value):
         return b"".join(_short_string(item) for item in self.items) + b"\x00"
 
 
-def encode(comp: Component) -> bytes:
-    """A component and its children as the byte stream the linker appended."""
-    out = bytearray(_short_string(comp.cls) + _short_string(comp.name))
+def _encode_into(comp: Component, out: bytearray) -> None:
+    out += _short_string(comp.cls)
+    out += _short_string(comp.name)
     for name, value in comp.props:
         out += _short_string(name)
         payload = value.encode()
@@ -229,8 +247,14 @@ def encode(comp: Component) -> bytes:
         out += payload
     out.append(0)
     for kid in comp.kids:
-        out += encode(kid)
+        _encode_into(kid, out)
     out.append(0)
+
+
+def encode(comp: Component) -> bytes:
+    """A component and its children as the byte stream the linker appended."""
+    out = bytearray()
+    _encode_into(comp, out)
     return bytes(out)
 
 
@@ -248,9 +272,10 @@ def render_value(value: Value, pad: str) -> str:
     if isinstance(value, SetOfIdentifiers):
         return "[" + ", ".join(value.items) + "]"
     if isinstance(value, Binary):
+        prefix = pad + _INDENT
+        data = value.data
         body = "\n".join(
-            pad + _INDENT + " ".join(f"{b:02X}" for b in value.data[i : i + 16])
-            for i in range(0, len(value.data), 16)
+            prefix + data[i : i + 16].hex(" ").upper() for i in range(0, len(data), 16)
         )
         return "{\n" + body + "\n" + pad + "}"
     if isinstance(value, Str):
@@ -299,18 +324,40 @@ class Reader:
 
     def short_string(self, *, ansi: bool = False) -> str:
         """Read one length-prefixed string (latin1, or AnsiString when *ansi*)."""
-        length = self._take(1)[0]
-        raw = self._take(length)
+        data = self.data
+        pos = self.pos
+        if pos >= len(data):
+            raise DfmError(f"truncated 1-byte value at {pos}")
+        length = data[pos]
+        pos += 1
+        end = pos + length
+        if end > len(data):
+            self.pos = pos
+            raise DfmError(f"truncated {length}-byte value at {pos}")
+        self.pos = end
+        raw = data[pos:end]
         return _decode_ansi(raw) if ansi else raw.decode("latin1")
 
     def value(self, type_byte: int) -> Value:
         """Read one supported property value without losing its wire type."""
+        data = self.data
+        pos = self.pos
         if type_byte == _TYPE_INT8:
-            return Int8(struct.unpack("<b", self._take(1))[0])
+            if pos >= len(data):
+                raise DfmError(f"truncated 1-byte value at {pos}")
+            raw_val = data[pos]
+            self.pos = pos + 1
+            return Int8(raw_val - 256 if raw_val >= 128 else raw_val)
         if type_byte == _TYPE_INT16:
-            return Int16(struct.unpack("<h", self._take(2))[0])
+            if pos + 2 > len(data):
+                raise DfmError(f"truncated 2-byte value at {pos}")
+            self.pos = pos + 2
+            return Int16(_UNPACK_I16(data, pos)[0])
         if type_byte == _TYPE_INT32:
-            return Int32(struct.unpack("<i", self._take(4))[0])
+            if pos + 4 > len(data):
+                raise DfmError(f"truncated 4-byte value at {pos}")
+            self.pos = pos + 4
+            return Int32(_UNPACK_I32(data, pos)[0])
         if type_byte == _TYPE_STR:
             return Str(self.short_string(ansi=True))
         if type_byte == _TYPE_IDENT:
@@ -318,13 +365,16 @@ class Reader:
         if type_byte in (_TYPE_FALSE, _TYPE_TRUE):
             return Bool(type_byte == _TYPE_TRUE)
         if type_byte == _TYPE_BINARY:
-            size = struct.unpack("<I", self._take(4))[0]
+            if pos + 4 > len(data):
+                raise DfmError(f"truncated 4-byte value at {pos}")
+            size = _UNPACK_U32(data, pos)[0]
+            self.pos = pos + 4
             return Binary(self._take(size))
         if type_byte == _TYPE_SET:
             items = []
             while self._peek():
                 items.append(self.short_string())
-            self._take(1)
+            self.pos += 1
             return SetOfIdentifiers(items)
         raise DfmError(f"unsupported value type {type_byte:#04x} at {self.pos}")
 
@@ -332,17 +382,37 @@ class Reader:
         """Read a complete tree, refusing unterminated or excessively nested input."""
         if depth >= 128:
             raise DfmError("component nesting exceeds 128 levels")
-        cls, name = self.short_string(), self.short_string()
+        cls = self.short_string()
+        name = self.short_string()
         if not cls:
             raise DfmError(f"component has no class at {self.pos}")
         component = Component(cls, name)
-        while self._peek():
+        data = self.data
+        data_len = len(data)
+        props = component.props
+        while True:
+            pos = self.pos
+            if pos >= data_len:
+                raise DfmError(f"truncated component at {pos}")
+            if data[pos] == 0:
+                self.pos = pos + 1
+                break
             prop = self.short_string()
-            component.props.append((prop, self.value(self._take(1)[0])))
-        self._take(1)
-        while self._peek():
-            component.kids.append(self.component(depth + 1))
-        self._take(1)
+            tpos = self.pos
+            if tpos >= data_len:
+                raise DfmError(f"truncated 1-byte value at {tpos}")
+            type_byte = data[tpos]
+            self.pos = tpos + 1
+            props.append((prop, self.value(type_byte)))
+        kids = component.kids
+        while True:
+            pos = self.pos
+            if pos >= data_len:
+                raise DfmError(f"truncated component at {pos}")
+            if data[pos] == 0:
+                self.pos = pos + 1
+                break
+            kids.append(self.component(depth + 1))
         return component
 
 

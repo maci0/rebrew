@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 20 (microbenchmark medians, output unchanged): `dfm` form parse 6.3x and encode 5.9x; `locate_body` up to 30x on an early match; `cross_import --dry-run --candidates-only` 5.3x; `metadata_sets` refuse-foreign scan 18.7x and import time 119 to 38 ms; `profile_families` 14.6x; `validate_7z_listing` 26x on a fresh destination (a non-empty destination keeps the per-entry symlink resolve); `pe_image_base` 25x; `types check` on guild-rebrew 14% faster; CLI modules import 27-31% faster with lazy `rebrew.cli` imports.
+
 - **Breaking:** `rebrew.buildsys.cmake_flags_collect` no longer re-exports `resolved_parent_str`; import it from `rebrew.utils`. It was an incidental import, not a documented API.
 - **Perf:** Wave 19 hot-path rewrites in `c_syntax` (`missing_relocations` 53x, `check_types` 14x), `source/rehome` (`migrate_context_hashes` 28x), `cross_import` (`_check_definition_ownership` 17x), `compare/near_diag` (batch 3.2x), `registry` (`_sys_path_fingerprint` 20x), `metadata/storage`, `ops/requests`, `status/render`, `coverage/input_contract` (`plan_coverage_readset` 13x) and `data/cli` (`execute_data` ~3x). Microbenchmark medians; output is unchanged.
 

@@ -100,18 +100,16 @@ class NeImage:
         count = _UNPACK_U16(self.data, start)[0]
         if start + 2 + count * 8 > limit:
             raise NeParseError(f"segment {index + 1} has a truncated fixup block")
-        unpack_fixup = _UNPACK_FIXUP
-        records = []
-        for i in range(count):
-            address_type, relocation_type, source, target, addend = unpack_fixup(
-                self.data, start + 2 + i * 8
+        return [
+            (source, NeFixup(address_type, relocation_type, target, addend))
+            for address_type, relocation_type, source, target, addend in _ITER_UNPACK_FIXUP(
+                memoryview(self.data)[start + 2 : start + 2 + count * 8]
             )
-            records.append((source, NeFixup(address_type, relocation_type, target, addend)))
-        return records
+        ]
 
 
 _UNPACK_U16 = struct.Struct("<H").unpack_from
-_UNPACK_FIXUP = struct.Struct("<BBHHH").unpack_from
+_ITER_UNPACK_FIXUP = struct.Struct("<BBHHH").iter_unpack
 
 
 #: Two primes below 2**32, so a residue product fits uint64. A window's key is
@@ -123,18 +121,23 @@ _WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
 _WINDOW_HASH_BASES = (257, 263)
 #: Longest image whose uint64 running hash sum cannot wrap (about 4 GiB); NE reads stop at 512 MiB.
 _WINDOW_KEYS_MAX_BYTES = (2**64 - 1) // max(_WINDOW_HASH_PRIMES)
+#: Longest image where ``cumsum(inv_powers * uint8)`` fits uint64 without per-byte modulo (~16 MiB).
+_WINDOW_KEYS_NO_MOD_MAX = (2**64 - 1) // (255 * (max(_WINDOW_HASH_PRIMES) - 1))
 
 
-def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
-    """``base**k % prime`` for ``k`` in ``range(count)``, filled by doubling."""
+def _powers(base: int, count: int, prime: int, *, init: int = 1) -> np.ndarray[Any, Any]:
+    """``init * base**k % prime`` for ``k`` in ``range(count)``, filled by doubling."""
     if count <= 0:
         return np.empty(0, dtype=np.uint64)
     out = np.empty(count, dtype=np.uint64)
-    out[0] = 1
+    out[0] = init % prime
     filled, step = 1, base % prime
+    p = np.uint64(prime)
     while filled < count:
         n = min(filled, count - filled)
-        out[filled : filled + n] = out[:n] * np.uint64(step) % np.uint64(prime)
+        dst = out[filled : filled + n]
+        np.multiply(out[:n], np.uint64(step), out=dst)
+        dst %= p
         filled += n
         step = step * step % prime
     return out
@@ -147,30 +150,36 @@ def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarra
         ValueError: *image* is longer than :data:`_WINDOW_KEYS_MAX_BYTES`.
 
     """
-    if len(image) > _WINDOW_KEYS_MAX_BYTES:
-        raise ValueError(f"window keys refuse a {len(image)}-byte image")
-    count = len(image) - window + 1
+    img_len = len(image)
+    if img_len > _WINDOW_KEYS_MAX_BYTES:
+        raise ValueError(f"window keys refuse a {img_len}-byte image")
+    count = img_len - window + 1
     data = np.frombuffer(image, dtype=np.uint8)
-    keys = np.zeros(count, dtype=np.uint64)
+    skip_pre_mod = img_len <= _WINDOW_KEYS_NO_MOD_MAX
+    keys: np.ndarray[Any, Any] | None = None
     for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
         p = np.uint64(prime)
         # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
         # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64
         # (terms are residues below each prime; the image is at most _WINDOW_KEYS_MAX_BYTES).
-        running = _powers(pow(base, -1, prime), len(image), prime)
+        running = _powers(pow(base, -1, prime), img_len, prime)
         running *= data
-        running %= p
+        if not skip_pre_mod:
+            running %= p
         np.cumsum(running, out=running)
         sums = running[window - 1 :].copy()
         sums[1:] -= running[: count - 1]
         del running
         sums %= p
-        sums *= _powers(base, count, prime)
+        # Fold base**(window - 1) into the initial power to avoid a second multiply+mod pass.
+        sums *= _powers(base, count, prime, init=pow(base, window - 1, prime))
         sums %= p
-        sums *= np.uint64(pow(base, window - 1, prime))
-        sums %= p
-        keys <<= np.uint64(32)
-        keys |= sums
+        if keys is None:
+            sums <<= np.uint64(32)
+            keys = sums
+        else:
+            keys |= sums
+    assert keys is not None
     return keys
 
 
@@ -206,11 +215,10 @@ class WindowIndex:
             self._order = np.argsort(keys, kind="stable").astype(np.uint64)
             self._ranked = keys[self._order]
             del keys
-        run_starts, run_lengths = _equal_runs(np.frombuffer(image, dtype=np.uint8))
+        pixels = np.frombuffer(image, dtype=np.uint8)
+        run_starts, run_lengths = _equal_runs(pixels)
         self._longest_run = np.zeros(256, dtype=np.int64)
-        np.maximum.at(
-            self._longest_run, np.frombuffer(image, dtype=np.uint8)[run_starts], run_lengths
-        )
+        np.maximum.at(self._longest_run, pixels[run_starts], run_lengths)
 
     def starts(self, data: bytes) -> bytes:
         """``b"\\x01"`` at each ``i`` where ``data[i:i + window]`` occurs in the image, else ``b"\\x00"``."""
@@ -230,6 +238,8 @@ class WindowIndex:
         constant = changes[window - 1 : window - 1 + count] == changes[:count]
         del changes
         found[constant] = self._longest_run[raw[:count][constant]] >= window
+        if constant.all():
+            return found.tobytes()
         keys = _window_keys(data, window, self._bases)
         first = np.searchsorted(self._ranked, keys, "left")
         ranked_len = len(self._ranked)
@@ -237,22 +247,25 @@ class WindowIndex:
         hit[hit] = self._ranked[first[hit]] == keys[hit]
         candidates = np.flatnonzero(hit & ~constant)
         del hit, constant
-        pixels = np.frombuffer(image, dtype=np.uint8)
-        index = 0
         candidate_count = len(candidates)
+        if candidate_count == 0:
+            return found.tobytes()
+        order = self._order
+        ranked = self._ranked
+        found_buf = bytearray(found)
+        data_len = len(data)
+        image_len = len(image)
+        index = 0
         while index < candidate_count:
             i = int(candidates[index])
             piece = data[i : i + window]
-            j = int(self._order[first[i]])
+            fi = int(first[i])
+            j = int(order[fi])
             if image[j : j + window] != piece:
                 # A key collision: any other window with this key may still hold the bytes.
-                stop = int(np.searchsorted(self._ranked, keys[i], "right"))
+                stop = int(ranked.searchsorted(keys[i], "right"))
                 j = next(
-                    (
-                        k
-                        for k in self._order[int(first[i]) + 1 : stop].tolist()
-                        if image[k : k + window] == piece
-                    ),
+                    (k for k in order[fi + 1 : stop].tolist() if image[k : k + window] == piece),
                     -1,
                 )
             if j < 0:
@@ -260,10 +273,24 @@ class WindowIndex:
                 continue
             # data[i:i + window] == image[j:j + window], so each further start on this diagonal
             # matches while one more byte agrees.
-            extra = _agreeing_prefix(raw, i + window, pixels, j + window)
-            found[i : i + extra + 1] = 1
-            index = int(np.searchsorted(candidates, i + extra + 1, "left"))
-        return found.tobytes()
+            la = i + window
+            ra = j + window
+            if la >= data_len or ra >= image_len or data[la] != image[ra]:
+                found_buf[i] = 1
+                index += 1
+                continue
+            extra = _agreeing_prefix_bytes(data, la, image, ra)
+            found_buf[i : i + extra + 1] = b"\x01" * (extra + 1)
+            next_i = i + extra + 1
+            # candidates is strictly increasing, so candidates[index + extra + 1] >= next_i.
+            hi = min(index + extra + 1, candidate_count)
+            index += 1
+            if extra <= 8:
+                while index < hi and int(candidates[index]) < next_i:
+                    index += 1
+            elif index < hi and int(candidates[index]) < next_i:
+                index += int(candidates[index:hi].searchsorted(next_i, "left"))
+        return bytes(found_buf)
 
 
 #: First span the diagonal walk compares; each further span doubles, so a run of n
@@ -271,20 +298,55 @@ class WindowIndex:
 _AGREE_FIRST_SPAN = 64
 
 
+def _agreeing_prefix_bytes(left: bytes, left_at: int, right: bytes, right_at: int) -> int:
+    """How many bytes ``left[left_at:]`` and ``right[right_at:]`` share from the start."""
+    limit = min(len(left) - left_at, len(right) - right_at)
+    if limit <= 0 or left[left_at] != right[right_at]:
+        return 0
+    done, span = 1, _AGREE_FIRST_SPAN
+    while done < limit:
+        size = min(span, limit - done)
+        a = left_at + done
+        b = right_at + done
+        if left[a : a + size] != right[b : b + size]:
+            lo, hi = 0, size
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if left[a + lo : a + mid + 1] == right[b + lo : b + mid + 1]:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            return done + lo
+        done += size
+        span *= 2
+    return done
+
+
 def _agreeing_prefix(
     left: np.ndarray[Any, Any], left_at: int, right: np.ndarray[Any, Any], right_at: int
 ) -> int:
     """How many bytes ``left[left_at:]`` and ``right[right_at:]`` share from the start."""
     limit = min(len(left) - left_at, len(right) - right_at)
-    done, span = 0, _AGREE_FIRST_SPAN
+    if limit <= 0:
+        return 0
+    lmv = memoryview(left)
+    rmv = memoryview(right)
+    if lmv[left_at] != rmv[right_at]:
+        return 0
+    done, span = 1, _AGREE_FIRST_SPAN
     while done < limit:
         size = min(span, limit - done)
-        differ = np.flatnonzero(
-            left[left_at + done : left_at + done + size]
-            != right[right_at + done : right_at + done + size]
-        )
-        if len(differ):
-            return done + int(differ[0])
+        a = left_at + done
+        b = right_at + done
+        if lmv[a : a + size] != rmv[b : b + size]:
+            lo, hi = 0, size
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if lmv[a + lo : a + mid + 1] == rmv[b + lo : b + mid + 1]:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            return done + lo
         done += size
         span *= 2
     return done
