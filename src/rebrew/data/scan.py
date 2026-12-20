@@ -918,24 +918,26 @@ def _role_file_record(raw: Any) -> dict[str, Any] | None:
     if type(facts) is not dict:
         return None
     apply = facts.get("apply")
+    if type(apply) is not bool:
+        return None
+    if not apply:
+        return raw if ("fname" not in facts or type(facts.get("fname")) is str) else None
     if (
-        type(apply) is not bool
-        or type(facts.get("header")) is not bool
+        type(facts.get("header")) is not bool
         or type(facts.get("fname")) is not str
         or type(facts.get("bindings")) is not list
         or type(facts.get("externs")) is not list
     ):
         return None
-    if apply:
-        roles = facts.get("roles")
-        if type(roles) is not list or len(roles) != 3:
+    roles = facts.get("roles")
+    if type(roles) is not list or len(roles) != 3:
+        return None
+    for part in roles:
+        if type(part) is not list:
             return None
-        for part in roles:
-            if type(part) is not list:
+        for name in part:
+            if type(name) is not str:
                 return None
-            for name in part:
-                if type(name) is not str:
-                    return None
     return raw
 
 
