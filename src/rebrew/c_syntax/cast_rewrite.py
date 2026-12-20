@@ -17,18 +17,20 @@ def rewrite_casts(
     Returns the new text and one ``{function, value, expression, count}`` row
     per target. A function in *skip* keeps its body.
     """
+    if not targets:
+        return text, []
     from rebrew.c_syntax.parser import pointer_cast_literals
 
     counts: dict[tuple[str, int], int] = {
         (function, value): 0 for function, values in targets.items() for value in values
     }
-    raw = text.encode("utf-8", errors="surrogateescape")
     edits = [
         lit
         for lit in pointer_cast_literals(text)
         if lit.function not in skip and lit.value in targets.get(lit.function, {})
     ]
     if edits:
+        raw = text.encode("utf-8", errors="surrogateescape")
         parts: list[bytes] = []
         pos = 0
         for lit in sorted(edits, key=lambda item: item.start):
@@ -40,7 +42,9 @@ def rewrite_casts(
             pos = lit.end
             counts[lit.function, lit.value] += 1
         parts.append(raw[pos:])
-        raw = b"".join(parts)
+        out_text = b"".join(parts).decode("utf-8", errors="surrogateescape")
+    else:
+        out_text = text
     rows = [
         {
             "function": function,
@@ -51,7 +55,7 @@ def rewrite_casts(
         }
         for (function, value), count in sorted(counts.items())
     ]
-    return raw.decode("utf-8", errors="surrogateescape"), rows
+    return out_text, rows
 
 
 def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
@@ -62,6 +66,8 @@ def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
     MSVC 6.0 can generate different code when source line numbers shift.
     Return the new text and the names declared.
     """
+    if not names:
+        return text, []
     import bisect
 
     from rebrew.c_syntax.parser import find_extern_variables, mask_msvc_syntax, parse_c_source

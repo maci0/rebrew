@@ -7,8 +7,9 @@ library code in ``rebrew.cu_map`` so in-tree callers never import this CLI.
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.catalog import cached_function_list
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
@@ -17,9 +18,8 @@ from rebrew.cli import (
     print_truncated_if,
     require_config,
 )
-from rebrew.cu_map import cluster_target, cluster_to_dict, safe_confidence
-lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.cu_map import cluster_target, cluster_to_dict, safe_confidence
 lazy from rebrew.utils import TerminalTable, try_parse_int
 
 app = typer.Typer(

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import typer
 
-from rebrew.cli import (
-    EXPECTED_DIGEST_HELP,
-    TargetOption,
+from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption
+lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
@@ -18,7 +18,6 @@ from rebrew.cli import (
     require_config,
     select_output_fields,
 )
-lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
 app = typer.Typer(
     help="Repair native inventory extents or explicitly admit reviewed missing entries.",

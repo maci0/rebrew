@@ -79,29 +79,37 @@ def find_float_instructions_in_buffer(buf: bytes, base_addr: int = 0) -> Iterato
     """
     if not buf:
         return
+    if b"\xd8" not in buf and b"\xd9" not in buf and b"\xdc" not in buf and b"\xdd" not in buf:
+        return
     from capstone.x86 import X86_OP_MEM, X86_REG_INVALID
 
     from rebrew.binary.analysis import capstone_for
     from rebrew.utils import try_parse_int
 
+    opcodes = FLOAT_OPCODES
+    disp_mask = _DISP32_MASK
     for insn in capstone_for().disasm(buf, base_addr):
         if insn.id == 0:
             continue
-        disp_offset = try_parse_int(getattr(insn, "disp_offset", 0)) or 0
-        disp_size = try_parse_int(getattr(insn, "disp_size", 0)) or 0
-        if disp_offset < 2 or disp_size != 4:
+        raw_ds = getattr(insn, "disp_size", 0)
+        disp_size = raw_ds if type(raw_ds) is int else (try_parse_int(raw_ds) or 0)
+        if disp_size != 4:
             continue
-        raw = bytes(insn.bytes)
+        raw_do = getattr(insn, "disp_offset", 0)
+        disp_offset = raw_do if type(raw_do) is int else (try_parse_int(raw_do) or 0)
+        if disp_offset < 2:
+            continue
+        raw = insn.bytes
         if disp_offset > len(raw):
             continue
         opcode = (raw[disp_offset - 2], raw[disp_offset - 1])
-        if opcode not in FLOAT_OPCODES:
+        if opcode not in opcodes:
             continue
         for op in insn.operands:
             mem = op.mem
             if op.type != X86_OP_MEM or mem.base != X86_REG_INVALID or mem.index != X86_REG_INVALID:
                 continue
-            yield FloatInstruction(insn.address, opcode, mem.disp & _DISP32_MASK, disp_offset)
+            yield FloatInstruction(insn.address, opcode, mem.disp & disp_mask, disp_offset)
             break
 
 
@@ -129,6 +137,8 @@ def find_float_consts(
     A constant must lie wholly inside one const region, and a short read
     from *read_at* (truncated image) skips it rather than raising.
     """
+    if not code_regions or not const_regions:
+        return
     # Sorted (start, end) index with prefix-max ends: each pointer probe
     # binary-searches instead of scanning every const region per
     # instruction. Sections rarely overlap, but the prefix-max keeps the
@@ -143,6 +153,9 @@ def find_float_consts(
         index = bisect.bisect_right(starts, pointer)
         return index > 0 and prefix_max_end[index] >= pointer + size
 
+    unpack_f = struct.Struct(byte_order + "f").unpack
+    unpack_d = struct.Struct(byte_order + "d").unpack
+    single_opcodes = SINGLE_PRECISION_OPCODES
     seen: set[int] = set()
     for region_va, region_data in code_regions:
         for inst in find_float_instructions_in_buffer(region_data, region_va):
@@ -151,7 +164,7 @@ def find_float_consts(
                 continue
             if reloc_sites is not None and inst.address + inst.disp_offset not in reloc_sites:
                 continue
-            single = inst.opcode in SINGLE_PRECISION_OPCODES
+            single = inst.opcode in single_opcodes
             size = 4 if single else 8
             # VA space as checked by any region bound below excludes a
             # wrap: pointer+size must not wrap past 2**32.
@@ -163,5 +176,5 @@ def find_float_consts(
             if len(raw) != size:
                 continue
             seen.add(pointer)
-            (value,) = struct.unpack(byte_order + ("f" if single else "d"), raw)
+            (value,) = unpack_f(raw) if single else unpack_d(raw)
             yield FloatConstant(pointer, size, value)
