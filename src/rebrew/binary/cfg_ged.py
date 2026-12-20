@@ -294,6 +294,10 @@ _SUPER_INFO_CACHE_MAX = 4096
 _BLK_HIST_CACHE: dict[bytes, tuple[int, Any, tuple[dict[str, int], float]]] = {}
 _BLK_HIST_CACHE_MAX = 4096
 
+#: Bounded cache of identity index lists for O(1) C-speed equality checks.
+_IDENTITY_LIST_CACHE: dict[int, list[int]] = {}
+_IDENTITY_LIST_CACHE_MAX = 64
+
 #: Packed-int edge bit shift (``(src << _EDGE_SHIFT) | dst``) for O(1) tuple-free edge lookup.
 _EDGE_SHIFT = 20
 _EDGE_MAX_BLOCKS = 1 << _EDGE_SHIFT
@@ -630,6 +634,9 @@ def _segment_fast_x86_32_sim(
                                 el_app_1((p_bi << shift) | (bi1 + 1))
                                 if p_tk == 1:
                                     el_app_1((p_bi << shift) | bi1)
+                            elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
                             else:
                                 ok_1pass = False
                                 break
@@ -899,6 +906,9 @@ def _segment_fast_x86_32_sim(
                                 el_app_1((p_bi << shift) | bi1)
                             elif rel1 == soff1:
                                 el_app_1((p_bi << shift) | (bi1 + 1))
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                            elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
                                 if p_tk == 1:
                                     el_app_1((p_bi << shift) | bi1)
                             else:
@@ -2889,12 +2899,16 @@ def cfg_similarity(
     ce_is_packed = ce_is_set or (bool(ce) and type(ce[0]) is int)
     if te_is_packed and ce_is_packed:
         te_packed: Any = te
-        if (
-            matched_count == n_t
-            and match_arr[0] == 0
-            and match_arr[n_t - 1] == n_t - 1
-            and match_arr == list(range(n_t))
-        ):
+        is_identity = False
+        if matched_count == n_t and match_arr[0] == 0 and match_arr[n_t - 1] == n_t - 1:
+            id_list = _IDENTITY_LIST_CACHE.get(n_t)
+            if id_list is None:
+                id_list = list(range(n_t))
+                if len(_IDENTITY_LIST_CACHE) >= _IDENTITY_LIST_CACHE_MAX:
+                    _IDENTITY_LIST_CACHE.clear()
+                _IDENTITY_LIST_CACHE[n_t] = id_list
+            is_identity = match_arr == id_list
+        if is_identity:
             if not te_is_set and not ce_is_set and te == ce:
                 edge_matches = len(te)
             elif te_is_set and ce_is_set:
