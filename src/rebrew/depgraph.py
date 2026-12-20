@@ -324,12 +324,31 @@ def _fast_parse_externs_and_uses(
     for fn_name, decl, body in fn_defs:
         params = decl.child_by_field_name("parameters")
         if params is not None:
-            for id_node in captures(params).get("id", ()):
-                if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
-                    return None
+            for p_child in params.named_children:
+                if p_child.type == "parameter_declaration":
+                    pdecl = p_child.child_by_field_name("declarator")
+                    if pdecl is None:
+                        continue
+                    if pdecl.type == "identifier":
+                        if src_bytes[pdecl.start_byte : pdecl.end_byte] in bytes_to_name:
+                            return None
+                    else:
+                        for id_node in captures(p_child).get("id", ()):
+                            if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
+                                return None
+                elif p_child.type != "variadic_parameter":
+                    for id_node in captures(p_child).get("id", ()):
+                        if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
+                            return None
         caps = captures(body)
         if "decl" in caps:
             for local_decl in caps["decl"]:
+                if local_decl.named_child_count == 2:
+                    d1 = local_decl.named_child(1)
+                    if d1 is not None and d1.type == "identifier":
+                        if src_bytes[d1.start_byte : d1.end_byte] in bytes_to_name:
+                            return None
+                        continue
                 for id_node in captures(local_decl).get("id", ()):
                     if src_bytes[id_node.start_byte : id_node.end_byte] in bytes_to_name:
                         return None
