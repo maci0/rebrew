@@ -18,13 +18,17 @@ lazy from operator import attrgetter
 lazy from pathlib import Path
 lazy from typing import Any, ClassVar, Final
 
+lazy import msgspec
+
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
-lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
+lazy from rebrew.metadata.anchors import AddressAnchor, metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.document import copy_file_index, nfc_module
 lazy from rebrew.utils import (
+    atomic_write_bytes,
     fold_ident,
     is_library_header_name,
+    is_racy_stat,
     posix_child,
     preset_module_key,
     read_source_text,
@@ -1497,6 +1501,46 @@ def _data_annotations_from_metadata(
     return results
 
 
+_ANCHOR_SIDECAR_VERSION = 1
+_ANCHOR_SIDECAR_MAX_ENTRIES = 16384
+
+
+def _anchor_sidecar_path(metadata_root: Path) -> Path:
+    return metadata_root / ".rebrew" / "metadata-doc" / "source-anchors.json"
+
+
+def _load_anchor_sidecar(metadata_root: Path) -> dict[str, list[Any]]:
+    cache_path = _anchor_sidecar_path(metadata_root)
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return {}
+    try:
+        payload = msgspec.json.decode(raw)
+    except ValueError, TypeError, msgspec.DecodeError:
+        return {}
+    if not isinstance(payload, dict) or payload.get("v") != _ANCHOR_SIDECAR_VERSION:
+        return {}
+    entries = payload.get("entries")
+    return entries if isinstance(entries, dict) else {}
+
+
+def _save_anchor_sidecar(metadata_root: Path, entries: dict[str, list[Any]]) -> None:
+    if len(entries) > _ANCHOR_SIDECAR_MAX_ENTRIES:
+        excess = len(entries) - _ANCHOR_SIDECAR_MAX_ENTRIES
+        for stale_key in list(entries)[:excess]:
+            del entries[stale_key]
+    cache_path = _anchor_sidecar_path(metadata_root)
+    try:
+        atomic_write_bytes(
+            cache_path,
+            msgspec.json.encode({"v": _ANCHOR_SIDECAR_VERSION, "entries": entries}),
+            durable=False,
+        )
+    except OSError as exc:
+        logger.debug("source-anchors sidecar write skipped for %s: %s", cache_path, exc)
+
+
 def _check_stored_rows(
     src: Path,
     target: str | None,
@@ -1507,6 +1551,7 @@ def _check_stored_rows(
     *,
     syntax: Any = None,
     text: str | None = None,
+    anchors: list[Any] | None = None,
 ) -> list[SourceBinding] | None:
     """Refuse the source and drop contradicted function rows as :func:`source_bindings` does.
 
@@ -1520,24 +1565,25 @@ def _check_stored_rows(
     a function or variable no stored row of this file holds: the caller reads
     that source in full.
     """
-    if text is None:
-        text, _ = read_source_text(src)
-    if syntax is None:
-        from rebrew.config import address_comments_for_file
+    if anchors is None:
+        if text is None:
+            text, _ = read_source_text(src)
+        if syntax is None:
+            from rebrew.config import address_comments_for_file
 
-        syntax = address_comments_for_file(src, module=target, project_root=project_root)
-    forbidden = metadata_comments(text, syntax=syntax)
-    if forbidden:
-        line, forbidden_key = forbidden[0]
-        raise SourceRefusal(
-            f"{src}:{line}: {forbidden_key} is not a source field; use dedicated metadata",
-            path=str(src),
-            line=line,
-        )
-    try:
-        anchors = parse_address_anchors(text, syntax=syntax)
-    except ValueError as exc:
-        raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
+            syntax = address_comments_for_file(src, module=target, project_root=project_root)
+        forbidden = metadata_comments(text, syntax=syntax)
+        if forbidden:
+            line, forbidden_key = forbidden[0]
+            raise SourceRefusal(
+                f"{src}:{line}: {forbidden_key} is not a source field; use dedicated metadata",
+                path=str(src),
+                line=line,
+            )
+        try:
+            anchors = parse_address_anchors(text, syntax=syntax)
+        except ValueError as exc:
+            raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
     if not anchors:
         return annos
     _mod_key = preset_module_key
@@ -1706,6 +1752,8 @@ def iter_source_bindings(
     metadata_root_str = ""
     metadata_ready = False
     syntax_cache: dict[tuple[str, str], Any] = {}
+    anchor_sidecar: dict[str, list[Any]] | None = None
+    sidecar_dirty = False
     va_key = attrgetter("va")
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
@@ -1725,6 +1773,8 @@ def iter_source_bindings(
             data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
             metadata_root = metadata_dir.resolve()
             metadata_root_str = str(metadata_root)
+            if inventory_only and check_sources:
+                anchor_sidecar = _load_anchor_sidecar(metadata_root)
             metadata_ready = True
         src_str = os.fspath(src)
         if metadata_root is not None and src.is_absolute() and "/../" not in f"{src_str}/":
@@ -1807,7 +1857,76 @@ def iter_source_bindings(
                         )
                         syntax_cache[syn_key] = cached_syntax
                     preread_syntax = cached_syntax
-                    preread_text, _ = read_source_text(src)
+                    cached_anchors: list[Any] | None = None
+                    src_stat: os.stat_result | None = None
+                    if anchor_sidecar is not None and store_rel:
+                        try:
+                            src_stat = src.stat()
+                        except OSError:
+                            src_stat = None
+                        if src_stat is not None and not is_racy_stat(
+                            max(src_stat.st_mtime_ns, src_stat.st_ctime_ns)
+                        ):
+                            sc_entry = anchor_sidecar.get(store_rel)
+                            if (
+                                sc_entry is not None
+                                and len(sc_entry) == 7
+                                and sc_entry[0] == src_stat.st_mtime_ns
+                                and sc_entry[1] == src_stat.st_ctime_ns
+                                and sc_entry[2] == src_stat.st_size
+                                and sc_entry[3] == src_stat.st_ino
+                                and sc_entry[4] == cached_syntax.regex
+                                and sc_entry[5] == cached_syntax.style
+                            ):
+                                try:
+                                    cached_anchors = [AddressAnchor(*row) for row in sc_entry[6]]
+                                except TypeError, ValueError:
+                                    cached_anchors = None
+                    if cached_anchors is None:
+                        preread_text, _ = read_source_text(src)
+                        forbidden = metadata_comments(preread_text, syntax=cached_syntax)
+                        if forbidden:
+                            line, forbidden_key = forbidden[0]
+                            raise SourceRefusal(
+                                f"{src}:{line}: {forbidden_key} is not a source field; "
+                                "use dedicated metadata",
+                                path=str(src),
+                                line=line,
+                            )
+                        try:
+                            cached_anchors = parse_address_anchors(
+                                preread_text, syntax=cached_syntax
+                            )
+                        except ValueError as exc:
+                            raise SourceRefusal(f"{src}: {exc}", path=str(src), line=None) from exc
+                        if (
+                            anchor_sidecar is not None
+                            and store_rel
+                            and src_stat is not None
+                            and not is_racy_stat(max(src_stat.st_mtime_ns, src_stat.st_ctime_ns))
+                        ):
+                            anchor_sidecar[store_rel] = [
+                                src_stat.st_mtime_ns,
+                                src_stat.st_ctime_ns,
+                                src_stat.st_size,
+                                src_stat.st_ino,
+                                cached_syntax.regex,
+                                cached_syntax.style,
+                                [
+                                    [
+                                        a.module,
+                                        a.va,
+                                        a.line,
+                                        a.definition_line,
+                                        a.name,
+                                        a.kind,
+                                        a.prototype,
+                                        a.symbol,
+                                    ]
+                                    for a in cached_anchors
+                                ],
+                            ]
+                            sidecar_dirty = True
                     checked = _check_stored_rows(
                         src,
                         target,
@@ -1817,6 +1936,7 @@ def iter_source_bindings(
                         function_entries,
                         syntax=cached_syntax,
                         text=preread_text,
+                        anchors=cached_anchors,
                     )
                 else:
                     checked = annos
@@ -1862,6 +1982,8 @@ def iter_source_bindings(
             )
         if annos:
             results.append((src, annos))
+    if sidecar_dirty and anchor_sidecar is not None and metadata_root is not None:
+        _save_anchor_sidecar(metadata_root, anchor_sidecar)
     return results
 
 
