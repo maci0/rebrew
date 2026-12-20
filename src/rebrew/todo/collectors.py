@@ -222,9 +222,9 @@ def collect_active_functions(
     _empty_str_list_factory = list
 
     if verify_only:
-        from itertools import chain
+        from itertools import chain, repeat
 
-        va_iter: Any = chain(existing.items(), ((va, None) for va in verify_only))
+        va_iter: Any = chain(existing.items(), zip(verify_only, repeat(None)))
     else:
         va_iter = existing.items()
 
@@ -350,27 +350,33 @@ def collect_active_functions(
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
         # Listed under their own category so the decision stays auditable.
         blocker = info_get("blocker", "") if info_get is not None else ""
-        if status == "STUB" and blocker and any(m in blocker for m in non_target_markers):
-            b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
-            items_append(
-                _todo_item(
-                    CAT_DOCUMENTED,
-                    -1.0,  # never outranks actionable work
-                    va,
-                    name,
-                    size,
-                    filename,
-                    f"Documented non-target — {b_short}",
-                    "",
-                    None,
-                    0,
-                    status,
-                    None,
-                    _empty_str_list_factory(),
-                    blocker,
+        if status == "STUB" and blocker:
+            is_non_target = False
+            for m in non_target_markers:
+                if m in blocker:
+                    is_non_target = True
+                    break
+            if is_non_target:
+                b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
+                items_append(
+                    _todo_item(
+                        CAT_DOCUMENTED,
+                        -1.0,  # never outranks actionable work
+                        va,
+                        name,
+                        size,
+                        filename,
+                        f"Documented non-target — {b_short}",
+                        "",
+                        None,
+                        0,
+                        status,
+                        None,
+                        _empty_str_list_factory(),
+                        blocker,
+                    )
                 )
-            )
-            continue
+                continue
 
         if v_entry is not None:
             unmeasured = v_status in infra_or_missing

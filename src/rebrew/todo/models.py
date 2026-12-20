@@ -465,15 +465,22 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         first.affected_functions = n_affected
         if n_affected > 1:
             first.description += f" — {n_affected} unfinished functions in {filename}"
-        suppressed.update(id(item) for item in failures if item is not first)
+        for item in failures:
+            if item is not first:
+                suppressed.add(id(item))
 
     tier_get = _TIER_BY_CAT.get
+    comp_roi = comparable_roi
 
     def order(item: TodoItem) -> tuple[int, int, float, int]:
         roi = item.roi_score
         # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
-        r = roi if (type(roi) is float and -1e308 <= roi <= 1e308) else comparable_roi(roi)
-        return tier_get(item.category, 1), -item.impact_bytes, -r, item.va
+        return (
+            tier_get(item.category, 1),
+            -item.impact_bytes,
+            -(roi if (type(roi) is float and -1e308 <= roi <= 1e308) else comp_roi(roi)),
+            item.va,
+        )
 
     kept = [item for item in items if id(item) not in suppressed] if suppressed else list(items)
     kept.sort(key=order)
