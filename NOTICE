@@ -72,7 +72,7 @@ artifact does not state. ``rebrew[binsync]`` installs this tree.
 dev group: python-discovery
 ---------------------------
 
-python-discovery 1.9.14 is pulled through pre-commit and virtualenv. Its
+python-discovery 1.9.15 is pulled through pre-commit and virtualenv. Its
 wheel includes ``LICENSE`` and declares ``License-Expression: MIT``,
 which the SBOM records verbatim.
 

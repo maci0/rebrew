@@ -71,7 +71,7 @@ dependencies = [
     "tomlkit>=0.15.3,<0.16",  # round-trip-preserving TOML writes (metadata/functions.py, binary/cfg.py, metadata/files.py)
     "tree-sitter>=0.27.0,<0.28",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
     "tree-sitter-c>=0.24.2,<0.25",  # C grammar for tree-sitter
-    "typer>=0.29.4,<0.30",  # CLI framework (every main_entry); floor tracks lock
+    "typer>=0.29.5,<0.30",  # CLI framework (every main_entry); floor tracks lock
     "brotli>=1.2.1,<2",  # dashboard/report .br precompression (compression.py, coverage/dashboard.py)
     "pyelftools>=0.33,<0.34",  # DWARF .debug_info parsing (formats/elf_cpp.py)
 ]
@@ -776,10 +776,10 @@ resembl = { path = "../resembl" }
 
 [dependency-groups]
 dev = [
-    "ty>=1.4.0,<2",
+    "ty>=1.5.0,<2",
     "pytest>=9.2.0,<10",  # CVE-2025-71176 (tmpdir) fixed in 9.0.3; floor tracks lock
     "slipcover>=1.1.0,<2",
-    "ruff>=0.17.7,<0.18",  # floor tracks lock; older minors shipped years-old lint rulesets
+    "ruff>=0.17.8,<0.18",  # floor tracks lock; older minors shipped years-old lint rulesets
     "pre-commit>=4.7.0,<5",
     "hypothesis>=6.177.1,<7",
     "skills-ref>=0.1.1,<0.2",  # the pre-commit "Validate Agent Skills" hook binary

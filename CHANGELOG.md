@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Deps:** Upgraded locked dependencies to latest Python 3.15-compatible releases (`typer` 0.29.5, `ruff` 0.17.8, `ty` 1.5.0, `bitarray` 3.13.0, `filelock` 4.7.0, `platformdirs` 4.16.0, `protobuf` 7.37.1, `python-discovery` 1.9.15, `virtualenv` 21.19.0) and synced `tools/licenses.py` and `NOTICE`.
+
 ## [6.170.0] - 2026-12-20
 
 - **Perf:** Wave 29 (structural wins, output/cache keys byte-identical): `metadata/bindings.py` adds a persistent racy-stat-safe `source-anchors.json` cache under `.rebrew/metadata-doc/` (cold-process `iter_source_bindings` on 5,291 `guild-copy` files drops **2,501.3 to 468.2 ms, 5.34x / -2,033 ms**); `binary/cfg_ged.py` super-chunks closed `jcc +2` diamonds with RLE batching (`list.append` -84.3%, 250-diamond microbench 7.90x, `cfg_blocks` 199.7 to **191.6 ms / 11.80x vs Baseline**); `compiler/cache.py` reuses `_CALL_REALPATH_CACHE` in `_header_key_entries` (dropping `Path.__init__`/`__str__` from top 15) and `matcher/compiler.py` deduplicates `include_dirs`.
