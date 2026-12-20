@@ -1502,13 +1502,13 @@ def _folded_children(
     if not fresh and cached is not None and cached[0] == identity:
         racy = is_racy_stat(st.st_mtime_ns)
         if not racy:
-            if call_cache is not None:
+            if call_cache is not None or (watch_pending and watch is not None):
                 with _CALL_WALK_CACHE_LOCK:
-                    call_cache[directory] = cached[1]
-            if watch_pending and watch is not None:
-                # Count from the trusted index already in hand: O(1) from stored size.
-                with _CALL_WALK_CACHE_LOCK:
-                    watch.setdefault(directory, (*identity[:4], cached[2]))
+                    if call_cache is not None:
+                        call_cache[directory] = cached[1]
+                    if watch_pending and watch is not None:
+                        # Count from the trusted index already in hand: O(1) from stored size.
+                        watch.setdefault(directory, (*identity[:4], cached[2]))
             return cached[1]
     index: dict[str, tuple[tuple[str, int], ...]] = {}
     index_get = index.get
@@ -1538,12 +1538,13 @@ def _folded_children(
                 index[folded] = (*prev, item)
     if racy is None:
         racy = is_racy_stat(st.st_mtime_ns)
-    if watch_pending and watch is not None:
+    store_call = call_cache is not None and (not racy or not _IN_INCLUDE_CACHE_SCOPE.get())
+    if (watch_pending and watch is not None) or store_call:
         with _CALL_WALK_CACHE_LOCK:
-            watch.setdefault(directory, (*identity[:4], size))
-    if call_cache is not None and (not racy or not _IN_INCLUDE_CACHE_SCOPE.get()):
-        with _CALL_WALK_CACHE_LOCK:
-            call_cache[directory] = index
+            if watch_pending and watch is not None:
+                watch.setdefault(directory, (*identity[:4], size))
+            if store_call and call_cache is not None:
+                call_cache[directory] = index
     if not racy:
         with _DIR_INDEX_LOCK:
             stale = _DIR_INDEX.pop(key, None)
@@ -2675,17 +2676,25 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
     if not paths:
         return ()
     call_stats = _CALL_HEADER_STATS_CACHE.get()
-    in_batch_scope = _IN_INCLUDE_CACHE_SCOPE.get()
     # Snapshot existing per-call/batch entries under the walk-cache lock so
     # concurrent workers inheriting include_cache_scope() never race dict resize.
     prefetched: dict[str, tuple[int, int, int, int, str]] = {}
     if call_stats is not None:
+        all_hit = True
+        hit_list: list[tuple[int, int, int, int, str]] = []
         with _CALL_WALK_CACHE_LOCK:
             cs_get = call_stats.get
             for p in paths:
                 hit = cs_get(p)
                 if hit is not None:
                     prefetched[p] = hit
+                    if all_hit:
+                        hit_list.append(hit)
+                else:
+                    all_hit = False
+        if all_hit:
+            return tuple(hit_list)
+    in_batch_scope = _IN_INCLUDE_CACHE_SCOPE.get()
     # Fast stat pass over unique paths not already measured in this call/scope,
     # then one batched lock lookup into _HEADER_DIGEST_MEMO.
     unique_stats: dict[str, tuple[int, int, int, int, bool] | None] = {}
