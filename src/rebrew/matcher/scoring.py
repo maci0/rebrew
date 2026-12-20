@@ -2134,6 +2134,7 @@ def diff_functions(
         else:
             resume_off = (t_summary[-1][0] + t_summary[-1][1]) if n_t else 0
             stopped_in_prefix = resume_off < prefix
+        resync_idx = -1
         if stopped_in_prefix or resume_off >= len(candidate_bytes):
             c_summary = t_summary[:prefix_insns]
         else:
@@ -2175,6 +2176,7 @@ def diff_functions(
                     mnem = decoded[2] if (decoded is not None and decoded[1] == size) else "db"
                     c_summary.append((addr, size, mnem))
                 prefix_insns = 0
+                resync_idx = -1
         use_reg_mask = register_aware
         invalid_mask = _build_invalid_reloc_mask(
             target_bytes, invalid_relocs, pointer_size, reloc_widths
@@ -2191,11 +2193,15 @@ def diff_functions(
         reg_count = 0
         mismatch_count = abs(n_t - n_c)
         start_i = 0
+        end_i = n_pair
         if not has_invalid and prefix_insns:
             exact_count = prefix_insns
             start_i = prefix_insns
+        if not has_invalid and n_t == n_c and start_i <= resync_idx < n_pair:
+            exact_count += n_pair - resync_idx
+            end_i = resync_idx
         md_det_box: list[capstone.Cs | None] = [None]
-        for i in range(start_i, n_pair):
+        for i in range(start_i, end_i):
             t_a, t_s, _ = t_summary[i]
             c_a, c_s, _ = c_summary[i]
             t_end = t_a + t_s
@@ -2250,6 +2256,8 @@ def diff_functions(
         }
 
     target_preformatted: list[tuple[int, int, str, str, bytes, str, str]] | None = None
+    prefix_insns = 0
+    full_resync_idx = -1
     if disassembler is not None:
         target_insns = disassembler(target_bytes)
         cand_insns = disassembler(candidate_bytes)
@@ -2288,7 +2296,6 @@ def diff_functions(
             if len(fc) > _DIFF_DISASM_CACHE_MAX:
                 fc.popitem(last=False)
         prefix = _common_prefix_len(target_bytes, candidate_bytes)
-        prefix_insns = 0
         n_t_i = len(target_preformatted)
         while prefix_insns < n_t_i:
             t_a, t_s, _, _, _, _, _ = target_preformatted[prefix_insns]
@@ -2311,18 +2318,17 @@ def diff_functions(
                 suf = _common_suffix_len(target_bytes, candidate_bytes, prefix)
                 if suf >= 8:
                     resync_start = len(target_bytes) - suf
-            resync_idx = -1
             cand_append = cand_insns.append
             addr_get = target_addr_map.get if resync_start >= 0 else None
             for addr, size, mnem, op in md.disasm_lite(candidate_bytes[resume_off:], resume_off):
                 if addr_get is not None and addr >= resync_start:
                     hit_idx = addr_get(addr)
                     if hit_idx is not None:
-                        resync_idx = hit_idx
+                        full_resync_idx = hit_idx
                         break
                 cand_append((addr, size, mnem, op, candidate_bytes[addr : addr + size]))
-            if resync_idx >= 0:
-                cand_insns.extend(target_insns[resync_idx:])
+            if full_resync_idx >= 0:
+                cand_insns.extend(target_insns[full_resync_idx:])
 
     lazy_x86_norm = False
     if reloc_offsets is not None:
@@ -2391,37 +2397,40 @@ def diff_functions(
     max_insns = max(n_t_insns, n_c_insns)
     md_det_box_full: list[capstone.Cs | None] = [None]
     start_full_i = 0
+    end_full_i = max_insns
+    has_fast_suffix = False
     if (
         not has_invalid
         and not summary_only
         and target_preformatted is not None
         and disassembler is None
-        and prefix_insns > 0
-        and prefix_insns <= n_t_insns
-        and prefix_insns <= n_c_insns
         and not (reloc_offsets is not None and norm_target == norm_cand)
     ):
-        for i in range(prefix_insns):
-            _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
-            t_mnem_append(t_m)
-            c_mnem_append(t_m)
-            if t_bytes_hex:
-                t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-                c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-            else:
-                t_cell = None
-                c_cell = None
-            insn_append(
-                {
-                    "index": i,
-                    "match": "==",
-                    "target": t_cell,
-                    "candidate": c_cell,
-                }
-            )
-        exact_count = prefix_insns
-        start_full_i = prefix_insns
-    for i in range(start_full_i, max_insns):
+        if 0 < prefix_insns <= n_t_insns and prefix_insns <= n_c_insns:
+            for i in range(prefix_insns):
+                _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
+                t_mnem_append(t_m)
+                c_mnem_append(t_m)
+                if t_bytes_hex:
+                    t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+                    c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+                else:
+                    t_cell = None
+                    c_cell = None
+                insn_append(
+                    {
+                        "index": i,
+                        "match": "==",
+                        "target": t_cell,
+                        "candidate": c_cell,
+                    }
+                )
+            exact_count = prefix_insns
+            start_full_i = prefix_insns
+        if n_t_insns == n_c_insns and start_full_i <= full_resync_idx < max_insns:
+            end_full_i = full_resync_idx
+            has_fast_suffix = True
+    for i in range(start_full_i, end_full_i):
         t_bytes_hex = ""
         t_disasm = ""
         t_a = t_s = 0
@@ -2514,6 +2523,26 @@ def diff_functions(
                 "candidate": {"bytes": c_bytes_hex, "disasm": c_disasm} if c_bytes_hex else None,
             }
         )
+    if has_fast_suffix and target_preformatted is not None:
+        for i in range(end_full_i, max_insns):
+            _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
+            t_mnem_append(t_m)
+            c_mnem_append(t_m)
+            if t_bytes_hex:
+                t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+                c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
+            else:
+                t_cell = None
+                c_cell = None
+            insn_append(
+                {
+                    "index": i,
+                    "match": "==",
+                    "target": t_cell,
+                    "candidate": c_cell,
+                }
+            )
+        exact_count += max_insns - end_full_i
 
     payload: dict[str, Any] = {
         "target_size": len(target_bytes),
