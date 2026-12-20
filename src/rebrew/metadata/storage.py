@@ -312,7 +312,11 @@ def _lazy_sqlite_store(path: Path, root: Path) -> MetadataStore:
 
 
 def _is_builtin_sqlite_factory(factory: BackendFactory) -> bool:
-    return factory is _lazy_sqlite_store or factory is SqliteStore
+    if factory is _lazy_sqlite_store:
+        return True
+    if factory is TomlStore:
+        return False
+    return factory is SqliteStore
 
 
 def _select_store_for_root(
@@ -541,6 +545,7 @@ def named_documents_token(
     store: MetadataStore
     if (
         selected is not None
+        and type(selected) is not TomlStore
         and (
             type(selected) in (SqliteStore, PgsqlStore)
             or (
@@ -558,6 +563,8 @@ def named_documents_token(
         store = selected
     else:
         store = metadata_store(root / name, root=root)
+    if type(store) is TomlStore:
+        return None
     journal: tuple[object, ...] = ()
     if isinstance(store, RoutedStore):
         journal = metadata_fingerprint(root / JOURNAL_PATH)

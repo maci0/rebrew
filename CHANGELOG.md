@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 44 (output/public surface byte-identical): `metadata/storage.py` short-circuits `TomlStore` before touching lazy `SqliteStore`/`PgsqlStore`/`RoutedStore` imports, dropping warm `guild-copy` `rebrew lint --json` to **282.6 ms median / 273.5 ms min** (down from 293.9 ms W43 / 381.2 ms W37).
+
 - **Perf:** Wave 43 (output/public surface byte-identical): `utils.py` adds a zero-`rich` fast path in `untrusted_text` and `_LazyConsole._fast_print` for simple non-TTY stderr strings (preserving `patch.object(console, "print", ...)` semantics), so all 4 fast-path `--json` commands now run with `rich=False typer=False cli=False` (`data status --json` 160.7 to **129.7 ms / -19.3%**, `lint --json` 325.9 to **293.9 ms / -9.8%**, `coverage catalog --json` 853.4 to **764.2 ms / -10.4%**, `status --json` 559.0 to **544.9 ms**, RSS **-2.9 to -3.9 MiB** each); `naming.py` converts `tree` paths to `str` once across source and header scans and `source/discovery.py` hoists `os.sep`/`os.altsep`.
 
 ## [6.173.0] - 2026-12-20
