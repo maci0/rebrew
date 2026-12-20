@@ -58,69 +58,76 @@ def pair_data_operands(
     md = capstone_handle(cs_arch, cs_mode, detail=True)
     ins_a = list(md.disasm(code_a, va_a))
     ins_b = list(md.disasm(code_b, va_b))
+    len_a = len(code_a)
+    len_b = len(code_b)
     if (
         len(ins_a) != len(ins_b)
-        or sum(i.size for i in ins_a) != len(code_a)
-        or sum(i.size for i in ins_b) != len(code_b)
+        or sum(i.size for i in ins_a) != len_a
+        or sum(i.size for i in ins_b) != len_b
     ):
         raise ValueError("the two bodies decode to different instruction streams")
+    op_reg = x86.X86_OP_REG
+    op_mem = x86.X86_OP_MEM
+    op_imm = x86.X86_OP_IMM
+    grp_call = capstone.CS_GRP_CALL
+    grp_jump = capstone.CS_GRP_JUMP
+    grp_branch_rel = capstone.CS_GRP_BRANCH_RELATIVE
+    end_a = va_a + len_a
+    end_b = va_b + len_b
     out: list[OperandPair] = []
     calls: list[OperandPair] = []
     for ia, ib in zip(ins_a, ins_b, strict=True):
+        ops_a = ia.operands
+        ops_b = ib.operands
         if (
             ia.mnemonic != ib.mnemonic
             or ia.size != ib.size
             or ia.prefix != ib.prefix
             or ia.rex != ib.rex
-            or len(ia.operands) != len(ib.operands)
+            or len(ops_a) != len(ops_b)
         ):
             raise ValueError(
                 f"bodies differ at +0x{ia.address - va_a:x}: {ia.mnemonic} / {ib.mnemonic}"
             )
-        for oa, ob in zip(ia.operands, ib.operands, strict=True):
-            if oa.type != ob.type or oa.size != ob.size:
+        for oa, ob in zip(ops_a, ops_b, strict=True):
+            oa_type = oa.type
+            if oa_type != ob.type or oa.size != ob.size:
                 raise ValueError(f"bodies differ at +0x{ia.address - va_a:x}: operand kinds")
-            if oa.type == x86.X86_OP_REG:
+            if oa_type == op_reg:
                 if oa.reg != ob.reg:
                     raise ValueError(f"bodies differ at +0x{ia.address - va_a:x}: registers")
                 continue
-            if oa.type == x86.X86_OP_MEM:
-                if (oa.mem.segment, oa.mem.base, oa.mem.index, oa.mem.scale) != (
-                    ob.mem.segment,
-                    ob.mem.base,
-                    ob.mem.index,
-                    ob.mem.scale,
+            width, floating = 0, False
+            if oa_type == op_mem:
+                ma = oa.mem
+                mb = ob.mem
+                if (ma.segment, ma.base, ma.index, ma.scale) != (
+                    mb.segment,
+                    mb.base,
+                    mb.index,
+                    mb.scale,
                 ):
                     raise ValueError(f"bodies differ at +0x{ia.address - va_a:x}: addressing")
-                if oa.mem.base or oa.mem.index:
-                    if oa.mem.disp != ob.mem.disp:
+                if ma.base or ma.index:
+                    if ma.disp != mb.disp:
                         raise ValueError(f"bodies differ at +0x{ia.address - va_a:x}: displacement")
                     continue
-            width, floating = 0, False
-            if oa.type == x86.X86_OP_MEM and not (
-                oa.mem.base or oa.mem.index or ob.mem.base or ob.mem.index
-            ):
-                a, b = oa.mem.disp & 0xFFFFFFFF, ob.mem.disp & 0xFFFFFFFF
+                a, b = ma.disp & 0xFFFFFFFF, mb.disp & 0xFFFFFFFF
                 width, floating = oa.size, ia.mnemonic.startswith("f")
-            elif oa.type == x86.X86_OP_IMM:
-                if any(
-                    ia.group(group)
-                    for group in (
-                        capstone.CS_GRP_CALL,
-                        capstone.CS_GRP_JUMP,
-                        capstone.CS_GRP_BRANCH_RELATIVE,
-                    )
-                ):
+            elif oa_type == op_imm:
+                if ia.group(grp_call) or ia.group(grp_jump) or ia.group(grp_branch_rel):
                     # Relative control flow must retain its destination within the body.
-                    internal_a = va_a <= oa.imm < va_a + len(code_a)
-                    internal_b = va_b <= ob.imm < va_b + len(code_b)
+                    oa_imm = oa.imm
+                    ob_imm = ob.imm
+                    internal_a = va_a <= oa_imm < end_a
+                    internal_b = va_b <= ob_imm < end_b
                     if internal_a or internal_b:
-                        if not (internal_a and internal_b and oa.imm - va_a == ob.imm - va_b):
+                        if not (internal_a and internal_b and oa_imm - va_a == ob_imm - va_b):
                             raise ValueError(
                                 f"bodies differ at +0x{ia.address - va_a:x}: control flow"
                             )
                     else:
-                        calls.append(OperandPair(ia.address - va_a, oa.imm, ob.imm))
+                        calls.append(OperandPair(ia.address - va_a, oa_imm, ob_imm))
                     continue
                 a, b = oa.imm & 0xFFFFFFFF, ob.imm & 0xFFFFFFFF
             else:
@@ -133,29 +140,45 @@ def pair_data_operands(
 
 
 def _containing(
-    rows: dict[int, dict[str, Any]], starts: list[int], va: int
+    rows: dict[int, dict[str, Any]],
+    starts: list[int],
+    va: int,
+    ends: list[int] | None = None,
 ) -> tuple[int, dict[str, Any]] | None:
-
     i = bisect.bisect_right(starts, va) - 1
     if i < 0:
         return None
     start = starts[i]
+    if ends is not None:
+        return (start, rows[start]) if va < ends[i] else None
     row = rows[start]
     return (start, row) if va < start + _extent_size(row) else None
 
 
 def _extent_size(row: dict[str, Any]) -> int:
-    return max(try_parse_int(row.get("size")) or 1, 1)
+    raw = row.get("size")
+    if type(raw) is int:
+        return max(1, raw)
+    return max(try_parse_int(raw) or 1, 1)
+
+
+def _row_index_full(rows: dict[int, dict[str, Any]]) -> tuple[list[int], list[int], list[int]]:
+    """Sorted starts, exclusive ends, and prefix-max exclusive ends for *rows*."""
+    starts = sorted(rows)
+    ends: list[int] = []
+    prefix_max: list[int] = []
+    best = -1
+    for start in starts:
+        end = start + _extent_size(rows[start])
+        ends.append(end)
+        best = max(best, end)
+        prefix_max.append(best)
+    return starts, ends, prefix_max
 
 
 def _row_index(rows: dict[int, dict[str, Any]]) -> tuple[list[int], list[int]]:
     """Sorted starts and prefix-max exclusive ends for *rows*."""
-    starts = sorted(rows)
-    prefix_max: list[int] = []
-    best = -1
-    for start in starts:
-        best = max(best, start + _extent_size(rows[start]))
-        prefix_max.append(best)
+    starts, _ends, prefix_max = _row_index_full(rows)
     return starts, prefix_max
 
 
@@ -253,22 +276,25 @@ def plan_pairs(
     an access width becomes ``create-both``: the same ``g_<address in a>`` row in
     each target, sized from that width. Without evidence it stays ``unnamed``.
     """
-    starts_a, starts_b = sorted(rows_a), sorted(rows_b)
-    index_a = _row_index(rows_a)
-    index_b = _row_index(rows_b)
-    # Group accesses once: rescanning *pairs* per unique pair was O(n^2)
-    # even when *name_unnamed* never read the group.
-    by_address: dict[tuple[int, int], list[OperandPair]] = {}
-    for q in pairs:
-        by_address.setdefault((q.a, q.b), []).append(q)
+    starts_a, ends_a, pmax_a = _row_index_full(rows_a)
+    starts_b, ends_b, pmax_b = _row_index_full(rows_b)
+    index_a = (starts_a, pmax_a)
+    index_b = (starts_b, pmax_b)
+    # Group accesses only when name_unnamed needs them.
+    by_address: dict[tuple[int, int], list[OperandPair]] | None = None
+    if name_unnamed:
+        by_address = {}
+        for q in pairs:
+            by_address.setdefault((q.a, q.b), []).append(q)
     out: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     for p in pairs:
-        if (p.a, p.b) in seen:
+        pair_key = (p.a, p.b)
+        if pair_key in seen:
             continue
-        seen.add((p.a, p.b))
-        accesses = by_address[p.a, p.b]
-        ha, hb = _containing(rows_a, starts_a, p.a), _containing(rows_b, starts_b, p.b)
+        seen.add(pair_key)
+        ha = _containing(rows_a, starts_a, p.a, ends_a)
+        hb = _containing(rows_b, starts_b, p.b, ends_b)
         ha = ha if ha is not None and ha[1].get("name") else None
         hb = hb if hb is not None and hb[1].get("name") else None
         rec: dict[str, Any] = {"offset": p.offset, "a": f"0x{p.a:08x}", "b": f"0x{p.b:08x}"}
@@ -292,7 +318,11 @@ def plan_pairs(
             rec.update(a_row=f"0x{new_start:08x}", b_row=f"0x{hb[0]:08x}")
         else:
             rec["action"] = "unnamed"
-            row = _evidenced_row(f"g_{p.a:x}", accesses) if name_unnamed else None
+            row = (
+                _evidenced_row(f"g_{p.a:x}", by_address[pair_key])
+                if by_address is not None
+                else None
+            )
             if row is not None:
                 created_a = _create(row, "create-a", p.a, rows_a, sections_a, index_a)
                 created_b = _create(row, "create-b", p.b, rows_b, sections_b, index_b)
@@ -317,7 +347,11 @@ def plan_pairs(
 def _check_proposals(plan: list[dict[str, Any]]) -> None:
     """Reject all colliding proposals before any metadata or source is written."""
     for side in ("a", "b"):
-        proposed = [p for p in plan if p["action"] in ("create-" + side, "create-both")]
+        create_side = "create-" + side
+        row_key = side + "_row"
+        proposed = [p for p in plan if p["action"] in (create_side, "create-both")]
+        if len(proposed) < 2:
+            continue
         # Parse each range once and sweep in start order: only rows starting
         # before the current row ends can overlap it, so the scan is the
         # same overlapping pair set as the all-pairs check without its
@@ -325,8 +359,8 @@ def _check_proposals(plan: list[dict[str, Any]]) -> None:
         spans = sorted(
             (
                 (
-                    start := int(p[side + "_row"], 16),
-                    start + max(try_parse_int(p.get("size")) or 1, 1),
+                    start := int(p[row_key], 16),
+                    start + _extent_size(p),
                     p,
                 )
                 for p in proposed
@@ -336,12 +370,17 @@ def _check_proposals(plan: list[dict[str, Any]]) -> None:
         conflicts: set[int] = set()
         n_spans = len(spans)
         for i, (start, end, p) in enumerate(spans):
+            p_sig = (p.get("name"), p.get("size"), p.get("type"), p.get("kind"), p.get("section"))
             for j in range(i + 1, n_spans):
                 other, _other_end, q = spans[j]
                 if other >= end:
                     break
-                same = start == other and all(
-                    p.get(k) == q.get(k) for k in ("name", "size", "type", "kind", "section")
+                same = start == other and p_sig == (
+                    q.get("name"),
+                    q.get("size"),
+                    q.get("type"),
+                    q.get("kind"),
+                    q.get("section"),
                 )
                 if not same:
                     conflicts.update((id(p), id(q)))

@@ -121,17 +121,23 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
         chunk_end = min(base + _COMPARE_CHUNK_BYTES, stop)
         width = chunk_end - base
         ref = np.frombuffer(reference, dtype=np.uint8, count=width, offset=base)
+        if reference[base:chunk_end] == built[base:chunk_end]:
+            nz = int(np.count_nonzero(ref))
+            same += width
+            informative_same += nz
+            informative_compared += nz
+            continue
         bul = np.frombuffer(built, dtype=np.uint8, count=width, offset=base)
         # An equal pair is a match whether the reference byte is nonzero or
         # both sides are zero, so `same` is just the equal-byte count.
         equal = ref == bul
         informative = ref != 0
         same += int(np.count_nonzero(equal))
+        informative_compared += int(np.count_nonzero(informative))
         # Reuse the `informative` buffer for the conjunction instead of
         # allocating a third full-width temporary per chunk.
         informative &= equal
         informative_same += int(np.count_nonzero(informative))
-        informative_compared += int(np.count_nonzero(ref))
     return same, informative_same, informative_compared
 
 
@@ -206,10 +212,10 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
             # informative-compared.
             tail_from = max(a, built_len)
             if tail_from < b:
-                info_comp += (b - tail_from) - reference[tail_from:b].count(0)
+                info_comp += (b - tail_from) - reference.count(0, tail_from, b)
             interval_counts.append((same, info_same, info_comp))
         else:
-            interval_counts.append((0, 0, (b - a) - reference[a:b].count(0)))
+            interval_counts.append((0, 0, (b - a) - reference.count(0, a, b)))
 
     # Prefix sums over the ordered edges turn each window sum into two
     # index lookups instead of a scan over every interval: counts are

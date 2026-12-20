@@ -145,34 +145,60 @@ def link_providers(
         error_exit(str(exc), json_mode=json_output)
     scaffold_names = set(scaffold or ())
     selectors = symbols or []
-    # Compile each selector once; fnmatchcase re-translates the pattern (and
-    # clears its cache on first miss) for every match attempt, so the
-    # rows x selectors loop below is quadratic in regex translation.
-    selector_res = [re.compile(fnmatch_translate(pattern)) for pattern in selectors]
+    # Partition exact literals (O(1) dict lookup) from glob selectors (compiled
+    # once); fnmatchcase re-translates patterns on every call.
+    exact_selectors: dict[str, list[int]] = {}
+    glob_res: list[tuple[int, re.Pattern[str]]] = []
+    for idx, pattern in enumerate(selectors):
+        if "*" in pattern or "?" in pattern or "[" in pattern:
+            glob_res.append((idx, re.compile(fnmatch_translate(pattern))))
+        else:
+            exact_selectors.setdefault(pattern, []).append(idx)
     items = []
     matched_selectors: set[int] = set()
+    scaffold_count = 0
+    has_scaffold = bool(scaffold_names)
     for row in rows:
-        origin = row.object or (f"{row.library}:{row.member}" if row.library else "<common>")
-        basename = row.object.replace("\\", "/").rsplit("/", 1)[-1]
-        is_scaffold = basename in scaffold_names
+        is_scaffold = has_scaffold and (
+            (
+                row.object.rsplit("/", 1)[-1]
+                if "\\" not in row.object
+                else row.object.replace("\\", "/").rsplit("/", 1)[-1]
+            )
+            in scaffold_names
+        )
         selected = False
+        row_name = row.name
         if is_scaffold or not selectors:
             selected = True
             if selectors:
-                # A scaffold row still satisfies a selector it also matches.
-                for idx, pattern_re in enumerate(selector_res):
-                    if pattern_re.match(row.name):
+                # A scaffold row still satisfies every selector it matches.
+                exact_hits = exact_selectors.get(row_name)
+                if exact_hits is not None:
+                    matched_selectors.update(exact_hits)
+                for idx, pattern_re in glob_res:
+                    if pattern_re.match(row_name):
                         matched_selectors.add(idx)
         else:
-            for idx, pattern_re in enumerate(selector_res):
-                if pattern_re.match(row.name):
-                    matched_selectors.add(idx)
-                    selected = True
+            exact_hits = exact_selectors.get(row_name)
+            first_exact = exact_hits[0] if exact_hits is not None else None
+            matched_idx: int | None = first_exact
+            for idx, pattern_re in glob_res:
+                if first_exact is not None and idx > first_exact:
                     break
+                if pattern_re.match(row_name):
+                    matched_idx = idx
+                    break
+            if matched_idx is not None:
+                matched_selectors.add(matched_idx)
+                selected = True
         if selected:
+            origin = row.object or (f"{row.library}:{row.member}" if row.library else "<common>")
+            if is_scaffold:
+                scaffold_count += 1
             items.append(
                 {
-                    "symbol": row.name,
+                    "symbol": row_name,
                     "va": f"0x{row.va:x}",
                     "provider": origin,
                     "scaffold": is_scaffold,
@@ -182,7 +208,7 @@ def link_providers(
     report = {
         "items": items,
         "total": len(items),
-        "scaffold_symbols": sum(bool(row["scaffold"]) for row in items),
+        "scaffold_symbols": scaffold_count,
         "missing": missing,
     }
     if json_output:

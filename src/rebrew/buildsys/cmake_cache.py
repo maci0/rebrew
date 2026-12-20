@@ -140,13 +140,18 @@ def _ordinary_text(raw: bytes) -> bool:
     tree, _ = parse_c_source(mask_msvc_syntax(decoded))
     if tree.root_node.has_error:
         return False
+    if b"#" not in raw:
+        # Trigraphs (??) and digraphs (%:) were rejected above, so without '#'
+        # the AST cannot contain preproc_call or preproc_include nodes.
+        return not any(include_specs(decoded))
     specs = []
     nodes = [tree.root_node]
     while nodes:
         node = nodes.pop()
-        if node.type == "preproc_call":  # pragmas/imports and unknown directives
+        ntype = node.type
+        if ntype == "preproc_call":  # pragmas/imports and unknown directives
             return False
-        if node.type == "preproc_include":
+        if ntype == "preproc_include":
             path = node.child_by_field_name("path")
             if path is None or path.type not in {"string_literal", "system_lib_string"}:
                 return False
@@ -159,7 +164,10 @@ def _ordinary_text(raw: bytes) -> bool:
             if any(char in name for char in "/\\:") or name in {".", ".."}:
                 return False
             specs.append(("quote" if path.type == "string_literal" else "angle", name))
-        nodes.extend(reversed(node.named_children))
+        # Skip leaves and subtrees whose byte span contains no '#' (trigraphs
+        # and digraphs were already rejected above).
+        if node.named_child_count and raw.find(b"#", node.start_byte, node.end_byte) != -1:
+            nodes.extend(reversed(node.named_children))
     # AST/scanner disagreement (e.g. a comment between # and include) bypasses.
     return specs == list(include_specs(decoded))
 
@@ -188,7 +196,7 @@ def _snapshot(
     # MSVC also searches ancestors of nested quoted includes. The generic
     # resolver does not model that stack, so only leaf headers are admitted.
     if any(
-        list(include_specs(value.decode("utf-8", errors="surrogateescape")))
+        any(include_specs(value.decode("utf-8", errors="surrogateescape")))
         for value in contents.values()
     ):
         return None
