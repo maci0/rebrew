@@ -560,12 +560,18 @@ def refresh_detection_tables() -> dict[str, int]:
     }
 
 
+_processor_pack_cache: tuple[object, frozenset[str]] | None = None
+_bitness16_cache: tuple[object, tuple[str, ...]] | None = None
+_withdrawn_cache: tuple[object, frozenset[str]] | None = None
+
+
 def processor_pack_profiles() -> set[str]:
     """Registered MSVC profile names whose code generator is the Processor Pack.
 
     Read from the toolchain registry (``TOOLCHAINS``) so a future pack
     variant is covered without a second list to keep in sync.
     """
+    global _processor_pack_cache
     try:
         from rebrew.compiler.toolchain import TOOLCHAINS
     except Exception as exc:  # pragma: no cover - registry always importable
@@ -573,7 +579,12 @@ def processor_pack_profiles() -> set[str]:
             "toolchain registry unavailable (%s); pack profiles fall back to defaults", exc
         )
         return {"msvc-6.0-sp5-pp"}
-    return {str(name) for name in TOOLCHAINS if str(name).endswith("-pp")}
+    cached = _processor_pack_cache
+    if cached is not None and cached[0] is TOOLCHAINS:
+        return set(cached[1])
+    packs = frozenset(str(name) for name in TOOLCHAINS if str(name).endswith("-pp"))
+    _processor_pack_cache = (TOOLCHAINS, packs)
+    return set(packs)
 
 
 def bitness16_profiles() -> tuple[str, ...]:
@@ -583,13 +594,25 @@ def bitness16_profiles() -> tuple[str, ...]:
     declaring ``bits = 16`` (entry-point or ``REBREW_TOOLCHAIN_OVERLAY_DIR``
     TOML) is allowed on x86_16 targets instead of being flagged as a
     32/64-bit compiler."""
+    global _bitness16_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    return tuple(sorted(n for n, s in TOOLCHAINS.items() if s.bits == 16))
+    cached = _bitness16_cache
+    if cached is not None and cached[0] is TOOLCHAINS:
+        return cached[1]
+    profiles = tuple(sorted(n for n, s in TOOLCHAINS.items() if s.bits == 16))
+    _bitness16_cache = (TOOLCHAINS, profiles)
+    return profiles
 
 
 def withdrawn_profiles() -> frozenset[str]:
     """Profiles the toolchain registry withdrew: listed, never suggested."""
+    global _withdrawn_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
-    return frozenset(n for n, s in TOOLCHAINS.items() if s.withdrawn)
+    cached = _withdrawn_cache
+    if cached is not None and cached[0] is TOOLCHAINS:
+        return cached[1]
+    withdrawn = frozenset(n for n, s in TOOLCHAINS.items() if s.withdrawn)
+    _withdrawn_cache = (TOOLCHAINS, withdrawn)
+    return withdrawn

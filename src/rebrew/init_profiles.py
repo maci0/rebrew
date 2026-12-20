@@ -585,23 +585,8 @@ _profile_defaults_cache: tuple[object, dict[str, dict[str, str]]] | None = None
 _profile_defaults_lock = threading.Lock()
 
 
-def profile_defaults() -> dict[str, dict[str, str]]:
-    """Defaults for every known profile: :data:`COMPILER_DEFAULTS` merged
-    with registry-derived entries.
-
-    Any ``TOOLCHAINS`` name without a hand-written entry (a plugin
-    toolchain, or a future packaged profile) is synthesized from its spec
-    (flags style drives cflags, ``bits = 16`` drives the arch), so every
-    ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
-    The binary is detection-corrected at write time when it is in place, so
-    the synthesized format/arch only matter for empty projects.
-
-    The merge runs once per toolchain-registry generation (keyed by the
-    registry mapping's identity): 347 specs were re-synthesized on every
-    lookup, and wizard/init paths call this several times per command.
-    Callers that mutate the result would poison later callers, so each
-    call returns fresh inner dicts.
-    """
+def _profile_defaults_cached() -> dict[str, dict[str, str]]:
+    """Shared read-only defaults mapping for the current ``TOOLCHAINS`` generation."""
     global _profile_defaults_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
@@ -609,11 +594,11 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     # TOOLCHAINS generation only costs a correct re-merge.
     cached = _profile_defaults_cache
     if cached is not None and cached[0] is TOOLCHAINS:
-        return {name: dict(entry) for name, entry in cached[1].items()}
+        return cached[1]
     with _profile_defaults_lock:
         cached = _profile_defaults_cache
         if cached is not None and cached[0] is TOOLCHAINS:
-            return {name: dict(entry) for name, entry in cached[1].items()}
+            return cached[1]
         # Copy inner dicts: a shallow ``dict(COMPILER_DEFAULTS)`` would share
         # those entries with the module table, so a later in-place edit of a
         # packaged default would poison every cached lookup.
@@ -634,7 +619,27 @@ def profile_defaults() -> dict[str, dict[str, str]]:
                 "lang": "C99" if posix and not name.startswith("borland-") else "C89",
             }
         _profile_defaults_cache = (TOOLCHAINS, merged)
-        return {name: dict(entry) for name, entry in merged.items()}
+        return merged
+
+
+def profile_defaults() -> dict[str, dict[str, str]]:
+    """Defaults for every known profile: :data:`COMPILER_DEFAULTS` merged
+    with registry-derived entries.
+
+    Any ``TOOLCHAINS`` name without a hand-written entry (a plugin
+    toolchain, or a future packaged profile) is synthesized from its spec
+    (flags style drives cflags, ``bits = 16`` drives the arch), so every
+    ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
+    The binary is detection-corrected at write time when it is in place, so
+    the synthesized format/arch only matter for empty projects.
+
+    The merge runs once per toolchain-registry generation (keyed by the
+    registry mapping's identity): 347 specs were re-synthesized on every
+    lookup, and wizard/init paths call this several times per command.
+    Callers that mutate the result would poison later callers, so each
+    call returns fresh inner dicts.
+    """
+    return {name: dict(entry) for name, entry in _profile_defaults_cached().items()}
 
 
 def profile_hint(answer: str) -> str:
@@ -646,7 +651,7 @@ def profile_hint(answer: str) -> str:
     """
     import difflib
 
-    names = sorted(profile_defaults())
+    names = sorted(_profile_defaults_cached())
     typed = answer.strip().lower()
     prefix = [name for name in names if typed and name.startswith(typed)]
     if prefix:
@@ -741,6 +746,10 @@ PROFILE_FAMILIES: dict[str, frozenset[str]] = {
 }
 
 
+_profile_families_cache: tuple[object, object, dict[str, frozenset[str]]] | None = None
+_profile_families_lock = threading.Lock()
+
+
 def profile_families() -> dict[str, frozenset[str]]:
     """Expected detection families per profile: the packaged table plus the
     registry.
@@ -752,25 +761,38 @@ def profile_families() -> dict[str, frozenset[str]]:
     uncovered profile otherwise skips the alignment warning entirely, silently
     onboarding the wrong compiler.
     """
+    global _profile_families_cache
     # One reference per registry: `from ... import TOOLCHAINS` would pin a
     # generation and pair it with the compat table of another.
+    from rebrew import toolchain_detect
     from rebrew.compiler.toolchain import registry_snapshot
-    from rebrew.toolchain_detect import detection_tables
 
     toolchains, _origins = registry_snapshot()
-    compat = detection_tables().profile_compat
-    merged = dict(PROFILE_FAMILIES)
-    compat_of: dict[str, set[str]] = {}
-    for family, profiles in compat.items():
-        if not profiles:
-            continue
-        for p in profiles:
-            compat_of.setdefault(p, set()).add(family)
-    for name, spec in toolchains.items():
-        if name in merged:
-            continue
-        merged[name] = frozenset(compat_of.get(name, set()) | {spec.family})
-    return merged
+    tables_ref = toolchain_detect.DETECTION_TABLES
+    cached = _profile_families_cache
+    if cached is not None and cached[0] is toolchains and cached[1] is tables_ref:
+        return dict(cached[2])
+    with _profile_families_lock:
+        cached = _profile_families_cache
+        if cached is not None and cached[0] is toolchains and cached[1] is tables_ref:
+            return dict(cached[2])
+        compat = toolchain_detect.detection_tables().profile_compat
+        merged = dict(PROFILE_FAMILIES)
+        compat_of: dict[str, set[str]] = {}
+        for family, profiles in compat.items():
+            if not profiles:
+                continue
+            for p in profiles:
+                compat_of.setdefault(p, set()).add(family)
+        for name, spec in toolchains.items():
+            if name in merged:
+                continue
+            compat_fams = compat_of.get(name)
+            merged[name] = (
+                frozenset((*compat_fams, spec.family)) if compat_fams else frozenset((spec.family,))
+            )
+        _profile_families_cache = (toolchains, tables_ref, merged)
+        return dict(merged)
 
 
 #: Opposite profile to suggest when the detection contradicts the choice.

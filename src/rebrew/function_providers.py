@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 lazy import os
-lazy from collections import Counter
 lazy from collections.abc import Mapping, Sequence
 lazy from collections.abc import Set as AbstractSet
 lazy from dataclasses import replace
@@ -13,12 +12,14 @@ lazy from typing import Any
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.bindings import DATA_KINDS, SourceBinding
 lazy from rebrew.metadata.functions import (
+    apply_metadata_entry,
     identity_file,
     load_metadata,
     stored_file_matches,
     validate_identity_file,
 )
-lazy from rebrew.source.discovery import contained_path, fold_suffix, source_roots
+lazy from rebrew.source.discovery import contained_path, source_roots
+lazy from rebrew.source.discovery import fold_suffix as fold_suffix
 lazy from rebrew.utils import (
     fold_ident,
     preset_module_key,
@@ -38,23 +39,40 @@ def select_source_bindings(
     Without a managed provider, preserve the first source before headers.
     Both compile selection and operand catalogs must use this same decision.
     """
+    seen_vas: set[int] = set()
+    dup_vas: set[int] = set()
+    for entry in entries:
+        if entry.kind not in DATA_KINDS:
+            va = entry.va
+            if va in seen_vas:
+                dup_vas.add(va)
+            else:
+                seen_vas.add(va)
+
+    if not dup_vas:
+        # No duplicate function VAs: skip loading metadata, resolving source roots,
+        # and building the managed lookup table.
+        selected = sorted(
+            entries, key=lambda entry: (entry.va, _is_header_path(getattr(entry, "filepath", "")))
+        )
+        return selected, []
+
     metadata_dir = getattr(cfg, "metadata_dir", None)
-    # preset_module_key is lru-cached in utils; roots are resolved once so
-    # rank() does not re-walk source_roots for every duplicate VA.
+    # Only index managed rows for VAs that actually need duplicate disambiguation.
     managed = {
         (preset_module_key(module), va): row
         for (module, va), row in (
             load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
         ).items()
+        if va in dup_vas
     }
-    counts = Counter(entry.va for entry in entries if entry.kind not in DATA_KINDS)
     default_module = target_module(cfg)
     roots = source_roots(cfg)
 
     def rank(entry: SourceBinding) -> tuple[int, bool, bool, bool, bool]:
         """Resolve source paths only when a duplicate needs disambiguation."""
         filepath = getattr(entry, "filepath", "")
-        if entry.kind in DATA_KINDS or counts[entry.va] < 2:
+        if entry.kind in DATA_KINDS or entry.va not in dup_vas:
             return entry.va, False, False, False, _is_header_path(filepath)
         row = managed.get((preset_module_key(entry.module or default_module), entry.va), {})
         path = contained_path(roots, filepath)
@@ -71,7 +89,7 @@ def select_source_bindings(
             _is_header_path(filepath),
         )
 
-    selected: list[SourceBinding] = []
+    selected = []
     kept: dict[int, SourceBinding] = {}
     duplicates: list[tuple[int, str, str]] = []
     for entry in sorted(entries, key=rank):
@@ -122,21 +140,24 @@ def bind_compiled_source(
     )
 
 
-_COMPILED_SUFFIXES = {".c", ".cpp", ".cc", ".cxx"}
+_COMPILED_SUFFIXES = frozenset({".c", ".cpp", ".cc", ".cxx"})
 
 
 def compiled_suffix(stored: str) -> bool:
     """True when *stored* is a compiled C/C++ identity path (``.c``/``.cpp``/…)."""
     dot = stored.rfind(".")
-    return dot >= 0 and fold_suffix(stored[dot:]) in _COMPILED_SUFFIXES
+    if dot < 0:
+        return False
+    suffix = stored[dot:]
+    # No non-ASCII code point casefolds to ASCII c/p/x, so lower() matches fold_suffix().
+    return suffix in _COMPILED_SUFFIXES or suffix.lower() in _COMPILED_SUFFIXES
 
 
 def _is_header_path(filepath: str) -> bool:
     """True when *filepath*'s final suffix is ``.h`` (``Path.suffix`` rules, no ``Path``)."""
-    name = filepath.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-    dot = name.rfind(".")
-    # ``dot > 0`` matches ``Path("foo.h").suffix`` and rejects ``Path(".h").suffix == ""``.
-    return dot > 0 and fold_suffix(name[dot:]) == ".h"
+    # No non-ASCII code point casefolds to ASCII 'h'; len > 2 and prev char not a
+    # separator matches ``Path("foo.h").suffix == ".h"`` and rejects ``.h`` / ``a/.h``.
+    return len(filepath) > 2 and filepath.endswith((".h", ".H")) and filepath[-3] not in "/\\"
 
 
 def _parent_is_real(parent: str, cache: dict[str, bool]) -> bool:
@@ -285,10 +306,6 @@ def compiled_source_annotations(
     The source can sit outside reversed_dir; missing sources remain candidates.
     Pass *skip_vas* to omit VAs already bound from in-tree sources.
     """
-    from rebrew.config import target_module
-    from rebrew.metadata.functions import apply_metadata_entry, load_metadata
-    from rebrew.utils import preset_module_key
-
     if metadata is None:
         metadata_dir = getattr(cfg, "metadata_dir", None)
         if metadata_dir is None:
@@ -300,10 +317,15 @@ def compiled_source_annotations(
     )
     filepath_cache: dict[tuple[bool, str], str] = {}
     results: list[SourceBinding] = []
+    last_module: str | None = None
+    last_module_ok = False
     for (module, va), entry in metadata.items():
         if skip_vas is not None and va in skip_vas:
             continue
-        if preset_module_key(module) != target_module_name:
+        if module != last_module:
+            last_module = module
+            last_module_ok = preset_module_key(module) == target_module_name
+        if not last_module_ok:
             continue
         kind = entry.get("kind")
         if kind not in {"FUNCTION", "LIBRARY"}:
@@ -311,7 +333,9 @@ def compiled_source_annotations(
         stored = entry.get("file") or ""
         if not isinstance(stored, str):
             stored = str(stored)
-        if not compiled_suffix(stored):
+        cache_key = (kind == "LIBRARY", stored)
+        cached_rel = filepath_cache.get(cache_key)
+        if cached_rel is None and not compiled_suffix(stored):
             continue
         annotation = SourceBinding(
             module=module,
@@ -321,8 +345,6 @@ def compiled_source_annotations(
             kind=str(kind),
         )
         apply_metadata_entry(annotation, entry, include_evidence=include_evidence)
-        cache_key = (kind == "LIBRARY", stored)
-        cached_rel = filepath_cache.get(cache_key)
         if cached_rel is not None:
             annotation.filepath = cached_rel
             annotation.symbol = str(entry.get("symbol") or annotation.symbol)
@@ -388,6 +410,8 @@ def resolve_library_providers(
                     (symbol.library, symbol.member, symbol.object)
                 )
     empty_matches: set[tuple[str, str, str]] = set()
+    link_map_str = str(link_map)
+    lib_prebuilt_cache: dict[str, bool] = {}
     for va, row in rows.items():
         if row["provider"] == "compiled":
             continue
@@ -399,6 +423,10 @@ def resolve_library_providers(
         matches = left | right if left and right else left or right or empty_matches
         if len(matches) == 1:
             library, member, _ = next(iter(matches))
-            if fold_ident(PureWindowsPath(library).stem) in prebuilt_archives:
-                row.update(provider="prebuilt", library=library, member=member, map=str(link_map))
+            is_prebuilt = lib_prebuilt_cache.get(library)
+            if is_prebuilt is None:
+                is_prebuilt = fold_ident(PureWindowsPath(library).stem) in prebuilt_archives
+                lib_prebuilt_cache[library] = is_prebuilt
+            if is_prebuilt:
+                row.update(provider="prebuilt", library=library, member=member, map=link_map_str)
     return [rows[va] for va in sorted(rows)]

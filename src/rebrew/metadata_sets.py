@@ -84,9 +84,33 @@ def _store(root: Path, backend: str, relative: str) -> MetadataStore:
     return metadata_store(root / relative, backend=backend, root=root)
 
 
+_MANAGED_NAMES: frozenset[str] | None = None
+_SQLITE_FOREIGN_NAMES: frozenset[str] | None = None
+
+
+def _managed_names() -> frozenset[str]:
+    global _MANAGED_NAMES
+    names = _MANAGED_NAMES
+    if names is None:
+        names = managed_metadata_filenames()
+        _MANAGED_NAMES = names
+    return names
+
+
+def _sqlite_foreign_names() -> frozenset[str]:
+    global _SQLITE_FOREIGN_NAMES
+    names = _SQLITE_FOREIGN_NAMES
+    if names is None:
+        names = frozenset(
+            {DATABASE_FILENAME} | {DATABASE_FILENAME + suffix for suffix in _SQLITE_SIDECARS}
+        )
+        _SQLITE_FOREIGN_NAMES = names
+    return names
+
+
 def _is_toml_metadata(name: str, parent_name: str, suffix: str) -> bool:
     """A TOML store file or one of its ``.d`` drop-ins, by bare name parts."""
-    names = _MANAGED_NAMES
+    names = _managed_names()
     if name in names:
         return True
     if fold_suffix(suffix) != ".toml" or fold_suffix(parent_name) != ".d":
@@ -94,12 +118,6 @@ def _is_toml_metadata(name: str, parent_name: str, suffix: str) -> bool:
     # Parent ``rebrew-functions.d`` -> collection stem ``rebrew-functions.toml``.
     stem = parent_name[:-2] if parent_name.endswith(".d") else parent_name[:-1]
     return f"{stem}.toml" in names
-
-
-_MANAGED_NAMES = managed_metadata_filenames()
-_SQLITE_FOREIGN_NAMES = frozenset(
-    {DATABASE_FILENAME} | {DATABASE_FILENAME + suffix for suffix in _SQLITE_SIDECARS}
-)
 
 
 def _refuse_foreign(root: Path, backend: str) -> None:
@@ -110,24 +128,47 @@ def _refuse_foreign(root: Path, backend: str) -> None:
     tree before the first check.
     """
     root_str = os.fspath(root)
-    is_toml = backend == "toml"
-    for dirpath, _dirs, files in os.walk(root_str):
-        for name in files:
-            if is_toml:
-                if name not in _SQLITE_FOREIGN_NAMES:
+    if backend == "toml":
+        sqlite_names = _sqlite_foreign_names()
+        for dirpath, _dirs, files in os.walk(root_str):
+            for name in files:
+                if name not in sqlite_names:
                     continue
                 relative = Path(dirpath, name).relative_to(root).as_posix()
                 raise MetadataSetError(
                     f"{relative} is not read by this project's {backend} metadata"
                 )
-            parent_name = Path(dirpath).name
-            suffix = Path(name).suffix
-            rel_dir = Path(dirpath).relative_to(root).as_posix()
-            relative = name if rel_dir == "." else f"{rel_dir}/{name}"
-            if relative == STATE_PATH or _is_toml_metadata(name, parent_name, suffix):
+        return
+    managed_names = _managed_names()
+    state_path = STATE_PATH
+    if "/" in state_path:
+        state_dir, state_name = state_path.rsplit("/", 1)
+    else:
+        state_dir, state_name = ".", state_path
+    for dirpath, _dirs, files in os.walk(root_str):
+        if not files:
+            continue
+        dir_path = Path(dirpath)
+        parent_name = dir_path.name
+        rel_dir = dir_path.relative_to(root).as_posix()
+        is_state_dir = rel_dir == state_dir
+        d_parent_managed = False
+        if fold_suffix(parent_name) == ".d":
+            stem = parent_name[:-2] if parent_name.endswith(".d") else parent_name[:-1]
+            d_parent_managed = f"{stem}.toml" in managed_names
+        for name in files:
+            if name in managed_names or (is_state_dir and name == state_name):
+                relative = name if rel_dir == "." else f"{rel_dir}/{name}"
                 raise MetadataSetError(
                     f"{relative} is not read by this project's {backend} metadata"
                 )
+            if d_parent_managed:
+                dot = name.rfind(".")
+                if dot > 0 and name[dot:].lower() == ".toml":
+                    relative = name if rel_dir == "." else f"{rel_dir}/{name}"
+                    raise MetadataSetError(
+                        f"{relative} is not read by this project's {backend} metadata"
+                    )
 
 
 def _toml_document_stores(root: Path) -> list[tuple[str, MetadataStore]]:
@@ -201,18 +242,20 @@ def describe_metadata(
             documents = _logical_digests(root, backend)
             # The SQLite bulk reader already parsed every document to validate
             # the isolated database.
+            files = _physical_files(root, backend, documents)
         else:
             documents = {}
+            files = []
             for relative, store in _toml_document_stores(root):
                 digest = store.digest()
                 if digest is None:
                     continue
                 documents[relative] = digest
                 fragments = toml_fragment_paths(store)
+                files.extend(fragments)
                 if len(fragments) == 1:
                     single_file_doc[fragments[0].relative_to(root).as_posix()] = digest
                 store.read(f"{relative} metadata")
-        files = _physical_files(root, backend, documents)
     except (OSError, ValueError) as exc:
         raise MetadataSetError(str(exc)) from exc
     entries: list[dict[str, str]] = []
@@ -277,10 +320,15 @@ def _json_value(value: Any) -> Any:
 def _records(path: str, document: dict[str, Any]) -> dict[tuple[str, ...], dict[str, Any]]:
     """The document's records by key path; its top-level scalars are the empty key."""
     records: dict[tuple[str, ...], dict[str, Any]] = {}
-    scalars = {key: value for key, value in document.items() if not isinstance(value, dict)}
+    scalars: dict[str, Any] = {}
+    tables: dict[str, Any] = {}
+    for key, value in document.items():
+        if isinstance(value, dict):
+            tables[key] = value
+        else:
+            scalars[key] = value
     if scalars:
         records[()] = scalars
-    tables = {key: value for key, value in document.items() if isinstance(value, dict)}
     try:
         for keys, value in metadata_records(tables, Path(path)):
             records[keys] = value if isinstance(value, dict) else {"": value}
@@ -296,12 +344,17 @@ def diff_metadata(before: Path, after: Path) -> list[dict[str, Any]]:
     for document in sorted(old.keys() | new.keys(), key=_utf8):
         old_records = _records(document, old.get(document, {}))
         new_records = _records(document, new.get(document, {}))
-        for key in sorted(
-            old_records.keys() | new_records.keys(), key=lambda keys: [_utf8(k) for k in keys]
-        ):
+        diff_keys = [
+            key
+            for key in old_records.keys() | new_records.keys()
+            if old_records.get(key) != new_records.get(key)
+        ]
+        if not diff_keys:
+            continue
+        diff_keys.sort(key=lambda keys: [_utf8(k) for k in keys])
+        store_kind = STORE_KINDS[Path(document).name]
+        for key in diff_keys:
             was, now = old_records.get(key), new_records.get(key)
-            if was == now:
-                continue
             was_fields, now_fields = was or {}, now or {}
             fields = [
                 {
@@ -318,7 +371,7 @@ def diff_metadata(before: Path, after: Path) -> list[dict[str, Any]]:
             changes.append(
                 {
                     "document": document,
-                    "store": STORE_KINDS[Path(document).name],
+                    "store": store_kind,
                     "key": list(key),
                     "module": address[0] if address else "",
                     "va": address[1] if address else None,

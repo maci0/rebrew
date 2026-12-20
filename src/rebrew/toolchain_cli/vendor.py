@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+lazy import re
 lazy import shutil
 lazy import time
 lazy from collections.abc import Callable
@@ -102,14 +103,22 @@ TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES = frozenset(
 )
 
 
+_TOOLCHAIN_DOWNLOAD_HOST_DOT_SUFFIXES: tuple[str, ...] = tuple(
+    "." + suffix for suffix in TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES
+)
+
+
+def _is_trusted_folded_host(host: str) -> bool:
+    return host in TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES or host.endswith(
+        _TOOLCHAIN_DOWNLOAD_HOST_DOT_SUFFIXES
+    )
+
+
 def trusted_toolchain_download_host(hostname: str | None) -> bool:
     """True when *hostname* is exactly an allow-listed suffix or a subdomain."""
     if not hostname:
         return False
-    host = fold_host(hostname)
-    return any(
-        host == suffix or host.endswith("." + suffix) for suffix in TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES
-    )
+    return _is_trusted_folded_host(fold_host(hostname))
 
 
 def trusted_toolchain_download_url(url: str) -> str:
@@ -121,13 +130,19 @@ def trusted_toolchain_download_url(url: str) -> str:
     """
     from urllib.parse import urlparse
 
-    parsed = urlparse(url.strip())
-    host = fold_host(parsed.hostname or "")
-    if parsed.scheme != "https" or not trusted_toolchain_download_host(host) or not parsed.path:
+    stripped = url.strip()
+    parsed = urlparse(stripped)
+    hostname = parsed.hostname
+    if (
+        parsed.scheme != "https"
+        or not hostname
+        or not _is_trusted_folded_host(fold_host(hostname))
+        or not parsed.path
+    ):
         raise ToolchainError(
             f"toolchain download URL is not a trusted https host: {url!r}", kind="validation"
         )
-    return url.strip()
+    return stripped
 
 
 def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) -> None:
@@ -210,6 +225,23 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
     while a member is open) would desynchronize this check from the member
     7z actually extracts. Both shapes refuse the whole listing.
     """
+    archive_str = str(archive) if archive is not None else None
+    control_char_search = re.compile(r"[\x00-\x1f\x7f]").search
+    # When *dest_root* is already resolved and empty (or absent), no member can
+    # traverse a pre-existing symlink, so resolving it is guaranteed to stay
+    # under *dest_root*. A non-empty root keeps the per-entry resolve: name
+    # matching is case- and normalization-sensitive on some filesystems.
+    existing_top: frozenset[str] | None
+    if dest_root.resolve() == dest_root:
+        try:
+            existing_top = frozenset() if next(dest_root.iterdir(), None) is None else None
+        except FileNotFoundError:
+            existing_top = frozenset()
+        except OSError:
+            existing_top = None
+    else:
+        existing_top = None
+
     path: str | None = None
     attrs: str | None = None
 
@@ -217,11 +249,11 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
         if current_path is None:
             return
         # `7z l` opens with the archive's own path (often absolute); skip it.
-        if archive is not None and current_path == str(archive):
+        if archive_str is not None and current_path == archive_str:
             return
         if "\x00" in current_path:
             raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}", kind="validation")
-        name = current_path.replace("\\", "/")
+        name = current_path if "\\" not in current_path else current_path.replace("\\", "/")
         if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
             raise ToolchainError(
                 f"refusing absolute 7z member: {current_path!r}", kind="validation"
@@ -229,7 +261,11 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
         parts = [part for part in name.split("/") if part not in ("", ".")]
         if ".." in parts:
             raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}", kind="validation")
-        if parts and not (dest_root / Path(*parts)).resolve().is_relative_to(dest_root):
+        if (
+            parts
+            and existing_top is None
+            and not (dest_root / Path(*parts)).resolve().is_relative_to(dest_root)
+        ):
             raise ToolchainError(f"refusing 7z member escape: {current_path!r}", kind="validation")
         # 7z attributes: D=directory, l=symbolic link; a symlink entry would
         # let later file entries (even contained names) write through it.
@@ -240,7 +276,7 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
         if line.startswith("Path = "):
             _flush(path, attrs)
             path, attrs = line.removeprefix("Path = "), None
-            if any(ord(char) < 32 or ord(char) == 127 for char in path):
+            if control_char_search(path) is not None:
                 raise ToolchainError(
                     f"refusing 7z member with control character: {path!r}", kind="validation"
                 )
