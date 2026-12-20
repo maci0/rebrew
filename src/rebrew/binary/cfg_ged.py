@@ -269,10 +269,26 @@ _X86_CHUNK_RE = re.compile(
     _X86_NON_TERM_PAT + rb"*" + _X86_TERM_PAT + rb"|" + _X86_NON_TERM_PAT + rb"+\Z",
     re.DOTALL,
 )
+#: General 2-byte non-terminating x86-32 payload for closed ``jcc +2`` super-chunks.
+_X86_NT2_PAT = (
+    rb"(?:[\x40-\x5f\x90\xc9]{2}"
+    rb"|[\x00-\x03\x08-\x0b\x20-\x23\x28-\x2b\x30-\x33\x38-\x3b\x84\x85\x88-\x8b][\xc0-\xff]"
+    rb"|\x6a.)"
+)
+_X86_SUPER_CHUNK_RE = re.compile(
+    _X86_NON_TERM_PAT + rb"*[\x70-\x7f]\x02" + _X86_NT2_PAT + rb"|" + _X86_CHUNK_RE.pattern,
+    re.DOTALL,
+)
 
 #: Bounded cache of pure chunk geometry: ``chunk_bytes -> (clen, rel_target, tkind, bounds)``.
 _CHUNK_INFO_CACHE: dict[bytes, tuple[int, int | None, int, frozenset[int]]] = {}
 _CHUNK_INFO_CACHE_MAX = 4096
+
+#: Bounded cache of super-chunk geometry: ``chunk -> (clen, rel_target, tkind, bounds, split_off)``.
+#: When ``split_off > 0``, *chunk* is a verified closed ``jcc +2`` diamond whose
+#: first block is ``chunk[:split_off]`` and whose 2-byte fallthrough block is ``chunk[split_off:]``.
+_SUPER_INFO_CACHE: dict[bytes, tuple[int, int | None, int, frozenset[int], int]] = {}
+_SUPER_INFO_CACHE_MAX = 4096
 
 #: Bounded cache of pure block histograms: ``raw_blk -> (icnt, hkey, (hist, norm))``.
 _BLK_HIST_CACHE: dict[bytes, tuple[int, Any, tuple[dict[str, int], float]]] = {}
@@ -334,6 +350,52 @@ def _chunk_info_x86_32(chunk: bytes) -> tuple[int, int | None, int, frozenset[in
         _CHUNK_INFO_CACHE.clear()
     _CHUNK_INFO_CACHE[chunk] = info
     return info
+
+
+def _super_chunk_info_x86_32(
+    chunk: bytes,
+) -> tuple[int, int | None, int, frozenset[int], int]:
+    """Decode super-chunk geometry, returning ``split_off > 0`` for verified ``jcc +2`` diamonds."""
+    hit = _SUPER_INFO_CACHE.get(chunk)
+    if hit is not None:
+        return hit
+    fast_kind = _X86_FAST_KIND
+    clen = len(chunk)
+    p = 0
+    split_off = 0
+    while p < clen:
+        k = fast_kind[chunk[p]]
+        if k == 4 and p + 4 == clen and chunk[p + 1] == 2:
+            # Verify the trailing 2 bytes are non-terminating instructions.
+            k2 = fast_kind[chunk[p + 2]]
+            if (k2 == 1 and fast_kind[chunk[p + 3]] == 1) or k2 in {3, 7}:
+                split_off = p + 2
+                break
+        if k in {1, 2}:
+            p += 1
+        elif k in {3, 4, 5, 7}:
+            p += 2
+        elif k in {6, 9}:
+            p += 3
+        elif k in {8, 10}:
+            p += 5
+        else:
+            p += 6
+    if split_off:
+        sinfo: tuple[int, int | None, int, frozenset[int], int] = (
+            clen,
+            None,
+            0,
+            frozenset(),
+            split_off,
+        )
+    else:
+        clen_i, rt_i, tk_i, bnds_i = _chunk_info_x86_32(chunk)
+        sinfo = (clen_i, rt_i, tk_i, bnds_i, 0)
+    if len(_SUPER_INFO_CACHE) >= _SUPER_INFO_CACHE_MAX:
+        _SUPER_INFO_CACHE.clear()
+    _SUPER_INFO_CACHE[chunk] = sinfo
+    return sinfo
 
 
 def _decode_fast_slice(chunk: bytes) -> list[str]:
@@ -432,8 +494,8 @@ def _segment_fast_x86_32_sim(
     n = len(code)
     if n < 64:
         return None
-    chunks = _X86_CHUNK_RE.findall(code)
     cinfo_get = _CHUNK_INFO_CACHE.get
+    sinfo_get = _SUPER_INFO_CACHE.get
     bhist_get = _BLK_HIST_CACHE.get
 
     # Single-pass fast path for va == 0 with non-overlapping forward jumps:
@@ -442,6 +504,7 @@ def _segment_fast_x86_32_sim(
         (collect_members and not collect_group_of and not collect_sizes and want_edge_set)
         or (collect_group_of and collect_sizes and not collect_members)
     ):
+        super_chunks = _X86_SUPER_CHUNK_RE.findall(code)
         shift = _EDGE_SHIFT
         blk_cache_1: dict[bytes, tuple[int, int]] = {}
         blk_get_1 = blk_cache_1.get
@@ -490,10 +553,16 @@ def _segment_fast_x86_32_sim(
             rt1: int | None = None
             tk1 = 0
             bnds1: frozenset[int] = frozenset()
+            soff1 = 0
             pclen1 = 0
             prt1: int | None = None
             ptk1 = 0
             pbnds1: frozenset[int] = frozenset()
+            psoff1 = 0
+            last_dc = b""
+            d_ic = 0
+            d_gm1: Any = None
+            d_gm2: Any = None
             last_uc = b""
             prev_uc = b""
             last_ic = 0
@@ -508,9 +577,20 @@ def _segment_fast_x86_32_sim(
             p_bi = -1
             p_off = -1
             p_tk = 0
+            carry = b""
             ok_1pass = True
 
-            for ch in chunks:
+            sc_idx = 0
+            n_sc = len(super_chunks)
+            edge_step = (2 << shift) | 2
+            one_shift = 1 << shift
+            el_extend = edge_list_1.extend
+            while sc_idx < n_sc:
+                ch = super_chunks[sc_idx]
+                sc_idx += 1
+                if carry:
+                    ch = carry + ch
+                    carry = b""
                 if ch != last_c:
                     if ch == prev_c:
                         last_c, prev_c = prev_c, last_c
@@ -518,15 +598,101 @@ def _segment_fast_x86_32_sim(
                         rt1, prt1 = prt1, rt1
                         tk1, ptk1 = ptk1, tk1
                         bnds1, pbnds1 = pbnds1, bnds1
+                        soff1, psoff1 = psoff1, soff1
                     else:
-                        info1 = cinfo_get(ch)
-                        if info1 is None:
-                            info1 = _chunk_info_x86_32(ch)
+                        sinfo1 = sinfo_get(ch)
+                        if sinfo1 is None:
+                            sinfo1 = _super_chunk_info_x86_32(ch)
                         prev_c = last_c
-                        pclen1, prt1, ptk1, pbnds1 = clen1, rt1, tk1, bnds1
-                        clen1, rt1, tk1, bnds1 = info1
+                        pclen1, prt1, ptk1, pbnds1, psoff1 = clen1, rt1, tk1, bnds1, soff1
+                        clen1, rt1, tk1, bnds1, soff1 = sinfo1
                         last_c = ch
                 end1 = pos1 + clen1
+                if soff1:
+                    if end1 < 10:
+                        if p_bi >= 0 or end1 >= n:
+                            ok_1pass = False
+                            break
+                        h0, g0 = _reg_cand(ch[:soff1])
+                        member_appends_1[g0](bi1)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                        total1 += h0
+                        bi1 += 1
+                        pos1 += soff1
+                        carry = ch[soff1:]
+                        continue
+                    if p_bi >= 0:
+                        if p_off < end1:
+                            rel1 = p_off - pos1
+                            if rel1 == 0:
+                                el_app_1((p_bi << shift) | bi1)
+                            elif rel1 == soff1:
+                                el_app_1((p_bi << shift) | (bi1 + 1))
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                            else:
+                                ok_1pass = False
+                                break
+                            p_bi = -1
+                        else:
+                            ok_1pass = False
+                            break
+                    if ch != last_dc:
+                        sk = (ch, soff1)
+                        sc = split_get_1(sk)
+                        if sc is None:
+                            sic1, sg1 = _reg_cand(ch[:soff1])
+                            sic2, sg2 = _reg_cand(ch[soff1:])
+                            sc = (sic1, sg1, sic2, sg2)
+                            split_cache_1[sk] = sc
+                        else:
+                            sic1, sg1, sic2, sg2 = sc
+                        d_ic = sic1 + sic2
+                        d_gm1 = member_appends_1[sg1]
+                        d_gm2 = member_appends_1[sg2]
+                        d_m1 = members_1[sg1]
+                        d_m2 = members_1[sg2]
+                        last_dc = ch
+                    if end1 < n:
+                        run_k = 1
+                        run_end = end1
+                        while sc_idx < n_sc and super_chunks[sc_idx] == ch and run_end + clen1 < n:
+                            sc_idx += 1
+                            run_k += 1
+                            run_end += clen1
+                        if run_k > 1:
+                            b_end = bi1 + 2 * run_k
+                            d_m1.extend(range(bi1, b_end, 2))
+                            d_m2.extend(range(bi1 + 1, b_end, 2))
+                            base_e = (bi1 << shift) | bi1
+                            span_e = run_k * edge_step
+                            el_extend(range(base_e + 1, base_e + 1 + span_e, edge_step))
+                            el_extend(range(base_e + 2, base_e + 2 + span_e, edge_step))
+                            el_extend(
+                                range(
+                                    base_e + one_shift + 2,
+                                    base_e + one_shift + 2 + span_e,
+                                    edge_step,
+                                )
+                            )
+                            total1 += d_ic * run_k
+                            bi1 = b_end
+                            pos1 = run_end
+                            continue
+                        nxt_b = bi1 + 2
+                        d_gm1(bi1)
+                        d_gm2(bi1 + 1)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                        el_app_1((bi1 << shift) | nxt_b)
+                        el_app_1(((bi1 + 1) << shift) | nxt_b)
+                    else:
+                        d_gm1(bi1)
+                        d_gm2(bi1 + 1)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                    total1 += d_ic
+                    bi1 += 2
+                    pos1 = end1
+                    continue
                 if rt1 is not None and rt1 < 0:
                     ok_1pass = False
                     break
@@ -657,10 +823,14 @@ def _segment_fast_x86_32_sim(
             rt1 = None
             tk1 = 0
             bnds1 = frozenset()
+            soff1 = 0
             pclen1 = 0
             prt1 = None
             ptk1 = 0
             pbnds1 = frozenset()
+            psoff1 = 0
+            last_dc = b""
+            d_ic1 = d_g1 = d_ic2 = d_g2 = d_sum = 0
             last_uc = b""
             prev_uc = b""
             last_ic = 0
@@ -673,9 +843,24 @@ def _segment_fast_x86_32_sim(
             p_bi = -1
             p_off = -1
             p_tk = 0
+            carry = b""
             ok_1pass = True
 
-            for ch in chunks:
+            sc_idx = 0
+            n_sc = len(super_chunks)
+            edge_step = (2 << shift) | 2
+            one_shift = 1 << shift
+            el_extend = edge_list_1.extend
+            go_extend = group_of_1.extend
+            sz_extend = sizes_1.extend
+            d_gs: tuple[int, int] = (0, 0)
+            d_szs: tuple[int, int] = (0, 0)
+            while sc_idx < n_sc:
+                ch = super_chunks[sc_idx]
+                sc_idx += 1
+                if carry:
+                    ch = carry + ch
+                    carry = b""
                 if ch != last_c:
                     if ch == prev_c:
                         last_c, prev_c = prev_c, last_c
@@ -683,15 +868,104 @@ def _segment_fast_x86_32_sim(
                         rt1, prt1 = prt1, rt1
                         tk1, ptk1 = ptk1, tk1
                         bnds1, pbnds1 = pbnds1, bnds1
+                        soff1, psoff1 = psoff1, soff1
                     else:
-                        info1 = cinfo_get(ch)
-                        if info1 is None:
-                            info1 = _chunk_info_x86_32(ch)
+                        sinfo1 = sinfo_get(ch)
+                        if sinfo1 is None:
+                            sinfo1 = _super_chunk_info_x86_32(ch)
                         prev_c = last_c
-                        pclen1, prt1, ptk1, pbnds1 = clen1, rt1, tk1, bnds1
-                        clen1, rt1, tk1, bnds1 = info1
+                        pclen1, prt1, ptk1, pbnds1, psoff1 = clen1, rt1, tk1, bnds1, soff1
+                        clen1, rt1, tk1, bnds1, soff1 = sinfo1
                         last_c = ch
                 end1 = pos1 + clen1
+                if soff1:
+                    if end1 < 10:
+                        if p_bi >= 0 or end1 >= n:
+                            ok_1pass = False
+                            break
+                        h0, g0 = _reg_tgt(ch[:soff1])
+                        go_app_1(g0)
+                        sz_app_1(h0)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                        total1 += h0
+                        bi1 += 1
+                        pos1 += soff1
+                        carry = ch[soff1:]
+                        continue
+                    if p_bi >= 0:
+                        if p_off < end1:
+                            rel1 = p_off - pos1
+                            if rel1 == 0:
+                                el_app_1((p_bi << shift) | bi1)
+                            elif rel1 == soff1:
+                                el_app_1((p_bi << shift) | (bi1 + 1))
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                            else:
+                                ok_1pass = False
+                                break
+                            p_bi = -1
+                        else:
+                            ok_1pass = False
+                            break
+                    if ch != last_dc:
+                        sk = (ch, soff1)
+                        sc = split_get_1(sk)
+                        if sc is None:
+                            d_ic1, d_g1 = _reg_tgt(ch[:soff1])
+                            d_ic2, d_g2 = _reg_tgt(ch[soff1:])
+                            sc = (d_ic1, d_g1, d_ic2, d_g2)
+                            split_cache_1[sk] = sc
+                        else:
+                            d_ic1, d_g1, d_ic2, d_g2 = sc
+                        d_sum = d_ic1 + d_ic2
+                        d_gs = (d_g1, d_g2)
+                        d_szs = (d_ic1, d_ic2)
+                        last_dc = ch
+                    if end1 < n:
+                        run_k = 1
+                        run_end = end1
+                        while sc_idx < n_sc and super_chunks[sc_idx] == ch and run_end + clen1 < n:
+                            sc_idx += 1
+                            run_k += 1
+                            run_end += clen1
+                        if run_k > 1:
+                            b_end = bi1 + 2 * run_k
+                            go_extend(d_gs * run_k)
+                            sz_extend(d_szs * run_k)
+                            base_e = (bi1 << shift) | bi1
+                            span_e = run_k * edge_step
+                            el_extend(range(base_e + 1, base_e + 1 + span_e, edge_step))
+                            el_extend(range(base_e + 2, base_e + 2 + span_e, edge_step))
+                            el_extend(
+                                range(
+                                    base_e + one_shift + 2,
+                                    base_e + one_shift + 2 + span_e,
+                                    edge_step,
+                                )
+                            )
+                            total1 += d_sum * run_k
+                            bi1 = b_end
+                            pos1 = run_end
+                            continue
+                        nxt_b = bi1 + 2
+                        go_app_1(d_g1)
+                        go_app_1(d_g2)
+                        sz_app_1(d_ic1)
+                        sz_app_1(d_ic2)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                        el_app_1((bi1 << shift) | nxt_b)
+                        el_app_1(((bi1 + 1) << shift) | nxt_b)
+                    else:
+                        go_app_1(d_g1)
+                        go_app_1(d_g2)
+                        sz_app_1(d_ic1)
+                        sz_app_1(d_ic2)
+                        el_app_1((bi1 << shift) | (bi1 + 1))
+                    total1 += d_sum
+                    bi1 += 2
+                    pos1 = end1
+                    continue
                 if rt1 is not None and rt1 < 0:
                     ok_1pass = False
                     break
@@ -787,6 +1061,7 @@ def _segment_fast_x86_32_sim(
                     return None
                 return bi1, total1, group_of_1, unique_1, [], sizes_1, edge_list_1
 
+    chunks = _X86_CHUNK_RE.findall(code)
     raw_chunks: list[tuple[int, int, bytes, int | None, int, frozenset[int]]] = []
     raw_append = raw_chunks.append
     target_list: list[int] = []
