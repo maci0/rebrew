@@ -22,8 +22,8 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
-    TargetOption,
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
@@ -150,43 +150,83 @@ def locate_body(
         return None
     start, window = anchor
     best: dict[str, Any] | None = None
-    # The body side of every candidate XOR is invariant across anchor hits;
-    # convert its chunks once instead of per hit.
-    body_chunks = [
-        int.from_bytes(body[off : min(off + _COMPARE_CHUNK, body_len)], "little")
+    text_mv = memoryview(text)
+    # Build a reloc mask once (0xFF at reloc slots, 0x00 at fixed bytes) so
+    # ``(ref ^ body) | mask`` turns every reloc slot non-zero in C instead of
+    # subtracting reloc matches in a Python loop per anchor hit.
+    if body_len <= _COMPARE_CHUNK:
+        body_int = int.from_bytes(body, "little")
+        if slots:
+            mask_buf = bytearray(body_len)
+            for i in slots:
+                mask_buf[i] = 0xFF
+            reloc_mask = int.from_bytes(mask_buf, "little")
+        else:
+            reloc_mask = 0
+        pos = text.find(window)
+        while pos >= 0:
+            base = pos - start
+            if base >= 0 and base + body_len <= text_len:
+                # A byte matches where the XOR of the two bodies is zero:
+                # big-int XOR plus bytes.count run over whole words in C
+                # instead of one Python comparison per byte per anchor hit
+                # (same lane as status.compare_file_bytes).
+                xor = int.from_bytes(text_mv[base : base + body_len], "little") ^ body_int
+                if reloc_mask:
+                    xor |= reloc_mask
+                same = xor.to_bytes(body_len, "little").count(0)
+                if best is None or same > best["fixed_matched"]:
+                    best = {
+                        "offset": base,
+                        "fixed_matched": same,
+                        "fixed_total": total,
+                        # Floored in integers, not round(): 84996/100000 rounds
+                        # to 0.85 and reads present in the report while the
+                        # exact-count classify below reads it absent. Flooring
+                        # the display ratio keeps both readings on one side of
+                        # the threshold (the no-counts lane of classify compares
+                        # this stored value, strictly above the threshold).
+                        "ratio": (same * 10_000 // total) / 10_000,
+                    }
+                    if same == total:
+                        break
+            pos = text.find(window, pos + 1)
+        return best
+
+    # Chunked path so a huge body never materializes one giant int.
+    mask_buf = bytearray(body_len)
+    for i in slots:
+        mask_buf[i] = 0xFF
+    chunks = [
+        (
+            off,
+            end,
+            end - off,
+            int.from_bytes(body[off:end], "little"),
+            int.from_bytes(mask_buf[off:end], "little") if slots else 0,
+        )
         for off in range(0, body_len, _COMPARE_CHUNK)
+        for end in (min(off + _COMPARE_CHUNK, body_len),)
     ]
     pos = text.find(window)
     while pos >= 0:
         base = pos - start
         if base >= 0 and base + body_len <= text_len:
-            window_ref = text[base : base + body_len]
-            # A byte matches where the XOR of the two bodies is zero:
-            # big-int XOR plus bytes.count run over whole words in C
-            # instead of one Python comparison per byte per anchor hit
-            # (measured ~16x on a 30 KiB body; same lane as
-            # status.compare_file_bytes). Chunked so a huge body never
-            # materializes one giant int.
-            same_total = 0
-            for chunk_index, body_chunk in enumerate(body_chunks):
-                off = chunk_index * _COMPARE_CHUNK
-                end = min(off + _COMPARE_CHUNK, body_len)
-                xor = int.from_bytes(window_ref[off:end], "little") ^ body_chunk
-                same_total += xor.to_bytes(end - off, "little").count(0)
-            same = same_total - sum(1 for i in slots if window_ref[i] == body[i])
+            same = 0
+            for off, end, chunk_len, body_chunk, mask_chunk in chunks:
+                xor = int.from_bytes(text_mv[base + off : base + end], "little") ^ body_chunk
+                if mask_chunk:
+                    xor |= mask_chunk
+                same += xor.to_bytes(chunk_len, "little").count(0)
             if best is None or same > best["fixed_matched"]:
                 best = {
                     "offset": base,
                     "fixed_matched": same,
                     "fixed_total": total,
-                    # Floored in integers, not round(): 84996/100000 rounds
-                    # to 0.85 and reads present in the report while the
-                    # exact-count classify below reads it absent. Flooring
-                    # the display ratio keeps both readings on one side of
-                    # the threshold (the no-counts lane of classify compares
-                    # this stored value, strictly above the threshold).
                     "ratio": (same * 10_000 // total) / 10_000,
                 }
+                if same == total:
+                    break
         pos = text.find(window, pos + 1)
     return best
 

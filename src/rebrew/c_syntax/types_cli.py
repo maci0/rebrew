@@ -7,11 +7,13 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import (
-    EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
     SOURCE_HELP,
     AllTargetsOption,
     TargetOption,
+)
+lazy from rebrew.cli import (
+    EXIT_MISMATCH,
     console,
     error_exit,
     json_print,
@@ -103,15 +105,19 @@ def check(
     from rebrew.c_syntax.types import check_struct, parse_structs
     from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 
+    _utf16_32_boms = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")
     # One scandir feeds both the declared-struct walk and the .dec.c filter.
     tree = scan_files(cfg.reversed_dir)
     declared: dict[str, Any] = {}
     for src in iter_sources(cfg.reversed_dir, cfg, scanned=tree):
         try:
-            text = read_source_text(src)[0]
+            raw = src.read_bytes()
         except OSError as exc:
             logging.getLogger(__name__).warning("skipping unreadable source %s: %s", src, exc)
             continue
+        if (b"struct" not in raw or b"{" not in raw) and not raw.startswith(_utf16_32_boms):
+            continue
+        text = raw.decode(detect_source_encoding(raw), errors="replace")
         for name, struct in parse_structs(text).items():
             declared.setdefault(name, struct)
     # Fold suffix case/NFD (discovery contract) so X.DEC.C is not missed on
@@ -123,16 +129,17 @@ def check(
     ]
     evidence = collect_evidence(dec_files)
     findings: list[dict[str, Any]] = []
-    for name, struct in sorted(declared.items()):
-        # Evidence keys are NFC (collect_evidence); a declaration read from
-        # an NFD source must still find its evidence.
-        ev = evidence.get(name) or evidence.get(
-            name if name.isascii() else unicodedata.normalize("NFC", name)
-        )
-        if not ev:
-            continue
-        for finding in check_struct(struct, ev, known_structs=declared):
-            findings.append({"struct": name, **finding})
+    if evidence:
+        for name, struct in sorted(declared.items()):
+            # Evidence keys are NFC (collect_evidence); a declaration read from
+            # an NFD source must still find its evidence.
+            ev = evidence.get(name) or evidence.get(
+                name if name.isascii() else unicodedata.normalize("NFC", name)
+            )
+            if not ev:
+                continue
+            for finding in check_struct(struct, ev, known_structs=declared):
+                findings.append({"struct": name, **finding})
     if json_output:
         bindings = check_types(cfg, compile_layouts=compile_layouts)
         json_print({"structs": len(declared), "findings": findings, "type_findings": bindings})

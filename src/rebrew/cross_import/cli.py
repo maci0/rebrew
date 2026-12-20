@@ -318,8 +318,6 @@ def main(
             json_mode=json_output,
         )
 
-    from rebrew.formats.binary_loader import load_binary
-
     dest_sigs = _ci.signatures_for(cfg, dest_bytes)
     src_sigs = _ci.signatures_for(cfg_src, src_bytes)
     if bindiff_review:
@@ -391,10 +389,10 @@ def main(
     statuses = _ci.annotations_by_va(cfg)
     entries = _ci.registry(cfg)
 
-    from rebrew.compiler.cache import get_project_cache
-
     cache = None
     if not dry_run:
+        from rebrew.compiler.cache import get_project_cache
+
         try:
             cache = get_project_cache(cfg)
         except OSError:
@@ -440,23 +438,26 @@ def main(
     # all-skipped / dry-run run pays nothing.
     dst_binary_info: Any = None
     dst_binary_loaded = dry_run
-    non_skipped = sum(1 for r in results if not r["action"].startswith("skipped"))
+    non_skipped = 0
+    skipped = 0
     for dst_va in sorted(dest_bytes):
         # Check the budget before importing, so ``--limit 0`` imports none.
         if limit is not None and non_skipped >= limit:
             break
         if dst_va not in matched_vas:
-            results.append(
-                {
-                    "dst_va": f"0x{dst_va:08x}",
-                    "src_va": None,
-                    "score": None,
-                    "action": "skipped",
-                    "status": "",
-                    "filepath": "",
-                    "message": "no unambiguous match above threshold",
-                }
-            )
+            skipped += 1
+            if not candidates_only:
+                results.append(
+                    {
+                        "dst_va": f"0x{dst_va:08x}",
+                        "src_va": None,
+                        "score": None,
+                        "action": "skipped",
+                        "status": "",
+                        "filepath": "",
+                        "message": "no unambiguous match above threshold",
+                    }
+                )
             continue
         src_va, score = matches[dst_va]
         src_status, src_file = statuses_src.get(src_va, ("", ""))
@@ -473,44 +474,52 @@ def main(
             # A stale registry size would verify only a prefix (see import_size).
             dst_size = _ci.import_size(dst_size, src_bytes.get(src_va))
         if not src_file:
-            results.append(
-                {
-                    "dst_va": f"0x{dst_va:08x}",
-                    "src_va": f"0x{src_va:08x}",
-                    "score": score,
-                    "action": "skipped",
-                    "status": "",
-                    "filepath": "",
-                    "message": "source function has no source file",
-                }
-            )
+            skipped += 1
+            if not candidates_only:
+                results.append(
+                    {
+                        "dst_va": f"0x{dst_va:08x}",
+                        "src_va": f"0x{src_va:08x}",
+                        "score": score,
+                        "action": "skipped",
+                        "status": "",
+                        "filepath": "",
+                        "message": "source function has no source file",
+                    }
+                )
             continue
         prev_dst = imported_src_files.get(src_file)
         if prev_dst is not None:
-            results.append(
-                {
-                    "dst_va": f"0x{dst_va:08x}",
-                    "src_va": f"0x{src_va:08x}",
-                    "score": score,
-                    "action": "skipped",
-                    "status": "",
-                    "filepath": src_file,
-                    "src_file": src_file,
-                    "src_status": src_status,
-                    "message": (
-                        f"source already imported for {prev_dst}; a second "
-                        "destination VA needs a deliberate twin"
-                    ),
-                }
-            )
+            skipped += 1
+            if not candidates_only:
+                results.append(
+                    {
+                        "dst_va": f"0x{dst_va:08x}",
+                        "src_va": f"0x{src_va:08x}",
+                        "score": score,
+                        "action": "skipped",
+                        "status": "",
+                        "filepath": src_file,
+                        "src_file": src_file,
+                        "src_status": src_status,
+                        "message": (
+                            f"source already imported for {prev_dst}; a second "
+                            "destination VA needs a deliberate twin"
+                        ),
+                    }
+                )
             continue
         if promote:
             res = _ci.promote_to_shared(cfg_src, src_file, dry_run=dry_run)
             res.update({"dst_va": f"0x{dst_va:08x}", "src_va": f"0x{src_va:08x}", "score": score})
-            results.append(res)
             # A promotion spends the --limit budget like an import does.
-            if not res["action"].startswith("skipped"):
+            if res["action"].startswith("skipped"):
+                skipped += 1
+                if not candidates_only:
+                    results.append(res)
+            else:
                 non_skipped += 1
+                results.append(res)
             continue
         if shared and getattr(cfg_src, "shared_dir", None) is not None:
             # Auto-promote a per-target source under the shared root so the row
@@ -525,6 +534,8 @@ def main(
                 continue
         if not dst_binary_loaded:
             dst_binary_loaded = True
+            from rebrew.formats.binary_loader import load_binary
+
             try:
                 dst_binary_info = load_binary(cfg.target_binary)
             except OSError, ValueError:
@@ -587,30 +598,34 @@ def main(
         res["src_status"] = src_status
         res["dst_status"] = dst_status
         _ci.merge_sizeless_warning(res, disasm_size)
-        if not res["action"].startswith("skipped") and res["action"] != "error":
+        is_skipped = res["action"].startswith("skipped")
+        if not is_skipped and res["action"] != "error":
             imported_src_files[src_file] = res["dst_va"]
-        if not res["action"].startswith("skipped"):
+        if is_skipped:
+            skipped += 1
+            if not candidates_only:
+                results.append(res)
+        else:
             non_skipped += 1
-        results.append(res)
+            results.append(res)
 
-    for refused_va in refused:
-        results.append(
-            {
-                "dst_va": f"0x{refused_va:08x}",
-                "src_va": None,
-                "score": None,
-                "action": "skipped",
-                "status": "",
-                "filepath": "",
-                "message": "sizeless function: no registry size and no clean "
-                "disassembly extent — pass --va to match this VA explicitly",
-            }
-        )
-
-    skipped = sum(1 for r in results if r["action"].startswith("skipped"))
     if candidates_only:
-        # Drop per-function "no match" rows: thousands of them, a handful of findings.
-        results = [r for r in results if not r["action"].startswith("skipped")]
+        skipped += len(refused)
+    else:
+        for refused_va in refused:
+            skipped += 1
+            results.append(
+                {
+                    "dst_va": f"0x{refused_va:08x}",
+                    "src_va": None,
+                    "score": None,
+                    "action": "skipped",
+                    "status": "",
+                    "filepath": "",
+                    "message": "sizeless function: no registry size and no clean "
+                    "disassembly extent — pass --va to match this VA explicitly",
+                }
+            )
 
     if json_output:
         payload = {

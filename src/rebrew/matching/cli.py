@@ -28,17 +28,19 @@ import typer
 
 from rebrew.cli import (
     CFLAGS_HELP,
-    COMPILER_NOT_OFFERED_KIND,
-    EXIT_ERROR,
-    EXIT_MISMATCH,
     JOBS_HELP,
     SIZE_HELP,
     SOURCE_HELP,
     TIER_HELP,
-    TTY_REQUIRED_KIND,
     WATCH_FILE_HELP,
     AllTargetsOption,
     TargetOption,
+)
+lazy from rebrew.cli import (
+    COMPILER_NOT_OFFERED_KIND,
+    EXIT_ERROR,
+    EXIT_MISMATCH,
+    TTY_REQUIRED_KIND,
     console,
     ensure_watch_terminal,
     error_exit,
@@ -46,7 +48,7 @@ from rebrew.cli import (
     option_default,
     require_config,
 )
-from rebrew.cli import resolve_source_arg as resolve_source_arg
+lazy from rebrew.cli import resolve_source_arg as resolve_source_arg
 lazy from rebrew.matching.ga import (
     MUTATION_FOCUS_WEIGHT,
     live_mutation_weights,
@@ -495,16 +497,19 @@ def execute_search(
 
             # Keys are (module, va): VA-only lookup could weight mutations
             # from a sibling target at the same VA (SERVER vs CLIENT).
-            want_module = preset_module_key(params.module or "")
-            for (_module, va), entry in load_metadata(
-                cfg.metadata_dir, deepcopy=False, slim=True
-            ).items():
-                if va != params.va_int or not entry.get("blocker"):
-                    continue
-                if want_module and preset_module_key(_module) != want_module:
-                    continue
-                blocker_text = entry["blocker"]
-                break
+            meta = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+            direct = meta.get((params.module, params.va_int)) if params.module else None
+            if direct is not None and direct.get("blocker"):
+                blocker_text = direct["blocker"]
+            else:
+                want_module = preset_module_key(params.module or "")
+                for (_module, va), entry in meta.items():
+                    if va != params.va_int or not entry.get("blocker"):
+                        continue
+                    if want_module and preset_module_key(_module) != want_module:
+                        continue
+                    blocker_text = entry["blocker"]
+                    break
         mutation_weights = mutation_focus_weights(mutation_focus, blocker_text)
         if mutation_weights is None and mutation_focus == "auto" and not blocker_text:
             mutation_weights = live_mutation_weights(params, clock=clock)
