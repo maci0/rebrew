@@ -16,9 +16,14 @@ lazy from rebrew.source.layout import mask_for_parse
 
 
 def _prototype_key(text: str) -> str | None:
+    if "/*" not in text and "//" not in text:
+        return prototype_type_key(text)
     tree, raw = parse_c_source(text)
+    comments = comment_nodes(tree)
+    if not comments:
+        return prototype_type_key(text)
     masked = bytearray(raw)
-    for comment in comment_nodes(tree):
+    for comment in comments:
         for position in range(comment.start_byte, comment.end_byte):
             if masked[position] not in (10, 13):
                 masked[position] = 32
@@ -35,21 +40,20 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
     definitions: list[dict[str, Any]] = []
     declarations: dict[str, list[dict[str, Any]]] = {}
     inputs = []
+    pp_branch_types = PREPROC_BRANCH_TYPES
     for path in sorted(files):
         text = path.read_bytes().decode("utf-8", errors="surrogateescape")
         raw = text.encode("utf-8", errors="surrogateescape")
         tree, _ = parse_c_source(mask_for_parse(raw))
         if tree.root_node.has_error:
             raise ValueError(f"{path}: C/preprocessor parse is incomplete; cannot plan guards")
-        inputs.append({"file": str(path), "source": text})
-
-        def walk(
-            node: Any,
-            guards: tuple[dict[str, Any], ...],
-            raw: bytes = raw,
-            path: Path = path,
-        ) -> None:
-            if node.type in PREPROC_BRANCH_TYPES:
+        path_str = str(path)
+        inputs.append({"file": path_str, "source": text})
+        stack: list[tuple[Any, tuple[dict[str, Any], ...]]] = [(tree.root_node, ())]
+        while stack:
+            node, guards = stack.pop()
+            ntype = node.type
+            if ntype in pp_branch_types:
                 end = raw.find(b"\n", node.start_byte)
                 if end < 0:
                     raise ValueError(f"{path}: unterminated preprocessor directive")
@@ -71,7 +75,7 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
                         "group_end": node.end_byte,
                     },
                 )
-            if node.type == "function_definition":
+            if ntype == "function_definition":
                 declarator = node.child_by_field_name("declarator")
                 name = find_function_name_in_node(declarator, raw) if declarator else None
                 if not name:
@@ -88,27 +92,28 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
                 key = _prototype_key(prototype)
                 if key is None:
                     raise ValueError(f"{path}: cannot compare the prototype of {name}")
+                guard_list = list(guards)
                 declarations.setdefault(name, []).append(
                     {
-                        "file": str(path),
+                        "file": path_str,
                         "declaration": prototype,
                         "type_key": key,
                         "start": node.start_byte,
                         "end": body.start_byte,
-                        "guards": list(guards),
+                        "guards": guard_list,
                     }
                 )
                 definitions.append(
                     {
-                        "file": str(path),
+                        "file": path_str,
                         "name": name,
                         "start": node.start_byte,
                         "end": node.end_byte,
                         "guards": list(guards),
                     }
                 )
-                return
-            if node.type == "declaration":
+                continue
+            if ntype == "declaration":
                 declarators = node.children_by_field_name("declarator")
                 if len(declarators) > 1 and any(declares_function(d) for d in declarators):
                     raise ValueError(
@@ -124,7 +129,7 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
                 if span and key:
                     declarations.setdefault(span[0], []).append(
                         {
-                            "file": str(path),
+                            "file": path_str,
                             "declaration": declaration,
                             "type_key": key,
                             "start": node.start_byte,
@@ -132,11 +137,10 @@ def guard_contexts(files: list[Path]) -> dict[str, Any]:
                             "guards": list(guards),
                         }
                     )
-                return
-            for child in node.named_children:
-                walk(child, guards)
-
-        walk(tree.root_node, ())
+                continue
+            named = node.named_children
+            if named:
+                stack.extend((child, guards) for child in reversed(named))
     conflicts = [
         {"name": name, "declarations": rows, "overlap": "unassessed"}
         for name, rows in declarations.items()

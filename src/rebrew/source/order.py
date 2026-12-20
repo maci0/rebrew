@@ -12,8 +12,9 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print
+from rebrew.cli import TargetOption
 lazy from rebrew.buildsys.link_order import order_sources
+lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.config import ConfigError, ConfigNotFoundError, load_config, target_module
 lazy from rebrew.utils import split_source_lines, untrusted_ident
 

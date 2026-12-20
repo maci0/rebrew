@@ -35,6 +35,8 @@ _INTRINSIC_PRAGMA_SET = (
     "fabs",
 )
 
+_INTRINSIC_PRAGMA_LINE = f"#pragma intrinsic({', '.join(_INTRINSIC_PRAGMA_SET)})\n"
+
 _INTRINSIC_PRAGMA_RE = re.compile(r"^[ \t]*#pragma[ \t]+intrinsic\([^)]*\)[ \t]*\r?$", re.MULTILINE)
 
 _CHECK_STACK_PRAGMA_RE = re.compile(
@@ -56,7 +58,7 @@ def mut_add_optimize_pragma(s: str, rng: random.Random) -> str | None:
     ``("", on)`` resets to the /O-specified baseline.  No-op when a wrapper is
     already present.
     """
-    if _OPTIMIZE_PRAGMA_RE.search(s):
+    if "#pragma" in s and _OPTIMIZE_PRAGMA_RE.search(s):
         return None
     letter = rng.choice(("", "y", "g", "s", "t", "a"))
     mode = "on" if letter in ("s", "t", "a") else "off"
@@ -65,7 +67,7 @@ def mut_add_optimize_pragma(s: str, rng: random.Random) -> str | None:
 
 def mut_remove_optimize_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma optimize(...)`` wrapper (opening + reset)."""
-    if not _OPTIMIZE_PRAGMA_RE.search(s):
+    if "#pragma" not in s or not _OPTIMIZE_PRAGMA_RE.search(s):
         return None
     return _OPTIMIZE_PRAGMA_RE.sub("", s) or None
 
@@ -79,14 +81,14 @@ def mut_add_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
     compiled with intrinsics.  Harmless for functions that call none of
     them.  No-op when already present.
     """
-    if _INTRINSIC_PRAGMA_RE.search(s):
+    if "#pragma" in s and _INTRINSIC_PRAGMA_RE.search(s):
         return None
-    return f"#pragma intrinsic({', '.join(_INTRINSIC_PRAGMA_SET)})\n{s}\n"
+    return f"{_INTRINSIC_PRAGMA_LINE}{s}\n"
 
 
 def mut_remove_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma intrinsic(...)`` line."""
-    if not _INTRINSIC_PRAGMA_RE.search(s):
+    if "#pragma" not in s or not _INTRINSIC_PRAGMA_RE.search(s):
         return None
     return _INTRINSIC_PRAGMA_RE.sub("", s) or None
 
@@ -108,6 +110,8 @@ def _before_anchor(source: str, inserted: str) -> str:
     levers therefore go above the anchor block (directives before the comment
     are irrelevant to the binding), or at the top when the file has no anchor.
     """
+    if "ADDRESS:" not in source:
+        return inserted + source
     first = _ADDRESS_ANCHOR_RE.search(source)
     if first is None:
         return inserted + source
@@ -120,7 +124,7 @@ def mut_toggle_check_stack_pragma(s: str, _rng: random.Random) -> str | None:
     A target function with a large stack frame compiled WITHOUT probes needs
     the pragma; one with probes (or a small frame) does not.
     """
-    if _CHECK_STACK_PRAGMA_RE.search(s):
+    if "#pragma" in s and _CHECK_STACK_PRAGMA_RE.search(s):
         return _CHECK_STACK_PRAGMA_RE.sub("", s) or None
     return _before_anchor(s, "#pragma check_stack(off)\n") + "\n"
 
@@ -143,13 +147,13 @@ def mut_add_auto_inline_pragma(s: str, _rng: random.Random) -> str | None:
     restores auto-inlining for any following code.  No-op when a wrapper
     is already present.
     """
-    if _AUTO_INLINE_PRAGMA_RE.search(s):
+    if "#pragma" in s and _AUTO_INLINE_PRAGMA_RE.search(s):
         return None
     return _before_anchor(s, "#pragma auto_inline(off)\n") + "\n#pragma auto_inline(on)\n"
 
 
 def mut_remove_auto_inline_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma auto_inline(...)`` wrapper (open + close)."""
-    if not _AUTO_INLINE_PRAGMA_RE.search(s):
+    if "#pragma" not in s or not _AUTO_INLINE_PRAGMA_RE.search(s):
         return None
     return _AUTO_INLINE_PRAGMA_RE.sub("", s) or None
