@@ -93,60 +93,70 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     refused: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
     has_strings = bool(strings)
+    refused_append = refused.append
+    extract_fn = extract_bytes_at_va
+    extent_fn = function_extent_from_bytes
+    matched_statuses = MATCHED_STATUSES
+    sha256_fn = hashlib.sha256
+    int_type = int
+    str_type = str
+    is_x86 = info.arch in {"x86_32", "x86_64"}
     for index, (va, function) in enumerate(ordered):
         if va < 0:
-            refused.append({"function_va": va, "reason": "no bounded extent"})
+            refused_append({"function_va": va, "reason": "no bounded extent"})
             continue
-        # Missing size may be bounded by the next VA; a present but unparseable
-        # or negative size (12.9, True, "inf", -1) must refuse — ``try_parse_int(...) or 0``
-        # collapsed those to 0 and then took the ``else next_va - va`` branch and invented
-        # a scan window that claimed the next function's bytes.  A negative size is
-        # likewise present-but-corrupt: letting it fall through to the ``size <= 0``
-        # branch below would invent ``next_va - va`` from it.
         raw_size = function.get("size")
         if not raw_size:
             size = 0
         else:
-            parsed_size = raw_size if type(raw_size) is int else try_parse_int(raw_size)
+            parsed_size = raw_size if type(raw_size) is int_type else try_parse_int(raw_size)
             if parsed_size is None or parsed_size < 0:
-                refused.append({"function_va": va, "reason": "no bounded extent"})
+                refused_append({"function_va": va, "reason": "no bounded extent"})
                 continue
             size = parsed_size
         if index + 1 < n_ordered:
             next_va = ordered[index + 1][0]
             size = min(size, next_va - va) if size > 0 else next_va - va
         if size <= 0:
-            refused.append({"function_va": va, "reason": "no bounded extent"})
+            refused_append({"function_va": va, "reason": "no bounded extent"})
             continue
         try:
-            raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+            raw = extract_fn(info, va, size, trim_padding=False)
         except ValueError:
-            # A stored size past the loader's per-read cap (a corrupt
-            # 600 MiB extent on the last VA, with no successor to bound
-            # it) refuses this row like every other unbounded extent
-            # instead of aborting the whole report.
-            refused.append({"function_va": va, "reason": "no bounded extent"})
+            refused_append({"function_va": va, "reason": "no bounded extent"})
             continue
         if not raw:
-            refused.append({"function_va": va, "reason": "no mapped bytes"})
+            refused_append({"function_va": va, "reason": "no mapped bytes"})
             continue
-        extent = function_extent_from_bytes(info, raw, va, with_kind=True)
+        extent = extent_fn(info, raw, va, with_kind=True)
         if not isinstance(extent, tuple):
-            refused.append({"function_va": va, "reason": "no native terminator"})
+            refused_append({"function_va": va, "reason": "no native terminator"})
             continue
         scan_size, kind = extent
-        receipt = function.get("verification") or {}
-        current = (
-            function.get("status") in MATCHED_STATUSES
-            and str(receipt.get("reference_size") or "") == str(len(raw))
-            and receipt.get("reference_hash") == hashlib.sha256(raw).hexdigest()
-        )
+        raw_status = function.get("status")
+        if not has_strings and raw_status not in matched_statuses:
+            continue
+        current = False
+        if raw_status in matched_statuses:
+            receipt = function.get("verification")
+            if receipt:
+                ref_sz = receipt.get("reference_size")
+                if ref_sz and (
+                    (type(ref_sz) is int_type and ref_sz == len(raw))
+                    or (type(ref_sz) is str_type and ref_sz == str(len(raw)))
+                    or (
+                        type(ref_sz) is not int_type
+                        and type(ref_sz) is not str_type
+                        and str(ref_sz) == str(len(raw))
+                    )
+                ):
+                    current = receipt.get("reference_hash") == sha256_fn(raw).hexdigest()
         body_size = len(raw) if current else scan_size if kind == "ret" else None
-        if current and info.arch in {"x86_32", "x86_64"}:
+        if current and is_x86:
             try:
                 decoded, refs = reachable_code(info, va, len(raw))
             except ValueError as exc:
-                refused.append({"function_va": va, "reason": str(exc)})
+                refused_append({"function_va": va, "reason": str(exc)})
                 continue
             scan_size = len(raw)
             references = [r for r in refs if r.to_va in strings]
@@ -213,24 +223,44 @@ def collect_source_units(cfg: ProjectConfig) -> dict[str, Any]:
     rows = load_metadata(cfg.metadata_dir, deepcopy=False, omit_history=True)
     module = target_module(cfg)
     bindings: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    bindings_get = bindings.get
     target_rows: list[tuple[int, dict[str, Any]]] = []
+    target_append = target_rows.append
+    str_type = str
     for (target_module_name, va), row in rows.items():
         row_file = row.get("file")
         row_name = row.get("name")
         if row_file and row_name:
-            key = (str(row_file), str(row_name))
-            bindings.setdefault(key, []).append({"module": target_module_name, "va": va})
+            key = (
+                row_file if type(row_file) is str_type else str(row_file),
+                row_name if type(row_name) is str_type else str(row_name),
+            )
+            bucket = bindings_get(key)
+            entry = {"module": target_module_name, "va": va}
+            if bucket is None:
+                bindings[key] = [entry]
+            else:
+                bucket.append(entry)
         if target_module_name == module:
-            target_rows.append((va, row))
+            target_append((va, row))
     # cached_function_by_va already keeps typed integer VAs; copying from the
     # indexed map avoids re-parsing every inventory row's VA on each report.
     functions: dict[int, dict[str, Any]] = {
         va: dict(f) for va, f in cached_function_by_va(cfg).items()
     }
     for va, row in target_rows:
-        function = functions.setdefault(va, {"va": va})
+        function: dict[str, Any] | None = functions.get(va)
+        if function is None:
+            function = {"va": va}
+            functions[va] = function
         function.update(row)
-        function["bindings"] = bindings.get((str(row.get("file")), str(row.get("name"))), [])
+        rf = row.get("file")
+        rn = row.get("name")
+        key = (
+            rf if type(rf) is str_type else str(rf),
+            rn if type(rn) is str_type else str(rn),
+        )
+        function["bindings"] = bindings_get(key) or []
     result = source_unit_evidence(info, list(functions.values()))
     return {"target": cfg.target_name, "binary": str(cfg.target_binary), **result}
 
