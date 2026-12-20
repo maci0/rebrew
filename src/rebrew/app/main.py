@@ -3670,6 +3670,42 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_data_status, json_mode=json_output)
         return True
 
+    if cmd == "data" and rest and rest[0] == "list":
+        sub = rest[1:]
+        json_output = False
+        target = None
+        i = 0
+        n = len(sub)
+        while i < n:
+            tok = sub[i]
+            if tok == "--json":
+                json_output = True
+            elif (tv := _fast_target_value(sub, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if not json_output:
+            return False
+
+        def _run_data_list() -> None:
+            cfg_mod = _import_mod("rebrew.config")
+            try:
+                cfg = cfg_mod.load_config(target=target)
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                _fast_write_error("config_error", str(exc))
+                sys.exit(2)
+            run_data_list = _load_cmd_main("rebrew.data.runner", "run_data_list_json")
+            try:
+                payload = run_data_list(cfg)
+            except (OSError, ValueError) as exc:
+                _fast_write_error("error", str(exc))
+                sys.exit(2)
+            _fast_json_print(payload)
+
+        _run_fast_callable(_run_data_list, json_mode=True)
+        return True
+
     if cmd == "lint":
         fix = False
         dry_run = False

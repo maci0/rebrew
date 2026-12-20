@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 47 (output/public surface byte-identical): extracted Typer-free `rebrew.data.runner` and added `_fast_dispatch` for `rebrew data list [--target T] --json` (`rich=F typer=F cli=F sqlite3=F`, peak RSS **166.1 to 155.7 MiB / -70.7 MiB vs Wave 44**); `data/scan.py` snapshots `role_cache["files"]` once outside the 5,545-file loop (eliminating 5,545 lock acquisitions and 22k calls); `metadata/bindings.py` adds opt-in `include_data=False` (wired into `doctor/checks.py:check_function_bindings` to skip loading `rebrew-data.toml`) and passes the first 5 `SourceBinding` fields positionally in `_function_annotations_from_metadata`.
+
 ## [6.174.0] - 2026-12-20
 
 - **Perf:** Wave 46 (output/public surface byte-identical): `app/main.py` extends `_fast_cmake_flags_dry_run` to write mode (`atomic_write_text` + zero-`rich` `[/green]` markup), cutting `guild-copy` `rebrew build cmake-flags` **503.6 to 149.7 ms (3.36x / -354 ms)** and peak RSS **79.7 to 30.9 MiB (-61.2%)** with `rich=F typer=F cli=F tree_sitter=F sqlite3=F`; `cli.py` skips `sqlite3` / `rebrew.metadata.sqlite` and `reading()` on `-h`/`--help`; `data/scan.py` eliminates ~48k `<genexpr>` calls and adds single-extern/int fast paths in `_apply_scan_file_facts`; `doctor/checks.py` forwards `project_root` to `iter_source_bindings`.
