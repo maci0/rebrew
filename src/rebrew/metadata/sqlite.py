@@ -2797,7 +2797,16 @@ def _validate_extra(source: Path) -> None:
                     "doctor reads it as no off-tree exports",
                     source,
                 )
-        elif source.parts[-3:] == (".rebrew", "metadata-doc", "rebrew-functions.toml.slim.json"):
+        elif (
+            len(source.parts) >= 3
+            and source.parts[-3:-1] == (".rebrew", "metadata-doc")
+            and source.name
+            in {
+                "rebrew-functions.toml.json",
+                "rebrew-functions.toml.slim.json",
+                "rebrew-data.toml.json",
+            }
+        ):
             from rebrew.metadata.document import validate_slim_doc_cache
 
             raw = _read_bytes()

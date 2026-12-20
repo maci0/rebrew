@@ -91,6 +91,7 @@ class TestParsedDocumentCache:
         import json
 
         from rebrew.metadata.document import (
+            _MSGPACK_MAGIC,
             _doc_cache_file,
             _read_doc_cache,
             _write_doc_cache,
@@ -104,9 +105,23 @@ class TestParsedDocumentCache:
         assert _read_doc_cache(store, fingerprint, None, "digest-a") == rows
 
         cache_path = _doc_cache_file(store)
-        payload = json.loads(cache_path.read_text(encoding="utf-8"))
-        del payload["version"]
-        cache_path.write_text(json.dumps(payload), encoding="utf-8")
+        raw = cache_path.read_bytes()
+        assert raw.startswith(_MSGPACK_MAGIC)
+        hdr_len = int.from_bytes(raw[4:8], "little")
+        hdr = json.loads(raw[8 : 8 + hdr_len])
+        hdr[0] -= 1
+        old_hdr = json.dumps(hdr, separators=(",", ":")).encode("utf-8")
+        cache_path.write_bytes(
+            _MSGPACK_MAGIC + len(old_hdr).to_bytes(4, "little") + old_hdr + raw[8 + hdr_len :]
+        )
+        assert _read_doc_cache(store, fingerprint, None, "digest-a") is None
+
+        # Legacy JSON sidecars missing "version" must also be rejected.
+        legacy = {
+            "fingerprint": [[[str(store), 1, 2, 3, 4]], None, "digest-a"],
+            "rows": [["GAME", 0x1000, {"name": "f"}]],
+        }
+        cache_path.write_text(json.dumps(legacy), encoding="utf-8")
         assert _read_doc_cache(store, fingerprint, None, "digest-a") is None
 
     def test_own_stale_sidecar_is_not_read_but_another_writers_is(

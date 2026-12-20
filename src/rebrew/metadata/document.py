@@ -273,7 +273,7 @@ _METADATA_DOC_PUBLISH_SEQ = 0
 #: not parser, so sidecars from older row semantics must not be read. Bump
 #: when :func:`parse_metadata_doc` output changes or the sidecar token gains a
 #: component (v2 adds the store digest, so stat-only-token sidecars never match).
-_DOC_CACHE_VERSION = 2
+_DOC_CACHE_VERSION = 3
 
 #: Path and ``(mtime_ns, ctime_ns, size, ino)`` per metadata input. mtime alone
 #: misses a rewrite within one tick (coarse filesystems, ``cp -p``); atomic
@@ -598,8 +598,8 @@ def _read_doc_cache(
 ) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Return a previously parsed document, or None when the cache is absent or stale.
 
-    Supports both JSON sidecars (full ``.json`` and legacy ``.slim.json``) and
-    compact ``RBM1`` MessagePack slim sidecars written by this process. A
+    Supports both compact ``RBM1`` MessagePack sidecars (full ``.json`` and
+    ``.slim.json``) written by this process and legacy JSON sidecars. A
     truncated or foreign file misses and the TOML is parsed again. A missing
     digest (the store could not be hashed) also misses: without it the stat
     token cannot tell a same-stat rewrite from the bytes the sidecar holds.
@@ -748,6 +748,10 @@ def _write_doc_cache(
 ) -> None:
     """Store *result* for the next process. A failure leaves the TOML path working.
 
+    Writes compact ``RBM1`` MessagePack sidecars (same format as the slim
+    projection, skipping the per-row JSON tuple-to-dict rebuild on load) and
+    falls back to JSON if MessagePack cannot encode a value.
+
     Not fsynced: the sidecar is derived from the TOML, so a crash costs one
     reparse rather than data, and a cold load waited on two fsyncs per store.
     A missing digest writes nothing: a sidecar keyed without one would be
@@ -756,13 +760,24 @@ def _write_doc_cache(
     if digest is None:
         return
     token = _fingerprint_token(fingerprint, known_fields, digest)
-    rows = [(module, va, fields) for (module, va), fields in result.items()]
-    if _write_sidecar(
-        _doc_cache_file(path),
-        token,
-        rows,
-        "metadata doc cache",
-    ):
+    cache_path = _doc_cache_file(path)
+    hdr_bytes = msgspec.json.encode([_DOC_CACHE_VERSION, token])
+    wrote = False
+    try:
+        rows_bytes = msgspec.msgpack.encode(result)
+    except OverflowError, TypeError:
+        rows = [(module, va, fields) for (module, va), fields in result.items()]
+        wrote = _write_sidecar(cache_path, token, rows, "metadata doc cache")
+    else:
+        body = _MSGPACK_MAGIC + len(hdr_bytes).to_bytes(4, "little") + hdr_bytes + rows_bytes
+        try:
+            atomic_write_bytes(cache_path, body, durable=False)
+        except OSError as exc:
+            logger.debug("metadata doc cache write skipped for %s: %s", cache_path, exc)
+            return
+        _record_written_sidecar(cache_path, token)
+        wrote = True
+    if wrote:
         _write_slim_doc_cache(path, fingerprint, known_fields, result, digest, token=token)
 
 
