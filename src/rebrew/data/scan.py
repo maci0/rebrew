@@ -13,7 +13,6 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 lazy import os
-lazy import stat as stat_mod
 lazy import struct
 lazy import warnings
 lazy from bisect import bisect_right
@@ -555,6 +554,9 @@ def _path_key(path: Path) -> str:
         return replace_lone_surrogates(str(path))
 
 
+_IS_POSIX = os.name == "posix"
+
+
 def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str, list[int] | None]:
     """Resolve *path* key and stat stamp in one ``lstat`` for regular files."""
     raw = os.fspath(path)
@@ -562,10 +564,10 @@ def _fast_path_key_and_stamp(path: Path, dir_cache: dict[str, str]) -> tuple[str
         lst = os.lstat(raw)
     except OSError:
         return _path_key(path), None
-    if stat_mod.S_ISLNK(lst.st_mode):
+    if (lst.st_mode & 0o170000) == 0o120000:
         return _path_key(path), _source_stamp(path)
     stamp = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
-    if os.name == "posix":
+    if _IS_POSIX:
         parent_raw, sep, name_raw = raw.rpartition("/")
         if sep:
             parent_key = parent_raw or "/"
@@ -587,13 +589,12 @@ _source_stamp = source_stamp
 
 
 def _stamp_list(value: object) -> list[int] | None:
-    if (
-        not isinstance(value, list)
-        or len(value) != 4
-        or any(type(part) is not int for part in value)
-    ):
+    if not isinstance(value, list) or len(value) != 4:
         return None
-    return value
+    v0, v1, v2, v3 = value
+    if type(v0) is not int or type(v1) is not int or type(v2) is not int or type(v3) is not int:
+        return None
+    return [v0, v1, v2, v3]
 
 
 def _store_stamp(metadata_dir: Path) -> list[list[object]]:
@@ -895,7 +896,13 @@ def _usable_role_facts(facts: object) -> bool:
     roles = facts.get("roles")
     if type(roles) is not list or len(roles) != 3:
         return False
-    return all(type(part) is list and all(type(name) is str for name in part) for part in roles)
+    for part in roles:
+        if type(part) is not list:
+            return False
+        for name in part:
+            if type(name) is not str:
+                return False
+    return True
 
 
 def _role_file_record(raw: object) -> dict[str, Any] | None:
@@ -1221,14 +1228,32 @@ def _apply_scan_file_facts(
     if not raw_bindings:
         # Fast path: no data bindings in this file, so skip building
         # intermediate _CachedExtern objects and annotated_names sets.
+        if len(raw_externs) == 1:
+            row0 = raw_externs[0]
+            if type(row0) is dict:
+                ev_name_raw = row0.get("name")
+                ev_type_raw = row0.get("type")
+                ev_name = ev_name_raw if type(ev_name_raw) is str else str(ev_name_raw or "")
+                ev_type = ev_type_raw if type(ev_type_raw) is str else str(ev_type_raw or "")
+                key = (ev_name, None)
+                entry = by_key.get(key)
+                if entry is None:
+                    entry = by_name.get(ev_name)
+                if entry is None:
+                    entry = GlobalEntry(name=ev_name, type_str=ev_type)
+                    remember(entry, key)
+                entry.declare(fname)
+                if ev_type:
+                    type_by_name[ev_name][ev_type].append(fname)
+            return
         seen_externs: dict[str, str] = {}
         for row in raw_externs:
             if type(row) is dict:
-                ev_name = row.get("name")
-                ev_type = row.get("type")
-                seen_externs[ev_name if type(ev_name) is str else str(ev_name or "")] = (
-                    ev_type if type(ev_type) is str else str(ev_type or "")
-                )
+                ev_name_raw = row.get("name")
+                ev_type_raw = row.get("type")
+                seen_externs[
+                    ev_name_raw if type(ev_name_raw) is str else str(ev_name_raw or "")
+                ] = ev_type_raw if type(ev_type_raw) is str else str(ev_type_raw or "")
         by_key_get = by_key.get
         by_name_get = by_name.get
         for ev_name, ev_type in seen_externs.items():
@@ -1244,29 +1269,48 @@ def _apply_scan_file_facts(
                 type_by_name[ev_name][ev_type].append(fname)
         return
     is_header = bool(facts["header"])
-    bindings = [
-        _CachedBinding(
-            bool(row.get("data")),
-            str(row.get("name") or ""),
-            str(row.get("module") or ""),
-            address,
-            line,
+    bindings: list[_CachedBinding] = []
+    bindings_append = bindings.append
+    for row in raw_bindings:
+        if type(row) is not dict:
+            continue
+        raw_va = row.get("va")
+        address = raw_va if type(raw_va) is int else try_parse_int(raw_va)
+        if address is None:
+            continue
+        raw_line = row.get("line")
+        line = (
+            raw_line
+            if type(raw_line) is int
+            else (0 if raw_line is None else try_parse_int(raw_line))
         )
-        for row in raw_bindings
-        if type(row) is dict
-        and (address := try_parse_int(row.get("va"))) is not None
-        and (line := try_parse_int(row.get("line") or 0)) is not None
-    ]
-    extern_vars = {
-        (ev_name := str(row.get("name") or "")): _CachedExtern(
+        if line is None:
+            continue
+        b_name = row.get("name")
+        b_mod = row.get("module")
+        bindings_append(
+            _CachedBinding(
+                bool(row.get("data")),
+                b_name if type(b_name) is str else str(b_name or ""),
+                b_mod if type(b_mod) is str else str(b_mod or ""),
+                address,
+                line,
+            )
+        )
+    extern_vars: dict[str, _CachedExtern] = {}
+    for row in raw_externs:
+        if type(row) is not dict:
+            continue
+        ev_n = row.get("name")
+        ev_t = row.get("type")
+        ev_d = row.get("declaration")
+        ev_name = ev_n if type(ev_n) is str else str(ev_n or "")
+        extern_vars[ev_name] = _CachedExtern(
             ev_name,
-            str(row.get("type") or ""),
+            ev_t if type(ev_t) is str else str(ev_t or ""),
             bool(row.get("definition")),
-            str(row.get("declaration") or ""),
+            ev_d if type(ev_d) is str else str(ev_d or ""),
         )
-        for row in raw_externs
-        if type(row) is dict
-    }
     annotated_names: set[str] = set()
     if bindings:
         _bind_stored_data_rows(
