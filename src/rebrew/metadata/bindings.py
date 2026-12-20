@@ -14,6 +14,7 @@ lazy import copy
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
+lazy from collections.abc import Set as AbstractSet
 lazy from operator import attrgetter
 lazy from pathlib import Path
 lazy from typing import Any, ClassVar, Final
@@ -1727,6 +1728,7 @@ def iter_source_bindings(
     include_evidence: bool = True,
     check_sources: bool = True,
     include_data: bool = True,
+    only_files: AbstractSet[str] | None = None,
 ) -> list[tuple[Path, list[SourceBinding]]]:
     """Load bindings from each source in *sources*; the first failing source raises.
 
@@ -1758,6 +1760,8 @@ def iter_source_bindings(
             stored identity as is pass False.
         include_data: When False, skip loading ``rebrew-data.toml`` up front
             (for callers that only inspect function rows / binding conflicts).
+        only_files: Optional set of POSIX metadata-relative paths or full source
+            path strings. When given, skip sources outside the set in O(1).
 
     """
     from rebrew.metadata.functions import resolve_metadata_dir
@@ -1848,6 +1852,8 @@ def iter_source_bindings(
             store_rel = ""
         if not store_rel.isascii():
             store_rel = unicodedata.normalize("NFC", store_rel)
+        if only_files is not None and store_rel not in only_files and src_str not in only_files:
+            continue
         preread_text: str | None = None
         preread_syntax: Any = None
         fetched_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
