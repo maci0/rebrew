@@ -461,7 +461,13 @@ _C_HEADER_KEYWORDS = frozenset(
 )
 
 
-_TRAILING_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_TRAILING_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\Z")
+_TRAILING_IDENT_SEARCH = _TRAILING_IDENT_RE.search
+_BAD_RET_PART_SEARCH = re.compile(r"__declspec|__attribute|[\[\]]").search
+_BAD_DATA_DECL_SEARCH = re.compile(r"/[*/]|[(){},\[\]\"'#:]").search
+_BAD_DATA_TYPE_SEARCH = re.compile(r"typedef|struct|union|enum|__declspec|__attribute").search
+_OPERATOR_SEARCH = re.compile(r"\boperator\b").search
+_WS_OR_SLASH = frozenset(" \t\r\v\f\n/")
 
 
 def _simple_c_function_header(header: str) -> tuple[str, str] | None:
@@ -478,32 +484,22 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     rp = header.find(")", lp + 1)
     if rp < 0 or header.find(")", rp + 1) >= 0:
         return None
-    if header[rp + 1 :].strip():
+    if "=" in header or ":" in header:
+        return None
+    if rp + 1 < len(header) and header[rp + 1 :].strip():
         return None
     before = header[:lp].rstrip()
     if not before:
         return None
     # Identifier immediately preceding '('.
-    ident_match = _TRAILING_IDENT_RE.search(before)
+    ident_match = _TRAILING_IDENT_SEARCH(before)
     if ident_match is None:
-        return None
-    start = ident_match.start()
-    if start > 0 and (before[start - 1].isalnum() or before[start - 1] == "_"):
         return None
     name = ident_match.group(0)
     if name in _C_HEADER_KEYWORDS:
         return None
-    ret_part = before[:start].strip()
-    if not ret_part:
-        return None
-    if (
-        "__declspec" in ret_part
-        or "__attribute" in ret_part
-        or "=" in header
-        or "[" in ret_part
-        or "]" in ret_part
-        or ":" in header
-    ):
+    ret_part = before[: ident_match.start()].strip()
+    if not ret_part or _BAD_RET_PART_SEARCH(ret_part) is not None:
         return None
     return name, " ".join(header.split())
 
@@ -1094,11 +1090,12 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             va_val = parsed_va
         # Check the immediately preceding line for a backslash line continuation
         # (a multiline string literal cannot reach this line without one).
-        if line_start >= 2 and (
-            source[line_start - 2] == "\\"
-            or (line_start >= 3 and source[line_start - 3 : line_start - 1] == "\\\r")
-        ):
-            return None
+        if line_start >= 2:
+            prev_ch = source[line_start - 2]
+            if prev_ch == "\\" or (
+                line_start >= 3 and prev_ch == "\r" and source[line_start - 3] == "\\"
+            ):
+                return None
         if has_block_comment:
             last_open = rfind("/*", 0, line_start)
             if last_open >= 0 and find("*/", last_open + 2, line_start) < 0:
@@ -1118,19 +1115,26 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     out: list[AddressAnchor] = []
     out_append = out.append
     decl_cache: dict[int, tuple[str, str, str]] = {}
+    fn_defs: dict[str, int] = {}
     ws_comment_match = _WS_COMMENT_MATCH
+    ws_or_slash = _WS_OR_SLASH
     bad_header_search = _BAD_HEADER_SEARCH
+    bad_data_decl_search = _BAD_DATA_DECL_SEARCH
+    bad_data_type_search = _BAD_DATA_TYPE_SEARCH
+    trailing_ident_search = _TRAILING_IDENT_SEARCH
+    operator_search = _OPERATOR_SEARCH
     for module, va, line, line_end in anchors_raw:
         if line_end >= n:
             return None
         p = line_end + 1
         target_line = line + 1
-        ws_m = ws_comment_match(source, p)
-        if ws_m is not None and ws_m.end() > p:
-            end_p = ws_m.end()
-            target_line += count("\n", p, end_p)
-            p = end_p
-        if p >= n or source[p : p + 2] == "/*":
+        if p < n and source[p] in ws_or_slash:
+            ws_m = ws_comment_match(source, p)
+            if ws_m is not None and ws_m.end() > p:
+                end_p = ws_m.end()
+                target_line += count("\n", p, end_p)
+                p = end_p
+        if p >= n or (source[p] == "/" and p + 1 < n and source[p + 1] == "*"):
             return None
         cached_decl = decl_cache.get(target_line)
         if cached_decl is not None:
@@ -1149,21 +1153,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 if source[semi_on_line + 1 : decl_line_end].strip():
                     return None
                 decl = source[p:semi_on_line]
-                if (
-                    "(" in decl
-                    or ")" in decl
-                    or "{" in decl
-                    or "}" in decl
-                    or "," in decl
-                    or "[" in decl
-                    or "]" in decl
-                    or "/*" in decl
-                    or "//" in decl
-                    or '"' in decl
-                    or "'" in decl
-                    or "#" in decl
-                    or ":" in decl
-                ):
+                if bad_data_decl_search(decl) is not None:
                     return None
                 eq = decl.find("=")
                 if eq >= 0:
@@ -1172,27 +1162,14 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                     lhs = decl[:eq].rstrip()
                 else:
                     lhs = decl.rstrip()
-                ident_match = _TRAILING_IDENT_RE.search(lhs)
+                ident_match = trailing_ident_search(lhs)
                 if ident_match is None:
-                    return None
-                ident_start = ident_match.start()
-                if ident_start > 0 and (
-                    lhs[ident_start - 1].isalnum() or lhs[ident_start - 1] == "_"
-                ):
                     return None
                 name = ident_match.group(0)
                 if name in _C_HEADER_KEYWORDS:
                     return None
-                type_part = lhs[:ident_start].strip()
-                if (
-                    not type_part
-                    or "typedef" in type_part
-                    or "struct" in type_part
-                    or "union" in type_part
-                    or "enum" in type_part
-                    or "__declspec" in type_part
-                    or "__attribute" in type_part
-                ):
+                type_part = lhs[: ident_match.start()].strip()
+                if not type_part or bad_data_type_search(type_part) is not None:
                     return None
                 kind, sig = "DATA", ""
             else:
@@ -1221,7 +1198,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 simple = _simple_c_function_header(header)
                 if simple is not None:
                     name, sig = simple
-                elif "::" in header or re.search(r"\boperator\b", header):
+                elif "::" in header or operator_search(header) is not None:
                     cpp = _extract_cpp_header_at(
                         source[p:].encode("utf-8", errors="surrogateescape"), 0
                     )
@@ -1263,11 +1240,11 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                             sig = " ".join(sig_text.split())
                 kind = "FUNCTION"
             decl_cache[target_line] = (name, kind, sig)
+        if kind == "FUNCTION":
+            fn_defs[name] = target_line
         out_append(AddressAnchor(module, va, line, target_line, name, kind, sig))
-    if out:
-        fn_defs = {a.name: a.definition_line for a in out if a.kind == "FUNCTION"}
-        if fn_defs:
-            store_source_value("anchored_definitions_memo", source, fn_defs)
+    if fn_defs:
+        store_source_value("anchored_definitions_memo", source, fn_defs)
     return out
 
 

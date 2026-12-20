@@ -331,8 +331,8 @@ def _read_source_sidecar(
         or payload.fingerprint != [list(part) for part in fingerprint]
     ):
         return None
-    defs = tuple(AssemblyProvenance(*row) for row in payload.definitions)
-    files = tuple(SourceFilePurpose(*row) for row in payload.files)
+    defs = tuple([AssemblyProvenance(*row) for row in payload.definitions])
+    files = tuple([SourceFilePurpose(*row) for row in payload.files])
     return defs, files
 
 

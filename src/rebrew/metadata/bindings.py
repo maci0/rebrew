@@ -1316,7 +1316,11 @@ def _function_annotations_from_metadata(
     prototypes: _DefinitionPrototypes | None = None
     # The target spelling is fixed for this file; folding it once keeps a
     # whole-tree pass from normalizing the same name per metadata row.
-    target_key = preset_module_key(target_name) if target_name else ""
+    target_key = (
+        target_name
+        if target_name and target_name.isascii() and target_name.isupper()
+        else (preset_module_key(target_name) if target_name else "")
+    )
     for module, va, entry in rows:
         if (
             target_key
@@ -1433,7 +1437,11 @@ def _data_annotations_from_metadata(
     results: list[SourceBinding] = []
     # Match the function synthesis filter: skip the fold when the raw
     # spelling already equals the target name.
-    target_key = preset_module_key(target_name) if target_name else ""
+    target_key = (
+        target_name
+        if target_name and target_name.isascii() and target_name.isupper()
+        else (preset_module_key(target_name) if target_name else "")
+    )
     for module, va, entry in rows:
         if (
             target_key
@@ -2335,19 +2343,23 @@ def source_bindings(
         return rows
     indexed: dict[tuple[str, int, bool], SourceBinding] = {}
     data_rows: dict[tuple[str, int], list[SourceBinding]] = {}
-    for row in rows:
-        row_is_data = row.kind in DATA_KINDS
-        rmod = row.module
-        rmod_key = rmod if rmod.isascii() and rmod.isupper() else preset_module_key(rmod)
-        indexed[rmod_key, row.va, row_is_data] = row
-        if row_is_data:
-            data_rows.setdefault((rmod, row.va), []).append(row)
-    functions: dict[tuple[str, int], dict[str, Any]] | None = function_entries
     target = (
         target_name
         if target_name and target_name.isascii() and target_name.isupper()
         else (preset_module_key(target_name) if target_name else "")
     )
+    for row in rows:
+        row_is_data = row.kind in DATA_KINDS
+        rmod = row.module
+        rmod_key = (
+            target
+            if target and rmod == target_name
+            else (rmod if rmod.isascii() and rmod.isupper() else preset_module_key(rmod))
+        )
+        indexed[rmod_key, row.va, row_is_data] = row
+        if row_is_data:
+            data_rows.setdefault((rmod, row.va), []).append(row)
+    functions: dict[tuple[str, int], dict[str, Any]] | None = function_entries
     # Resolved lazily and once per source: a store row only needs the project
     # root when it carries binding history, while the walk costs a stat per
     # ancestor.  Resolving it per anchor made a 1000-anchor file pay 1000 walks.
@@ -2356,13 +2368,19 @@ def source_bindings(
     resolved_meta_cache: Path | None = resolved_metadata_dir
     resolved_history_root_cache: Path | None = None
     rel_to_meta_cache: str | None = relative_path
+    display_path_cache: str | None = None
     # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: dict[tuple[str, int, bool], int] = {}
     history_funcs: tuple[Any, Any] | None = None
+    fn_identity_funcs: tuple[Any, Any] | None = None
     for anchor in anchors:
         amod = anchor.module
-        mod_key = amod if amod.isascii() and amod.isupper() else preset_module_key(amod)
+        mod_key = (
+            target
+            if target and amod == target_name
+            else (amod if amod.isascii() and amod.isupper() else preset_module_key(amod))
+        )
         if target and mod_key != target:
             continue
         is_data = anchor.kind == "DATA"
@@ -2509,6 +2527,8 @@ def source_bindings(
             existing.line = anchor.line
             existing.prototype = anchor.prototype
             continue
+        if display_path_cache is None:
+            display_path_cache = rel_display_path(filepath, base_dir)
         ann = SourceBinding(
             va=anchor.va,
             module=stored_module,
@@ -2520,7 +2540,7 @@ def source_bindings(
             kind=anchor.kind,
             line=anchor.line,
             prototype=anchor.prototype,
-            filepath=rel_display_path(filepath, base_dir),
+            filepath=display_path_cache,
         )
         if metadata_dir is None:
             stored = {}
@@ -2536,7 +2556,11 @@ def source_bindings(
             if not stored.get("name") or stored.get("name") == anchor.name:
                 ann.kind = str(stored.get("kind", "DATA"))
         else:
-            from rebrew.metadata.functions import identity_file, stored_file_matches
+            if fn_identity_funcs is None:
+                from rebrew.metadata.functions import identity_file, stored_file_matches
+
+                fn_identity_funcs = (identity_file, stored_file_matches)
+            identity_file, stored_file_matches = fn_identity_funcs
 
             # Memoize the walk-up once per source (same cache as the
             # binding-history branch above); a LIBRARY anchor per file
@@ -2588,6 +2612,8 @@ def source_bindings(
     if skipped:
         excluded = set(skipped.values())
         rows = [row for row in rows if id(row) not in excluded]
+    if len(rows) <= 1:
+        return rows
     return sorted(rows, key=lambda a: (a.line or 2**31, a.va, a.module))
 
 

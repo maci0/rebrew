@@ -860,116 +860,155 @@ def load_metadata_doc(
         store_name = getattr(store, "name", None)
         use_sqlite_scope = store_name == "sqlite" or isinstance(store, SqliteStore)
         use_pgsql_scope = store_name == "pgsql" or isinstance(store, PgsqlStore)
-    with (
-        sqlite_reading() if use_sqlite_scope else contextlib.nullcontext(),
-        pgsql_reading() if use_pgsql_scope else contextlib.nullcontext(),
-    ):
-        try:
-            current_fp = store.fingerprint()
-        except OSError:
-            pop_metadata_doc_cache(cache, path)
-            raise
-        if not current_fp:
-            pop_metadata_doc_cache(cache, path)
-            return {}
-        # Stat cannot tell a same-size, mtime-restoring rewrite of an aged file
-        # (the fingerprint hashes only racy files), so both cache layers also
-        # key on the store digest. When every part already carries a content
-        # hash (all members racy), key on those instead: re-hashing measured
-        # ~half a large store's cache-hit cost. A missing digest (unreadable
-        # store) leaves both layers cold for this read.
-
-        if len(current_fp) == 1:
-            part0 = current_fp[0]
-            digest: str | None = part0[5] if len(part0) >= 6 and part0[5] != "unreadable" else None
-        else:
-            hashes: list[str] = []
-            for part in current_fp:
-                if len(part) < 6 or part[5] == "unreadable":
-                    hashes = []
-                    break
-                hashes.append(part[5])
-            digest = "\0".join(hashes) if hashes else None
-        if digest is None:
-            try:
-                digest = (
-                    store.cache_digest()
-                    if type(store) is TomlStore or type(store) is RoutedStore
-                    else store.digest()
-                )
-            except Exception as exc:  # a digest failure must not break the read
-                logger.warning(
-                    "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
-                    path,
-                    type(exc).__name__,
-                    exc,
-                )
-                digest = None
-        # Same composite key as the store below: fingerprint plus a one-str digest
-        # part (the cast admits it; opaque like the sixth stat element). The
-        # known-field set joins the key since it changes which rows
-        # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
-        # reader.
-        fields_key = _known_fields_key(known_fields)
-        cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
-        use_slim = slim and _is_functions_store(path)
-        with _METADATA_DOC_CACHE_LOCK:
-            publish_seq = _METADATA_DOC_PUBLISH_SEQ
-            cached = cache.get(path)
-            hit = (
-                cached[1]
-                if cached is not None and cached[0] == cache_key and digest is not None
-                else None
-            )
-            if hit is None and use_slim:
-                slim_cached = _SLIM_DOC_CACHE.get(path)
-                if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
-                    hit = slim_cached[1]
-        if hit is not None:
-            # Deep copy outside the lock: callers mutate entries (merge
-            # overlays, status promotion); aliasing would corrupt the cache,
-            # and ``clone_plain`` walks the whole document so holding
-            # ``_METADATA_DOC_CACHE_LOCK`` across it starved verify/status
-            # workers that share this memo (same shape as the TOML cache).
-            return clone_plain(hit) if deepcopy else hit
-        if use_slim:
-            slim_result = _read_doc_cache(
+    if use_sqlite_scope or use_pgsql_scope:
+        with contextlib.ExitStack() as stack:
+            if use_sqlite_scope:
+                stack.enter_context(sqlite_reading())
+            if use_pgsql_scope:
+                stack.enter_context(pgsql_reading())
+            return _load_metadata_doc_in_scope(
                 path,
-                current_fp,
-                known_fields,
-                digest,
-                cache_path=_slim_doc_cache_file(path),
-            )
-            if slim_result is not None:
-                published = _publish_doc_cache(
-                    _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
-                )
-                return clone_plain(published) if deepcopy else published
-        result = _read_doc_cache(path, current_fp, known_fields, digest)
-        if result is not None:
-            published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
-            if use_slim:
-                _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
-            return clone_plain(published) if deepcopy else published
-        parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
-
-        def validate(doc: Any) -> None:
-            # Only the last call's rows are kept (TOML also validates each fragment).
-            rows = parse_metadata_doc(
-                doc,
+                cache,
+                description,
+                store,
+                version,
+                deepcopy=deepcopy,
                 known_fields=known_fields,
-                source=str(path),
-                version=version,
-                deepcopy=False,
+                slim=slim,
             )
-            parsed[:] = [rows]
+    return _load_metadata_doc_in_scope(
+        path,
+        cache,
+        description,
+        store,
+        version,
+        deepcopy=deepcopy,
+        known_fields=known_fields,
+        slim=slim,
+    )
 
-        if type(store) is RoutedStore:
-            store.read(description, validate=validate, clone=False, share=True)
-        elif isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
-            store.read(description, validate=validate, clone=False)
-        else:
-            store.read(description, validate=validate)
+
+def _load_metadata_doc_in_scope(
+    path: Path,
+    cache: MetadataDocCache,
+    description: str,
+    store: Any,
+    version: int,
+    *,
+    deepcopy: bool,
+    known_fields: frozenset[str] | None,
+    slim: bool,
+) -> dict[tuple[str, int], dict[str, Any]]:
+    try:
+        current_fp = store.fingerprint()
+    except OSError:
+        pop_metadata_doc_cache(cache, path)
+        raise
+    if not current_fp:
+        pop_metadata_doc_cache(cache, path)
+        return {}
+    # Stat cannot tell a same-size, mtime-restoring rewrite of an aged file
+    # (the fingerprint hashes only racy files), so both cache layers also
+    # key on the store digest. When every part already carries a content
+    # hash (all members racy), key on those instead: re-hashing measured
+    # ~half a large store's cache-hit cost. A missing digest (unreadable
+    # store) leaves both layers cold for this read.
+
+    if len(current_fp) == 1:
+        part0 = current_fp[0]
+        digest: str | None = part0[5] if len(part0) >= 6 and part0[5] != "unreadable" else None
+    else:
+        hashes: list[str] = []
+        for part in current_fp:
+            if len(part) < 6 or part[5] == "unreadable":
+                hashes = []
+                break
+            hashes.append(part[5])
+        digest = "\0".join(hashes) if hashes else None
+    if digest is None:
+        try:
+            digest = (
+                store.cache_digest()
+                if type(store) is TomlStore or type(store) is RoutedStore
+                else store.digest()
+            )
+        except Exception as exc:  # a digest failure must not break the read
+            logger.warning(
+                "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
+                path,
+                type(exc).__name__,
+                exc,
+            )
+            digest = None
+    # Same composite key as the store below: fingerprint plus a one-str digest
+    # part (the cast admits it; opaque like the sixth stat element). The
+    # known-field set joins the key since it changes which rows
+    # parse_metadata_doc rejects; a broader-set hit must not answer a narrower
+    # reader.
+    fields_key = _known_fields_key(known_fields)
+    cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
+    use_slim: bool | None = None
+    with _METADATA_DOC_CACHE_LOCK:
+        publish_seq = _METADATA_DOC_PUBLISH_SEQ
+        cached = cache.get(path)
+        hit = (
+            cached[1]
+            if cached is not None and cached[0] == cache_key and digest is not None
+            else None
+        )
+        if hit is None and slim:
+            slim_cached = _SLIM_DOC_CACHE.get(path)
+            if slim_cached is not None and slim_cached[0] == cache_key and digest is not None:
+                use_slim = _is_functions_store(path)
+                if use_slim:
+                    hit = slim_cached[1]
+    if hit is not None:
+        # Deep copy outside the lock: callers mutate entries (merge
+        # overlays, status promotion); aliasing would corrupt the cache,
+        # and ``clone_plain`` walks the whole document so holding
+        # ``_METADATA_DOC_CACHE_LOCK`` across it starved verify/status
+        # workers that share this memo (same shape as the TOML cache).
+        return clone_plain(hit) if deepcopy else hit
+    if use_slim is None:
+        use_slim = slim and _is_functions_store(path)
+    if use_slim:
+        slim_result = _read_doc_cache(
+            path,
+            current_fp,
+            known_fields,
+            digest,
+            cache_path=_slim_doc_cache_file(path),
+        )
+        if slim_result is not None:
+            published = _publish_doc_cache(
+                _SLIM_DOC_CACHE, path, cache_key, digest, publish_seq, slim_result
+            )
+            return clone_plain(published) if deepcopy else published
+    result = _read_doc_cache(path, current_fp, known_fields, digest)
+    if result is not None:
+        published = _publish_doc_cache(cache, path, cache_key, digest, publish_seq, result)
+        if use_slim:
+            _write_slim_doc_cache(path, current_fp, known_fields, published, digest)
+        return clone_plain(published) if deepcopy else published
+    parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
+
+    def validate(doc: Any) -> None:
+        # Only the last call's rows are kept (TOML also validates each fragment).
+        rows = parse_metadata_doc(
+            doc,
+            known_fields=known_fields,
+            source=str(path),
+            version=version,
+            deepcopy=False,
+        )
+        parsed[:] = [rows]
+
+    if type(store) is RoutedStore:
+        store.read(description, validate=validate, clone=False, share=True)
+    elif isinstance(store, (TomlStore, SqliteStore, RoutedStore)):
+        store.read(description, validate=validate, clone=False)
+    else:
+        store.read(description, validate=validate)
     result = parsed[0] if parsed else {}
     # SqliteStore parses fresh rows and RoutedStore shares read-only split
     # values that the published cache only hands out read-only; a class declaring

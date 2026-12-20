@@ -138,7 +138,8 @@ def data_file_index(
         return {}
     key = id(cached)
     with _DATA_FILE_INDEX_LOCK:
-        if _DATA_FILE_INDEX_OWNER.get(key) is cached:
+        owner = _DATA_FILE_INDEX_OWNER.get(key)
+        if owner is cached:
             found = _DATA_FILE_INDEX.get(key)
             if found is not None:
                 return copy_file_index(found) if copy else found
@@ -186,7 +187,10 @@ def _data_index_rows(
     """
     candidate = rel if rel.isascii() else unicodedata.normalize("NFC", rel)
     found = data_file_index(directory, copy=False)
-    return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
+    bucket = found.get(candidate)
+    if not bucket:
+        return []
+    return [(module, va, entry.copy()) for module, va, entry in bucket]
 
 
 def data_rows_for_path(
@@ -217,7 +221,7 @@ def data_rows_for_path(
         except ValueError:
             rel = Path(os.path.relpath(filepath, dir_path)).as_posix()
     if index is None:
-        return _data_index_rows(directory, rel)
+        return _data_index_rows(resolved_dir, rel)
     seen: set[tuple[str, int]] = set()
     rows: list[tuple[str, int, dict[str, Any]]] = []
     # Same ASCII fast path as ``_data_index_rows``: whole-tree scans pass a
