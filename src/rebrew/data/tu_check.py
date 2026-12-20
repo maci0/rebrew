@@ -22,9 +22,9 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import (
+from rebrew.cli import TargetOption
+lazy from rebrew.cli import (
     EXIT_MISMATCH,
-    TargetOption,
     console,
     error_exit,
     json_print,
@@ -68,12 +68,20 @@ def symbol_kind(name: str) -> str:
 
 def _run_length(kinds: list[str]) -> str:
     """``DDDLL`` -> ``D3L2``."""
+    if not kinds:
+        return ""
     out: list[str] = []
-    for kind in kinds:
-        if out and out[-1][0] == kind:
-            out[-1] = f"{kind}{int(out[-1][1:]) + 1}"
+    out_append = out.append
+    prev = kinds[0]
+    count = 1
+    for kind in kinds[1:]:
+        if kind == prev:
+            count += 1
         else:
-            out.append(f"{kind}1")
+            out_append(f"{prev}{count}")
+            prev = kind
+            count = 1
+    out_append(f"{prev}{count}")
     return "".join(out)
 
 
@@ -83,42 +91,54 @@ def tu_data_shapes(symbols: list[LinkSymbol]) -> list[dict[str, Any]]:
     Library members, COMMON storage, functions, and sections outside
     ``.data``/``.rdata`` are left out. Rows are ordered by first VA.
     """
+    checked = _CHECKED_SECTIONS
     groups: dict[tuple[str, str], list[LinkSymbol]] = defaultdict(list)
     for sym in symbols:
-        if sym.is_function or not sym.object or sym.section not in _CHECKED_SECTIONS:
+        if sym.is_function or not sym.object or sym.section not in checked:
             continue
         groups[sym.object, sym.section].append(sym)
-    rows: list[dict[str, Any]] = []
+    rows: list[tuple[int, dict[str, Any]]] = []
     for (obj, section), members in groups.items():
         members.sort(key=lambda s: s.va)
         kinds = [symbol_kind(s.name) for s in members]
-        issues: list[dict[str, Any]] = [
-            {
-                "kind": "data_after_literals",
-                "va": f"0x{members[index].va:08x}",
-                "symbol": members[index].name,
-            }
-            for index in range(1, len(members))
-            if kinds[index] == KIND_DATA and kinds[index - 1] == KIND_LITERAL
-        ]
-        last_data = max((i for i, k in enumerate(kinds) if k == KIND_DATA), default=-1)
+        issues: list[dict[str, Any]] = []
+        last_data = -1
+        prev_kind = ""
+        for index, (member, kind) in enumerate(zip(members, kinds, strict=True)):
+            if kind == KIND_DATA:
+                last_data = index
+                if prev_kind == KIND_LITERAL:
+                    issues.append(
+                        {
+                            "kind": "data_after_literals",
+                            "va": f"0x{member.va:08x}",
+                            "symbol": member.name,
+                        }
+                    )
+            prev_kind = kind
         trailing = [
-            s.name for i, s in enumerate(members) if i > last_data and kinds[i] == KIND_NAMED_STRING
+            members[i].name
+            for i in range(last_data + 1, len(members))
+            if kinds[i] == KIND_NAMED_STRING
         ]
         if trailing:
             issues.append({"kind": "named_strings", "count": len(trailing), "symbols": trailing})
+        first_va = members[0].va
         rows.append(
-            {
-                "object": obj,
-                "section": section,
-                "first_va": f"0x{members[0].va:08x}",
-                "symbols": len(members),
-                "shape": _run_length(kinds),
-                "issues": issues,
-            }
+            (
+                first_va,
+                {
+                    "object": obj,
+                    "section": section,
+                    "first_va": f"0x{first_va:08x}",
+                    "symbols": len(members),
+                    "shape": _run_length(kinds),
+                    "issues": issues,
+                },
+            )
         )
-    rows.sort(key=lambda row: int(row["first_va"], 16))
-    return rows
+    rows.sort(key=lambda item: item[0])
+    return [row for _, row in rows]
 
 
 def _describe(issue: dict[str, Any]) -> str:

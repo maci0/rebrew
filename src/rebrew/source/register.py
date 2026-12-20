@@ -6,8 +6,9 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, error_exit, print_report, require_config
+from rebrew.cli import TargetOption
 lazy from rebrew.c_syntax.parser import find_extern_variables
+lazy from rebrew.cli import error_exit, print_report, require_config
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import derive_c_symbol
 lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
@@ -45,19 +46,28 @@ def plan_registration(
     functions = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data = load_data_metadata(metadata_dir, deepcopy=False)
     seen: dict[tuple[str, int, bool], tuple[Path, str]] = {}
+    mod_key_cache: dict[str, str] = {}
+
+    def _mod_key(module: str) -> str:
+        cached = mod_key_cache.get(module)
+        if cached is None:
+            cached = preset_module_key(module)
+            mod_key_cache[module] = cached
+        return cached
+
     library_modules = set(getattr(cfg, "library_modules", ()) or ())
-    library_keys = {preset_module_key(module) for module in library_modules}
+    library_keys = {_mod_key(module) for module in library_modules}
     configured: dict[str, set[str]] = {}
     for module in (
         set(getattr(cfg, "target_modules", ()) or ())
         | library_modules
         | set(getattr(cfg, "external_libs", ()) or ())
     ):
-        configured.setdefault(preset_module_key(module), set()).add(module)
+        configured.setdefault(_mod_key(module), set()).add(module)
     stored: dict[tuple[str, int, bool], list[tuple[str, dict[str, Any]]]] = {}
     for is_data, entries in ((False, functions), (True, data)):
         for (module, va), entry in entries.items():
-            stored.setdefault((preset_module_key(module), va, is_data), []).append((module, entry))
+            stored.setdefault((_mod_key(module), va, is_data), []).append((module, entry))
     resolved_root = cfg.root.resolve()
     for path in paths:
         resolved_path = path.resolve()
@@ -73,7 +83,7 @@ def plan_registration(
             else {}
         )
         for anchor in anchors:
-            module_key = preset_module_key(anchor.module)
+            module_key = _mod_key(anchor.module)
             if module_key not in configured:
                 raise ValueError(f"{path}:{anchor.line}: unknown target module {anchor.module!r}")
             is_data = anchor.kind == "DATA"

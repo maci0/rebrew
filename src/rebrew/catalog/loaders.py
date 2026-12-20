@@ -130,14 +130,18 @@ def _parse_structure_rows(
 
     if typed_rows is not None:
         for item in typed_rows:
-            if item.generated_by == "rebrew coverage catalog":
+            gen_by = item.generated_by
+            if gen_by is not None and gen_by == "rebrew coverage catalog":
                 continue
             va = item.va
             size = item.size
+            r_name = item.name
+            r_ghidra = item.ghidra_name
+            r_tool = item.tool_name
             if type(va) is int and type(size) is int and va >= 0 and size >= 0:
-                raw_name = item.name or item.ghidra_name or item.tool_name or ""
+                raw_name = r_name or r_ghidra or r_tool or ""
                 name = raw_name if type(raw_name) is str else ""
-                raw_tool = item.tool_name or item.ghidra_name or ""
+                raw_tool = r_tool or r_ghidra or ""
                 tool_name = raw_tool if type(raw_tool) is str else ""
             else:
                 d_fallback: dict[str, Any] = {}
@@ -145,15 +149,14 @@ def _parse_structure_rows(
                     d_fallback["va"] = va
                 if size is not None:
                     d_fallback["size"] = size
-                if item.name is not None:
-                    d_fallback["name"] = item.name
-                if item.ghidra_name is not None:
-                    d_fallback["ghidra_name"] = item.ghidra_name
-                if item.tool_name is not None:
-                    d_fallback["tool_name"] = item.tool_name
+                if r_name is not None:
+                    d_fallback["name"] = r_name
+                if r_ghidra is not None:
+                    d_fallback["ghidra_name"] = r_ghidra
+                if r_tool is not None:
+                    d_fallback["tool_name"] = r_tool
                 entry = from_dict(d_fallback)
                 va, size, name, tool_name = entry.va, entry.size, entry.name, entry.tool_name
-            same_name = tool_name == name
             name_prob: str | None = None
             if name and not (len(name) <= max_chars and name.isascii() and name.isprintable()):
                 name_prob = name_problem(name)
@@ -161,7 +164,7 @@ def _parse_structure_rows(
                     dropped[name_prob] += 1
                     name = ""
             if tool_name:
-                if same_name:
+                if tool_name == name:
                     if name_prob is not None:
                         dropped[name_prob] += 1
                         tool_name = ""
