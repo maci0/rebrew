@@ -1139,6 +1139,7 @@ def check_function_bindings(
             iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
             target=target_module(cfg),
             metadata_dir=cfg.metadata_dir,
+            project_root=getattr(cfg, "root", None),
             inventory_only=True,
             include_evidence=False,
         )
