@@ -84,33 +84,50 @@ def _match_helpers() -> tuple[Any, ...]:
     )
 
 
+def _external_ranges(cfg: Any) -> list[tuple[int, int]]:
+    """The project's library bands as ``[(lo, hi)]`` (empty without a project)."""
+    out: list[tuple[int, int]] = []
+    for entry in getattr(cfg, "external_ranges", None) or ():
+        if isinstance(entry, (tuple, list)) and len(entry) == 2:
+            out.append((int(entry[0]), int(entry[1])))
+            continue
+        text = str(entry).strip()
+        if "-" in text:
+            lo, _, hi = text.partition("-")
+            try:
+                out.append((int(lo, 16), int(hi.strip(), 16)))
+            except ValueError:
+                continue
+    return out
+
+
 def check_toolchain_alignment(cfg: ProjectConfig) -> CheckResult:
     """Check that the configured compiler profile aligns with the binary."""
-    from rebrew.toolchain_cli import external_ranges
-
-    return base_check_toolchain_alignment(cfg, exclude_ranges_fn=external_ranges)
+    return base_check_toolchain_alignment(cfg, exclude_ranges_fn=_external_ranges)
 
 
 def check_optional_tools() -> CheckResult:
     """Check angr and its bundled Claripy solver for symbolic proving."""
-    from rebrew.matching.prove import (
-        PROVE_CHECKOUT_INSTALL,
-        PROVE_TOOL_INSTALL,
-        angr_available,
-    )
+    import importlib.util
+    import sys
 
-    return base_check_optional_tools(
-        angr_available_fn=angr_available,
-        checkout_install=PROVE_CHECKOUT_INSTALL,
-        tool_install=PROVE_TOOL_INSTALL,
-    )
+    def _angr_available() -> bool:
+        if "angr" in sys.modules:
+            return sys.modules["angr"] is not None
+        return importlib.util.find_spec("angr") is not None
+
+    return base_check_optional_tools(angr_available_fn=_angr_available)
 
 
 def check_flirt_sigs(cfg: ProjectConfig) -> CheckResult:
     """Check FLIRT signatures and optional python-flirt parser availability."""
-    from rebrew.library.flirt import parse_signature_file
 
-    return base_check_flirt_sigs(cfg, parse_signature_fn=parse_signature_file)
+    def _parse_signature(path: Any) -> Any:
+        from rebrew.library.flirt import parse_signature_file
+
+        return parse_signature_file(path)
+
+    return base_check_flirt_sigs(cfg, parse_signature_fn=_parse_signature)
 
 
 def libcmt_index(cfg: Any) -> Any:
@@ -125,9 +142,7 @@ def library_site_counts(cfg: Any, info: Any) -> tuple[int, int] | None:
 
 def check_opt_level(cfg: ProjectConfig) -> CheckResult:
     """Check the project's optimization flag against the binary's detected one."""
-    from rebrew.toolchain_cli import external_ranges
-
-    return base_check_opt_level(cfg, exclude_ranges_fn=external_ranges)
+    return base_check_opt_level(cfg, exclude_ranges_fn=_external_ranges)
 
 
 def main_entry() -> None:

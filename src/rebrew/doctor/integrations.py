@@ -43,7 +43,7 @@ from rebrew.doctor.checks import (
     resolve_pkg_hook,
 )
 lazy import rebrew.doctor.checks as checks_mod
-lazy from rebrew.cli import console
+lazy from rebrew.cli import console as console
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import TerminalTable, md5_file, read_json_text, try_parse_int
@@ -951,12 +951,11 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     return report
 
 
-_DEFAULT_CONSOLE = console
-
-
 def render_doctor(report: DoctorReport) -> None:
     """Print the doctor panel. The title is the target name, not a filesystem path."""
-    out = resolve_pkg_hook("console", console, _DEFAULT_CONSOLE)
+    from rebrew.cli import console as _cli_console
+
+    out = resolve_pkg_hook("console", _cli_console, _cli_console)
     table = TerminalTable(show_header=True, header_style="bold", pad_edge=False, expand=False)
     table.add_column("", width=2, no_wrap=True)
     table.add_column("Check", width=20, no_wrap=True, overflow="ellipsis")
