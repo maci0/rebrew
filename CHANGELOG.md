@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Wave 35 (output/cache keys byte-identical): `compiler/cache.py` defers `_IN_INCLUDE_CACHE_SCOPE.get()` and deduplicates `ContextVar.get()` in `shadow_unchanged` (`-8,953` `ContextVar.get` calls in `bench_guild_compile`, dropping it out of top 15); `lint/__init__.py` inlines non-racy `os.stat` tuple checks in the file-lint cache hit loop (eliminating 5,291 `_stat_tuple` calls and list allocations on `guild-copy`).
+
 - **Perf:** Wave 34 (output/cache keys/digests byte-identical): `binary/cfg_ged.py` handles mid-instruction forward jumps inside diamond head blocks (eliminating 100% of 1-pass fallbacks and `set.add` calls; total calls **-44.4%**) and caches identity match lists (`cfg_blocks` 161.8 to **137.4 ms CPU / -15.1% / 16.46x vs Baseline**); `compiler/cache.py` inlines POSIX mode checks, reuses `_include_path` and `_CALL_REALPATH_CACHE`, and skips redundant `msvc_dirs` (`_scan_specs` self time **138.4 to 68.9 ms / 2.01x**, `posix.lstat` **-1,012 calls**); `naming.py` inlines `_row_from_raw` in the hot loop and reuses `mod_keys_get` (`guild-rebrew` warm `load_data` 215.3 to **182.2 ms / -15.3%**).
 
 ## [6.171.0] - 2026-12-20

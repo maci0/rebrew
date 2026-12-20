@@ -97,12 +97,12 @@ def _stat_tuple(path: Path | str | None) -> list[Any] | None:
         return None
     stat_fn = os.stat
     try:
-        st = path.stat() if isinstance(path, Path) else stat_fn(path)
+        st = stat_fn(path) if isinstance(path, str) else path.stat()
     except OSError:
         return None
     result: list[Any] = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
     if is_racy_stat(st.st_mtime_ns):
-        p = path if isinstance(path, Path) else Path(path)
+        p = Path(path) if isinstance(path, str) else path
         result.append(sha256_file_or_none(p, _st=st) or "unreadable")
     return result
 
@@ -776,62 +776,96 @@ def main(
     _seen_vas = seen_vas
     _seen_va_defines = seen_va_defines
     _seen_globals = seen_globals
+    _os_stat = os.stat
+    _is_racy = is_racy_stat
     try:
         for cfile_str in c_file_strs:
             total += 1
             st: list[Any] | None = None
+            entry: Any = None
+            stat_matched = False
             if _cached_get is not None:
-                st = _stat_tuple(cfile_str)
-            if _cached_get is not None and st is not None:
                 entry = _cached_get(cfile_str)
-                if isinstance(entry, list) and len(entry) == 10 and entry[0] == st:
-                    vas = entry[6]
-                    globs = entry[7]
-                    shared_nondef = entry[9]
-                    collision = False
-                    if vas:
-                        for item in vas:
-                            if (item[0], item[1]) in _seen_vas:
-                                collision = True
-                                break
-                    if not collision and shared_nondef:
-                        for item in shared_nondef:
-                            if (item[0], item[1]) not in _seen_vas:
-                                collision = True
-                                break
-                    if not collision and globs:
-                        for item in globs:
-                            if item[0] in _seen_globals:
-                                collision = True
-                                break
-                    if not collision:
-                        if vas or shared_nondef or globs:
-                            fname = cfile_str.rpartition(sep)[2]
-                            for item in vas:
-                                key = (item[0], item[1])
-                                _seen_vas[key] = fname
-                                _seen_va_defines[key] = item[2]
-                            for item in shared_nondef:
-                                _seen_vas[item[0], item[1]] = fname
-                            for item in globs:
-                                _seen_globals[item[0]] = (fname, item[1], item[2])
-                        if _skip_clean_result_alloc and not entry[1] and not entry[2]:
-                            passed += 1
-                            continue
-                        res = LintResult(
-                            filepath=Path(cfile_str),
-                            errors=[(ln, code, msg) for ln, code, msg in entry[1]],
-                            warnings=[(ln, code, msg) for ln, code, msg in entry[2]],
-                            lines=[],
-                            binding_line=entry[8],
-                            kind_counts=Counter(entry[3]),
-                            status_counts=Counter(entry[4]),
-                            headers=[
-                                ({"MODULE": m, "VA": v, "_LINE": ln}, {}) for m, v, ln in entry[5]
-                            ],
+                try:
+                    raw_st = _os_stat(cfile_str)
+                except OSError:
+                    raw_st = None
+                if raw_st is not None:
+                    mtime_ns = raw_st.st_mtime_ns
+                    racy = _is_racy(mtime_ns)
+                    if not racy:
+                        if (
+                            isinstance(entry, list)
+                            and len(entry) == 10
+                            and isinstance((est := entry[0]), list)
+                            and len(est) == 4
+                            and est[0] == raw_st.st_size
+                            and est[1] == mtime_ns
+                            and est[2] == raw_st.st_ctime_ns
+                            and est[3] == raw_st.st_ino
+                        ):
+                            stat_matched = True
+                        else:
+                            st = [raw_st.st_size, mtime_ns, raw_st.st_ctime_ns, raw_st.st_ino]
+                    else:
+                        st = [
+                            raw_st.st_size,
+                            mtime_ns,
+                            raw_st.st_ctime_ns,
+                            raw_st.st_ino,
+                            sha256_file_or_none(Path(cfile_str), _st=raw_st) or "unreadable",
+                        ]
+                        stat_matched = (
+                            isinstance(entry, list) and len(entry) == 10 and entry[0] == st
                         )
-                        _record_result(res)
+            if stat_matched and entry is not None:
+                vas = entry[6]
+                globs = entry[7]
+                shared_nondef = entry[9]
+                collision = False
+                if vas:
+                    for item in vas:
+                        if (item[0], item[1]) in _seen_vas:
+                            collision = True
+                            break
+                if not collision and shared_nondef:
+                    for item in shared_nondef:
+                        if (item[0], item[1]) not in _seen_vas:
+                            collision = True
+                            break
+                if not collision and globs:
+                    for item in globs:
+                        if item[0] in _seen_globals:
+                            collision = True
+                            break
+                if not collision:
+                    if vas or shared_nondef or globs:
+                        fname = cfile_str.rpartition(sep)[2]
+                        for item in vas:
+                            key = (item[0], item[1])
+                            _seen_vas[key] = fname
+                            _seen_va_defines[key] = item[2]
+                        for item in shared_nondef:
+                            _seen_vas[item[0], item[1]] = fname
+                        for item in globs:
+                            _seen_globals[item[0]] = (fname, item[1], item[2])
+                    if _skip_clean_result_alloc and not entry[1] and not entry[2]:
+                        passed += 1
                         continue
+                    res = LintResult(
+                        filepath=Path(cfile_str),
+                        errors=[(ln, code, msg) for ln, code, msg in entry[1]],
+                        warnings=[(ln, code, msg) for ln, code, msg in entry[2]],
+                        lines=[],
+                        binding_line=entry[8],
+                        kind_counts=Counter(entry[3]),
+                        status_counts=Counter(entry[4]),
+                        headers=[
+                            ({"MODULE": m, "VA": v, "_LINE": ln}, {}) for m, v, ln in entry[5]
+                        ],
+                    )
+                    _record_result(res)
+                    continue
             cfile = Path(cfile_str)
             cfile_key = cfile_str
             prev_vas_len = len(seen_vas)
