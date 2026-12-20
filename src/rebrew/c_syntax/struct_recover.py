@@ -618,8 +618,10 @@ def parse_decomp_for_structs(
     # _record returns early for out-of-range offsets, so a cache miss always
     # has a valid offset and can materialize StructEvidence immediately.
     var_offsets_cache: dict[str, dict[int, dict[int, int]] | None] = {}
+    raw_offsets_cache: dict[bytes, dict[int, dict[int, int]] | None] = {}
     var_elem_width: dict[str, int | None] = {}
     ident_cache: dict[bytes, str] = {}
+    num_cache: dict[bytes, int | None] = {}
 
     def _ident(node: Any) -> str:
         raw = data[node.start_byte : node.end_byte]
@@ -630,17 +632,24 @@ def parse_decomp_for_structs(
         return cached
 
     def _parse_num_bytes(raw: bytes, max_len: int) -> int | None:
+        cached = num_cache.get(raw)
+        if cached is not None:
+            return cached
         n = len(raw)
         if n == 0 or n > max_len:
             return None
-        if raw.isdigit():
-            return int(raw)
-        if n > 2 and raw[0] == 48 and raw[1] in (120, 88):
+        val: int | None
+        if n > 2 and raw[0] == 48 and (raw[1] == 120 or raw[1] == 88):
             try:
-                return int(raw, 16)
+                val = int(raw, 16)
             except ValueError:
-                pass
-        return _parse_offset_literal(raw.decode("utf-8", errors="surrogateescape"))
+                val = _parse_offset_literal(raw.decode("utf-8", errors="surrogateescape"))
+        elif raw.isdigit():
+            val = int(raw)
+        else:
+            val = _parse_offset_literal(raw.decode("utf-8", errors="surrogateescape"))
+        num_cache[raw] = val
+        return val
 
     def _bump(container: dict[str, StructEvidence], base: str, offset: int, width: int) -> None:
         if offset < 0 or offset >= max_offset:
@@ -687,6 +696,41 @@ def parse_decomp_for_structs(
         # base type known in this function (best approximation).
         for base in bases_with_pointers:
             _bump(named, base, offset, width)
+
+    def _record_raw(raw_var: bytes, offset: int, width: int) -> None:
+        """Fast path attributing an access by raw identifier bytes without re-decoding."""
+        if offset < 0 or offset >= max_offset:
+            return
+        offsets_map = raw_offsets_cache.get(raw_var)
+        if offsets_map is None:
+            if raw_var in raw_offsets_cache:
+                return
+            var = ident_cache.get(raw_var)
+            if var is None:
+                var = raw_var.decode("utf-8", errors="surrogateescape")
+                ident_cache[raw_var] = var
+            offsets_map = var_offsets_cache.get(var)
+            if offsets_map is None and var not in var_offsets_cache:
+                base = var_types.get(var)
+                if base is not None and not _is_primitive_type(base):
+                    ent = named.get(base)
+                    if ent is None:
+                        ent = named[base] = StructEvidence()
+                    offsets_map = ent.offsets
+                elif not _TEMP_VAR_RE.match(var):
+                    ent = anonymous.get(var)
+                    if ent is None:
+                        ent = anonymous[var] = StructEvidence()
+                    offsets_map = ent.offsets
+                var_offsets_cache[var] = offsets_map
+            raw_offsets_cache[raw_var] = offsets_map
+            if offsets_map is None:
+                return
+        slots = offsets_map.get(offset)
+        if slots is None:
+            offsets_map[offset] = {width: 1}
+        else:
+            slots[width] = slots.get(width, 0) + 1
 
     def _var_elem(var: str) -> int | None:
         if var in var_elem_width:
@@ -738,10 +782,10 @@ def parse_decomp_for_structs(
                 off = int(m.group(1), 16)
             if arg is not None and arg.type == "parenthesized_expression":
                 arg = _unwrap_paren_fast(arg)
-            field_var: str | None = (
-                _ident(arg) if arg is not None and arg.type == "identifier" else None
-            )
-            _record(field_var, off, 4)
+            if arg is not None and arg.type == "identifier":
+                _record_raw(data[arg.start_byte : arg.end_byte], off, 4)
+            else:
+                _record(None, off, 4)
 
         elif kind == "pointer_expression":
             if has_error and not _op_is(node, data, b"*"):
@@ -1002,7 +1046,12 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     is materialized from offset 0 via a gap when no evidence anchors it —
     never an invented field, which could overlap real evidence.
     """
-    if all(type(k) is int for k in offsets):
+    all_int = True
+    for k in offsets:
+        if type(k) is not int:
+            all_int = False
+            break
+    if all_int:
         coerced = offsets
     else:
         coerced = {}
@@ -1016,11 +1065,13 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
                 )
             coerced[offset] = slots
     fields: list[str] = []
+    f_append = fields.append
     prev_end = 0
     field_type_for = _FIELD_TYPE_FOR
     for offset, slots in sorted(coerced.items()):
         if len(slots) == 1:
-            raw_w, raw_c = next(iter(slots.items()))
+            raw_w = next(iter(slots))
+            raw_c = slots[raw_w]
             if type(raw_w) is int and type(raw_c) is int and raw_w > 0 and raw_c > 0:
                 width = raw_w
             else:
@@ -1032,12 +1083,12 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
         if offset < prev_end:
             raise ValueError(f"{name}: overlapping field evidence at offset 0x{offset:x}")
         if offset > prev_end:
-            fields.append(f"\tchar gap_{prev_end:04X}[0x{offset - prev_end:x}];")
+            f_append(f"\tchar gap_{prev_end:04X}[0x{offset - prev_end:x}];")
         t = field_type_for.get(width) if offset % width == 0 else None
         if t is None:
-            fields.append(f"\tchar field_{offset:X}[0x{width:x}];")
+            f_append(f"\tchar field_{offset:X}[0x{width:x}];")
         else:
-            fields.append(f"\t{t} field_{offset:X};")
+            f_append(f"\t{t} field_{offset:X};")
         prev_end = offset + width
     return f"typedef struct {name}_s {{\n" + "\n".join(fields) + f"\n}} {name};\n"
 

@@ -2876,7 +2876,9 @@ def find_extern_variables(
         return []
 
     results: list[ExternVar] = []
+    results_append = results.append
     type_decode_cache: dict[bytes, str] = {}
+    type_decode_get = type_decode_cache.get
     type_node_types = _DECL_TYPE_NODE_TYPES
 
     def _handle_declaration(node: Any, at_file_scope: bool) -> None:
@@ -2888,47 +2890,52 @@ def find_extern_variables(
         # Ultra-common fast path: ``extern <single-type> <identifier>;``
         if node.named_child_count == 3:
             c0 = node.named_child(0)
-            c1 = node.named_child(1)
-            c2 = node.named_child(2)
             if (
                 c0 is not None
-                and c1 is not None
-                and c2 is not None
                 and c0.type == "storage_class_specifier"
                 and src_bytes[c0.start_byte : c0.end_byte] == b"extern"
-                and c1.type in type_node_types
-                and c2.type == "identifier"
             ):
-                raw_t = src_bytes[c1.start_byte : c1.end_byte]
-                type_str = type_decode_cache.get(raw_t)
-                if type_str is None:
-                    type_str = raw_t.decode("utf-8", errors="surrogateescape")
-                    type_decode_cache[raw_t] = type_str
-                n_start = node.start_byte
-                n_end = node.end_byte
-                raw_decl = src_bytes[n_start:n_end]
-                decl_text = raw_decl.decode("utf-8", errors="surrogateescape")
-                var_name = (
-                    decl_text[c2.start_byte - n_start : c2.end_byte - n_start]
-                    if raw_decl.isascii()
-                    else src_bytes[c2.start_byte : c2.end_byte].decode(
-                        "utf-8", errors="surrogateescape"
+                c1 = node.named_child(1)
+                c2 = node.named_child(2)
+                if (
+                    c1 is not None
+                    and c2 is not None
+                    and c1.type in type_node_types
+                    and c2.type == "identifier"
+                ):
+                    raw_t = src_bytes[c1.start_byte : c1.end_byte]
+                    type_str = type_decode_get(raw_t)
+                    if type_str is None:
+                        type_str = raw_t.decode("utf-8", errors="surrogateescape")
+                        type_decode_cache[raw_t] = type_str
+                    n_start = node.start_byte
+                    n_end = node.end_byte
+                    raw_decl = src_bytes[n_start:n_end]
+                    decl_text = raw_decl.decode("utf-8", errors="surrogateescape")
+                    # Under UTF-8 with surrogateescape, len(str) == len(bytes)
+                    # iff every byte maps 1:1 to a single code point (ASCII or
+                    # lone invalid byte), so byte offsets index decl_text directly.
+                    var_name = (
+                        decl_text[c2.start_byte - n_start : c2.end_byte - n_start]
+                        if len(decl_text) == n_end - n_start
+                        else src_bytes[c2.start_byte : c2.end_byte].decode(
+                            "utf-8", errors="surrogateescape"
+                        )
                     )
-                )
-                start_line = node.start_point[0] + 1
-                end_line = start_line if "\n" not in decl_text else node.end_point[0] + 1
-                results.append(
-                    ExternVar(
-                        name=var_name,
-                        type_str=type_str,
-                        array_suffix="",
-                        declaration=decl_text,
-                        line=start_line,
-                        end_line=end_line,
-                        is_definition=False,
+                    start_line = node.start_point[0] + 1
+                    end_line = start_line if "\n" not in decl_text else node.end_point[0] + 1
+                    results_append(
+                        ExternVar(
+                            name=var_name,
+                            type_str=type_str,
+                            array_suffix="",
+                            declaration=decl_text,
+                            line=start_line,
+                            end_line=end_line,
+                            is_definition=False,
+                        )
                     )
-                )
-                return
+                    return
 
         named = node.named_children
         has_extern = False
@@ -2987,13 +2994,39 @@ def find_extern_variables(
             is_definition = at_file_scope and (
                 not has_extern or child.child_by_field_name("value") is not None
             )
-            if declares_function(child):
+            # Single walk over the declarator spine computes declares_function,
+            # whether a function_declarator appears on the spine, the unwrapped
+            # init_declarator root, and the identifier node (was three walks).
+            closest = ""
+            saw_func = False
+            name_node: Any = None
+            walk_node: Any = child
+            is_init = ctype == "init_declarator"
+            decl: Any = None
+            while walk_node is not None:
+                wtype = walk_node.type
+                if wtype in {"function_declarator", "pointer_declarator", "array_declarator"}:
+                    closest = wtype
+                    if wtype == "function_declarator":
+                        saw_func = True
+                elif wtype == "identifier" and (not is_init or decl is not None):
+                    name_node = walk_node
+                    break
+                inner = walk_node.child_by_field_name("declarator")
+                if inner is None and wtype == "parenthesized_declarator":
+                    inner = walk_node.named_child(0) if walk_node.named_child_count else None
+                if is_init and decl is None:
+                    decl = inner
+                walk_node = inner
+            if closest == "function_declarator":
                 continue
-            if _has_function_declarator(child):
-                decl = (
-                    child.child_by_field_name("declarator") if ctype == "init_declarator" else child
-                )
-                name_node = _variable_name_node(decl)
+            if not is_init:
+                decl = child
+            if saw_func or _has_function_declarator(child):
+                if decl is None:
+                    continue
+                if name_node is None:
+                    name_node = _variable_name_node(decl)
                 if name_node is None:
                     continue
                 name = src_bytes[name_node.start_byte : name_node.end_byte].decode(
@@ -3087,17 +3120,22 @@ def find_extern_variables(
                     and b"\t" not in spelling
                     and b"  " not in spelling
                 ):
-                    compact = (
-                        spelling.replace(b"( ", b"(")
-                        .replace(b" )", b")")
-                        .replace(b" ,", b",")
-                        .strip()
-                        .decode("utf-8", errors="surrogateescape")
-                    )
+                    if b"( " in spelling:
+                        spelling = spelling.replace(b"( ", b"(")
+                    if b" )" in spelling:
+                        spelling = spelling.replace(b" )", b")")
+                    if b" ," in spelling:
+                        spelling = spelling.replace(b" ,", b",")
+                    compact = spelling.strip().decode("utf-8", errors="surrogateescape")
                 else:
                     compact = " ".join(spelling.decode("utf-8", errors="surrogateescape").split())
-                    compact = compact.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
-                results.append(
+                    if "( " in compact:
+                        compact = compact.replace("( ", "(")
+                    if " )" in compact:
+                        compact = compact.replace(" )", ")")
+                    if " ," in compact:
+                        compact = compact.replace(" ,", ",")
+                results_append(
                     ExternVar(
                         name=name,
                         type_str=type_str + " " + compact,
