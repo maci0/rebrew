@@ -3042,11 +3042,8 @@ def prepare_entries(
     metadata_dir = cfg.metadata_dir
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    # One store read for the whole selection: each source below otherwise
-    # re-resolves and re-fingerprints it.
-    from rebrew.metadata.functions import load_metadata
-
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    # Loaded lazily only when an entry has neither symbol nor prototype.
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     roots = source_roots(cfg)
     for entry in selected:
         if entry.is_data or entry.symbol or entry.prototype:
@@ -3057,6 +3054,10 @@ def prepare_entries(
         cfile_key = str(cfile)
         # Incomplete identities still need the declaration's calling convention.
         if cfile_key not in prototypes:
+            if function_entries is None:
+                from rebrew.metadata.functions import load_metadata
+
+                function_entries = load_metadata(metadata_dir, deepcopy=False)
             by_identity: dict[tuple[str, int, str], SourceBinding] = {}
             for declaration in read_source_bindings(
                 cfile,
