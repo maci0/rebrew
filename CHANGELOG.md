@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+## [6.179.0] - 2026-12-20
+
+- **Perf:** Waves 58–60 (`1x -> 100k` scaling, output/public surface byte-identical):
+  - `catalog/grid.py` last-section range cache (`_lookup_section` 10k to 1 call), `coverage/toml.py` precomputed `col_prefixes` + per-export `local_key_cache` (`-75.5%` `_string` calls), and `c_syntax/parser.py:find_variable_roles` single stack per variant tree (`6x` fewer `walk` calls) cut clean `100k` `rebrew coverage export` from 45,079 ms / 3,566 MiB to **17,032 ms / 1,054 MiB (2.65x faster, -70.4% RSS; α 0.88 to 0.70, β 0.80 to 0.62)** and `10k` from 3,244 to **2,349 ms (1.38x)** (`a5381f5b`, `0d01d14b`, `8d43452c`).
+  - `metadata/bindings.py` forwards `include_data=False` to `_check_stored_rows`, cutting `10k` `iter_source_bindings(include_data=False)` **3.72x** (1,074.6 to 288.7 ms), clean `100k` `rebrew doctor --json` from 9,941 to **4,718 ms (2.11x) / -68 MiB RSS (α 0.46 to 0.32)**, and `guild-copy` `doctor --json` to **879.4 ms / 108.8 MiB (`FFFFTFF`)** (`ce7782da`).
+  - `orphans.py` (`slim=True` when no orphans + single-pass `find_orphans`) and `app/main.py` zero-Typer `_fast_dispatch` (`FFFFTFF`) cut clean `100k` `rebrew orphans list --json` from 1,988 ms / 348.9 MiB to **753 ms / 140.8 MiB (2.64x faster, -59.6% RSS; α 0.36 to 0.28, β 0.45 to 0.13)** and `10k` from 504 to **255 ms (1.98x)** (`2213d584`, `3a26710e`).
+  - `verify/cli.py` reorders `origin_filter`/`batch_dir`/`batch_file` ahead of `skip_libraries` and skips ~100k throwaway `_library_vas` dicts, with optional `only_files`/`only_vas` hooks across `function_providers.py`, `metadata/bindings.py`, and `catalog/loaders.py`; clean `100k` `verify_single` drops 13,416 to **10,554 ms (-2,862 ms / 1.27x)** and `test_single` 2,954 to **2,824 ms** (`a7c257a2`, `d00a5082`, `1a2d0ac9`, `76b331e7`).
+  - `data/scan.py` (single `data_get` lookup, hoisted `scope`, plain dicts) drops clean `100k` `data_list` 5,685 to **5,316 ms / -11.8 MiB RSS** (`guild-copy`: **970.0 ms / 131.5 MiB `[FFFFFFF]`**) and `data_bss` 3,058 to **2,772 ms / -29.5 MiB RSS (`FFFFTFF`)** (`881cbafa`).
+  - `source/units.py` hoists helpers and replaces `.setdefault` with `.get()` (`283d58f8`).
+
 ## [6.178.0] - 2026-12-20
 
 - **Perf:** Waves 56–57 (`1x -> 100k` scaling, output/public surface byte-identical):
