@@ -33,6 +33,7 @@ lazy import json
 lazy import math
 lazy import os
 lazy from collections.abc import Mapping
+lazy from collections.abc import Set as AbstractSet
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from types import MappingProxyType
@@ -1870,6 +1871,23 @@ def run_batch(
     results still compute. *defer_status* leaves the STATUS sync to the caller
     (``BatchResult.deferred``), so a later linked promotion writes one verdict.
     """
+    single_only_files: set[str] | None = None
+    if batch_file and not origin_filter and not batch_dir:
+        bf_path = Path(batch_file)
+        candidates: set[str] = {str(batch_file).replace("\\", "/")}
+        roots = source_roots(cfg)
+        resolved_bf = (
+            bf_path.resolve()
+            if bf_path.is_absolute()
+            else contained_path(roots, batch_file) or (Path(cfg.root) / bf_path).resolve()
+        )
+        candidates.add(str(resolved_bf))
+        meta_root = Path(cfg.metadata_dir).resolve()
+        with contextlib.suppress(ValueError):
+            candidates.add(resolved_bf.relative_to(meta_root).as_posix())
+        with contextlib.suppress(ValueError):
+            candidates.add(resolved_bf.relative_to(Path(cfg.root).resolve()).as_posix())
+        single_only_files = candidates
     (
         unique_entries,
         passed,
@@ -1882,7 +1900,11 @@ def run_batch(
         duplicate_vas,
         name_to_va,
         inventory_count,
-    ) = prepare_entries(cfg, full, json_output, context=context)
+    ) = (
+        _prepare_entries(cfg, full, json_output, context=context, only_files=single_only_files)
+        if single_only_files is not None and prepare_entries is _DEFAULT_PREPARE_ENTRIES
+        else prepare_entries(cfg, full, json_output, context=context)
+    )
     library_vas = frozenset(_library_vas(cfg, unique_entries))
     from rebrew.function_providers import resolve_library_providers
 
@@ -3009,12 +3031,43 @@ def prepare_entries(
     was earned under one specific set of declarations, and a changed digest
     is a different compile input, not a still-valid match.
     """
+    return _prepare_entries(cfg, full, json_output, context=context)
+
+
+_DEFAULT_PREPARE_ENTRIES = prepare_entries
+
+
+def _prepare_entries(
+    cfg: ProjectConfig,
+    full: bool,
+    json_output: bool,
+    context: CompileContext | None = None,
+    *,
+    only_files: AbstractSet[str] | None = None,
+) -> tuple[
+    list[SourceBinding],
+    int,
+    int,
+    list[tuple[SourceBinding, str]],
+    list[dict[str, Any]],
+    int,
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, str]],
+    dict[str, int],
+    int,
+]:
     reversed_dir = cfg.reversed_dir
 
     console.print(f"Scanning {untrusted_ident(reversed_dir)}...")
     # Verify measures similarity itself; the stored-score check is unused here.
     entries = scan_reversed_dir(
-        reversed_dir, cfg=cfg, inventory_only=True, check_sources=False, similarity=False
+        reversed_dir,
+        cfg=cfg,
+        inventory_only=True,
+        check_sources=False,
+        similarity=False,
+        only_files=only_files,
     )
     funcs = cached_function_list(cfg)
     registry = build_function_registry(funcs, cfg, cfg.target_binary)
@@ -3088,12 +3141,17 @@ def prepare_entries(
         CatalogScanError,
         binding_evidence_current,
         build_name_to_va,
+        load_cached_name_map,
     )
 
     try:
-        name_to_va = build_name_to_va(
-            cfg,
-            annotations=selected,
+        name_to_va = (
+            load_cached_name_map(cfg)
+            if only_files is not None
+            else build_name_to_va(
+                cfg,
+                annotations=selected,
+            )
         )
     except CatalogScanError as exc:
         error_exit(str(exc), json_mode=json_output)
