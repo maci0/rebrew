@@ -1296,6 +1296,7 @@ def _apply_scan_file_facts(
     type_by_name: dict[str, dict[str, list[str]]],
     mark: Any,
     header_files: set[str],
+    scope: Any = None,
 ) -> None:
     """Apply one file's cached parse facts to the running global inventory."""
     raw_bindings = facts["bindings"]
@@ -1377,7 +1378,7 @@ def _apply_scan_file_facts(
     bindings: list[_CachedBinding] = []
     bindings_append = bindings.append
     for row in raw_bindings:
-        if type(row) is not dict:
+        if type(row) is not dict or not row.get("data"):
             continue
         raw_va = row.get("va")
         address = raw_va if type(raw_va) is int else try_parse_int(raw_va)
@@ -1395,7 +1396,7 @@ def _apply_scan_file_facts(
         b_mod = row.get("module")
         bindings_append(
             _CachedBinding(
-                bool(row.get("data")),
+                True,
                 b_name if type(b_name) is str else str(b_name or ""),
                 b_mod if type(b_mod) is str else str(b_mod or ""),
                 address,
@@ -1430,6 +1431,7 @@ def _apply_scan_file_facts(
             remember=remember,
             type_by_name=type_by_name,
             mark=mark,
+            scope=scope,
         )
     for ev_name, ev in extern_vars.items():
         if ev_name in annotated_names:
@@ -1549,10 +1551,14 @@ def scan_globals(
     # binding (a link stand-in, or a header's incomplete redeclaration) is not
     # compared against them: it is not a second description of the object.
     marked_types: dict[str, list[str]] = {}
+    marked_get = marked_types.get
+    scan_scope = target_scope(cfg) if cfg is not None else None
 
     def _mark(name: str, type_str: str) -> None:
-        spelled = marked_types.setdefault(name, [])
-        if type_str not in spelled:
+        spelled = marked_get(name)
+        if spelled is None:
+            marked_types[name] = [type_str]
+        elif type_str not in spelled:
             spelled.append(type_str)
 
     header_files: set[str] = set()
@@ -1757,6 +1763,7 @@ def scan_globals(
                 type_by_name=type_by_name,
                 mark=_mark,
                 header_files=header_files,
+                scope=scan_scope,
             )
     finally:
         if name_cover is not None:
