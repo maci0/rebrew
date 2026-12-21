@@ -1488,67 +1488,95 @@ def function_extent_from_bytes(
         arch.startswith(("mips", "ppc")) or arch in ("arm32", "arm64", "sh2")
     ) and not is_thumb
     fixed_step = 2 if arch == "sh2" else 4
-    mv = memoryview(data)
+    is_arm_ret = arch in ("arm32", "arm32-thumb", "thumb")
+    end_va = va + total_len
+    x86_cond = X86_COND_JUMPS
+    parse_target = parse_branch_immediate
 
     def _walk(
         md: capstone.Cs, rets: set[str], jmps: set[str], delay_slot: int = 0
     ) -> int | tuple[int, str] | None:
         forward_target = va
         pos = 0
+        disasm_lite = md.disasm_lite
+        mv: memoryview | None = None
         # Progressive chunks: a whole 64 KiB buffer decodes ~20k instructions
         # to find a 40-byte function's ret.
         for chunk_limit in (256, 1024, 4096, total_len):
-            chunk_end = min(chunk_limit, total_len)
+            chunk_end = min(total_len, chunk_limit)
             if pos >= chunk_end:
                 continue
             is_final = chunk_end >= total_len
             next_pos = pos
             stopped_at_boundary = False
-            for insn_addr_raw, insn_size_raw, mnem, op_str in md.disasm_lite(
-                mv[pos:chunk_end], va + pos
-            ):
-                insn_addr = int(insn_addr_raw)
-                insn_size = int(insn_size_raw)
+            if pos == 0 and is_final:
+                buf: bytes | memoryview = data
+            else:
+                if mv is None:
+                    mv = memoryview(data)
+                buf = mv[pos:chunk_end]
+            for insn_addr, insn_size, mnem, op_str in disasm_lite(buf, va + pos):
                 offset = insn_addr - va
                 if not is_final and not is_fixed_width and offset + X86_MAX_INSN_BYTES > chunk_end:
                     next_pos = offset
                     stopped_at_boundary = True
                     break
-                if is_x86 and mnem not in jmps:
-                    base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
-                    if base_mnem in X86_COND_JUMPS:
-                        target = parse_branch_immediate(op_str)
-                        if target is not None:
-                            if target >= va + total_len:
+                if is_x86:
+                    if mnem in rets:
+                        if insn_addr >= forward_target:
+                            extent = offset + insn_size + delay_slot
+                            if extent > total_len:
                                 return None
-                            forward_target = max(forward_target, target)
-                is_return = mnem in rets
-                if arch in ("arm32", "arm32-thumb", "thumb"):
-                    is_return = (
-                        (mnem == "bx" and op_str == "lr")
-                        or (mnem in ("pop", "pop.w") and "pc" in op_str)
-                        or (mnem in ("ldr", "ldr.w") and op_str.startswith("pc, [sp]"))
-                    )
-                if is_return and insn_addr >= forward_target:
-                    # Keep the delay-slot instruction (may restore the stack
-                    # or finish the result).
-                    extent = offset + insn_size + delay_slot
-                    if extent > total_len:
-                        return None
-                    return (extent, "ret") if with_kind else extent
-                if mnem == "int3" and insn_addr >= forward_target:
-                    extent = offset + insn_size
-                    return (extent, "padding") if with_kind else extent
-                if mnem in jmps:
-                    # Unconditional jump ends a tail call / thunk (a backward
-                    # loop jump underestimates; callers refuse, the safe side).
-                    extent = offset + insn_size + delay_slot
-                    if extent > total_len:
-                        return None
-                    return (extent, "jmp") if with_kind else extent
-                if mnem in ("ud2", "hlt"):
-                    extent = offset + insn_size
-                    return (extent, "ud2") if with_kind else extent
+                            return (extent, "ret") if with_kind else extent
+                    elif mnem in jmps:
+                        extent = offset + insn_size + delay_slot
+                        if extent > total_len:
+                            return None
+                        return (extent, "jmp") if with_kind else extent
+                    elif mnem == "int3":
+                        if insn_addr >= forward_target:
+                            extent = offset + insn_size
+                            return (extent, "padding") if with_kind else extent
+                    elif mnem in ("ud2", "hlt"):
+                        extent = offset + insn_size
+                        return (extent, "ud2") if with_kind else extent
+                    else:
+                        base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
+                        if base_mnem in x86_cond:
+                            target = parse_target(op_str)
+                            if target is not None:
+                                if target >= end_va:
+                                    return None
+                                forward_target = max(forward_target, target)
+                else:
+                    if is_arm_ret:
+                        is_return = (
+                            (mnem == "bx" and op_str == "lr")
+                            or (mnem in ("pop", "pop.w") and "pc" in op_str)
+                            or (mnem in ("ldr", "ldr.w") and op_str.startswith("pc, [sp]"))
+                        )
+                    else:
+                        is_return = mnem in rets
+                    if is_return and insn_addr >= forward_target:
+                        # Keep the delay-slot instruction (may restore the stack
+                        # or finish the result).
+                        extent = offset + insn_size + delay_slot
+                        if extent > total_len:
+                            return None
+                        return (extent, "ret") if with_kind else extent
+                    if mnem == "int3" and insn_addr >= forward_target:
+                        extent = offset + insn_size
+                        return (extent, "padding") if with_kind else extent
+                    if mnem in jmps:
+                        # Unconditional jump ends a tail call / thunk (a backward
+                        # loop jump underestimates; callers refuse, the safe side).
+                        extent = offset + insn_size + delay_slot
+                        if extent > total_len:
+                            return None
+                        return (extent, "jmp") if with_kind else extent
+                    if mnem in ("ud2", "hlt"):
+                        extent = offset + insn_size
+                        return (extent, "ud2") if with_kind else extent
                 next_pos = offset + insn_size
             if is_final:
                 return None
