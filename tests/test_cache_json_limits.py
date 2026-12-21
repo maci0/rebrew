@@ -23,7 +23,7 @@ class TestJsonCacheNumericLimits:
         filenames = {
             "verify": "verify.json",
             "names": "name-map-cover.json",
-            "roles": "data-scan-roles.json",
+            "roles": data_scan._role_cache_filename(data_scan._role_identity(None)),
             "externs": "extern-names.json",
             "metadata": "metadata-doc/rebrew-functions.toml.json",
             "name-map": "name_to_va_cache.json",

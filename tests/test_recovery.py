@@ -1851,7 +1851,8 @@ class TestBackupManifest:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         cover = tmp_path / ".rebrew" / "name-map-cover.json"
-        roles = tmp_path / ".rebrew" / "data-scan-roles.json"
+        roles = tmp_path / ".rebrew" / "data-scan-roles" / "0123456789abcdef.json"
+        roles.parent.mkdir()
         cover.write_text('{"version": 2, "stamp": [], "files": {}}\n', encoding="utf-8")
         roles.write_text(
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n', encoding="utf-8"
@@ -1859,7 +1860,7 @@ class TestBackupManifest:
         bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         checked = verify_backup_manifest(bundle)
         assert ".rebrew/name-map-cover.json" in checked
-        assert ".rebrew/data-scan-roles.json" in checked
+        assert ".rebrew/data-scan-roles/0123456789abcdef.json" in checked
         cover.unlink()
         roles.unlink()
         restore_metadata_toml(bundle, tmp_path)
@@ -1917,7 +1918,8 @@ class TestBackupManifest:
         (nested / ".rebrew" / "metadata-doc").mkdir(parents=True)
         (nested / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         cover = nested / ".rebrew" / "name-map-cover.json"
-        roles = nested / ".rebrew" / "data-scan-roles.json"
+        roles = nested / ".rebrew" / "data-scan-roles" / "0123456789abcdef.json"
+        roles.parent.mkdir()
         cover.write_text('{"version": 2, "stamp": [], "files": {}}\n', encoding="utf-8")
         roles.write_text(
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n', encoding="utf-8"
@@ -1927,7 +1929,7 @@ class TestBackupManifest:
         bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         checked = verify_backup_manifest(bundle)
         assert "src/game/.rebrew/name-map-cover.json" in checked
-        assert "src/game/.rebrew/data-scan-roles.json" in checked
+        assert "src/game/.rebrew/data-scan-roles/0123456789abcdef.json" in checked
         assert "src/game/.rebrew/metadata-doc/rebrew-functions.toml.json" in checked
         cover.unlink()
         roles.unlink()

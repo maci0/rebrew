@@ -2,6 +2,7 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
+- [Per-target data-scan role caches after 6.180.0](#per-target-data-scan-role-caches-after-61800)
 - [Warm data list, todo and all-target status after 6.160.0](#warm-data-list-todo-and-all-target-status-after-61600)
 - [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
@@ -19,6 +20,48 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
 - [Idempotency](#idempotency)
+
+## Per-target data-scan role caches after 6.180.0
+
+Baseline `c9e322a97` (6.180.0). Host: Ryzen 9 9950X (32 threads), Linux
+7.3.10-1-cachyos, CPython 3.15.3, hyperfine 2.0.0; load average 6
+to 13 from other sessions. Workload: a local clone of guild-rebrew at
+`6ee3b0fb5` (five targets, SQLite metadata) with its `original/` binaries.
+Base and candidate ran from separate project copies and separate
+`XDG_CACHE_HOME` directories, the base through `PYTHONPATH=<git archive of
+c9e322a97>/src` on the same virtual environment.
+
+`scan_globals` keeps each source's declarations and roles in a role cache
+keyed by store fingerprint and target identity. The cache was one file,
+`.rebrew/data-scan-roles.json`, holding one identity, so any command that
+scanned another target replaced it and the next `data list` re-parsed all
+sources with tree-sitter (83% of samples in `scan_globals`, 36% self time in
+`parse_c_source`, py-spy at 200 Hz). Each identity now has its own file under
+`.rebrew/data-scan-roles/`, named by a SHA-256 prefix of the identity; a
+write deletes the least recently written files past 32.
+
+| Workload | Base | New |
+| --- | ---: | ---: |
+| `data list --json` after `data list --json --target server.dll`, wall (mean ± σ, 8 runs) | 4.382 s ± 0.092 | 0.506 s ± 0.028 |
+| same, peak RSS | 855 MB | 275 MB |
+| `data list --json --target server.dll` after the default target | 1.34 to 1.37 s | 0.35 to 0.41 s |
+| `data list --json`, same target twice, user instructions (mean of 5 runs) | 3,795 M | 3,798 M |
+| `coverage export --output DIR` (five targets), second warm run | 11.7 to 13.2 s | 4.8 to 5.1 s |
+
+Reproduce from the candidate project copy (`$BASE`/`$NEW` are source trees,
+`$XDG` a private cache directory, `$PY` the project interpreter):
+
+```sh
+hyperfine -N -w 1 -r 8 \
+  --prepare "env -u PYTHONOPTIMIZE XDG_CACHE_HOME=$XDG PYTHONPATH=$NEW/src $PY -m rebrew data list --json --target server.dll" \
+  "env -u PYTHONOPTIMIZE XDG_CACHE_HOME=$XDG PYTHONPATH=$NEW/src $PY -m rebrew data list --json"
+env -u PYTHONOPTIMIZE XDG_CACHE_HOME=$XDG PYTHONPATH=$NEW/src perf stat -e instructions:u -r 5 $PY -m rebrew data list --json >/dev/null
+```
+
+The same-target row is the no-regression check. `data list` output was
+byte-identical. `coverage export` output was byte-identical once both trees
+had invalidated their verify verdicts the same way: the compare-logic hash
+covers the whole package, so any source edit drops cached `verify_results`.
 
 ## Warm data list, todo and all-target status after 6.160.0
 

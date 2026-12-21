@@ -2565,7 +2565,8 @@ _NAME_COVER_REL = Path(".rebrew") / "name-map-cover.json"
 #: ``status``, not data scan, so carry it at the project root rather than
 #: discover it beside ``metadata_dir`` like the scan caches.
 _INCLUDE_CLOSURES_REL = Path(".rebrew") / "include-closures.json"
-_DATA_SCAN_ROLES_REL = Path(".rebrew") / "data-scan-roles.json"
+#: Directory of per-target role caches (``rebrew.data.scan._role_cache_filename``).
+_DATA_SCAN_ROLES_REL = Path(".rebrew") / "data-scan-roles"
 _EXTERN_NAMES_REL = Path(".rebrew") / "extern-names.json"
 _NAME_TO_VA_CACHE_REL = Path(".rebrew") / "name_to_va_cache.json"
 _PGSQL_SNAPSHOT_DIR_REL = Path(".rebrew") / "pgsql-before-transfer"
@@ -3402,7 +3403,6 @@ def extra_durable_sources(root: Path) -> list[Path]:
         _GHIDRA_SYNC_STATE_REL,
         _VERIFY_JSON_REL,
         _NAME_COVER_REL,
-        _DATA_SCAN_ROLES_REL,
         _EXTERN_NAMES_REL,
         _NAME_TO_VA_CACHE_REL,
         _INCLUDE_CLOSURES_REL,
@@ -3584,21 +3584,24 @@ def extra_durable_sources(root: Path) -> list[Path]:
             folders[:] = []
             continue
         if (
-            any(_kept(parent / rel) for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL))
+            _kept(parent / _NAME_COVER_REL)
+            or (parent / _DATA_SCAN_ROLES_REL).is_dir()
             or (parent / ".rebrew" / "metadata-doc").is_dir()
         ):
             cache_dirs.add(parent)
         _prune_walk_dirs(folders)
     for cache_dir in sorted(cache_dirs):
-        for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL):
-            candidate = cache_dir / rel
-            if _kept(candidate):
-                _add_source(candidate)
-        doc_cache_dir = cache_dir / ".rebrew" / "metadata-doc"
-        if doc_cache_dir.is_dir():
-            # Parsed-document caches carry input fingerprints; a
-            # stale copy degrades to a re-parse, never a wrong verdict.
-            _add_sources(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
+        cover = cache_dir / _NAME_COVER_REL
+        if _kept(cover):
+            _add_source(cover)
+        # Parsed-document and role caches carry input fingerprints; a
+        # stale copy degrades to a re-parse, never a wrong verdict.
+        for cache_subdir in (
+            cache_dir / _DATA_SCAN_ROLES_REL,
+            cache_dir / ".rebrew" / "metadata-doc",
+        ):
+            if cache_subdir.is_dir():
+                _add_sources(sorted(p for p in cache_subdir.iterdir() if _kept(p)))
 
     def _add_coverage_tomls(directory: Path) -> None:
         for p in sorted(directory.iterdir(), key=os.fspath):

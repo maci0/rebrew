@@ -12,6 +12,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+lazy import hashlib
 lazy import os
 lazy import struct
 lazy import warnings
@@ -912,10 +913,55 @@ def _flush_name_cover(cover: dict[str, Any]) -> None:
     )
 
 
+def _role_cache_filename(identity: str) -> str:
+    """Name one target identity's role cache below ``.rebrew/``.
+
+    One file per identity: a single shared file thrashed whenever commands
+    alternated targets, and every miss re-parsed every source.
+    """
+    digest = hashlib.sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return f"{_ROLE_FACT_DIR}/{digest}.json"
+
+
+def _prune_role_cache_files(metadata_dir: Path, keep: str) -> None:
+    """Delete the least recently written role caches past :data:`_ROLE_FACT_FILES_MAX`.
+
+    Also deletes the single-file cache that rebrew 6.180.0 and earlier wrote.
+    """
+    legacy = metadata_dir / ".rebrew" / "data-scan-roles.json"
+    try:
+        legacy.unlink(missing_ok=True)
+    except OSError as exc:
+        log.debug("data-scan role cache prune skipped for %s: %s", legacy, exc)
+    directory = metadata_dir / ".rebrew" / _ROLE_FACT_DIR
+    try:
+        entries = [
+            (entry.stat().st_mtime_ns, entry.path)
+            for entry in os.scandir(directory)
+            if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False)
+        ]
+    except OSError as exc:
+        log.debug("data-scan role cache prune skipped for %s: %s", directory, exc)
+        return
+    if len(entries) <= _ROLE_FACT_FILES_MAX:
+        return
+    kept = str(metadata_dir / ".rebrew" / keep)
+    entries.sort()
+    for _, path in entries[: len(entries) - _ROLE_FACT_FILES_MAX]:
+        if path == kept:
+            continue
+        try:
+            Path(path).unlink()
+        except OSError as exc:
+            log.debug("data-scan role cache prune skipped for %s: %s", path, exc)
+
+
 def _flush_role_cache(cache: dict[str, Any]) -> None:
-    _flush_json_cache(
-        cache, "data-scan-roles.json", ("stamp", "identity", "files"), "data-scan role cache"
-    )
+    filename = _role_cache_filename(cache["identity"])
+    if not cache.get("dirty"):
+        return
+    _flush_json_cache(cache, filename, ("stamp", "identity", "files"), "data-scan role cache")
+    _prune_role_cache_files(Path(cache["dir"]), filename)
 
 
 # Bump when the recorded fact shape or the parser inputs change.
@@ -925,6 +971,10 @@ _ROLE_FACT_VERSION = 3
 # facts until the process exits.
 _ROLE_FACT_CACHE: dict[str, dict[str, Any]] = {}
 _ROLE_FACT_CACHE_MAX = 8
+#: Role caches live one file per target identity in this ``.rebrew/`` subdirectory.
+_ROLE_FACT_DIR = "data-scan-roles"
+#: Identities kept on disk; older files are deleted after a write.
+_ROLE_FACT_FILES_MAX = 32
 #: Same bounded-insert hazard as :data:`_NAME_COVER_CACHE_LOCK`.
 _ROLE_FACT_CACHE_LOCK = threading.Lock()
 
@@ -1002,7 +1052,7 @@ def _begin_role_cache(metadata_dir: Path, cfg: ProjectConfig | None) -> dict[str
         cache_store=_ROLE_FACT_CACHE,
         cache_max=_ROLE_FACT_CACHE_MAX,
         cache_lock=_ROLE_FACT_CACHE_LOCK,
-        filename="data-scan-roles.json",
+        filename=_role_cache_filename(identity),
         label="data-scan role cache",
         version=_ROLE_FACT_VERSION,
         parse_entry=_role_file_record,

@@ -573,7 +573,7 @@
         <mxCell id="c2" value="&lt;b&gt;Verify cache&lt;/b&gt;&lt;br&gt;.rebrew/verify_cache.toml&lt;br&gt;Per-target: .rebrew/targets/&amp;lt;sha256&amp;gt;/&lt;br&gt;PROVEN stays in function metadata" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1110" y="756" width="200" height="86" as="geometry"/>
         </mxCell>
-        <mxCell id="c3" value=".rebrew/data-scan-roles.json&lt;br&gt;cached data roles" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="c3" value=".rebrew/data-scan-roles/&lt;br&gt;cached data roles per target" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1330" y="756" width="180" height="86" as="geometry"/>
         </mxCell>
         <mxCell id="c4" value="ga_runs/ under output_dir&lt;br&gt;Resume from checkpoints/*.json&lt;br&gt;Inspect *.best.c or best.c" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">

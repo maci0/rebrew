@@ -351,6 +351,7 @@ def test_warm_data_scan_replays_roles_without_parsing_again(tmp_path: Path, monk
 
     from rebrew.c_syntax.parser import find_extern_variables, find_variable_roles
     from rebrew.data.scan import _ROLE_FACT_CACHE
+    from rebrew.data.scan import _role_cache_filename as data_scan_roles_file
 
     source = tmp_path / "a.c"
     source.write_text("int first;\nint a(void) { return first; }\n")
@@ -369,7 +370,7 @@ def test_warm_data_scan_replays_roles_without_parsing_again(tmp_path: Path, monk
     assert syncs == []
     assert roles.call_count == 1
     assert externs.call_count == 1
-    assert (tmp_path / ".rebrew" / "data-scan-roles.json").is_file()
+    assert (tmp_path / ".rebrew" / data_scan_roles_file("")).is_file()
 
     _ROLE_FACT_CACHE.clear()
     warm = scan_globals(tmp_path)
@@ -498,7 +499,7 @@ def test_role_cache_publishes_one_record_per_identity(tmp_path: Path, monkeypatc
 
     stamp = data_scan._store_stamp(tmp_path)
     identity = data_scan._role_identity(None)
-    cache_path = tmp_path / ".rebrew" / "data-scan-roles.json"
+    cache_path = tmp_path / ".rebrew" / data_scan._role_cache_filename(identity)
     cache_path.parent.mkdir(parents=True)
     cache_path.write_text(
         json.dumps(
@@ -778,3 +779,54 @@ def test_name_cover_flush_skips_unencodable_payload(tmp_path: Path) -> None:
     }
     data_scan._flush_role_cache(cache)
     assert cache["dirty"] is True
+
+
+def test_role_caches_survive_alternating_targets(tmp_path: Path, monkeypatch) -> None:
+    """Each target identity keeps its own role cache; switching targets must not evict another."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import rebrew.data.scan as data_scan
+    from rebrew.c_syntax.parser import find_variable_roles
+
+    source = tmp_path / "a.c"
+    source.write_text("int first;\nint a(void) { return first; }\n")
+    stat = source.stat()
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns - 10 * 10**9))
+    roles = Mock(wraps=find_variable_roles)
+    monkeypatch.setattr("rebrew.c_syntax.parser.find_variable_roles", roles)
+    targets = [
+        SimpleNamespace(module="", target_name=name, metadata_dir=tmp_path, root=tmp_path)
+        for name in ("one", "two")
+    ]
+    for cfg in targets:
+        data_scan._ROLE_FACT_CACHE.clear()
+        scan_globals(tmp_path, cfg=cfg)
+    assert roles.call_count == 2
+    for cfg in targets * 2:
+        data_scan._ROLE_FACT_CACHE.clear()
+        scan_globals(tmp_path, cfg=cfg)
+    assert roles.call_count == 2
+    names = {data_scan._role_cache_filename(data_scan._role_identity(cfg)) for cfg in targets}
+    assert len(names) == 2
+    assert all((tmp_path / ".rebrew" / name).is_file() for name in names)
+
+
+def test_role_cache_files_are_bounded(tmp_path: Path, monkeypatch) -> None:
+    """Writing one more identity than the cap deletes the oldest role cache file."""
+    import rebrew.data.scan as data_scan
+
+    monkeypatch.setattr(data_scan, "_ROLE_FACT_FILES_MAX", 2)
+    directory = tmp_path / ".rebrew" / data_scan._ROLE_FACT_DIR
+    directory.mkdir(parents=True)
+    for age, name in enumerate(("old.json", "mid.json")):
+        path = directory / name
+        path.write_text("{}")
+        os.utime(path, ns=(0, (age + 1) * 10**9))
+    keep = data_scan._role_cache_filename("new")
+    (tmp_path / ".rebrew" / keep).write_text("{}")
+    legacy = tmp_path / ".rebrew" / "data-scan-roles.json"
+    legacy.write_text("{}")
+    data_scan._prune_role_cache_files(tmp_path, keep)
+    assert not legacy.exists()
+    assert sorted(p.name for p in directory.iterdir()) == sorted(["mid.json", Path(keep).name])
