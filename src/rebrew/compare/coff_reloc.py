@@ -846,7 +846,7 @@ def build_name_to_va(
 
 _NAME_MAP_CACHE_FILENAME = "name_to_va_cache.json"
 _NAME_MAP_SIDECAR_FILENAME = "name_to_va_cache.map.msgpack"
-_NAME_MAP_CACHE_VERSION = 3
+_NAME_MAP_CACHE_VERSION = 4
 
 
 def _feed_hash(hasher: Any, text: str) -> None:
