@@ -965,7 +965,7 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
 
 
 # Bump when the recorded fact shape or the parser inputs change.
-_ROLE_FACT_VERSION = 3
+_ROLE_FACT_VERSION = 4
 # Bounded: one entry holds per-file parse facts for every source under one
 # target identity, so `data list --all-targets` must not retain every target's
 # facts until the process exits.
@@ -1157,7 +1157,7 @@ def _collect_scan_file_facts(
         find_extern_variables,
         find_variable_roles,
     )
-    from rebrew.metadata.bindings import function_rows_for_file, source_bindings
+    from rebrew.metadata.bindings import binding_conflicts, function_rows_for_file, source_bindings
     from rebrew.metadata.data import data_rows_for_path
 
     cover_stamp = _source_stamp(cfile) if name_cover is not None else None
@@ -1209,18 +1209,19 @@ def _collect_scan_file_facts(
     if not visible:
         return {"apply": False, "fname": fname, "header": is_header}
 
-    bindings = source_bindings(
-        text,
-        cfile,
-        None,
-        None,
-        metadata_dir,
-        with_prototypes=False,
-        project_root=getattr(cfg, "root", None),
-        function_entries=function_entries,
-        preloaded_data_rows=data_rows,
-        data_entries=data_entries,
-    )
+    with binding_conflicts() as skipped:
+        bindings = source_bindings(
+            text,
+            cfile,
+            None,
+            None,
+            metadata_dir,
+            with_prototypes=False,
+            project_root=getattr(cfg, "root", None),
+            function_entries=function_entries,
+            preloaded_data_rows=data_rows,
+            data_entries=data_entries,
+        )
     function_modules: dict[str, set[str]] = defaultdict(set)
     data_modules: dict[str, set[str]] = defaultdict(set)
     anchored_data_names: set[str] = set()
@@ -1312,6 +1313,9 @@ def _collect_scan_file_facts(
             for ev in visible_vars
         ],
     }
+    if skipped:
+        # Records the bindings skipped; a cached replay reports them again.
+        facts["skipped"] = sorted([module, va] for module, va in skipped)
     if roles is not None:
         facts["roles"] = [sorted(part) for part in roles]
     return facts
@@ -1556,6 +1560,7 @@ def scan_globals(
     name map only reads names and VAs, so it passes False and skips that walk.
     """
     from rebrew.c_syntax.parser import array_type_shape
+    from rebrew.metadata.bindings import replay_binding_conflicts
 
     result = ScanResult()
     type_by_name: dict[str, dict[str, list[str]]] = {}
@@ -1721,6 +1726,9 @@ def scan_globals(
                     _role_cache_remember(role_cache, cfile, facts, role_stamp, path_key=fact_key)
             if facts is None:
                 continue
+            skipped_keys = facts.get("skipped")
+            if skipped_keys:
+                replay_binding_conflicts(skipped_keys)
             if recorded_facts is not None:
                 recorded_facts[fact_key] = facts
             if facts.get("header") and type(facts.get("fname")) is str:

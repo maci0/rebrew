@@ -830,3 +830,29 @@ def test_role_cache_files_are_bounded(tmp_path: Path, monkeypatch) -> None:
     data_scan._prune_role_cache_files(tmp_path, keep)
     assert not legacy.exists()
     assert sorted(p.name for p in directory.iterdir()) == sorted(["mid.json", Path(keep).name])
+
+
+def test_warm_role_cache_still_reports_skipped_records(tmp_path: Path, monkeypatch) -> None:
+    """A cached file's skipped records reach the collector as they did on the cold parse."""
+    import rebrew.data.scan as data_scan
+    import rebrew.metadata.bindings as bindings
+
+    source = tmp_path / "a.c"
+    source.write_text("int first;\n")
+    stat = source.stat()
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns - 10 * 10**9))
+    real = bindings.source_bindings
+    parses: list[int] = []
+
+    def conflicting(*args, **kwargs):
+        parses.append(1)
+        bindings.replay_binding_conflicts([["GAME", 0x401010]])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(bindings, "source_bindings", conflicting)
+    for _ in range(2):
+        data_scan._ROLE_FACT_CACHE.clear()
+        with bindings.binding_conflicts() as skipped:
+            scan_globals(tmp_path)
+        assert set(skipped) == {("GAME", 0x401010)}
+    assert len(parses) == 1

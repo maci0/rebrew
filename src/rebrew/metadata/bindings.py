@@ -281,6 +281,16 @@ def note_skipped_records(keys: Iterable[tuple[str, int]]) -> None:
             collected.update(items)
 
 
+def replay_binding_conflicts(keys: Iterable[object]) -> None:
+    """Report cached ``[module, va]`` keys of skipped records as a fresh read would.
+
+    Malformed keys are ignored: they come from a derived cache.
+    """
+    for key in keys:
+        if type(key) is list and len(key) == 2 and type(key[0]) is str and type(key[1]) is int:
+            _record_conflict(key[0], key[1])
+
+
 def _record_conflict(module: str, va: int) -> None:
     collectors = _BINDING_CONFLICTS.get()
     with _BINDING_CONFLICTS_LOCK:
@@ -3242,6 +3252,7 @@ __all__ = [
     "read_source_bindings",
     "recorded_binding_conflicts",
     "remove_binding_field",
+    "replay_binding_conflicts",
     "report_skipped_records",
     "resolve_symbol",
     "reuse_source_bindings",
