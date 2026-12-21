@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+## [6.180.0] - 2026-12-20
+
+- **Perf:** Waves 61–64 (`1x -> 100k` scaling, output/public surface byte-identical):
+  - `verify/test.py` and `compare/coff_reloc.py` add a compact `msgspec.msgpack` exact-hit sidecar `.rebrew/name_to_va_cache.map.msgpack` (`22 MiB` to `4.3 MiB`, **5.1x smaller**), `_NameMapHead` JSON skip, lazy `load_metadata` in `prepare_entries`, `_prepare_entries(..., only_files=...)` with `_DEFAULT_PREPARE_ENTRIES` sentinel preserving mocked tests, and align `_NAME_MAP_CACHE_VERSION = 4` in `compare/coff_reloc.py` (`4689add9`, `4dc1d9eb`, `ca5adee7`, `20c11dcf`). Clean `100k` `verify_single`: 13,416 ms / 825.9 MiB (`100B`: 1.5h / 301 GiB) to **5,262 ms / 438 MiB (2.55x faster, -47.0% RSS; α 0.45 to 0.248, β 0.44 to 0.312; `100B`: 2.5m / 27.6 GiB)**. Both `build_name_to_va` (5,458 ms) and `apply_metadata_entry` (4,743 ms) are eliminated from the top 8; `10k` drops 2,781 to **2,187 ms**.
+  - `compare/diff.py` uses `load_cached_name_map(p.cfg)` (`4dc1d9eb`). Clean `100k` `test_single`: 2,954 to **2,705 ms** (α 0.29 to 0.275); `diff_single`: **2,889 ms** (α 0.161).
+  - `coverage/toml.py` inlines row/dict formatters, reuses the `parts` buffer, and batches 4,096-line writes (`61af7cbc`), and `app/main.py` adds zero-Typer / zero-Rich / zero-`tree_sitter` `_fast_dispatch` for `coverage export --output|-o` (`74d911b0`, `F/F/F/F/T/F`, `1x` **1.69x**, `1k` **1.28x**).
+  - `data/scan.py:scan_globals` skips non-data rows in `_apply_scan_file_facts` and hoists `scan_scope` (`1c8e80f5`). `100k` `cProfile` `scan_globals`: 3,570.4 to **2,899.9 ms cum (-18.8%)**; `data_bss @100k`: 2,772 to **2,679 ms** (`10k`: 472.4 ms).
+  - `formats/binary_loader.py:_walk` uses lazy `memoryview`, drops redundant `int(...)`, and splits the `is_x86` branch (`f1ea6336`). `100k` `cProfile` `_walk`: **-26.5% self** (827.5 to 608.3 ms) / **-9.5% cum** (`source_units @10k`: 1,590 to **1,404.4 ms**).
+  - All 6 repo-wide static gates PASS on `20c11dcf` (460 files).
+
 ## [6.179.0] - 2026-12-20
 
 - **Perf:** Waves 58–60 (`1x -> 100k` scaling, output/public surface byte-identical):
