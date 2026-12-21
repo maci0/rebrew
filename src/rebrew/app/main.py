@@ -3937,6 +3937,74 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_coverage_catalog, json_mode=json_output)
         return True
 
+    if cmd == "coverage" and rest and rest[0] == "export":
+        output_arg: str | None = None
+        root_arg_exp: str | None = None
+        target = None
+        json_output = False
+        i = 1
+        n = len(rest)
+        while i < n:
+            tok = rest[i]
+            if tok == "--json":
+                json_output = True
+            elif tok in ("--output", "-o") and i + 1 < n and not rest[i + 1].startswith("-"):
+                output_arg = rest[i + 1]
+                i += 1
+            elif tok.startswith("--output="):
+                output_arg = tok.split("=", 1)[1]
+            elif tok == "--root" and i + 1 < n and not rest[i + 1].startswith("-"):
+                root_arg_exp = rest[i + 1]
+                i += 1
+            elif tok.startswith("--root="):
+                root_arg_exp = tok.split("=", 1)[1]
+            elif (tv := _fast_target_value(rest, i)) is not None:
+                target, i = tv
+            else:
+                return False
+            i += 1
+        if output_arg is None:
+            return False
+
+        def _run_coverage_export() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            db_mod = _import_mod("rebrew.coverage.db")
+            errors_mod = _import_mod("rebrew.errors")
+            if root_arg_exp is not None:
+                root_dir = Path(root_arg_exp).resolve()
+                if not (root_dir / "rebrew-project.toml").is_file():
+                    msg = f"No rebrew-project.toml found in {root_dir}."
+                    if json_output:
+                        _fast_write_error("config_error", msg)
+                    else:
+                        sys.stderr.write(f"error: {msg}\n")
+                    sys.exit(2)
+            else:
+                root_found = ws_cfg.walk_up_to_root(Path.cwd().resolve())
+                if root_found is None:
+                    msg = "No rebrew-project.toml found in current or parent directories."
+                    if json_output:
+                        _fast_write_error("config_error", msg)
+                    else:
+                        sys.stderr.write(f"error: {msg}\n")
+                    sys.exit(2)
+                root_dir = root_found
+            try:
+                db_mod.write_coverage(
+                    root_dir, Path(output_arg), target=target, json_output=json_output
+                )
+            except (OSError, ValueError, KeyError, TypeError, errors_mod.RebrewError) as exc:
+                if json_output:
+                    _fast_write_error("error", str(exc))
+                else:
+                    sys.stderr.write(f"error: {exc}\n")
+                sys.exit(2)
+
+        _run_fast_callable(_run_coverage_export, json_mode=json_output)
+        return True
+
     if (
         cmd == "cfg"
         and len(rest) == 3
