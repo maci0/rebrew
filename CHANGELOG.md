@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Perf:** The data-scan role cache keeps one file per target identity under `.rebrew/data-scan-roles/` (at most 32, oldest deleted first) instead of one shared `.rebrew/data-scan-roles.json`. Switching targets evicted the other target's parse facts, so `data list` after `data list --target server.dll` on guild-rebrew re-parsed every source: 4.38 s to 0.51 s, peak RSS 855 to 275 MB. `coverage export` over five targets: 11.7 to 13.2 s down to 4.8 to 5.1 s warm. Metadata backups carry the new directory; the old file is deleted on the next write. Output is unchanged.
+- **Docs:** `REBREW_SELFCHECK=1` (import-time self-checks in instruction normalization and lint) is documented in `docs/CONFIG.md` and `.env.example`.
 
 ## [6.180.0] - 2026-12-20
 

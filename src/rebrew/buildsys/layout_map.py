@@ -184,8 +184,8 @@ def _gap_rows(
     arch = getattr(info, "arch", "") or "x86_32"
     endian = getattr(info, "endian", "") or ""
 
+    import rebrew.formats.binary_loader as _bl
     from rebrew import cu_map as _cm
-    from rebrew.formats import binary_loader as _bl
 
     use_fast_extract = extract_bytes_at_va is _bl.extract_bytes_at_va
     use_fast_classify = classify_gap is _cm.classify_gap

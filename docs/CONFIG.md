@@ -667,6 +667,11 @@ by the CLI layer and win for that invocation.
   request. Provide at least 32 UTF-8 bytes and at least eight distinct
   characters after trimming whitespace, with no control or bidi-format
   characters. Configure clients with the same value.
+- `REBREW_SELFCHECK`: set to `1` during development to run import-time
+  self-checks: the x86-32 fast instruction normalizer against Capstone
+  (`rebrew.compare.instruction_clones`) and the lint W031 helper-thread
+  fold-back (`rebrew.lint`). Both are skipped under `python -O`. Unset in
+  normal use: the checks add Capstone and temporary-directory work to imports.
 ### Paths / overlays
 
 Every path knob below expands a leading `~` before it is checked and before

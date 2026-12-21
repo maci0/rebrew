@@ -4,7 +4,7 @@ Source binding, metadata store, data extent, provenance, type, scaffold, and C c
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.type_metadata`, `catalog`, `cli`, `compiler.overrides`, `config`, `data.layout`, `formats.binary_loader`, `init`, `metadata.anchors`, `metadata.binding_history`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.source_provenance`, `metadata.source_schema`, `metadata.storage`, `source.c_rename`, `source.discovery`, `utils`, `workspace.config`, `workspace.names`, `workspace.status`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.type_metadata`, `catalog`, `cli`, `compiler.overrides`, `config`, `data.layout`, `formats.binary_loader`, `init`, `init_skills`, `metadata.anchors`, `metadata.binding_history`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.source_provenance`, `metadata.source_schema`, `metadata.storage`, `source.c_rename`, `source.discovery`, `utils`, `workspace.config`, `workspace.names`, `workspace.status`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
 
+import msgspec
 import pytest
 import typer
 from source_util import write_source
@@ -436,6 +437,11 @@ class TestSingleFileNameMap:
         payload = json.loads(cache.read_text(encoding="utf-8"))
         payload["map"]["_helper"] = True
         cache.write_text(json.dumps(payload), encoding="utf-8")
+        # The compact sidecar is read before the JSON document; corrupt it the same way.
+        sidecar = cache.parent / "name_to_va_cache.map.msgpack"
+        head = msgspec.msgpack.decode(sidecar.read_bytes())
+        head["map"]["_helper"] = True
+        sidecar.write_bytes(msgspec.msgpack.encode(head))
         test_mod._name_map_cache.clear()
         calls = {"n": 0}
         real = test_mod.build_name_to_va

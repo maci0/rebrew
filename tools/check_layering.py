@@ -529,6 +529,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "data.layout",
             "formats.binary_loader",
             "init",
+            "init_skills",
             "metadata.anchors",
             "metadata.binding_history",
             "metadata.bindings",
