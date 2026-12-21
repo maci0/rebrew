@@ -416,12 +416,12 @@ def run_diff(
     if relocs:
         from rebrew.compare.coff_reloc import (
             build_iat_region,
-            build_name_to_va,
+            load_cached_name_map,
             relocation_binding_evidence,
             smart_reloc_compare,
         )
 
-        names = build_name_to_va(p.cfg)
+        names = load_cached_name_map(p.cfg)
         reloc_args = (res.obj_bytes, p.target_bytes, relocs, names)
         reloc_kw: dict[str, Any] = {
             "section_va": p.va_int,

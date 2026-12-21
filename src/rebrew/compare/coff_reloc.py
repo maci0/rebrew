@@ -844,6 +844,115 @@ def build_name_to_va(
     return name_to_va
 
 
+_NAME_MAP_CACHE_FILENAME = "name_to_va_cache.json"
+_NAME_MAP_SIDECAR_FILENAME = "name_to_va_cache.map.msgpack"
+_NAME_MAP_CACHE_VERSION = 3
+
+
+def _feed_hash(hasher: Any, text: str) -> None:
+    hasher.update(text.encode("utf-8", "surrogateescape"))
+    hasher.update(b"\n")
+
+
+def load_cached_name_map(cfg: ProjectConfig) -> dict[str, int]:
+    """Return the active target's name-to-VA map using the compact disk cache.
+
+    Checks ``.rebrew/name_to_va_cache.map.msgpack`` first, then the header of
+    ``.rebrew/name_to_va_cache.json`` (skipping ``files`` in C via ``msgspec``).
+    Falls back to :func:`build_name_to_va` on any miss or error so callers
+    remain exact without writing the full cache when invoked read-only.
+    """
+    import hashlib
+
+    import msgspec
+
+    from rebrew.config import METADATA_FILENAME, target_module
+    from rebrew.metadata.data import DATA_METADATA_FILENAME, metadata_store
+    from rebrew.source.discovery import iter_sources_and_headers, source_exts
+    from rebrew.utils import binary_fingerprint
+
+    class _Head(msgspec.Struct):
+        version: int = -1
+        key: str = ""
+        map: dict[str, int] | None = None
+
+    try:
+        exports = getattr(cfg, "dll_exports", None) or {}
+        export_pairs = tuple(
+            sorted(
+                (va, name)
+                for va, name in exports.items()
+                if isinstance(name, str) and name and type(va) is int
+            )
+        )
+        raw_modules = getattr(cfg, "target_modules", None) or ()
+        modules = tuple(sorted(str(module) for module in raw_modules))
+        binary = getattr(cfg, "target_binary", None)
+        metadata_dir = Path(cfg.metadata_dir)
+        id_hasher = hashlib.sha256()
+        _feed_hash(id_hasher, f"v {_NAME_MAP_CACHE_VERSION}")
+        _feed_hash(id_hasher, f"module {preset_module_key(target_module(cfg))}")
+        _feed_hash(id_hasher, f"modules {modules!r}")
+        _feed_hash(id_hasher, f"exports {export_pairs!r}")
+        _feed_hash(id_hasher, f"exts {tuple(source_exts(cfg))!r}")
+        _feed_hash(id_hasher, f"root {cfg.root}")
+        _feed_hash(id_hasher, f"reversed {cfg.reversed_dir}")
+        _feed_hash(id_hasher, f"metadata {metadata_dir}")
+        _feed_hash(id_hasher, f"shared {getattr(cfg, 'shared_dir', '') or ''}")
+        _feed_hash(id_hasher, f"binary {binary_fingerprint(binary) if binary else ''}")
+        _feed_hash(
+            id_hasher,
+            f"functions {metadata_store(metadata_dir / METADATA_FILENAME).fingerprint()!r}",
+        )
+        _feed_hash(
+            id_hasher,
+            f"data {metadata_store(metadata_dir / DATA_METADATA_FILENAME).fingerprint()!r}",
+        )
+        identity = id_hasher.hexdigest()
+        tokens: dict[str, list[int] | None] = {}
+        for path in iter_sources_and_headers(Path(cfg.reversed_dir), cfg):
+            try:
+                tkey = str(resolved_path(path))
+            except OSError:
+                tkey = str(path)
+            try:
+                st = path.stat()
+            except OSError:
+                tokens[tkey] = None
+            else:
+                tokens[tkey] = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+        key_hasher = hashlib.sha256()
+        _feed_hash(key_hasher, identity)
+        for path_str in sorted(tokens):
+            _feed_hash(key_hasher, f"{path_str} {tokens[path_str]!r}")
+        key = key_hasher.hexdigest()
+    except OSError, ValueError, KeyError, AttributeError, TypeError:
+        return build_name_to_va(cfg)
+
+    cache_dir = Path(cfg.root) / ".rebrew"
+    for candidate, is_msgpack in (
+        (cache_dir / _NAME_MAP_SIDECAR_FILENAME, True),
+        (cache_dir / _NAME_MAP_CACHE_FILENAME, False),
+    ):
+        try:
+            raw = candidate.read_bytes()
+            head = (
+                msgspec.msgpack.decode(raw, type=_Head)
+                if is_msgpack
+                else msgspec.json.decode(raw, type=_Head)
+            )
+        except OSError, ValueError, TypeError, msgspec.DecodeError:
+            continue
+        if (
+            head.version == _NAME_MAP_CACHE_VERSION
+            and head.key == key
+            and type(head.map) is dict
+            and all(type(k) is str and type(v) is int for k, v in head.map.items())
+        ):
+            return dict(head.map)
+    return build_name_to_va(cfg)
+
+
 def apply_coff_relocations(
     text: bytes,
     relocs: list[CoffRelocRecord],

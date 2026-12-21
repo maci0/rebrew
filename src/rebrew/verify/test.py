@@ -1228,6 +1228,58 @@ def _cached_name_map(key: str) -> dict[str, int] | None:
         return dict(cached)
 
 
+_NAME_MAP_SIDECAR_FILENAME = "name_to_va_cache.map.msgpack"
+
+
+class _NameMapHead(msgspec.Struct):
+    version: int = -1
+    key: str = ""
+    map: dict[str, int] | None = None
+
+
+_NAME_MAP_HEAD_DECODER = msgspec.json.Decoder(_NameMapHead)
+_NAME_MAP_SIDECAR_DECODER = msgspec.msgpack.Decoder(_NameMapHead)
+
+
+def _read_name_map_sidecar(path: Path, key: str) -> dict[str, int] | None:
+    """Return validated ``map`` from compact msgpack sidecar on exact key match."""
+    try:
+        head = _NAME_MAP_SIDECAR_DECODER.decode(path.read_bytes())
+    except OSError, ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if head.version != _NAME_MAP_CACHE_VERSION or head.key != key or head.map is None:
+        return None
+    return _valid_name_map(head.map)
+
+
+def _write_name_map_sidecar(path: Path, key: str, mapping: dict[str, int]) -> None:
+    """Best-effort atomic write of the compact ``{version, key, map}`` msgpack sidecar."""
+    from rebrew.utils import atomic_write_bytes
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_bytes(
+            path,
+            msgspec.msgpack.encode(
+                {"version": _NAME_MAP_CACHE_VERSION, "key": key, "map": mapping}
+            ),
+            durable=False,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        logging.getLogger(__name__).debug("name-map sidecar write failed for %s: %s", path, exc)
+
+
+def _read_name_map_head(path: Path, key: str) -> dict[str, int] | None:
+    """Decode only ``version/key/map`` from the JSON cache, skipping ``files`` in C."""
+    try:
+        head = _NAME_MAP_HEAD_DECODER.decode(path.read_bytes())
+    except OSError, ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if head.version != _NAME_MAP_CACHE_VERSION or head.key != key or head.map is None:
+        return None
+    return _valid_name_map(head.map)
+
+
 def _read_name_map_payload(path: Path) -> dict[str, Any] | None:
     """Current-version cache document, or ``None`` when the file is missing or older."""
     try:
@@ -1371,6 +1423,7 @@ def _store_disk_name_map(
         # mysterious always-cold test run.
         logging.getLogger(__name__).debug("test name-map cache write failed for %s: %s", path, exc)
         return
+    _write_name_map_sidecar(path.parent / _NAME_MAP_SIDECAR_FILENAME, key, mapping)
 
 
 def _scan_test_name_map(
@@ -1411,11 +1464,21 @@ def _load_test_name_map(cfg: ProjectConfig) -> dict[str, int]:
     cached = _cached_name_map(key)
     if cached is not None:
         return cached
-    path = Path(cfg.root) / ".rebrew" / _NAME_MAP_CACHE_FILENAME
+    cache_dir = Path(cfg.root) / ".rebrew"
+    sidecar = cache_dir / _NAME_MAP_SIDECAR_FILENAME
+    loaded = _read_name_map_sidecar(sidecar, key)
+    if loaded is not None:
+        return _remember_name_map(key, loaded)
+    path = cache_dir / _NAME_MAP_CACHE_FILENAME
+    loaded = _read_name_map_head(path, key)
+    if loaded is not None:
+        _write_name_map_sidecar(sidecar, key, loaded)
+        return _remember_name_map(key, loaded)
     payload = _read_name_map_payload(path)
     if payload is not None and payload.get("key") == key:
         loaded = _valid_name_map(payload.get("map"))
         if loaded is not None:
+            _write_name_map_sidecar(sidecar, key, loaded)
             return _remember_name_map(key, loaded)
     reused = _reusable_name_map_facts(payload, identity, tokens)
     if reused is None:
