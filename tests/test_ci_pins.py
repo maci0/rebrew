@@ -4792,14 +4792,14 @@ class TestCiPins:
             subprocess.run(
                 ["uv", "--version"], capture_output=True, text=True, check=False
             ).stdout.strip()
-            or "uv 0.13.17 x"
+            or "uv 0.14.0 x"
         )
         import zlib
 
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
             f"python-version=3.15.3\npython-zlib={zlib.ZLIB_VERSION}\n"
-            f"uv-version=0.13.17\nuv={uv_line}\n"
+            f"uv-version=0.14.0\nuv={uv_line}\n"
             "rust-version=1.100.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
             "rustc=rustc 1.100.1 x\ncargo=cargo 1.100.1 x\n"
             "maturin=maturin 1.15.0 x\npython=Python 3.15.3\n"
@@ -5592,7 +5592,7 @@ class TestCiPins:
         )
         assert out.returncode == 0, out.stderr
         assert "RUST_VERSION = 1.100.1" in out.stdout
-        assert "UV_VERSION = 0.13.17" in out.stdout
+        assert "UV_VERSION = 0.14.0" in out.stdout
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.

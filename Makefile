@@ -98,7 +98,7 @@ RESEMBL_SHA = b51fe7c000309e83f069bbc49103031a40aa4cef
 # `build-objconv` recipe verifies HEAD and compiles from that one source.
 OBJCONV_DIR ?= $(abspath $(CURDIR)/../objconv)
 OBJCONV_SHA = 17d5b78a41f3c0ef77a44b5a1cb8b3646b72ac3a
-UV_VERSION = 0.13.17
+UV_VERSION = 0.14.0
 BUN_VERSION = 1.4.5
 RUST_VERSION = 1.100.1
 MATURIN_VERSION = 1.15.0
