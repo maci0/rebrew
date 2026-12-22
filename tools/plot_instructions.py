@@ -25,7 +25,7 @@ _DECADES = 12
 #: Largest relative error, on the held-out largest size, of a model that may project.
 _MODEL_ERROR = 0.10
 #: Stacks below this share of every profile are merged into their outer frames.
-_STACK_SHARE = 0.002
+_STACK_SHARE = 0.005
 _HEADER = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -37,7 +37,7 @@ h2,h3{margin:.5em 0;overflow-wrap:anywhere}
 .base{color:#88541a}.new{color:#006c79}
 .scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:right;white-space:nowrap;padding:.3em .6em;border-bottom:1px solid #e6edf3}
-th:first-child{text-align:left}
+th:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:12em}
 svg{display:block;width:100%;min-width:850px;font:13px system-ui;fill:#18334b}
 line{stroke:#dde5eb}text{pointer-events:none}
 </style><body><h1>Rebrew instruction study</h1>"""
@@ -76,7 +76,12 @@ def _chart(measured: dict[str, dict[int, int]], projected: dict[str, dict[int, i
     def _at(n: int, value: int) -> tuple[float, float]:
         return 110 + math.log10(n) * 76, bottom - (math.log10(value) - low) * step
 
-    svg = [f'<div class="scroll"><svg viewBox="0 0 1000 {bottom + 36}">']
+    svg = [
+        (
+            f'<div class="scroll"><svg viewBox="0 0 1000 {bottom + 36}">'
+            "<title>Instructions by project size</title>"
+        )
+    ]
     for power in range(low, high + 1):
         y = bottom - (power - low) * step
         svg.append(
@@ -157,6 +162,8 @@ def _sweep_section(results: dict[str, dict[str, Any]]) -> str:
         (command, sides["base"], sides["new"])
         for command, sides in results.items()
         if all(sides.get(side, {}).get("instructions") for side in _SIDES)
+        # A command that fails on one side only did different work.
+        and sides["base"]["exit"] == sides["new"]["exit"]
     ]
     rows.sort(key=lambda row: row[2]["instructions"] - row[1]["instructions"])
     top = max(row[1]["instructions"] for row in rows)
@@ -174,12 +181,18 @@ def _sweep_section(results: dict[str, dict[str, Any]]) -> str:
             f'<rect y="{i * 8}" width="{value * 200 / top:.1f}" height="7" fill="{_COLORS[side]}"/>'
             for i, (side, value) in enumerate(zip(_SIDES, (a, b), strict=True))
         )
+        code = sides[0]["exit"]
+        status = f" (exit {code})" if code else ""
         cells = [f"{a / 1e9:.2f}", f"{b / 1e9:.2f}", f"{a / b:.2f}×"]
-        cells.append(f'<svg viewBox="0 0 200 16" style="min-width:200px;width:200px">{bars}</svg>')
+        cells.append(
+            f'<svg viewBox="0 0 200 16" style="min-width:200px;width:200px"><title>Base above new</title>{bars}</svg>'
+        )
         cells += [f"{side['peak_rss_kib'] // 1024:,}" for side in sides]
         cells += [f"{side['wall_seconds']:.2f}" for side in sides]
         parts.append(
-            f"<tr><th>{escape(command)}</th>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
+            f"<tr><th>{escape(command)}{status}</th>"
+            + "".join(f"<td>{c}</td>" for c in cells)
+            + "</tr>"
         )
     return "".join(parts) + "</table></div></section>"
 
@@ -192,7 +205,9 @@ def render(record: dict[str, Any]) -> str:
             f"<p>{escape(record['host'])} · base <code>{escape(record['base'])}</code> · "
             f"new <code>{escape(record['new'])}</code> · metric <code>{escape(record['metric'])}</code></p>"
             "<p>M marks measured values, P projections one decade past the largest measured size "
-            "(dashed lines, hollow dots) and N/A sizes that were neither.</p>"
+            "(dashed lines, hollow dots) and N/A sizes that were neither. "
+            "One C source per function puts them past the disk and time budget of a study, and no "
+            "measurement validates a model that far out.</p>"
         ),
         _sweep_section(record["sweep"]),
     ]

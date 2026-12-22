@@ -182,7 +182,9 @@ def flame(row: dict[str, Any], view: str, unit: str = "ns") -> str:
     if not totals:
         return "<p>N/A</p>"
     height = max(map(len, totals)) * 22
-    svg = [f'<div class="scroll"><svg viewBox="0 0 1000 {height}">']
+    svg = [
+        f'<div class="scroll"><svg viewBox="0 0 1000 {height}"><title>Flamegraph: {view}</title>'
+    ]
     scale = 1000 / totals[()][2]
     cursor: dict[tuple[str, ...], float] = {(): 0.0}
     for path, (a, b, weight) in sorted(totals.items()):
@@ -192,6 +194,8 @@ def flame(row: dict[str, Any], view: str, unit: str = "ns") -> str:
         x = cursor[path] = cursor[parent]
         width = weight * scale
         cursor[parent] += width
+        if width < 0.2:
+            continue  # below a pixel
         y = height - len(path) * 22
         if view == "change":
             color = "#ef987d" if b > a else "#65c7ba" if a > b else "#e2e7ea"
@@ -201,11 +205,11 @@ def flame(row: dict[str, Any], view: str, unit: str = "ns") -> str:
             detail = f"{weight:,} {unit} ({width / 10:.2f}%)"
         svg.append(
             f"<g><title>{escape(' → '.join(path))} · {detail}</title>"
-            f'<rect x="{x}" y="{y}" width="{width}" height="21" fill="{color}" stroke="white" stroke-width=".5"/>'
+            f'<rect x="{x:.2f}" y="{y}" width="{width:.2f}" height="21" fill="{color}" stroke="white" stroke-width=".5"/>'
         )
         if width > 22:
             label = escape(path[-1][: int((width - 6) / 9)])
-            svg.append(f'<text x="{x + 3}" y="{y + 15}" font-family="monospace">{label}</text>')
+            svg.append(f'<text x="{x + 3:.2f}" y="{y + 15}" font-family="monospace">{label}</text>')
         svg.append("</g>")
     return "".join(svg) + "</svg></div>"
 

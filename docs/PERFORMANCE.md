@@ -2,6 +2,7 @@
 
 Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
+- [Instruction counts of every command after 6.181.1](#instruction-counts-of-every-command-after-61811)
 - [Per-target data-scan role caches after 6.180.0](#per-target-data-scan-role-caches-after-61800)
 - [Warm data list, todo and all-target status after 6.160.0](#warm-data-list-todo-and-all-target-status-after-61600)
 - [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
@@ -20,6 +21,96 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
 - [Idempotency](#idempotency)
+
+## Instruction counts of every command after 6.181.1
+
+Baseline `ee41a9fe6` (6.181.1), candidate `df2fd208b`. Metric: retired user
+instructions (`instructions:u`) of the whole process tree, which depend little on
+the load of a shared host. Wall time and peak RSS are recorded as context. Host:
+Ryzen 9 9950X, Linux 7.3.10-1-cachyos, CPython 3.15.3, inside an Ubuntu container
+limited to 12 CPUs and 32 GiB. Workload: commands of
+[`PERFORMANCE_GUILD_COMMANDS.tsv`](PERFORMANCE_GUILD_COMMANDS.tsv) on a copy of
+guild-rebrew per side, counted once with warm caches.
+
+Of 194 commands, 192 exit with the same code on both sides. They total 1,896
+billion instructions on the base and 683 billion on the candidate. 105 of them
+succeed (1,252 to 418 billion); the other 87 stop at a mismatch or an input the
+copy lacks, such as Docker images and link maps. The two left out are bugs fixed
+since the base: `metadata backup` and `lint FILE`. 91 commands retire over 9% fewer
+instructions. The one more than 1% above the base is `toolchain detect` (2%).
+
+| Command | Base, G | New, G | Ratio | Peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| `types contracts` | 270.5 | 88.5 | 3.1 | 3,501 to 1,895 |
+| `coverage report` | 149.8 | 7.9 | 18.9 | 680 to 314 |
+| `binary analyze` | 128.9 | 10.5 | 12.3 | 2,036 to 388 |
+| `coverage export` | 67.0 | 48.6 | 1.4 | 885 to 811 |
+| `sync summary` | 63.6 | 24.9 | 2.6 | 751 to 450 |
+| `types reconcile` | 61.0 | 25.8 | 2.4 | 810 to 293 |
+| `source units` | 56.1 | 3.0 | 18.6 | 453 to 193 |
+| `recommend` | 44.3 | 19.6 | 2.3 | 694 to 460 |
+| `binary function` | 37.8 | 5.0 | 7.5 | 536 to 257 |
+| `export context` | 34.5 | 1.5 | 23.1 | 407 to 56 |
+| `binary functions` | 17.0 | 3.2 | 5.4 | 309 to 102 |
+| `todo` | 4.7 | 3.9 | 1.2 | 201 to 177 |
+| `status` | 4.0 | 3.5 | 1.1 | 192 to 211 |
+
+Second runs on synthetic projects, base to new in millions of instructions:
+
+| Command | 1 function | 100 | 1,000 | 10,000 |
+| --- | ---: | ---: | ---: | ---: |
+| `binary analyze` | 2,931 to 2,892 | 3,008 to 2,984 | 3,731 to 3,576 | 10,317 to 9,091 |
+| `binary extract list` | 927 to 892 | 989 to 995 | 1,496 to 1,459 | 6,773 to 6,310 |
+| `binary xrefs` | 2,737 to 946 | 2,746 to 951 | 2,840 to 997 | 3,784 to 1,461 |
+| `coverage catalog` | 603 to 570 | 639 to 659 | 980 to 956 | 5,543 to 4,961 |
+| `data annotate` | 950 to 911 | 1,004 to 991 | 1,504 to 1,229 | 7,038 to 4,075 |
+| `data list` | 665 to 630 | 802 to 789 | 2,112 to 2,033 | 14,437 to 14,053 |
+| `lint` | 630 to 595 | 738 to 745 | 1,317 to 1,288 | 8,156 to 7,688 |
+| `similarity function` | 2,766 to 990 | 2,937 to 1,139 | 3,030 to 1,234 | 3,966 to 2,162 |
+| `source graph` | 905 to 918 | 967 to 937 | 1,490 to 1,114 | 7,583 to 3,297 |
+| `source units` | 2,777 to 891 | 2,797 to 898 | 2,959 to 965 | 4,396 to 1,753 |
+| `status` | 590 to 553 | 612 to 576 | 803 to 768 | 2,543 to 2,593 |
+| `todo` | 617 to 582 | 695 to 699 | 1,325 to 1,166 | 7,997 to 6,237 |
+| `types contracts` | 1,028 to 1,031 | 1,256 to 1,167 | 3,351 to 2,308 | 26,998 to 15,109 |
+
+Some rows cost up to 50 M instructions more, the price of opening the caches.
+The generated page has every row from 1 to 100 billion. It projects one decade past
+the measurements, and only where a linear model predicts the held-out 10,000 row
+within 10%. Larger sizes are N/A.
+
+Reproduce (`$BASE` and `$NEW` are source trees, `$PB` and `$PN` project copies),
+then render the committed record as an offline page with charts and flamegraphs:
+
+```sh
+python tools/instruction_sweep.py --side base $BASE $PB --side new $NEW $PN --warmups 2 > sweep.json
+python tools/instruction_scaling.py --side base $BASE --side new $NEW > scaling.json
+python tools/instruction_profile.py --tree $NEW --project $PN --period 1000000 --folded new.folded -- lint --json
+python tools/plot_instructions.py docs/PERFORMANCE_INSTRUCTIONS.json instructions.html
+```
+
+Parallel sweep commands share the caches of one project and can evict each other.
+Eleven rows, among them `sync`, `types` and `status`, were counted again one at a
+time, and `doctor` once more without the receipt an earlier backup had left.
+Commands whose stdout differed between the two copies were run again with both
+trees in one project; there it was identical except for timestamps. Compared
+stderr tails differ only in project paths, times and generated container names.
+
+Rejected:
+
+- Writing console lines without Rich: Rich wraps at 80 columns, so stderr changed.
+- Scalar loops instead of numpy in the string and dispatch scans: `source units`
+  went from 3.2 to 4.4 billion.
+- Patching pydantic out of Typer (180 M per command) and skipping interpreter
+  teardown with `os._exit`: a patched dependency and lost exit handlers.
+- Caching include closures in `types reconcile`: it conflicts with the checks that
+  detect files changing during a run.
+
+What remains is output encoding (`types contracts`, `coverage export`), state
+validation (`sync`) and the include walk (`types reconcile`, 47%). In a combined
+profile of 20 mid-size commands only the MessagePack cache reader exceeds 5% (11%).
+eBPF tools were unavailable: the container has no BPF capability and the kernel
+forbids unprivileged use; neither setting was changed. The container had no Docker,
+so no compile was measured.
 
 ## Per-target data-scan role caches after 6.180.0
 
