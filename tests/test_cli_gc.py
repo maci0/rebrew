@@ -23,8 +23,10 @@ def test_startup_freeze_is_one_shot(monkeypatch: pytest.MonkeyPatch) -> None:
         cli_main._freeze_startup_objects()
         after_first = gc.get_freeze_count()
         assert after_first > before
+        command_data = [[] for _ in range(1000)]
         cli_main._freeze_startup_objects()
-        assert gc.get_freeze_count() == after_first
+        # Frozen objects can still be freed, by another thread too: no exact count.
+        assert gc.get_freeze_count() < after_first + len(command_data)
     finally:
         gc.unfreeze()
 
