@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** `metadata backup` accepts the stamped `.rebrew/verify_cache.json` written since version 3; it refused every project holding one with "corrupt backup". `lint <file>` works on a SQLite metadata store; it stopped with "no attribute cache_digest".
+
 ## [6.181.1] - 2026-12-22
 
 - **Fix:** CI apt pins follow the Ubuntu noble security updates: jq/libjq1 1.7.1-3ubuntu0.24.04.4, binutils 2.42-4ubuntu2.12, libc6-dev 2.39-0ubuntu8.13 and gcc-13/g++-13 13.3.0-6ubuntu2~24.04.2. The archive dropped the earlier versions, so the 6.181.0 test job failed and no 6.181.0 package was built. 6.181.1 is the first published release with the 6.181.0 changes.

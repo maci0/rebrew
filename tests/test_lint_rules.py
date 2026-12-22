@@ -166,6 +166,24 @@ class TestLintStoreCacheWriteFailure:
         assert "lint store cache write skipped" in caplog.text
 
 
+class TestLintStoreCacheOnSqlite:
+    def test_a_sqlite_store_round_trips_its_problems(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.lint import metadata_rules
+        from rebrew.metadata.storage import metadata_store
+
+        monkeypatch.setattr(metadata_rules, "_LINT_STORE_CACHE_MIN_BYTES", 0)
+        path = tmp_path / "rebrew-functions.toml"
+        store = metadata_store(path, backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        assert metadata_rules.store_cache_digest(store) == store.digest()
+        metadata_rules._save_cached_store_lint(path, store, ["w031"], ["w034"])
+        assert metadata_rules._load_cached_store_lint(path, store) == (["w031"], ["w034"])
+        store.write({"format": 3, "GAME.0x1000": {"size": 4}}, "test")
+        assert metadata_rules._load_cached_store_lint(path, store) is None
+
+
 class TestLazyMetadataEntriesWarns:
     def test_unreadable_metadata_warns_not_silent(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

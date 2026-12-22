@@ -1081,6 +1081,25 @@ class TestSqliteBackup:
         assert not _sidecar.exists()
         assert _store.read("test")["GAME.0x1000"]["size"] == 4
 
+    def test_backup_accepts_a_stamped_json_cache_and_refuses_a_damaged_one(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.verify.cache import _VERIFY_JSON_MAGIC
+
+        _project(tmp_path)
+        metadata_store(tmp_path / "rebrew-functions.toml").write({"format": 3}, "test")
+        directory = tmp_path / ".rebrew"
+        directory.mkdir()
+        (directory / "verify_cache.toml").write_text("entries = {}\n", encoding="utf-8")
+        cache = directory / "verify_cache.json"
+        cache.write_bytes(_VERIFY_JSON_MAGIC + b" 0\n{}\n")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "good"))
+        assert ".rebrew/verify_cache.json" in verify_backup_manifest(backup.parent)
+        for damaged in (b"{", b"[]"):
+            cache.write_bytes(_VERIFY_JSON_MAGIC + b" 0\n" + damaged)
+            with pytest.raises(MetadataStorageError, match="corrupt backup"):
+                backup_metadata_database(tmp_path, _off_tree(tmp_path, "bad"))
+
     def test_restore_keeps_the_json_cache_when_it_was_backed_up(self, tmp_path: Path) -> None:
         _project(tmp_path)
         metadata_store(tmp_path / "rebrew-functions.toml").write({"format": 3}, "test")

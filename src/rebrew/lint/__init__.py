@@ -51,6 +51,7 @@ lazy from rebrew.lint.metadata_rules import (
     check_W035_unknown_modules,
     check_W036_stray_metadata_store,
     check_W038_data_row_overlap,
+    store_cache_digest,
 )
 lazy from rebrew.lint.source_rules import build_function_index as build_function_index
 lazy from rebrew.lint.source_rules import lint_file as lint_file_core
@@ -117,9 +118,7 @@ def _store_token_json(path: Path) -> Any:
         return None
     fp = store.fingerprint()
     fp_list = [list(part) if isinstance(part, tuple) else part for part in fp]
-    cache_digest_fn = getattr(store, "cache_digest", None)
-    digest = cache_digest_fn() if cache_digest_fn is not None else store.digest()
-    return [fp_list, digest]
+    return [fp_list, store_cache_digest(store)]
 
 
 def _file_lint_env_hash(

@@ -2559,6 +2559,7 @@ _GHIDRA_SYNC_STATE_REL = Path(".rebrew") / "ghidra_sync_state.json"
 # Derived JSON parse sidecar for verify_cache.toml. It is regenerable and
 # never authoritative; a restore removes stale copies.
 _VERIFY_JSON_REL = Path(".rebrew") / "verify_cache.json"
+_VERIFY_JSON_STAMP = b"rebrew-verify-json "
 _NAME_COVER_REL = Path(".rebrew") / "name-map-cover.json"
 #: Validated include closures reused across status runs
 #: (:func:`rebrew.compiler.cache.include_closure_cache`). Written by
@@ -2816,6 +2817,21 @@ def _validate_extra(source: Path) -> None:
                 validate_slim_doc_cache(raw)
             except (ValueError, RecursionError) as exc:
                 raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        elif source.name == _VERIFY_JSON_REL.name:
+            # The verify cache's reader skips one fixed-width stamp line
+            # (``rebrew-verify-json <version> ...``) before the JSON object;
+            # sidecars from older releases are the bare object.
+            raw = _read_bytes()
+            if raw.startswith(_VERIFY_JSON_STAMP):
+                raw = raw.partition(b"\n")[2]
+            import msgspec
+
+            try:
+                decoded = msgspec.json.decode(raw)
+            except ValueError as exc:
+                raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+            if not isinstance(decoded, dict):
+                raise MetadataStorageError(f"{source}: corrupt backup: not a JSON object")
         elif source.name == "include-closures.json":
             # ``stamp\nchecksum\nbody`` sidecar (the writer treats
             # mismatch as a miss): valid iff the body hashes to line two
@@ -2840,10 +2856,11 @@ def _validate_extra(source: Path) -> None:
         else:
             _load_json_object(source)
     elif ".toml" in source.suffixes:
-        from rebrew.utils import load_tomllib as _lt
+        from rebrew.metadata import rendered_toml
+        from rebrew.utils import read_toml_text
 
         try:
-            _lt(source)
+            rendered_toml.loads(read_toml_text(source))
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
     else:

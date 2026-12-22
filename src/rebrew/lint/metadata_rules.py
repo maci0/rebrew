@@ -70,6 +70,7 @@ __all__ = [
     "check_W038_data_row_overlap",
     "check_config_rules",
     "check_format_errors",
+    "store_cache_digest",
     "tiled_extent",
     "type_spelling",
 ]
@@ -580,12 +581,18 @@ def _load_cached_store_lint(path: Path, store: Any) -> tuple[list[str], list[str
     if not (isinstance(w031, list) and isinstance(w034, list)):
         return None
     try:
-        digest = store.cache_digest()
+        digest = store_cache_digest(store)
     except OSError:
         return None
     if not digest or payload.get("digest") != digest:
         return None
     return w031, w034
+
+
+def store_cache_digest(store: Any) -> str | None:
+    """Content token of *store*, using its fast internal token where it has one."""
+    cache_digest = getattr(store, "cache_digest", None)
+    return store.digest() if cache_digest is None else cache_digest()
 
 
 def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[str]) -> None:
@@ -595,7 +602,7 @@ def _save_cached_store_lint(path: Path, store: Any, w031: list[str], w034: list[
         fp = store.fingerprint()
         if _store_total_bytes(fp) < _LINT_STORE_CACHE_MIN_BYTES:
             return
-        digest = store.cache_digest()
+        digest = store_cache_digest(store)
         if not digest:
             return
         cache_path = _lint_store_cache_path(path)
