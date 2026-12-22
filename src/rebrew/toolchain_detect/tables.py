@@ -86,6 +86,7 @@ MSVC_LINKER_VERSIONS: dict[str, tuple[int, int]] = {
     "2.0": (9, 0),  # VC 2.0 (CL 9.00)
     "2.5": (9, 0),
     "2.50": (9, 0),
+    "2.55": (9, 10),  # VC 2.1 and 2.2 (CL 9.10)
     "3.0": (10, 0),  # VC 4.0 (10.00.5270)
     "3.10": (10, 10),  # VC 4.1 (10.10.6038)
     "4.20": (10, 20),  # VC 4.2 (10.20.7022)
@@ -131,6 +132,7 @@ RICH_BUILD_PROFILES: dict[int, tuple[str, ...]] = {
 #: the exact build is known.
 LINKER_ERA_PROFILES: dict[tuple[int, int], tuple[str, ...]] = {
     (9, 0): ("msvc-2.0",),
+    (9, 10): ("msvc-2.1",),
     (10, 0): ("msvc-4.0",),
     (10, 10): ("msvc-4.1",),
     (10, 20): ("msvc-4.2",),

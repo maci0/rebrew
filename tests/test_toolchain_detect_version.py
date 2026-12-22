@@ -132,6 +132,13 @@ class TestDetectWithPeMeta:
         assert info.msvc_version == "9.00"
         assert info.suggested_profiles == ["msvc-2.0"]
 
+    def test_linker_255_names_msvc_21(self, monkeypatch) -> None:
+        """VC 2.1's linker stamps 2.55 where VC 2.0's stamps 2.50."""
+        monkeypatch.setattr("rebrew.toolchain_detect.lief.parse", lambda p: _fake_pe("2.55"))
+        info = detect_with_pe_meta(Path("x.exe"))
+        assert info.msvc_version == "9.10"
+        assert info.suggested_profiles == ["msvc-2.1"]
+
     def test_msvcp_import_binder_without_rich(self, monkeypatch) -> None:
         monkeypatch.setattr(
             "rebrew.toolchain_detect.lief.parse", lambda p: _fake_pe("0.0", imports=["msvcp71.dll"])
