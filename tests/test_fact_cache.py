@@ -3,13 +3,16 @@
 import json
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 lazy from collections.abc import Iterator
 
 import pytest
+from source_util import write_source
 
-from rebrew import cu_map, fact_cache
+from rebrew import cu_map, depgraph, fact_cache
 from rebrew.binary import analyze, discover, similarity
+from rebrew.c_syntax import parser as c_parser
 from rebrew.cache_scope import AT_COMMAND_END, PERSISTENT_CACHES
 from rebrew.fact_cache import FactCache
 from rebrew.formats.binary_loader import load_binary
@@ -161,6 +164,43 @@ class TestFactCache:
 def _run_commands_end() -> None:
     while AT_COMMAND_END:
         AT_COMMAND_END.pop()()
+
+
+class TestCalleeFacts:
+    def test_a_second_graph_parses_no_unchanged_source(
+        self, tmp_path: Path, cache_files: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = tmp_path / "src"
+        root.mkdir()
+        monkeypatch.chdir(root)
+        bodies = {
+            # The second source needs the full walk: it has a directive.
+            "FuncA": "extern int __cdecl g(void);\nint FuncA(void) { return g(); }\n",
+            "FuncB": "#define X 1\nextern int __cdecl g(void);\nextern int __cdecl h(void);\n"
+            "int FuncB(void) { return h(); }\n",
+        }
+        for index, (name, text) in enumerate(bodies.items(), 1):
+            va = 0x10001000 * index
+            write_source(
+                root / f"{name}.c",
+                text.replace(f"int {name}", f"/* ADDRESS: SERVER 0x{va:08x} */\nint {name}"),
+                metadata_fields={
+                    f"SERVER.0x{va:08x}": {"size": 16, "symbol": f"_{name}", "status": "RELOC"}
+                },
+            )
+        cfg = SimpleNamespace(metadata_dir=root, module=None, source_ext=".c", shared_dir=None)
+        _run_commands_end()
+        first = depgraph.build_graph(root, cfg=cfg)
+        assert sorted(callee for _, callee in first[1]) == ["g", "h"]
+        _run_commands_end()
+
+        def _unexpected(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("parsed again")
+
+        monkeypatch.setattr(depgraph, "_fast_parse_externs_and_uses", _unexpected)
+        monkeypatch.setattr(c_parser, "find_variable_roles", _unexpected)
+        assert depgraph.build_graph(root, cfg=cfg) == first
+        _run_commands_end()
 
 
 class TestImageFacts:

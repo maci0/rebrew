@@ -37,6 +37,7 @@ from rebrew.cli import (
 )
 from rebrew.theme import TOKENS
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.fact_cache import command_facts
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
@@ -717,6 +718,51 @@ def build_graph(
         except ImportError:
             ts_cursor = None
 
+    def _callee_facts(text: str, cached_externs: list[str] | None) -> list[Any]:
+        """``[extern names, callees, uses by function, uses outside functions]`` of *text*.
+
+        The uses are limited to the callees. The first item is None when
+        *cached_externs* supplies them.
+        """
+        raw_names: list[str] | None = None
+        fn_uses: dict[str, set[str]] = {}
+        global_uses: set[str] = set()
+        fast = ts_cursor and _fast_parse_externs_and_uses(
+            text,
+            cached_externs,
+            ts_cursor,
+            strip_cc,
+            parse_c_source,
+            find_function_name_in_node,
+        )
+        if fast:
+            names, externs, fn_uses, global_uses = fast
+            raw_names = names if cached_externs is None else None
+        else:
+            if cached_externs is None:
+                raw_names = find_extern_function_names(text)
+                externs = [n for n in raw_names if n not in _NOISE_CALLEES]
+            else:
+                externs = cached_externs
+            if externs:
+                lines_by_name: dict[str, int] = {}
+                function_uses: dict[int, set[str]] = {}
+                find_variable_roles(
+                    text,
+                    function_uses=function_uses,
+                    global_uses=global_uses,
+                    function_lines=lines_by_name,
+                )
+                fn_uses = {
+                    name: function_uses.get(line, set()) for name, line in lines_by_name.items()
+                }
+        return [
+            raw_names,
+            externs,
+            {name: sorted(uses.intersection(externs)) for name, uses in fn_uses.items()},
+            sorted(global_uses.intersection(externs)),
+        ]
+
     def _parse_one(
         rec_idx: int,
     ) -> tuple[
@@ -740,42 +786,16 @@ def build_graph(
             if extern_cache is not None and stamp is not None:
                 extern_cache_remember(extern_cache, cfile, stamp, [])
             return rec_idx, True, [], {}, set()
-        if ts_cursor is not None:
-            fast = _fast_parse_externs_and_uses(
-                text,
-                cached_externs,
-                ts_cursor,
-                strip_cc,
-                parse_c_source,
-                find_function_name_in_node,
-            )
-            if fast is not None:
-                raw_names, externs, fn_uses_by_name, global_uses = fast
-                if cached_externs is None and extern_cache is not None and stamp is not None:
-                    extern_cache_remember(extern_cache, cfile, stamp, raw_names)
-                return rec_idx, True, externs, fn_uses_by_name, global_uses
-        if cached_externs is None:
-            raw_names = find_extern_function_names(text)
-            if extern_cache is not None and stamp is not None:
-                extern_cache_remember(extern_cache, cfile, stamp, raw_names)
-            externs = [n for n in raw_names if n not in _NOISE_CALLEES]
-        else:
-            externs = cached_externs
-        fn_uses_by_name = {}
-        global_uses = set()
-        if externs:
-            lines_by_name: dict[str, int] = {}
-            function_uses: dict[int, set[str]] = {}
-            find_variable_roles(
-                text,
-                function_uses=function_uses,
-                global_uses=global_uses,
-                function_lines=lines_by_name,
-            )
-            for fn_name, line in lines_by_name.items():
-                fn_uses_by_name[fn_name] = function_uses.get(line, set())
-        return rec_idx, True, externs, fn_uses_by_name, global_uses
+        key = f"{cached_externs!r}\0{text}".encode("utf-8", errors="surrogateescape")
+        raw_names, externs, fn_uses, global_uses = facts.get(
+            key, lambda: _callee_facts(text, cached_externs)
+        )
+        if cached_externs is None and extern_cache is not None and stamp is not None:
+            extern_cache_remember(extern_cache, cfile, stamp, raw_names)
+        fn_uses_by_name = {name: set(uses) for name, uses in fn_uses.items()}
+        return rec_idx, True, externs, fn_uses_by_name, set(global_uses)
 
+    facts = command_facts("callees", __file__)
     parsed_by_idx: dict[int, tuple[bool, list[str], dict[str, set[str]], set[str]]] = {}
     for rec_idx in parse_indices:
         _, ok, externs, fn_uses_by_name, global_uses = _parse_one(rec_idx)

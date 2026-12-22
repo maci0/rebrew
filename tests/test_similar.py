@@ -10,6 +10,7 @@ import pytest
 
 import rebrew.compare.similar as similar_mod
 from rebrew.binary import similarity
+from rebrew.cache_scope import PERSISTENT_CACHES
 from rebrew.config import ProjectConfig
 from rebrew.formats import binary_loader
 
@@ -168,6 +169,26 @@ class TestFindSimilar:
         assert results[0]["score"] == 100.0
         assert results[0]["name"] == "_twin"
         assert results[0]["size"] == 6
+
+    def test_a_second_query_disassembles_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run, _reg = self._setup(
+            monkeypatch, {0x1000: _CALL_RET, 0x2000: _CALL_RET, 0x3000: _THREE_RETS}
+        )
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        expected = run()
+        token = PERSISTENT_CACHES.set(True)
+        try:
+            assert run() == expected
+
+            def _unexpected(*_args: Any) -> None:
+                raise AssertionError("disassembled again")
+
+            monkeypatch.setattr(similar_mod, "_disasm_signature_resolved", _unexpected)
+            assert run() == expected
+        finally:
+            PERSISTENT_CACHES.reset(token)
 
     def test_min_score_filters(self, monkeypatch: pytest.MonkeyPatch) -> None:
         run, _reg = self._setup(

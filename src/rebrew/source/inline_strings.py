@@ -348,7 +348,7 @@ def inline_g_literal_uses(
     lines = split_source_lines(text)
     externs: dict[str, list[int]] = {}
     for idx, line in enumerate(lines):
-        m = _G_EXTERN_RE.match(line.strip())
+        m = _G_EXTERN_RE.match(line.strip()) if "extern" in line else None
         if m and _G_NAME_RE.match(m.group(2)):
             externs.setdefault(m.group(2), []).append(idx)
     if not externs:
@@ -461,9 +461,15 @@ def inline_string_uses(
     dry_run: bool,
     *,
     preview: Preview | None = None,
+    token_prefix: str = "",
 ) -> int:
-    """Rewrite *path*'s token uses to inline literals; returns the count."""
+    """Rewrite *path*'s token uses to inline literals; returns the count.
+
+    A file without *token_prefix* holds no token.
+    """
     text, encoding = _pass_text(path, preview)
+    if token_prefix not in text:
+        return 0
     matches = list(token_re.finditer(text))
     if not matches:
         return 0
@@ -500,13 +506,15 @@ def define_remaining_strings(
     dry_run: bool,
     *,
     preview: Preview | None = None,
+    token_prefix: str = "",
 ) -> int:
     """Turn asm-referenced ``extern char s_x[];`` into definitions with content.
 
     Owner = the file with the most non-extern uses of the token (asm-referenced
-    tokens have no inlinable uses left).  Returns the number of definitions.
+    tokens have no inlinable uses left).  Files without *token_prefix* hold no
+    token.  Returns the number of definitions.
     """
-    pairs = {f: _pass_text(f, preview) for f in files}
+    pairs = {f: pair for f in files if token_prefix in (pair := _pass_text(f, preview))[0]}
     texts = {f: text for f, (text, _enc) in pairs.items()}
     encodings = {f: enc for f, (_text, enc) in pairs.items()}
 
@@ -1438,7 +1446,9 @@ def main(
             f"neither a layout package nor a .data section was found for {bin_path}",
             json_mode=json_output,
         )
-    token_re = re.compile(rf"\b{re.escape(token_prefix)}[A-Za-z0-9_]+_([0-9a-fA-F]{{6,8}})\b")
+    # A pattern that starts with its literal lets the scan skip to each prefix.
+    literal = re.escape(token_prefix)
+    token_re = re.compile(rf"{literal}(?<=\b{literal})[A-Za-z0-9_]+_([0-9a-fA-F]{{6,8}})\b")
 
     # Non-dry runs hold the project lock across every token/g-literal/
     # define pass (same lock ``_run_named`` takes): each pass reads a
@@ -1458,20 +1468,28 @@ def main(
         total = 0
         for f in targets:
             total += inline_string_uses(
-                f, orig, data_base, token_re, cache, dry_run, preview=preview
+                f,
+                orig,
+                data_base,
+                token_re,
+                cache,
+                dry_run,
+                preview=preview,
+                token_prefix=token_prefix,
             )
 
         g_cache: dict[tuple[int, int | None], bytes | None] = {}
         g_inlined: dict[str, int] = {}
         g_skipped: dict[str, str] = {}
         # One data-store snapshot for the whole pass, shared across target files.
-        g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
+        metadata_dir = cfg.metadata_dir
+        g_rows = _literal_rows_by_name(metadata_dir, cfg)
         for f in targets:
             res = inline_g_literal_uses(
                 f,
                 orig,
                 data_base,
-                cfg.metadata_dir,
+                metadata_dir,
                 cfg,
                 dry_run,
                 cache=g_cache,
@@ -1485,7 +1503,13 @@ def main(
         defined = 0
         if not inline_only:
             defined = define_remaining_strings(
-                targets, orig, data_base, token_re, dry_run, preview=preview
+                targets,
+                orig,
+                data_base,
+                token_re,
+                dry_run,
+                preview=preview,
+                token_prefix=token_prefix,
             )
 
     if json_output:

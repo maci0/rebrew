@@ -567,11 +567,17 @@ def aggregate_similarity(
     }
 
 
-def _signature_modules() -> tuple[str, str]:
-    """Source files whose change alters a :func:`disasm_signature` result."""
+def signature_facts(binary: Path) -> FactCache:
+    """Stored :func:`disasm_signature` results of *binary*, by :func:`signature_key`."""
     from rebrew.matcher.scoring import get_cs
 
-    return clean_count.__code__.co_filename, get_cs.__code__.co_filename
+    modules = (clean_count.__code__.co_filename, get_cs.__code__.co_filename)
+    return FactCache(binary, "signatures", *modules)
+
+
+def signature_key(code: bytes, va: int, cs_arch: str | int, cs_mode: str | int) -> bytes:
+    """Key in :func:`signature_facts` of the function *code* at *va*."""
+    return f"{cs_arch}:{cs_mode}:{va}:".encode() + code
 
 
 def _load_side(
@@ -601,7 +607,7 @@ def _load_side(
     skipped: list[int] = []
     expected = 0
     image = None
-    facts = FactCache(binary, "signatures", *_signature_modules())
+    facts = signature_facts(binary)
     for f in funcs:
         va = f.get("va")
         size = try_parse_int(f.get("size", 0) or 0) or 0
@@ -622,7 +628,7 @@ def _load_side(
             skipped.append(va)
             continue
         sig = facts.get(
-            f"{cs_arch}:{cs_mode}:{va}:".encode() + code,
+            signature_key(code, va, cs_arch, cs_mode),
             partial(disasm_signature, code, va, cs_arch, cs_mode),
         )
         if sig is None:

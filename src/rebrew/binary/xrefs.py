@@ -41,6 +41,7 @@ lazy from rebrew.binary.analysis import (
     instruction_text,
     iter_instruction_stream,
     iter_instructions,
+    references_to,
     scan_references,
 )
 lazy from rebrew.formats.binary_loader import (
@@ -274,7 +275,7 @@ def build_xrefs_payload(
     or unparsable binary propagates the underlying error.
     """
     info = load_binary(binary)
-    refs = scan_references(info, target_va=target_va, include_indexed=True)
+    refs = references_to(info, target_va)
     if kinds:
         kinds_set = frozenset(kinds)
         refs = [ref for ref in refs if ref.kind in kinds_set]

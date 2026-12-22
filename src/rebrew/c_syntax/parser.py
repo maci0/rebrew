@@ -201,6 +201,7 @@ def clear_parse_caches() -> None:
         "extern_function_names_memo",
         "extern_definition_memo",
         "extern_variable_memo",
+        "file_definition_memo",
         "msvc_mask_memo",
         "msvc_asm_spans_memo",
         "function_signatures_memo",
@@ -224,6 +225,7 @@ _STORED_VALUES: dict[str, Any] = {
     "extern_definition_memo": tuple[tuple[Any, ...], ...],
     "extern_function_names_memo": tuple[str, ...],
     "extern_variable_memo": tuple[tuple[Any, ...], ...],
+    "file_definition_memo": tuple[tuple[Any, ...], ...],
     "function_definition_spans_memo": tuple[tuple[str, int, int], ...],
     "function_definitions_memo": tuple[tuple[str, int], ...],
     "function_signatures_by_line_memo": dict[int, dict[str, str]],
@@ -2884,11 +2886,16 @@ _DECL_TYPE_NODE_TYPES: frozenset[str] = frozenset(
 )
 
 
+def _no_function(_line: int) -> bool:
+    return False
+
+
 def find_extern_variables(
     source: str,
     *,
     include_definitions: bool = False,
     function_filter: Callable[[int], bool] | None = None,
+    file_scope: bool = False,
 ) -> list[ExternVar]:
     """Find extern variable (non-function) declarations.
 
@@ -2904,6 +2911,9 @@ def find_extern_variables(
     ``extern short`` in another is exactly the mismatch worth reporting, and it
     is invisible while only ``extern`` is parsed.  Off by default because the
     existing callers ask specifically about declarations.
+
+    *file_scope* leaves out declarations inside function bodies. Its result
+    is remembered per source; one under a *function_filter* is not.
     """
     if not source or source.isspace():
         return []
@@ -2911,6 +2921,10 @@ def find_extern_variables(
         return []
     cacheable = function_filter is None
     memo_attr = "extern_definition_memo" if include_definitions else "extern_variable_memo"
+    if file_scope:
+        memo_attr = "file_definition_memo"
+        cacheable = cacheable and include_definitions
+        function_filter = _no_function
     cached = recall_source_value(memo_attr, source) if cacheable else None
     if cached is not None:
         return [ExternVar(*fields) for fields in cached]

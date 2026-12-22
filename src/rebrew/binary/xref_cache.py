@@ -44,11 +44,14 @@ def _source_identity() -> str:
         return _source_digest
 
 
-def xref_entry(info: BinaryInfo, slots: frozenset[int]) -> tuple[Path, list[str]] | None:
+def xref_entry(
+    info: BinaryInfo, slots: frozenset[int], *, include_indexed: bool = False
+) -> tuple[Path, list[str]] | None:
     """Cache entry and key for the unfiltered scan of *info*, or None when it is not kept.
 
     *slots* are the import slots the scan reads from the file on disk; they
-    join the key because *info* may hold other bytes.
+    join the key because *info* may hold other bytes. The scan with indexed
+    displacements has an entry of its own.
     """
     if info.format != "pe" or not persistent_pe_caches():
         return None
@@ -61,7 +64,8 @@ def xref_entry(info: BinaryInfo, slots: frozenset[int]) -> tuple[Path, list[str]
     except OSError, importlib.metadata.PackageNotFoundError:
         return None
     layout = msgspec.json.encode([info.arch, list(info.sections.values()), sorted(slots)])
-    name = hashlib.sha256(os.fsencode(resolved_path(info.path))).hexdigest() + ".cache"
+    name = hashlib.sha256(os.fsencode(resolved_path(info.path))).hexdigest()
+    name += ".indexed.cache" if include_indexed else ".cache"
     key = [
         hashlib.sha256(info.data).hexdigest(),
         hashlib.sha256(layout).hexdigest(),

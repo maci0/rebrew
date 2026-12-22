@@ -85,6 +85,7 @@ lazy from rebrew.utils import (
     c_comment_safe,
     floor_pct,
     parse_int_literal,
+    path_is_relative_to,
     resolved_path,
     run_process_group,
     untrusted_ident,
@@ -1999,6 +2000,7 @@ def _parse_annotations(
     metadata_dir: Path | None = None,
     target_name: str | None = None,
     *,
+    project_root: Path | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -2007,6 +2009,7 @@ def _parse_annotations(
         filepath,
         target_name=target_name,
         metadata_dir=metadata_dir,
+        project_root=project_root,
         function_entries=function_entries,
         data_entries=data_entries,
     )
@@ -2086,21 +2089,21 @@ def batch_extract_nasm(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    # Every access of the config property probes the store.
+    metadata_dir = cfg.metadata_dir
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     batch_target = target_module(cfg)
     entries = []
     for cfile in iter_sources(reversed_dir, cfg):
-        if cfile.is_absolute():
-            inside_output = cfile.is_relative_to(resolved_output)
-        else:
-            inside_output = resolved_path(cfile).is_relative_to(resolved_output)
-        if inside_output:
+        located = cfile if cfile.is_absolute() else resolved_path(cfile)
+        if path_is_relative_to(located, resolved_output):
             continue
         for info in _parse_annotations(
             cfile,
-            metadata_dir=cfg.metadata_dir,
+            metadata_dir=metadata_dir,
             target_name=batch_target,
+            project_root=cfg.root,
             function_entries=function_entries,
             data_entries=data_entries,
         ):

@@ -375,6 +375,24 @@ class TestFindExternVariables:
     def test_no_variables(self) -> None:
         assert find_extern_variables("int local(void) { return 0; }") == []
 
+    def test_file_scope_leaves_out_declarations_in_bodies(self) -> None:
+        source = "int g_a;\nvoid f(void) { extern int g_b; }\n#if X\nextern int g_c;\n#endif\n"
+
+        def _names(**options: bool) -> list[str]:
+            return [
+                var.name
+                for var in find_extern_variables(source, include_definitions=True, **options)
+            ]
+
+        for _ in range(2):  # the second round answers from the memo
+            assert _names(file_scope=True) == ["g_a", "g_c"]
+            assert _names() == ["g_a", "g_b", "g_c"]
+
+    def test_file_scope_without_definitions(self) -> None:
+        source = "int g_a;\nextern int g_c;\nvoid f(void) { extern int g_b; }\n"
+        find_extern_variables(source, include_definitions=True, file_scope=True)
+        assert [v.name for v in find_extern_variables(source, file_scope=True)] == ["g_c"]
+
 
 class TestDeclaratorEdgeCases:
     def test_function_pointer_declarator_name(self) -> None:

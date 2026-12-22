@@ -1022,8 +1022,8 @@ def scan_references(
     if target_va is not None and not slots and not _inside_ranges(starts, ends, target_va):
         return []
     stored = (
-        xref_entry(info, slots)
-        if target_va is None and section_names is None and not include_indexed
+        xref_entry(info, slots, include_indexed=include_indexed)
+        if target_va is None and section_names is None
         else None
     )
     if stored is not None and (cached := read_xrefs(*stored)) is not None:
@@ -1156,6 +1156,18 @@ def scan_references(
             *stored, ([x.kind for x in xrefs], [x.from_va for x in xrefs], [x.to_va for x in xrefs])
         )
     return xrefs
+
+
+def references_to(info: BinaryInfo, target_va: int) -> list[Xref]:
+    """References to *target_va*, indexed displacements included.
+
+    A command that keeps scans selects them from the whole image's, so only its
+    first query disassembles.
+    """
+    if xref_entry(info, frozenset()) is None:
+        return scan_references(info, target_va, include_indexed=True)
+    every = scan_references(info, include_indexed=True)
+    return [xref for xref in every if xref.to_va == target_va]
 
 
 def data_references(

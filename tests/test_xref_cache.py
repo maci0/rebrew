@@ -8,7 +8,7 @@ import pytest
 from bin_util import make_pe
 
 from rebrew.binary import analysis
-from rebrew.binary.analysis import Xref, scan_references
+from rebrew.binary.analysis import Xref, references_to, scan_references
 from rebrew.cache_scope import PERSISTENT_CACHES
 from rebrew.formats.binary_loader import load_binary
 
@@ -80,3 +80,30 @@ class TestXrefCache:
         PERSISTENT_CACHES.set(False)
         scan_references(info)
         assert not entries.exists()
+
+    def test_a_target_query_selects_from_the_kept_scan(
+        self, tmp_path: Path, entries: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = tmp_path / "a.exe"
+        binary.write_bytes(make_pe(_CODE))
+        info = load_binary(binary)
+        targets = {xref.to_va for xref in scan_references(info, include_indexed=True)}
+        assert targets
+        for target in (*targets, 0x401001):
+            assert references_to(info, target) == scan_references(
+                info, target, include_indexed=True
+            )
+        monkeypatch.setattr(sys.modules[scan_references.__module__], "capstone_for", None)
+        assert references_to(info, min(targets))
+
+    def test_the_indexed_scan_does_not_answer_the_plain_one(
+        self, tmp_path: Path, entries: Path
+    ) -> None:
+        binary = tmp_path / "a.exe"
+        # inc dword ptr [eax*4 + 0x401000]; ret
+        binary.write_bytes(make_pe(b"\xff\x04\x85\x00\x10\x40\x00\xc3" + b"\x90" * 8))
+        info = load_binary(binary)
+        indexed = scan_references(info, include_indexed=True)
+        assert [xref.kind for xref in indexed] == ["indexed_mem"]
+        assert scan_references(info) == []
+        assert scan_references(info, include_indexed=True) == indexed

@@ -16,6 +16,7 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 lazy import copy
 lazy import math
@@ -1018,13 +1019,18 @@ def _validate_status_history_readonly(value: Any) -> None:
             parse_stamp(changed_at, field="status history changed_at")
 
 
+@lru_cache(maxsize=16_384)
+def _utc_history_stamp(changed_at: str) -> str:
+    """*changed_at* in UTC; the functions of one verify run share a stamp."""
+    return parse_stamp(changed_at, field="status history changed_at").astimezone(UTC).isoformat()
+
+
 def _history_event(row: Any) -> dict[str, str]:
     old_s, new_s, changed_at, updated_by = _check_status_history_row(row)
-    stamp = parse_stamp(changed_at, field="status history changed_at")
     return {
         "old_status": old_s or "UNKNOWN",
         "new_status": new_s or "UNKNOWN",
-        "changed_at": stamp.astimezone(UTC).isoformat(),
+        "changed_at": _utc_history_stamp(changed_at),
         "updated_by": updated_by,
     }
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 lazy import math
 lazy from collections.abc import Iterator
+lazy from functools import partial
 lazy from typing import Any
 
 import typer
@@ -723,6 +724,7 @@ def find_similar(
     if not _finite:
         raise ValueError(f"min_score must be a finite number, got {min_score!r}")
 
+    from rebrew.binary.similarity import score_matrix, signature_facts, signature_key
     from rebrew.catalog import build_function_registry, cached_function_list
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
@@ -755,6 +757,7 @@ def find_similar(
     if not query_size:
         return []
     image = None
+    facts = signature_facts(cfg.target_binary)
 
     def signature(va: int, extent: int) -> dict[str, Any] | None:
         nonlocal image
@@ -762,10 +765,13 @@ def find_similar(
             raise ValueError("Requested size must be non-negative")
         if image is None:
             image = load_binary(cfg.target_binary)
-        code = extract_bytes_at_va(image, va, extent, trim_padding=False)
+        code = extract_bytes_at_va(image, va, extent, trim_padding=False) or b""
         if stock_disasm:
-            return _disasm_signature_resolved(code or b"", va, resolved_arch, resolved_mode, md)
-        return disasm_signature(code or b"", va, cs_arch, cs_mode)
+            return facts.get(
+                signature_key(code, va, cs_arch, cs_mode),
+                partial(_disasm_signature_resolved, code, va, resolved_arch, resolved_mode, md),
+            )
+        return disasm_signature(code, va, cs_arch, cs_mode)
 
     query_sig = signature(query_va, query_size)
     if query_sig is None:
@@ -808,11 +814,10 @@ def find_similar(
             continue
         name = cand.get("list_name") or ""
         candidates.append((va, cand_size, name, sig))
+    facts.save()
 
     if not candidates:
         return []
-
-    from rebrew.binary.similarity import score_matrix
 
     # Compute all candidate histogram cosines in one vectorised matrix call
     # (calls/branches 0 vs 1 zeros the count terms so score_matrix yields 60 * cos).

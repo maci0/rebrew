@@ -2078,17 +2078,13 @@ def generate_stubs(
 def _defined_symbols(text: str, extern_vars: typing.Any = None) -> set[str]:
     """Names this stub TU defines (functions and file-scope data definitions).
 
-    *extern_vars* shares a caller's already-parsed extern walk; computing
-    it here would re-parse *text* (the function_filter keeps
-    find_extern_variables off its memo).
+    *extern_vars* shares a caller's extern walk.
     """
     from rebrew.c_syntax.parser import find_c_function_definitions
 
     funcs = {name for name, _line in find_c_function_definitions(text)}
     if extern_vars is None:
-        extern_vars = find_extern_variables(
-            text, include_definitions=True, function_filter=lambda _line: False
-        )
+        extern_vars = find_extern_variables(text, include_definitions=True, file_scope=True)
     data_vars = {v.name for v in extern_vars if v.is_definition}
     return funcs | data_vars
 
@@ -2100,9 +2096,7 @@ def _data_definition_texts(text: str, extern_vars: typing.Any = None) -> dict[st
     :func:`_defined_symbols`).
     """
     if extern_vars is None:
-        extern_vars = find_extern_variables(
-            text, include_definitions=True, function_filter=lambda _line: False
-        )
+        extern_vars = find_extern_variables(text, include_definitions=True, file_scope=True)
     return {v.name: v.declaration for v in extern_vars if v.is_definition and v.declaration}
 
 
@@ -2805,11 +2799,8 @@ def main(
                         if resolved_row != target_resolved:
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
-                # One extern walk serves both: _defined_symbols and
-                # _data_definition_texts each re-parsed *content* (the
-                # function_filter keeps find_extern_variables off its memo).
                 _content_vars = find_extern_variables(
-                    content, include_definitions=True, function_filter=lambda _line: False
+                    content, include_definitions=True, file_scope=True
                 )
                 defined = _defined_symbols(content, _content_vars)
                 existing_definitions = _data_definition_texts(content, _content_vars)

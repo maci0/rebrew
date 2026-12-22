@@ -105,9 +105,7 @@ def annotate_globals(
         if quick_search is not None and quick_search(text) is None:
             continue
         bound_here = 0
-        for declaration in find_extern_variables(
-            text, include_definitions=True, function_filter=lambda _line: False
-        ):
+        for declaration in find_extern_variables(text, include_definitions=True, file_scope=True):
             name = declaration.name
             target = unclaimed.pop(name, None)
             if target is None:
