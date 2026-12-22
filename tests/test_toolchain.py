@@ -2916,6 +2916,35 @@ class TestSafeArchiveExtract:
         assert (output / "bin/compiler-alias").read_bytes() == b"mz"
         assert (output / "bin/compiler").samefile(output / "bin/compiler-alias")
 
+    @pytest.mark.parametrize("strip_components", [0, 1])
+    @pytest.mark.parametrize(
+        ("name", "target"), [("package/bin", "package/bin/compiler"), ("package/x", "package/bin")]
+    )
+    def test_tar_hardlink_to_or_over_a_directory_is_refused(
+        self, tmp_path: Path, strip_components: int, name: str, target: str
+    ) -> None:
+        """tarfile gave the directory the link's 0644, so nothing in it could be opened."""
+        import io
+        import tarfile
+
+        from rebrew.toolchain_cli.vendor import safe_extract_tar
+
+        archive = tmp_path / "hardlinks.tar"
+        with tarfile.open(archive, "w") as tf:
+            directory = tarfile.TarInfo("package/bin")
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            tf.addfile(directory)
+            info = tarfile.TarInfo("package/bin/compiler")
+            info.size = 2
+            tf.addfile(info, io.BytesIO(b"mz"))
+            link = tarfile.TarInfo(name)
+            link.type = tarfile.LNKTYPE
+            link.linkname = target
+            tf.addfile(link)
+        with pytest.raises(ToolchainError, match="hard link to or over a directory"):
+            safe_extract_tar(archive, tmp_path / "out", strip_components=strip_components)
+
     @pytest.mark.parametrize("linkname", ["../outside", "/outside", "package"])
     def test_stripped_tar_rejects_unsafe_hardlink_target(
         self, tmp_path: Path, linkname: str

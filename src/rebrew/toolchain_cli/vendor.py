@@ -150,16 +150,27 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
 
     Replaces ``tar xf`` so a compromised pin cannot write ``../`` or absolute
     members outside *dest* (zip-slip).  *strip_components* mirrors
-    ``tar --strip-components``.
+    ``tar --strip-components``.  A hard link to or over a directory is refused:
+    tarfile would give that directory the link's file mode and lock its contents.
     """
     import tarfile
 
     dest.mkdir(parents=True, exist_ok=True)
     dest_root = dest.resolve()
+
+    def contained(member: tarfile.TarInfo, path: str) -> tarfile.TarInfo:
+        kept = tarfile.data_filter(member, path)
+        if kept.islnk() and any((dest_root / n).is_dir() for n in (kept.name, kept.linkname)):
+            raise ToolchainError(
+                f"refusing tar hard link to or over a directory: {member.name!r}",
+                kind="validation",
+            )
+        return kept
+
     try:
         with tarfile.open(archive) as tf:
             if strip_components <= 0:
-                tf.extractall(dest, filter="data")
+                tf.extractall(dest, filter=contained)  # ruff: ignore[tarfile-unsafe-members] -- wraps data_filter
                 return
             for member in tf.getmembers():
                 # ``filter='data'`` below already refuses absolute members, but
@@ -198,7 +209,7 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
                     raise ToolchainError(
                         f"refusing path escape in tar member: {name!r}", kind="validation"
                     )
-                tf.extract(member, dest, filter="data")
+                tf.extract(member, dest, filter=contained)
     except (tarfile.TarError, EOFError, KeyError, ValueError) as exc:
         raise ToolchainError(f"refusing unreadable tar archive {archive.name}: {exc}") from exc
     except RecursionError as exc:
