@@ -2139,6 +2139,9 @@ class SqliteStore:
                 # Each reading scope opens its own connection; the file token
                 # carries the digest from one scope to the next.
                 scope_token = _sqlite_file_token(self.location)
+                if scope_token is not None and scope_token[:2] != (stat.st_dev, stat.st_ino):
+                    # The file was replaced under the open connection.
+                    scope_token = None
                 entry = (
                     _get_stat_cache_entry(location_str, scope_token)
                     if scope_token is not None

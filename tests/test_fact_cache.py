@@ -163,6 +163,30 @@ class TestFactCache:
                 assert facts.get(b"a", lambda fact=fact: fact) == fact
         assert not cache_files.exists()
 
+    def test_starts_of_an_image_replaced_during_the_sweep_are_not_stored(
+        self, tmp_path: Path, cache_files: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        binary = tmp_path / "game.exe"
+        original = _IMAGE.read_bytes()
+        binary.write_bytes(original)
+        sweeps: list[bytes] = []
+
+        def _sweep(path: Path) -> list[tuple[int, int, str]]:
+            sweeps.append(path.read_bytes())
+            if len(sweeps) == 1:
+                replacement = tmp_path / "next.exe"
+                replacement.write_bytes(original + b"overlay")
+                replacement.replace(binary)
+            return [(0x401000, 0, "")]
+
+        monkeypatch.setattr(discover, "_capstone_sweep", _sweep)
+        discover._discover_capstone_sweep(binary)
+        binary.write_bytes(original)
+        discover._discover_capstone_sweep(binary)
+        discover._discover_capstone_sweep(binary)
+        assert len(sweeps) == 2
+
 
 def _run_commands_end() -> None:
     while AT_COMMAND_END:

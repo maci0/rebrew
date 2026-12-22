@@ -530,7 +530,7 @@ class TestAdversarialContracts:
         )
         (cfg.reversed_dir / "broken.c").write_text('#include "api.h"\nint broken(id_t id {\n')
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
-        expected = {name: audit_contracts(cfg, name=name) for name in (None, "queue")}
+        expected = {name: audit_contracts(cfg, name=name) for name in (None, "queue", "", "*")}
         assert expected[None]["unknown"] and expected[None]["calls"] and expected["queue"]["sites"]
         token = PERSISTENT_CACHES.set(True)
         try:

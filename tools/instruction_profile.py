@@ -16,6 +16,8 @@ lazy import re
 lazy import subprocess
 lazy import tempfile
 
+#: Default instructions per sample; folded files hold sample counts.
+SAMPLE_PERIOD = 10_000_000
 _FRAME = re.compile(r"^\s+[0-9a-f]+ (.*?)(?:\+0x[0-9a-f]+)? \(.*\)$")
 
 
@@ -62,7 +64,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path(__file__).parents[1])
     parser.add_argument("--project", type=Path, default=Path.cwd())
-    parser.add_argument("--period", type=int, default=10_000_000, help="instructions per sample")
+    parser.add_argument("--period", type=int, default=SAMPLE_PERIOD, help="instructions per sample")
     parser.add_argument("--top", type=int, default=25)
     parser.add_argument("--folded", type=Path, help="write folded stacks here")
     parser.add_argument("arguments", nargs="+", help="rebrew arguments, after --")

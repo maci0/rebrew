@@ -4561,7 +4561,9 @@ _UNBOUNDED_IMAGE_COMMANDS = frozenset({"build", "ops"})
 
 def _keeps_caches(argv: list[str]) -> bool:
     """Whether the command in *argv* loads a bounded set of images."""
-    return "round-trip" in argv or _UNBOUNDED_IMAGE_COMMANDS.isdisjoint(argv)
+    if _UNBOUNDED_IMAGE_COMMANDS.isdisjoint(argv):
+        return True
+    return "build" in argv and argv[argv.index("build") + 1 :][:1] == ["round-trip"]
 
 
 @contextlib.contextmanager

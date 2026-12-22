@@ -26,6 +26,10 @@ def test_pieces_join_to_the_ordinary_text(data: dict[str, object]) -> None:  # t
 
 
 class TestPlainJson:
+    def test_keys_the_fallback_merges_are_not_repeated(self) -> None:
+        data = {chr(0xD800): 1, "\ufffd": 2}
+        assert "".join(cli._plain_json_pieces(data)) == cli._json_text(data, indent=False)
+
     def test_long_lists_are_printed_in_pieces(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

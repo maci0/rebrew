@@ -84,6 +84,14 @@ class TestPersistentIncludeClosures:
             used["k"] = entry
         assert not path.exists()
 
+    def test_a_memo_that_cannot_be_locked_costs_only_the_memo(self, tmp_path: Path) -> None:
+        (tmp_path / "file").write_text("")
+        path = tmp_path / "file" / "closures.json"  # its directory cannot exist
+        with cache.include_closure_cache(path):
+            disk = cache._INCLUDE_CLOSURE_DISK.get()
+            assert disk is not None
+            disk[1]["k"] = (("a.h",), False, (), (), ())
+
     def test_repeated_scopes_decode_the_sidecar_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

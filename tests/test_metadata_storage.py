@@ -249,6 +249,38 @@ class TestBackendContract:
             assert _error(sqlite_store._check_utf8, bytes(content)) == expected
         assert 0 < refused < 400
 
+    def test_a_replaced_database_does_not_inherit_the_open_readers_digest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import shutil
+
+        from rebrew.metadata import sqlite as sqlite_storage
+
+        roots = [tmp_path / "live", tmp_path / "restored"]
+        stores = []
+        for root, text in zip(roots, ("format = 3\n", "format = 3\n# restored\n"), strict=True):
+            root.mkdir()
+            store = metadata_store(root / "rebrew-functions.toml", backend="sqlite", root=root)
+            store.write(tomlkit.parse(text), "test")
+            stores.append(store)
+        live, restored = stores
+        expected = restored.digest()
+        file_token = sqlite_storage._sqlite_file_token
+
+        def _replace_first(location: Path) -> Any:
+            monkeypatch.setattr(sqlite_storage, "_sqlite_file_token", file_token)
+            copy = tmp_path / "copy.db"
+            shutil.copyfile(roots[1] / DATABASE_FILENAME, copy)
+            copy.replace(location)
+            return file_token(location)
+
+        with reading():
+            assert live.snapshot() is not None
+            monkeypatch.setattr(sqlite_storage, "_sqlite_file_token", _replace_first)
+            live.digest()
+        with reading():
+            assert live.digest() == expected
+
     @pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
     def test_digest_is_the_utf8_hash_in_every_database_encoding(
         self, tmp_path: Path, encoding: str

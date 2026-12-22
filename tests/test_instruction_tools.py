@@ -41,6 +41,14 @@ class TestSweep:
         result = instruction_sweep.measure(tmp_path, tmp_path, "x", warmups=1, runs=3, timeout=1)
         assert [result[f"instructions{key}"] for key in ("", "_min", "_max")] == [20, 10, 30]
 
+    def test_one_failed_run_is_the_result(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        samples = iter([{"timeout": 1}, _sample(5)])
+        monkeypatch.setattr(instruction_sweep, "run_once", lambda *_: next(samples))
+        result = instruction_sweep.measure(tmp_path, tmp_path, "x", warmups=0, runs=2, timeout=1)
+        assert result == {"timeout": 1}
+
     def test_timeout_is_not_a_measurement(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -93,6 +101,23 @@ class TestProjection:
 
 
 class TestReport:
+    def test_a_study_of_timeouts_renders(self) -> None:
+        slow = {"timeout": 1}
+        rows = [{"command": "rebrew x", "side": s, "n": 1, **slow} for s in ("base", "new")]
+        page = plot_instructions.render(
+            {
+                "host": "h",
+                "base": "a",
+                "new": "b",
+                "metric": "m",
+                "sweep": {"rebrew x": {"base": slow, "new": slow}},
+                "scaling": {"unit": "functions", "results": rows},
+                "profiles": {},
+            }
+        )
+        assert "0 commands" in page
+        assert "N/A (over 1 s)" in page
+
     def test_rare_stacks_merge_the_same_way_on_both_sides(self, tmp_path: Path) -> None:
         deep = ";".join(f"py::f{i}:/x/src/rebrew/a.py" for i in range(20))
         paths = [tmp_path / "base", tmp_path / "new"]

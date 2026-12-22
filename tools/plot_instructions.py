@@ -16,7 +16,7 @@ lazy from collections import Counter
 lazy from html import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-lazy from tools.instruction_profile import python_frame
+lazy from tools.instruction_profile import SAMPLE_PERIOD, python_frame
 lazy from tools.plot_scaling import flame
 
 _SIDES = ("base", "new")
@@ -69,6 +69,8 @@ def _chart(measured: dict[str, dict[int, int]], projected: dict[str, dict[int, i
     values = [
         v for series in (measured, projected) for side in series.values() for v in side.values()
     ]
+    if not values:
+        return "<p>N/A</p>"
     low, high = math.floor(math.log10(min(values))), math.ceil(math.log10(max(values)))
     high = max(high, low + 1)
     step, bottom = 90, (high - low) * 90 + 20
@@ -166,6 +168,8 @@ def _sweep_section(results: dict[str, dict[str, Any]]) -> str:
         and sides["base"]["exit"] == sides["new"]["exit"]
     ]
     rows.sort(key=lambda row: row[2]["instructions"] - row[1]["instructions"])
+    if not rows:
+        return "<section><h2>0 commands</h2><p>N/A</p></section>"
     top = max(row[1]["instructions"] for row in rows)
     parts = [
         (
@@ -273,7 +277,7 @@ def main() -> None:
     parser.add_argument(
         "--profile", nargs=3, action="append", default=[], metavar=("COMMAND", "BASE", "NEW")
     )
-    parser.add_argument("--period", type=int, default=1_000_000, help="instructions per sample")
+    parser.add_argument("--period", type=int, default=SAMPLE_PERIOD, help="instructions per sample")
     args = parser.parse_args()
     if args.collect:
         if args.revisions is None:

@@ -1943,7 +1943,12 @@ def include_closure_cache(path: Path) -> Generator[None]:
     # snapshot holds keys we never saw, and a whole-file rewrite from our
     # stale snapshot would drop them (lost update).  Our fresh keys win on
     # conflict; disjoint peer keys survive.
-    with _INCLUDE_CLOSURE_PERSIST_LOCK, file_lock(Path(str(path) + ".lock")):
+    # An unwritable directory costs the memo, not the command.
+    with (
+        contextlib.suppress(OSError),
+        _INCLUDE_CLOSURE_PERSIST_LOCK,
+        file_lock(Path(str(path) + ".lock")),
+    ):
         merged = _read_entries()
         merged.update(used_snapshot)
         try:
@@ -1957,8 +1962,7 @@ def include_closure_cache(path: Path) -> Generator[None]:
             return
         raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
         if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-            with contextlib.suppress(OSError):
-                atomic_write_bytes(path, raw, mode=0o600, durable=False)
+            atomic_write_bytes(path, raw, mode=0o600, durable=False)
 
 
 def _decode_include_closure(value: Any) -> _Closure | None:

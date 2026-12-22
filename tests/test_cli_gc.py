@@ -138,7 +138,7 @@ def test_exit_reports_no_leaks_from_a_loaded_binary_parser() -> None:
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, timeout=30, check=False
     )
-    assert (result.stdout.split(), result.stderr) == ([b"Binary"], b"")
+    assert (result.returncode, result.stdout.split(), result.stderr) == (0, [b"Binary"], b"")
 
 
 def test_the_command_scope_does_not_import_inspect() -> None:
@@ -155,3 +155,20 @@ def test_the_command_scope_does_not_import_inspect() -> None:
         [sys.executable, "-c", script], capture_output=True, timeout=30, check=False
     )
     assert result.stderr.split() == [b"False"]
+
+
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        ("status --json", True),
+        ("build round-trip --dry-run", True),
+        ("--json build round-trip", True),
+        ("build cmake-flags --output round-trip", False),
+        ("ops call round-trip", False),
+        ("build link", False),
+    ],
+)
+def test_commands_that_keep_caches(line: str, kept: bool) -> None:
+    from rebrew.app import main as cli_main
+
+    assert cli_main._keeps_caches(line.split()) is kept

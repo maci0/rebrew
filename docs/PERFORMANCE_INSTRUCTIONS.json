@@ -6,23 +6,23 @@
  "sweep": {
   "rebrew binary analyze --json": {
    "new": {
-    "instructions": 10473173054,
+    "instructions": 10463986780,
     "exit": 0,
-    "peak_rss_kib": 397320,
-    "wall_seconds": 5.5816,
+    "peak_rss_kib": 400880,
+    "wall_seconds": 1.1994,
     "stdout_bytes": 139313,
-    "instructions_min": 10473173054,
-    "instructions_max": 10473173054,
+    "instructions_min": 10463986780,
+    "instructions_max": 10463986780,
     "samples": 1
    },
    "base": {
-    "instructions": 128937332791,
+    "instructions": 128563718634,
     "exit": 0,
-    "peak_rss_kib": 2085284,
-    "wall_seconds": 21.9682,
+    "peak_rss_kib": 2087784,
+    "wall_seconds": 7.5102,
     "stdout_bytes": 139313,
-    "instructions_min": 128937332791,
-    "instructions_max": 128937332791,
+    "instructions_min": 128563718634,
+    "instructions_max": 128563718634,
     "samples": 1
    }
   },
@@ -225,24 +225,24 @@
    }
   },
   "rebrew binary functions --json": {
-   "new": {
-    "instructions": 3155327445,
+   "base": {
+    "instructions": 17026887925,
     "exit": 0,
-    "peak_rss_kib": 104580,
-    "wall_seconds": 1.3712,
+    "peak_rss_kib": 320700,
+    "wall_seconds": 0.9769,
     "stdout_bytes": 375691,
-    "instructions_min": 3155327445,
-    "instructions_max": 3155327445,
+    "instructions_min": 17026887925,
+    "instructions_max": 17026887925,
     "samples": 1
    },
-   "base": {
-    "instructions": 17035938980,
+   "new": {
+    "instructions": 3154952014,
     "exit": 0,
-    "peak_rss_kib": 317172,
-    "wall_seconds": 3.3292,
+    "peak_rss_kib": 109748,
+    "wall_seconds": 0.2944,
     "stdout_bytes": 375691,
-    "instructions_min": 17035938980,
-    "instructions_max": 17035938980,
+    "instructions_min": 3154952014,
+    "instructions_max": 3154952014,
     "samples": 1
    }
   },
@@ -534,23 +534,23 @@
   },
   "rebrew binary unpack-lzexe original/Europa1400Gold_TL.exe --output /tmp/game-unpacked.exe --json": {
    "base": {
-    "instructions": 751538402,
+    "instructions": 751323015,
     "exit": 2,
-    "peak_rss_kib": 43100,
-    "wall_seconds": 0.3031,
+    "peak_rss_kib": 44100,
+    "wall_seconds": 0.0996,
     "stdout_bytes": 0,
-    "instructions_min": 751538402,
-    "instructions_max": 751538402,
+    "instructions_min": 751323015,
+    "instructions_max": 751323015,
     "samples": 1
    },
    "new": {
-    "instructions": 723799847,
+    "instructions": 723672868,
     "exit": 2,
-    "peak_rss_kib": 41032,
-    "wall_seconds": 0.3345,
+    "peak_rss_kib": 44436,
+    "wall_seconds": 0.0943,
     "stdout_bytes": 0,
-    "instructions_min": 723799847,
-    "instructions_max": 723799847,
+    "instructions_min": 723672868,
+    "instructions_max": 723672868,
     "samples": 1
    }
   },
@@ -577,178 +577,178 @@
    }
   },
   "rebrew binsync diff binsync-goldtl --json": {
-   "new": {
-    "instructions": 699848353,
+   "base": {
+    "instructions": 726923021,
     "exit": 2,
-    "peak_rss_kib": 37268,
-    "wall_seconds": 0.2524,
+    "peak_rss_kib": 38416,
+    "wall_seconds": 0.0955,
     "stdout_bytes": 0,
-    "instructions_min": 699848353,
-    "instructions_max": 699848353,
+    "instructions_min": 726923021,
+    "instructions_max": 726923021,
     "samples": 1
    },
-   "base": {
-    "instructions": 726759009,
+   "new": {
+    "instructions": 700121598,
     "exit": 2,
-    "peak_rss_kib": 37236,
-    "wall_seconds": 0.2607,
+    "peak_rss_kib": 38624,
+    "wall_seconds": 0.0896,
     "stdout_bytes": 0,
-    "instructions_min": 726759009,
-    "instructions_max": 726759009,
+    "instructions_min": 700121598,
+    "instructions_max": 700121598,
     "samples": 1
    }
   },
   "rebrew binsync export /tmp/state --dry-run --json": {
-   "new": {
-    "instructions": 24828134425,
+   "base": {
+    "instructions": 63609106931,
     "exit": 0,
-    "peak_rss_kib": 457764,
-    "wall_seconds": 8.3992,
-    "stdout_bytes": 4088837,
-    "instructions_min": 24828134425,
-    "instructions_max": 24828134425,
+    "peak_rss_kib": 769108,
+    "wall_seconds": 5.0361,
+    "stdout_bytes": 4293008,
+    "instructions_min": 63609106931,
+    "instructions_max": 63609106931,
     "samples": 1
    },
-   "base": {
-    "instructions": 63594332289,
+   "new": {
+    "instructions": 24883189821,
     "exit": 0,
-    "peak_rss_kib": 768312,
-    "wall_seconds": 21.0796,
-    "stdout_bytes": 4088837,
-    "instructions_min": 63594332289,
-    "instructions_max": 63594332289,
+    "peak_rss_kib": 462112,
+    "wall_seconds": 2.2632,
+    "stdout_bytes": 4293008,
+    "instructions_min": 24883189821,
+    "instructions_max": 24883189821,
     "samples": 1
    }
   },
   "rebrew binsync import binsync-goldtl --dry-run --json": {
    "base": {
-    "instructions": 727012718,
+    "instructions": 726932273,
     "exit": 2,
-    "peak_rss_kib": 36040,
-    "wall_seconds": 0.306,
+    "peak_rss_kib": 38420,
+    "wall_seconds": 0.0967,
     "stdout_bytes": 0,
-    "instructions_min": 727012718,
-    "instructions_max": 727012718,
+    "instructions_min": 726932273,
+    "instructions_max": 726932273,
     "samples": 1
    },
    "new": {
-    "instructions": 700121975,
+    "instructions": 700306471,
     "exit": 2,
-    "peak_rss_kib": 36848,
-    "wall_seconds": 0.2641,
+    "peak_rss_kib": 38296,
+    "wall_seconds": 0.0975,
     "stdout_bytes": 0,
-    "instructions_min": 700121975,
-    "instructions_max": 700121975,
+    "instructions_min": 700306471,
+    "instructions_max": 700306471,
     "samples": 1
    }
   },
   "rebrew binsync init /tmp/new-state --dry-run --json": {
    "base": {
-    "instructions": 832156234,
+    "instructions": 831961233,
     "exit": 0,
-    "peak_rss_kib": 39176,
-    "wall_seconds": 0.3853,
-    "stdout_bytes": 208,
-    "instructions_min": 832156234,
-    "instructions_max": 832156234,
+    "peak_rss_kib": 40952,
+    "wall_seconds": 0.1078,
+    "stdout_bytes": 231,
+    "instructions_min": 831961233,
+    "instructions_max": 831961233,
     "samples": 1
    },
    "new": {
-    "instructions": 802020231,
+    "instructions": 802045750,
     "exit": 0,
-    "peak_rss_kib": 39224,
-    "wall_seconds": 0.388,
-    "stdout_bytes": 208,
-    "instructions_min": 802020231,
-    "instructions_max": 802020231,
+    "peak_rss_kib": 41652,
+    "wall_seconds": 0.1063,
+    "stdout_bytes": 231,
+    "instructions_min": 802045750,
+    "instructions_max": 802045750,
     "samples": 1
    }
   },
   "rebrew binsync overlay binsync-goldtl --from Europa1400Gold.exe --dry-run --json": {
    "base": {
-    "instructions": 728162234,
+    "instructions": 728098896,
     "exit": 2,
-    "peak_rss_kib": 36440,
-    "wall_seconds": 0.4421,
+    "peak_rss_kib": 37932,
+    "wall_seconds": 0.1039,
     "stdout_bytes": 0,
-    "instructions_min": 728162234,
-    "instructions_max": 728162234,
+    "instructions_min": 728098896,
+    "instructions_max": 728098896,
     "samples": 1
    },
    "new": {
-    "instructions": 701358514,
+    "instructions": 701644065,
     "exit": 2,
-    "peak_rss_kib": 36404,
-    "wall_seconds": 0.3465,
+    "peak_rss_kib": 38664,
+    "wall_seconds": 0.0953,
     "stdout_bytes": 0,
-    "instructions_min": 701358514,
-    "instructions_max": 701358514,
+    "instructions_min": 701644065,
+    "instructions_max": 701644065,
     "samples": 1
    }
   },
   "rebrew binsync pull binsync-goldtl --dry-run --json": {
-   "new": {
-    "instructions": 700738651,
+   "base": {
+    "instructions": 728150645,
     "exit": 2,
-    "peak_rss_kib": 36600,
-    "wall_seconds": 0.3427,
+    "peak_rss_kib": 38516,
+    "wall_seconds": 0.1,
     "stdout_bytes": 0,
-    "instructions_min": 700738651,
-    "instructions_max": 700738651,
+    "instructions_min": 728150645,
+    "instructions_max": 728150645,
     "samples": 1
    },
-   "base": {
-    "instructions": 728157096,
+   "new": {
+    "instructions": 700185997,
     "exit": 2,
-    "peak_rss_kib": 36876,
-    "wall_seconds": 0.4428,
+    "peak_rss_kib": 38040,
+    "wall_seconds": 0.0966,
     "stdout_bytes": 0,
-    "instructions_min": 728157096,
-    "instructions_max": 728157096,
+    "instructions_min": 700185997,
+    "instructions_max": 700185997,
     "samples": 1
    }
   },
   "rebrew binsync push binsync-goldtl --no-git --dry-run --json": {
    "new": {
-    "instructions": 24906382999,
+    "instructions": 24857391098,
     "exit": 0,
-    "peak_rss_kib": 459684,
-    "wall_seconds": 5.2915,
+    "peak_rss_kib": 460232,
+    "wall_seconds": 2.2755,
     "stdout_bytes": 4124345,
-    "instructions_min": 24906382999,
-    "instructions_max": 24906382999,
+    "instructions_min": 24857391098,
+    "instructions_max": 24857391098,
     "samples": 1
    },
    "base": {
-    "instructions": 63605376359,
+    "instructions": 63604274991,
     "exit": 0,
-    "peak_rss_kib": 765720,
-    "wall_seconds": 11.951,
+    "peak_rss_kib": 766844,
+    "wall_seconds": 5.0386,
     "stdout_bytes": 4124345,
-    "instructions_min": 63605376359,
-    "instructions_max": 63605376359,
+    "instructions_min": 63604274991,
+    "instructions_max": 63604274991,
     "samples": 1
    }
   },
   "rebrew binsync summary binsync-goldtl --json": {
    "base": {
-    "instructions": 726439566,
+    "instructions": 726746590,
     "exit": 2,
-    "peak_rss_kib": 35752,
-    "wall_seconds": 0.3871,
+    "peak_rss_kib": 38564,
+    "wall_seconds": 0.1,
     "stdout_bytes": 0,
-    "instructions_min": 726439566,
-    "instructions_max": 726439566,
+    "instructions_min": 726746590,
+    "instructions_max": 726746590,
     "samples": 1
    },
    "new": {
-    "instructions": 700007696,
+    "instructions": 699970866,
     "exit": 2,
-    "peak_rss_kib": 36724,
-    "wall_seconds": 0.2985,
+    "peak_rss_kib": 38752,
+    "wall_seconds": 0.0967,
     "stdout_bytes": 0,
-    "instructions_min": 700007696,
-    "instructions_max": 700007696,
+    "instructions_min": 699970866,
+    "instructions_max": 699970866,
     "samples": 1
    }
   },
@@ -1259,24 +1259,24 @@
    }
   },
   "rebrew build round-trip --dry-run --json": {
-   "new": {
-    "instructions": 22194485581,
+   "base": {
+    "instructions": 31557316344,
     "exit": 1,
-    "peak_rss_kib": 347652,
-    "wall_seconds": 14.2147,
+    "peak_rss_kib": 374836,
+    "wall_seconds": 3.9614,
     "stdout_bytes": 816968,
-    "instructions_min": 22194485581,
-    "instructions_max": 22194485581,
+    "instructions_min": 31557316344,
+    "instructions_max": 31557316344,
     "samples": 1
    },
-   "base": {
-    "instructions": 31332000341,
+   "new": {
+    "instructions": 26327550565,
     "exit": 1,
-    "peak_rss_kib": 375980,
-    "wall_seconds": 18.1032,
+    "peak_rss_kib": 376404,
+    "wall_seconds": 3.5138,
     "stdout_bytes": 816968,
-    "instructions_min": 31332000341,
-    "instructions_max": 31332000341,
+    "instructions_min": 26327550565,
+    "instructions_max": 26327550565,
     "samples": 1
    }
   },
@@ -1678,67 +1678,67 @@
   },
   "rebrew coverage export --output /tmp/guild-output --json": {
    "new": {
-    "instructions": 48637549319,
+    "instructions": 48662153738,
     "exit": 0,
-    "peak_rss_kib": 831020,
-    "wall_seconds": 14.1386,
-    "stdout_bytes": 389,
-    "instructions_min": 48637549319,
-    "instructions_max": 48637549319,
+    "peak_rss_kib": 830932,
+    "wall_seconds": 3.7598,
+    "stdout_bytes": 504,
+    "instructions_min": 48662153738,
+    "instructions_max": 48662153738,
     "samples": 1
    },
    "base": {
-    "instructions": 67005452365,
+    "instructions": 66965168721,
     "exit": 0,
-    "peak_rss_kib": 907176,
-    "wall_seconds": 17.8381,
-    "stdout_bytes": 389,
-    "instructions_min": 67005452365,
-    "instructions_max": 67005452365,
+    "peak_rss_kib": 910024,
+    "wall_seconds": 5.4109,
+    "stdout_bytes": 504,
+    "instructions_min": 66965168721,
+    "instructions_max": 66965168721,
     "samples": 1
    }
   },
   "rebrew coverage import-history --target server.dll --snapshots /tmp/history --dry-run --json": {
    "base": {
-    "instructions": 803640613,
+    "instructions": 803120228,
     "exit": 2,
-    "peak_rss_kib": 39360,
-    "wall_seconds": 0.313,
+    "peak_rss_kib": 38672,
+    "wall_seconds": 0.1079,
     "stdout_bytes": 0,
-    "instructions_min": 803640613,
-    "instructions_max": 803640613,
+    "instructions_min": 803120228,
+    "instructions_max": 803120228,
     "samples": 1
    },
    "new": {
-    "instructions": 775828378,
+    "instructions": 775169387,
     "exit": 2,
-    "peak_rss_kib": 39196,
-    "wall_seconds": 0.3464,
+    "peak_rss_kib": 39340,
+    "wall_seconds": 0.1024,
     "stdout_bytes": 0,
-    "instructions_min": 775828378,
-    "instructions_max": 775828378,
+    "instructions_min": 775169387,
+    "instructions_max": 775169387,
     "samples": 1
    }
   },
   "rebrew coverage report --output /tmp/site --json": {
    "new": {
-    "instructions": 7934721795,
+    "instructions": 8678947928,
     "exit": 0,
-    "peak_rss_kib": 322336,
-    "wall_seconds": 5.0661,
-    "stdout_bytes": 14167,
-    "instructions_min": 7934721795,
-    "instructions_max": 7934721795,
+    "peak_rss_kib": 348736,
+    "wall_seconds": 0.9189,
+    "stdout_bytes": 14190,
+    "instructions_min": 8678947928,
+    "instructions_max": 8678947928,
     "samples": 1
    },
    "base": {
-    "instructions": 149787490204,
+    "instructions": 150080235325,
     "exit": 0,
-    "peak_rss_kib": 697256,
-    "wall_seconds": 11.8635,
-    "stdout_bytes": 14167,
-    "instructions_min": 149787490204,
-    "instructions_max": 149787490204,
+    "peak_rss_kib": 705736,
+    "wall_seconds": 3.6357,
+    "stdout_bytes": 14190,
+    "instructions_min": 150080235325,
+    "instructions_max": 150080235325,
     "samples": 1
    }
   },
@@ -2447,24 +2447,24 @@
    }
   },
   "rebrew intake original/Europa1400Gold_TL.exe --target Europa1400Gold_TL.exe --dry-run --json": {
-   "new": {
-    "instructions": 3536634725,
+   "base": {
+    "instructions": 17412411353,
     "exit": 0,
-    "peak_rss_kib": 107808,
-    "wall_seconds": 1.1614,
+    "peak_rss_kib": 322380,
+    "wall_seconds": 1.0716,
     "stdout_bytes": 704,
-    "instructions_min": 3536634725,
-    "instructions_max": 3536634725,
+    "instructions_min": 17412411353,
+    "instructions_max": 17412411353,
     "samples": 1
    },
-   "base": {
-    "instructions": 17438287062,
+   "new": {
+    "instructions": 3536120969,
     "exit": 0,
-    "peak_rss_kib": 317308,
-    "wall_seconds": 2.2598,
+    "peak_rss_kib": 113356,
+    "wall_seconds": 0.3847,
     "stdout_bytes": 704,
-    "instructions_min": 17438287062,
-    "instructions_max": 17438287062,
+    "instructions_min": 3536120969,
+    "instructions_max": 3536120969,
     "samples": 1
    }
   },
@@ -2910,23 +2910,23 @@
   },
   "rebrew match partitions --dry-run --json": {
    "new": {
-    "instructions": 3755860746,
+    "instructions": 3749441607,
     "exit": 0,
-    "peak_rss_kib": 217560,
-    "wall_seconds": 1.4157,
+    "peak_rss_kib": 222764,
+    "wall_seconds": 0.396,
     "stdout_bytes": 201674,
-    "instructions_min": 3755860746,
-    "instructions_max": 3755860746,
+    "instructions_min": 3749441607,
+    "instructions_max": 3749441607,
     "samples": 1
    },
    "base": {
-    "instructions": 43616002988,
+    "instructions": 43640857848,
     "exit": 0,
-    "peak_rss_kib": 490828,
-    "wall_seconds": 7.1541,
+    "peak_rss_kib": 490812,
+    "wall_seconds": 2.625,
     "stdout_bytes": 201674,
-    "instructions_min": 43616002988,
-    "instructions_max": 43616002988,
+    "instructions_min": 43640857848,
+    "instructions_max": 43640857848,
     "samples": 1
    }
   },
@@ -3174,23 +3174,23 @@
   },
   "rebrew recommend --dry-run --json": {
    "new": {
-    "instructions": 19613883673,
+    "instructions": 19619575079,
     "exit": 0,
-    "peak_rss_kib": 471580,
-    "wall_seconds": 5.7946,
+    "peak_rss_kib": 475684,
+    "wall_seconds": 1.8864,
     "stdout_bytes": 800942,
-    "instructions_min": 19613883673,
-    "instructions_max": 19613883673,
+    "instructions_min": 19619575079,
+    "instructions_max": 19619575079,
     "samples": 1
    },
    "base": {
-    "instructions": 44300525338,
+    "instructions": 44291800998,
     "exit": 0,
-    "peak_rss_kib": 711480,
-    "wall_seconds": 8.6802,
+    "peak_rss_kib": 713044,
+    "wall_seconds": 3.4801,
     "stdout_bytes": 800942,
-    "instructions_min": 44300525338,
-    "instructions_max": 44300525338,
+    "instructions_min": 44291800998,
+    "instructions_max": 44291800998,
     "samples": 1
    }
   },
@@ -3966,45 +3966,45 @@
   },
   "rebrew sync push --state-dir binsync-goldtl --dry-run --json": {
    "new": {
-    "instructions": 24842686985,
+    "instructions": 24849115678,
     "exit": 0,
-    "peak_rss_kib": 461308,
-    "wall_seconds": 2.37,
+    "peak_rss_kib": 459592,
+    "wall_seconds": 2.3504,
     "stdout_bytes": 4124345,
-    "instructions_min": 24842686985,
-    "instructions_max": 24842686985,
+    "instructions_min": 24849115678,
+    "instructions_max": 24849115678,
     "samples": 1
    },
    "base": {
-    "instructions": 63600401221,
+    "instructions": 63595494521,
     "exit": 0,
-    "peak_rss_kib": 769160,
-    "wall_seconds": 4.9659,
+    "peak_rss_kib": 767740,
+    "wall_seconds": 4.9314,
     "stdout_bytes": 4124345,
-    "instructions_min": 63600401221,
-    "instructions_max": 63600401221,
+    "instructions_min": 63595494521,
+    "instructions_max": 63595494521,
     "samples": 1
    }
   },
   "rebrew sync summary --state-dir binsync-goldtl --json": {
    "new": {
-    "instructions": 24852678781,
+    "instructions": 24820835993,
     "exit": 0,
-    "peak_rss_kib": 461288,
-    "wall_seconds": 2.3761,
+    "peak_rss_kib": 460232,
+    "wall_seconds": 2.2791,
     "stdout_bytes": 4124345,
-    "instructions_min": 24852678781,
-    "instructions_max": 24852678781,
+    "instructions_min": 24820835993,
+    "instructions_max": 24820835993,
     "samples": 1
    },
    "base": {
-    "instructions": 63603916433,
+    "instructions": 63580805641,
     "exit": 0,
-    "peak_rss_kib": 769504,
-    "wall_seconds": 5.113,
+    "peak_rss_kib": 768248,
+    "wall_seconds": 5.0227,
     "stdout_bytes": 4124345,
-    "instructions_min": 63603916433,
-    "instructions_max": 63603916433,
+    "instructions_min": 63580805641,
+    "instructions_max": 63580805641,
     "samples": 1
    }
   },
@@ -4164,23 +4164,23 @@
   },
   "rebrew types contracts --json": {
    "new": {
-    "instructions": 88501035433,
+    "instructions": 88500493520,
     "exit": 1,
-    "peak_rss_kib": 1941224,
-    "wall_seconds": 6.633,
+    "peak_rss_kib": 1941248,
+    "wall_seconds": 6.3671,
     "stdout_bytes": 1662998709,
-    "instructions_min": 88501035433,
-    "instructions_max": 88501035433,
+    "instructions_min": 88500493520,
+    "instructions_max": 88500493520,
     "samples": 1
    },
    "base": {
-    "instructions": 270501608190,
+    "instructions": 270593929288,
     "exit": 1,
-    "peak_rss_kib": 3585828,
-    "wall_seconds": 17.2191,
+    "peak_rss_kib": 3587728,
+    "wall_seconds": 16.699,
     "stdout_bytes": 1662998709,
-    "instructions_min": 270501608190,
-    "instructions_max": 270501608190,
+    "instructions_min": 270593929288,
+    "instructions_max": 270593929288,
     "samples": 1
    }
   },
@@ -4230,23 +4230,23 @@
   },
   "rebrew types recover --limit 1 --output /tmp/types.c --dry-run --json": {
    "base": {
-    "instructions": 2965558951,
+    "instructions": 2966198473,
     "exit": 2,
-    "peak_rss_kib": 191000,
-    "wall_seconds": 0.5419,
+    "peak_rss_kib": 192672,
+    "wall_seconds": 0.3104,
     "stdout_bytes": 0,
-    "instructions_min": 2965558951,
-    "instructions_max": 2965558951,
+    "instructions_min": 2966198473,
+    "instructions_max": 2966198473,
     "samples": 1
    },
    "new": {
-    "instructions": 2379040506,
+    "instructions": 2379404384,
     "exit": 2,
-    "peak_rss_kib": 168608,
-    "wall_seconds": 0.3656,
+    "peak_rss_kib": 168564,
+    "wall_seconds": 0.266,
     "stdout_bytes": 0,
-    "instructions_min": 2379040506,
-    "instructions_max": 2379040506,
+    "instructions_min": 2379404384,
+    "instructions_max": 2379404384,
     "samples": 1
    }
   },

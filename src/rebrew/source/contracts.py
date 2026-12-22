@@ -1011,7 +1011,7 @@ def _audit_contracts(
                     if included in contexts and path in contexts[included]:
                         direct_includes.setdefault((path_str, str(included)), line)
             found = facts.get(
-                f"{fact_key}{'*' if name is None else name}".encode(errors="surrogateescape"),
+                f"{fact_key}{'*' if name is None else '=' + name}".encode(errors="surrogateescape"),
                 partial(_declaration_facts, text, path, name),
             )
             for row in (*found["functions"], *found["variables"], *found["calls"]):

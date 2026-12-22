@@ -212,16 +212,20 @@ def _sweep_modules() -> tuple[str, ...]:
 def _discover_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     """Packaged discoverer: capstone linear sweep (sizes unvalidated)."""
 
-    def sweep() -> list[tuple[int, int, str]] | None:
-        # A failed load warns on every run, so only a found start is stored.
-        return _capstone_sweep(binary) or None
-
     try:
         if not PERSISTENT_CACHES.get():
             return _capstone_sweep(binary)
         facts = command_facts("function-starts", *_sweep_modules())
-        key = b"sweep\0" + hashlib.sha256(read_binary_capped(binary)).digest()
-        return [(va, size, name) for va, size, name in facts.get(key, sweep) or ()]
+        before = hashlib.sha256(read_binary_capped(binary)).digest()
+        stored = facts.find(b"sweep\0" + before)
+        if stored is not None:
+            return [(va, size, name) for va, size, name in stored]
+        starts = _capstone_sweep(binary)
+        # A failed load warns on every run, so only a found start is stored, and
+        # only for a file that was not replaced while it was swept.
+        if starts and hashlib.sha256(load_binary(binary).data).digest() == before:
+            facts.put(b"sweep\0" + before, starts)
+        return starts
     except Exception as exc:
         # A fallback source's absence must not be silent; without it,
         # rizin-derived sizes go unvalidated.

@@ -33,8 +33,8 @@ limited to 12 CPUs and 32 GiB. Workload: commands of
 guild-rebrew per side, counted once with warm caches.
 
 Of 194 commands, 192 exit with the same code on both sides. They total 1,896
-billion instructions on the base and 683 billion on the candidate. 105 of them
-succeed (1,252 to 418 billion); the other 87 stop at a mismatch or an input the
+billion instructions on the base and 688 billion on the candidate. 105 of them
+succeed (1,252 to 419 billion); the other 87 stop at a mismatch or an input the
 copy lacks, such as Docker images and link maps. The two left out are bugs fixed
 since the base: `metadata backup` and `lint FILE`. 91 commands retire over 9% fewer
 instructions. The one more than 1% above the base is `toolchain detect` (2%).
@@ -42,16 +42,17 @@ instructions. The one more than 1% above the base is `toolchain detect` (2%).
 | Command | Base, G | New, G | Ratio | Peak RSS, MiB |
 | --- | ---: | ---: | ---: | ---: |
 | `types contracts` | 270.5 | 88.5 | 3.1 | 3,501 to 1,895 |
-| `coverage report` | 149.8 | 7.9 | 18.9 | 680 to 314 |
-| `binary analyze` | 128.9 | 10.5 | 12.3 | 2,036 to 388 |
-| `coverage export` | 67.0 | 48.6 | 1.4 | 885 to 811 |
+| `coverage report` | 150.1 | 8.7 | 17.3 | 689 to 340 |
+| `binary analyze` | 128.6 | 10.5 | 12.3 | 2,038 to 391 |
+| `coverage export` | 67.0 | 48.7 | 1.4 | 888 to 811 |
 | `sync summary` | 63.6 | 24.9 | 2.6 | 751 to 450 |
 | `types reconcile` | 61.0 | 25.8 | 2.4 | 810 to 293 |
 | `source units` | 56.1 | 3.0 | 18.6 | 453 to 193 |
 | `recommend` | 44.3 | 19.6 | 2.3 | 694 to 460 |
 | `binary function` | 37.8 | 5.0 | 7.5 | 536 to 257 |
 | `export context` | 34.5 | 1.5 | 23.1 | 407 to 56 |
-| `binary functions` | 17.0 | 3.2 | 5.4 | 309 to 102 |
+| `build round-trip` | 31.6 | 26.3 | 1.2 | 366 to 367 |
+| `binary functions` | 17.0 | 3.2 | 5.4 | 313 to 107 |
 | `todo` | 4.7 | 3.9 | 1.2 | 201 to 177 |
 | `status` | 4.0 | 3.5 | 1.1 | 192 to 211 |
 
@@ -91,6 +92,8 @@ python tools/plot_instructions.py docs/PERFORMANCE_INSTRUCTIONS.json instruction
 Parallel sweep commands share the caches of one project and can evict each other.
 Eleven rows, among them `sync`, `types` and `status`, were counted again one at a
 time, and `doctor` once more without the receipt an earlier backup had left.
+Rows changed by review fixes, and rows that write under `/tmp`, were measured last,
+with output directories of their own per side.
 Commands whose stdout differed between the two copies were run again with both
 trees in one project; there it was identical except for timestamps. Compared
 stderr tails differ only in project paths, times and generated container names.
@@ -102,6 +105,9 @@ Rejected:
   went from 3.2 to 4.4 billion.
 - Patching pydantic out of Typer (180 M per command) and skipping interpreter
   teardown with `os._exit`: a patched dependency and lost exit handlers.
+- One include-lookup scope for a whole `build round-trip` (22.2 instead of 26.3
+  billion): a header edited during the run kept its old identity, so its object
+  could be cached under the wrong key.
 - Caching include closures in `types reconcile`: it conflicts with the checks that
   detect files changing during a run.
 

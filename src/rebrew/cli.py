@@ -1366,6 +1366,10 @@ def _plain_json_pieces(data: dict[str, Any]) -> Iterator[str]:
     piece is encoded on its own, through :func:`_json_text`, so one that needs
     the ``json.dumps`` fallback leaves the text already yielded valid.
     """
+    if not all(map(str.isascii, data)):
+        # Keys that need the fallback's repairs can merge into one.
+        yield _json_text(data, indent=False, plain=True)
+        return
     opener = "{"
     for key, value in data.items():
         yield f"{opener}{_json_text(key, indent=False)}:"

@@ -31,6 +31,9 @@ _WRAPPER = (
     "sys.exit(rc)"
 )
 
+#: Output directory named by the command table; each side gets its own instead.
+_SHARED_OUTPUT = "/tmp/"  # ruff: ignore[hardcoded-temp-file] -- matched, never written
+
 
 def read_invocations(path: Path, pattern: str) -> list[str]:
     """Return unique non-help ``rebrew`` invocations from *path* that match *pattern*."""
@@ -45,7 +48,15 @@ def read_invocations(path: Path, pattern: str) -> list[str]:
 
 def run_once(tree: Path, project: Path, invocation: str, timeout: float) -> dict[str, Any]:
     """Run *invocation* in *project* with the package from *tree* and count its instructions."""
-    arguments = shlex.split(invocation)[1:]
+    # Sides must not reuse each other's output files.
+    outputs = project / ".rebrew" / "bench-tmp"
+    outputs.mkdir(parents=True, exist_ok=True)
+    arguments = [
+        str(outputs / part.removeprefix(_SHARED_OUTPUT))
+        if part.startswith(_SHARED_OUTPUT)
+        else part
+        for part in shlex.split(invocation)[1:]
+    ]
     with tempfile.TemporaryDirectory(prefix="rebrew-instr-") as scratch:
         counts, rss, stdout = (Path(scratch, name) for name in ("perf", "rss", "stdout"))
         env = os.environ | {
@@ -97,8 +108,9 @@ def measure(
         if "timeout" in (sample := run_once(tree, project, invocation, timeout)):
             return sample
     samples = [run_once(tree, project, invocation, timeout) for _ in range(runs)]
-    if any(sample.get("instructions") is None for sample in samples):
-        return samples[-1]
+    for sample in samples:
+        if sample.get("instructions") is None:
+            return sample
     values = [sample["instructions"] for sample in samples]
     return samples[-1] | {
         "instructions": int(statistics.median(values)),
