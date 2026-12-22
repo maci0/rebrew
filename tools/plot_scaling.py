@@ -164,8 +164,8 @@ def _table(rows: dict[int, Any], unit: str) -> str:
     return "".join(parts) + "</tbody></table></div>"
 
 
-def _flame(row: dict[str, Any], view: str) -> str:
-    """Accumulate inclusive times and widths along each folded stack prefix."""
+def flame(row: dict[str, Any], view: str, unit: str = "ns") -> str:
+    """Accumulate inclusive costs in *unit* and widths along each folded stack prefix."""
     before, after = (row[s].get("stacks_ns", {}) for s in _SIDES)
     totals: dict[tuple[str, ...], list[int]] = {}
     for stack in before.keys() | after.keys():
@@ -195,10 +195,10 @@ def _flame(row: dict[str, Any], view: str) -> str:
         y = height - len(path) * 22
         if view == "change":
             color = "#ef987d" if b > a else "#65c7ba" if a > b else "#e2e7ea"
-            detail = f"{a:,} → {b:,} ns ({b - a:+,} ns)"
+            detail = f"{a:,} → {b:,} {unit} ({b - a:+,} {unit})"
         else:
             color = "#f3c583" if view == "before" else "#93d6e2"
-            detail = f"{weight:,} ns ({width / 10:.2f}%)"
+            detail = f"{weight:,} {unit} ({width / 10:.2f}%)"
         svg.append(
             f"<g><title>{escape(' → '.join(path))} · {detail}</title>"
             f'<rect x="{x}" y="{y}" width="{width}" height="21" fill="{color}" stroke="white" stroke-width=".5"/>'
@@ -255,7 +255,7 @@ def _render(data: dict[str, Any]) -> str:
                 "self time per stack for width. Teal means less CPU, coral more and gray unchanged.</p>"
             )
             for view in (*_SIDES, "change"):
-                parts.extend((f"<h4>{view.title()}</h4>", _flame(rows[n], view)))
+                parts.extend((f"<h4>{view.title()}</h4>", flame(rows[n], view)))
         parts.append("</section>")
     return "\n".join(parts) + "</body></html>\n"
 
