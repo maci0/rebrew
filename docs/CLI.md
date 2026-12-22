@@ -7233,10 +7233,12 @@ included. For GitHub codeload pins, compare the pinned commit with the named
 branch head or, for commit-addressed pins, the default branch head. Moving
 `Last-CI-build` assets are downloaded and hashed again, as are rolling
 `-snapshot` assets (the dated Open Watcom `ow-snapshot` downloads).
-Immutable pins report as static.
+Immutable pins report as static, as does a profile whose name carries its
+pinned commit (`ack-6.2-7afa32a-linux386`): a later commit is a new profile.
 
 `--json` prints `toolchains` (profile name to status: `current`,
-`static (immutable release asset)`, `DRIFTED ...`, `unpinned ...` or
+`static (immutable release asset)`,
+`static (snapshot named by its commit)`, `DRIFTED ...`, `unpinned ...` or
 `check failed (...)`) and `drifted` (the drifted profile names). Exits 0 when
 every pin is current or static; exits 1 after printing the report, `--json`
 included, when any pin drifted, failed its check (a network error included)

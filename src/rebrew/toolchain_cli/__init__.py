@@ -47,9 +47,8 @@ lazy from rebrew.toolchain_cli.smoke import (
 lazy from rebrew.toolchain_cli.smoke import (
     run_smoke_container as run_smoke_container,
 )
-lazy from rebrew.toolchain_cli.updates import (
-    STATUS_CURRENT as STATUS_CURRENT,
-)
+lazy from rebrew.toolchain_cli.updates import STATUS_COMMIT_SNAPSHOT as STATUS_COMMIT_SNAPSHOT
+lazy from rebrew.toolchain_cli.updates import STATUS_CURRENT as STATUS_CURRENT
 lazy from rebrew.toolchain_cli.updates import (
     STATUS_STATIC_ASSET as STATUS_STATIC_ASSET,
 )
@@ -1017,7 +1016,7 @@ def check_updates_cmd(
     Every profile in the vendored manifest is checked, not only the
     host-vendored ``pinned_sources()`` subset: the image profiles build from
     the remaining pins, so a moving upstream there must drift-report too.
-    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
+    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static, as is a profile whose name carries its pinned commit (``ack-6.2-7afa32a-linux386``): a later commit is a new profile.
 
     Exits 1 (EXIT_MISMATCH, no JSON error envelope) when any row is drifted,
     check-failed or unpinned, after printing the full report/exit summary: a
@@ -1034,6 +1033,11 @@ def check_updates_cmd(
     # each distinct (url, sha256, commit) once, then fan the verdict out.
     verdicts: dict[tuple[str, str, str], str] = {}
     for name, src in sorted(manifest_sources().items()):
+        # Re-pinning such a profile would falsify its name: a later commit is
+        # a new profile, not drift of this one.
+        if updates.names_pinned_commit(name, src.commit):
+            rows[name] = STATUS_COMMIT_SNAPSHOT
+            continue
         url = src.url or ""
         key = (url, src.sha256, src.commit)
         status = verdicts.get(key)
@@ -1084,7 +1088,8 @@ def check_updates_cmd(
     # Any non-current/non-static row (drift, check failure, unpinned) is an
     # actionable finding for a shell caller: exit 1 after the report so
     # `rebrew toolchain check-updates` alone gates, without parsing JSON.
-    ok = not any(status not in (STATUS_CURRENT, STATUS_STATIC_ASSET) for status in rows.values())
+    passing = (STATUS_CURRENT, STATUS_STATIC_ASSET, STATUS_COMMIT_SNAPSHOT)
+    ok = not any(status not in passing for status in rows.values())
     if json_output:
         json_print({"toolchains": rows, "drifted": drifted})
         if not ok:

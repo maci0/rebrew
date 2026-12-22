@@ -25,8 +25,8 @@ from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, Toolch
 #: image tag and the source pin (url, sha256, commit) that image builds from.
 #: Re-vendor it from a new release, not by hand: docs/TOOLCHAIN.md.
 TOOLCHAINS_MANIFEST = Path(__file__).with_name("toolchains.json")
-TOOLCHAINS_RELEASE = "1.21.0"
-TOOLCHAINS_MANIFEST_SHA256 = "55f3274dd8c13bc399243ac84008f2c8aac32f8a36bca2b8e421180e83a34df8"
+TOOLCHAINS_RELEASE = "1.23.1"
+TOOLCHAINS_MANIFEST_SHA256 = "5ed84d49e5cf5f7a453a140a4e0a704b08cd3634ee3cc6ea98e3199afa0ce053"
 
 #: Profiles ``rebrew toolchain vendor`` assembles on the host, with each pinned
 #: archive's extraction layout as the image's install recipe uses it

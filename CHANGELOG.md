@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Fix:** `toolchain check-updates` reports a profile named after its pinned commit (`ack-6.2-7afa32a-linux386`, `retro68-16.0.0-0cbd3cb-m68k`) as `static (snapshot named by its commit)`. It read `DRIFTED` as soon as upstream moved, and no re-pin could clear it without falsifying the name
+- **Changed:** the vendored recompile-toolchains manifest is release 1.23.1 (was 1.21.0). Turbo C 1.0, Turbo C++ 1.0, Microsoft C 3.0 to 5.0 and QuickC 1.0, 2.0 and 2.51 download a newer commit of the same archive with byte-identical compilers
+
 ## [6.182.0] - 2026-12-22
 
 - **Fix:** A header edited while a batch compiled (`verify`, `test --all`, `match`) could store the new object, and its verdict, under the identity of the old header. The check after each compile reads the headers from disk again instead of the lookups the batch keeps

@@ -19,6 +19,7 @@ __all__ = [
     "MOVING_RELEASE",
     "MOVING_RELEASE_URL_MARKERS",
     "SHA_REPLY_EXCERPT_CHARS",
+    "STATUS_COMMIT_SNAPSHOT",
     "STATUS_CURRENT",
     "STATUS_STATIC_ASSET",
     "codeload_pattern",
@@ -26,14 +27,17 @@ __all__ = [
     "github_auth_headers",
     "is_moving_release_url",
     "live_commit_sha",
+    "names_pinned_commit",
 ]
 
-#: ``check-updates`` row values. The ``static`` spelling marks a source
-#: that cannot drift (an immutable release asset); the nightly gate in
+#: ``check-updates`` row values. The ``static`` spellings mark a source
+#: that cannot drift: an immutable release asset, or a snapshot whose profile
+#: name carries the pinned commit. The nightly gate in
 #: ``.github/workflows/toolchain-sync.yml`` allowlists these exact strings, so
 #: ``tests/test_ci_pins.py`` fails when the two sides drift apart.
 STATUS_CURRENT = "current"
 STATUS_STATIC_ASSET = "static (immutable release asset)"
+STATUS_COMMIT_SNAPSHOT = "static (snapshot named by its commit)"
 
 #: Cap on the ``live_commit_sha`` GitHub API reply, applied while it streams
 #: in.  The reply is the 40-byte sha alone (``GITHUB_SHA_MEDIA_TYPE``); 1 MiB
@@ -112,6 +116,15 @@ def is_moving_release_url(url: str) -> bool:
         tag = parts[1].split("/", 1)[0]
         return bool(tag) and not any(char.isdigit() for char in tag)
     return False
+
+
+def names_pinned_commit(name: str, commit: str) -> bool:
+    """True when a ``-`` part of profile *name* abbreviates the pinned *commit*.
+
+    ``ack-6.2-7afa32a-linux386`` is upstream at ``7afa32a...``. Seven
+    characters is git's shortest default abbreviation.
+    """
+    return any(len(part) >= 7 and commit.startswith(part) for part in name.split("-"))
 
 
 def codeload_pattern() -> re.Pattern[str]:

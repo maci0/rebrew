@@ -9619,6 +9619,7 @@ class TestToolchainSync:
         wording can drift, and this test fails when it does.
         """
         from rebrew.toolchain_cli import (
+            STATUS_COMMIT_SNAPSHOT,
             STATUS_CURRENT,
             STATUS_STATIC_ASSET,
         )
@@ -9629,6 +9630,7 @@ class TestToolchainSync:
         assert json.loads(m.group("list")) == [
             STATUS_CURRENT,
             STATUS_STATIC_ASSET,
+            STATUS_COMMIT_SNAPSHOT,
         ]
         # The diagnostic must read the same list, not restate the spellings.
         drift = sync.rsplit("name: Check toolchain source drift\n", 1)[1]
@@ -9650,6 +9652,7 @@ class TestToolchainSync:
         [
             ("current", [], 0),
             ("static (immutable release asset)", [], 0),
+            ("static (snapshot named by its commit)", [], 0),
             ("DRIFTED old -> new", ["compiler"], 1),
             ("check failed (HTTPStatusError)", [], 1),
             ("unpinned (live abc123)", [], 1),
@@ -9707,9 +9710,13 @@ class TestToolchainSync:
             assert status in result.stdout
         # A failing verdict names the source it is about, so a red nightly
         # says which pin to look at instead of only what the exit code was.
-        from rebrew.toolchain_cli import STATUS_CURRENT, STATUS_STATIC_ASSET
+        from rebrew.toolchain_cli import (
+            STATUS_COMMIT_SNAPSHOT,
+            STATUS_CURRENT,
+            STATUS_STATIC_ASSET,
+        )
 
-        passing = {STATUS_CURRENT, STATUS_STATIC_ASSET}
+        passing = {STATUS_CURRENT, STATUS_STATIC_ASSET, STATUS_COMMIT_SNAPSHOT}
         if expected == 1 and status is not None and status not in passing:
             assert f"  compiler: {status}" in result.stderr, result.stderr
         else:

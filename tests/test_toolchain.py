@@ -2135,6 +2135,48 @@ class TestToolchainSources:
             "drifted": [],
         }
 
+    def test_check_updates_does_not_drift_a_snapshot_named_by_its_commit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``ack-6.2-7afa32a-linux386`` cannot be re-pinned under its name, so
+        upstream moving on is no drift; a profile that pins the same commit
+        without naming it still drifts."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler import toolchain_data
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        commit = "7afa32a0a0f13e865fa2e8104e442689005cd627"
+        pin = ToolchainSource(
+            url=f"https://codeload.github.com/davidgiven/ack/tar.gz/{commit}",
+            sha256="0" * 64,
+            commit=commit,
+        )
+        monkeypatch.setattr(
+            toolchain_data,
+            "manifest_sources",
+            lambda: {
+                "ack-6.2-7afa32a-linux386": pin,
+                "ack-6.2-linux386": pin,
+                "ack-6.2-7afa32b-linux386": pin,
+            },
+        )
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli.updates.live_commit_sha", lambda *_a, **_k: "f" * 40
+        )
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
+        assert result.exit_code == 1, result.output
+        drift = f"DRIFTED {commit[:12]} -> {'f' * 12}"
+        assert cli_payload(result) == {
+            "toolchains": {
+                "ack-6.2-7afa32a-linux386": "static (snapshot named by its commit)",
+                "ack-6.2-7afa32b-linux386": drift,
+                "ack-6.2-linux386": drift,
+            },
+            "drifted": ["ack-6.2-7afa32b-linux386", "ack-6.2-linux386"],
+        }
+
     def test_cli_reference_names_check_updates_exit_codes_and_fields(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
