@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 lazy import re
 lazy from collections.abc import Sequence
+lazy from functools import partial
 lazy from operator import itemgetter
 lazy from pathlib import Path
 
@@ -535,11 +536,16 @@ def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str,
     return findings
 
 
-def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str, Any]]:
+def scan_paths(
+    paths: Sequence[Path], *, strict: bool = False, root: Path | None = None
+) -> list[dict[str, Any]]:
     """Scan every path and return all findings sorted by file, line, then rule.
 
     An unreadable path is skipped unless strict is set, in which case it raises.
+    *root* names the scanned tree in the persistent fact cache (default: the
+    first path's directory).
     """
+    from rebrew.fact_cache import FactCache
     from rebrew.utils import read_source_text
 
     # Every file would come back with no findings, so a report built from this
@@ -550,27 +556,29 @@ def scan_paths(paths: Sequence[Path], *, strict: bool = False) -> list[dict[str,
     _, language = parsed
 
     findings: list[dict[str, Any]] = []
-    for path in paths:
-        try:
-            # Detected encoding: a CP1252 callee name / comment must not be
-            # U+FFFD-replaced before the pattern match runs.
-            text, _ = read_source_text(path)
-        except OSError as exc:
-            if strict:
-                raise
-            # An unscanned file contributes no findings, so a report that
-            # omits it reads as clean.  Name the file so the gap is visible.
-            log.warning("not scanned (unreadable): %s: %s", path, exc)
-            continue
-        # Sort once across all files; per-file sorts would be thrown away here.
-        findings.extend(
-            _scan_source_unsorted(
-                text,
-                file=str(path),
-                strict=strict,
-                language=language,
+    if not paths:
+        return findings
+    with FactCache(root or paths[0].parent, "security", __file__) as facts:
+        for path in paths:
+            try:
+                # Detected encoding: a CP1252 callee name / comment must not be
+                # U+FFFD-replaced before the pattern match runs.
+                text, _ = read_source_text(path)
+            except OSError as exc:
+                if strict:
+                    raise
+                # An unscanned file contributes no findings, so a report that
+                # omits it reads as clean.  Name the file so the gap is visible.
+                log.warning("not scanned (unreadable): %s: %s", path, exc)
+                continue
+            found = facts.get(
+                text.encode("utf-8", errors="surrogateescape"),
+                partial(_scan_source_unsorted, text, file="", strict=strict, language=language),
             )
-        )
+            for finding in found:
+                finding["file"] = str(path)
+            # Sort once across all files; per-file sorts would be thrown away here.
+            findings.extend(found)
     findings.sort(key=itemgetter("file", "line", "rule"))
     return findings
 
@@ -598,7 +606,7 @@ def security_scan(directory: Path, *, recursive: bool = True) -> dict[str, Any]:
     is never mistaken for a clean tree.
     """
     paths = _source_files(directory, recursive=recursive)
-    findings = scan_paths(paths)
+    findings = scan_paths(paths, root=directory)
     by_severity: dict[str, int] = dict.fromkeys(SEVERITY_ORDER, 0)
     for finding in findings:
         by_severity[str(finding["severity"])] += 1

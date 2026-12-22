@@ -24,6 +24,7 @@ lazy import threading
 lazy import tomllib
 lazy import warnings
 lazy from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+lazy from functools import partial
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -36,6 +37,7 @@ lazy from rebrew.c_syntax.struct_parser import extract_type_blocks
 lazy from rebrew.c_syntax.types import StructDef, type_size
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.fact_cache import FactCache
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
@@ -2152,12 +2154,43 @@ def _unsafe_names_for(path: Path, unsafe_cache: dict[Path, set[str]] | None) -> 
     return unsafe
 
 
+def _struct_layout_source(source: str, typedefs: Sequence[str]) -> tuple[list[str], str]:
+    """``(unsafe type names, struct text with member aliases expanded)`` of one file."""
+    from tree_sitter import QueryCursor
+
+    tree, raw = parse_c_source(_blank_plain_function_bodies(source))
+    _, _, combined_q, combined_pack_q = _state_type_queries(tree.language)
+    has_pack = b"pack" in raw
+    captures = QueryCursor(combined_pack_q if has_pack else combined_q).captures(tree.root_node)
+    type_nodes = (
+        *captures.get("typedef", ()),
+        *captures.get("struct", ()),
+        *captures.get("enum", ()),
+    )
+    unsafe = _unsafe_type_names_from_nodes(tree.root_node, raw, type_nodes)
+    aliases = dict(_BUILTIN_TYPE_ALIASES)
+    for text in typedefs:
+        if (
+            "{" not in text
+            and (alias := _typedef_name_and_type(text)) is not None
+            and alias[0] not in unsafe
+        ):
+            aliases[alias[0]] = alias[1]
+    for name in unsafe:
+        aliases.pop(name, None)
+    # shortcut: include packing is unknown, use preprocessed input to resolve it.
+    return sorted(unsafe), _extract_expanded_struct_source_from_captures(
+        raw, captures, aliases, has_pack=has_pack
+    )
+
+
 def collect_struct_definitions(
     cfg: ProjectConfig,
     *,
     files: Sequence[Path] | None = None,
     type_blocks: Mapping[Path, tuple[list[str], list[str], list[str]]] | None = None,
     unsafe_cache: dict[Path, set[str]] | None = None,
+    facts: FactCache | None = None,
 ) -> dict[str, tuple[str, list[dict[str, Any]], int | None]]:
     """Collect struct definitions from ``reversed_dir`` headers and sources.
 
@@ -2169,9 +2202,8 @@ def collect_struct_definitions(
     caller collecting several kinds of definition walks the tree once.
     *type_blocks*, when provided, maps each file to its pre-extracted
     ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
+    *facts* reuses each unchanged file's :func:`_struct_layout_source`.
     """
-    from tree_sitter import QueryCursor
-
     from rebrew.c_syntax.types import parse_structs
 
     result: dict[str, tuple[str, list[dict[str, Any]], int | None]] = {}
@@ -2190,23 +2222,15 @@ def collect_struct_definitions(
             if not definitions:
                 continue
             source, _ = read_source_text(path)
-            tree, raw = parse_c_source(_blank_plain_function_bodies(source))
-            _, _, combined_q, combined_pack_q = _state_type_queries(tree.language)
-            has_pack = b"pack" in raw
-            captures = QueryCursor(combined_pack_q if has_pack else combined_q).captures(
-                tree.root_node
+            compute = partial(_struct_layout_source, source, typedefs)
+            unsafe_names, struct_source = (
+                compute()
+                if facts is None
+                else facts.get(source.encode("utf-8", errors="surrogateescape"), compute)
             )
-            if unsafe_cache is not None and path in unsafe_cache:
-                unsafe = unsafe_cache[path]
-            else:
-                type_nodes = (
-                    *captures.get("typedef", ()),
-                    *captures.get("struct", ()),
-                    *captures.get("enum", ()),
-                )
-                unsafe = _unsafe_type_names_from_nodes(tree.root_node, raw, type_nodes)
-                if unsafe_cache is not None:
-                    unsafe_cache[path] = unsafe
+            unsafe = set(unsafe_names)
+            if unsafe_cache is not None:
+                unsafe_cache[path] = unsafe
             named_defs: list[tuple[str, str]] = []
             for typedef_text in definitions:
                 name = _tag_or_typedef_name(typedef_text, "struct_specifier")
@@ -2223,20 +2247,6 @@ def collect_struct_definitions(
                 named_defs.append((name, typedef_text))
             if not named_defs:
                 continue
-            file_aliases = dict(_BUILTIN_TYPE_ALIASES)
-            for text in typedefs:
-                if (
-                    "{" not in text
-                    and (alias := _typedef_name_and_type(text)) is not None
-                    and alias[0] not in unsafe
-                ):
-                    file_aliases[alias[0]] = alias[1]
-            for name in unsafe:
-                file_aliases.pop(name, None)
-            # shortcut: include packing is unknown, use preprocessed input to resolve it.
-            struct_source = _extract_expanded_struct_source_from_captures(
-                raw, captures, file_aliases, has_pack=has_pack
-            )
             parsed = parsed_cache.get(struct_source)
             if parsed is None:
                 parsed = parse_structs(struct_source)
@@ -2531,29 +2541,39 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     files = _iter_definition_files(cfg)
     type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] = {}
-    for path in files:
-        try:
-            # read_source_bytes_text publishes the memo entry read_source_text
-            # would, so collect_struct_definitions reuses this read instead
-            # of a second open+decode per file (read_bytes bypasses the memo).
-            code_bytes, _text, _enc = read_source_bytes_text(path)
-        except OSError as exc:
-            # An unreadable definition file contributes no types, but the
-            # empty block alone reads as "this file defines nothing": warn
-            # (like the extraction failure below and collect_struct_definitions)
-            # so a permission/deleted-mid-scan file is not silently dropped
-            # from the sync projection.
-            log.warning("type definition file unreadable, skipped: %s: %s", path, exc)
-            type_blocks[path] = ([], [], [])
-            continue
-        try:
-            type_blocks[path] = extract_type_blocks(path, code_bytes=code_bytes)
-        except Exception:
-            log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
+    root = cfg.root
+    with FactCache(root, "type-blocks") as block_facts:
+        for path in files:
+            try:
+                # read_source_bytes_text publishes the memo entry read_source_text
+                # would, so collect_struct_definitions reuses this read instead
+                # of a second open+decode per file (read_bytes bypasses the memo).
+                code_bytes, _text, _enc = read_source_bytes_text(path)
+            except OSError as exc:
+                # An unreadable definition file contributes no types, but the
+                # empty block alone reads as "this file defines nothing": warn
+                # (like the extraction failure below and collect_struct_definitions)
+                # so a permission/deleted-mid-scan file is not silently dropped
+                # from the sync projection.
+                log.warning("type definition file unreadable, skipped: %s: %s", path, exc)
+                type_blocks[path] = ([], [], [])
+                continue
+            try:
+                structs, typedefs, enums = block_facts.get(
+                    code_bytes, partial(extract_type_blocks, path, code_bytes=code_bytes)
+                )
+                type_blocks[path] = (structs, typedefs, enums)
+            except Exception:
+                log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
     unsafe_cache: dict[Path, set[str]] = {}
-    definitions = collect_struct_definitions(
-        cfg, files=files, type_blocks=type_blocks, unsafe_cache=unsafe_cache
-    )
+    with FactCache(root, "struct-sources", __file__) as struct_facts:
+        definitions = collect_struct_definitions(
+            cfg,
+            files=files,
+            type_blocks=type_blocks,
+            unsafe_cache=unsafe_cache,
+            facts=struct_facts,
+        )
     known = {
         name: StructDef(name, size=size)
         for name, (_text, _fields, size) in definitions.items()

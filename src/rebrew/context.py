@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+lazy from functools import partial
 lazy from typing import Any
 
 import typer
@@ -32,6 +33,7 @@ lazy from rebrew.c_syntax.signature_parser import (
 )
 lazy from rebrew.c_syntax.struct_parser import definition_blocks_from_bytes
 lazy from rebrew.cli import console, require_config
+lazy from rebrew.fact_cache import FactCache
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import atomic_write_text, detect_source_encoding
 
@@ -95,51 +97,43 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
     # The views overlap when source_ext is ".h" and are sorted separately:
     # dedupe and sort once so file_count counts distinct files in order.
     files = sorted(set(files))
-    seen: set[str] = set()
-    blocks: list[str] = []
-    for path in files:
-        try:
-            # One read per file for both views (was two reads + two body-blank
-            # scans + two parses per file). Each view keeps its own
-            # blanking/fallback tree choice, so blocks are unchanged.
-            code_bytes = path.read_bytes()
-            encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
-            structs: list[str] = []
-            typedefs: list[str] = []
-            enums: list[str] = []
-            for kinds, text in definition_blocks_from_bytes(code_bytes, encoding):
-                if "struct" in kinds:
-                    structs.append(text)
-                if "typedef" in kinds:
-                    typedefs.append(text)
-                if "enum" in kinds:
-                    enums.append(text)
-            parsed = parse_source_from_bytes(code_bytes)
-            definitions = list(signatures_from_parsed(parsed)) if parsed is not None else []
-            prototypes = list(prototypes_from_parsed(parsed)) if parsed is not None else []
-        except (OSError, ValueError) as exc:
-            # Warn because skipped files still count in file_count.
-            logger.warning("context: skipping %s: %s", path, exc)
-            continue
-        blocks_seen = seen.add
-        blocks_append = blocks.append
-        for kind_list in (structs, typedefs, enums):
-            for raw_block in kind_list:
-                block = raw_block.strip()
-                if block and block not in seen:
-                    blocks_seen(block)
-                    blocks_append(block)
-        for _name, sig in definitions:
-            block = f"{sig};".strip()
-            if block and block not in seen:
-                blocks_seen(block)
-                blocks_append(block)
-        for sig in prototypes:
-            block = f"{sig};".strip()
-            if block and block not in seen:
-                blocks_seen(block)
-                blocks_append(block)
-    return blocks, len(files)
+    # A dict keeps the first occurrence of each block, in order.
+    blocks: dict[str, None] = {}
+    with FactCache(cfg.root, "context-blocks", __file__) as facts:
+        for path in files:
+            try:
+                code_bytes = path.read_bytes()
+                found = facts.get(code_bytes, partial(_declaration_blocks, code_bytes))
+            except (OSError, ValueError) as exc:
+                # Warn because skipped files still count in file_count.
+                logger.warning("context: skipping %s: %s", path, exc)
+                continue
+            blocks.update(dict.fromkeys(found))
+    return list(blocks), len(files)
+
+
+def _declaration_blocks(code_bytes: bytes) -> list[str]:
+    """Distinct declaration blocks of one file: structs, typedefs, enums, then signatures."""
+    # Each view keeps its own blanking/fallback tree choice.
+    encoding = "utf-8" if code_bytes.isascii() else detect_source_encoding(code_bytes)
+    structs: list[str] = []
+    typedefs: list[str] = []
+    enums: list[str] = []
+    for kinds, text in definition_blocks_from_bytes(code_bytes, encoding):
+        if "struct" in kinds:
+            structs.append(text)
+        if "typedef" in kinds:
+            typedefs.append(text)
+        if "enum" in kinds:
+            enums.append(text)
+    signatures: list[str] = []
+    parsed = parse_source_from_bytes(code_bytes)
+    if parsed is not None:
+        signatures += [f"{sig};" for _name, sig in signatures_from_parsed(parsed)]
+        signatures += [f"{sig};" for sig in prototypes_from_parsed(parsed)]
+    blocks = dict.fromkeys(b.strip() for b in (*structs, *typedefs, *enums, *signatures))
+    blocks.pop("", None)
+    return list(blocks)
 
 
 @app.callback(invoke_without_command=True)

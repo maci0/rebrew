@@ -30,6 +30,7 @@ lazy import io
 lazy import math
 lazy import struct
 lazy from collections.abc import Iterable, Iterator, Sequence
+lazy from functools import partial
 lazy from pathlib import Path
 lazy from typing import Any, overload
 
@@ -43,6 +44,7 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
+lazy from rebrew.fact_cache import FactCache
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
@@ -546,8 +548,26 @@ class _IndexedReferences(list[tuple[Path, dict[str, int]]]):
         return self[best_idx][0] if best_idx >= 0 else None
 
 
+def _identifier_counts(text: str) -> dict[str, int]:
+    """Occurrences of each ``identifier`` token in *text*, outside comments and literals."""
+    tree, data = parse_c_source(mask_msvc_syntax(text))
+    counts: dict[str, int] = {}
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        kind = node.type
+        if kind in ("comment", "string_literal", "char_literal"):
+            continue
+        if kind == "identifier":
+            word = node_text(node, data)
+            counts[word] = counts.get(word, 0) + 1
+        else:
+            stack.extend(node.named_children)
+    return counts
+
+
 def reference_counts(
-    files: list[Path], texts: list[tuple[Path, str]] | None = None
+    files: list[Path], texts: list[tuple[Path, str]] | None = None, *, root: Path | None = None
 ) -> list[tuple[Path, dict[str, int]]]:
     """AST identifier reference counts for each readable file, in *files* order.
 
@@ -555,25 +575,20 @@ def reference_counts(
     Counting ``tree-sitter-c`` ``identifier`` nodes once answers every later
     owner query while ignoring comments and string literals. *texts* shares
     one read of *files* with a sibling scan (see :func:`_existing_pad_names`).
+    *root* names the scanned tree in the persistent fact cache (default: the
+    first file's directory).
     """
 
     indexed = _IndexedReferences()
-    for f, text in texts if texts is not None else _read_sources_or_fail(files):
-        tree, data = parse_c_source(mask_msvc_syntax(text))
-        counts: dict[str, int] = {}
-        stack = [tree.root_node]
-        while stack:
-            node = stack.pop()
-            kind = node.type
-            if kind in ("comment", "string_literal", "char_literal"):
-                continue
-            if kind == "identifier":
-                word = node_text(node, data)
-                counts[word] = counts.get(word, 0) + 1
-            else:
-                stack.extend(node.named_children)
-        if counts:
-            indexed.append((f, counts))
+    sources = texts if texts is not None else _read_sources_or_fail(files)
+    if not sources:
+        return indexed
+    with FactCache(root or sources[0][0].parent, "identifiers", __file__) as facts:
+        for f, text in sources:
+            source = text.encode("utf-8", errors="surrogateescape")
+            counts = facts.get(source, partial(_identifier_counts, text))
+            if counts:
+                indexed.append((f, counts))
     return indexed
 
 
@@ -1225,7 +1240,7 @@ def fill_data(
         return {"init_pads": 0, "bss_pads": 0}
     files = scan_files(src_dir, shared_dir)
     texts = _read_sources_or_fail(files)
-    references = reference_counts(files, texts)
+    references = reference_counts(files, texts, root=src_dir)
     known_pads = _existing_pad_names(files, texts)
 
     # Buffer each owner TU once, as in own_data_globals: insert_definition
@@ -1883,7 +1898,7 @@ def own_data_globals(
     # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
     # per scanned file (scan_files already resolved the shared-tree subset).
     files = [f for f in scan_files(src_dir, shared_dir) if resolved_path(f) != stub_resolved]
-    references = reference_counts(files)
+    references = reference_counts(files, root=src_dir)
     by_addr = sorted(toml.items(), key=lambda kv: kv[1])
     toml_next: dict[str, int] = {
         by_addr[i][0]: (by_addr[i + 1][1] if i + 1 < len(by_addr) else raw_end)

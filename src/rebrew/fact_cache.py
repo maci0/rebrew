@@ -1,0 +1,126 @@
+"""Persistent per-source facts, addressed by content.
+
+Commands that derive something from each C source alone (declaration blocks,
+identifier counts, security findings) keep it under
+``$XDG_CACHE_HOME/rebrew/source-facts/``, one file per kind and project, so the
+next run parses only sources whose bytes changed. The files live outside the
+project because a cloned tree must not supply its own scan results. A fact is
+keyed by the SHA-256 of the source, and the file by the code that derived it:
+every ``rebrew.c_syntax`` module, the caller's modules, and the Rebrew, parser
+and interpreter versions. Outside a command scope
+(:data:`rebrew.cache_scope.PERSISTENT_CACHES`) nothing is read or written.
+Delete the directory at any time.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Self
+lazy import hashlib
+lazy import importlib.metadata
+lazy import logging
+lazy import os
+lazy import sys
+lazy from collections.abc import Callable
+lazy from types import TracebackType
+
+lazy import msgspec
+
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
+lazy from rebrew.utils import atomic_write_bytes, resolved_path, xdg_cache_home
+
+#: Size bound of one file, read or written.
+_FILE_LIMIT = 128 << 20
+#: Facts kept beyond the ones a run used (another target, a narrower scan).
+_SPARE_FACTS = 20_000
+#: Files kept; saving past this deletes the least recently written.
+_MAX_FILES = 64
+_PARSERS = ("tree-sitter", "tree-sitter-c")
+
+
+def _code_identity(modules: tuple[str, ...]) -> str:
+    """Digest of the code whose change must retire the stored facts."""
+    from rebrew import __version__
+
+    digest = hashlib.sha256(f"{__version__}\0{sys.version}".encode())
+    for name in _PARSERS:
+        digest.update(f"\0{name} {importlib.metadata.version(name)}".encode())
+    package = Path(__file__).parent
+    for path in (Path(__file__), *sorted((package / "c_syntax").glob("*.py")), *map(Path, modules)):
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+class FactCache:
+    """Facts of one kind for the sources of one project, saved on a clean exit.
+
+    *modules* are the ``__file__`` of the modules that compute the facts.
+    Facts must be plain ``dict``/``list``/``str``/``int``/``bool``/``None``
+    data and depend on the source bytes only. A hit returns a value the caller
+    owns. Not thread-safe. Any cache failure recomputes.
+    """
+
+    def __init__(self, root: Path, name: str, *modules: str) -> None:
+        self._facts: dict[bytes, bytes] = {}
+        self._used: dict[bytes, bytes] = {}
+        self._changed = False
+        self._identity: str | None = None
+        if not PERSISTENT_CACHES.get():
+            return
+        try:
+            project = hashlib.sha256(os.fsencode(resolved_path(root))).hexdigest()[:32]
+            directory = xdg_cache_home() / "rebrew" / "source-facts"
+            self._path = directory / f"{name}.{project}.cache"
+            self._identity = _code_identity(modules)
+            with self._path.open("rb") as stream:
+                blob = stream.read(_FILE_LIMIT + 1)
+            if len(blob) <= _FILE_LIMIT and blob[:32] == hashlib.sha256(blob[32:]).digest():
+                identity, facts = msgspec.msgpack.decode(
+                    memoryview(blob)[32:], type=tuple[str, dict[bytes, bytes]]
+                )
+                if identity == self._identity:
+                    self._facts = facts
+        except OSError, ValueError, importlib.metadata.PackageNotFoundError:
+            pass
+
+    def get(self, source: bytes, compute: Callable[[], Any]) -> Any:
+        """The stored fact for *source*, or ``compute()``'s result, which is then stored."""
+        if self._identity is None:
+            return compute()
+        key = hashlib.sha256(source).digest()
+        stored = self._used.get(key) or self._facts.get(key)
+        if stored is not None:
+            self._used[key] = stored
+            return msgspec.msgpack.decode(stored)
+        fact = compute()
+        self._used[key] = msgspec.msgpack.encode(fact)
+        self._changed = True
+        return fact
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        if kind is None and self._changed and self._identity is not None:
+            self._save(self._identity)
+
+    def _save(self, identity: str) -> None:
+        facts = dict(self._used)
+        for key, stored in self._facts.items():
+            if len(facts) >= len(self._used) + _SPARE_FACTS:
+                break
+            facts.setdefault(key, stored)
+        payload = msgspec.msgpack.encode((identity, facts))
+        if len(payload) + 32 > _FILE_LIMIT:
+            return
+        try:
+            atomic_write_bytes(
+                self._path, hashlib.sha256(payload).digest() + payload, mode=0o600, durable=False
+            )
+            files = sorted(self._path.parent.glob("*.cache"), key=lambda p: p.stat().st_mtime_ns)
+            for stale in files[:-_MAX_FILES]:
+                stale.unlink(missing_ok=True)
+        except OSError as exc:
+            logging.getLogger(__name__).debug("cannot write %s: %s", self._path, exc)
