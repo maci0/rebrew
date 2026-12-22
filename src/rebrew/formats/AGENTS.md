@@ -4,7 +4,7 @@ Executable, object and archive parsers: every analysis, compile and coverage too
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `errors`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `cache_scope`, `errors`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

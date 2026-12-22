@@ -17,7 +17,12 @@ lazy from collections.abc import Callable
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from rebrew.c_syntax.float_const import find_float_consts
+from rebrew.binary.analysis import capstone_for
+from rebrew.c_syntax.float_const import (
+    FLOAT_OPCODES,
+    find_float_consts,
+    find_float_instructions_in_buffer,
+)
 
 #: Bounds that keep the disassembler workload bounded: x86 is variable length,
 #: so an unbounded buffer would make the run time a function of the example
@@ -120,3 +125,25 @@ def test_find_float_consts_truncated_reader_yields_nothing(code: bytes, image: b
         find_float_consts([(_BASE_VA, code)], [(0, 0x1000)], lambda va, size: image[: size - 1])
     )
     assert consts == []
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.one_of(
+            st.binary(max_size=12),
+            st.builds(
+                lambda opcode, tail: bytes(opcode) + tail,
+                st.sampled_from(sorted(FLOAT_OPCODES)),
+                st.binary(min_size=4, max_size=6),
+            ),
+        ),
+        max_size=12,
+    ).map(b"".join)
+)
+def test_float_scan_equals_a_fully_detailed_decode(code: bytes) -> None:  # type: ignore[misc]
+    expected = []
+    for insn in capstone_for().disasm(code, _BASE_VA):
+        found = list(find_float_instructions_in_buffer(bytes(insn.bytes), insn.address))
+        expected.extend(found[:1])
+    assert list(find_float_instructions_in_buffer(code, _BASE_VA)) == expected

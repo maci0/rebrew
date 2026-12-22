@@ -44,6 +44,7 @@ lazy from rebrew.app.plugin import (
     activate,
     entry_point_components,
 )
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.cli import (
     NO_COLOR_HELP,
     NO_INPUT_HELP,
@@ -4541,6 +4542,11 @@ def _fast_dispatch(argv: list[str]) -> bool:
     return False
 
 
+#: Commands that may load any number of temporary images (request uploads, link
+#: sweeps). Persistent PE caches keep one entry per path, so these opt out.
+_UNBOUNDED_IMAGE_COMMANDS = frozenset({"build", "ops"})
+
+
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
     argv = sys.argv[1:]
@@ -4566,6 +4572,8 @@ def main() -> None:
         return
     if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
         return
+    if component and component.name not in _UNBOUNDED_IMAGE_COMMANDS:
+        PERSISTENT_CACHES.set(True)
     honor_force_color_off()
     # Only redetect when a peer already published the console (e.g. an
     # eager ``--version`` path). Take the lock so a concurrent first

@@ -12,6 +12,7 @@ data region is a constant. Complements :mod:`rebrew.source.inline_strings`
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 lazy import bisect
 lazy import struct
@@ -46,6 +47,9 @@ DOUBLE_PRECISION_OPCODES = frozenset(
 )
 
 FLOAT_OPCODES = frozenset([*SINGLE_PRECISION_OPCODES, *DOUBLE_PRECISION_OPCODES])
+_FLOAT_OPCODE_RE = re.compile(
+    b"|".join(re.escape(bytes(opcode)) for opcode in sorted(FLOAT_OPCODES)), re.DOTALL
+)
 
 # Capstone reports a disp32 as a signed value. Image addresses are unsigned.
 _DISP32_MASK = 0xFFFFFFFF
@@ -79,7 +83,7 @@ def find_float_instructions_in_buffer(buf: bytes, base_addr: int = 0) -> Iterato
     """
     if not buf:
         return
-    if b"\xd8" not in buf and b"\xd9" not in buf and b"\xdc" not in buf and b"\xdd" not in buf:
+    if _FLOAT_OPCODE_RE.search(buf) is None:
         return
     from capstone.x86 import X86_OP_MEM, X86_REG_INVALID
 
@@ -88,8 +92,17 @@ def find_float_instructions_in_buffer(buf: bytes, base_addr: int = 0) -> Iterato
 
     opcodes = FLOAT_OPCODES
     disp_mask = _DISP32_MASK
-    for insn in capstone_for().disasm(buf, base_addr):
-        if insn.id == 0:
+    has_opcode = _FLOAT_OPCODE_RE.search
+    detailed = capstone_for()
+    # The lite decoder finds the boundaries; only an instruction whose bytes
+    # hold a listed opcode pair is decoded again for its operands.
+    lite = capstone_for(detail=False)
+    for address, size, _mnemonic, _operands in lite.disasm_lite(buf, base_addr):
+        offset = address - base_addr
+        if has_opcode(buf, offset, offset + size) is None:
+            continue
+        insn = next(detailed.disasm(buf[offset : offset + size], address, count=1), None)
+        if insn is None or insn.id == 0:
             continue
         raw_ds = getattr(insn, "disp_size", 0)
         disp_size = raw_ds if type(raw_ds) is int else (try_parse_int(raw_ds) or 0)

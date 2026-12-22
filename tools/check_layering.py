@@ -74,6 +74,7 @@ LEAF_ALLOWED_IMPORTS = frozenset({"rebrew.errors", "rebrew.theme", "rebrew.utils
 PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     "app": frozenset(
         {
+            "cache_scope",
             "cli",
             "errors",
             "registry",
@@ -463,6 +464,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "formats": frozenset(
         {
+            "cache_scope",
             "errors",
             "registry",
             "utils",

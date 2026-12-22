@@ -36,6 +36,7 @@ lazy from operator import attrgetter
 lazy import capstone
 
 from rebrew.errors import RebrewError
+lazy from rebrew.binary.xref_cache import read_xrefs, store_xrefs, xref_entry
 lazy from rebrew.formats.binary_loader import (
     X86_MAX_INSN_BYTES,
     capstone_config_for,
@@ -1020,6 +1021,13 @@ def scan_references(
             slots = all_slots
     if target_va is not None and not slots and not _inside_ranges(starts, ends, target_va):
         return []
+    stored = (
+        xref_entry(info, slots)
+        if target_va is None and section_names is None and not include_indexed
+        else None
+    )
+    if stored is not None and (cached := read_xrefs(*stored)) is not None:
+        return list(map(Xref, *cached, strict=True))
     md = capstone_for(info)
     screen = _screens_operands(info, starts)
     md_lite = capstone_for(info, detail=False) if screen else None
@@ -1143,6 +1151,10 @@ def scan_references(
             ):
                 xrefs.append(Xref(kind="call", from_va=base + site, to_va=destination))
     xrefs.sort(key=lambda x: (x.from_va, x.to_va))
+    if stored is not None:
+        store_xrefs(
+            *stored, ([x.kind for x in xrefs], [x.from_va for x in xrefs], [x.to_va for x in xrefs])
+        )
     return xrefs
 
 

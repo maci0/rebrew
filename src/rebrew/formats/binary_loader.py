@@ -25,7 +25,6 @@ import logging
 import os
 import threading
 from collections import OrderedDict
-from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 lazy import contextlib
 lazy import hashlib
@@ -47,6 +46,7 @@ from rebrew.formats.binary_model import (
     SectionInfo,
     section_at_va,
 )
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.utils import (
     atomic_write_bytes,
     detect_source_encoding,
@@ -632,17 +632,16 @@ _LOAD_BINARY_CACHE_MAX = 16
 #: cached; its parse peaked at 1.9x the file (dotnetastgen) and was released after.
 _LOAD_BINARY_CACHE_MAX_BYTES = MAX_BINARY_SIZE
 _load_binary_lock = threading.Lock()
-_cache_pe_layouts = ContextVar("rebrew_cache_pe_layouts", default=False)
 
 
 def cache_pe_layouts() -> Token[bool]:
     """Enable the persistent PE layout cache for the current command scope."""
-    return _cache_pe_layouts.set(True)
+    return PERSISTENT_CACHES.set(True)
 
 
 def persistent_pe_caches() -> bool:
     """Whether :func:`cache_pe_layouts` is active, so PE-derived facts may persist."""
-    return _cache_pe_layouts.get()
+    return PERSISTENT_CACHES.get()
 
 
 def clear_binary_cache() -> None:
@@ -849,7 +848,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         result.arch = "x86_16"
     else:
         try:
-            if _cache_pe_layouts.get():
+            if PERSISTENT_CACHES.get():
                 result = _load_regular(path, fmt, resolved, fsize)
             else:
                 result = _parse_regular(path, fmt)
