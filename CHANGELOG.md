@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.182.0] - 2026-12-22
+
 - **Fix:** A header edited while a batch compiled (`verify`, `test --all`, `match`) could store the new object, and its verdict, under the identity of the old header. The check after each compile reads the headers from disk again instead of the lookups the batch keeps
 - **Fix:** Toolchain archives with a hard link to or over a directory are refused. Extraction gave that directory the mode of the link, so its files could not be opened
 - **Fix:** A source provenance or support file name that starts or ends with a control character or a no-break space is refused; it was accepted but no lookup could find it
