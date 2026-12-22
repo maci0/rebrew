@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.183.2] - 2026-12-22
+
+- **Changed:** Bump pinned Bun from `1.4.5` to `1.5.0` (updated SHA-256 digests in `tools/ci_install_bun.sh`, `.bun-version`, `Makefile`, `CONTRIBUTING.md`, `tests/test_dashboard.py`), bump `rustup` pin from `1.29.3` to `1.29.4`, and upgrade `uv.lock` (`hypothesis` `6.177.1` → `6.177.3`, `pygments` `2.21.0` → `2.21.1`). `test_dashboard.py` dropped from 19.85s to 10.77s under Bun `1.5.0` (509 passed).
+
 ## [6.183.1] - 2026-12-22
 
 - **Perf:** Memoize `_declared_type_names` with a bounded `@lru_cache(maxsize=4096)` returning `frozenset[str]` (`binsync/importer.py`), and pre-index boundary-aligned NUL-terminated strings (including `0x01..0x1F` and `0xFF` delimiters) in `_resolve_string_symbols_in_target` (`matching/round_trip.py`) turning O(S × D) scans into O(D + S) (0.26 ms at 100 strings / 6 KB, 1.61 ms at 1K / 30 KB, 17.66 ms at 10K / 300 KB).
