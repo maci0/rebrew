@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [6.184.0] - 2026-12-23
+
+- **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.23.2 (was 1.23.1): `TOOLCHAINS_RELEASE` is `1.23.2` and `TOOLCHAINS_MANIFEST_SHA256` is `474f95933cd59c41487f4beebf4b9704f905a36b5379afaa8f9ef7e9441c2251`. A caller that pins either value updates it. `ia16-gcc-6.3.0-20260612` and `watcom-10.5-win16` download from `archaic-toolchains` copies, since upstream removed the files; their sha256 is unchanged
+- **Fix:** CI installs Rust again: `RUSTUP_VERSION` is back at `1.29.3`, the version the runner images ship. `NOTICE` and the license table name hypothesis 6.177.3 and pygments 2.21.1, so the SBOM builds
+
 ## [6.183.2] - 2026-12-22
 
 - **Changed:** Bump pinned Bun from `1.4.5` to `1.5.0` (updated SHA-256 digests in `tools/ci_install_bun.sh`, `.bun-version`, `Makefile`, `CONTRIBUTING.md`, `tests/test_dashboard.py`), bump `rustup` pin from `1.29.3` to `1.29.4`, and upgrade `uv.lock` (`hypothesis` `6.177.1` → `6.177.3`, `pygments` `2.21.0` → `2.21.1`). `test_dashboard.py` dropped from 19.85s to 10.77s under Bun `1.5.0` (509 passed).
