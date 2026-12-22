@@ -3865,14 +3865,22 @@ def apply_status_updates(
     updates: list[dict[str, Any]] = []
     orphaned: list[str] = []
     kept_earned: list[str] = []
+    roots = source_roots(cfg)
+    path_cache: dict[str, Path | None] = {}
     for entry, status, _delta in deferred_fixes:
-        fp = contained_path(source_roots(cfg), getattr(entry, "filepath", ""))
-        if fp is None or not fp.exists():
+        raw_fp = getattr(entry, "filepath", "")
+        if raw_fp in path_cache:
+            fp = path_cache[raw_fp]
+        else:
+            cand = contained_path(roots, raw_fp)
+            fp = cand if cand is not None and cand.exists() else None
+            path_cache[raw_fp] = fp
+        if fp is None:
             # Dropping the verdict silently left the stored STATUS stale while
             # the run reported the result as authoritative; name the losers.
             orphaned.append(
                 f"0x{entry.va:x} ({getattr(entry, 'module', '') or '?'})"
-                f" -> {status}: source {getattr(entry, 'filepath', '')!r} not found"
+                f" -> {status}: source {raw_fp!r} not found"
             )
             continue
         module: str = getattr(entry, "module", "") or ""

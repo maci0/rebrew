@@ -599,16 +599,19 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
     file still names that function. The walk matches ``find_variable_roles``.
     """
     spans: set[tuple[int, int]] = set()
-    if not name or name.encode("utf-8", errors="surrogateescape") not in src.data:
+    name_bytes = name.encode("utf-8", errors="surrogateescape") if name else b""
+    if not name_bytes or name_bytes not in src.data:
         return spans
-    # Entries run in source order: a node with its scope's shadows, or a declared name (a str)
-    # that turns local there. A stack, not a recursion: an expression chain is one tree level
-    # per operator.
-    stack: list[tuple[Any, set[str]]] = [(src.tree.root_node, set())]
+    name_len = len(name_bytes)
+    data = src.data
+    # Entries run in source order: a node with its scope's shadow flag ([bool]),
+    # or None to mark the current scope shadowed after a local/file-scope binding.
+    # A stack, not a recursion: an expression chain is one tree level per operator.
+    stack: list[tuple[Any, list[bool]]] = [(src.tree.root_node, [False])]
     while stack:
-        node, shadows = stack.pop()
-        if isinstance(node, str):
-            shadows.add(node)
+        node, shadowed = stack.pop()
+        if node is None:
+            shadowed[0] = True
             continue
         ntype = node.type
         if ntype.startswith("preproc_"):
@@ -619,16 +622,16 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                 }
                 if node.named_child_count:
                     stack.extend(
-                        (child, shadows)
+                        (child, shadowed)
                         for child in reversed(node.named_children)
                         if child not in blocked
                     )
             continue
         if ntype == "function_definition":
-            local = set(shadows)
+            local = [shadowed[0]]
             declarator = node.child_by_field_name("declarator")
             if _has_parameter(declarator, src, name):
-                local.add(name)
+                local[0] = True
             if declarator_name(declarator, src) == name:
                 span = _declarator_name_span(declarator, src, name)
                 if span is not None:
@@ -639,12 +642,12 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
             continue
         if ntype in {"compound_statement", "for_statement"}:
             if node.named_child_count:
-                local = set(shadows)
+                local = [shadowed[0]]
                 stack.extend((child, local) for child in reversed(node.named_children))
             continue
         if ntype == "declaration":
             storage = _storage_classes(node, src)
-            steps: list[tuple[Any, set[str]]] = []
+            steps: list[tuple[Any, list[bool]]] = []
             for declarator in node.children_by_field_name("declarator"):
                 declared = declarator_name(declarator, src)
                 if _declares_function(declarator):
@@ -653,20 +656,22 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                         if span is not None:
                             spans.add(span)
                 elif declared == name and "extern" not in storage:
-                    # Only this name can hide the requested function. Copying all
-                    # file-scope names into every nested scope is quadratic.
-                    steps.append((name, shadows))
+                    steps.append((None, shadowed))
                 value = declarator.child_by_field_name("value")
                 if value is not None:
-                    steps.append((value, shadows))
+                    steps.append((value, shadowed))
             stack.extend(reversed(steps))
             continue
         if ntype == "identifier":
-            if src.node_text(node) == name and name not in shadows:
+            if (
+                not shadowed[0]
+                and node.end_byte - node.start_byte == name_len
+                and data[node.start_byte : node.end_byte] == name_bytes
+            ):
                 spans.add((node.start_byte, node.end_byte))
             continue
         if node.named_child_count:
-            stack.extend((child, shadows) for child in reversed(node.named_children))
+            stack.extend((child, shadowed) for child in reversed(node.named_children))
     return spans
 
 

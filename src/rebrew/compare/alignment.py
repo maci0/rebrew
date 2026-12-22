@@ -357,6 +357,42 @@ def measure_graded(
     )
 
 
+def measure_alignment_and_graded(
+    cfg: ProjectConfig,
+    target: bytes,
+    candidate: bytes,
+    section_va: int,
+    reloc_symbols: Mapping[int, str],
+    referents: Mapping[int, tuple[str, int]],
+) -> dict[str, Any]:
+    """Compute alignment and graded scores while sharing target disassembly."""
+    target_insns = _disassemble(cfg, target, section_va)
+    candidate_insns = _disassemble(cfg, candidate, section_va)
+    scores: dict[str, Any] = align_texts(
+        [normalize_instruction(i) for i in target_insns],
+        [normalize_instruction(i) for i in candidate_insns],
+    )
+    folded = _fold_relocation_fields(cfg, candidate, reloc_symbols)
+    folded_insns = (
+        candidate_insns
+        if folded is candidate or folded == candidate
+        else _disassemble(cfg, folded, section_va)
+    )
+    scores.update(
+        _graded_scores(
+            cfg,
+            target_insns,
+            folded_insns,
+            target,
+            len(folded),
+            section_va,
+            reloc_symbols,
+            referents,
+        )
+    )
+    return scores
+
+
 def _graded_scores(
     cfg: ProjectConfig,
     target_insns: Sequence[Any],

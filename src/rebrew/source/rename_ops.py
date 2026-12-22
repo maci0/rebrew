@@ -1149,16 +1149,21 @@ def plan_symbol_rename(
             return plan
 
     candidates = project.containing(old_name)
+    defs: dict[Path, Any] = {}
+    cached_refs: dict[Path, Any] = {}
     if store == KIND_FUNCTION:
-        hits = [
-            path
-            for path in candidates
-            if definitions(project.parsed(path), old_name)
-            or function_reference_occurrences(project.parsed(path), old_name)
-        ]
+        hits = []
+        for path in candidates:
+            parsed = project.parsed(path)
+            found_defs = definitions(parsed, old_name)
+            found_refs = function_reference_occurrences(parsed, old_name)
+            if found_defs or found_refs:
+                hits.append(path)
+                defs[path] = found_defs
+                cached_refs[path] = found_refs
     else:
         hits = candidates
-    defs = {p: definitions(project.parsed(p), old_name) for p in hits}
+        defs = {p: definitions(project.parsed(p), old_name) for p in hits}
     external = {p for p, found in defs.items() if any(not d.static for d in found)}
     statics = {p for p, found in defs.items() if found and all(d.static for d in found)}
     if (
@@ -1257,7 +1262,12 @@ def plan_symbol_rename(
     for path in sorted(rename_set, key=str):
         parsed = project.parsed(path)
         if store == KIND_FUNCTION:
-            refs = function_reference_occurrences(parsed, old_name)
+            cached = cached_refs.get(path)
+            refs = (
+                list(cached)
+                if cached is not None
+                else function_reference_occurrences(parsed, old_name)
+            )
             if comments:
                 refs.extend(
                     occurrence
@@ -1297,6 +1307,7 @@ def plan_symbol_rename(
             indexed.setdefault((mk, key[1]), []).append((key, row))
         data_by_key = indexed
     empty_matches: list[tuple[tuple[str, int], dict[str, Any]]] = []
+    removed_prefixes: list[str] = []
     for selection in extra_data_rows or []:
         selection_key = preset_module_key(selection.module)
         matches = (
@@ -1322,8 +1333,10 @@ def plan_symbol_rename(
             )
         selected_row_keys.add(row_key)
         plan.rows.append(RowChange(KIND_DATA, *key, *_data_row_names(row, old_name, new_name)))
-        prefix = f"left data row {key[0]}.0x{key[1]:08x} "
-        plan.notes = [note for note in plan.notes if not note.startswith(prefix)]
+        removed_prefixes.append(f"left data row {key[0]}.0x{key[1]:08x} ")
+    if removed_prefixes:
+        prefix_tuple = tuple(removed_prefixes)
+        plan.notes = [note for note in plan.notes if not note.startswith(prefix_tuple)]
 
     collision_modules: frozenset[str] | None = None
     if store == KIND_FUNCTION and chosen:

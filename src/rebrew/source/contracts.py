@@ -8,7 +8,6 @@ lazy import json
 lazy import os
 lazy from collections import defaultdict
 lazy from contextlib import nullcontext
-lazy from functools import partial
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -831,9 +830,10 @@ def _header_duplicates(
     return sorted(results, key=lambda row: (row["source"], row["line"], row["name"]))
 
 
-def _syntax_facts(text: str, path: Path) -> dict[str, Any]:
+def _syntax_facts(text: str, path: Path, *, parsed: ParsedSource | None = None) -> dict[str, Any]:
     """Whether *path* parses cleanly, its quoted includes and its typedefs."""
-    parsed = ParsedSource.parse(text)
+    if parsed is None:
+        parsed = ParsedSource.parse(text)
     root = parsed.tree.root_node
     includes = []
     for node in root.named_children:
@@ -849,9 +849,12 @@ def _syntax_facts(text: str, path: Path) -> dict[str, Any]:
     }
 
 
-def _declaration_facts(text: str, path: Path, name: str | None) -> dict[str, Any]:
+def _declaration_facts(
+    text: str, path: Path, name: str | None, *, parsed: ParsedSource | None = None
+) -> dict[str, Any]:
     """Declarations and calls in *path*, of *name* alone when given, without file or context."""
-    parsed = ParsedSource.parse(text)
+    if parsed is None:
+        parsed = ParsedSource.parse(text)
     root = parsed.tree.root_node
     guard_id = _header_guard_id(root, path)
     fn_nodes: list[Any] = []
@@ -988,8 +991,19 @@ def _audit_contracts(
             path_str = str(path)
             digest = hashlib.sha256(before).hexdigest()
             input_hashes[path_str] = digest
+            file_parsed: ParsedSource | None = None
+
+            def _get_parsed(t: str = text) -> ParsedSource:
+                nonlocal file_parsed
+                if file_parsed is None:
+                    file_parsed = ParsedSource.parse(t)
+                return file_parsed
+
             fact_key = f"{digest}:{is_folded_suffix(path, '.h'):d}:"
-            syntax = facts.get(fact_key.encode(), partial(_syntax_facts, text, path))
+            syntax = facts.get(
+                fact_key.encode(),
+                lambda t=text, p=path, gp=_get_parsed: _syntax_facts(t, p, parsed=gp()),
+            )
             if syntax["typedefs"]:
                 typedefs[path] = syntax["typedefs"]
             unit_strs = [str(unit) for unit in sorted(units, key=unit_order.__getitem__)]
@@ -1012,7 +1026,7 @@ def _audit_contracts(
                         direct_includes.setdefault((path_str, str(included)), line)
             found = facts.get(
                 f"{fact_key}{'*' if name is None else '=' + name}".encode(errors="surrogateescape"),
-                partial(_declaration_facts, text, path, name),
+                lambda t=text, p=path, gp=_get_parsed: _declaration_facts(t, p, name, parsed=gp()),
             )
             for row in (*found["functions"], *found["variables"], *found["calls"]):
                 row["file"] = path_str
