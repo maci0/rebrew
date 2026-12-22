@@ -781,7 +781,7 @@ dev = [
     "slipcover>=1.1.0,<2",
     "ruff>=0.17.8,<0.18",  # floor tracks lock; older minors shipped years-old lint rulesets
     "pre-commit>=4.7.0,<5",
-    "hypothesis>=6.177.1,<7",
+    "hypothesis>=6.177.3,<7",
     "skills-ref>=0.1.1,<0.2",  # the pre-commit "Validate Agent Skills" hook binary
     "pytest-xdist>=3.9.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n CPUs+2
 ]

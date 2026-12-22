@@ -1452,7 +1452,7 @@ provides-extras = ["prove", "binsync", "pgsql"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "hypothesis", specifier = ">=6.177.1,<7" },
+    { name = "hypothesis", specifier = ">=6.177.3,<7" },
     { name = "pre-commit", specifier = ">=4.7.0,<5" },
     { name = "pytest", specifier = ">=9.2.0,<10" },
     { name = "pytest-xdist", specifier = ">=3.9.0,<4" },

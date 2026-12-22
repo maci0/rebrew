@@ -87,7 +87,7 @@ certifi and hypothesis
 ----------------------
 
 The runtime dependency tree includes certifi 2026.11.20, which declares
-``License: MPL-2.0``. The development group includes hypothesis 6.177.1
+``License: MPL-2.0``. The development group includes hypothesis 6.177.3
 for property tests, which declares ``License-Expression: MPL-2.0``.
 
 tzdata

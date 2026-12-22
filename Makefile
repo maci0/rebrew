@@ -102,7 +102,7 @@ UV_VERSION = 0.14.0
 BUN_VERSION = 1.5.0
 RUST_VERSION = 1.100.1
 MATURIN_VERSION = 1.15.0
-RUSTUP_VERSION = 1.29.4
+RUSTUP_VERSION = 1.29.3
 BIOME_VERSION = 2.6.11
 # CI apt pin is 2.16.01-1build1 (tools/ci_apt_install.sh); nasm --version
 # prints "NASM version 2.16.01". Drift warns, like bun.
