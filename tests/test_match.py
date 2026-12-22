@@ -1180,22 +1180,23 @@ class TestRunAllBatch:
 
         def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, **_kw):
             # Completion order is forced to be the opposite of stub order:
-            # stub i blocks until stub i+1 has returned.  A sleep-based gap
-            # only proves the order when the scheduler keeps its promise.
+            # stub i blocks until the record of stub i+1 is banked.  A signal
+            # before the return would leave the banking order to the scheduler.
             i = int(stub.symbol[1])
             if i < 3:
                 assert finished[i].wait(timeout=10), (
                     f"stub {i} ran before stub {i + 1} finished: the stubs were not run in parallel"
                 )
-            finished[i - 1].set()
             return True, "MATCHED", 0.0, 3, 7
 
         recorded: list[str] = []
+
+        def _record(_root: Path, **fields: Any) -> None:
+            recorded.append(fields["symbol"])
+            finished[int(fields["symbol"][1]) - 1].set()
+
         monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
-        monkeypatch.setattr(
-            "rebrew.matcher.record_ga_run",
-            lambda root, **kw: recorded.append(kw["symbol"]),
-        )
+        monkeypatch.setattr("rebrew.matcher.record_ga_run", _record)
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)
         # Records are banked (fsynced) as each stub finishes, so log line
@@ -1505,7 +1506,7 @@ class TestRunAllBatch:
         finished = [threading.Event() for _ in stubs]
 
         def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, solutions_out=None, **_kw):
-            # Block so completion order is the opposite of stub order.
+            # Block so banking order is the opposite of stub order.
             # Events, not a sleep gap: a tied gap leaves the property
             # untested rather than failing.
             i = int(stub.symbol[1])
@@ -1513,7 +1514,6 @@ class TestRunAllBatch:
                 assert finished[i].wait(timeout=10), (
                     f"stub {i} ran before stub {i + 1} finished: the stubs were not run in parallel"
                 )
-            finished[i - 1].set()
             if solutions_out is not None:
                 from rebrew.matcher import SolutionEntry
 
@@ -1525,12 +1525,14 @@ class TestRunAllBatch:
             return True, "MATCHED", 0.0, 3, 7
 
         saved: list[list[str]] = []
+
+        def _save(_root: Path, entries: list[Any], **_kw: Any) -> None:
+            saved.append([entry.symbol for entry in entries])
+            finished[int(entries[0].symbol[1]) - 1].set()
+
         monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
         monkeypatch.setattr("rebrew.matcher.record_ga_run", lambda root, **kw: None)
-        monkeypatch.setattr(
-            "rebrew.matcher.save_solutions",
-            lambda root, entries, **_kw: saved.append([e.symbol for e in entries]),
-        )
+        monkeypatch.setattr("rebrew.matcher.save_solutions", _save)
         matched, failed = self._run(self._cfg(tmp_path), jobs=3, json_output=True)
         assert (matched, failed) == (3, 0)
         # Each win is banked as its stub finishes (completion order), and
