@@ -227,13 +227,72 @@ GCC_FLAGS: Flags = [
     ),
     Checkbox(id="gcc_fomit_frame_pointer", flag="-fomit-frame-pointer"),
     Checkbox(id="gcc_fno_builtin", flag="-fno-builtin"),
+    Checkbox(id="gcc_fno_strict_aliasing", flag="-fno-strict-aliasing"),
+    Checkbox(
+        id="gcc_fno_inline_functions_called_once",
+        flag="-fno-inline-functions-called-once",
+    ),
+    FlagSet(
+        id="gcc_large_unit_insns",
+        flags=(
+            "--param=large-unit-insns=100",
+            "--param=large-unit-insns=200",
+            "--param=large-unit-insns=500",
+        ),
+    ),
+    FlagSet(
+        id="gcc_inline_unit_growth",
+        flags=(
+            "--param=inline-unit-growth=6",
+            "--param=inline-unit-growth=10",
+            "--param=inline-unit-growth=12",
+            "--param=inline-unit-growth=15",
+            "--param=inline-unit-growth=20",
+            "--param=inline-unit-growth=35",
+            "--param=inline-unit-growth=44",
+            "--param=inline-unit-growth=54",
+        ),
+    ),
+    FlagSet(
+        id="gcc_large_function_insns",
+        flags=(
+            "--param=large-function-insns=200",
+            "--param=large-function-insns=450",
+            "--param=large-function-insns=515",
+            "--param=large-function-insns=600",
+        ),
+    ),
+    FlagSet(
+        id="gcc_max_inline_insns_single",
+        flags=(
+            "--param=max-inline-insns-single=10",
+            "--param=max-inline-insns-single=20",
+            "--param=max-inline-insns-single=40",
+            "--param=max-inline-insns-single=80",
+        ),
+    ),
 ]
 
 GCC_SWEEP_TIERS: dict[str, list[str] | None] = {
     "quick": ["gcc_opt"],
-    "targeted": ["gcc_opt"],
-    "normal": ["gcc_opt", "gcc_fomit_frame_pointer"],
-    "thorough": ["gcc_opt", "gcc_fomit_frame_pointer", "gcc_fno_builtin"],
+    "targeted": ["gcc_opt", "gcc_fno_inline_functions_called_once"],
+    "normal": [
+        "gcc_opt",
+        "gcc_fomit_frame_pointer",
+        "gcc_fno_inline_functions_called_once",
+        "gcc_inline_unit_growth",
+    ],
+    "thorough": [
+        "gcc_opt",
+        "gcc_fomit_frame_pointer",
+        "gcc_fno_builtin",
+        "gcc_fno_strict_aliasing",
+        "gcc_fno_inline_functions_called_once",
+        "gcc_large_unit_insns",
+        "gcc_inline_unit_growth",
+        "gcc_large_function_insns",
+        "gcc_max_inline_insns_single",
+    ],
     "full": None,
 }
 
