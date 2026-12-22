@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [6.183.1] - 2026-12-22
+
+- **Perf:** Memoize `_declared_type_names` with a bounded `@lru_cache(maxsize=4096)` returning `frozenset[str]` (`binsync/importer.py`), and pre-index boundary-aligned NUL-terminated strings (including `0x01..0x1F` and `0xFF` delimiters) in `_resolve_string_symbols_in_target` (`matching/round_trip.py`) turning O(S × D) scans into O(D + S) (0.26 ms at 100 strings / 6 KB, 1.61 ms at 1K / 30 KB, 17.66 ms at 10K / 300 KB).
+
 ## [6.183.0] - 2026-12-22
 
 - **Fix:** `toolchain check-updates` reports a profile named after its pinned commit (`ack-6.2-7afa32a-linux386`, `retro68-16.0.0-0cbd3cb-m68k`) as `static (snapshot named by its commit)`. It read `DRIFTED` as soon as upstream moved, and no re-pin could clear it without falsifying the name
