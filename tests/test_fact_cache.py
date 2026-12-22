@@ -24,9 +24,12 @@ _IMAGE = Path(__file__).parent / "fixtures/coverage/reloc-worker-reference.exe"
 
 @pytest.fixture
 def cache_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    _run_commands_end()  # caches another test of this process left open
+    anchors.clear_anchor_cache()
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     token = PERSISTENT_CACHES.set(True)
     yield tmp_path / "xdg" / "rebrew" / "source-facts"
+    _run_commands_end()
     PERSISTENT_CACHES.reset(token)
 
 
