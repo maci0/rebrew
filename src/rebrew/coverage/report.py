@@ -74,7 +74,7 @@ lazy from rebrew.catalog.loaders import (
     trusted_function_list,
     trusted_function_sizes,
 )
-lazy from rebrew.compression import precompress
+lazy from rebrew.compression import precompress, sidecar_matches
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.coverage.site_data import SITE_DATA_KINDS as SITE_DATA_KINDS
 lazy from rebrew.coverage.site_data import SiteDataKind as SiteDataKind
@@ -2217,8 +2217,15 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     jobs: list[tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]]] = []
     for item_name, item_content, item_kinds in written:
         item_path = out / item_name
+        try:
+            previous = item_path.read_bytes()
+        except OSError:
+            previous = None
         raw = _write_page(item_path, item_content, item_kinds, declared)
         for suffix, enc, weight in codec_specs:
+            if raw == previous and sidecar_matches(Path(str(item_path) + suffix), enc, raw):
+                declared[item_name + suffix] = item_kinds
+                continue
             jobs.append((len(raw) * weight, item_path, item_name, raw, suffix, enc, item_kinds))
 
     jobs.sort(key=lambda item: item[0], reverse=True)
@@ -2231,7 +2238,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         _write_sidecar(Path(str(item_path) + suffix), blob)
         return (item_name + suffix, item_kinds) if blob is not None else None
 
-    with context_thread_pool(min(len(jobs), _available_cpus(), 8)) as pool:
+    with context_thread_pool(max(1, min(len(jobs), _available_cpus(), 8))) as pool:
         for sidecar in pool.map(_compress_one, jobs):
             if sidecar is not None:
                 declared[sidecar[0]] = sidecar[1]

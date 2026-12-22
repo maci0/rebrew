@@ -2075,15 +2075,23 @@ class SqliteStore:
         # digest of other content (the v9 CHECK admits any lowercase hex),
         # and ``digest()`` is the reviewed-edit guard identity, so a decoy
         # digest must never be reported as this content's digest.
+        # The blob cast hands over the stored UTF-8 bytes, skipping a decode
+        # and re-encode of the whole document.
         row = connection.execute(
-            "SELECT content_sha256, content FROM metadata_documents WHERE path = ?",
+            "SELECT typeof(content), CAST(content AS BLOB), encoding"
+            " FROM metadata_documents, pragma_encoding WHERE path = ?",
             (self.key,),
         ).fetchone()
         if row is None:
             return None
-        if not isinstance(row[1], str):
+        if row[0] != "text":
             raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
-        return hashlib.sha256(row[1].encode("utf-8")).hexdigest()
+        content: bytes = row[1]
+        if row[2] != "UTF-8":
+            content = content.decode(row[2]).encode("utf-8")
+        elif not content.isascii():
+            content.decode("utf-8")  # refuse bytes the document reader refuses
+        return hashlib.sha256(content).hexdigest()
 
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""
@@ -2110,7 +2118,22 @@ class SqliteStore:
                 cached = cache_map.get(cache_key)
                 if cached is not None and cached[0] == version:
                     return cast("str | None", cached[1])
-                result = self._read_digest_from(connection)
+                # Each reading scope opens its own connection; the file token
+                # carries the digest from one scope to the next.
+                scope_token = _sqlite_file_token(self.location)
+                entry = (
+                    _get_stat_cache_entry(location_str, scope_token)
+                    if scope_token is not None
+                    else None
+                )
+                if entry is not None and self.key in entry.digests:
+                    result = entry.digests[self.key]
+                else:
+                    result = self._read_digest_from(connection)
+                    if scope_token is not None:
+                        _ensure_stat_cache_entry(location_str, scope_token).digests[self.key] = (
+                            result
+                        )
                 cache_map[cache_key] = (version, result)
                 return result
             result = self._read_digest_from(connection)

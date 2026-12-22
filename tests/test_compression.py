@@ -6,6 +6,7 @@ from compression.zstd import CompressionParameter
 from compression.zstd import compress as zstd_compress
 from compression.zstd import decompress as zstd_decompress
 from typing import Any
+lazy from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from rebrew.compression import (
     ZSTD_PRECOMPRESS_LEVEL,
     WireEncoding,
     precompress,
+    sidecar_matches,
 )
 
 _COMPRESSIBLE = b"<html><body>" + b"function_table_entry" * 400 + b"</body></html>"
@@ -135,3 +137,21 @@ class TestPrecompress:
         assert BROTLI_PRECOMPRESS_LEVEL == 11
         assert ZSTD_PRECOMPRESS_LEVEL == 19
         assert DEFLATE_PRECOMPRESS_LEVEL == 9
+
+
+class TestSidecarMatches:
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd", "deflate"])
+    def test_only_a_smaller_intact_sidecar_of_the_same_bytes_matches(
+        self, encoding: WireEncoding, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "page"
+        assert not sidecar_matches(path, encoding, _COMPRESSIBLE)
+        blob = precompress(_COMPRESSIBLE, encoding)
+        assert blob is not None
+        path.write_bytes(blob)
+        assert sidecar_matches(path, encoding, _COMPRESSIBLE)
+        assert not sidecar_matches(path, encoding, _COMPRESSIBLE + b"x")
+        path.write_bytes(blob[: len(blob) // 2])
+        assert not sidecar_matches(path, encoding, _COMPRESSIBLE)
+        path.write_bytes(_COMPRESSIBLE)
+        assert not sidecar_matches(path, encoding, _COMPRESSIBLE)

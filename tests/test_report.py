@@ -776,10 +776,38 @@ class TestReportPayloadShape:
         assert all(kinds[path.name] == ["none"] for path in sidecars)
         assert int.from_bytes(sidecars[0].read_bytes()[4:8], "little") == 0
         monkeypatch.setattr(report_mod, "precompress", lambda raw, encoding: None)
+        for name in kinds:
+            if not name.endswith((".gz", ".br", ".zst")):
+                (site / name).write_bytes(b"an older page")
         kinds = report_mod.generate_report(cfg, site)["kinds"]
         assert not any(path.exists() for path in sidecars)
         assert set(kinds) == {path.name for path in site.iterdir()}
         assert not any(name.endswith((".gz", ".br", ".zst")) for name in kinds)
+
+    def test_an_unchanged_page_keeps_its_sidecars_without_recompressing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.coverage import report as report_mod
+
+        _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+        monkeypatch.chdir(tmp_path)
+        cfg = load_config(tmp_path)
+        site = tmp_path / "site"
+        first = report_mod.generate_report(cfg, site)
+        files = {path.name: path.read_bytes() for path in site.iterdir()}
+        (site / "index.html.br").write_bytes(b"damaged")
+        compressed: list[str] = []
+        precompress = report_mod.precompress
+
+        def _recorded(raw: bytes, encoding: Any) -> bytes | None:
+            compressed.append(encoding)
+            return precompress(raw, encoding)
+
+        monkeypatch.setattr(report_mod, "precompress", _recorded)
+        assert report_mod.generate_report(cfg, site) == first
+        assert {path.name: path.read_bytes() for path in site.iterdir()} == files
+        assert compressed.count("br") == 1
 
     def test_regenerate_removes_pages_it_no_longer_writes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

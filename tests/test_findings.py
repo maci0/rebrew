@@ -94,3 +94,17 @@ class TestFindings:
     def test_rejects_negative_context(self, tmp_path: Path, bound: int) -> None:
         with pytest.raises(ValueError, match="non-negative"):
             find_documented_addresses(tmp_path, [1], context=bound)
+
+    def test_prefilter_agrees_with_a_scan_of_every_document(self, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        spellings = ["0xFFF", "0x1000", "0X00001ABC", "0x1abd", "0x2000", "0x10FFF", "0x0"]
+        for index, text in enumerate(spellings):
+            (docs / f"{index}.md").write_text(f"at {text} here\n")
+        for lo, window in ((0x1000, 0), (0x1ABC, 1), (0xFFF, 1), (0x1800, 0x900), (0, 0), (3, 9)):
+            hits = find_documented_addresses(tmp_path, [lo], window=window)
+            assert [hit["doc"] for hit in hits] == [
+                f"docs/{index}.md"
+                for index, text in enumerate(spellings)
+                if lo - window <= int(text, 16) <= lo + window
+            ]

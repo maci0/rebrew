@@ -1,7 +1,9 @@
 """Look up address-keyed findings in a project's documents without changing them."""
 
 import re
+lazy import io
 lazy import os
+lazy from itertools import takewhile
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -55,6 +57,13 @@ def _collect_documented_addresses(
     if offset < 0 or (limit is not None and limit < 0):
         raise ValueError("offset and limit must be non-negative")
     lo, hi = min(addresses) - window, max(addresses) + window
+    # Every in-range spelling of two equally long bounds holds their shared
+    # leading digits, so a document without them has no hit.
+    lo_hex, hi_hex = f"{max(lo, 0):x}", f"{hi:x}"
+    shared = b""
+    if len(lo_hex) == len(hi_hex):
+        same = takewhile(lambda pair: pair[0] == pair[1], zip(lo_hex, hi_hex, strict=True))
+        shared = "".join(low for low, _high in same).encode()
     if documents is not None:
         paths = documents
     else:
@@ -83,9 +92,11 @@ def _collect_documented_addresses(
     heading_match = _HEADING.match
     for document in dict.fromkeys(paths):
         path = document if document.is_absolute() else root / document
-        content = path.read_text(encoding="utf-8", errors="replace")
-        if "0x" not in content and "0X" not in content:
+        raw = path.read_bytes()
+        if shared not in raw.lower() or (b"0x" not in raw and b"0X" not in raw):
             continue
+        with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace") as stream:
+            content = stream.read()
         lines = content.splitlines()
         try:
             display = path.relative_to(root).as_posix()

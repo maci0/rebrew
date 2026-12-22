@@ -60,7 +60,10 @@ _UNKNOWN_SHOWN = 5
 
 # Each site becomes a report row. Let CPython share the field names across
 # instance dictionaries instead of allocating a new hash table per row.
-@dataclass(frozen=True)
+# Not frozen: a frozen ``__init__`` stores each field through
+# ``object.__setattr__``, a fifth of the audit when a header reaches
+# thousands of units. Treat instances as read-only.
+@dataclass
 class ContractSite:
     """One physical signature/declaration and the translation unit that sees it."""
 

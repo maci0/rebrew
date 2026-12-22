@@ -34,7 +34,7 @@ lazy import stat
 lazy import sys
 lazy import unicodedata
 lazy import warnings
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 lazy from typing import Any, Literal, NoReturn, get_args
 
@@ -1331,11 +1331,16 @@ def _compact_text(value: Any) -> str:
     return _json_text(value, indent=False)
 
 
-def json_print(data: dict[str, Any] | list[Any]) -> None:
+#: List items per :func:`_plain_json_pieces` chunk, about 8 MB of contract rows.
+_JSON_PIECE_ROWS = 20_000
+
+
+def json_print(data: dict[str, Any] | list[Any], *, plain: bool = False) -> None:
     """Print *data* as one JSON document on stdout.
 
     A bare list is a collection and is wrapped in an items envelope. The
-    document is indented on a terminal and compact otherwise.
+    document is indented on a terminal and compact otherwise. *plain* promises
+    :func:`_plain_json_text` input and only changes the encoding speed.
     """
     if isinstance(data, list):
         data = {"items": data, "total": len(data)}
@@ -1343,12 +1348,56 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     if sink is not None:
         # A captured ``--all-targets`` run: hand over the compact text, which
         # the parent splices into its envelope unchanged.
-        sink.append(_CapturedJSON(_json_text(data, indent=False)))
+        sink.append(_CapturedJSON(_json_text(data, indent=False, plain=plain)))
         return
-    _emit_json_text(_json_text(data, indent=sys.stdout.isatty()))
+    indent = sys.stdout.isatty()
+    if plain and not indent and data:
+        for piece in _plain_json_pieces(data):
+            sys.stdout.write(piece)
+        sys.stdout.write("\n")
+        return
+    _emit_json_text(_json_text(data, indent=indent, plain=plain))
 
 
-def _json_text(data: Any, *, indent: bool) -> str:
+def _plain_json_pieces(data: dict[str, Any]) -> Iterator[str]:
+    """Compact JSON text of the non-empty *data* in pieces that bound the encoded copy.
+
+    Each list value is encoded :data:`_JSON_PIECE_ROWS` items at a time. Every
+    piece is encoded on its own, through :func:`_json_text`, so one that needs
+    the ``json.dumps`` fallback leaves the text already yielded valid.
+    """
+    opener = "{"
+    for key, value in data.items():
+        yield f"{opener}{_json_text(key, indent=False)}:"
+        opener = ","
+        if type(value) is not list or not value:
+            yield _json_text(value, indent=False, plain=True)
+            continue
+        for start in range(0, len(value), _JSON_PIECE_ROWS):
+            text = _json_text(value[start : start + _JSON_PIECE_ROWS], indent=False, plain=True)
+            yield ("," if start else "[") + text[1:-1]
+        yield "]"
+    yield "}"
+
+
+def _plain_json_text(data: Any) -> str | None:
+    """Compact JSON text of *data* via ``msgspec``, or None to use ``json.dumps``.
+
+    *data* must hold only exact ``dict`` (string keys), ``list``, ``str``,
+    ``int``, ``bool`` and ``None`` values: ``msgspec`` spells floats
+    differently and accepts types ``json`` refuses. Text ``json.dumps`` would
+    escape (non-ASCII and DEL) declines.
+    """
+    import msgspec
+
+    try:
+        raw = msgspec.json.encode(data)
+    except TypeError, ValueError:
+        return None
+    return raw.decode("ascii") if raw.isascii() and b"\x7f" not in raw else None
+
+
+def _json_text(data: Any, *, indent: bool, plain: bool = False) -> str:
     """*data* as JSON text, indented or compact, via the :func:`_json_safe` fallback.
 
     ``json.dumps`` (default ``ensure_ascii=True``) rejects NaN/Inf via
@@ -1358,6 +1407,8 @@ def _json_text(data: Any, *, indent: bool) -> str:
     NaN/Inf ``null``. Compact text composes: a document's text equals its
     span inside an enclosing compact document.
     """
+    if plain and not indent and (fast := _plain_json_text(data)) is not None:
+        return fast
     try:
         text = _dumps(data, indent)
         if "\\ud" in text:
@@ -1457,10 +1508,15 @@ def report_scalar_text(value: Any) -> str:
     return untrusted_text(str(value))
 
 
-def print_report(report: dict[str, Any] | list[Any], *, json_output: bool) -> None:
-    """Print *report* as JSON when *json_output*, else as console text."""
+def print_report(
+    report: dict[str, Any] | list[Any], *, json_output: bool, plain: bool = False
+) -> None:
+    """Print *report* as JSON when *json_output*, else as console text.
+
+    *plain* is passed to :func:`json_print`.
+    """
     if json_output:
-        json_print(report)
+        json_print(report, plain=plain)
     else:
         console.print("\n".join(_report_text_lines(report)), markup=False)
 

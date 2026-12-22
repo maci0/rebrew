@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Literal
 lazy import gzip
 lazy import zlib
+lazy from pathlib import Path
 
 #: Max effort for build-once static assets.  The dashboard's per-request
 #: bodies are cheaper by design and keep their own levels.
@@ -65,6 +66,30 @@ def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
     return compressed if len(compressed) < len(raw) else None
 
 
+def sidecar_matches(path: Path, encoding: WireEncoding, raw: bytes) -> bool:
+    """Whether *path* already holds a smaller *encoding* of *raw*.
+
+    Decoding costs about a hundredth of the max-effort encode it spares.
+    """
+    try:
+        blob = path.read_bytes()
+        if len(blob) >= len(raw):
+            return False
+        if encoding == "zstd":
+            from compression import zstd
+
+            return zstd.decompress(blob) == raw
+        if encoding == "br":
+            import brotli
+
+            return bool(brotli.decompress(blob) == raw)
+        if encoding == "gzip":
+            return gzip.decompress(blob) == raw
+        return zlib.decompress(blob, wbits=-15) == raw
+    except Exception:  # each codec raises its own error type for a damaged sidecar
+        return False
+
+
 __all__ = [
     "BROTLI_PRECOMPRESS_LEVEL",
     "DEFLATE_PRECOMPRESS_LEVEL",
@@ -72,4 +97,5 @@ __all__ = [
     "ZSTD_PRECOMPRESS_LEVEL",
     "WireEncoding",
     "precompress",
+    "sidecar_matches",
 ]

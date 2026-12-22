@@ -534,7 +534,8 @@ def contracts_cmd(
         report = audit_contracts(cfg, name=name, use_image_headers=image_headers)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    print_report(report, json_output=json_output)
+    # The default report repeats every header declaration per including unit.
+    print_report(report, json_output=json_output, plain=True)
     if report["unknown"] or any(f["severity"] == "error" for f in report["findings"]):
         raise typer.Exit(code=EXIT_MISMATCH)
 

@@ -224,6 +224,28 @@ class TestBackendContract:
         with pytest.raises(MetadataStorageError, match="unsupported metadata schema"):
             store.read("test")
 
+    @pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+    def test_digest_is_the_utf8_hash_in_every_database_encoding(
+        self, tmp_path: Path, encoding: str
+    ) -> None:
+        from rebrew.metadata.sqlite import _LEGACY_DDL, reading
+
+        text = "format = 3\n# caf\u00e9 \U0001f600\n"
+        path = tmp_path / DATABASE_FILENAME
+        with sqlite3.connect(path) as connection:
+            connection.execute(f'PRAGMA encoding = "{encoding}"')
+            connection.execute("PRAGMA user_version = 1")
+            connection.execute(_LEGACY_DDL)
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, ?)",
+                ("rebrew-functions.toml", text),
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        expected = hashlib.sha256(text.encode()).hexdigest()
+        for _scope in range(2):
+            with reading():
+                assert store.digest() == expected
+
     def test_legacy_schema_upgrade_keeps_every_row(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import _LEGACY_DDL
 
