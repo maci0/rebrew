@@ -1,7 +1,7 @@
 ## [Unreleased]
 
 - **Fix:** `toolchain check-updates` reports a profile named after its pinned commit (`ack-6.2-7afa32a-linux386`, `retro68-16.0.0-0cbd3cb-m68k`) as `static (snapshot named by its commit)`. It read `DRIFTED` as soon as upstream moved, and no re-pin could clear it without falsifying the name
-- **Changed:** the vendored recompile-toolchains manifest is release 1.23.1 (was 1.21.0). Turbo C 1.0, Turbo C++ 1.0, Microsoft C 3.0 to 5.0 and QuickC 1.0, 2.0 and 2.51 download a newer commit of the same archive with byte-identical compilers
+- **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.23.1 (was 1.21.0): `TOOLCHAINS_RELEASE` is `1.23.1` and `TOOLCHAINS_MANIFEST_SHA256` is `5ed84d49e5cf5f7a453a140a4e0a704b08cd3634ee3cc6ea98e3199afa0ce053`. A caller that pins either value updates it. Turbo C 1.0, Turbo C++ 1.0, Microsoft C 3.0 to 5.0 and QuickC 1.0, 2.0 and 2.51 download a newer commit of the same archive with byte-identical compilers
 
 ## [6.182.0] - 2026-12-22
 
