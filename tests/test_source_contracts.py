@@ -497,19 +497,53 @@ class TestAdversarialContracts:
         (cfg.reversed_dir / "user.c").write_text("int wrapper(void) { return 0; }\n")
         reads: list[int] = []
 
-        class _ObservedSite(contracts.ContractSite):
+        class _ObservedRow(dict[str, Any]):
             @override
-            def __getattribute__(self, name: str) -> Any:
-                value = super().__getattribute__(name)
+            def __getitem__(self, name: str) -> Any:
+                value = super().__getitem__(name)
                 if name == "start":
                     reads.append(value)
                 return value
 
-        monkeypatch.setattr(contracts, "ContractSite", _ObservedSite)
+        in_context = contracts._in_context
+        monkeypatch.setattr(
+            contracts,
+            "_in_context",
+            lambda rows, context: [_ObservedRow(row) for row in in_context(rows, context)],
+        )
         report = audit_contracts(cfg, name="queue")
         assert not report["findings"]
         assert len(report["sites"]) == count * 2
-        assert sorted(reads) == sorted(row["start"] for row in report["sites"])
+        observed = sorted(reads)
+        assert observed == sorted(row["start"] for row in report["sites"])
+
+    def test_a_second_audit_reads_the_stored_facts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.cache_scope import PERSISTENT_CACHES
+        from rebrew.source import contracts
+
+        cfg = _project(tmp_path)
+        (cfg.reversed_dir / "api.h").write_text(
+            "typedef unsigned int id_t;\ntypedef int (*handler)(id_t id);\n"
+            "int queue(id_t id);\nvoid install(handler callback);\nextern id_t last;\n"
+        )
+        (cfg.reversed_dir / "broken.c").write_text('#include "api.h"\nint broken(id_t id {\n')
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+        expected = {name: audit_contracts(cfg, name=name) for name in (None, "queue")}
+        assert expected[None]["unknown"] and expected[None]["calls"] and expected["queue"]["sites"]
+        token = PERSISTENT_CACHES.set(True)
+        try:
+            assert {name: audit_contracts(cfg, name=name) for name in expected} == expected
+
+            def _unexpected(*_args: object) -> None:
+                raise AssertionError("parsed again")
+
+            monkeypatch.setattr(contracts, "_syntax_facts", _unexpected)
+            monkeypatch.setattr(contracts, "_declaration_facts", _unexpected)
+            assert {name: audit_contracts(cfg, name=name) for name in expected} == expected
+        finally:
+            PERSISTENT_CACHES.reset(token)
 
     def test_conflicting_same_tu_linkage_is_reported(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
