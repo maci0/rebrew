@@ -1189,6 +1189,7 @@ class TestResolveSourceArg:
             return real(path, **kw)  # type: ignore[arg-type]
 
         monkeypatch.setattr(cli_mod, "read_source_bindings", _boom)
+        monkeypatch.setattr("rebrew.metadata.bindings.iter_source_bindings", _refuse_batch)
         with caplog.at_level(logging.WARNING, logger="rebrew.cli"):
             result = resolve_source_arg(self._cfg(tmp_path), "0x1000")
         assert any("during source resolution" in r.message for r in caplog.records)
@@ -1222,9 +1223,52 @@ class TestResolveSourceArg:
             return real(path, **kw)  # type: ignore[arg-type]
 
         monkeypatch.setattr(cli_mod, "read_source_bindings", _boom)
+        monkeypatch.setattr("rebrew.metadata.bindings.iter_source_bindings", _refuse_batch)
         with caplog.at_level(logging.WARNING, logger="rebrew.cli"):
             resolve_source_arg(self._cfg(tmp_path), "f")
         assert any("during source resolution" in r.message for r in caplog.records)
+
+
+def _refuse_batch(*_args: object, **_options: object) -> object:
+    """A batch read that one source refused, so each source is read on its own."""
+    raise ValueError("refused source")
+
+
+class TestResolveSourceIdentity:
+    """Identity lookups read the sources as one batch and answer as single reads do."""
+
+    @pytest.mark.parametrize("argument", ["renamed", "_renamed", "0x1000", "0x3000", "absent"])
+    @pytest.mark.parametrize("refused", [False, True])
+    def test_batch_and_single_reads_agree(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        argument: str,
+        refused: bool,
+    ) -> None:
+        for name, va, function in (("one", 0x1000, "f"), ("two", 0x2000, "renamed")):
+            write_source(
+                tmp_path / f"{name}.c",
+                f"/* ADDRESS: GAME 0x{va:x} */\nint {function}(void) {{ return 0; }}\n",
+                encoding="utf-8",
+                metadata_fields={f"GAME.0x{va:x}": {"kind": "FUNCTION"}},
+            )
+        (tmp_path / "anchored.c").write_text(
+            "/* ADDRESS: GAME 0x3000 */\nint g(void) { return 0; }\n", encoding="utf-8"
+        )
+        if refused:
+            (tmp_path / "zz.c").write_text("// STATUS: EXACT\nint z(void);\n", encoding="utf-8")
+        cfg = TestResolveSourceArg()._cfg(tmp_path)
+        found = resolve_source_arg(cfg, argument)
+        monkeypatch.setattr("rebrew.metadata.bindings.iter_source_bindings", _refuse_batch)
+        assert found == resolve_source_arg(cfg, argument)
+        expected = {
+            "renamed": "two.c",
+            "_renamed": "two.c",
+            "0x1000": "one.c",
+            "0x3000": "anchored.c",
+        }
+        assert found.name == expected.get(argument, argument)
 
 
 class TestSelectAnnotation:

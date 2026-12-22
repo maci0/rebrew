@@ -2881,12 +2881,20 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                 candidate = resolved_path(src_path / bound.filepath)
                 if candidate.is_file():
                     return candidate
-        for src in sources:
+        inventory = _source_identities(cfg, sources, metadata_root, _func_entries)
+        if inventory is not None:
+            for src, annos in inventory:
+                if any(a.va == va_int for a in annos):
+                    return src
+            sources_left: list[Path] = []
+        else:
+            sources_left = sources
+        for src in sources_left:
             try:
                 annos = read_source_bindings(
                     src,
                     target_name=tm,
-                    metadata_dir=cfg.metadata_dir,
+                    metadata_dir=metadata_root,
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
                     data_entries=_data_entries,
@@ -2927,6 +2935,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     _stem: Path | None = None
     _under: Path | None = None
     is_posix = os.sep == "/"
+    src_prefix = f"{str(src_dir).rstrip('/')}/"
     for src in sources:
         if _path is None:
             src_str = str(src)
@@ -2934,17 +2943,19 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                 _path = src
                 break
             # Outside the source root: only the full path spellings apply.
-            try:
-                _rel = src.relative_to(src_dir)
-            except ValueError, TypeError:
-                pass
-            else:
-                rel_str = str(_rel)
-                if _nfc(rel_str) == arg_norm or (
-                    not is_posix and _nfc(_rel.as_posix()) == arg_norm
-                ):
+            if is_posix:
+                if src_str.startswith(src_prefix) and _nfc(src_str[len(src_prefix) :]) == arg_norm:
                     _path = src
                     break
+            else:
+                try:
+                    _rel = src.relative_to(src_dir)
+                except ValueError, TypeError:
+                    pass
+                else:
+                    if arg_norm in (_nfc(str(_rel)), _nfc(_rel.as_posix())):
+                        _path = src
+                        break
         if _name is None and _nfc(src.name) in (arg_norm, arg_name):
             _name = src
         if _stem is None or _under is None:
@@ -2970,12 +2981,24 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
             _func_entries = _lm2(metadata_root, deepcopy=False)
             if _data_entries is None:
                 _data_entries = _ld2(metadata_root, deepcopy=False)
+
+        def _named(annos: list[SourceBinding]) -> bool:
+            return any(
+                name and fold_ident(name.strip()) == want
+                for ann in annos
+                if ann.is_function
+                for name in (ann.name, ann.symbol, c_name_from_symbol(ann.symbol))
+            )
+
+        inventory = _source_identities(cfg, sources, metadata_root, _func_entries)
+        if inventory is not None:
+            return next((src for src, annos in inventory if _named(annos)), p)
         for src in sources:
             try:
                 annos = read_source_bindings(
                     src,
                     target_name=tm,
-                    metadata_dir=getattr(cfg, "metadata_dir", None),
+                    metadata_dir=metadata_root,
                     project_root=getattr(cfg, "root", None),
                     function_entries=_func_entries,
                     data_entries=_data_entries,
@@ -2989,14 +3012,35 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     exc_info=True,
                 )
                 continue
-            for ann in annos:
-                if not ann.is_function:
-                    continue
-                names = (ann.name, ann.symbol, c_name_from_symbol(ann.symbol))
-                if any(name and fold_ident(name.strip()) == want for name in names):
-                    return src
+            if _named(annos):
+                return src
 
     return p
+
+
+def _source_identities(
+    cfg: ProjectConfig,
+    sources: list[Path],
+    metadata_dir: Path | None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None,
+) -> list[tuple[Path, list[SourceBinding]]] | None:
+    """Stored and anchored identities of *sources* in order, or None when one is refused.
+
+    The caller then reads file by file, naming each source it skips.
+    """
+    from rebrew.metadata.bindings import iter_source_bindings
+
+    try:
+        return iter_source_bindings(
+            sources,
+            target=target_module(cfg),
+            metadata_dir=metadata_dir,
+            project_root=getattr(cfg, "root", None),
+            inventory_only=True,
+            function_entries=function_entries,
+        )
+    except Exception:  # the per-file read reports it
+        return None
 
 
 def require_source_arg(cfg: ProjectConfig, source_arg: str, *, json_mode: bool = False) -> Path:
