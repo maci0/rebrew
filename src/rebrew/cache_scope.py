@@ -6,6 +6,11 @@ nothing outside the project.
 """
 
 from contextvars import ContextVar
+lazy from collections.abc import Callable
 
 #: Whether facts derived from binaries and sources may persist for this user.
 PERSISTENT_CACHES = ContextVar("rebrew_persistent_caches", default=False)
+
+#: Called once when the command ends, also after an error: writers of facts
+#: that whole-command readers collected (:func:`rebrew.fact_cache.command_facts`).
+AT_COMMAND_END: list[Callable[[], None]] = []

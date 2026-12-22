@@ -1,14 +1,22 @@
 """Persistent per-source fact cache: reuse, invalidation, and command scope."""
 
+import json
+import struct
+from pathlib import Path
 from typing import Any
 lazy from collections.abc import Iterator
-lazy from pathlib import Path
 
 import pytest
 
-from rebrew import fact_cache
-from rebrew.cache_scope import PERSISTENT_CACHES
+from rebrew import cu_map, fact_cache
+from rebrew.binary import analyze, discover, similarity
+from rebrew.cache_scope import AT_COMMAND_END, PERSISTENT_CACHES
 from rebrew.fact_cache import FactCache
+from rebrew.formats.binary_loader import load_binary
+from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+from rebrew.metadata import anchors
+
+_IMAGE = Path(__file__).parent / "fixtures/coverage/reloc-worker-reference.exe"
 
 
 @pytest.fixture
@@ -104,3 +112,123 @@ class TestFactCache:
         _run(tmp_path, [b"a", b"b", b"c"])
         _run(tmp_path, [b"d"])
         assert len(_run(tmp_path, [b"a", b"b", b"c", b"d"])[1]) == 2
+
+    def test_command_facts_are_one_cache_saved_at_command_end(
+        self, tmp_path: Path, cache_files: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        facts = fact_cache.command_facts("anchors")
+        assert fact_cache.command_facts("anchors") is facts
+        facts.get(b"a", list)
+        assert not cache_files.exists()
+        while AT_COMMAND_END:
+            AT_COMMAND_END.pop()()
+        assert len(list(cache_files.iterdir())) == 1
+        assert fact_cache.command_facts("anchors") is not facts
+        AT_COMMAND_END.pop()()
+
+    def test_stored_anchors_equal_parsed_ones(
+        self, tmp_path: Path, cache_files: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(anchors, "_ANCHOR_FACTS_MIN_PARSES", 0)
+        sources = [
+            "/* ADDRESS: GAME 0x1000 */\nint f(void) { return 0; }\n",
+            "/* ADDRESS: GAME 0x2000 */\n/* ADDRESS: DEMO 0x3000 */\nint table[4] = {1};\n",
+            "/* no ADDRESS: here */\nint none;\n",
+        ]
+        cold = [anchors.parse_address_anchors(source) for source in sources]
+        AT_COMMAND_END.pop()()
+        anchors.clear_anchor_cache()
+
+        def _unexpected(*_args: object) -> None:
+            raise AssertionError("parsed again")
+
+        monkeypatch.setattr(anchors, "_parse_address_anchors", _unexpected)
+        assert [anchors.parse_address_anchors(source) for source in sources] == cold
+        AT_COMMAND_END.pop()()
+        assert cold[0] and cold[1]
+
+    def test_facts_without_a_stored_form_are_returned(
+        self, tmp_path: Path, cache_files: Path
+    ) -> None:
+        for fact in (None, "\udcff"):
+            with FactCache(tmp_path, "kind") as facts:
+                assert facts.get(b"a", lambda fact=fact: fact) == fact
+        assert not cache_files.exists()
+
+
+def _run_commands_end() -> None:
+    while AT_COMMAND_END:
+        AT_COMMAND_END.pop()()
+
+
+class TestImageFacts:
+    """Whole-image readers answer a second command from the stored facts."""
+
+    @pytest.fixture
+    def second_command(
+        self, tmp_path: Path, cache_files: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Iterator[Any]:
+        monkeypatch.chdir(tmp_path)
+
+        def _check(read: Any, module: Any, scanner: str) -> None:
+            stored = PERSISTENT_CACHES.set(False)
+            expected = read()
+            PERSISTENT_CACHES.reset(stored)
+            assert expected
+            assert read() == expected
+            _run_commands_end()
+
+            def _unexpected(*_args: Any, **_kwargs: Any) -> None:
+                raise AssertionError("scanned again")
+
+            monkeypatch.setattr(module, scanner, _unexpected)
+            assert read() == expected
+
+        yield _check
+        _run_commands_end()
+
+    def test_function_starts(self, second_command: Any) -> None:
+        second_command(
+            lambda: discover._discover_capstone_sweep(_IMAGE), discover, "_capstone_sweep"
+        )
+
+    def test_refined_extents(self, second_command: Any) -> None:
+        info = load_binary(_IMAGE)
+        starts = discover._capstone_sweep(_IMAGE)
+        second_command(
+            lambda: discover._refined(info, starts, frozenset(), frozenset()),
+            discover,
+            "_validate_and_refine",
+        )
+
+    def test_float_constants(self, second_command: Any) -> None:
+        code = b"\xd9\x05" + struct.pack("<I", 0x402000) + b"\xc3"
+        data = code.ljust(16, b"\x90") + struct.pack("<f", 1.5) + bytes(12)
+        sections = {
+            ".text": SectionInfo(".text", 0x401000, 16, 0, 16, True),
+            ".rdata": SectionInfo(".rdata", 0x402000, 16, 16, 16, False),
+        }
+        info = BinaryInfo(Path("image"), "pe", "x86_32", "little", sections=sections, _data=data)
+        second_command(lambda: analyze._collect_float_consts(info), analyze, "_scan_float_consts")
+
+    def test_call_targets(self, second_command: Any) -> None:
+        code = b"\xe8\x05\x00\x00\x00\xc3".ljust(10, b"\x90") + b"\xc3"
+        sections = {".text": SectionInfo(".text", 0x1000, len(code), 0, len(code), True)}
+        info = BinaryInfo(Path("image"), "pe", "x86_32", "little", sections=sections, _data=code)
+        registry: Any = {0x1000: {"canonical_size": 6}, 0x100A: {"canonical_size": 1}}
+        second_command(
+            lambda: cu_map.scan_call_targets(info, registry, None), cu_map, "_scan_call_targets"
+        )
+
+    def test_similarity_signatures(self, tmp_path: Path, second_command: Any) -> None:
+        listing = tmp_path / "function_structure.json"
+        listing.write_text(
+            json.dumps([{"va": 0x401000 + 32 * i, "size": 32, "name": f"f{i}"} for i in range(4)])
+        )
+        second_command(
+            lambda: similarity._load_side(_IMAGE, listing, "CS_ARCH_X86", "CS_MODE_32"),
+            similarity,
+            "disasm_signature",
+        )

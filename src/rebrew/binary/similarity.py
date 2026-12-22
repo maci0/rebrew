@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 lazy import math
+lazy from functools import partial
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any
 
@@ -61,6 +62,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.compare.similar import MAX_SAFE_INT, clean_count, disasm_signature
 lazy from rebrew.config import inventory_path_for
+lazy from rebrew.fact_cache import FactCache
 
 log = logging.getLogger(__name__)
 
@@ -565,6 +567,13 @@ def aggregate_similarity(
     }
 
 
+def _signature_modules() -> tuple[str, str]:
+    """Source files whose change alters a :func:`disasm_signature` result."""
+    from rebrew.matcher.scoring import get_cs
+
+    return clean_count.__code__.co_filename, get_cs.__code__.co_filename
+
+
 def _load_side(
     binary: Path,
     func_list: Path | None,
@@ -592,6 +601,7 @@ def _load_side(
     skipped: list[int] = []
     expected = 0
     image = None
+    facts = FactCache(binary, "signatures", *_signature_modules())
     for f in funcs:
         va = f.get("va")
         size = try_parse_int(f.get("size", 0) or 0) or 0
@@ -611,7 +621,10 @@ def _load_side(
         if not code:
             skipped.append(va)
             continue
-        sig = disasm_signature(code, va, cs_arch, cs_mode)
+        sig = facts.get(
+            f"{cs_arch}:{cs_mode}:{va}:".encode() + code,
+            partial(disasm_signature, code, va, cs_arch, cs_mode),
+        )
         if sig is None:
             # Undecodable bytes are as unreadable as a failed extract:
             # keeping the row with signature=None lets aggregate_similarity
@@ -619,6 +632,7 @@ def _load_side(
             skipped.append(va)
             continue
         out.append({"va": va, "size": size, "name": str(f.get("name", "")), "signature": sig})
+    facts.save()
     if skipped:
         sample = ", ".join(f"{va:#x}" for va in skipped[:10])
         if len(skipped) > 10:

@@ -6,7 +6,7 @@ import functools
 import re
 import threading
 from collections import Counter, OrderedDict
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 lazy from string import Template
 lazy from typing import Any
 
@@ -281,6 +281,10 @@ _ANCHOR_CACHE_CHARS = 0
 _ANCHOR_CACHE_MAX_CHARS = 32 * 1024 * 1024
 _ANCHOR_CACHE_MAX_ENTRIES = 8192
 _ANCHOR_LOCK = threading.RLock()
+#: Parses this process ran before it consults the stored facts: opening them
+#: costs about 40 parses, so a command reading a few sources never does.
+_ANCHOR_FACTS_MIN_PARSES = 40
+_ANCHOR_PARSES = 0
 
 
 def clear_anchor_cache() -> None:
@@ -313,7 +317,7 @@ def parse_address_anchors(
         if cached is not None:
             _ANCHOR_CACHE.move_to_end(key)
             return list(cached)
-    result = _parse_address_anchors(source, syntax)
+    result = _persisted_anchors(source, syntax)
     _refuse_same_module_stack(result)
     if len(source) <= _ANCHOR_CACHE_MAX_CHARS:
         with _ANCHOR_LOCK:
@@ -327,6 +331,22 @@ def parse_address_anchors(
                     evicted, _ = _ANCHOR_CACHE.popitem(last=False)
                     _ANCHOR_CACHE_CHARS -= len(evicted[0])
     return list(result)
+
+
+def _persisted_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
+    """:func:`_parse_address_anchors` through the command's stored facts."""
+    global _ANCHOR_PARSES
+    if _ANCHOR_PARSES < _ANCHOR_FACTS_MIN_PARSES:
+        _ANCHOR_PARSES += 1
+        return _parse_address_anchors(source, syntax)
+    from rebrew.fact_cache import command_facts
+    from rebrew.metadata import pascal
+
+    key = f"{syntax.style}\0{syntax.regex}\0{source}".encode("utf-8", errors="surrogateescape")
+    rows = command_facts("anchors", __file__, pascal.__file__).get(
+        key, lambda: [astuple(anchor) for anchor in _parse_address_anchors(source, syntax)]
+    )
+    return [AddressAnchor(*row) for row in rows]
 
 
 def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:

@@ -2031,6 +2031,11 @@ def _defined_globals_in_text(text: str) -> list[str]:
     return [analyzed[0] for _, _, analyzed, _ in _iter_file_scope_vars(text, init=True)]
 
 
+def _global_definitions(text: str) -> tuple[list[str], dict[str, tuple[int, int, str, str]]]:
+    """:func:`_defined_globals_in_text` and :func:`_definitions_in_text` of *text*."""
+    return _defined_globals_in_text(text), _definitions_in_text(text)
+
+
 def _find_definition(text: str, name: str) -> tuple[int, int, str, str] | None:
     """(start, end, type, size_suffix) of *name*'s initialized definition in *text*, or None."""
     if name not in text:
@@ -2241,10 +2246,17 @@ def fix_ownership(
     # The scan decides every later edit, so an unreadable TU fails here and
     # writes nothing.
     source_text = dict(_read_sources_or_fail(files))
-    for f, text in source_text.items():
-        for defined in _defined_globals_in_text(text):
-            if defined in toml and defined not in owner:
-                owner[defined] = f
+    definitions_by_tu: dict[Path, dict[str, tuple[int, int, str, str]]] = {}
+    with FactCache(root, "global-definitions", __file__) as facts:
+        for f, text in source_text.items():
+            defined_names, definitions = facts.get(
+                text.encode("utf-8", errors="surrogateescape"),
+                partial(_global_definitions, text),
+            )
+            definitions_by_tu[f] = definitions
+            for defined in defined_names:
+                if defined in toml and defined not in owner:
+                    owner[defined] = f
     original_owner = dict(owner)
 
     tu_files = [_obj_to_source(obj, root, src_dir) for obj in link_objects(root, build_target)]
@@ -2274,11 +2286,6 @@ def fix_ownership(
 
     removals: dict[Path, list[str]] = defaultdict(list)
     additions: dict[Path, list[tuple[str, str, bool]]] = defaultdict(list)
-    # One parse per unit serves every lookup below (owner TU and, for a
-    # moved definition, the destination TU), instead of re-parsing per name.
-    definitions_by_tu: dict[Path, dict[str, tuple[int, int, str, str]]] = {
-        path: _definitions_in_text(text) for path, text in source_text.items()
-    }
     for name, (addr, typ, recorded) in sorted(toml.items(), key=lambda kv: kv[1][0]):
         cur = original_owner.get(name)
         tu = new_owner.get(name) or cur

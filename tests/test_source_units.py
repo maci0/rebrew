@@ -174,3 +174,28 @@ def test_a_path_like_string_does_not_backtrack() -> None:
 
     code = "from rebrew.source.units import _SOURCE_PATH\nassert not _SOURCE_PATH.fullmatch('a/' * 40 + 'x')\n"
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+def test_stored_window_references_repeat_the_first_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.cache_scope import PERSISTENT_CACHES
+    from rebrew.source import units
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    code = b"\x68" + struct.pack("<I", 0x402020) + b"\xc3"
+    info = _image(tmp_path, code + b"\x90" * 10)
+    functions = [{"va": 0x401000, "size": 6}, {"va": 0x401006, "size": 10}]
+    expected = source_unit_evidence(info, functions)
+    assert expected["refused"] and any(path["references"] for path in expected["paths"])
+    token = PERSISTENT_CACHES.set(True)
+    try:
+        assert source_unit_evidence(info, functions) == expected
+
+        def _unexpected(*_args: object) -> None:
+            raise AssertionError("scanned again")
+
+        monkeypatch.setattr(units, "_window_references", _unexpected)
+        assert source_unit_evidence(info, functions) == expected
+    finally:
+        PERSISTENT_CACHES.reset(token)

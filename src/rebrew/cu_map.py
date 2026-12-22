@@ -24,6 +24,7 @@ lazy from typing import Any
 
 lazy from rebrew.binary.analysis import DIRECT_CALL_MNEMONICS, direct_call_target
 lazy from rebrew.binary.sections import is_all_padding
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.catalog import (
     RegistryEntry,
     build_function_registry,
@@ -31,6 +32,7 @@ lazy from rebrew.catalog import (
 )
 lazy from rebrew.catalog.registry import JumpTableProbe
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     extract_bytes_at_va,
@@ -285,7 +287,30 @@ def scan_call_targets(
     count; register-indirect calls do not.
 
     Returns ``{caller_va: {callee_vas}}`` for callees present in the registry.
+    A command keeps the result per image and inventory.
     """
+    if not PERSISTENT_CACHES.get():
+        return _scan_call_targets(info, registry, cfg)
+    extents = [(va, str(entry.get("canonical_size", 0))) for va, entry in registry.items()]
+    disassembler = [cfg.capstone_arch, cfg.capstone_mode] if cfg is not None else None
+    key = image_key(info, disassembler, extents)
+    decoders = (direct_call_target, extract_bytes_at_va)
+    modules = (function.__code__.co_filename for function in decoders)
+    facts = command_facts("call-targets", __file__, *modules)
+    stored = facts.get(
+        key,
+        lambda: [
+            [va, sorted(targets)] for va, targets in _scan_call_targets(info, registry, cfg).items()
+        ],
+    )
+    return {va: set(targets) for va, targets in stored}
+
+
+def _scan_call_targets(
+    info: BinaryInfo,
+    registry: dict[int, RegistryEntry],
+    cfg: ProjectConfig | None,
+) -> dict[int, set[int]]:
     if cfg is not None:
         arch = cfg.capstone_arch
         mode = cfg.capstone_mode

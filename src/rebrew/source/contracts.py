@@ -741,11 +741,17 @@ def audit_contracts(
     """Audit contracts, optionally resolving SDK includes from admitted compiler images."""
 
     from rebrew.compiler.image_headers import ImageHeaders
+    from rebrew.metadata.document import pause_cyclic_gc, resume_cyclic_gc
 
     with ImageHeaders() if use_image_headers else nullcontext() as headers:
-        report = _audit_contracts(
-            cfg, name=name, selected_sources=selected_sources, image_headers=headers
-        )
+        # The audit keeps every row it builds, so a collection frees nothing.
+        pause_cyclic_gc()
+        try:
+            report = _audit_contracts(
+                cfg, name=name, selected_sources=selected_sources, image_headers=headers
+            )
+        finally:
+            resume_cyclic_gc()
         if headers is not None:
             headers.verify()
             report["compiler_images"] = headers.image_ids()

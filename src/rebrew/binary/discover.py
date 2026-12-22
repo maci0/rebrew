@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import bisect
+lazy import hashlib
 lazy import itertools
 lazy import re
 lazy import struct
@@ -64,7 +65,10 @@ lazy from rebrew.binary.analysis import (
     iter_decoded,
     x86_multibyte_nop_len,
 )
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
+lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import lief, load_binary
+lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.utils import (
     argv_operand,
@@ -200,10 +204,24 @@ def _discover_rizin_aap(binary: Path) -> list[tuple[int, int, str]]:
     return _rizin_functions(binary, ["aa", "aap"])
 
 
+def _sweep_modules() -> tuple[str, ...]:
+    """Source files whose change alters a sweep or refine result."""
+    return __file__, _analysis.__file__, load_binary.__code__.co_filename
+
+
 def _discover_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     """Packaged discoverer: capstone linear sweep (sizes unvalidated)."""
+
+    def sweep() -> list[tuple[int, int, str]] | None:
+        # A failed load warns on every run, so only a found start is stored.
+        return _capstone_sweep(binary) or None
+
     try:
-        return _capstone_sweep(binary)
+        if not PERSISTENT_CACHES.get():
+            return _capstone_sweep(binary)
+        facts = command_facts("function-starts", *_sweep_modules())
+        key = b"sweep\0" + hashlib.sha256(read_binary_capped(binary)).digest()
+        return [(va, size, name) for va, size, name in facts.get(key, sweep) or ()]
     except Exception as exc:
         # A fallback source's absence must not be silent; without it,
         # rizin-derived sizes go unvalidated.
@@ -851,6 +869,30 @@ def _code_limit_for(
     return None
 
 
+def _refined(
+    info: Any,
+    funcs: list[tuple[int, int, str]],
+    vouched: frozenset[int],
+    thunks: frozenset[int],
+) -> list[tuple[int, int, str]]:
+    """:func:`_validate_and_refine`, kept per image and candidate list.
+
+    A verbose run always refines, because refining logs each recovered start.
+    """
+    refined: list[tuple[int, int, str]] = []
+
+    def refine() -> list[tuple[int, int, str]] | None:
+        refined[:] = _validate_and_refine(info, funcs, vouched=vouched, thunks=thunks)
+        return None if _prologue_read_failed else refined
+
+    if not PERSISTENT_CACHES.get() or logger.isEnabledFor(logging.INFO):
+        refine()
+        return refined
+    key = image_key(info, funcs, sorted(vouched), sorted(thunks))
+    stored = command_facts("function-starts", *_sweep_modules()).get(key, refine)
+    return refined if stored is None else [(va, size, name) for va, size, name in stored]
+
+
 def _validate_and_refine(
     info: Any,
     funcs: list[tuple[int, int, str]],
@@ -1309,9 +1351,7 @@ def _merge_discovered(
     info = None
     try:
         info = load_binary(binary)
-        funcs = _validate_and_refine(
-            info, funcs, vouched=frozenset(unwind) | frozenset(symbols), thunks=thunks
-        )
+        funcs = _refined(info, funcs, frozenset(unwind) | frozenset(symbols), thunks)
     except PaddingReadError:
         # A failed padding read used to select the full gap and swallow starts
         # between ret and the next candidate; refuse instead of shipping that.

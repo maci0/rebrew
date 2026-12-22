@@ -2,6 +2,8 @@
 
 import re
 lazy import hashlib
+lazy from collections.abc import Container
+lazy from functools import partial
 lazy from operator import itemgetter
 lazy from typing import Any
 
@@ -28,6 +30,7 @@ lazy from rebrew.binary.analysis import (
 )
 lazy from rebrew.catalog import cached_function_by_va
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.fact_cache import FactCache, image_key
 lazy from rebrew.formats.binary_loader import (
     extract_bytes_at_va,
     function_extent_from_bytes,
@@ -56,6 +59,37 @@ _SOURCE_PATH = re.compile(
     r"(?<![^\r\n\x00<>\"|?*])[^\r\n\x00<>\"|?*]+[/\\][^/\\\r\n\x00<>\"|?*]+\.(?:c|cc|cpp|cxx|pas|asm|s)",
     re.IGNORECASE,
 )
+
+
+def _window_references(
+    info: BinaryInfo, raw: bytes, va: int, current: bool, strings: Container[int]
+) -> dict[str, Any]:
+    """References of one bounded window to *strings*, or the reason it is refused."""
+    extent = function_extent_from_bytes(info, raw, va, with_kind=True)
+    if not isinstance(extent, tuple):
+        return {"refused": "no native terminator"}
+    scan_size, kind = extent
+    if current and info.arch in {"x86_32", "x86_64"}:
+        try:
+            decoded, refs = reachable_code(info, va, len(raw))
+        except ValueError as exc:
+            return {"refused": str(exc)}
+        scan_size = len(raw)
+    elif strings:
+        decoded, refs = [], data_references(info, va, scan_size)
+    else:
+        return {"references": []}
+    references = [ref for ref in refs if ref.to_va in strings]
+    if references and not decoded:
+        decoded = iter_instructions(info, va, scan_size)
+    instructions = {i.va: instruction_text(i) for i in decoded} if references else {}
+    return {
+        "kind": kind,
+        "scan_size": scan_size,
+        "references": [
+            [ref.from_va, ref.to_va, ref.kind, instructions.get(ref.from_va)] for ref in references
+        ],
+    }
 
 
 def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -95,12 +129,15 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
     has_strings = bool(strings)
     refused_append = refused.append
     extract_fn = extract_bytes_at_va
-    extent_fn = function_extent_from_bytes
     matched_statuses = MATCHED_STATUSES
     sha256_fn = hashlib.sha256
     int_type = int
     str_type = str
-    is_x86 = info.arch in {"x86_32", "x86_64"}
+    # A window's references depend on the image and its layout alone.
+    image = sha256_fn(image_key(info)).hexdigest()
+    decoders = (reachable_code, function_extent_from_bytes)
+    modules = (function.__code__.co_filename for function in decoders)
+    facts = FactCache(info.path, "unit-references", __file__, *modules)
     for index, (va, function) in enumerate(ordered):
         if va < 0:
             refused_append({"function_va": va, "reason": "no bounded extent"})
@@ -128,14 +165,7 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
         if not raw:
             refused_append({"function_va": va, "reason": "no mapped bytes"})
             continue
-        extent = extent_fn(info, raw, va, with_kind=True)
-        if not isinstance(extent, tuple):
-            refused_append({"function_va": va, "reason": "no native terminator"})
-            continue
-        scan_size, kind = extent
         raw_status = function.get("status")
-        if not has_strings and raw_status not in matched_statuses:
-            continue
         current = False
         if raw_status in matched_statuses:
             receipt = function.get("verification")
@@ -151,44 +181,38 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
                     )
                 ):
                     current = receipt.get("reference_hash") == sha256_fn(raw).hexdigest()
+        window = facts.get(
+            f"{image}:{va:x}:{len(raw):x}:{current:d}".encode(),
+            partial(_window_references, info, raw, va, current, strings),
+        )
+        if "refused" in window:
+            refused_append({"function_va": va, "reason": window["refused"]})
+            continue
+        references = window["references"]
+        if not references:
+            continue
+        scan_size, kind = window["scan_size"], window["kind"]
         body_size = len(raw) if current else scan_size if kind == "ret" else None
-        if current and is_x86:
-            try:
-                decoded, refs = reachable_code(info, va, len(raw))
-            except ValueError as exc:
-                refused_append({"function_va": va, "reason": str(exc)})
-                continue
-            scan_size = len(raw)
-            references = [r for r in refs if r.to_va in strings]
-            if not references:
-                continue
-        else:
-            if not has_strings:
-                continue
-            refs = data_references(info, va, scan_size)
-            references = [r for r in refs if r.to_va in strings]
-            if not references:
-                continue
-            decoded = iter_instructions(info, va, scan_size)
-        instructions = {i.va: instruction_text(i) for i in decoded}
         found_paths: set[str] = set()
         for ref in references:
-            found_paths.add(strings[ref.to_va].text)
-            paths[ref.to_va]["references"].append(
+            from_va, to_va, operand_kind, instruction = ref
+            found_paths.add(strings[to_va].text)
+            paths[to_va]["references"].append(
                 {
                     "function_va": va,
                     "function_size": body_size,
                     "extent_kind": "verified-reference" if current else kind,
                     "scan_size": scan_size,
-                    "instruction_va": ref.from_va,
-                    "instruction": instructions.get(ref.from_va),
-                    "operand_kind": ref.kind,
+                    "instruction_va": from_va,
+                    "instruction": instruction,
+                    "operand_kind": operand_kind,
                     "source": function.get("file") or None,
                     "bindings": function.get("bindings") or [],
                 }
             )
         if len(found_paths) > 1:
             conflicts.append({"function_va": va, "paths": sorted(found_paths)})
+    facts.save()
     if has_strings:
         attributed = {
             (ref["instruction_va"], path["string_va"])

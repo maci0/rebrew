@@ -21,12 +21,15 @@ lazy import importlib.metadata
 lazy import logging
 lazy import os
 lazy import sys
+lazy import threading
 lazy from collections.abc import Callable
+lazy from functools import partial
 lazy from types import TracebackType
 
 lazy import msgspec
 
-lazy from rebrew.cache_scope import PERSISTENT_CACHES
+lazy from rebrew.cache_scope import AT_COMMAND_END, PERSISTENT_CACHES
+lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import atomic_write_bytes, resolved_path, xdg_cache_home
 
 #: Size bound of one file, read or written.
@@ -35,7 +38,10 @@ _FILE_LIMIT = 128 << 20
 _SPARE_FACTS = 20_000
 #: Files kept; saving past this deletes the least recently written.
 _MAX_FILES = 64
-_PARSERS = ("tree-sitter", "tree-sitter-c")
+_DECODERS = ("tree-sitter", "tree-sitter-c", "capstone")
+#: Open :func:`command_facts` caches by name.
+_COMMAND_FACTS: dict[str, FactCache] = {}
+_COMMAND_FACTS_LOCK = threading.Lock()
 
 
 def _code_identity(modules: tuple[str, ...]) -> str:
@@ -43,7 +49,7 @@ def _code_identity(modules: tuple[str, ...]) -> str:
     from rebrew import __version__
 
     digest = hashlib.sha256(f"{__version__}\0{sys.version}".encode())
-    for name in _PARSERS:
+    for name in _DECODERS:
         digest.update(f"\0{name} {importlib.metadata.version(name)}".encode())
     package = Path(__file__).parent
     for path in (Path(__file__), *sorted((package / "c_syntax").glob("*.py")), *map(Path, modules)):
@@ -57,7 +63,9 @@ class FactCache:
     *modules* are the ``__file__`` of the modules that compute the facts.
     Facts must be plain ``dict``/``list``/``str``/``int``/``bool``/``None``
     data and depend on the source bytes only. A hit returns a value the caller
-    owns. Not thread-safe. Any cache failure recomputes.
+    owns; a ``None`` fact is not stored. Threads may share :meth:`get`; two
+    that miss together both compute.
+    Any cache failure recomputes.
     """
 
     def __init__(self, root: Path, name: str, *modules: str) -> None:
@@ -93,7 +101,13 @@ class FactCache:
             self._used[key] = stored
             return msgspec.msgpack.decode(stored)
         fact = compute()
-        self._used[key] = msgspec.msgpack.encode(fact)
+        if fact is None:
+            return None
+        try:
+            self._used[key] = msgspec.msgpack.encode(fact)
+        except ValueError:
+            # An undecodable source byte (a surrogate escape) has no stored form.
+            return fact
         self._changed = True
         return fact
 
@@ -103,7 +117,13 @@ class FactCache:
     def __exit__(
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
-        if kind is None and self._changed and self._identity is not None:
+        if kind is None:
+            self.save()
+
+    def save(self) -> None:
+        """Write the facts when this run added any."""
+        if self._changed and self._identity is not None:
+            self._changed = False
             self._save(self._identity)
 
     def _save(self, identity: str) -> None:
@@ -124,3 +144,38 @@ class FactCache:
                 stale.unlink(missing_ok=True)
         except OSError as exc:
             logging.getLogger(__name__).debug("cannot write %s: %s", self._path, exc)
+
+
+def image_key(info: BinaryInfo, *parts: Any) -> bytes:
+    """:meth:`FactCache.get` key of a fact about a loaded image, its layout and *parts*."""
+    return msgspec.json.encode(
+        [
+            hashlib.sha256(info.data).hexdigest(),
+            [info.arch, info.format, info.endian],
+            list(info.sections.values()),
+            info.data_directories,
+            *parts,
+        ]
+    )
+
+
+def command_facts(name: str, *modules: str) -> FactCache:
+    """The one *name* cache of the running command, saved when the command ends.
+
+    For a reader called once per source with no batch to scope a
+    :class:`FactCache` to. The working directory names the project.
+    """
+    with _COMMAND_FACTS_LOCK:
+        facts = _COMMAND_FACTS.get(name)
+        if facts is None:
+            facts = FactCache(Path.cwd(), name, *modules)
+            if PERSISTENT_CACHES.get():
+                _COMMAND_FACTS[name] = facts
+                AT_COMMAND_END.append(partial(_close_command_facts, name))
+        return facts
+
+
+def _close_command_facts(name: str) -> None:
+    with _COMMAND_FACTS_LOCK:
+        facts = _COMMAND_FACTS.pop(name)
+    facts.save()

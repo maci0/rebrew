@@ -31,7 +31,9 @@ import typer
 
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
 lazy from rebrew.binary.analysis import SCAN_FAILED
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.config import load_config
+lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import is_ne
 lazy from rebrew.utils import (
     TerminalTable,
@@ -523,7 +525,17 @@ def _float_const_text(value: float, size: int) -> str:
 
 
 def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
-    """Float constant pool referenced from code (reccmp-adapted)."""
+    """Float constant pool referenced from code (reccmp-adapted), kept per image."""
+    from rebrew.formats.binary_loader import va_to_file_offset
+
+    if not PERSISTENT_CACHES.get():
+        return _scan_float_consts(info)
+    facts = command_facts("float-constants", __file__, va_to_file_offset.__code__.co_filename)
+    found: list[dict[str, Any]] = facts.get(image_key(info), lambda: _scan_float_consts(info))
+    return found
+
+
+def _scan_float_consts(info: Any) -> list[dict[str, Any]]:
     from rebrew.c_syntax.float_const import find_float_consts
     from rebrew.formats.binary_loader import va_to_file_offset
 

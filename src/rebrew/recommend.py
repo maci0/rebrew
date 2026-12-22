@@ -36,6 +36,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 lazy from collections.abc import Generator, Sequence
+lazy from functools import partial
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -1061,22 +1062,21 @@ def _collect_hygiene(
         recs.extend(recommend_stale_addresses(stale))
 
     with _lane("shared-twins"):
+        from rebrew.fact_cache import FactCache
+
         bodies: dict[str, list[str]] = {}
-        for cfile in sources:
-            text = _source_text(cfile)
-            if text is None:
-                continue
-            definitions = function_definition_spans(text)
-            if len(definitions) != 1:
-                continue
-            _name, start_byte, end_byte = definitions[0]
-            if text.isascii():
-                body = text[start_byte:end_byte]
-            else:
-                body = text.encode("utf-8", errors="surrogateescape")[start_byte:end_byte].decode(
-                    "utf-8", errors="surrogateescape"
-                )
-            bodies.setdefault(body.strip(), []).append(str(cfile))
+        with FactCache(cfg.root, "function-spans") as facts:
+            for cfile in sources:
+                text = _source_text(cfile)
+                if text is None:
+                    continue
+                source = text.encode("utf-8", errors="surrogateescape")
+                definitions = facts.get(source, partial(function_definition_spans, text))
+                if len(definitions) != 1:
+                    continue
+                _name, start_byte, end_byte = definitions[0]
+                body = source[start_byte:end_byte].decode("utf-8", errors="surrogateescape")
+                bodies.setdefault(body.strip(), []).append(str(cfile))
         twins = [sorted(v) for v in bodies.values() if len(v) > 1]
         recs.extend(recommend_shared_twins(twins))
 
