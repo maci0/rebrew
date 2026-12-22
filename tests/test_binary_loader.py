@@ -198,6 +198,23 @@ class TestBinaryInfo:
         assert section_at_va(info, 0x2050) is info.sections[".data"]
         assert section_at_va(info, 0x9050) is None
 
+    def test_section_index_is_not_reused_for_a_mapping_at_a_freed_address(self) -> None:
+        """A replacement can take the address of the mapping the index was built for."""
+        from rebrew.formats.binary_model import section_at_va
+
+        def _sections(va: int) -> dict[str, SectionInfo]:
+            row = SectionInfo(name=".data", va=va, size=0x100, file_offset=va, raw_size=0x100)
+            return {".data": row}
+
+        info = BinaryInfo(path=Path("/tmp/test"), format="pe", sections=_sections(0x2000))
+        for _ in range(50):
+            assert section_at_va(info, 0x2050) is info.sections[".data"]
+            info.sections = _sections(0x5000)
+            info.sections = _sections(0x9000)
+            assert section_at_va(info, 0x9050) is info.sections[".data"]
+            info.sections = _sections(0x5000)
+            info.sections = _sections(0x2000)
+
 
 # -------------------------------------------------------------------------
 # extract_bytes_at_va

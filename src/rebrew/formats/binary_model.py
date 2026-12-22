@@ -163,11 +163,15 @@ class BinaryInfo:
     _data: bytes | None = field(default=None, repr=False)
 
     # Sorted index for ``section_at_va`` binary search:
-    # ``((starts, ends, sections), key)``, built once per ``sections``
-    # identity. One tuple store, since two fields could tear across workers
-    # sharing this instance (new key, stale index).
+    # ``((starts, ends, rows), (sections, length))``, built once per ``sections``
+    # mapping. It holds the mapping: the ``id`` of a freed one can be reused by
+    # its replacement. One tuple store, since two fields could tear across
+    # workers sharing this instance (new key, stale index).
     _section_index: (
-        tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]], tuple[int, int]]
+        tuple[
+            tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]],
+            tuple[dict[str, SectionInfo], int],
+        ]
         | None
     ) = field(default=None, repr=False)
 
@@ -273,13 +277,14 @@ def _section_index_for(
     ``_section_index`` can observe the tuple reference before its body is
     visible under free-threading (same barrier rule as :attr:`BinaryInfo.data`).
     """
-    key = (id(sections), len(sections))
     with _section_index_lock:
         published = getattr(info, "_section_index", None)
-        if published is not None and published[1] == key:
-            return published[0]
+        if published is not None:
+            index, (mapping, length) = published
+            if mapping is sections and length == len(sections):
+                return index
         built = _build_section_index(sections)
-        info._section_index = (built, key)
+        info._section_index = (built, (sections, len(sections)))
         return built
 
 
