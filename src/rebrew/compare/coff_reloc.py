@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 lazy import hashlib
 lazy import os
-lazy from collections.abc import Callable, Iterable, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any, cast
 
@@ -1577,6 +1577,31 @@ def binding_evidence_current(evidence: object, name_to_va: dict[str, int]) -> bo
         if _resolve_exact_then_stripped(name_to_va, symbol) != recorded:
             return False
     return True
+
+
+def relocation_referents(
+    evidence: Sequence[Mapping[str, Any]], section_va: int | None
+) -> dict[int, tuple[str, int]]:
+    """Field offset → ``(kind, VA)`` each resolved x86 operand would reference once linked.
+
+    Reads :func:`relocation_binding_evidence` rows. An ``abs32`` field
+    references its ``expected_value``; a ``rel32`` field references the
+    address after the field plus that displacement, which needs *section_va*.
+    Rows without an ``expected_value`` (unresolved, ambiguous, unsupported)
+    are omitted.
+    """
+    referents: dict[int, tuple[str, int]] = {}
+    for row in evidence:
+        kind = row.get("kind")
+        offset = row.get("offset")
+        value = row.get("expected_value")
+        if type(offset) is not int or type(value) is not int:
+            continue
+        if kind == "abs32":
+            referents[offset] = (kind, value & 0xFFFFFFFF)
+        elif kind == "rel32" and section_va is not None:
+            referents[offset] = (kind, (section_va + offset + 4 + value) & 0xFFFFFFFF)
+    return referents
 
 
 def refresh_binding_evidence(

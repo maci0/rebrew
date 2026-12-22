@@ -474,9 +474,20 @@ def run_diff(
         disassembler=xtensa_disasm,
     )
     if isinstance(summary, dict):
-        from rebrew.compare.alignment import measure_alignment
+        from rebrew.compare.alignment import measure_alignment, measure_graded
+        from rebrew.compare.coff_reloc import relocation_referents
 
         summary.update(measure_alignment(p.cfg, p.target_bytes, res.obj_bytes, p.va_int))
+        summary.update(
+            measure_graded(
+                p.cfg,
+                p.target_bytes,
+                res.obj_bytes,
+                p.va_int,
+                res.reloc_offsets or {},
+                relocation_referents(bindings, p.va_int),
+            )
+        )
         summary["candidate_size"] = full_obj_size
         if bindings:
             summary["relocation_bindings"] = bindings

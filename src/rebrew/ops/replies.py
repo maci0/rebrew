@@ -743,6 +743,15 @@ class CompileInputs(TypedDict):
     documents: list[LogicalDocument]
 
 
+class GradedCounts(TypedDict):
+    """Pair and relocation-operand counts behind ``graded_similarity`` (``rebrew.compare.alignment.grade_instructions``)."""
+
+    level_pairs: list[int]
+    symbol_conflicts: int
+    resolved_operands: int
+    unresolved_operands: int
+
+
 class RelocationBinding(TypedDict, total=False):
     """One relocated operand and what binds it (``rebrew.compare.coff_reloc.relocation_binding_evidence``).
 
@@ -955,6 +964,9 @@ class VerifyFunctionReply(TypedDict, total=False):
     candidate_instructions: int
     hunks: int
     similarity: float
+    graded_similarity: float
+    graded: GradedCounts
+    cfg_similarity: float
     instructions: InstructionComparison
     compile_inputs: CompileInputs
     verdict_valid: bool
@@ -2041,6 +2053,9 @@ class AppliedVerdict(TypedDict, total=False):
     candidate_instructions: int
     hunks: int
     similarity: float
+    graded_similarity: float
+    graded: GradedCounts
+    cfg_similarity: float
     instructions: InstructionComparison
     compile_inputs: CompileInputs
     verdict_valid: bool

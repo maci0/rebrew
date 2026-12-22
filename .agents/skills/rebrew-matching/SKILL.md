@@ -44,7 +44,9 @@ shifts alone can raise positional `match_count`. Address folding leaves byte
 identity and binding correctness unproven. Promoting test/verify stores the
 aligned percent in function `similarity` and counts in `verification`;
 `--no-promote` leaves metadata untouched. Only byte comparison sets STATUS and
-matched bytes.
+matched bytes. JSON-only `graded_similarity` (0–100) weighs bytes, credits
+register, displacement and mnemonic-only differences, and zeroes a relocation
+to another symbol; `cfg_similarity` compares block shape ([CLI](https://github.com/maci0/rebrew/blob/main/docs/CLI.md#rebrew-test)).
 
 ```bash
 rebrew diff src/bench/<file>.c --json         # structured diff + structural similarity

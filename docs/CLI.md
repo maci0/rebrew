@@ -314,6 +314,25 @@ no STATUS, and add no matched bytes (`match_count` stays positional).
 Promoting test/verify writes the percent as protected function-row
 `similarity`, counts in `verification`; `--no-promote` records neither.
 
+The same results carry `graded_similarity` (0–100), `cfg_similarity` (0–100)
+and `graded` counts. Neither score appears in `verify` rows or metadata.
+Graded alignment pairs instructions by an LCS of exact normalized text, then
+aligns each unequal hunk again by an LCS of progressively coarser keys. A pair
+weighs the deepest level at which both instructions agree: 1.0 identical (L0),
+0.75 after folding registers to `REG` (L1), 0.5 after also folding immediates,
+displacements with their sign, addresses and memory sizes (L2), 0.25 for the
+same mnemonic (L3), else 0. The score is `100 * Σ weight * (len_t + len_c) /
+(target_bytes + candidate_bytes)` over decoded bytes, floored to six decimals;
+equal code with agreeing relocations gives exactly 100.0. On 32-bit x86, each
+candidate DIR32/REL32 field whose symbol resolves through the relocation-check
+name map is compared with the native field at the same instruction offset by
+referenced VA (REL32 by destination). A different VA weighs the pair 0 at
+every level and counts in `graded.symbol_conflicts`. An unresolved symbol or a
+pair of different lengths keeps the folded comparison and counts in
+`graded.unresolved_operands`; `graded.level_pairs` counts pairs per level.
+`cfg_similarity` (x86 only) is a diagnostic: the mean of the basic-block count
+ratio, the edge count ratio and the cosine of the block byte-size histograms.
+
 When `--va` selects a function without recorded SIZE, `--no-promote` compares
 at the inventory SIZE for that address and says so; a promoting run still
 requires `--size` rather than record an inventory size as metadata.

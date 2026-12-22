@@ -72,6 +72,7 @@ lazy from rebrew.compare.coff_reloc import (
     object_relocation_digest,
     refresh_binding_evidence,
     relocation_binding_evidence,
+    relocation_referents,
     smart_reloc_compare,
 )
 lazy from rebrew.compiler.compile import (
@@ -861,6 +862,11 @@ def build_result_dict_from_compare(
         result.update(cmp.alignment)
     if cmp.similarity is not None:
         result["similarity"] = cmp.similarity
+    if cmp.graded_similarity is not None:
+        result["graded_similarity"] = cmp.graded_similarity
+        result["graded"] = cmp.graded
+    if cmp.cfg_similarity is not None:
+        result["cfg_similarity"] = cmp.cfg_similarity
     if cmp.relocation_bindings is not None:
         result["relocation_bindings"] = cmp.relocation_bindings
     if include_object_evidence and cmp.obj_bytes is not None:
@@ -1860,6 +1866,7 @@ def _run_test_impl(
         relocs = cmp.reloc_offsets or []
         binding_evidence = cmp.relocation_bindings
         reloc_symbols = cmp.reloc_symbols
+        reloc_referents = cmp.reloc_referents
         cmp = classify_compare_result(
             True,
             f"RELOC-NORM MATCH ({len(relocs)} relocs)" if relocs else "EXACT MATCH",
@@ -1872,6 +1879,7 @@ def _run_test_impl(
         )
         cmp.relocation_bindings = binding_evidence
         cmp.reloc_symbols = reloc_symbols
+        cmp.reloc_referents = reloc_referents
         # The rebuilt result drops the context digest the verdict was earned
         # under; every reader downstream (the JSON payload, the verify-cache
         # patch) takes it from here, so re-attach it like the multi-function
@@ -2585,6 +2593,20 @@ def _test_multi(
                 summary = binding_summary(cmp.relocation_bindings)
                 if summary:
                     cmp.message = f"{cmp.message}; {summary}"
+            if cmp.relocation_bindings is not None or name_to_va:
+                cmp.reloc_referents = relocation_referents(
+                    cmp.relocation_bindings
+                    if cmp.relocation_bindings is not None
+                    else relocation_binding_evidence(
+                        obj_bytes,
+                        target_bytes,
+                        coff_relocs,
+                        name_to_va,
+                        section_va=ann.va,
+                        iat_region=iat_region,
+                    ),
+                    ann.va,
+                )
             matched = cmp.matched
             new_status = cmp.status
             # smart_reloc_compare's total is the common (truncated) length —

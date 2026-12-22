@@ -561,12 +561,20 @@ class TestXtensaReviewRegressions:
             "retw.n",
         ]
 
+        from rebrew.compiler.result import CompareResult
+
+        same = CompareResult(False, "NEAR_MATCHING", 0.0, 0, b"\x36\x41\x00\x1d\xf0", [])
+        alignment.record_alignment(cfg, same, b"\x36\x41\x00\x1d\xf0", 0x32001000)
+        # Graded alignment runs on any decoder; relocations and CFG shape are x86-only.
+        assert same.graded_similarity == 100.0
+        assert same.cfg_similarity is None
+
         # If Capstone raises NotImplementedError for an unsupported arch,
         # record_alignment must degrade gracefully instead of crashing.
         def _raise(*_args, **_kwargs):
             raise NotImplementedError("unsupported arch")
 
-        monkeypatch.setattr(alignment, "instruction_texts", _raise)
+        monkeypatch.setattr(xtensa, "disassemble_xtensa", _raise)
         result = SimpleNamespace(
             obj_bytes=b"\x36\x41\x00\x1d\xf0", full_obj_bytes=None, reloc_symbols={}
         )

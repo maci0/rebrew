@@ -369,6 +369,9 @@ class TestRunDiff:
         total = 8 + candidate_size
         # Floored unit-interval (6dp), matching align_texts.
         assert report["similarity"] == (2_000_000 * pairs // total) / 1_000_000
+        # Byte-weighted percent: every nop pairs at L0, one byte per side.
+        assert report["graded_similarity"] == (200_000_000 * pairs // total) / 1_000_000
+        assert report["graded"]["level_pairs"] == [pairs, 0, 0, 0]
 
     def test_human_report_uses_unclipped_candidate_size(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

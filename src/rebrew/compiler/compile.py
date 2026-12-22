@@ -149,6 +149,7 @@ lazy from rebrew.compare.coff_reloc import (
     build_iat_region,
     object_relocation_digest,
     relocation_binding_evidence,
+    relocation_referents,
     self_relocations,
     smart_reloc_compare,
 )
@@ -4177,6 +4178,21 @@ def _extract_and_compare(
         if check_known_bindings or getattr(cfg, "arch", "") in {"mips32", "mips64"}
         else None
     )
+    referents = relocation_referents(
+        bindings
+        if bindings is not None
+        else relocation_binding_evidence(
+            obj_bytes,
+            target_bytes,
+            coff_relocs,
+            name_to_va,
+            section_va=section_va,
+            iat_region=iat_region,
+        )
+        if name_to_va
+        else [],
+        section_va,
+    )
 
     size_mismatch = len(obj_bytes) != len(target_bytes)
     orig_obj_len = len(obj_bytes)
@@ -4224,6 +4240,7 @@ def _extract_and_compare(
         result.relocation_bindings = bindings
         result.self_relocations = self_relocations(full_relocs)
         result.reloc_symbols = dict(reloc_dict or {})
+        result.reloc_referents = referents
         result.object_relocation_sha256 = object_relocation_digest(full_relocs)
         return result
     msg = (
@@ -4237,6 +4254,7 @@ def _extract_and_compare(
     result.relocation_bindings = bindings
     result.self_relocations = self_relocations(full_relocs)
     result.reloc_symbols = dict(reloc_dict or {})
+    result.reloc_referents = referents
     result.object_relocation_sha256 = object_relocation_digest(full_relocs)
     return result
 

@@ -1777,6 +1777,9 @@
               "candidate_instructions": {
                 "type": "integer"
               },
+              "cfg_similarity": {
+                "type": "number"
+              },
               "compile": {
                 "oneOf": [
                   {
@@ -1990,6 +1993,36 @@
                     "type": "null"
                   }
                 ]
+              },
+              "graded": {
+                "additionalProperties": false,
+                "properties": {
+                  "level_pairs": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "resolved_operands": {
+                    "type": "integer"
+                  },
+                  "symbol_conflicts": {
+                    "type": "integer"
+                  },
+                  "unresolved_operands": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "level_pairs",
+                  "symbol_conflicts",
+                  "resolved_operands",
+                  "unresolved_operands"
+                ],
+                "type": "object"
+              },
+              "graded_similarity": {
+                "type": "number"
               },
               "hunks": {
                 "type": "integer"
@@ -15884,6 +15917,9 @@
           "candidate_instructions": {
             "type": "integer"
           },
+          "cfg_similarity": {
+            "type": "number"
+          },
           "compile": {
             "oneOf": [
               {
@@ -16189,6 +16225,36 @@
               }
             },
             "type": "object"
+          },
+          "graded": {
+            "additionalProperties": false,
+            "properties": {
+              "level_pairs": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "resolved_operands": {
+                "type": "integer"
+              },
+              "symbol_conflicts": {
+                "type": "integer"
+              },
+              "unresolved_operands": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "level_pairs",
+              "symbol_conflicts",
+              "resolved_operands",
+              "unresolved_operands"
+            ],
+            "type": "object"
+          },
+          "graded_similarity": {
+            "type": "number"
           },
           "hunks": {
             "type": "integer"

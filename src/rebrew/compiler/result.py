@@ -92,6 +92,12 @@ class CompareResult:
     similarity: float | None = None
     #: Matching pairs, instruction counts, hunks, and unit-interval similarity.
     alignment: dict[str, int | float] | None = None
+    #: Byte-weighted, register- and relocation-aware alignment percent; never a byte verdict.
+    graded_similarity: float | None = None
+    #: Basic-block shape percent (block count, edge count, block-size histogram); diagnostic only.
+    cfg_similarity: float | None = None
+    #: Pair counts per graded level and relocation operand counts behind ``graded_similarity``.
+    graded: dict[str, Any] | None = None
     #: Number of register-encoding-only differing instructions (``None`` on non-x86-32 targets).
     reg_delta: int | None = None
     #: True when the byte delta is entirely register allocation.
@@ -110,6 +116,9 @@ class CompareResult:
     self_relocations: dict[int, int] = field(default_factory=dict)
     #: Relocation symbol names keyed by field start offset.
     reloc_symbols: dict[int, str] = field(default_factory=dict)
+    #: ``(kind, VA)`` each resolved x86 relocation field references, keyed by field offset.
+    #: Input to ``graded_similarity``; not serialized.
+    reloc_referents: dict[int, tuple[str, int]] = field(default_factory=dict)
     #: Digest of typed relocation records in the compiled function, when available.
     object_relocation_sha256: str | None = None
 
@@ -137,6 +146,13 @@ class CompareResult:
             "diff_lines": self.diff_lines,
             "similarity": self.similarity,
             "alignment": self.alignment,
+            **(
+                {"graded_similarity": self.graded_similarity}
+                if self.graded_similarity is not None
+                else {}
+            ),
+            **({"cfg_similarity": self.cfg_similarity} if self.cfg_similarity is not None else {}),
+            **({"graded": self.graded} if self.graded is not None else {}),
             "reg_delta": self.reg_delta,
             "effective_match": self.effective_match,
             "context_hash": self.context_hash,
