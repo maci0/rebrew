@@ -25,7 +25,7 @@ _WIN_INVALID_RE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _NON_CANONICAL_RE = re.compile(
-    r'[\\<>:"|?*]|//|\.\.|^\s|\s\Z|^/|^\./|/\./|/\.\Z|/\Z|[ .](?:/|\Z)|(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|\Z)',
+    r'[\\<>:"|?*]|//|\.\.|^/|^\./|/\./|/\.\Z|/\Z|[ .](?:/|\Z)|(?:^|/)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|/|\Z)',
     re.IGNORECASE | re.ASCII,
 )
 
@@ -90,7 +90,12 @@ def _is_canonical_identity_file(file: Any) -> bool:
         # Stored identities are NFC; an NFD key never equals the
         # identity_file(...) lookup (selection support_modules).
         return False
-    if _NON_CANONICAL_RE.search(file) is None and (len(file) <= 1 or file[1] != ":"):
+    # str.strip removes more than an ASCII ``\s`` matches (U+001F, U+00A0).
+    if (
+        file.strip() == file
+        and _NON_CANONICAL_RE.search(file) is None
+        and (len(file) <= 1 or file[1] != ":")
+    ):
         return True
     # Rare spellings keep the legacy verdicts (and raises) exactly.
     try:

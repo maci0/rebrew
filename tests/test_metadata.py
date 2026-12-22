@@ -1867,6 +1867,8 @@ class TestIdentityFileValidator:
             with pytest.raises(ValueError, match="Windows file identity"):
                 validate_identity_file(bad)
             assert not _is_canonical_identity_file(bad)
+        for untrimmed in ("\x1f", "\x1fa.c", "a.c\xa0", " a.c", "a.c\n"):
+            assert not _is_canonical_identity_file(untrimmed)
         assert validate_identity_file("console.c") == "console.c"
         assert _is_canonical_identity_file("console.c")
 
