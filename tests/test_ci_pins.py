@@ -4800,7 +4800,7 @@ class TestCiPins:
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
             f"python-version=3.15.3\npython-zlib={zlib.ZLIB_VERSION}\n"
             f"uv-version=0.14.0\nuv={uv_line}\n"
-            "rust-version=1.100.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.3 x\n"
+            "rust-version=1.100.1\nmaturin-version=1.15.0\nrustup=rustup 1.29.4 x\n"
             "rustc=rustc 1.100.1 x\ncargo=cargo 1.100.1 x\n"
             "maturin=maturin 1.15.0 x\npython=Python 3.15.3\n"
             f"wheel-sha256={digest(wheel)}\n"

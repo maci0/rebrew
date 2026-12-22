@@ -152,7 +152,7 @@ def _run_script(
     if bun is None:
         pytest.skip(
             "SKIPPED-dashboard-js: bun or node not on PATH; dashboard interaction tests not run "
-            "(install bun 1.4.5 or Node.js; CI installs bun)"
+            "(install bun 1.5.0 or Node.js; CI installs bun)"
         )
     environ = os.environ.copy()
     environ.update(env)

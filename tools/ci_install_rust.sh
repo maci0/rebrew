@@ -20,7 +20,7 @@ RUST_VERSION="1.100.1"
 # Keep in step with Makefile RUSTUP_VERSION; tests/test_ci_pins.py pins both.
 # rustup itself floats with the runner image — this pin only names the
 # expected binary so drift warns instead of reading as the same install.
-RUSTUP_VERSION=1.29.3
+RUSTUP_VERSION=1.29.4
 
 # Pin rustup selection for this script: an ambient RUSTUP_TOOLCHAIN
 # outranks `rustup default`, so the install

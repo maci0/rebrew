@@ -99,10 +99,10 @@ RESEMBL_SHA = b51fe7c000309e83f069bbc49103031a40aa4cef
 OBJCONV_DIR ?= $(abspath $(CURDIR)/../objconv)
 OBJCONV_SHA = 17d5b78a41f3c0ef77a44b5a1cb8b3646b72ac3a
 UV_VERSION = 0.14.0
-BUN_VERSION = 1.4.5
+BUN_VERSION = 1.5.0
 RUST_VERSION = 1.100.1
 MATURIN_VERSION = 1.15.0
-RUSTUP_VERSION = 1.29.3
+RUSTUP_VERSION = 1.29.4
 BIOME_VERSION = 2.6.11
 # CI apt pin is 2.16.01-1build1 (tools/ci_apt_install.sh); nasm --version
 # prints "NASM version 2.16.01". Drift warns, like bun.
