@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import lru_cache
 lazy from itertools import pairwise
 lazy from pathlib import Path
 lazy from typing import Any
@@ -1594,7 +1595,8 @@ def _definition_files(cfg: ProjectConfig) -> list[Path]:
     return headers + sources
 
 
-def _declared_type_names(definition: str) -> set[str]:
+@lru_cache(maxsize=4096)
+def _declared_type_names(definition: str) -> frozenset[str]:
     """Return top-level typedef or enum/struct tag names in *definition*."""
     from rebrew.c_syntax.parser import find_declarator_name, node_text
 
@@ -1626,7 +1628,7 @@ def _declared_type_names(definition: str) -> set[str]:
                 tag = spec.child_by_field_name("name")
                 if tag is not None:
                     found.add(node_text(tag, raw))
-    return found
+    return frozenset(found)
 
 
 def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) -> set[str]:

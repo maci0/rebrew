@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 lazy import hashlib
+lazy import re
 lazy import struct
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
@@ -505,6 +506,33 @@ def _resolve_string_symbols_in_target(
         if sec is not None:
             raw_end = sec.file_offset + getattr(sec, "raw_size", sec.size)
             candidate_secs.append((sec.va, raw_end, sec.file_offset))
+    # Build a one-pass index of boundary-aligned NUL-terminated strings per section
+    # when resolving multiple probes, turning O(S * D) scans into O(D + S).
+    # Unmatched probes (embedded NULs, unterminated runs, control/0xFF boundaries)
+    # still fall back to the exact linear find() below.
+    sec_indexes: list[dict[bytes, int]] | None = None
+    if len(str_syms) >= 4 and candidate_secs:
+        sec_indexes = []
+        delim_re = re.compile(rb"[\x01-\x1f\xff]")
+        for sec_va, scan_end, file_off in candidate_secs:
+            idx: dict[bytes, int] = {}
+            limit = min(scan_end, len(target_bytes))
+            p = file_off
+            while p < limit:
+                nul = target_bytes.find(b"\x00", p, limit)
+                if nul < 0:
+                    break
+                if nul > p:
+                    if p == file_off or target_bytes[p - 1] < 0x20 or target_bytes[p - 1] == 0xFF:
+                        key = target_bytes[p : nul + 1]
+                        if key not in idx:
+                            idx[key] = sec_va + (p - file_off)
+                    for m in delim_re.finditer(target_bytes, p, nul - 1):
+                        key = target_bytes[m.end() : nul + 1]
+                        if key not in idx:
+                            idx[key] = sec_va + (m.end() - file_off)
+                p = nul + 1
+            sec_indexes.append(idx)
     for sym_name, content in str_syms.items():
         if not content:
             continue
@@ -515,6 +543,13 @@ def _resolve_string_symbols_in_target(
         stripped = content.rstrip(b"\x00")
         if stripped and stripped != content:
             probes.append(stripped)
+        if sec_indexes is not None:
+            for idx in sec_indexes:
+                if content in idx:
+                    found[sym_name] = idx[content]
+                    break
+            if sym_name in found:
+                continue
         for sec_va, scan_end, file_off in candidate_secs:
             for probe in probes:
                 pos = file_off
