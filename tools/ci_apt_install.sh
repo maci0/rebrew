@@ -23,8 +23,8 @@ declare -A APT_PINS=(
   [nasm]=2.16.01-1build1 [patch]=2.7.6-7build3 [build-essential]=12.10ubuntu1
   [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1
   [clang]=1:18.0-59~exp2 [clang-format]=1:18.0-59~exp2 [clang-tidy]=1:18.0-59~exp2
-  [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3 [gh]=2.45.0-1ubuntu0.3
-  [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.11
+  [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.4 [gh]=2.45.0-1ubuntu0.3
+  [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.12
   [openssl]=3.0.13-0ubuntu3.18 [ninja-build]=1.11.1-2
 )
 # Metapackage pins: the named package at its APT_PINS pin plus these exact
@@ -36,14 +36,14 @@ declare -A APT_PINS=(
 # arch payload; jq and libjson-c-dev pull same-version libraries.
 # Bump payload and metapackage together.
 declare -A APT_PINS_EXTRA=(
-  [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.1 g++-13=13.3.0-6ubuntu2~24.04.1 libc6-dev=2.39-0ubuntu8.12"
+  [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.2 g++-13=13.3.0-6ubuntu2~24.04.2 libc6-dev=2.39-0ubuntu8.13"
   [clang]="clang-18=1:18.1.3-1ubuntu1"
   [clang-format]="clang-format-18=1:18.1.3-1ubuntu1"
   [clang-tidy]="clang-tidy-18=1:18.1.3-1ubuntu1"
   [pkg-config]="pkgconf=1.8.1-2build1"
   [cmake]="cmake-data=3.28.3-1build7"
-  [binutils]="binutils-x86-64-linux-gnu=2.42-4ubuntu2.11"
-  [jq]="libjq1=1.7.1-3ubuntu0.24.04.3"
+  [binutils]="binutils-x86-64-linux-gnu=2.42-4ubuntu2.12"
+  [jq]="libjq1=1.7.1-3ubuntu0.24.04.4"
   [libjson-c-dev]="libjson-c5=0.17-1build1"
 )
 declare -A APT_PINS_VERIFIED=(
@@ -167,7 +167,7 @@ package_available() {
 
 # A preinstalled binary satisfies the request only at the pinned version:
 # the runner image floats, so presence alone let jq 1.7.1-3ubuntu0.24.04.2
-# pass where APT_PINS requires .3. Fail closed when dpkg-query is absent or
+# pass where APT_PINS required .3. Fail closed when dpkg-query is absent or
 # has no row for the package: an unreported version is not the pin, and apt
 # either installs it or fails the step naming the package.
 version_matches_pin() {

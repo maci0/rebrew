@@ -8872,16 +8872,16 @@ class TestCiAptInstall:
         """
         text = _repo_text(self.HELPER)
         for payload in (
-            "gcc-13=13.3.0-6ubuntu2~24.04.1",
-            "g++-13=13.3.0-6ubuntu2~24.04.1",
-            "libc6-dev=2.39-0ubuntu8.12",
+            "gcc-13=13.3.0-6ubuntu2~24.04.2",
+            "g++-13=13.3.0-6ubuntu2~24.04.2",
+            "libc6-dev=2.39-0ubuntu8.13",
             "clang-18=1:18.1.3-1ubuntu1",
             "clang-format-18=1:18.1.3-1ubuntu1",
             "clang-tidy-18=1:18.1.3-1ubuntu1",
             "pkgconf=1.8.1-2build1",
             "cmake-data=3.28.3-1build7",
-            "binutils-x86-64-linux-gnu=2.42-4ubuntu2.11",
-            "libjq1=1.7.1-3ubuntu0.24.04.3",
+            "binutils-x86-64-linux-gnu=2.42-4ubuntu2.12",
+            "libjq1=1.7.1-3ubuntu0.24.04.4",
             "libjson-c5=0.17-1build1",
         ):
             assert payload in text, payload
@@ -9122,7 +9122,7 @@ class TestCiAptInstall:
             payloads = {
                 "build-essential": (
                     ("gcc-13", "g++-13"),
-                    "13.3.0-6ubuntu2~24.04.1",
+                    "13.3.0-6ubuntu2~24.04.2",
                 ),
                 "libjson-c-dev": (("libjson-c5",), "0.17-1build1"),
             }
@@ -9132,7 +9132,7 @@ class TestCiAptInstall:
                 # pin too (apt-path version check), so answer per-package.
                 cases = "".join(f"  {p}) printf '{payload_ver}\\n' ;;\n" for p in payload_pkgs)
                 if package == "build-essential":
-                    cases += "  libc6-dev) printf '2.39-0ubuntu8.12\\n' ;;\n"
+                    cases += "  libc6-dev) printf '2.39-0ubuntu8.13\\n' ;;\n"
                 dpkg.write_text(
                     "#!/bin/sh\n"
                     'for a in "$@"; do last="$a"; done\n'
