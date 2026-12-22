@@ -112,7 +112,7 @@ _U32_MAX = 0xFFFFFFFF
 # ---------------------------------------------------------------------------
 
 
-def _pe(raw: bytes) -> lief.PE.Binary:
+def _pe(raw: bytes | bytearray) -> lief.PE.Binary:
     """Parse *raw* with LIEF, raising a clear error for non-PE input."""
 
     binary = lief.PE.parse(io.BytesIO(raw))
@@ -279,7 +279,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
     regions verbatim (from the text metadata).
     """
     report = FixerReport(name="imports", changed=False)
-    pe_b = _pe(bytes(built))
+    pe_b = _pe(built)
     sig_b = _pe_import_signature(pe_b)
     sig_r = _import_signature(meta.imports)
     if sig_b != sig_r:

@@ -980,6 +980,8 @@ def retype_data_rows(
     and record the literal's ``??_C@`` symbol with ``rebrew data set
     --link-symbol`` once the link map shows it.
     """
+    if not names:
+        return []
     updates = [
         {
             "module": module,
@@ -1049,8 +1051,12 @@ def _run_named_locked(
         if not dry_run and res.inlined:
             # File was rewritten; next target must re-read it.
             cache.invalidate(f)
-        rows = retype_data_rows(
-            cfg.metadata_dir, f, set(res.inlined), dry_run, data_index=shared_data_index
+        rows = (
+            retype_data_rows(
+                cfg.metadata_dir, f, set(res.inlined), dry_run, data_index=shared_data_index
+            )
+            if res.inlined
+            else []
         )
         if res.inlined or res.skipped:
             files.append(

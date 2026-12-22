@@ -437,6 +437,7 @@ def _target_view(
                 cfg.target_name,
                 previous_measurements(previous),
                 stamp_now(None),
+                cfg=cfg,
             )
             if trusted is None
             else []

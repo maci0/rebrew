@@ -669,14 +669,14 @@ class TestIncludeFingerprint:
         both = include_fingerprint(str(inc))
         missing = include_fingerprint(str(only))
         assert both != missing
-        real_stat = Path.stat
+        real_stat = os.stat
 
-        def _stat(self: Path, *args: object, **kwargs: object) -> Any:
-            if self.name == "b.h":
+        def _stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if Path(path).name == "b.h":
                 raise OSError(13, "Permission denied")
-            return real_stat(self, *args, **kwargs)
+            return real_stat(path, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "stat", _stat)
+        monkeypatch.setattr(os, "stat", _stat)
         unreadable = include_fingerprint(str(inc))
         assert unreadable != both
         assert unreadable != missing

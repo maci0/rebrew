@@ -153,7 +153,7 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
     metadata_dir = cfg.metadata_dir if cfg else src_dir
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     globals_dict: dict[int, dict[str, Any]] = {}
-    seen_str_lists: dict[int, dict[str, set[str]]] = {}
+    seen_str_lists: dict[int, dict[str, set[Any]]] = {}
     entries = sorted(
         scan.globals.values(),
         key=lambda entry: (
@@ -220,8 +220,15 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
                     target_list.append(value)
         if same_name:
             lib_owners = row["library_owners"]
+            seen_owners = row_seen.setdefault("library_owners", set())
             for value in entry.library_owners:
-                if value not in lib_owners:
+                owner_key = (
+                    (value["library"], value["member"])
+                    if isinstance(value, dict) and "library" in value and "member" in value
+                    else repr(value)
+                )
+                if owner_key not in seen_owners:
+                    seen_owners.add(owner_key)
                     lib_owners.append(value)
     for row in globals_dict.values():
         row["files"] = list(row["declared_in"])

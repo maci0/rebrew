@@ -804,9 +804,8 @@ def include_fingerprint(include_dir: str) -> str:
     h = hashlib.sha256()
     validated: list[tuple[str, int, int, int, int, bytes]] = []
     for p_str, prev_mtime_ns, prev_size, prev_ino, prev_ctime_ns, prev_digest in entries:
-        path = Path(p_str)
         try:
-            st = path.stat()
+            st = os.stat(p_str)  # ruff: ignore[os-stat] -- hot path, avoids Path per stat
         except OSError:
             # Dropping the header makes this digest identical to a tree that
             # never contained it, so a compile from before it existed is a
@@ -816,7 +815,7 @@ def include_fingerprint(include_dir: str) -> str:
                 ident = rel
             else:
                 try:
-                    ident = path.relative_to(root).as_posix()
+                    ident = Path(p_str).relative_to(root).as_posix()
                 except ValueError:
                     ident = p_str
             h.update(f"\0unreadable\0{ident}\0".encode("utf-8", errors="surrogateescape"))
@@ -830,7 +829,7 @@ def include_fingerprint(include_dir: str) -> str:
             # closure onto a smaller one, so it gets the same identity
             # treatment as the unreadable branch above.
             try:
-                rel = path.relative_to(root).as_posix()
+                rel = Path(p_str).relative_to(root).as_posix()
             except ValueError:
                 h.update(f"\0outside-root\0{p_str}\0".encode("utf-8", errors="surrogateescape"))
                 validated.append((p_str, -1, -1, -1, -1, b""))
@@ -851,9 +850,9 @@ def include_fingerprint(include_dir: str) -> str:
             continue
         try:
             # Streamed digest: read_bytes() pinned each header whole only to hash it.
-            with path.open("rb") as stream:
+            with open(p_str, "rb") as stream:  # ruff: ignore[builtin-open] -- avoids Path per header
                 content_digest = hashlib.file_digest(stream, "sha256").digest()
-            after = path.stat()
+            after = os.stat(p_str)  # ruff: ignore[os-stat] -- hot path, avoids Path per stat
         except OSError:
             h.update(f"\0unreadable\0{rel}\0".encode("utf-8", errors="surrogateescape"))
             validated.append((p_str, -1, -1, -1, -1, b""))

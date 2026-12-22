@@ -216,6 +216,8 @@ def private_data_symbols(
                 add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
+        if not members:
+            continue
         parsed = parse_archive(str(archive), allow_omf=True)
         try:
             for member, body in parsed:

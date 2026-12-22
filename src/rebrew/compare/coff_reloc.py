@@ -782,7 +782,9 @@ def build_name_to_va(
                     if spelling:
                         ambiguous_keys.add(spelling)
             for name in tuple(name_to_va):
-                c_name = c_name_from_symbol(name)
+                c_name = (
+                    c_name_from_symbol(name) if name and (name[0] == "_" or "@" in name) else name
+                )
                 if (
                     name in ambiguous_keys
                     or c_name in ambiguous_keys
@@ -869,7 +871,6 @@ def load_cached_name_map(cfg: ProjectConfig) -> dict[str, int]:
     from rebrew.config import METADATA_FILENAME, target_module
     from rebrew.metadata.data import DATA_METADATA_FILENAME, metadata_store
     from rebrew.source.discovery import iter_sources_and_headers, source_exts
-    from rebrew.utils import binary_fingerprint
 
     class _Head(msgspec.Struct):
         version: int = -1
@@ -899,7 +900,7 @@ def load_cached_name_map(cfg: ProjectConfig) -> dict[str, int]:
         _feed_hash(id_hasher, f"reversed {cfg.reversed_dir}")
         _feed_hash(id_hasher, f"metadata {metadata_dir}")
         _feed_hash(id_hasher, f"shared {getattr(cfg, 'shared_dir', '') or ''}")
-        _feed_hash(id_hasher, f"binary {binary_fingerprint(binary) if binary else ''}")
+        _feed_hash(id_hasher, f"binary {_binary_fingerprint_cached(str(binary)) if binary else ''}")
         _feed_hash(
             id_hasher,
             f"functions {metadata_store(metadata_dir / METADATA_FILENAME).fingerprint()!r}",

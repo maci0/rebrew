@@ -3878,68 +3878,68 @@ def precompile_batch(
             # Defend cache publication if a member's flags changed during staging.
             union_includes = set(member_includes)
             includes_by_cflags: dict[str, set[str]] = {}
-            for name, obj in objs.items():
-                # Promote the .obj out of the staged tree before the workdir
-                # is removed: callers (verify) keep these paths until they
-                # extract symbol bytes.  lasting_root is created once before
-                # the pool starts (see below).
-                assert lasting_root is not None
-                obj_path = Path(obj)
-                lasting = lasting_root / f"{uuid.uuid4().hex[:12]}{obj_path.suffix}"
-                obj_bytes: bytes | None = None
-                try:
-                    obj_path.replace(lasting)
-                except OSError:
-                    obj_bytes = obj_path.read_bytes()
-                    # Atomic publish fallback when workdir and lasting_root span devices.
-                    atomic_write_bytes(lasting, obj_bytes, durable=False)
-                lasting_path = str(lasting)
-                if image_receipts is not None and group_receipts:
-                    # Concurrent group workers each write disjoint
-                    # ``lasting_path`` keys, but a plain dict's store is
-                    # not atomic compound state on a free-threaded
-                    # interpreter: two workers resizing the dict at once
-                    # can lose one entry.  Serialize the merge only;
-                    # the compile above already ran outside any lock.
-                    with _BATCH_RECEIPTS_LOCK:
-                        image_receipts[lasting_path] = group_receipts[0]
-                published_keys: set[str] = set()
-                for e in staged[name]:
-                    group_out[id(e)] = lasting_path
-                    if cache is None or (group_receipts and group_receipts[0] != admitted):
-                        continue
-                    with contextlib.suppress(OSError, ValueError):
-                        own_cflags = member_cflags[id(e)]
-                        own_includes = includes_by_cflags.get(own_cflags)
-                        if own_includes is None:
-                            own_includes = {
-                                f
-                                for f in safe_shlex_split(own_cflags)
-                                if f.startswith(("/I", "-I"))
-                            }
-                            includes_by_cflags[own_cflags] = own_includes
-                        if own_includes != union_includes:
+            with fresh_include_scope():
+                for name, obj in objs.items():
+                    # Promote the .obj out of the staged tree before the workdir
+                    # is removed: callers (verify) keep these paths until they
+                    # extract symbol bytes.  lasting_root is created once before
+                    # the pool starts (see below).
+                    assert lasting_root is not None
+                    obj_path = Path(obj)
+                    lasting = lasting_root / f"{uuid.uuid4().hex[:12]}{obj_path.suffix}"
+                    obj_bytes: bytes | None = None
+                    try:
+                        obj_path.replace(lasting)
+                    except OSError:
+                        obj_bytes = obj_path.read_bytes()
+                        # Atomic publish fallback when workdir and lasting_root span devices.
+                        atomic_write_bytes(lasting, obj_bytes, durable=False)
+                    lasting_path = str(lasting)
+                    if image_receipts is not None and group_receipts:
+                        # Concurrent group workers each write disjoint
+                        # ``lasting_path`` keys, but a plain dict's store is
+                        # not atomic compound state on a free-threaded
+                        # interpreter: two workers resizing the dict at once
+                        # can lose one entry.  Serialize the merge only;
+                        # the compile above already ran outside any lock.
+                        with _BATCH_RECEIPTS_LOCK:
+                            image_receipts[lasting_path] = group_receipts[0]
+                    published_keys: set[str] = set()
+                    for e in staged[name]:
+                        group_out[id(e)] = lasting_path
+                        if cache is None or (group_receipts and group_receipts[0] != admitted):
                             continue
-                        pre_key = pre_keys.get(id(e))
-                        if pre_key is None or pre_key in published_keys:
-                            continue
-                        # Re-key the staged bytes (not a fresh read of a
-                        # source rewritten since staging).  Publish only
-                        # when that key still matches the pre-compile one.
-                        # The admitted image id is the one the batch ran.
-                        with fresh_include_scope():
+                        with contextlib.suppress(OSError, ValueError):
+                            own_cflags = member_cflags[id(e)]
+                            own_includes = includes_by_cflags.get(own_cflags)
+                            if own_includes is None:
+                                own_includes = {
+                                    f
+                                    for f in safe_shlex_split(own_cflags)
+                                    if f.startswith(("/I", "-I"))
+                                }
+                                includes_by_cflags[own_cflags] = own_includes
+                            if own_includes != union_includes:
+                                continue
+                            pre_key = pre_keys.get(id(e))
+                            if pre_key is None or pre_key in published_keys:
+                                continue
+                            # Re-key the staged bytes (not a fresh read of a
+                            # source rewritten since staging).  Publish only
+                            # when that key still matches the pre-compile one.
+                            # The admitted image id is the one the batch ran.
                             fresh_key = _staged_cache_key(e, name)
-                        if fresh_key is None:
-                            continue
-                        if obj_bytes is None:
-                            obj_bytes = lasting.read_bytes()
-                        publish_obj_cache(
-                            cache,
-                            pre_key,
-                            obj_bytes,
-                            fresh_key=fresh_key,
-                        )
-                        published_keys.add(pre_key)
+                            if fresh_key is None:
+                                continue
+                            if obj_bytes is None:
+                                obj_bytes = lasting.read_bytes()
+                            publish_obj_cache(
+                                cache,
+                                pre_key,
+                                obj_bytes,
+                                fresh_key=fresh_key,
+                            )
+                            published_keys.add(pre_key)
             return group_out
         except Exception as exc:
             log.warning(
