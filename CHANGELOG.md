@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Fix:** A header edited while a batch compiled (`verify`, `test --all`, `match`) could store the new object, and its verdict, under the identity of the old header. The check after each compile reads the headers from disk again instead of the lookups the batch keeps
+- **Fix:** Toolchain archives with a hard link to or over a directory are refused. Extraction gave that directory the mode of the link, so its files could not be opened
+- **Fix:** A source provenance or support file name that starts or ends with a control character or a no-break space is refused; it was accepted but no lookup could find it
 - **Fix:** Address lookups in a loaded binary whose section map was replaced no longer use the index of the old map when the new one takes its memory address; the lookup could miss a mapped section
 - **Fix:** `metadata backup` accepts the stamped `.rebrew/verify_cache.json` written since version 3; it refused every project holding one with "corrupt backup". `lint <file>` works on a SQLite metadata store; it stopped with "no attribute cache_digest".
 - **Perf:** Whole-image reference scans of a PE are kept under `$XDG_CACHE_HOME/rebrew/pe-xrefs/`, keyed by the image, its layout and the scanner source, and every command except `build` and `ops` now reuses the PE layout, import and reference caches. The float-constant scan decodes operands only where an x87 opcode occurs. Retired user instructions on guild-rebrew: `binary analyze` 129.2 to 21.8 billion (peak RSS 2,040 to 583 MB), `binary function` 37.7 to 8.5 billion, `match partitions` 43.7 to 14.5 billion. Output is unchanged.
