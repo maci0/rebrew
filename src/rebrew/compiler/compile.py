@@ -164,6 +164,7 @@ lazy from rebrew.compiler import toolchain as toolchain_registry
 lazy from rebrew.compiler.cache import (
     CacheBackend,
     compile_cache_key,
+    fresh_include_scope,
     get_project_cache,
 )
 lazy from rebrew.compiler.context import CONTEXT_UNIT_NAME, CompileContext
@@ -2987,7 +2988,8 @@ def compile_to_obj(
                 err = f"compiler produced no object ({obj_name}) and no diagnostic"
             return None, err
         if cc is not None and cache_key is not None and measured_image in ("", admitted_image_id):
-            fresh_key = cache_key_now()
+            with fresh_include_scope():
+                fresh_key = cache_key_now()
             # Identity can disappear between lookup and publish (the native
             # binary becomes unreadable).  That is not a cache write.
             if fresh_key is not None:
@@ -3925,7 +3927,8 @@ def precompile_batch(
                         # source rewritten since staging).  Publish only
                         # when that key still matches the pre-compile one.
                         # The admitted image id is the one the batch ran.
-                        fresh_key = _staged_cache_key(e, name)
+                        with fresh_include_scope():
+                            fresh_key = _staged_cache_key(e, name)
                         if fresh_key is None:
                             continue
                         if obj_bytes is None:

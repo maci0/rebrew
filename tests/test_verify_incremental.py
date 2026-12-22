@@ -2977,6 +2977,27 @@ class TestEntryHeadersFp:
         fp2 = entry_headers_fp(cfg, src, "")
         assert fp1 != fp2
 
+    def test_comparison_inputs_see_a_header_edited_during_a_batch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A verdict measured on new header bytes must not be stored with the old identity."""
+        from rebrew.compiler import cache as compiler_cache
+        from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
+
+        monkeypatch.setattr(compiler_cache, "is_racy_stat", lambda *_args: False)
+        cfg = _make_cfg(tmp_path)
+        src = cfg.reversed_dir / "func.c"
+        src.write_text('#include "types.h"\nint func(void){return 0;}\n', encoding="utf-8")
+        header = cfg.reversed_dir / "types.h"
+        header.write_text("typedef int BOOL;\n", encoding="utf-8")
+        with compiler_cache.include_cache_scope():
+            inputs = comparison_inputs(
+                cfg, src, b"", toolchain=None, cflags="", module="", va=0x1000
+            )
+            assert comparison_inputs_current(cfg, src, inputs)
+            header.write_text("typedef long BOOL;\n", encoding="utf-8")
+            assert not comparison_inputs_current(cfg, src, inputs)
+
     def test_unreached_header_edit_keeps_fp(self, tmp_path: Path) -> None:
         """A header the source never reaches must not invalidate the entry."""
         cfg = _make_cfg(tmp_path)

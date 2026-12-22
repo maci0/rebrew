@@ -417,16 +417,25 @@ class TestCompileToObj:
         assert "Source changed during compilation" in err
         assert fake_cache.stored == {}
 
-    def test_header_edit_during_compile_is_not_cached(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize("batch", [False, True])
+    def test_header_edit_during_compile_is_not_cached(
+        self, tmp_path: Path, monkeypatch, batch: bool
+    ) -> None:
         """A header saved while the compiler runs must not be stored under the old key.
 
         The key is computed before the compile; the compiler reads headers
         live.  Publishing the object under the pre-edit fingerprint would
-        serve it on the next lookup of that fingerprint.
+        serve it on the next lookup of that fingerprint. A batch keeps the
+        header stats of its lookups (once the racy window has passed), and the
+        check after the compile must not read those.
         """
+        import contextlib
         import os
 
+        from rebrew.compiler import cache as compiler_cache
+
         fake_cache = _FakeCache()
+        monkeypatch.setattr(compiler_cache, "is_racy_stat", lambda *_args: False)
 
         header_box: dict[str, Path] = {}
 
@@ -453,9 +462,10 @@ class TestCompileToObj:
         workdir = tmp_path / "work"
         workdir.mkdir()
 
-        obj_path, err = compile_to_obj(
-            cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache
-        )
+        with compiler_cache.include_cache_scope() if batch else contextlib.nullcontext():
+            obj_path, err = compile_to_obj(
+                cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache
+            )
         assert err == ""
         assert obj_path is not None
         assert fake_cache.stored == {}

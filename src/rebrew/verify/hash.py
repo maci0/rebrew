@@ -1275,11 +1275,12 @@ def _source_inputs_current(cfg: Any, source: Path, inputs: dict[str, str]) -> bo
     stored = inputs.get("toolchain")
     toolchain = None if stored == DEFAULT_TOOLCHAIN else stored
     try:
-        return (
-            source_hash(source) == inputs["source_hash"]
-            and entry_headers_fp(cfg, source, inputs["cflags"], toolchain=toolchain)
-            == inputs["headers_hash"]
-        )
+        with compiler_cache.fresh_include_scope():
+            return (
+                source_hash(source) == inputs["source_hash"]
+                and entry_headers_fp(cfg, source, inputs["cflags"], toolchain=toolchain)
+                == inputs["headers_hash"]
+            )
     except OSError, AttributeError, TypeError, ValueError:
         return False
 

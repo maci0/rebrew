@@ -1451,6 +1451,34 @@ def include_cache_scope() -> Generator[None]:
             _CALL_DIR_CACHE.reset(dir_token)
 
 
+@contextlib.contextmanager
+def fresh_include_scope() -> Generator[None]:
+    """Read headers and directories from disk inside an :func:`include_cache_scope`.
+
+    For the check after a compile that its inputs did not change: the batch
+    memos hold what the check before the compile saw.
+    """
+    memos: Any = (
+        _CALL_DIR_CACHE,
+        _CALL_REALPATH_CACHE,
+        _CALL_HEADER_STATS_CACHE,
+        _CALL_DEP_HASH_CACHE,
+        _CALL_FORCED_FP_CACHE,
+        _CALL_FORCED_TIME_MACRO_CACHE,
+        _CALL_WALK_RESULT_CACHE,
+        _CALL_DIR_MTIME_CACHE,
+        _CALL_CLOSURE_SPECS_CACHE,
+    )
+    tokens = [(memo, memo.set(None)) for memo in memos]
+    in_scope = _IN_INCLUDE_CACHE_SCOPE.set(False)
+    try:
+        yield
+    finally:
+        _IN_INCLUDE_CACHE_SCOPE.reset(in_scope)
+        for memo, token in tokens:
+            memo.reset(token)
+
+
 def _dir_watch_changed(watch: dict[str, tuple[int, int, int, int, int]], *, length: bool) -> bool:
     """True if any watched directory changed membership since it was listed.
 
