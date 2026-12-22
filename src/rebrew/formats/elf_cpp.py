@@ -62,6 +62,9 @@ class ELFImage:
         self.ptr_fmt = endian + ("Q" if self.is_64 else "I")
         self.u32_fmt = endian + "I"
         self.i32_fmt = endian + "i"
+        self._ptr_struct = struct.Struct(self.ptr_fmt)
+        self._u32_struct = struct.Struct(self.u32_fmt)
+        self._i32_struct = struct.Struct(self.i32_fmt)
         self.is_arm = self.elf.header.machine_type == lief.ELF.ARCH.ARM
 
         # Cache PT_LOAD segments for O(1) VA -> bytes reads
@@ -120,26 +123,23 @@ class ELFImage:
                 return data[off : off + size]
         return None
 
+    def _read_scalar(self, va: int, size: int, st: struct.Struct) -> int | None:
+        for base, seg_len, data in self._segments:
+            if base <= va and va + size <= base + seg_len:
+                return int(st.unpack_from(data, va - base)[0])
+        return None
+
     def read_ptr(self, va: int) -> int | None:
         """Read a pointer-sized unsigned integer at virtual address *va*."""
-        raw = self.read_bytes(va, self.ptr_size)
-        if raw is None:
-            return None
-        return int(struct.unpack(self.ptr_fmt, raw)[0])
+        return self._read_scalar(va, self.ptr_size, self._ptr_struct)
 
     def read_u32(self, va: int) -> int | None:
         """Read an unsigned 32-bit integer at virtual address *va*."""
-        raw = self.read_bytes(va, 4)
-        if raw is None:
-            return None
-        return int(struct.unpack(self.u32_fmt, raw)[0])
+        return self._read_scalar(va, 4, self._u32_struct)
 
     def read_i32(self, va: int) -> int | None:
         """Read a signed 32-bit integer at virtual address *va*."""
-        raw = self.read_bytes(va, 4)
-        if raw is None:
-            return None
-        return int(struct.unpack(self.i32_fmt, raw)[0])
+        return self._read_scalar(va, 4, self._i32_struct)
 
     def read_cstring(self, va: int, max_len: int = 512) -> str | None:
         """Read a NUL-terminated UTF-8 string at virtual address *va*."""

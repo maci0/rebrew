@@ -1088,24 +1088,28 @@ def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
     return f"{runs!r}:{_fingerprint_args(state.solver, contents)}"
 
 
+_U32_LE = struct.Struct("<I")
+
+
 def _pack_iat_runs(iat_stub_map: dict[int, int]) -> list[tuple[int, bytes]]:
     """Coalesce contiguous 4-byte IAT slots into packed little-endian byte runs."""
     if not iat_stub_map:
         return []
+    pack_u32 = _U32_LE.pack
     items = sorted(iat_stub_map.items())
     runs: list[tuple[int, bytes]] = []
     run_start, first_stub = items[0]
     run_end = run_start + 4
-    buf = bytearray(struct.pack("<I", first_stub))
+    buf = bytearray(pack_u32(first_stub))
     for iat_addr, stub_addr in items[1:]:
         if iat_addr == run_end:
-            buf.extend(struct.pack("<I", stub_addr))
+            buf.extend(pack_u32(stub_addr))
             run_end += 4
         else:
             runs.append((run_start, bytes(buf)))
             run_start = iat_addr
             run_end = iat_addr + 4
-            buf = bytearray(struct.pack("<I", stub_addr))
+            buf = bytearray(pack_u32(stub_addr))
     runs.append((run_start, bytes(buf)))
     return runs
 

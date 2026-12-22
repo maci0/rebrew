@@ -1059,7 +1059,8 @@ def scan_references(
             # CsInsn allocation; common direct/abs/RIP-relative forms classify
             # directly from lite text, falling back to detail decode only for
             # complex ops.
-            code_slice = raw[start:] if start else raw
+            raw_view = memoryview(raw)
+            code_slice = raw_view[start:] if start else raw_view
             if target_hex:
                 for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
                     code_slice, va + start
@@ -1083,7 +1084,9 @@ def scan_references(
                                     xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
                             continue
                         off = address - va
-                        insn = next(md.disasm(raw[off : off + insn_size], address, count=1), None)
+                        insn = next(
+                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
+                        )
                         if insn is not None:
                             for kind, from_va, to_va in _classify_insn(
                                 info, insn, include_indexed=include_indexed
@@ -1108,7 +1111,9 @@ def scan_references(
                                 _append_refs(lite_refs)
                                 continue
                         off = address - va
-                        insn = next(md.disasm(raw[off : off + insn_size], address, count=1), None)
+                        insn = next(
+                            md.disasm(raw_view[off : off + insn_size], address, count=1), None
+                        )
                         if insn is None:
                             if held is not None:
                                 held.observe_lite(address, mnemonic, op_str)
@@ -1120,7 +1125,8 @@ def scan_references(
                     elif held is not None:
                         held.observe_lite(address, mnemonic, op_str)
         else:
-            for insn in md.disasm(raw[start:], va + start):
+            raw_view = memoryview(raw)
+            for insn in md.disasm(raw_view[start:] if start else raw_view, va + start):
                 mnemonic = insn.mnemonic
                 candidate = mnemonic != "db"
                 refs = (

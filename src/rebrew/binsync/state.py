@@ -1695,10 +1695,10 @@ def record_sync_origins(
             if normalized == normalize_sync_value(
                 field, after_fields.get(field), kind=kind
             ) and normalized != normalize_sync_value(field, before_fields.get(field), kind=kind):
-                value_hash = hashlib.sha256(
-                    json.dumps(normalized, sort_keys=True, ensure_ascii=True).encode("utf-8")
-                ).hexdigest()
-                accepted[field] = {**origin, "value_hash": value_hash}
+                accepted[field] = {
+                    **origin,
+                    "value_hash": sync_value_hash(field, normalized, kind=kind),
+                }
         if not accepted:
             continue
         # One read-only snapshot per store for the whole reconciliation, not a

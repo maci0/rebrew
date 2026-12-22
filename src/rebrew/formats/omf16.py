@@ -430,7 +430,7 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
     import capstone
 
     relocs: dict[int, str] = {}
-    buf = code[start:end]
+    buf = memoryview(code)[start:end]
     if not buf:
         return relocs
 
