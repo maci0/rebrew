@@ -1174,10 +1174,11 @@ def inline_raw_addresses(
         while pending:
             node, node_source = pending.pop()
             if node.type == "preproc_arg":
+                body = node_text(node, node_source)
+                if wanted_re is not None and wanted_re.search(body) is None:
+                    continue
                 # The outer parser treats replacement lists as opaque.
-                tokens, replacement = parse_c_source(
-                    "void rebrew_macro(void) {" + node_text(node, node_source) + ";}"
-                )
+                tokens, replacement = parse_c_source("void rebrew_macro(void) {" + body + ";}")
                 pending.extend(
                     (token, replacement)
                     for token in iter_c_nodes(tokens.root_node)

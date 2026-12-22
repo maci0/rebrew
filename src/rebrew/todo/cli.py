@@ -172,36 +172,17 @@ def main(
         # collect_status pass below; loading twice re-hashed the whole cache
         # file and re-walked every entry.
         verify_raw = load_cache_raw(cfg)
-        verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
-
         from rebrew.metadata.functions import canonical_status
 
-        status_counts: dict[str, int] = {}
-        documented = 0
-        for va_int, info in existing.items():
-            ann_status = info.get("status", "STUB")
-            s = effective_status(ann_status, verify_statuses.get(va_int))
-            # Documented non-targets stay STUB, the bucket `rebrew status` uses.
-            # `documented` is how many of those STUB rows carry the marker, not
-            # a seventh bucket and not the NO_SOURCE remainder.
-            if (
-                s == "STUB"
-                and canonical_status(ann_status or "") == "STUB"
-                and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
-            ):
-                documented += 1
-            status_counts[s] = status_counts.get(s, 0) + 1
-        function_vas = set(existing)
-        ghidra_vas = {f.va for f in ghidra_funcs}
-        total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
-        covered = len(function_vas)
         # Follow status accounting: use the union of covered functions and
         # inventory entries, excluding library attributions. When the binary is
-        # available, use the live status report as the source of these counts.
+        # available, use the live status report as the source of these counts
+        # without duplicating the full verify-cache walk below.
         text_bytes = 0
         accounted_bytes = 0
         byte_coverage_pct: float | None = None
         binary = Path(getattr(cfg, "target_binary", "") or "")
+        progress = None
         if binary.is_file():
             try:
                 progress = collect_status(cfg, tree=tree, data=loaded, verify_raw=verify_raw)
@@ -210,14 +191,50 @@ def main(
             else:
                 if progress is not None and progress.load_error:
                     progress = None
-            if progress is not None:
-                status_counts = dict(progress.status_counts)
-                total_funcs = progress.total_functions
-                covered = progress.covered_functions
-                if progress.total_text_bytes > 0:
-                    text_bytes = progress.total_text_bytes
-                    accounted_bytes = progress.accounted_text_bytes
-                    byte_coverage_pct = progress.byte_coverage_pct
+
+        verify_statuses: dict[int, str] | None = None
+        if progress is not None:
+            status_counts = dict(progress.status_counts)
+            total_funcs = progress.total_functions
+            covered = progress.covered_functions
+            if progress.total_text_bytes > 0:
+                text_bytes = progress.total_text_bytes
+                accounted_bytes = progress.accounted_text_bytes
+                byte_coverage_pct = progress.byte_coverage_pct
+            documented = 0
+            # Only inspect the verify-cache overlay for STUB rows carrying a
+            # non-target marker (avoids rebuilding counts/sets already owned by
+            # progress).
+            for va_int, info in existing.items():
+                ann_status = info.get("status", "STUB")
+                if canonical_status(ann_status or "") == "STUB" and any(
+                    m in info.get("blocker", "") for m in NON_TARGET_MARKERS
+                ):
+                    if verify_statuses is None:
+                        verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
+                    if effective_status(ann_status, verify_statuses.get(va_int)) == "STUB":
+                        documented += 1
+        else:
+            verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
+            status_counts = {}
+            documented = 0
+            for va_int, info in existing.items():
+                ann_status = info.get("status", "STUB")
+                s = effective_status(ann_status, verify_statuses.get(va_int))
+                # Documented non-targets stay STUB, the bucket `rebrew status` uses.
+                # `documented` is how many of those STUB rows carry the marker, not
+                # a seventh bucket and not the NO_SOURCE remainder.
+                if (
+                    s == "STUB"
+                    and canonical_status(ann_status or "") == "STUB"
+                    and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
+                ):
+                    documented += 1
+                status_counts[s] = status_counts.get(s, 0) + 1
+            function_vas = set(existing)
+            ghidra_vas = {f.va for f in ghidra_funcs}
+            total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
+            covered = len(function_vas)
         exact, reloc, proven, matching, stub = coverage_counts(status_counts)
         denominator = total_funcs
         # Function ratio. PROVEN bytes still differ from the target. This is
