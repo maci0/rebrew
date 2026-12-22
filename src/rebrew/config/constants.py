@@ -461,6 +461,7 @@ BUILTIN_MSVC_PROFILES = frozenset(
         "msvc-1.5",
         "msvc-1.52",
         "msvc-2.0",
+        "msvc-2.1",
         "msvc-4.0",
         "msvc-4.1",
         "msvc-4.2",
@@ -493,6 +494,8 @@ BUILTIN_MSVC_PROFILES = frozenset(
         "msvc-11.0",
         "msvc-12.0-u4",
         "msvc-ppc-14.00.2110",
+        "msvc-ppc-14.00.4609",
+        "msvc-ppc-16.00.10224",
         "msvc-ppc-16.00.11886",
     }
 )

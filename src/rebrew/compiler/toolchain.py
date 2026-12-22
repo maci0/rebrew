@@ -803,6 +803,13 @@ _MSVC_LAYOUTS: dict[str, tuple[tuple[str, str, str], ...]] = {
             "toolchain/msvc/2.0-win32/source/lib",
         ),
     ),
+    "msvc-2.1": (
+        (
+            "toolchain/msvc/2.1-win32/source/bin/cl.exe",
+            "toolchain/msvc/2.1-win32/source/include",
+            "toolchain/msvc/2.1-win32/source/lib",
+        ),
+    ),
     "msvc-4.1": (
         (
             "toolchain/msvc/4.1-win32/source/bin/CL.EXE",

@@ -25,8 +25,8 @@ from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, Toolch
 #: image tag and the source pin (url, sha256, commit) that image builds from.
 #: Re-vendor it from a new release, not by hand: docs/TOOLCHAIN.md.
 TOOLCHAINS_MANIFEST = Path(__file__).with_name("toolchains.json")
-TOOLCHAINS_RELEASE = "1.23.2"
-TOOLCHAINS_MANIFEST_SHA256 = "474f95933cd59c41487f4beebf4b9704f905a36b5379afaa8f9ef7e9441c2251"
+TOOLCHAINS_RELEASE = "1.24.0"
+TOOLCHAINS_MANIFEST_SHA256 = "43e608e8ab87146349ac915b104dc5286b00b0db674ec0fb00a38692e76bd8ad"
 
 #: Profiles ``rebrew toolchain vendor`` assembles on the host, with each pinned
 #: archive's extraction layout as the image's install recipe uses it
@@ -39,6 +39,7 @@ _SOURCE_LAYOUTS: dict[str, SourceLayout] = {
     "clang-23.1.4": "tar-strip1",
     "msvc-6.0": "tar-strip1",
     "msvc-2.0": "tar-strip1",
+    "msvc-2.1": "tar-strip1",
     "msvc-4.1": "tar-strip1",
     "msvc-5.0-sp1": "tar-strip1",
     "msvc-5.0-sp2": "tar-strip1",
@@ -127,7 +128,7 @@ def _shared_toolchains_manifest() -> dict[str, Any]:
     thread reads. Public and looped callers go through
     :func:`toolchains_manifest` (deep copy) or a cached projection
     (:func:`manifest_sources`, :func:`pinned_sources`) instead of paying a
-    full 347-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
+    full 358-entry deep copy — measured ~2-4 ms and a fresh 280 KB tree per
     call — for a read-only scan.
     """
     return _cached_toolchains_manifest(TOOLCHAINS_MANIFEST)
@@ -258,6 +259,7 @@ _IMAGE_ENTRYPOINTS: dict[str, str] = {
     "rebrew/msvc:10.0-win32": "/usr/local/bin/cl",
     "rebrew/msvc:11.0-win32": "/usr/local/bin/cl",
     "rebrew/msvc:2.0-win32": "/usr/local/bin/cl",
+    "rebrew/msvc:2.1-win32": "/usr/local/bin/cl",
     "rebrew/msvc:4.0-win32": "/usr/local/bin/cl",
     "rebrew/msvc:4.1-win32": "/usr/local/bin/cl",
     "rebrew/msvc:4.2-win32": "/usr/local/bin/cl",
@@ -738,6 +740,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
     ),
     **_specs(
         (
+            ("gcc-2.91.60-psx", "rebrew/gcc:2.91.60-psx-ps1", "GCC 2.91.60-psx (PS1)"),
             ("gcc-2.91.66-mipsel", "rebrew/gcc:2.91.66-mipsel-ps1", "GCC 2.91.66-mipsel (PS1)"),
             ("gcc-2.91.66-psx", "rebrew/gcc:2.91.66-psx-ps1", "GCC 2.91.66-psx (PS1)"),
             ("gcc-2.95.2-mipsel", "rebrew/gcc:2.95.2-mipsel-ps1", "GCC 2.95.2 (PS1)"),
@@ -893,6 +896,16 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "MSVC PPC 14.00.2110 (Xbox 360)",
             ),
             (
+                "msvc-ppc-14.00.4609",
+                "rebrew/msvc-ppc:14.00.4609-x360",
+                "MSVC PPC 14.00.4609 (Xbox 360)",
+            ),
+            (
+                "msvc-ppc-16.00.10224",
+                "rebrew/msvc-ppc:16.00.10224-x360",
+                "MSVC PPC 16.00.10224 (Xbox 360)",
+            ),
+            (
                 "msvc-ppc-16.00.11886",
                 "rebrew/msvc-ppc:16.00.11886-x360",
                 "MSVC PPC 16.00.11886 (Xbox 360)",
@@ -966,6 +979,24 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
             ("mwccarm-4.0-1051", "rebrew/mwccarm:4.0-1051-nds", "MWCCARM 4.0-1051 (NDS)"),
         ),
         binary="mwccarm",
+        runtime="wibo",
+    ),
+    **_specs(
+        (
+            ("mwccps1-r4", "rebrew/mwccps1:r4-ps1", "CodeWarrior R4 (PS1)"),
+            ("mwccps1-r5", "rebrew/mwccps1:r5-ps1", "CodeWarrior R5 (PS1)"),
+        ),
+        binary="mwccps1",
+        runtime="wibo",
+    ),
+    **_specs(
+        (
+            ("mwccdc-r1", "rebrew/mwccdc:r1-dreamcast", "CodeWarrior R1 (Dreamcast)"),
+            ("mwccdc-r1-fc4", "rebrew/mwccdc:r1-fc4-dreamcast", "CodeWarrior R1 FC4 (Dreamcast)"),
+            ("mwccdc-r2", "rebrew/mwccdc:r2-dreamcast", "CodeWarrior R2 (Dreamcast)"),
+            ("mwccdc-r3.02", "rebrew/mwccdc:r3.02-dreamcast", "CodeWarrior R3.02 (Dreamcast)"),
+        ),
+        binary="mwccdc",
         runtime="wibo",
     ),
     **_specs(
@@ -1136,6 +1167,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
             ("prodg-3.7", "rebrew/prodg:3.7-gc", "PRODG 3.7 (GameCube)"),
             ("prodg-3.8.1", "rebrew/prodg:3.8.1-gc", "ProDG 3.8.1 (GameCube)"),
             ("prodg-3.9.3", "rebrew/prodg:3.9.3-gc", "ProDG 3.9.3 (GameCube)"),
+            ("prodg-3.9.3p", "rebrew/prodg:3.9.3p-gc", "ProDG 3.9.3 patched (GameCube)"),
         ),
         binary="ngccc",
         runtime="wine",
@@ -1585,6 +1617,14 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "msvc/2.0-win32",
                 "bin",
                 "MSVC 2.0 (32-bit PE, C89) — docker image (wine inside)",
+            ),
+            (
+                "msvc-2.1",
+                "rebrew/msvc:2.1-win32",
+                "/opt/msvc2.1/bin",
+                "msvc/2.1-win32",
+                "bin",
+                "MSVC 2.1 (32-bit PE, C89) — docker image (wine inside)",
             ),
             (
                 "msvc-4.1",

@@ -3013,6 +3013,7 @@ _FAST_MSVC_WIN32_PROFILES: dict[str, tuple[str, str]] = {
     "msvc-11.0": ("rebrew/msvc:11.0-win32", "/opt/msvc11.0/VC/bin"),
     "msvc-12.0-u4": ("rebrew/msvc:12.0-u4-win32", "/opt/msvc12.0-u4/msvc12/bin"),
     "msvc-2.0": ("rebrew/msvc:2.0-win32", "/opt/msvc2.0/bin"),
+    "msvc-2.1": ("rebrew/msvc:2.1-win32", "/opt/msvc2.1/bin"),
     "msvc-4.0": ("rebrew/msvc:4.0-win32", "/opt/msvc4.0/BIN"),
     "msvc-4.1": ("rebrew/msvc:4.1-win32", "/opt/msvc4.1/bin"),
     "msvc-4.2": ("rebrew/msvc:4.2-win32", "/opt/msvc4.2/bin"),

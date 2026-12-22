@@ -747,6 +747,7 @@ type Answer = str | tuple[int, object]
 #: The MSVC profiles a toolchain sweep selects for a project on msvc-6.0.
 MSVC_PROFILES = [
     "msvc-2.0",
+    "msvc-2.1",
     "msvc-4.0",
     "msvc-4.1",
     "msvc-4.2",

@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.24.0 (was 1.23.2): `TOOLCHAINS_RELEASE` is `1.24.0` and `TOOLCHAINS_MANIFEST_SHA256` is `43e608e8ab87146349ac915b104dc5286b00b0db674ec0fb00a38692e76bd8ad`. `BUILTIN_TOOLCHAINS` gains `msvc-2.1`, `msvc-ppc-14.00.4609`, `msvc-ppc-16.00.10224`, `gcc-2.91.60-psx`, `prodg-3.9.3p`, and Metrowerks CodeWarrior for PlayStation (`mwccps1-r4`, `mwccps1-r5`) and Dreamcast (`mwccdc-r1`, `mwccdc-r1-fc4`, `mwccdc-r2`, `mwccdc-r3.02`): 358 profiles, was 347, each new one with a measured smoke golden. `PROFILE_COMPAT` (`rebrew.toolchain_detect.PROFILE_COMPAT`, `rebrew.toolchain_detect.tables.PROFILE_COMPAT`) lists `msvc-2.1` under `msvc`.
+- **Fix:** `ido-5.3-mipspro6.2-cxx` compiles arrays of class objects at `-O2`. Its image moves to `ido-static-recomp` v1.5; `uopt` from v1.4 aborted on them.
+
 ## [6.184.0] - 2026-12-23
 
 - **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.23.2 (was 1.23.1): `TOOLCHAINS_RELEASE` is `1.23.2` and `TOOLCHAINS_MANIFEST_SHA256` is `474f95933cd59c41487f4beebf4b9704f905a36b5379afaa8f9ef7e9441c2251`. A caller that pins either value updates it. `ia16-gcc-6.3.0-20260612` and `watcom-10.5-win16` download from `archaic-toolchains` copies, since upstream removed the files; their sha256 is unchanged

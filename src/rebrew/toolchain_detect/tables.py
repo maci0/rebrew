@@ -363,6 +363,7 @@ PROFILE_COMPAT: dict[str, set[str] | None] = {
         "msvc-4.2",
         "msvc-4.1",
         "msvc-2.0",
+        "msvc-2.1",
         "msvc-5.0",
         "msvc-5.0-sp1",
         "msvc-5.0-sp2",

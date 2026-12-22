@@ -293,6 +293,17 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "arch": "x86_32",
         "lang": "C89",
     },
+    "msvc-2.1": {
+        "runner": "wine",
+        "command": "wine toolchain/msvc/2.1-win32/source/bin/cl.exe",
+        "includes": "toolchain/msvc/2.1-win32/source/include",
+        "libs": "toolchain/msvc/2.1-win32/source/lib",
+        "cflags": "/O2 /Gd",
+        "base_cflags": "/nologo /c /MT",
+        "format": "pe",
+        "arch": "x86_32",
+        "lang": "C89",
+    },
     "msvc-4.1": {
         "runner": "wine",
         "command": "wine toolchain/msvc/4.1-win32/source/bin/CL.EXE",
@@ -634,7 +645,7 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     the synthesized format/arch only matter for empty projects.
 
     The merge runs once per toolchain-registry generation (keyed by the
-    registry mapping's identity): 347 specs were re-synthesized on every
+    registry mapping's identity): 358 specs were re-synthesized on every
     lookup, and wizard/init paths call this several times per command.
     Callers that mutate the result would poison later callers, so each
     call returns fresh inner dicts.

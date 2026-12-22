@@ -596,7 +596,7 @@ image; the configured execution backend and its profile restrictions still apply
 `rebrew toolchain` (see [CLI.md](CLI.md)) manages toolchains through one
 abstraction (`rebrew.compiler.toolchain`) on Godbolt's Compiler Explorer
 convention: **one container image per toolchain-version**, the compiler behind a
-wrapper inside. All 347 shipped toolchains are image-backed, each image
+wrapper inside. All 358 shipped toolchains are image-backed, each image
 supplying Wine, DOSBox, or a native Linux compiler. Docker is the default local
 backend; `execution_backend` selects Podman or, for supported 32-bit MSVC or Borland Wine
 profiles, [experimental unshare](#experimental-unshare-backend). Shipped
@@ -695,7 +695,7 @@ registered image under the tag.
 
 Set `REBREW_RUNNER=wine|wibo|zine` to choose the loader inside the toolchain
 image, including under unshare. MSVC and GameCube/Wii `mwcc-*` default to
-Wine; `mwccarm-*`, `mwccpsp-*`, most `mwcps2-*`, and `gcc-*-sn*` to Wibo.
+Wine; `mwccarm-*`, `mwccpsp-*`, `mwccps1-*`, `mwccdc-*`, most `mwcps2-*`, and `gcc-*-sn*` to Wibo.
 Wine is most compatible. Wibo starts faster but some tools fail, including
 MSVC 6.0 debug builds that write a PDB.
 
@@ -1112,6 +1112,7 @@ compiler-as-a-service) can build or pull these images without rebrew.
 | `msvc-1.5` | 1.5 (1993, 16-bit) | n/a | 16-bit Phar Lap | `archaic-toolchains/msvc15` | DOSBox |
 | `msvc-1.52` | 1.52 (1995, 16-bit) | n/a | 16-bit Phar Lap | `archaic-toolchains/msvc152` | DOSBox |
 | `msvc-2.0` | 2.0 (1994) | 9.00 | first 32-bit | archaic-msvc `msvc200` | docker |
+| `msvc-2.1` | 2.1 (1994) | 9.10 | also the 2.2 compiler | archaic-msvc `msvc210` | docker |
 | `msvc-4.0` | 4.0 (1995) | 10.00.5270 | | `archaic-toolchains/msvc400` | docker |
 | `msvc-4.1` | 4.1 (1996) | 10.10.6038 | | archaic-msvc `msvc410` | docker |
 | `msvc-4.2` | 4.2 (1996) | 10.20 | | archaic-msvc `msvc420` | docker |

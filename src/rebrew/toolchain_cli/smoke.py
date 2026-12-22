@@ -735,6 +735,13 @@ SMOKE_GOLDEN: dict[
         "t.c",
         None,
     ),
+    "gcc-2.91.60-psx": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "ee7b003d8782abb0bd677e5a2f26451515fdb8ac8f5f907d255ea04eed9d82c3",
+        "t.c",
+        None,
+    ),
     "gcc-2.91.66-mipsel": (
         ["-c", "t.c", "-o", "t.o"],
         "t.o",
@@ -991,6 +998,20 @@ SMOKE_GOLDEN: dict[
         ["/nologo", "/c", "t.c", "/Fot.obj"],
         "t.obj",
         "325629cfe217f38840e28ebf1b3093fd962bd5f40243055210d67f94fed13ef8",
+        "t.c",
+        (4, 8),
+    ),
+    "msvc-ppc-14.00.4609": (
+        ["/nologo", "/c", "t.c", "/Fot.obj"],
+        "t.obj",
+        "9dfa21732327670315a20dd0a8c5d17d01af80973a0b74e6939e30a362a56be9",
+        "t.c",
+        (4, 8),
+    ),
+    "msvc-ppc-16.00.10224": (
+        ["/nologo", "/c", "t.c", "/Fot.obj"],
+        "t.obj",
+        "555fd6fb83c062cbdd73168030876d07e2a3a23bcada6812f898c08512c4c90d",
         "t.c",
         (4, 8),
     ),
@@ -1372,6 +1393,48 @@ SMOKE_GOLDEN: dict[
         "t.c",
         None,
     ),
+    "mwccdc-r1": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "4e899eb7e201f2ecff2b07ac976aa40092caa6524794ecc216a7d53a34262774",
+        "t.c",
+        None,
+    ),
+    "mwccdc-r1-fc4": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "233fe4a5badbb3f7b99fdf72bb405d977f4fbc56c1c3721b3b06b28082e42232",
+        "t.c",
+        None,
+    ),
+    "mwccdc-r2": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "2db664df969ca888669370ef6f37a013945447e2d767b4b458c86431739bb514",
+        "t.c",
+        None,
+    ),
+    "mwccdc-r3.02": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "2db664df969ca888669370ef6f37a013945447e2d767b4b458c86431739bb514",
+        "t.c",
+        None,
+    ),
+    "mwccps1-r4": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "b68a523a7c3f4d3742dc007026d91e41e62c01bb9a1819772b65b35ba3706bf8",
+        "t.c",
+        None,
+    ),
+    "mwccps1-r5": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "3c04799c3ad719d010cf65c947011d841d50ba095c31f26c70987a459826840f",
+        "t.c",
+        None,
+    ),
     "mwccpsp-3.0.1-121": (
         ["-c", "t.c", "-o", "t.o"],
         "t.o",
@@ -1653,6 +1716,13 @@ SMOKE_GOLDEN: dict[
         None,
     ),
     "prodg-3.9.3": (
+        ["-c", "t.c", "-o", "t.o"],
+        "t.o",
+        "9810daee7c9913f2ceceb39a2e5f86fe24221e898c3652009ed955452639c2db",
+        "t.c",
+        None,
+    ),
+    "prodg-3.9.3p": (
         ["-c", "t.c", "-o", "t.o"],
         "t.o",
         "9810daee7c9913f2ceceb39a2e5f86fe24221e898c3652009ed955452639c2db",
@@ -2186,6 +2256,13 @@ SMOKE_GOLDEN: dict[
         (4, 8),
     ),  # COFF TimeDateStamp (same smoke codegen as msvc-6.0; images differ in hosted tree)
     "msvc-2.0": (
+        ["/c", "t.c"],
+        "t.obj",
+        "3df39750075ba99bba6f9418a9cb399eedfe48149132bb6a49f2045239cad25f",
+        "t.c",
+        (4, 8),
+    ),  # COFF TimeDateStamp
+    "msvc-2.1": (
         ["/c", "t.c"],
         "t.obj",
         "3df39750075ba99bba6f9418a9cb399eedfe48149132bb6a49f2045239cad25f",
