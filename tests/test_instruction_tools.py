@@ -149,11 +149,11 @@ class TestReport:
         subprocess.run([str(part) for part in command], timeout=60, check=True)
         assert "private" not in record.read_text(encoding="utf-8")
         html = page.read_text(encoding="utf-8")
-        assert_valid([page])
         assert html.count("<tr><th>100,000,000,000</th>") == 2
         assert "P 10,900" in html
         assert "N/A (over 60 s)" in html
-        assert "3,000,000 instructions" in html
+        assert "30,000,000 instructions" in html
         assert "<script" not in html
         assert "https://" not in html
         assert "rebrew <lint>" not in html
+        assert_valid([page])  # skips without Biome, so it comes last
