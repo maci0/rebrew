@@ -86,6 +86,8 @@ from rebrew.utils import (
     split_source_lines,
     try_parse_int,
 )
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
+lazy from rebrew.fact_cache import command_facts
 
 logger = logging.getLogger(__name__)
 
@@ -1107,6 +1109,10 @@ _INCLUDE_SPECS_MAX_CHARS = 8 * BYTES_PER_MIB
 _INCLUDE_SPECS_MAX_TEXT = 256 * 1024
 _include_specs_memo: OrderedDict[str, tuple[tuple[str, str], ...]] = OrderedDict()
 _include_specs_chars = 0
+#: Scans this process ran before it consults the stored facts: a compile reads
+#: a few files, and opening the facts costs more than scanning those.
+_INCLUDE_FACTS_MIN_SCANS = 40
+_include_specs_scans = 0
 _include_specs_lock = threading.Lock()
 
 
@@ -1117,7 +1123,7 @@ def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
         if hit is not None:
             _include_specs_memo.move_to_end(text)
             return hit
-    result = tuple(_scan_include_specs(text))
+    result = _stored_include_specs(text)
     global _include_specs_chars
     with _include_specs_lock:
         raced = _include_specs_memo.get(text)
@@ -1130,6 +1136,18 @@ def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
             oldest, _ = _include_specs_memo.popitem(last=False)
             _include_specs_chars -= len(oldest)
     return result
+
+
+def _stored_include_specs(text: str) -> tuple[tuple[str, str], ...]:
+    """:func:`_scan_include_specs` through the command's stored facts."""
+    global _include_specs_scans
+    if _include_specs_scans < _INCLUDE_FACTS_MIN_SCANS or not PERSISTENT_CACHES.get():
+        _include_specs_scans += 1
+        return tuple(_scan_include_specs(text))
+    rows = command_facts("include-specs", __file__).get(
+        text.encode("utf-8", errors="surrogateescape"), lambda: list(_scan_include_specs(text))
+    )
+    return tuple((kind, name) for kind, name in rows)
 
 
 def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:

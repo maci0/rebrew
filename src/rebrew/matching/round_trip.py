@@ -53,7 +53,8 @@ lazy from rebrew.compare.coff_reloc import (
     build_symbol_resolver,
     build_symbol_resolver_with_extras,
 )
-lazy from rebrew.compiler.compile import compile_to_obj
+lazy from rebrew.compiler.cache import include_cache_scope
+lazy from rebrew.compiler.compile import batch_image_admission, compile_to_obj
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import lief, load_binary, va_to_file_offset
@@ -137,8 +138,9 @@ def main(
 ) -> None:
     """Splice every matched function back into the target binary and verify byte equality."""
     cfg = require_config(target=target, json_mode=json_output)
-    raise typer.Exit(
-        _run_round_trip(
+    # A run admits each compiler image once and reuses its header lookups.
+    with batch_image_admission(), include_cache_scope():
+        code = _run_round_trip(
             cfg,
             output=output,
             no_write=no_write,
@@ -148,7 +150,7 @@ def main(
             fix_headers=fix_headers,
             allow_naked=allow_naked,
         )
-    )
+    raise typer.Exit(code)
 
 
 @dataclass(slots=True)

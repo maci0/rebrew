@@ -143,6 +143,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.types",
             "catalog",
             "cli",
+            "compiler.cache",
             "compiler.overrides",
             "config",
             "cross_import",
@@ -215,6 +216,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     "c_syntax": frozenset(
         {
             "binary.analysis",
+            "cache_scope",
             "cli",
             "compiler.compile",
             "compiler.overrides",
@@ -223,6 +225,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "data.ownership",
             "decompiler",
             "errors",
+            "fact_cache",
             "formats.binary_loader",
             "formats.import_table",
             "formats.relocations",
@@ -302,9 +305,11 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "compiler": frozenset(
         {
+            "cache_scope",
             "compare.coff_reloc",
             "config",
             "errors",
+            "fact_cache",
             "formats.binary_loader",
             "formats.binary_model",
             "formats.ne_loader",

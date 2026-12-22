@@ -230,7 +230,7 @@ def bind_compiled_row(
         or os.path.islink(source_text)  # ruff: ignore[os-path-islink] -- string-path walk stays on os.path
         or not _parent_is_real(os.path.dirname(source_text), real_parents)  # ruff: ignore[os-path-dirname] -- string-path walk stays on os.path
     ):
-        return bind_compiled_source(cfg, entry, metadata)
+        return bind_compiled_source(cfg, entry, metadata, metadata_dir=metadata_base)
     if prefix is not None and norm.startswith(prefix) and _plain_relative(norm):
         entry.filepath = norm.removeprefix(prefix)
     else:

@@ -138,7 +138,7 @@ class TestFactCache:
             "/* no ADDRESS: here */\nint none;\n",
         ]
         cold = [anchors.parse_address_anchors(source) for source in sources]
-        AT_COMMAND_END.pop()()
+        _run_commands_end()
         anchors.clear_anchor_cache()
 
         def _unexpected(*_args: object) -> None:
@@ -146,7 +146,7 @@ class TestFactCache:
 
         monkeypatch.setattr(anchors, "_parse_address_anchors", _unexpected)
         assert [anchors.parse_address_anchors(source) for source in sources] == cold
-        AT_COMMAND_END.pop()()
+        _run_commands_end()
         assert cold[0] and cold[1]
 
     def test_facts_without_a_stored_form_are_returned(

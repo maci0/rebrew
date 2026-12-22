@@ -19,6 +19,7 @@ lazy from bisect import bisect_right
 lazy from collections import OrderedDict
 lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
+lazy from pathlib import Path
 lazy from typing import Any, NamedTuple, cast
 
 lazy from tree_sitter import Query, QueryCursor
@@ -30,6 +31,8 @@ lazy from rebrew.c_syntax.conditionals import (
     structural_variants,
     top_level_blocks,
 )
+lazy from rebrew.cache_scope import PERSISTENT_CACHES
+lazy from rebrew.fact_cache import FactCache, command_facts
 lazy from rebrew.utils import BYTES_PER_MIB as BYTES_PER_MIB
 lazy from rebrew.utils import parse_c_integer_literal, strip_body
 
@@ -216,19 +219,68 @@ def clear_parse_caches() -> None:
                 setattr(_tls, byte_attr, 0)
 
 
-def recall_source_value(attr: str, source: str) -> Any | None:
-    """A result this thread computed earlier for exactly *source*, or None."""
-    memo: OrderedDict[str, Any] | None = getattr(_tls, attr, None)
-    if memo is None:
+#: Source values a command keeps between runs, with the type of each.
+_STORED_VALUES: dict[str, Any] = {
+    "extern_definition_memo": tuple[tuple[Any, ...], ...],
+    "extern_function_names_memo": tuple[str, ...],
+    "extern_variable_memo": tuple[tuple[Any, ...], ...],
+    "function_definition_spans_memo": tuple[tuple[str, int, int], ...],
+    "function_definitions_memo": tuple[tuple[str, int], ...],
+    "function_signatures_by_line_memo": dict[int, dict[str, str]],
+    "function_signatures_memo": tuple[tuple[str, str], ...],
+    "metadata_comment_memo": tuple[tuple[int, str], ...],
+    "provenance_hashes_memo": dict[str, str],
+    "top_level_body_ranges_memo": tuple[tuple[int, int, bool], ...] | bool,
+}
+#: Values this process derived before it consults the stored ones: opening them
+#: costs about as much, so a command reading a few sources never does.
+_STORED_VALUES_MIN = 40
+_values_derived = 0
+
+
+def _stored_values() -> FactCache | None:
+    """The command's stored source values, or None while deriving is cheaper."""
+    if _values_derived < _STORED_VALUES_MIN or not PERSISTENT_CACHES.get():
         return None
-    hit = memo.get(source)
+    # The metadata modules derive some of the values.
+    metadata = Path(__file__).parents[1] / "metadata"
+    modules = [str(metadata / name) for name in ("anchors.py", "source_provenance.py")]
+    return command_facts("source-values", *modules)
+
+
+def _value_key(attr: str, source: str) -> bytes:
+    return f"{attr}\0{source}".encode("utf-8", errors="surrogateescape")
+
+
+def recall_source_value(attr: str, source: str) -> Any | None:
+    """A result derived earlier for exactly *source*, or None.
+
+    This thread's memo answers first, then the values stored by earlier
+    commands for the kinds in :data:`_STORED_VALUES`.
+    """
+    memo: OrderedDict[str, Any] | None = getattr(_tls, attr, None)
+    hit = None if memo is None else memo.get(source)
     if hit is not None:
-        memo.move_to_end(source)
+        cast("OrderedDict[str, Any]", memo).move_to_end(source)
+        return hit
+    if attr in _STORED_VALUES and (stored := _stored_values()) is not None:
+        hit = stored.find(_value_key(attr, source), _STORED_VALUES[attr])
+        if hit is not None:
+            _memoize_source_value(attr, source, hit)
     return hit
 
 
 def store_source_value(attr: str, source: str, value: Any) -> None:
     """Remember an immutable *value* derived only from *source*, bounded like trees."""
+    global _values_derived
+    if attr in _STORED_VALUES:
+        _values_derived += 1
+        if (stored := _stored_values()) is not None:
+            stored.put(_value_key(attr, source), value)
+    _memoize_source_value(attr, source, value)
+
+
+def _memoize_source_value(attr: str, source: str, value: Any) -> None:
     if len(source) > _PARSE_MEMO_MAX_BYTES:
         return
     memo: OrderedDict[str, Any] | None = getattr(_tls, attr, None)

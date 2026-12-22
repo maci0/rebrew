@@ -425,7 +425,7 @@ def data_symbols(cfg: Any) -> list[DataSymbol]:
     from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 
     by_va: dict[int, DataSymbol] = {}
-    scan = scan_globals(cfg.reversed_dir, cfg=cfg, record_roles=False)
+    scan = scan_globals(cfg.reversed_dir, cfg=cfg)
     for entry in scan.globals.values():
         if not entry.has_address or entry.storage_kind == "span" or entry.va in by_va:
             continue

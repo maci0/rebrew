@@ -43,7 +43,13 @@ from rebrew.errors import RebrewError
 # WORD_BYTES is read while building ``_IDENT_TOKEN_RE`` below (module body).
 from rebrew.source.c_rename import WORD_BYTES
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.function_providers import bind_compiled_source
+lazy from rebrew.function_providers import (
+    bind_compiled_row,
+    compiled_source_binder_context,
+)
+lazy from rebrew.function_providers import (
+    bind_compiled_source as bind_compiled_source,
+)
 lazy from rebrew.metadata.bindings import (
     FUNCTION_KINDS,
     SourceBinding,
@@ -101,6 +107,9 @@ _DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")
 _IDENT_TOKEN_RE = re.compile(
     rb"(?<![" + WORD_BYTES + rb"])[A-Za-z_$\x80-\xff][" + WORD_BYTES + rb"]*"
 )
+#: Names :meth:`_Project.containing` searches each file for before it builds its
+#: token index, which costs as much as a few hundred such searches.
+_DIRECT_NAME_SCANS = 64
 
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(
@@ -372,6 +381,23 @@ class _Project:
                     )
                 shared_bound = True
             self._function_rows = load_metadata(metadata_dir, deepcopy=False, slim=True)
+            root, base, reversed_dir, real_parents, base_facts = compiled_source_binder_context(
+                cfg, metadata_dir=metadata_dir
+            )
+
+            def _bound(module: str, va: int, row: dict[str, Any]) -> Path | None:
+                entry = bind_compiled_row(
+                    cfg,
+                    SourceBinding(module=module, va=va, kind=str(row["kind"])),
+                    row,
+                    root=root,
+                    metadata_base=base,
+                    reversed_dir=reversed_dir,
+                    real_parents=real_parents,
+                    base_facts=base_facts,
+                )
+                return resolved_path(reversed_dir / entry.filepath) if entry.filepath else None
+
             for (module, va), row in self._function_rows.items():
                 if row.get("kind") in {"FUNCTION", "LIBRARY"}:
                     identity = (str(row.get("file", "")), row["kind"] == "LIBRARY")
@@ -381,34 +407,13 @@ class _Project:
                         with _REUSED_BOUND_LOCK:
                             hit = bound.get(identity, _MISSING)
                         if hit is _MISSING:
-                            entry = bind_compiled_source(
-                                cfg,
-                                SourceBinding(module=module, va=va, kind=str(row["kind"])),
-                                row,
-                                metadata_dir=metadata_dir,
-                            )
-                            resolved_bound = (
-                                resolved_path(Path(cfg.reversed_dir) / entry.filepath)
-                                if entry.filepath
-                                else None
-                            )
+                            resolved_bound = _bound(module, va, row)
                             with _REUSED_BOUND_LOCK:
                                 source = bound.setdefault(identity, resolved_bound)
                         else:
                             source = hit
                     elif identity not in bound:
-                        entry = bind_compiled_source(
-                            cfg,
-                            SourceBinding(module=module, va=va, kind=str(row["kind"])),
-                            row,
-                            metadata_dir=metadata_dir,
-                        )
-                        bound[identity] = (
-                            resolved_path(Path(cfg.reversed_dir) / entry.filepath)
-                            if entry.filepath
-                            else None
-                        )
-                        source = bound[identity]
+                        source = bound[identity] = _bound(module, va, row)
                     else:
                         source = bound[identity]
                     if source is not None:
@@ -460,8 +465,8 @@ class _Project:
         self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
         self._stored_files: dict[Path, str] = {}
-        # Token → sources that mention it. Built once: containing() used to
-        # regex-scan every file for each name a rename plan asks about.
+        # Token → sources that mention it, built once a plan asks about
+        # more than _DIRECT_NAME_SCANS names.
         self._token_paths: dict[bytes, list[Path]] | None = None
         self._containing_cache: dict[str, list[Path]] = {}
         # Guards every lazy cache above: one _Project shared across pool
@@ -487,9 +492,9 @@ class _Project:
         if cached is not None:
             return cached
         encoded = name.encode("utf-8", errors="surrogateescape")
-        # Ordinary C names match the token index; unusual spellings keep the
-        # whole-word regex over every file (same answer as before the index).
-        if _IDENT_TOKEN_RE.fullmatch(encoded):
+        # Past the first names, ordinary C names use the token index; unusual
+        # spellings keep the whole-word regex, which gives the same answer.
+        if len(self._containing_cache) >= _DIRECT_NAME_SCANS and _IDENT_TOKEN_RE.fullmatch(encoded):
             if self._token_paths is None:
                 index: dict[bytes, list[Path]] = {}
                 for path in self.paths:
@@ -504,7 +509,11 @@ class _Project:
             result = list(self._token_paths.get(encoded, ()))
         else:
             pattern = name_regex(name)
-            result = [p for p in self.paths if pattern.search(self.texts[p][2])]
+            result = [
+                p
+                for p in self.paths
+                if encoded in (raw := self.texts[p][2]) and pattern.search(raw)
+            ]
         self._containing_cache[name] = result
         return result
 

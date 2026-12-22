@@ -1464,6 +1464,7 @@ def sync_health(
             )
     stale_verification: list[str] = []
     stale_origins: list[dict[str, str]] = []
+    from rebrew.compiler.cache import include_cache_scope, include_closure_cache
     from rebrew.compiler.overrides import batch_override_scope
     from rebrew.metadata.data import data_definition_hash
     from rebrew.source.discovery import contained_path, source_roots
@@ -1479,7 +1480,8 @@ def sync_health(
     defines_json_val: str | None = None
     roots_val: tuple[Path, ...] | None = None
     path_cache: dict[str, Path | None] = {}
-    with batch_override_scope():
+    closures = cfg.root / ".rebrew" / "include-closures.json"
+    with include_closure_cache(closures), include_cache_scope(), batch_override_scope():
         for key, values in local.items():
             parsed = _sync_identity(key)
             if parsed is None:

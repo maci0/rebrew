@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Self
+lazy import contextlib
 lazy import hashlib
 lazy import importlib.metadata
 lazy import logging
@@ -96,20 +97,35 @@ class FactCache:
         if self._identity is None:
             return compute()
         key = hashlib.sha256(source).digest()
-        stored = self._used.get(key) or self._facts.get(key)
-        if stored is not None:
-            self._used[key] = stored
-            return msgspec.msgpack.decode(stored)
-        fact = compute()
+        fact = self._find(key, Any)
         if fact is None:
-            return None
-        try:
-            self._used[key] = msgspec.msgpack.encode(fact)
-        except ValueError:
-            # An undecodable source byte (a surrogate escape) has no stored form.
-            return fact
-        self._changed = True
+            fact = compute()
+            self._put(key, fact)
         return fact
+
+    def find(self, source: bytes, kind: Any = Any) -> Any:
+        """The stored fact for *source* decoded as the type *kind*, or None."""
+        return None if self._identity is None else self._find(hashlib.sha256(source).digest(), kind)
+
+    def put(self, source: bytes, fact: Any) -> None:
+        """Store *fact* for *source*."""
+        if self._identity is not None:
+            self._put(hashlib.sha256(source).digest(), fact)
+
+    def _find(self, key: bytes, kind: Any) -> Any:
+        stored = self._used.get(key) or self._facts.get(key)
+        if stored is None:
+            return None
+        self._used[key] = stored
+        return msgspec.msgpack.decode(stored, type=kind)
+
+    def _put(self, key: bytes, fact: Any) -> None:
+        if fact is None:
+            return
+        # An undecodable source byte (a surrogate escape) has no stored form.
+        with contextlib.suppress(ValueError):
+            self._used[key] = msgspec.msgpack.encode(fact)
+            self._changed = True
 
     def __enter__(self) -> Self:
         return self

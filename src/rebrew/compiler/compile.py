@@ -843,23 +843,18 @@ def _docker_include_rewrite(
     def _rewrite_path(raw: str, *, is_file: bool = False) -> str:
         d = raw.strip('"').strip("'")
         resolved_p = resolved_path(Path(d))
-        try:
-            rel = resolved_p.relative_to(resolved_workdir)
-            return rel.as_posix()
-        except ValueError:
-            mount_target = resolved_p.parent if is_file else resolved_p
-            host = str(mount_target)
-            host_path = Path(host)
-            if roots and not any(
-                host_path == root or host_path.is_relative_to(root) for root in roots
-            ):
-                # Flag stays so the compiler reports a missing include;
-                # do not bind-mount arbitrary host paths.
-                return raw
-            if host not in seen_mounts:
-                seen_mounts.add(host)
-                mounts.append((host, host))
+        if path_is_relative_to(resolved_p, resolved_workdir):
+            return resolved_p.relative_to(resolved_workdir).as_posix()
+        host_path = resolved_p.parent if is_file else resolved_p
+        host = str(host_path)
+        if roots and not any(path_is_relative_to(host_path, root) for root in roots):
+            # Flag stays so the compiler reports a missing include;
+            # do not bind-mount arbitrary host paths.
             return raw
+        if host not in seen_mounts:
+            seen_mounts.add(host)
+            mounts.append((host, host))
+        return raw
 
     i = 0
     while i < len(flags):

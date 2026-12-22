@@ -4547,10 +4547,15 @@ def _fast_dispatch(argv: list[str]) -> bool:
 _UNBOUNDED_IMAGE_COMMANDS = frozenset({"build", "ops"})
 
 
+def _keeps_caches(argv: list[str]) -> bool:
+    """Whether the command in *argv* loads a bounded set of images."""
+    return "round-trip" in argv or _UNBOUNDED_IMAGE_COMMANDS.isdisjoint(argv)
+
+
 @contextlib.contextmanager
 def _command_scope() -> Generator[None]:
     """Persistent caches for one command, and what it saves when it ends."""
-    persistent = PERSISTENT_CACHES.set(_UNBOUNDED_IMAGE_COMMANDS.isdisjoint(sys.argv[1:]))
+    persistent = PERSISTENT_CACHES.set(_keeps_caches(sys.argv[1:]))
     try:
         yield
     finally:
@@ -4585,7 +4590,7 @@ def main() -> None:
         return
     if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
         return
-    PERSISTENT_CACHES.set(component is not None and component.name not in _UNBOUNDED_IMAGE_COMMANDS)
+    PERSISTENT_CACHES.set(component is not None and _keeps_caches([component.name, *argv]))
     honor_force_color_off()
     # Only redetect when a peer already published the console (e.g. an
     # eager ``--version`` path). Take the lock so a concurrent first
