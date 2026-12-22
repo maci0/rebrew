@@ -531,6 +531,7 @@ class TestGANativeEndToEnd:
             pop_size=2,  # The exact seed competes with one real compiled mutation.
             num_generations=1,
             num_jobs=1,  # Bound real compiler concurrency independently of pytest workers.
+            compile_timeout=180,  # As the other image tests: a container starts slowly on a busy host.
             rng_seed=42,
             env=None,
             posix_style=True,
