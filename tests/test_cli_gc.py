@@ -101,3 +101,55 @@ def test_verify_cache_is_released_before_final_gc(tmp_path: Path, locked: bool) 
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == (b"1\n" if locked else b"0\n"), result.stderr
+
+
+def test_exit_collections_skip_the_command_data() -> None:
+    """The last collections of a finished command find nothing to traverse."""
+    import subprocess
+
+    script = (
+        "import gc, sys\n"
+        "from rebrew.app import main\n"
+        "main._freeze_startup_objects()\n"
+        "data = [[] for _ in range(50_000)]\n"
+        "def observe(phase, info):\n"
+        "    if phase == 'start' and sys.is_finalizing():\n"
+        "        print(len(gc.get_objects()) < 25_000)\n"
+        "        gc.callbacks.remove(observe)\n"
+        "gc.callbacks.append(observe)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, timeout=30, check=False
+    )
+    assert (result.returncode, result.stdout.split()) == (0, [b"True"]), result.stderr
+
+
+def test_exit_reports_no_leaks_from_a_loaded_binary_parser() -> None:
+    import subprocess
+
+    script = (
+        "from rebrew.app import main\n"
+        "main._freeze_startup_objects()\n"
+        "from rebrew.formats.binary_loader import lief\n"
+        "print(lief.PE.Binary.__name__)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, timeout=30, check=False
+    )
+    assert (result.stdout.split(), result.stderr) == ([b"Binary"], b"")
+
+
+def test_the_command_scope_does_not_import_inspect() -> None:
+    import subprocess
+
+    script = (
+        "import sys\n"
+        "from rebrew.app.main import main\n"
+        "sys.argv = ['rebrew', '--version']\n"
+        "try:\n    main()\nexcept SystemExit:\n    pass\n"
+        "print('inspect' in sys.modules, file=sys.stderr)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, timeout=30, check=False
+    )
+    assert result.stderr.split() == [b"False"]

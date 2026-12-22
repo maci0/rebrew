@@ -20,14 +20,15 @@ lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import clip_span as clip_span
 lazy from rebrew.utils import (
+    MERGED_SPAN_NP_THRESHOLD,
     floor_pct,
     last_change_ns,
     merged_span_bytes,
     numpy_module,
     try_parse_int,
 )
+lazy from rebrew.utils import clip_span as clip_span
 lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
 log = logging.getLogger(__name__)
@@ -1244,11 +1245,6 @@ def compute_text_size(cfg: ProjectConfig) -> int:
         return 0
 
 
-#: Match ``utils.merged_span_bytes``: at this many claims prefer the shared
-#: NumPy probe; below it the pure-Python merge wins on setup cost.
-_MERGE_CLAIMED_NP_THRESHOLD = 4096
-
-
 def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """Sort half-open intervals and union the ones that overlap or touch.
 
@@ -1262,7 +1258,7 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     the scalar merge keeps the same intervals.
     """
     n = len(claimed)
-    if n >= _MERGE_CLAIMED_NP_THRESHOLD:
+    if n >= MERGED_SPAN_NP_THRESHOLD:
         np = numpy_module()
         if np is not None:
             import itertools

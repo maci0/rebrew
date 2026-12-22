@@ -3313,10 +3313,12 @@ class TestNativeTailAccounting:
         assert claims == [(0, 30), (35, 50), (60, 70)]
         assert unclaimed(20, 60, claims) == [(30, 35), (50, 60)]
 
-    def test_numpy_lanes_match_scalar_on_random_claims(self) -> None:
+    def test_numpy_lanes_match_scalar_on_random_claims(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """At/above the numpy threshold ``merge_claimed`` equals the scalar merge.
 
-        ``merge_claimed`` switches at >=4096 claims to argsort plus
+        ``merge_claimed`` switches at ``MERGED_SPAN_NP_THRESHOLD`` claims to argsort plus
         ``maximum.accumulate`` gap lanes; a drift there miscounts claimed
         tail bytes in status accounting. Random overlapping, touching,
         inverted and duplicate claims must agree exactly.
@@ -3325,6 +3327,7 @@ class TestNativeTailAccounting:
 
         from rebrew.status.collect import merge_claimed
 
+        monkeypatch.setattr("rebrew.status.collect.MERGED_SPAN_NP_THRESHOLD", 4096)
         rng = random.Random(4)
         for n in (4096, 5000, 10000):
             claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
@@ -3334,7 +3337,7 @@ class TestNativeTailAccounting:
     def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Forced NumPy and no-numpy merges equal the scalar merge exactly.
 
-        ``merge_claimed`` routes through ``numpy_module`` at/above 4096 claims
+        ``merge_claimed`` routes through ``numpy_module`` at/above the threshold
         so tests can force each form; the threshold cases above run whichever
         lane the process already selected, so an argsort / prefix-max gap
         drift in the unused lane stays silent. Seeding the probe forces each
@@ -3347,6 +3350,7 @@ class TestNativeTailAccounting:
         import rebrew.utils as utils
         from rebrew.status.collect import merge_claimed
 
+        monkeypatch.setattr("rebrew.status.collect.MERGED_SPAN_NP_THRESHOLD", 4096)
         rng = random.Random(41)
         batches: list[list[tuple[int, int]]] = []
         for n in (4096, 5000, 10000):

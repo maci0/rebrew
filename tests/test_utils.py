@@ -2910,10 +2910,12 @@ class TestClipSpan:
         assert clipped == [(0x1000, 0x10), (0x1010, 0x30)]
         assert sum(size for _, size in clipped) == starts[-1] - starts[0]
 
-    def test_batch_lanes_match_scalar_clip_on_every_lane(self) -> None:
+    def test_batch_lanes_match_scalar_clip_on_every_lane(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """At/above the numpy threshold lanes equal scalar ``clip_span``.
 
-        ``clip_spans_batch`` switches at ``_MERGED_SPAN_NP_THRESHOLD`` rows
+        ``clip_spans_batch`` switches at ``MERGED_SPAN_NP_THRESHOLD`` rows
         to searchsorted lanes, and ``_clip_to_next_start`` trusts them for
         every caller size once there are >=4096 functions. Wrong lanes
         double-count or over-report coverage, so every row -- below, at
@@ -2921,12 +2923,13 @@ class TestClipSpan:
         past int64 (the lanes fall back to scalar there) -- must match
         the scalar form exactly.
         """
+        monkeypatch.setattr("rebrew.utils.MERGED_SPAN_NP_THRESHOLD", 4096)
         import random
 
         import rebrew.utils as utils
 
         rng = random.Random(3)
-        threshold = utils._MERGED_SPAN_NP_THRESHOLD
+        threshold = utils.MERGED_SPAN_NP_THRESHOLD
         for n in (0, 1, threshold - 1, threshold, threshold + 1, threshold + 904):
             for _ in range(6):
                 starts = sorted(rng.randint(-100, 100_000) for _ in range(rng.randint(0, 50)))
@@ -2949,7 +2952,9 @@ class TestClipSpan:
             want = [clip_span(huge_starts, va, 100) for va in vas]
             assert clip_spans_batch(huge_starts, vas, [100] * n) == want, n
 
-    def test_concurrent_first_probe_publishes_numpy_once(self) -> None:
+    def test_concurrent_first_probe_publishes_numpy_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Concurrent first ``clip_spans_batch`` calls share one locked probe.
 
         Publishing the checked flag before the module let a peer observe
@@ -2967,6 +2972,7 @@ class TestClipSpan:
         vas = list(range(0, 9000, 2))
         sizes = [10] * len(vas)
         want = [clip_span(starts, va, size) for va, size in zip(vas, sizes, strict=True)]
+        monkeypatch.setattr(utils, "MERGED_SPAN_NP_THRESHOLD", 4096)
         utils.restore_numpy_module_state((False, None))
         errors: list[BaseException] = []
         errors_lock = threading.Lock()
@@ -3007,15 +3013,18 @@ class TestMergedSpanBytes:
         assert merged_span_bytes(spans, (0x1000, 0x10)) == 0x10
         assert merged_span_bytes(spans, (0x2000, 0x10)) == 0
 
-    def test_numpy_lanes_match_scalar_on_random_spans(self) -> None:
+    def test_numpy_lanes_match_scalar_on_random_spans(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """At/above the numpy threshold the lanes equal the scalar merge.
 
-        ``merged_span_bytes`` switches to numpy accumulates at 4096 spans;
+        ``merged_span_bytes`` switches to numpy accumulates at the threshold;
         the scalar reference below is the plain sort-and-merge. Random
         overlapping, inverted and negative-start spans at both sides of
         the threshold, with and without a section clip, must agree
         exactly — a lane drift here miscounts accounted bytes.
         """
+        monkeypatch.setattr("rebrew.utils.MERGED_SPAN_NP_THRESHOLD", 4096)
         import random
 
         def _scalar(ranges, section=None):
@@ -3050,7 +3059,8 @@ class TestMergedSpanBytes:
                 for section in (None, (0, 50000), (1000, 20000)):
                     assert merged_span_bytes(ranges, section) == _scalar(ranges, section)
 
-    def test_disjoint_gap_sum_exceeds_signed_lane(self) -> None:
+    def test_disjoint_gap_sum_exceeds_signed_lane(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("rebrew.utils.MERGED_SPAN_NP_THRESHOLD", 4096)
         low, high = -(1 << 63), (1 << 63) - 1
         spans = [(high - 3, high), (-2, 1), (low, low + 3), (0, 3)] * 1024
         original = spans.copy()
@@ -3059,13 +3069,14 @@ class TestMergedSpanBytes:
         assert spans == original
         assert merged_span_bytes([(low, high)] * 4096) == (1 << 64) - 1
 
-    def test_numpy_lane_int64_extremes_do_not_wrap(self) -> None:
+    def test_numpy_lane_int64_extremes_do_not_wrap(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Gaps at opposite int64 extremes stay exact, never wrap negative.
 
         The numpy lanes subtract in int64: ``I64MAX - I64MIN`` wraps to
         ``-1``, which inflated the merged union and clipped sizes to
         negative extents. The scalar lanes are exact Python ints.
         """
+        monkeypatch.setattr("rebrew.utils.MERGED_SPAN_NP_THRESHOLD", 4096)
         i64_min, i64_max = -(1 << 63), (1 << 63) - 1
         ranges = [(i64_min, i64_min + 10), (i64_max - 5, i64_max)] + [(10, 5)] * 4094
         assert merged_span_bytes(ranges) == 15

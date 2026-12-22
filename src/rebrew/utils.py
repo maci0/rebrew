@@ -1292,7 +1292,7 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
         # Match the scalar ``zip(..., strict=True)`` contract before the
         # NumPy path can raise a less specific IndexError on a boolean index.
         raise ValueError("vas and sizes must have the same length")
-    if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
+    if n >= MERGED_SPAN_NP_THRESHOLD and starts:
         np = numpy_module()
         if np is not None:
             try:
@@ -1365,7 +1365,9 @@ def same_byte_count(left: bytes, right: bytes) -> int:
     return total
 
 
-_MERGED_SPAN_NP_THRESHOLD = 4096
+#: Ranges from which the numpy lane pays for importing numpy, usually by a
+#: command that needs it for nothing else.
+MERGED_SPAN_NP_THRESHOLD = 65_536
 
 
 def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | None = None) -> int:
@@ -1379,7 +1381,7 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     n = len(ranges)
     if n == 0:
         return 0
-    if n >= _MERGED_SPAN_NP_THRESHOLD:
+    if n >= MERGED_SPAN_NP_THRESHOLD:
         np = numpy_module()
         if np is not None:
             import itertools

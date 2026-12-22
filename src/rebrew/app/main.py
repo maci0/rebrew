@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import threading
 from typing import TYPE_CHECKING, Any, override
+lazy import atexit
 lazy import copy
 lazy import gc
 lazy import inspect
@@ -924,6 +925,16 @@ _STARTUP_GC_FREEZE_LOCK = threading.Lock()
 _GC_YOUNG_THRESHOLD = 20_000
 
 
+def _freeze_exit_objects() -> None:
+    """Spare the interpreter's last collections the command's live data.
+
+    nanobind extensions report every object those collections leave on stderr as
+    a leak, so a process that loaded LIEF or angr's libraries keeps them.
+    """
+    if {"lief", "pydemumble", "pypcode", "pyvex"}.isdisjoint(sys.modules):
+        gc.freeze()
+
+
 def _freeze_startup_objects() -> None:
     """Move the import-time CLI graph to the permanent generation, once.
 
@@ -943,6 +954,7 @@ def _freeze_startup_objects() -> None:
         # Unreachable startup cycles are retained for the process lifetime,
         # watch/server modes included.
         gc.freeze()
+        atexit.register(_freeze_exit_objects)
 
 
 def _span_name(argv: list[str]) -> str:
@@ -4564,59 +4576,60 @@ def _command_scope() -> Generator[None]:
         PERSISTENT_CACHES.reset(persistent)
 
 
-@_command_scope()
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
-    argv = sys.argv[1:]
-    if _fast_dispatch(argv):
-        return
-    if _render_version_fast(argv):
-        return
-    component = _invoked_builtin(argv)
-    domain_sub = _invoked_domain_subcommand(argv, component) if component else None
-    version_only = not component and _asks_only_version(argv)
-    # Shell completion runs with no argv too; it needs the full command tree.
-    completing = bool(os.environ.get("_REBREW_COMPLETE"))
-    root_help_only = (
-        not component and not version_only and not completing and _asks_only_root_help(argv)
-    )
-    if (
-        component
-        and not domain_sub
-        and not completing
-        and not os.environ.get("TRACEPARENT")
-        and _render_subcommand_help_fast(argv, component)
-    ):
-        return
-    if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
-        return
-    PERSISTENT_CACHES.set(component is not None and _keeps_caches([component.name, *argv]))
-    honor_force_color_off()
-    # Only redetect when a peer already published the console (e.g. an
-    # eager ``--version`` path). Take the lock so a concurrent first
-    # publish cannot leave us calling redetect on a half-assigned slot.
-    with _STDOUT_CONSOLE_LOCK:
-        stdout_console = _STDOUT_CONSOLE
-    if stdout_console is not None:
-        stdout_console.redetect_color_system()
-    # _fiber holds the single command's scope until the command returns. The
-    # module attribute (not a global lookup) reaches the lazy `app`.
-    entry, _fiber = (
-        _single_domain_command_app(component, *domain_sub)
-        if component and domain_sub
-        else _single_command_app(component)
-        if component
-        else (_new_root(), None)
-        if version_only
-        else (_root_help_app(), None)
-        if root_help_only
-        else (sys.modules[__name__].app, None)
-    )
-    # Freeze the startup graph before commands allocate their working data.
-    _freeze_startup_objects()
-    gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
-    with _traced_command():
-        run_cli(entry, skip_metadata=version_only or root_help_only)
+    # As a decorator the scope would import inspect in every command.
+    with _command_scope():
+        argv = sys.argv[1:]
+        if _fast_dispatch(argv):
+            return
+        if _render_version_fast(argv):
+            return
+        component = _invoked_builtin(argv)
+        domain_sub = _invoked_domain_subcommand(argv, component) if component else None
+        version_only = not component and _asks_only_version(argv)
+        # Shell completion runs with no argv too; it needs the full command tree.
+        completing = bool(os.environ.get("_REBREW_COMPLETE"))
+        root_help_only = (
+            not component and not version_only and not completing and _asks_only_root_help(argv)
+        )
+        if (
+            component
+            and not domain_sub
+            and not completing
+            and not os.environ.get("TRACEPARENT")
+            and _render_subcommand_help_fast(argv, component)
+        ):
+            return
+        if root_help_only and not os.environ.get("TRACEPARENT") and _render_root_help_fast(argv):
+            return
+        PERSISTENT_CACHES.set(component is not None and _keeps_caches([component.name, *argv]))
+        honor_force_color_off()
+        # Only redetect when a peer already published the console (e.g. an
+        # eager ``--version`` path). Take the lock so a concurrent first
+        # publish cannot leave us calling redetect on a half-assigned slot.
+        with _STDOUT_CONSOLE_LOCK:
+            stdout_console = _STDOUT_CONSOLE
+        if stdout_console is not None:
+            stdout_console.redetect_color_system()
+        # _fiber holds the single command's scope until the command returns. The
+        # module attribute (not a global lookup) reaches the lazy `app`.
+        entry, _fiber = (
+            _single_domain_command_app(component, *domain_sub)
+            if component and domain_sub
+            else _single_command_app(component)
+            if component
+            else (_new_root(), None)
+            if version_only
+            else (_root_help_app(), None)
+            if root_help_only
+            else (sys.modules[__name__].app, None)
+        )
+        # Freeze the startup graph before commands allocate their working data.
+        _freeze_startup_objects()
+        gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
+        with _traced_command():
+            run_cli(entry, skip_metadata=version_only or root_help_only)
 
 
 if __name__ == "__main__":

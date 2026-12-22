@@ -176,6 +176,24 @@ def apply_writer_pragmas(connection: sqlite3.Connection) -> None:
 _SHA256_HEX = frozenset("0123456789abcdef")
 
 
+def _check_utf8(content: bytes) -> None:
+    """Raise :class:`UnicodeDecodeError` as ``content.decode("utf-8")`` would.
+
+    An ASCII byte is never part of a longer sequence, so the blocks between two
+    newlines are valid on their own and only those with other bytes are decoded.
+    """
+    start = 0
+    while start < len(content):
+        end = content.find(b"\n", start + 4096) + 1 or len(content)
+        block = content[start:end]
+        if not block.isascii():
+            try:
+                block.decode("utf-8")
+            except UnicodeDecodeError:
+                content.decode("utf-8")
+        start = end
+
+
 def _is_stored_sha256(value: object) -> bool:
     """True when *value* is a 64-character lowercase hex SHA-256 digest."""
     return isinstance(value, str) and len(value) == 64 and _SHA256_HEX.issuperset(value)
@@ -2089,8 +2107,8 @@ class SqliteStore:
         content: bytes = row[1]
         if row[2] != "UTF-8":
             content = content.decode(row[2]).encode("utf-8")
-        elif not content.isascii():
-            content.decode("utf-8")  # refuse bytes the document reader refuses
+        else:
+            _check_utf8(content)  # refuse bytes the document reader refuses
         return hashlib.sha256(content).hexdigest()
 
     def digest(self) -> str | None:

@@ -224,6 +224,31 @@ class TestBackendContract:
         with pytest.raises(MetadataStorageError, match="unsupported metadata schema"):
             store.read("test")
 
+    def test_block_check_accepts_and_refuses_what_a_whole_decode_does(self) -> None:
+        import random
+
+        from rebrew.metadata import sqlite as sqlite_store
+
+        def _error(check: Any, content: bytes) -> str | None:
+            try:
+                check(content)
+            except UnicodeDecodeError as exc:
+                return str(exc)
+            return None
+
+        rng = random.Random(5)
+        pieces = (b"\n", "\u00e9\u20ac".encode(), b"\xc3", b"\x80", b"\xed\xa0\x80", b"\xc3\n\xa9")
+        refused = 0
+        for _ in range(400):
+            content = bytearray(b"a" * rng.choice((0, 1, 4095, 4096, 4097, 9000)))
+            for _ in range(rng.randrange(5)):
+                at = rng.choice((rng.randrange(len(content) + 1), min(len(content), 4096)))
+                content[at:at] = rng.choice(pieces)
+            expected = _error(lambda raw: raw.decode("utf-8"), bytes(content))
+            refused += expected is not None
+            assert _error(sqlite_store._check_utf8, bytes(content)) == expected
+        assert 0 < refused < 400
+
     @pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
     def test_digest_is_the_utf8_hash_in_every_database_encoding(
         self, tmp_path: Path, encoding: str
