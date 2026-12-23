@@ -1627,15 +1627,21 @@ def flag_sweep(
     if (
         posix_style or profile_flags_style(profile) == "posix"
     ) and profile not in _flag_set_snapshot()[1]:
-        # The sweep needs a flag database for the profile.  A posix profile
-        # WITHOUT one (a plugin toolchain that declared no flag sets) would
-        # sweep the generic GCC fallback: likely invalid for the compiler, so
-        # refuse loudly instead of silently wasting compiles.
-        raise ValueError(
-            f"flag sweep: profile {profile!r} uses posix-style flags but has no "
-            "registered flag set (rebrew.flag_sets). Use rebrew match run for GA; "
-            "rebrew match flags requires a registered flag set for this profile"
-        )
+        from rebrew.compiler.toolchain import TOOLCHAINS
+
+        spec = TOOLCHAINS.get(profile)
+        binary_base = Path(getattr(spec, "binary", "") or "").name.lower() if spec else ""
+        is_gcc_family = binary_base.endswith(("gcc", "g++", "clang", "clang++"))
+        if not is_gcc_family:
+            # The sweep needs a flag database for the profile.  A posix profile
+            # WITHOUT one (a plugin toolchain that declared no flag sets) would
+            # sweep the generic GCC fallback: likely invalid for the compiler, so
+            # refuse loudly instead of silently wasting compiles.
+            raise ValueError(
+                f"flag sweep: profile {profile!r} uses posix-style flags but has no "
+                "registered flag set (rebrew.flag_sets). Use rebrew match run for GA; "
+                "rebrew match flags requires a registered flag set for this profile"
+            )
 
     combos = generate_flag_combinations(tier=tier, profile=profile)
     log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
