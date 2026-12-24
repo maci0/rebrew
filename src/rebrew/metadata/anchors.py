@@ -6,7 +6,7 @@ import functools
 import re
 import threading
 from collections import Counter, OrderedDict
-from dataclasses import astuple, dataclass
+from dataclasses import dataclass
 lazy from string import Template
 lazy from typing import Any
 
@@ -343,10 +343,18 @@ def _persisted_anchors(source: str, syntax: AddressCommentFormat) -> list[Addres
     from rebrew.metadata import pascal
 
     key = f"{syntax.style}\0{syntax.regex}\0{source}".encode("utf-8", errors="surrogateescape")
-    rows = command_facts("anchors", __file__, pascal.__file__).get(
-        key, lambda: [astuple(anchor) for anchor in _parse_address_anchors(source, syntax)]
-    )
-    return [AddressAnchor(*row) for row in rows]
+    computed: list[AddressAnchor] | None = None
+
+    def _compute() -> list[tuple[str, int, int, int, str, str, str, str]]:
+        nonlocal computed
+        computed = _parse_address_anchors(source, syntax)
+        return [
+            (a.module, a.va, a.line, a.definition_line, a.name, a.kind, a.prototype, a.symbol)
+            for a in computed
+        ]
+
+    rows = command_facts("anchors", __file__, pascal.__file__).get(key, _compute)
+    return computed if computed is not None else [AddressAnchor(*row) for row in rows]
 
 
 def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
@@ -486,7 +494,6 @@ _C_HEADER_KEYWORDS = frozenset(
 
 _TRAILING_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\Z")
 _TRAILING_IDENT_SEARCH = _TRAILING_IDENT_RE.search
-_BAD_RET_PART_SEARCH = re.compile(r"__declspec|__attribute|[\[\]]").search
 _BAD_DATA_DECL_SEARCH = re.compile(r"/[*/]|[(){},\[\]\"'#:]").search
 _BAD_DATA_TYPE_SEARCH = re.compile(r"typedef|struct|union|enum|__declspec|__attribute").search
 _OPERATOR_SEARCH = re.compile(r"\boperator\b").search
@@ -522,14 +529,19 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     if name in _C_HEADER_KEYWORDS:
         return None
     ret_part = before[: ident_match.start()].strip()
-    if not ret_part or _BAD_RET_PART_SEARCH(ret_part) is not None:
+    if (
+        not ret_part
+        or "[" in ret_part
+        or "]" in ret_part
+        or "__declspec" in ret_part
+        or "__attribute" in ret_part
+    ):
         return None
     return name, " ".join(header.split())
 
 
 _FAST_ANCHOR_BODY_MATCH = re.compile(r"ADDRESS:\s+([\x21-\x7e]+)\s+0x0*([0-9a-fA-F]{1,16})\Z").match
 _WS_COMMENT_MATCH = re.compile(r"(?:[ \t\r\v\f\n]+|//[^\n]*(?:\n|\Z)|/\*[\s\S]*?\*/)*").match
-_BAD_HEADER_SEARCH = re.compile(r"/[*/]|[\"'#}]").search
 _CPP_NON_FUNC_KEYWORDS = _C_HEADER_KEYWORDS | frozenset(
     {
         "catch",
@@ -1141,7 +1153,6 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     fn_defs: dict[str, int] = {}
     ws_comment_match = _WS_COMMENT_MATCH
     ws_or_slash = _WS_OR_SLASH
-    bad_header_search = _BAD_HEADER_SEARCH
     bad_data_decl_search = _BAD_DATA_DECL_SEARCH
     bad_data_type_search = _BAD_DATA_TYPE_SEARCH
     trailing_ident_search = _TRAILING_IDENT_SEARCH
@@ -1216,7 +1227,14 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 elif find(";", p, decl_line_end) >= 0 or find("}", p, decl_line_end) >= 0:
                     return None
                 header = source[p:brace]
-                if bad_header_search(header) is not None:
+                if (
+                    "/*" in header
+                    or "//" in header
+                    or '"' in header
+                    or "'" in header
+                    or "#" in header
+                    or "}" in header
+                ):
                     return None
                 simple = _simple_c_function_header(header)
                 if simple is not None:
