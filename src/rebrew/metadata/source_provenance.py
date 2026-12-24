@@ -718,17 +718,25 @@ def _move_source_provenance(
             if new_rel is None:
                 refused.append(f"{old_rel}: its evidence would leave the metadata tree")
                 continue
-            if (old_rel in files and new_rel in files) or (
-                old_rel in definitions and new_rel in definitions
-            ):
-                refused.append(f"{new_rel} already holds evidence moved from {old_rel}")
+            conflicts = [
+                f"{new_rel} already holds evidence for {symbol} ({module})"
+                for symbol, modules in definitions.get(old_rel, {}).items()
+                for module, entry in modules.items()
+                if definitions.get(new_rel, {}).get(symbol, {}).get(module, entry) != entry
+            ]
+            conflicts += [
+                f"{new_rel} already has a purpose ({module})"
+                for module, entry in files.get(old_rel, {}).items()
+                if files.get(new_rel, {}).get(module, entry) != entry
+            ]
+            if conflicts:
+                refused += conflicts
                 continue
-            if old_rel in files:
-                files[new_rel] = files.pop(old_rel)
-                changed = True
-            if old_rel in definitions:
-                definitions[new_rel] = definitions.pop(old_rel)
-                changed = True
+            for module, entry in files.pop(old_rel, {}).items():
+                files.setdefault(new_rel, {})[module] = entry
+            for symbol, modules in definitions.pop(old_rel, {}).items():
+                definitions.setdefault(new_rel, {}).setdefault(symbol, {}).update(modules)
+            changed = True
         if refused:
             raise ValueError("source evidence cannot follow: " + "; ".join(refused))
         if changed and not dry_run:

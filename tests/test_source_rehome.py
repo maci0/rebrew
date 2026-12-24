@@ -98,10 +98,12 @@ def test_a_refused_move_writes_none_of_the_batch(tmp_path: Path, backend: str) -
     root = tmp_path / "together"
     root.mkdir()
     _documented(root, backend)
+    (root / "c.c").write_text("int h(void) { return 1; }\nint g(void) { return 2; }\n")
+    document_assembly(root, root / "c.c", "g", "A", "Another review")
     before = metadata_store(root / "rebrew-functions.toml").snapshot()
-    # b.c onto c.c is refused: c.c holds records.
+    # b.c onto c.c is refused: c.c holds another record for g.
     names = [("a.c", "a2.c"), ("b.c", "c.c"), ("x.c", "y.c")]
-    with pytest.raises(ValueError, match=r"c\.c already holds evidence moved from b\.c"):
+    with pytest.raises(ValueError, match=r"c\.c already holds evidence for g \(A\)"):
         move_source_provenance(root, [(root / old, root / new) for old, new in names])
     assert metadata_store(root / "rebrew-functions.toml").snapshot() == before
     move_source_provenance(root, [(root / "a.c", root / "a2.c")], dry_run=True)
@@ -143,3 +145,16 @@ def test_several_moves_follow_like_one_move_at_a_time(
     assert load_source_files(together) == load_source_files(separate)
     stored = metadata_store(together / "rebrew-functions.toml").snapshot()
     assert stored == metadata_store(separate / "rebrew-functions.toml").snapshot()
+
+
+def test_move_joins_the_evidence_of_other_modules(tmp_path: Path) -> None:
+    """Edition twins: each file documents one function for its own target."""
+    for name, module in (("a.c", "A"), ("b.c", "B")):
+        (tmp_path / name).write_text(f"int f(void) {{ return {ord(module)}; }}\n")
+        document_assembly(tmp_path, tmp_path / name, "f", module, "Reviewed original assembly")
+        set_source_file(tmp_path, name, module, f"support of {module}")
+    move_source_provenance(tmp_path, [(tmp_path / "a.c", tmp_path / "b.c")])
+    records = load_source_provenance(tmp_path)
+    assert {(r.file, r.symbol, r.module) for r in records} == {("b.c", "f", "A"), ("b.c", "f", "B")}
+    assert len({r.source_hash for r in records}) == 2
+    assert {(r.file, r.module) for r in load_source_files(tmp_path)} == {("b.c", "A"), ("b.c", "B")}

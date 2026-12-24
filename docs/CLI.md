@@ -2185,7 +2185,7 @@ Sets a function row's `file` to PATH after a definition was moved by hand betwee
 
 `--from OLD --to NEW` follows a renamed or moved file (`git mv`): every function and data row, in every module, whose stored `file` equals OLD after slash and Unicode normalization moves to NEW. OLD may be gone; NEW must exist and define every moved function by name (data rows need only NEW to exist). Nothing is written unless every row passes. Each store takes one locked write, functions first; if the data write fails, the function rows stay moved and rerunning the command moves the rest. Once all rows have moved, a rerun is refused like a mistyped OLD (`no function or data row names OLD`, exit 2), since nothing records where rows at NEW came from. `--json` prints `rows` (function rows) and `data` (data rows), each with `module`, `va`, `name`, `old_file`, `file`, plus `changed`.
 
-Documented original-assembly evidence follows each move. If it cannot (the new path already holds evidence for that definition, or lies outside the metadata directory), the run is refused before any write, naming the path; `--dry-run` reports the same refusal.
+Documented original-assembly evidence follows each move. If it cannot (the new path already holds other evidence for that definition and module, or lies outside the metadata directory), the run is refused before any write, naming the path; `--dry-run` reports the same refusal.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
