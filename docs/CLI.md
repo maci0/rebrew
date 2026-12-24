@@ -2557,6 +2557,7 @@ rebrew match flags src/game/f.c --tier quick --json
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full |
+| `--define-matrix` | str | `""` | Comma-separated macros to sweep all 2^N -D subsets (max 6 defines) |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
