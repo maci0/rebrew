@@ -70,6 +70,7 @@ __all__ = [
     "SourceFilePurpose",
     "clear_source_read_cache",
     "consolidate_source_metadata",
+    "definition_spans",
     "definition_versions",
     "document_assembly",
     "function_definition_hashes",
@@ -150,7 +151,7 @@ def _has_outer_fn_def(node: Any) -> bool:
     return False
 
 
-def _definition_spans(source: str) -> dict[str, tuple[tuple[int, int, bool], ...]]:
+def definition_spans(source: str) -> dict[str, tuple[tuple[int, int, bool], ...]]:
     """``{name: ((start, end, bounded), ...)}`` byte spans of the definitions in *source*.
 
     Memoized per thread by exact source text (``definition_versions_memo``).
@@ -225,7 +226,7 @@ def definition_versions(source: str) -> dict[str, tuple[str, ...]]:
     raw = source.encode("utf-8", errors="surrogateescape")
     return {
         name: tuple(hashlib.sha256(raw[start:end]).hexdigest() for start, end, _ in spans)
-        for name, spans in _definition_spans(source).items()
+        for name, spans in definition_spans(source).items()
         if all(bounded for _, _, bounded in spans)
     }
 
@@ -254,7 +255,7 @@ def function_definition_hashes(
         compiled[start:end] = b"".join(b"\n" if byte == 10 else b" " for byte in raw[start:end])
     if compiled == raw:
         return hashes
-    selected = _definition_spans(compiled.decode("utf-8", errors="surrogateescape"))
+    selected = definition_spans(compiled.decode("utf-8", errors="surrogateescape"))
     for name, spans in selected.items():
         if name not in hashes and len(spans) == 1 and spans[0][2]:
             hashes[name] = hashlib.sha256(raw[spans[0][0] : spans[0][1]]).hexdigest()

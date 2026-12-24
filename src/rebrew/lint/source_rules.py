@@ -42,7 +42,6 @@ lazy from rebrew.c_syntax.parser import (
     find_declarator_identifier,
     find_extern_variables,
     find_function_name_in_node,
-    function_definition_spans,
     mask_msvc_syntax,
     msvc_asm_spans,
     parse_c_source,
@@ -62,6 +61,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.metadata.data import data_rows_for_path, load_data_metadata
 lazy from rebrew.metadata.functions import canonical_status, load_metadata
 lazy from rebrew.metadata.source_provenance import (
+    definition_spans,
     definition_versions,
     function_definition_hashes,
     load_source_provenance,
@@ -95,7 +95,7 @@ __all__ = [
     "check_body_rules",
     "check_style_rules",
     "data_section_names_for",
-    "documented_assembly_symbols",
+    "documented_assembly_spans",
     "function_containing_va",
     "lazy_metadata_entries",
     "lint_file",
@@ -387,7 +387,7 @@ def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[
 # ---------------------------------------------------------------------------
 
 
-def documented_assembly_symbols(
+def documented_assembly_spans(
     source: str,
     filepath: Path,
     target_modules: Iterable[str] | None,
@@ -395,8 +395,8 @@ def documented_assembly_symbols(
     *,
     preloaded_provenance: dict[str, list[Any]] | None = None,
     relative_path: str | None = None,
-) -> set[str]:
-    """Symbols in *filepath* whose original assembly is documented and current.
+) -> list[tuple[int, int]]:
+    """Byte spans of the definitions whose original assembly is documented and current.
 
     A ``source document-assembly`` record only exempts assembly while the
     recorded definition hash still matches the file, so editing the body
@@ -408,14 +408,14 @@ def documented_assembly_symbols(
     others, and the evidence belongs to the file, not to the lint target.
     """
     if preloaded_provenance is not None and not preloaded_provenance:
-        return set()
+        return []
     folded = {preset_module_key(str(module)) for module in (target_modules or set()) if module}
     if not folded:
-        return set()
+        return []
     try:
         if relative_path is not None:
             if relative_path == ".." or relative_path.startswith("../"):
-                return set()
+                return []
             relative = relative_path
         else:
             relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
@@ -428,11 +428,19 @@ def documented_assembly_symbols(
                 for record in load_source_provenance(metadata_dir)
                 if record.file == relative and record.module in folded
             ]
-        versions = definition_versions(source) if records else {}
-        return {r.symbol for r in records if r.source_hash in versions.get(r.symbol, ())}
+        if not records:
+            return []
+        reviewed = {(record.symbol, record.source_hash) for record in records}
+        spans = definition_spans(source)
+        return [
+            spans[name][index][:2]
+            for name, versions in definition_versions(source).items()
+            for index, version in enumerate(versions)
+            if (name, version) in reviewed
+        ]
     except OSError, ValueError, ImportError:
         # The batch artifact check reports unusable records; they never exempt assembly.
-        return set()
+        return []
 
 
 def lazy_metadata_entries(cfg: Any, filepath: Path) -> dict[tuple[str, int], dict[str, Any]] | None:
@@ -527,7 +535,7 @@ def check_E023_naked_asm(
     lines: list[str],
     code_lines: list[str],
     claimed_statuses: set[str] | None = None,
-    documented: set[str] | None = None,
+    documented: list[tuple[int, int]] | None = None,
     *,
     strip_line: Callable[[str, bool], tuple[str, bool]] | None = None,
 ) -> None:
@@ -552,9 +560,8 @@ def check_E023_naked_asm(
     if documented:
         source = "\n".join(lines)
         raw_source = bytearray(source.encode("utf-8", errors="surrogateescape"))
-        for name, start, end in function_definition_spans(source):
-            if name in documented:
-                raw_source[start:end] = raw_source[start:end].translate(_BLANK_KEEP_LF)
+        for start, end in documented:
+            raw_source[start:end] = raw_source[start:end].translate(_BLANK_KEEP_LF)
         code_lines = strip_all(
             raw_source.decode("utf-8", errors="surrogateescape").split("\n"), strip_line=strip_line
         )
@@ -647,38 +654,31 @@ def _compiled_lines(
     return compiled
 
 
-_MACRO_NAME = re.compile(r"\s*#\s*define\s+([A-Za-z_]\w*)")
+_MACRO_DIRECTIVE = re.compile(r"\s*#\s*(define|undef)\s+([A-Za-z_]\w*)(\(?)")
+_WORD = re.compile(r"[A-Za-z_]\w*")
 
 
-def _assembly_macros(code_lines: list[str]) -> tuple[dict[str, str], set[int]]:
-    """``({macro: text}, directive lines)`` of the macros that expand to assembly.
+def _assembly_text(code: str, macros: dict[str, tuple[bool, str]]) -> str:
+    """The assembly in *code* or in a macro that it uses, else an empty string.
 
-    A macro that uses such a macro counts too. Line indexes start at 0.
+    *macros* maps a name to whether it takes arguments and to its text. A macro
+    with arguments expands only before ``(``, which the next line can hold.
     """
-    texts: dict[str, str] = {}
-    directives: set[int] = set()
-    i = 0
-    while i < len(code_lines):
-        if not code_lines[i].lstrip().startswith("#"):
-            i += 1
-            continue
-        first = i
-        while code_lines[i].rstrip().endswith("\\") and i + 1 < len(code_lines):
-            i += 1
-        i += 1
-        directives.update(range(first, i))
-        if match := _MACRO_NAME.match(code_lines[first]):
-            body = "\n".join([code_lines[first][match.end() :], *code_lines[first + 1 : i]])
-            texts[match[1]] = texts.get(match[1], "") + body
-    found = {name: text for name, text in texts.items() if "__asm" in text or "_emit" in text}
-    pending = list(found)
+    pending = [code]
+    seen: set[str] = set()
     while pending:
-        used = re.compile(rf"\b{re.escape(pending.pop())}\b")
-        for name, text in texts.items():
-            if name not in found and used.search(text):
-                found[name] = text
-                pending.append(name)
-    return found, directives
+        text = pending.pop()
+        if "__asm" in text or "_emit" in text:
+            return text
+        for word in _WORD.finditer(text) if macros else ():
+            name = word[0]
+            if name in macros and name not in seen:
+                takes_arguments, body = macros[name]
+                rest = text[word.end() :].lstrip()
+                if not takes_arguments or not rest or rest[0] in "(\\":
+                    seen.add(name)
+                    pending.append(body)
+    return ""
 
 
 def check_W020_asm_dump(
@@ -702,7 +702,8 @@ def check_W020_asm_dump(
     Documented partial assembly can match bytes; its blocker suppresses only
     that definition. Naked assembly is handled by E023. Assembly in a macro
     belongs to the definitions that use the macro. *condition* selects the
-    target's definition where branches define one name several times.
+    target's definition where branches define one name several times. It has no
+    flags of single functions, as in ``source document-assembly`` and W031.
     """
     if not any("__asm" in code or "_emit" in code for code in code_lines):
         return
@@ -798,16 +799,27 @@ def check_W020_asm_dump(
     )
     fn_header_lines = [line_no for line_no, _ in sorted_fn_headers]
     seen: set[int] = set()
-    macros, directives = _assembly_macros(code_lines)
-    macro_use = re.compile(rf"\b(?:{'|'.join(map(re.escape, macros))})\b") if macros else None
+    macros: dict[str, tuple[bool, str]] = {}
+    directive_end = 0
     for i, code in enumerate(code_lines, start=1):
-        if i - 1 in directives:
+        if i <= directive_end:
             continue
-        if "_emit" not in code and "__asm" not in code:
-            used = macro_use.search(code) if macro_use is not None else None
-            if used is None:
-                continue
-            code = macros[used[0]]
+        if code.lstrip().startswith("#"):
+            directive_end = i
+            while code_lines[directive_end - 1].rstrip().endswith("\\") and directive_end < len(
+                code_lines
+            ):
+                directive_end += 1
+            if match := _MACRO_DIRECTIVE.match(code):
+                previous = macros.pop(match[2], (False, ""))
+                if match[1] == "define":
+                    # Branches that stay undecided can both define the name.
+                    body = [code[match.end() :], *code_lines[i:directive_end]]
+                    macros[match[2]] = (bool(match[3]), "\n".join([previous[1], *body]))
+            continue
+        code = _assembly_text(code, macros)
+        if not code:
+            continue
         # Definitions are sorted and non-overlapping spans of one file.
         at = bisect.bisect_right(definition_starts, i) - 1
         in_def = at >= 0 and definitions[at][0] <= i <= definitions[at][1]
@@ -1983,7 +1995,7 @@ def lint_file(
     if not _file_modules and _own_module:
         _file_modules.add(_own_module)
     if "__declspec(naked)" in code_text or "__declspec( naked" in code_text:
-        _documented_assembly = documented_assembly_symbols(
+        _documented_assembly = documented_assembly_spans(
             text,
             filepath,
             _file_modules,
@@ -1998,8 +2010,14 @@ def lint_file(
         _function_rows = function_rows_for_file(
             filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
         )
+        _module_key = preset_module_key(_own_module) if _own_module else ""
         _condition = compile_condition(
-            cfg, [str(row.get("cflags") or "") for _, _, row in _function_rows]
+            cfg,
+            [
+                str(row.get("cflags") or "")
+                for module, _, row in _function_rows
+                if not _module_key or preset_module_key(module) == _module_key
+            ],
         )
         check_W020_asm_dump(
             result,
@@ -2013,7 +2031,7 @@ def lint_file(
             preloaded_provenance=preloaded_provenance,
             relative_path=relative,
             provenance_hashes_cache=provenance_hashes_cache,
-            condition=_condition,
+            condition=compile_condition(cfg),
         )
     _extern_vars: list[Any] | None = None
     has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)
