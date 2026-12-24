@@ -812,14 +812,15 @@ class TestCollectors:
         assert items[0].category == CAT_FIX_DELTA
         assert "Blocked: REGISTER" in items[0].description
 
-    def test_active_functions_iat_thunk_is_documented_not_fix_delta(self) -> None:
+    @pytest.mark.parametrize("status", ["STUB", "SIZE_MISMATCH", "NEAR_MATCHING"])
+    def test_active_functions_iat_thunk_is_documented_not_fix_delta(self, status: str) -> None:
         """Regression: smygb's 6-byte IAT thunk at 0x40dce0, documented by its
         blocker as not a decomp target, was listed as a '5B diff — try flag
         sweep, GA' fix-delta quick-win. Such functions are audit-only
         documented, never fix-delta."""
         existing = {
             0x40DCE0: {
-                "status": "STUB",
+                "status": status,
                 "symbol": "fcn_0040dce0",
                 "blocker": "IAT import thunk / jump stub — not a decomp target",
                 "size": "6",
@@ -2560,10 +2561,8 @@ class TestTodoCli:
     def test_documented_rows_are_not_counted_twice(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """DOCUMENTED is a subset of STUB. The status map still sums to covered.
-
-        A STUB the verify cache demoted is only NEAR_MATCHING. A documented
-        STUB stays in STUB; ``documented`` names that subset, not a seventh bucket.
+        """``documented`` counts unmatched rows with the non-target marker. The
+        rows stay in their status bucket, so the map still sums to covered.
         """
 
         import rebrew.todo.cli as todo_cli
@@ -2588,7 +2587,7 @@ class TestTodoCli:
                     "size": "100",
                     "blocker": "IAT import thunk - not a decomp target",
                 },
-                # Documented but measured: NEAR_MATCHING only, not DOCUMENTED.
+                # A blocker without the marker is not DOCUMENTED.
                 0x2000: {
                     "status": "STUB",
                     "symbol": "mixed",

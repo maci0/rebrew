@@ -347,7 +347,7 @@ class TestClassifyCompareResult:
         # One shared byte of a 3-byte target → 33.333333%. ``< 60`` also
         # passes a scorer that dropped the length penalty and reported 50%.
         assert r.match_percent == 33.333333
-        assert r.status == "SIZE_MISMATCH"
+        assert r.status == "STUB"
         assert r.match_count == 1
         # delta = abs(size diff) + mismatches; abs(3-1) already counts the 2
         # missing target bytes; adding `missing` again double-counted short objects.
@@ -412,9 +412,9 @@ class TestClassifyCompareResult:
     def test_size_mismatch_without_size_delta_unchanged(self) -> None:
         # Direct classify on untruncated bytes still counts the size diff via
         # abs(len diff); size_delta defaults to 0.
-        r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55\x89\xe5", b"\x55", None)
+        r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55\x89\xe5", b"\x55\x89", None)
         assert r.status == "SIZE_MISMATCH"
-        assert r.delta == 2
+        assert r.delta == 1
 
     def test_full_obj_size_passthrough(self) -> None:
         """full_obj_size records the pre-truncation compiled size so
@@ -569,7 +569,7 @@ class TestIsMatched:
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not
-        a stub: target < _STUB_TARGET_MIN."""
+        a stub: the target is not more than twice as large."""
         r = classify_compare_result(
             False,
             "SIZE_MISMATCH",
@@ -582,6 +582,21 @@ class TestIsMatched:
             full_target_size=8,
         )
         assert r.status == "SIZE_MISMATCH"
+
+    def test_placeholder_for_a_tiny_target_is_stub(self) -> None:
+        """A lone ``ret`` for a 6B import thunk is a placeholder like any other."""
+        r = classify_compare_result(
+            False,
+            "SIZE_MISMATCH",
+            b"\xff\x25\x00\x10\x40\x00",
+            b"\xc3",
+            None,
+            size_mismatch=True,
+            size_delta=5,
+            full_obj_size=1,
+            full_target_size=6,
+        )
+        assert r.status == "STUB"
 
 
 class TestCompareResultInvariant:

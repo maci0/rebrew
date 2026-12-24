@@ -345,8 +345,8 @@ def main(
         False,
         "--force-status",
         help=(
-            "Write the STATUS even where the promotion policy refuses it: unpark a "
-            "SKIP function or replace a STUB with SIZE_MISMATCH (single-function only)"
+            "Write the STATUS even where the promotion policy refuses it, for "
+            "example to unpark a SKIP function (single-function only)"
         ),
     ),
     fix_sizes: bool = typer.Option(
@@ -2140,8 +2140,7 @@ def _run_test_impl(
                 # and `rebrew todo` report a status the store never accepted.
                 log.warning(
                     "promotion policy refused %s for %s 0x%x: the function is "
-                    "parked or classified as a documented STUB, so the verify "
-                    "cache is left alone",
+                    "parked, so the verify cache is left alone",
                     new_status,
                     anno_module,
                     va_int_for_promote,
@@ -2270,7 +2269,7 @@ def _test_multi(
         size_updates: list[dict[str, Any]] = []
         # STATUS writes share one metadata read-modify-write after the file's
         # comparisons. Cache patches wait for the per-row outcomes so a parked
-        # SKIP or documented STUB can never publish a verdict the store refused.
+        # SKIP can never publish a verdict the store refused.
         status_updates: list[dict[str, Any]] = []
         status_cache_patches: list[
             tuple[int | None, tuple[int, str, int, int], dict[str, Any], bool]
@@ -2696,8 +2695,8 @@ def _test_multi(
                     f"{untrusted_ident(sym)} — {match_count}/{total}B"
                 )
 
-            # Keep an unclassified status empty so the policy reserves STUB
-            # protection for rows explicitly marked STUB in this path.
+            # Keep an unclassified status empty so the policy reserves the
+            # MISSING_SIZE guard for rows explicitly marked STUB in this path.
             old_status = ann.status or ""
 
             # Auto-promote: update STATUS in metadata (mirrors single-function path)
@@ -2796,8 +2795,7 @@ def _test_multi(
                 # store refused would outrank the metadata STATUS it never accepted.
                 log.warning(
                     "promotion policy refused %s for %s 0x%x: the "
-                    "function is parked or classified as a documented "
-                    "STUB, so the verify cache is left alone",
+                    "function is parked, so the verify cache is left alone",
                     promotion_status,
                     promotion_module,
                     promotion_va,

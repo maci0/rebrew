@@ -1995,15 +1995,14 @@ def _run_batch_flag_sweep(
                 log.warning("STATUS write failed for %s — not promoting: %s", stub.symbol, exc)
                 recorded = False
             if not recorded:
-                # The promotion policy refused (parked SKIP, documented STUB):
+                # The promotion policy refused (parked SKIP):
                 # nothing is recorded, so do not claim a promotion and do not
                 # patch the verify cache to a STATUS the store does not hold.
                 # The solution itself still stands: only the promotion did
                 # not land.
                 result_entry["promoted"] = False
                 log.warning(
-                    "promotion policy refused %s for %s — the function is parked "
-                    "or classified as a documented STUB",
+                    "promotion policy refused %s for %s — the function is parked",
                     verdict,
                     stub.symbol,
                 )

@@ -386,7 +386,7 @@ writing metadata.
 | `--module` | str | none | Restrict to one module (e.g. GAME). Requires --all (exit 2 without it) |
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --all (exit 2 without it) |
 | `--no-promote` | flag | `False` | Measure without metadata writes. Otherwise records STATUS and explicit --cflags/--toolchain/--size overrides for future runs. Use this when trying candidate settings |
-| `--force-status` | flag | `False` | Write the STATUS even where the promotion policy refuses it: unpark a SKIP function or replace a STUB with SIZE_MISMATCH (single-function only) |
+| `--force-status` | flag | `False` | Write the STATUS even where the promotion policy refuses it, for example to unpark a SKIP function (single-function only) |
 | `--fix-sizes` | flag | `False` | Fix stale SIZE metadata when all common bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference |
 | `--linked` | flag | `False` | Compare linker-resolved bytes in a padded shell; requires a VA; excludes --all, --context, and --fix-sizes |
 | `--watch` | flag | `False` | Watch the source file and re-test on every change (terminal only; no --json) |
@@ -545,8 +545,8 @@ By default verify records accepted STATUS changes in `rebrew-functions.toml`;
 Verdict writes record `updated_by` and UTC `updated_at`
 ([STATUS writers](METADATA.md#who-owns-which-fact)). A byte verdict replaces
 PROVEN. Compile, extraction, missing-file, and invalid-VA failures preserve
-earned EXACT, RELOC, and PROVEN; parked SKIP stays parked; a STUB is not
-replaced by placeholder SIZE_MISMATCH/MISSING_SIZE. `passed` counts only
+earned EXACT, RELOC, and PROVEN; parked SKIP stays parked; MISSING_SIZE does
+not replace a STUB, while the verdict of a written body does. `passed` counts only
 byte-matched (EXACT/RELOC) functions.
 
 **Data placement.** `verify --data` locates private data via the link map and
@@ -1032,8 +1032,8 @@ prints; below it is the count `N/M functions byte-matched`. The title says
 RELOC, PROVEN, NEAR_MATCHING, and STUB show even at zero. JSON:
 `coverage.pct_matched` is the function ratio; `coverage.byte_coverage_pct` the
 code account, or null when `.text` was not measured; `coverage.statuses`
-counts each covered function once; `documented` counts STUB rows marked
-non-targets; `coverage.ghidra_funcs` equals `rebrew status`'s
+counts each covered function once; `documented` counts STUB, SIZE_MISMATCH, and
+NEAR_MATCHING rows marked non-targets; `coverage.ghidra_funcs` equals `rebrew status`'s
 `functions.total` (tracked rows plus discovered functions, minus library rows
 and switch arms); `total_items` (also `total`) counts every action before
 `--offset` and `--limit`; `count` is the returned page length.
@@ -4066,7 +4066,7 @@ writes no verdict. A cold compile cache under a slow runner needs a warm
 cache, a faster runner, or a longer `--timeout`.
 
 Findings: a lower stored status or lost binding, a stored status above the
-measured verdict, and a STUB whose compiled size matches the target. Rank:
+measured verdict, and a stored STUB whose body measures higher. Rank:
 EXACT, RELOC, PROVEN, NEAR_MATCHING, SIZE_MISMATCH, STUB, then all others.
 Unmeasured stored rows are counted separately. Reviewed exceptions are one
 `MODULE 0xVA reason` per line, `#` comments allowed. Exits 1 for unexcepted

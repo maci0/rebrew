@@ -274,7 +274,7 @@ class TestExtractAndCompare:
             "rebrew.compiler.compile.parse_obj_symbol_and_relocs", _stub_parser(obj_bytes)
         )
         result = _extract_and_compare("/x.obj", "_f", target_bytes)
-        assert result.status == "SIZE_MISMATCH"
+        assert result.status == ("SIZE_MISMATCH" if obj_bytes else "STUB")
         assert result.matched is False
         assert result.delta == 3
         assert result.match_percent == 0.0

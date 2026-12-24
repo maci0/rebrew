@@ -606,7 +606,7 @@ def update_stub_to_matched(
         ) from exc
     if not promoted:
         # False means "already RELOC" (re-run) or "policy refused" (parked
-        # SKIP, documented STUB); only the latter leaves a body the next
+        # SKIP); only the latter leaves a body the next
         # test/verify would demote, so only it restores the stub.
         stored = canonical_status(str(get_entry(meta_root, va_int, module).get("status", "")))
         if stored == "RELOC":
@@ -618,8 +618,8 @@ def update_stub_to_matched(
         atomic_write_text(filepath, original, encoding=encoding)
         raise RuntimeError(
             f"{filepath} now compiles to a match, but the promotion policy refused "
-            f"RELOC in {meta_root} (the function is parked or classified as a "
-            f"documented STUB); the source was restored to its stub — unpark it "
+            f"RELOC in {meta_root} (the function is parked); "
+            f"the source was restored to its stub — unpark it "
             f"or record STATUS by hand, then re-run"
         )
 

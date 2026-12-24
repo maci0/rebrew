@@ -272,21 +272,20 @@ class TestApplyOrPreviewStatus:
     def test_dry_run_preview_skips_refused_updates(self, capsys: pytest.CaptureFixture) -> None:
         """The preview must only claim updates a real run would write.
 
-        Parked SKIP never moves and a STUB's placeholder size-mismatch keeps
-        the user's classification: neither would be written, so --dry-run
-        must not claim them.
+        Parked SKIP never moves and a STUB with no target size stays one:
+        neither would be written, so --dry-run must not claim them.
         """
         from types import SimpleNamespace
 
         from rebrew.verify.cli import _apply_or_preview_status
 
         parked = SimpleNamespace(module="game", va=0x10001000, status="SKIP")
-        stub_mm = SimpleNamespace(module="game", va=0x10002000, status="STUB")
+        stub_ms = SimpleNamespace(module="game", va=0x10002000, status="STUB")
         promotable = SimpleNamespace(module="game", va=0x10003000, status="NEAR_MATCHING")
 
-        # STUB -> SIZE_MISMATCH is refused; SKIP -> NEAR_MATCHING is refused.
+        # STUB -> MISSING_SIZE is refused; SKIP -> NEAR_MATCHING is refused.
         _apply_or_preview_status(
-            [(stub_mm, "SIZE_MISMATCH", 0), (parked, "NEAR_MATCHING", 0)], object(), dry_run=True
+            [(stub_ms, "MISSING_SIZE", 0), (parked, "NEAR_MATCHING", 0)], object(), dry_run=True
         )
         out = capsys.readouterr()
         assert "would update" not in out.err

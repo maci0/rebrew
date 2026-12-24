@@ -192,12 +192,11 @@ class TestSizePersistence:
     """`rebrew test --va --size` persists the resolved SIZE so diff and
     near-diag need not re-supply it."""
 
-    def test_unmarked_function_keeps_stub_verdict(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """A function with no recorded STATUS must not gain SIZE_MISMATCH.
-
-        Single- and multi-function paths derived ``old_status`` differently
-        (`""` vs `ann.status or "STUB"`), so only a single-annotation file
-        wrote STATUS = "SIZE_MISMATCH". Both now read an empty status as STUB."""
+    def test_unmarked_function_records_a_measured_body(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A function with no recorded STATUS reads as STUB; a written body of
+        another length replaces that with SIZE_MISMATCH."""
         import shutil
 
         from typer.testing import CliRunner
@@ -236,12 +235,11 @@ class TestSizePersistence:
         result = CliRunner().invoke(
             umbrella, ["test", "src/x/single.c", "--size", "4", "--symbol", "_f1"]
         )
-        # Exit 1: SIZE_MISMATCH fails the gate; the verdict is still the
-        # interesting part, and it is not written to metadata.
+        # Exit 1: SIZE_MISMATCH fails the gate, and the verdict is recorded.
         assert result.exit_code == 1, result.output
         meta = (tmp_path / "rebrew-functions.toml").read_text()
         assert "size = 4" in meta
-        assert 'status = "STUB"' in meta, meta
+        assert 'status = "SIZE_MISMATCH"' in meta, meta
 
     @pytest.mark.parametrize(
         ("stored_size", "explicit_size", "va", "expected_size_writes"),

@@ -1627,10 +1627,9 @@ def should_promote_status(current_status: str, new_status: str) -> bool:
     Single canonical promotion decision, enforced both by ``rebrew test`` /
     ``rebrew verify`` call sites and inside :func:`update_statuses_batch`
     (the writer layer).  Refuses to promote when the current status is
-    parked (SKIP), when a STUB's placeholder size-mismatch would erase the
-    user's STUB classification, when a tooling failure would overwrite an
-    earned byte match or proof, or when the status did not change.  Both
-    sides are compared case-insensitively.
+    parked (SKIP), when a STUB was compared without a target size, when a
+    tooling failure would overwrite an earned byte match or proof, or when the
+    status did not change.  Both sides are compared case-insensitively.
 
     PROVEN gets no protection against a *byte* verdict: it records semantic
     equivalence, not a byte match, so the next byte verdict from test/verify
@@ -1642,9 +1641,7 @@ def should_promote_status(current_status: str, new_status: str) -> bool:
     if is_status_parked(current):
         return False
     if current == "STUB" and new in STUB_PLACEHOLDER_STATUSES:
-        # A size-mismatch or missing-size evaluation must not demote a
-        # documented (typically blocker-documented) STUB, erasing the user's
-        # classification.
+        # No body was measured, so the placeholder status still holds.
         return False
     if current in EARNED_STATUSES and new in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
         # A compile/extract error, deleted source, unaddressable VA or removed
@@ -1682,7 +1679,7 @@ def update_source_status(
             ``blocker_delta`` from the metadata entry (correct for EXACT/RELOC).
             Pass ``False`` when demoting to NEAR_MATCHING to preserve user-set blockers.
         force: If ``True``, bypass :func:`should_promote_status` (unpark
-            SKIP, override a STUB).  Default ``False``.
+            SKIP).  Default ``False``.
         updated_by: Provenance tag for the write (``test``/``verify``/``prove``/
             ``binsync-import``/``intake``/``match``/``import-splat``).  Recorded as
             ``updated_by`` with a UTC ``updated_at`` timestamp.

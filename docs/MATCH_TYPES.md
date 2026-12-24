@@ -45,8 +45,8 @@ rebrew skeleton 0x10008880  # generate the source and record its identity
 `rebrew intake`, `rebrew source document-unmatched`,
 `rebrew binsync import --create-missing`, and `rebrew source import-splat`
 seed `STUB` for generated placeholders. `test` and `verify` return it for a
-body of at most 8 bytes when the target is at least 12 bytes and more than twice
-as large. The metadata writer preserves a stored `STUB` against `SIZE_MISMATCH` and `MISSING_SIZE`.
+body of at most 8 bytes when the target is more than twice as large. Any other
+measured body replaces a stored `STUB`; `MISSING_SIZE` leaves it.
 
 ```toml
 ["SERVER.0x10008880"]

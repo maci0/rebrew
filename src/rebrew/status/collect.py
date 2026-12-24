@@ -1636,8 +1636,8 @@ def collect_status(
     When a verify cache exists, its byte verdicts override metadata statuses so
     that functions which fail verification (NEAR_MATCHING, COMPILE_ERROR) are
     not counted as byte-matched.  Metadata PROVEN/SKIP always win, and a
-    metadata STUB wins over the cache's STUB/SIZE_MISMATCH/MISSING_SIZE
-    placeholders (see :func:`effective_status`).
+    metadata STUB wins over the cache's MISSING_SIZE (see
+    :func:`effective_status`).
 
     *tree* and *data* are a :func:`rebrew.source.discovery.scan_files` result and the
     matching :func:`rebrew.naming.load_data` result for this config.  A caller
@@ -1758,8 +1758,8 @@ def collect_status(
 
     # Verify cache for the effective-status overlay: metadata may say RELOC
     # while verify says STUB. A cached byte verdict wins except against
-    # metadata PROVEN/SKIP; metadata STUB wins over cached STUB/SIZE_MISMATCH/
-    # MISSING_SIZE placeholders (effective_status). One validated read serves
+    # metadata PROVEN/SKIP; metadata STUB wins over a cached MISSING_SIZE
+    # (effective_status). One validated read serves
     # per-VA details and the summary, since each load deep-copies the document.
     if trusted is not None:
         cache_raw = None

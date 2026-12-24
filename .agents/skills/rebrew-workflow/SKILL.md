@@ -188,9 +188,8 @@ requires `--fix-blocker`.
 
 `rebrew test` syncs STATUS unless `--no-promote`. A mismatch of equal length is
 `NEAR_MATCHING`, another length `SIZE_MISMATCH`; `STUB` is a placeholder body. A byte
-verdict replaces PROVEN. By default SKIP stays parked and `SIZE_MISMATCH` or
-`MISSING_SIZE` preserves STUB; single-function `--force-status` can unpark
-SKIP or record `SIZE_MISMATCH` over STUB. A linked EXACT stays EXACT on an
+verdict replaces PROVEN. A measured body replaces a stored STUB, `MISSING_SIZE`
+does not. SKIP stays parked; single-function `--force-status` can unpark it. A linked EXACT stays EXACT on an
 object RELOC while its raw-link evidence holds
 (`references/verify-and-progress.md`). EXACT/RELOC and assembly:
 [BLOCKER rules](references/verify-and-progress.md#core).

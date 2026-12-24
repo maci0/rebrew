@@ -32,6 +32,7 @@ lazy from rebrew.workspace.status import (
     FUZZY_STATUSES,
     INFRASTRUCTURE_OR_MISSING_SIZE,
     MATCHED_STATUSES,
+    PARTIAL_COMPARISON_STATUSES,
     effective_status,
 )
 
@@ -350,7 +351,7 @@ def collect_active_functions(
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
         # Listed under their own category so the decision stays auditable.
         blocker = info_get("blocker", "") if info_get is not None else ""
-        if status == "STUB" and blocker:
+        if blocker and status in PARTIAL_COMPARISON_STATUSES:
             is_non_target = False
             for m in non_target_markers:
                 if m in blocker:

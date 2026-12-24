@@ -2466,14 +2466,14 @@ class TestEffectiveStatus:
     def test_metadata_pin_beats_a_cached_verdict(self, pinned: str) -> None:
         assert effective_status(pinned, "NEAR_MATCHING") == pinned
 
-    @pytest.mark.parametrize("cached", ["STUB", "SIZE_MISMATCH", "MISSING_SIZE"])
-    def test_stub_survives_its_own_expected_mismatch(self, cached: str) -> None:
-        """A stub's size mismatch is the expected outcome, not a regression."""
+    @pytest.mark.parametrize("cached", ["STUB", "MISSING_SIZE"])
+    def test_stub_survives_when_no_written_body_was_measured(self, cached: str) -> None:
         assert effective_status("STUB", cached) == "STUB"
 
-    def test_cached_verdict_still_overrides_a_stub(self) -> None:
-        """A real verdict outranks STUB: the source is no longer a stub."""
-        assert effective_status("STUB", "EXACT") == "EXACT"
+    @pytest.mark.parametrize("cached", ["SIZE_MISMATCH", "NEAR_MATCHING", "EXACT"])
+    def test_measured_body_overrides_a_stub(self, cached: str) -> None:
+        """A placeholder measures as STUB, so any other verdict is a written body."""
+        assert effective_status("STUB", cached) == cached
 
     def test_stub_is_kept_when_uncached(self) -> None:
         assert effective_status("STUB", None) == "STUB"
@@ -2486,7 +2486,8 @@ class TestEffectiveStatus:
 
     def test_hand_edited_spelling_uses_the_same_branches(self) -> None:
         """Lower case and the NEAR_MATCH alias take the canonical branch."""
-        assert effective_status("stub", "size_mismatch") == "STUB"
+        assert effective_status("stub", "missing_size") == "STUB"
+        assert effective_status("stub", "size_mismatch") == "SIZE_MISMATCH"
         assert effective_status("proven", "EXACT") == "PROVEN"
         assert effective_status("skip", "RELOC") == "SKIP"
         assert effective_status("near_match", None) == "NEAR_MATCHING"
