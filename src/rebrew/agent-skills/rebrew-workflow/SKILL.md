@@ -186,8 +186,8 @@ dry-runs and `match flags`/`toolchains --count`: see `rebrew-matching`.)
 when done, and use a one-shot run for a JSON report. `diff --dry-run`
 requires `--fix-blocker`.
 
-`rebrew test` syncs STATUS unless `--no-promote`. After size checks, a byte
-mismatch with ≥60% agreement is `NEAR_MATCHING`, lower is `STUB`. A byte
+`rebrew test` syncs STATUS unless `--no-promote`. A mismatch of equal length is
+`NEAR_MATCHING`, another length `SIZE_MISMATCH`; `STUB` is a placeholder body. A byte
 verdict replaces PROVEN. By default SKIP stays parked and `SIZE_MISMATCH` or
 `MISSING_SIZE` preserves STUB; single-function `--force-status` can unpark
 SKIP or record `SIZE_MISMATCH` over STUB. A linked EXACT stays EXACT on an

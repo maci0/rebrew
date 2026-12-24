@@ -291,14 +291,16 @@ class TestExtractAndCompare:
         assert r.match_percent == 80.0
         assert r.status == "NEAR_MATCHING"
 
-    def test_stub_below_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_no_common_byte_at_equal_length_is_near_matching(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(
             "rebrew.compiler.compile.parse_obj_symbol_and_relocs", _stub_parser(b"\x90" * 8)
         )
         r = _extract_and_compare("/x.obj", "_f", b"\x55" * 8)
         assert r.matched is False
         assert r.match_percent == 0.0
-        assert r.status == "STUB"
+        assert r.status == "NEAR_MATCHING"
 
     def test_parse_exception_propagates_for_wrapper(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A ValueError from the obj parser propagates; compile_and_compare's

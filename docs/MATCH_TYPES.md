@@ -11,8 +11,8 @@ Matched columns mean byte-match credit.
 | Status | Byte match | Set by | Counts in coverage |
 |--------|-----------|--------|-------------------|
 | No stored verdict | n/a | Coverage presents this as `UNKNOWN` | No |
-| `STUB` | Placeholder or comparison below threshold | [Scaffold writers](#stub), `test`, or `verify` | No |
-| `NEAR_MATCHING` | [≥60% positional agreement](#how-rebrew-test-classifies-results) in byte classification | `test`, `verify`, `diagnose near --fix-blocker` | No matched-function credit |
+| `STUB` | Placeholder body | [Scaffold writers](#stub), `test`, or `verify` | No |
+| `NEAR_MATCHING` | [Equal length, bytes differ](#how-rebrew-test-classifies-results) | `test`, `verify`, `diagnose near --fix-blocker` | No matched-function credit |
 | `RELOC` | 100% (masked) | `test`, `verify`, or the byte check in `prove` | Yes |
 | `EXACT` | 100% (raw object, or raw linked image) | `test`, `verify`, or the byte check in `prove`. Linked EXACT needs `verify --text` and a raw link. | Yes |
 | `PROVEN` | Semantic (bytes differ) | `rebrew prove` | No (shown separately) |
@@ -44,29 +44,27 @@ rebrew skeleton 0x10008880  # generate the source and record its identity
 
 `rebrew intake`, `rebrew source document-unmatched`,
 `rebrew binsync import --create-missing`, and `rebrew source import-splat`
-seed `STUB` for generated placeholders. `test` and `verify` return it for
-comparable bodies below the [byte-agreement threshold](#how-rebrew-test-classifies-results),
-regressions included, and for a body of at most 8 bytes when the target is at
-least 12 bytes and more than twice as large. The metadata writer preserves a
-stored `STUB` against `SIZE_MISMATCH` and `MISSING_SIZE`.
+seed `STUB` for generated placeholders. `test` and `verify` return it for a
+body of at most 8 bytes when the target is at least 12 bytes and more than twice
+as large. The metadata writer preserves a stored `STUB` against `SIZE_MISMATCH` and `MISSING_SIZE`.
 
 ```toml
 ["SERVER.0x10008880"]
 status = "STUB"
 size = 163
-blocker = "needs complete rewrite from scratch, 199B target vs 163B compiled"
+blocker = "body not written yet"
 ```
 
-A persistent STUB can mean an unfinished body, a missing CRT helper, a wrong
-calling convention, or a different algorithm.
+A body of the target's length never measures as `STUB`, however different it is.
 
 ---
 
 ## NEAR_MATCHING
 
-The byte classifier uses the [positional agreement threshold](#how-rebrew-test-classifies-results).
-A near match can still differ in register allocation, loop structure, or branch
-ordering; byte agreement alone does not prove equivalent behavior.
+The compiled body has the target's length and its bytes differ. A near match can
+still differ in register allocation, loop structure, branch ordering, or
+algorithm: rank rows by `graded_similarity`, `similarity` and the match percent,
+not by the status.
 
 `rebrew diagnose near --fix-blocker` classifies the mismatch, records a blocker,
 and can mark the function `NEAR_MATCHING` under the
@@ -214,11 +212,11 @@ rebrew todo --json    # find parking candidates
 After compiling and extracting the candidate symbol, Rebrew compares it with
 the original function. An accepted match is `EXACT` without a relocation mask,
 `RELOC` with relocation bytes masked. Different lengths usually give
-`SIZE_MISMATCH`, except the stub case above. For remaining mismatches, matching
-positions (accepted relocation bytes count as matching) over the target length
-at least 3/5 (60%; integer cross-multiply, not a floating percent) gives
-`NEAR_MATCHING`, lower gives `STUB`. Instruction similarity is a separate
-diagnostic score.
+`SIZE_MISMATCH`, except the stub case above. Equal lengths give `NEAR_MATCHING`.
+The match percent counts matching positions (accepted relocation bytes included)
+over the target length. It decides no status: one inserted instruction shifts
+every later byte, so a body with 98% aligned similarity can have a low match
+percent. Instruction similarity is a separate diagnostic score.
 
 ## Relocation masking details
 

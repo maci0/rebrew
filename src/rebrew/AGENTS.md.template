@@ -150,7 +150,8 @@ for reviewed selected native inventory boundaries, separately from source SIZE.
 
 **Selected byte classifications**, strongest first: `EXACT` (byte-perfect in
 the object or raw link), `RELOC` (match after masking relocations),
-`NEAR_MATCHING` (close), and `STUB` (incomplete).
+`NEAR_MATCHING` (equal length, bytes differ), `SIZE_MISMATCH` (another length),
+and `STUB` (placeholder body).
 
 `PROVEN` records semantic equivalence and ranks below `RELOC`. Exclude it from
 byte-match totals and labels. Proof requires complete modeled return paths for

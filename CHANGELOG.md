@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Changed:** `STUB` means a placeholder. An unmatched body of the target's length measures as `NEAR_MATCHING` however few byte positions agree; below 60 percent it was `STUB`, so one shifted instruction labelled a nearly finished body a stub, while one byte more or less gave `SIZE_MISMATCH`. The match percent and the aligned similarity still rank rows. Saved verify verdicts are measured again; stored `STUB` rows change with the next `test` or `verify`.
+- **Breaking:** `rebrew.compiler.compile.classify_match_status` is `classify_match_status(matched, total, *, relocs=())`. The matching byte count no longer decides a status; drop that argument and name `relocs`.
 - **Fix:** GA operator `mut_materialize_constant` gives a negative literal a signed local. `x = -1` became `unsigned char m = -1; x = m`, which stores 255.
 - **Fix:** GA operators `mut_if_to_ternary` and `mut_if_else_call_to_ternary_arg` convert only branches of one statement, and `mut_if_to_ternary` only plain assignments. They dropped the other statements of a branch and read `x += 1` as `x = 1`.
 - **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
