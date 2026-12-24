@@ -368,15 +368,49 @@ def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Ite
             else:
                 variants.append(wanted)
     mask = _MASK
-    n_fragments = len(fragments)
-    for chosen in [{}, *variants]:
-        result = bytearray(raw)
-        for index in range(n_fragments):
-            group = fragments[index]
+    order = sorted(range(len(fragments)), key=lambda i: fragments[i].start)
+    # Precompute the baseline view once: all directives blanked and only branch 0 kept.
+    baseline = bytearray(raw)
+    for index in order:
+        group = fragments[index]
+        for start, end in group.directives:
+            baseline[start:end] = raw[start:end].translate(mask)
+        for alternative, (start, end) in enumerate(group.branches):
+            if alternative != 0:
+                baseline[start:end] = raw[start:end].translate(mask)
+    yield bytes(baseline)
+    for chosen in variants:
+        result = baseline.copy()
+        restored: set[int] = set()
+        for index in order:
             pick = chosen.get(index, 0)
-            for start, end in group.directives:
-                result[start:end] = raw[start:end].translate(mask)
-            for alternative, (start, end) in enumerate(group.branches):
-                if alternative != pick:
+            enclosed_restored = any(
+                outer in restored and chosen.get(outer, 0) == req
+                for outer, req in needs[index].items()
+            )
+            if pick == 0 and not enclosed_restored:
+                continue
+            group = fragments[index]
+            if pick != 0:
+                restored.add(index)
+                if enclosed_restored:
+                    for start, end in group.directives:
+                        result[start:end] = raw[start:end].translate(mask)
+                    for alternative, (start, end) in enumerate(group.branches):
+                        if alternative == pick:
+                            result[start:end] = raw[start:end]
+                        else:
+                            result[start:end] = raw[start:end].translate(mask)
+                else:
+                    # Only branch 0 was unmasked in baseline; swap branch 0 -> pick.
+                    b0_start, b0_end = group.branches[0]
+                    result[b0_start:b0_end] = raw[b0_start:b0_end].translate(mask)
+                    bp_start, bp_end = group.branches[pick]
+                    result[bp_start:bp_end] = raw[bp_start:bp_end]
+            else:
+                for start, end in group.directives:
                     result[start:end] = raw[start:end].translate(mask)
+                for alternative, (start, end) in enumerate(group.branches):
+                    if alternative != 0:
+                        result[start:end] = raw[start:end].translate(mask)
         yield bytes(result)

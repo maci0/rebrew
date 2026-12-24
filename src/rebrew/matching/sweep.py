@@ -1013,11 +1013,30 @@ def run_single_toolchain_flag_sweep(
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
+    # Catalog + IAT region are constant across toolchains: compute once instead
+    # of letting flag_sweep rebuild them on every toolchain iteration.
+    if toolchains:
+        from rebrew.compare.coff_reloc import build_name_to_va
+
+        name_to_va: dict[str, int] | None = build_name_to_va(p.cfg)
+        iat_region: frozenset[int] | None = build_iat_region(p.cfg)
+    else:
+        name_to_va = None
+        iat_region = None
     rows: list[dict[str, Any]] = []
     for profile, cl_cmd, inc_dir in toolchains:
         sweep_deadline = timeout_deadline(timeout_min, clock)
         results = _run_flag_sweep_for(
-            p, cl_cmd, inc_dir, profile, tier, jobs, deadline=sweep_deadline, clock=clock
+            p,
+            cl_cmd,
+            inc_dir,
+            profile,
+            tier,
+            jobs,
+            deadline=sweep_deadline,
+            clock=clock,
+            name_to_va=name_to_va,
+            iat_region=iat_region,
         )
         best_score, best_flags = results[0] if results else (float("inf"), "")
         rows.append(
