@@ -19,7 +19,7 @@ extern declares a symbol without owning its storage; a full-line anchor can
 bind a block-scope `extern`. Strings cannot establish identities. Generated C
 defaults to C89-safe block comments ([other styles](CONFIG.md#address-comment-syntax)).
 
-`rebrew source register [SOURCE] --dry-run` previews identities recovered from
+`rebrew source register [SOURCES]... --dry-run` previews identities recovered from
 these addresses; without `--dry-run` it records them, validating the whole
 selection before writing and preserving existing fields. With no SOURCE it
 scans configured sources and headers. `--support "reason"` with one source

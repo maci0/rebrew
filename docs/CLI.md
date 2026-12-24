@@ -1386,22 +1386,22 @@ sections refuse without writes; ordinary readers never fall back to the retired 
 
 ### `rebrew source register`
 
-`rebrew source register [OPTIONS] [SOURCE]`
+`rebrew source register [OPTIONS] [SOURCES]...`
 
 Register optional `ADDRESS: MODULE 0xVA` comments immediately above the next C
 function definition, variable or constant in canonical metadata (functions format 3;
-data format 2); stacked targets bind one declaration. Without SOURCE, scan configured
-sources and headers. The full selection is validated before writing; existing fields
-and verdicts are preserved. Registering functions and data together needs one backend
+data format 2); stacked targets bind one declaration. Without SOURCES, scan configured
+sources and headers. The full selection is validated, then written once; existing
+fields and verdicts are preserved. Registering functions and data together needs one backend
 that can roll back both writes (SQLite/PostgreSQL: a transaction; TOML: restores the
-previous store files when a write raises). With one SOURCE, `--support REASON` records
+previous store files when a write raises). With one source, `--support REASON` records
 a target-scoped file purpose in `rebrew-functions.toml` under `[source.files]`. Old
 source blocks and older store formats are rejected.
 See [source addresses](ANNOTATIONS.md).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `SOURCE` | path | none | Source to register (default: configured sources and headers) |
+| `SOURCES` | path | none | Sources to register in one write (default: configured sources and headers) |
 | `--support` | str | none | Record a reason for a support file without a native address |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 

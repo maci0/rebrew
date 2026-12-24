@@ -1,5 +1,6 @@
 """Address-only sources bind syntax; dedicated stores own every other field."""
 
+import json
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -253,6 +254,47 @@ class TestSourceBindings:
 
 
 class TestRegistration:
+    def test_several_files_register_in_one_store_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.source import register
+
+        (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
+        cfg = SimpleNamespace(
+            root=tmp_path, metadata_dir=tmp_path, target_modules={"GAME"}, library_modules=set()
+        )
+        sources = []
+        for index, name in enumerate(("a", "b", "c"), start=1):
+            path = tmp_path / f"{name}.c"
+            path.write_text(
+                f"/* ADDRESS: GAME {index:#x}000 */\nint {name}(void) {{ return 0; }}\n"
+            )
+            sources.append(str(path))
+        writes: list[int] = []
+        record = register.record_function_rows
+
+        def counted(metadata_dir: Path, rows: list[dict[str, Any]]) -> Any:
+            writes.append(len(rows))
+            return record(metadata_dir, rows)
+
+        monkeypatch.setattr("rebrew.source.register.require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr("rebrew.source.register.record_function_rows", counted)
+        support = ["source", "register", *sources, "--support", "why", "--json"]
+        assert CliRunner().invoke(app, support).exit_code == 2
+        result = CliRunner().invoke(app, ["source", "register", *sources, "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["functions"] == 3
+        assert writes == [3]
+        assert {va: row["file"] for (_, va), row in load_metadata(tmp_path).items()} == {
+            0x1000: "a.c",
+            0x2000: "b.c",
+            0x3000: "c.c",
+        }
+
     def test_a_source_changed_while_planning_refuses_a_functions_only_write(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
