@@ -1691,7 +1691,15 @@ def _extract_static_subcommand_help(
         if not default_node.args:
             return None
         first_arg = default_node.args[0]
-        if not (isinstance(first_arg, ast.Constant) and first_arg.value in (None, False)):
+        default_int: int | None = None
+        if isinstance(first_arg, ast.Constant):
+            if first_arg.value is None or first_arg.value is False:
+                pass
+            elif isinstance(first_arg.value, int) and not isinstance(first_arg.value, bool):
+                default_int = first_arg.value
+            else:
+                return None
+        else:
             return None
         decls: list[str] = []
         for decl_node in default_node.args[1:]:
@@ -1721,6 +1729,9 @@ def _extract_static_subcommand_help(
         meta = _FAST_SCALAR_METAVARS.get(ann_key)
         if meta is None or "[" in opt_help:
             return None
+        if default_int is not None:
+            suffix = f"[default: {default_int}]"
+            opt_help = f"{opt_help} {suffix}" if opt_help else suffix
         long_opt = ""
         short_opt = ""
         for decl in decls:
@@ -1774,9 +1785,7 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
             return False
 
     static = _extract_static_subcommand_help(component.module, component.help or "")
-    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {
-        "Options": [("--help", "-h", "", "Show this message and exit.")]
-    }
+    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {"Options": []}
     declared_flags: set[str] = {"--help", "-h"}
 
     if static is not None:
@@ -1883,6 +1892,8 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
                 else:
                     panel = "Options"
             panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+
+    panel_rows.setdefault("Options", []).append(("--help", "-h", "", "Show this message and exit."))
 
     global_specs = [
         ("--version", "-V", "", "Show version and exit."),
@@ -3356,6 +3367,122 @@ def _fast_target_value(rest: list[str], i: int) -> tuple[str, int] | None:
     return None
 
 
+def _clispec_cache_key() -> str | None:
+    """Return a content-addressed cache key for the full compact clispec document.
+
+    Hashes the Python version, every ``*.py`` file's ``(path, size, mtime_ns)``
+    under the ``rebrew`` package root, and any ``entry_points.txt`` on
+    ``sys.path`` mentioning ``[rebrew.``.
+    """
+    import hashlib
+    from pathlib import Path
+
+    pkg_root = Path(__file__).resolve().parent.parent
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"py:{sys.version}\nroot:{pkg_root}\n".encode())
+    py_entries: list[str] = []
+    stack = [str(pkg_root)]
+    try:
+        while stack:
+            cur = stack.pop()
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name != "__pycache__":
+                            stack.append(entry.path)
+                    elif entry.name.endswith(".py"):
+                        st = entry.stat(follow_symlinks=False)
+                        py_entries.append(f"{entry.path}:{st.st_size}:{st.st_mtime_ns}\n")
+    except OSError:
+        return None
+    py_entries.sort()
+    for item in py_entries:
+        h.update(item.encode())
+
+    ep_entries: list[bytes] = []
+    for p in sys.path:
+        if not p or not Path(p).is_dir():
+            continue
+        try:
+            with os.scandir(p) as it:
+                for entry in it:
+                    if entry.name.endswith((".dist-info", ".egg-info")):
+                        ep_path = Path(entry.path) / "entry_points.txt"
+                        if ep_path.is_file():
+                            raw = ep_path.read_bytes()
+                            if b"[rebrew." in raw:
+                                ep_entries.append(str(ep_path).encode() + b"\n" + raw + b"\n")
+        except OSError:
+            continue
+    ep_entries.sort()
+    for blob in ep_entries:
+        h.update(blob)
+    return h.hexdigest()
+
+
+def _fast_schema_json() -> bool:
+    """Serve bare ``rebrew schema`` from a keyed XDG cache when stdout is not a TTY."""
+    try:
+        if sys.stdout.isatty():
+            return False
+    except OSError, ValueError:
+        return False
+    if not PERSISTENT_CACHES.get():
+        return False
+    from pathlib import Path
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and not Path(xdg).is_absolute():
+        return False
+
+    cache_base = Path(xdg) if xdg else Path.home() / ".cache"
+    cache_path = cache_base / "rebrew" / "clispec-schema.cache"
+    key = _clispec_cache_key()
+    if key is None:
+        return False
+    key_header = key.encode("ascii") + b"\n"
+    try:
+        cached = cache_path.read_bytes()
+    except OSError:
+        cached = b""
+    if cached.startswith(key_header):
+        payload = cached[len(key_header) :]
+        try:
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            sys.exit(141)
+        return True
+
+    import json
+
+    build_schema = _import_mod("rebrew.clispec").build_schema
+
+    document = build_schema(sys.modules[__name__].app)
+    try:
+        payload = (
+            json.dumps(document, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode(
+                "ascii"
+            )
+            + b"\n"
+        )
+    except ValueError, TypeError:
+        return False
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+        tmp_path.write_bytes(key_header + payload)
+        tmp_path.replace(cache_path)
+    except OSError:
+        pass
+    try:
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        sys.exit(141)
+    return True
+
+
 def _fast_dispatch(argv: list[str]) -> bool:
     """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
 
@@ -3375,6 +3502,9 @@ def _fast_dispatch(argv: list[str]) -> bool:
         return False
     cmd = argv[0]
     rest = argv[1:]
+
+    if cmd == "schema" and not rest:
+        return _fast_schema_json()
 
     if cmd == "status":
         json_output = False
