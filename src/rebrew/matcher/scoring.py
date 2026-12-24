@@ -569,6 +569,31 @@ _X86_32_MODRM_INFO: tuple[int, ...] = tuple(
 _X86_32_FAST_KIND_MAP: tuple[int, ...] = (0, 5, 1, 3, 2, 6, 4, 0, 0, 8, 7)
 _X86_32_FAST_NORM_KIND: tuple[int, ...] = tuple(_X86_32_FAST_KIND_MAP[k] for k in _X86_32_NORM_KIND)
 
+#: Compact 1-byte mnemonic IDs for the fast x86-32 decoder so ``score_candidate``
+#: can hand ``bytes`` to ``rapidfuzz.distance.LCSseq`` (~2x faster than ``list[str]``).
+_X86_32_MNEM_LIST: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *(m for m in _X86_32_OP_MNEM if m),
+            *X86_32_JCC_MNEMS,
+            *X86_32_GRP1_MNEMS,
+            *_X86_32_GRP2_MNEMS,
+            "call",
+            "jmp",
+            "cmp",
+        )
+    )
+)
+_X86_32_MNEM_TO_ID: dict[str, int] = {m: i for i, m in enumerate(_X86_32_MNEM_LIST)}
+_X86_32_OP_MNEM_ID: tuple[int, ...] = tuple(
+    _X86_32_MNEM_TO_ID[m] if m else 0 for m in _X86_32_OP_MNEM
+)
+_X86_32_JCC_ID: tuple[int, ...] = tuple(_X86_32_MNEM_TO_ID[m] for m in X86_32_JCC_MNEMS)
+_X86_32_GRP1_ID: tuple[int, ...] = tuple(_X86_32_MNEM_TO_ID[m] for m in X86_32_GRP1_MNEMS)
+_X86_32_CALL_ID: int = _X86_32_MNEM_TO_ID["call"]
+_X86_32_JMP_ID: int = _X86_32_MNEM_TO_ID["jmp"]
+_X86_32_CMP_ID: int = _X86_32_MNEM_TO_ID["cmp"]
+
 
 def _normalize_and_mnems_x86_32(
     code: bytes,
@@ -1054,6 +1079,343 @@ def _normalize_and_mnems_x86_32(
         pos += size
 
     return bytes(out), mnems
+
+
+def _mnems_to_ids(mnems: list[str] | tuple[str, ...]) -> bytes | None:
+    """Encode a mnemonic sequence into compact 1-byte IDs, or ``None`` on an unknown mnemonic."""
+    last = getattr(_cs_tls, "last_mnem_ids", None)
+    if last is not None:
+        last_mnems, last_ids = last
+        if last_mnems == mnems:
+            return last_ids
+    try:
+        ids = bytes(map(_X86_32_MNEM_TO_ID.__getitem__, mnems))
+    except KeyError:
+        return None
+    _cs_tls.last_mnem_ids = (mnems if type(mnems) is tuple else list(mnems), ids)
+    return ids
+
+
+def _normalize_and_mnem_ids_x86_32(code: bytes) -> tuple[bytearray, bytes] | None:
+    """Fast x86-32 normalizer returning ``(norm_bytearray, mnem_id_bytes)``.
+
+    Returns ``None`` if any byte falls outside the fast unprefixed x86-32
+    opcode subset so the caller can fall back to :func:`_normalize_and_mnems_x86_32`.
+    Avoids the final ``bytes(out)`` copy and string-list overhead when
+    :func:`score_candidate` only needs the normalized bytes for XOR diffing and
+    compact ``bytes`` for ``rapidfuzz.distance.LCSseq``.
+    """
+    code_len = len(code)
+    out = bytearray(code)
+    mnem_ids: list[int] = []
+    append_id = mnem_ids.append
+    pack_u32 = _PACK_U32_INTO
+    fast_kind = _X86_32_FAST_NORM_KIND
+    op_id = _X86_32_OP_MNEM_ID
+    modrm_info = _X86_32_MODRM_INFO
+    jcc_id = _X86_32_JCC_ID
+    grp1_id = _X86_32_GRP1_ID
+    call_id = _X86_32_CALL_ID
+    jmp_id = _X86_32_JMP_ID
+    cmp_id = _X86_32_CMP_ID
+
+    pos = 0
+    fast_end = code_len - 8
+    while pos < fast_end:
+        op0 = code[pos]
+        kind = fast_kind[op0]
+
+        if kind == 1:
+            modrm = code[pos + 1]
+            mi = modrm_info[modrm]
+            if mi > 0:
+                if op0 == 0x8D and modrm >= 0xC0:
+                    return None
+                append_id(op_id[op0])
+                pos += mi
+                continue
+            append_id(op_id[op0])
+            if mi == -6:
+                if op0 in (0x8B, 0x89):
+                    pack_u32(out, pos + 2, 0)
+                else:
+                    b3 = code[pos + 5]
+                    if (
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 4] > 1
+                                or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                    ):
+                        pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if mi == 0:
+                if (code[pos + 2] & 7) == 5:
+                    b3 = code[pos + 6]
+                    if (
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 5] > 1
+                                or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 5] < 0xFF)
+                    ):
+                        pack_u32(out, pos + 3, 0)
+                    pos += 7
+                else:
+                    pos += 3
+                continue
+            if mi == -7:
+                b3 = code[pos + 5]
+                if (
+                    0 < b3 < 0xFF
+                    or (
+                        b3 == 0
+                        and (
+                            code[pos + 4] > 1
+                            or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                        )
+                    )
+                    or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                ):
+                    pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            b3 = code[pos + 6]
+            if (
+                0 < b3 < 0xFF
+                or (
+                    b3 == 0
+                    and (
+                        code[pos + 5] > 1
+                        or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                    )
+                )
+                or (b3 == 0xFF and code[pos + 5] < 0xFF)
+            ):
+                pack_u32(out, pos + 3, 0)
+            pos += 7
+            continue
+        if kind == 2:
+            append_id(op_id[op0])
+            b3 = code[pos + 4]
+            if b3 > 0x10 or (b3 == 0x10 and (code[pos + 3] or code[pos + 2] or code[pos + 1])):
+                pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 3:
+            append_id(op_id[op0])
+            pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 4:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3:
+                append_id(grp1_id[(modrm >> 3) & 7])
+                pos += 3
+                continue
+            if mod == 1:
+                append_id(grp1_id[(modrm >> 3) & 7])
+                pos += 5 if (modrm & 7) == 4 else 4
+                continue
+            if modrm == 0x3D:
+                append_id(cmp_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 7
+                continue
+            return None
+        if kind == 5:
+            append_id(op_id[op0])
+            pos += 1
+            continue
+        if kind == 6:
+            append_id(op_id[op0])
+            pos += 2
+            continue
+        if kind == 7:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append_id(call_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append_id(jmp_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            return None
+        if kind == 8:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append_id(jcc_id[op1 - 0x80])
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            return None
+        return None
+
+    # Safe tail loop for the final <= 8 bytes (no Capstone fallback here).
+    while pos < code_len:
+        op0 = code[pos]
+        kind = fast_kind[op0]
+        if kind == 5:
+            append_id(op_id[op0])
+            pos += 1
+            continue
+        if kind == 6 and pos + 2 <= code_len:
+            append_id(op_id[op0])
+            pos += 2
+            continue
+        if kind == 1 and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            mi = modrm_info[modrm]
+            if mi > 0 and (op0 != 0x8D or modrm < 0xC0) and pos + mi <= code_len:
+                append_id(op_id[op0])
+                pos += mi
+                continue
+            if mi == -6 and pos + 6 <= code_len:
+                append_id(op_id[op0])
+                if op0 in (0x8B, 0x89):
+                    pack_u32(out, pos + 2, 0)
+                else:
+                    b3 = code[pos + 5]
+                    if (
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 4] > 1
+                                or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                    ):
+                        pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if mi == 0 and pos + 3 <= code_len:
+                if (code[pos + 2] & 7) == 5:
+                    if pos + 7 <= code_len:
+                        append_id(op_id[op0])
+                        b3 = code[pos + 6]
+                        if (
+                            0 < b3 < 0xFF
+                            or (
+                                b3 == 0
+                                and (
+                                    code[pos + 5] > 1
+                                    or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                                )
+                            )
+                            or (b3 == 0xFF and code[pos + 5] < 0xFF)
+                        ):
+                            pack_u32(out, pos + 3, 0)
+                        pos += 7
+                        continue
+                else:
+                    append_id(op_id[op0])
+                    pos += 3
+                    continue
+            if mi == -7 and pos + 6 <= code_len:
+                append_id(op_id[op0])
+                b3 = code[pos + 5]
+                if (
+                    0 < b3 < 0xFF
+                    or (
+                        b3 == 0
+                        and (
+                            code[pos + 4] > 1
+                            or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                        )
+                    )
+                    or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                ):
+                    pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if mi == -8 and pos + 7 <= code_len:
+                append_id(op_id[op0])
+                b3 = code[pos + 6]
+                if (
+                    0 < b3 < 0xFF
+                    or (
+                        b3 == 0
+                        and (
+                            code[pos + 5] > 1
+                            or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                        )
+                    )
+                    or (b3 == 0xFF and code[pos + 5] < 0xFF)
+                ):
+                    pack_u32(out, pos + 3, 0)
+                pos += 7
+                continue
+            return None
+        if kind == 2 and pos + 5 <= code_len:
+            append_id(op_id[op0])
+            b3 = code[pos + 4]
+            if b3 > 0x10 or (b3 == 0x10 and (code[pos + 3] or code[pos + 2] or code[pos + 1])):
+                pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 3 and pos + 5 <= code_len:
+            append_id(op_id[op0])
+            pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 4 and pos + 3 <= code_len:
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3:
+                append_id(grp1_id[(modrm >> 3) & 7])
+                pos += 3
+                continue
+            if mod == 1:
+                step = 5 if (modrm & 7) == 4 else 4
+                if pos + step <= code_len:
+                    append_id(grp1_id[(modrm >> 3) & 7])
+                    pos += step
+                    continue
+            if modrm == 0x3D and pos + 7 <= code_len:
+                append_id(cmp_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 7
+                continue
+            return None
+        if kind == 7 and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append_id(call_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append_id(jmp_id)
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            return None
+        if kind == 8 and pos + 6 <= code_len:
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append_id(jcc_id[op1 - 0x80])
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            return None
+        return None
+
+    return out, bytes(mnem_ids)
 
 
 def _mnems_x86_32(code: bytes) -> list[str]:
@@ -1639,27 +2001,15 @@ def score_candidate(
             prologue_bonus=prologue_bonus,
         )
 
-    # Shared probe (not a bare import): tests can force the scalar lane the
-    # same way as span merge / ``ne_compare`` / coff reloc compares.
-    np = numpy_module()
-
-    # Relocation mask: reloc'd call/jmp/ptr displacements are linker-, not
-    # source-determined. Built once, applied to BOTH byte and reloc scores;
-    # without the byte_score exclusion reloc-bearing candidates floor at ~N
-    # bytes and the GA/flag-sweep `exact: score < EXACT_SCORE_THRESHOLD` gate
-    # never accepts a RELOC match.
-    # Negative offsets (reloc before function start) are ignored as elsewhere;
-    # keeping their in-range TAIL (ro=-2, pointer_size=4 → 0,1) would mask
-    # bytes no reloc covers.
-    # Numpy fills a bool mask in place; the scalar lane equalizes each span
-    # directly (no per-byte set expansion). Both lanes share
-    # :func:`_reloc_cover_spans` so a width or clip rule cannot diverge
-    # between them.
     reloc_active = reloc_offsets is not None and min_len > 0
     reloc_spans: list[tuple[int, int]] = []
     reloc_mask = None
+    np = None
     if reloc_active:
         assert reloc_offsets is not None  # for type checkers
+        # Shared probe (not a bare import): tests can force the scalar lane the
+        # same way as span merge / ``ne_compare`` / coff reloc compares.
+        np = numpy_module()
         spans = _reloc_cover_spans(reloc_offsets, min_len, pointer_size, reloc_widths)
         if np is not None:
             reloc_mask = np.zeros(min_len, dtype=bool)
@@ -1670,33 +2020,30 @@ def score_candidate(
 
     if min_len > 0:
         prologue_len = min(_PROLOGUE_LEN, min_len)
-        if np is not None:
+        if reloc_mask is not None and np is not None:
             t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
             c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
             diff_mask = t_arr != c_arr
             # In place: the unmasked form allocated a second full-size bool
             # array per reloc-bearing candidate on this hot lane.
-            if reloc_mask is not None:
-                diff_mask &= ~reloc_mask
-            byte_diff = diff_mask
-            prologue_diffs = int(np.count_nonzero(byte_diff[:prologue_len]))
-            body_diffs = int(np.count_nonzero(byte_diff[prologue_len:]))
+            diff_mask &= ~reloc_mask
+            prologue_diffs = int(np.count_nonzero(diff_mask[:prologue_len]))
+            body_diffs = int(np.count_nonzero(diff_mask[prologue_len:]))
         else:
-            # One C-speed XOR pass for the whole span (same counts as the
-            # per-byte walk): masked reloc bytes are first equalized so
-            # they read as matches on both sides of the prologue split.
+            # One C-speed XOR pass for the whole span (faster than numpy
+            # frombuffer+count_nonzero for typical function sizes, and avoids
+            # the numpy_module() lock on the heuristic path).
             if reloc_spans:
                 t_masked = bytearray(target_bytes[:min_len])
                 c_masked = bytearray(candidate_bytes[:min_len])
                 for start, end in reloc_spans:
                     c_masked[start:end] = t_masked[start:end]
                 xor = int.from_bytes(t_masked, "little") ^ int.from_bytes(c_masked, "little")
-                xor_bytes = xor.to_bytes(min_len, "little")
             else:
-                xor = int.from_bytes(target_bytes[:min_len], "little") ^ int.from_bytes(
-                    candidate_bytes[:min_len], "little"
-                )
-                xor_bytes = xor.to_bytes(min_len, "little")
+                t_slice = target_bytes if len_target == min_len else target_bytes[:min_len]
+                c_slice = candidate_bytes if len_candidate == min_len else candidate_bytes[:min_len]
+                xor = int.from_bytes(t_slice, "little") ^ int.from_bytes(c_slice, "little")
+            xor_bytes = xor.to_bytes(min_len, "little")
             prologue_diffs = prologue_len - xor_bytes[:prologue_len].count(0)
             body_diffs = (min_len - prologue_len) - xor_bytes[prologue_len:].count(0)
         byte_score = float(prologue_diffs * _PROLOGUE_WEIGHT + body_diffs)
@@ -1722,9 +2069,10 @@ def score_candidate(
         )
         return Score(0, 0.0, 0.0, 0.0, prologue_bonus)
 
+    x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
     reloc_score = 0.0
-    cand_mnems: list[str] | tuple[str, ...] | None = None
-    target_mnems: list[str] | tuple[str, ...] | None = None
+    cand_mnems: list[str] | tuple[str, ...] | bytes | None = None
+    target_mnems: list[str] | tuple[str, ...] | bytes | None = None
     if reloc_offsets is not None:
         if reloc_active:
             # Unmasked diffs were already counted above: reuse the count.
@@ -1733,35 +2081,39 @@ def score_candidate(
         # Heuristic normalization fallback, reusing a pre-computed target. One
         # detail disasm yields normalized bytes AND mnemonics for each side,
         # so neither candidate nor target is disassembled twice.
+        norm_cand: bytes | bytearray
         if _pre_norm_target is not None:
             norm_target = _pre_norm_target
-            norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
+            fast_cand = _normalize_and_mnem_ids_x86_32(candidate_bytes) if x86_32 else None
+            if fast_cand is not None:
+                norm_cand, cand_mnems = fast_cand
+            else:
+                norm_cand, cand_mnems = _normalize_and_mnems_x86_32(
+                    candidate_bytes, cs_arch, cs_mode
+                )
         else:
             norm_target, target_mnems = _normalize_and_mnems_cached(target_bytes, cs_arch, cs_mode)
-            norm_cand, cand_mnems_list = _normalize_and_mnems_x86_32(
-                candidate_bytes, cs_arch, cs_mode
-            )
-            cand_mnems = tuple(cand_mnems_list)
-        if min_len > 0:
-            if np is not None:
-                nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
-                nc_arr = np.frombuffer(norm_cand, dtype=np.uint8, count=min_len)
-                reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
+            fast_cand = _normalize_and_mnem_ids_x86_32(candidate_bytes) if x86_32 else None
+            if fast_cand is not None:
+                norm_cand, cand_mnems = fast_cand
             else:
-                reloc_score = float(
-                    min_len
-                    - (
-                        int.from_bytes(norm_target[:min_len], "little")
-                        ^ int.from_bytes(norm_cand[:min_len], "little")
-                    )
-                    .to_bytes(min_len, "little")
-                    .count(0)
+                norm_cand, cand_mnems_list = _normalize_and_mnems_x86_32(
+                    candidate_bytes, cs_arch, cs_mode
                 )
+                cand_mnems = tuple(cand_mnems_list)
+        if min_len > 0:
+            nt_slice = norm_target if len(norm_target) == min_len else norm_target[:min_len]
+            nc_slice = norm_cand if len(norm_cand) == min_len else norm_cand[:min_len]
+            reloc_score = float(
+                min_len
+                - (int.from_bytes(nt_slice, "little") ^ int.from_bytes(nc_slice, "little"))
+                .to_bytes(min_len, "little")
+                .count(0)
+            )
 
     # Reuse mnemonics from pre-computed targets (GA hot path) or the reloc
     # fallback pass above. On x86-32 with explicit reloc_offsets, use the fast
     # pure-Python mnemonic decoder instead of Capstone's ctypes disasm_lite.
-    x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
     if _pre_target_mnems is not None:
         target_mnems = _pre_target_mnems
     elif target_mnems is None:
@@ -1776,6 +2128,16 @@ def score_candidate(
         else:
             md = get_cs(cs_arch, cs_mode)
             cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0x1000)]
+
+    # If the candidate used compact 1-byte mnemonic IDs, encode target_mnems
+    # to match so LCSseq runs on its ~2x faster bytes lane.
+    if type(cand_mnems) is bytes and type(target_mnems) is not bytes:
+        target_ids = _mnems_to_ids(target_mnems)
+        if target_ids is not None:
+            target_mnems = target_ids
+        else:
+            id_to_mnem = _X86_32_MNEM_LIST
+            cand_mnems = [id_to_mnem[i] for i in cand_mnems]
 
     # Candidates that differ only in immediates often have identical mnemonics.
     if _mnemonic_equal_fast_path and target_mnems == cand_mnems:
@@ -1812,12 +2174,13 @@ def score_candidate(
 
 
 def _mnemonic_edits(
-    target: list[str] | tuple[str, ...], candidate: list[str] | tuple[str, ...]
+    target: list[str] | tuple[str, ...] | bytes,
+    candidate: list[str] | tuple[str, ...] | bytes,
 ) -> tuple[int, int]:
     """Count replaced instructions and the longest equal run of the LCS alignment."""
     end_a = end_b = total_diffed = longest_run = 0
     # The final zero-length block also counts any trailing replacement.
-    for blk in LCSseq.opcodes(target, candidate).as_matching_blocks():
+    for blk in LCSseq.editops(target, candidate).as_matching_blocks():
         a = blk.a
         b = blk.b
         size = blk.size
