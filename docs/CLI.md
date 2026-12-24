@@ -404,10 +404,11 @@ batch filters, watch/linked mode, and target-pinned VA/symbol/size/byte-slice
 overrides; explicit compiler flags/context still apply.
 
 When a target's compiler rejects the source, a JSON sweep (`--source-targets`
-or `--all-targets`) reports each bound function of that target with status
+or `--all-targets`) reports each function of the failed compile with status
 `COMPILE_ERROR` and the compiler text in `message`, under the target's
-`result`. It exits 2 and records nothing. A single-target run prints the error
-envelope instead.
+`result`, and exits 2. Nothing is recorded for these functions; functions with
+other flags or targets that compiled keep their verdicts. A single-target run
+prints the error envelope instead.
 
 Strict source/data proof callers can use the API mode (not a CLI flag) `rebrew.compare.coff_reloc.smart_reloc_compare(..., strict=True)`. It rejects mapped address mismatches even when the actual address is absent from the catalog and reports unbound, unsupported, out-of-extent, and symbol-free claims in `invalid_relocs`. Compiler-local labels must be bound from their COFF owner; explicit IAT-region policy still applies. Ordinary test/verify source agreement stays tolerant.
 
