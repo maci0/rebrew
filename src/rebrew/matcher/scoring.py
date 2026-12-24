@@ -1768,6 +1768,7 @@ def _diff_full_cache() -> OrderedDict[
         list[tuple[int, int, str, str, bytes, str, str]],
         list[tuple[int, int, str, str, bytes]],
         dict[int, int],
+        list[str],
     ],
 ]:
     cache = getattr(_cs_tls, "diff_full_cache", None)
@@ -1908,6 +1909,82 @@ def _register_mask_insn(raw: bytes, norm: bytes, cs_arch: int, cs_mode: int) -> 
                 buf[i] &= _OPCODE_MASK
                 break
     return bytes(buf)
+
+
+def _register_mask_equal(
+    t_b: bytes,
+    t_norm: bytes,
+    c_b: bytes,
+    c_norm: bytes,
+    cs_arch: int,
+    cs_mode: int,
+) -> bool:
+    """True when register-masked *t_norm* and *c_norm* match.
+
+    Callers guarantee ``t_norm != c_norm`` and ``len(t_b) == len(c_b)``.
+    Avoids ``bytearray``/``bytes`` allocations and the LRU lock on common x86-32
+    instructions.
+    """
+    if cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE and t_b and c_b:
+        tb0 = t_b[0]
+        cb0 = c_b[0]
+        tk = _X86_32_REG_MASK_KIND[tb0]
+        ck = _X86_32_REG_MASK_KIND[cb0]
+        tn_len = len(t_norm)
+        cn_len = len(c_norm)
+        t_raw_len = len(t_b)
+        tk1 = tk == 1
+        ck1 = ck == 1
+        if tk1 and ck1:
+            return False
+        tk3 = tk == 3 and t_raw_len >= 2 and not (tb0 == 0x8D and t_b[1] >= 0xC0)
+        ck3 = ck == 3 and t_raw_len >= 2 and not (cb0 == 0x8D and c_b[1] >= 0xC0)
+        if tk3 and ck3:
+            if tn_len >= 2 and cn_len >= 2:
+                return (
+                    t_norm[0] == c_norm[0]
+                    and (t_norm[1] & _MODRM_OFFSET_MASK) == (c_norm[1] & _MODRM_OFFSET_MASK)
+                    and t_norm[2:] == c_norm[2:]
+                )
+            return False
+        tk2 = tk == 2 and ((tb0 < 0xB8 and t_raw_len == 1) or (tb0 >= 0xB8 and t_raw_len == 5))
+        ck2 = ck == 2 and ((cb0 < 0xB8 and t_raw_len == 1) or (cb0 >= 0xB8 and t_raw_len == 5))
+        if tk2 and ck2 and t_norm[0] == tb0 and c_norm[0] == cb0:
+            return (tb0 & _OPCODE_MASK) == (cb0 & _OPCODE_MASK) and t_norm[1:] == c_norm[1:]
+        if (tk1 or tk3) and (ck1 or ck3) and t_norm[0] != c_norm[0]:
+            return False
+    return _register_mask_insn(t_b, t_norm, cs_arch, cs_mode) == _register_mask_insn(
+        c_b, c_norm, cs_arch, cs_mode
+    )
+
+
+def _opcode0_diff_is_structural(t_b: bytes, c_b: bytes) -> bool:
+    """True when differing first bytes on x86-32 cannot match after reloc-zeroing or reg-masking."""
+    tb0 = t_b[0]
+    cb0 = c_b[0]
+    t_len = len(t_b)
+    c_len = len(c_b)
+    tk = _X86_32_REG_MASK_KIND[tb0]
+    ck = _X86_32_REG_MASK_KIND[cb0]
+    if tk == 2:
+        if not ((tb0 < 0xB8 and t_len == 1) or (tb0 >= 0xB8 and t_len == 5)):
+            return False
+    elif tk == 3:
+        if t_len < 2 or (tb0 == 0x8D and t_b[1] >= 0xC0):
+            return False
+    elif tk != 1:
+        return False
+    if ck == 2:
+        if not ((cb0 < 0xB8 and c_len == 1) or (cb0 >= 0xB8 and c_len == 5)):
+            return False
+    elif ck == 3:
+        if c_len < 2 or (cb0 == 0x8D and c_b[1] >= 0xC0):
+            return False
+    elif ck != 1:
+        return False
+    if tk == 2 and ck == 2:
+        return (tb0 & _OPCODE_MASK) != (cb0 & _OPCODE_MASK)
+    return True
 
 
 def _reloc_cover_spans(
@@ -2786,9 +2863,73 @@ def diff_functions(
             exact_count += n_pair - resync_idx
             end_i = resync_idx
         md_det_box: list[capstone.Cs | None] = [None]
+        has_explicit_norm = norm_target is not None and norm_cand is not None
+        reg_mask_kind = _X86_32_REG_MASK_KIND
+        modrm_mask = _MODRM_OFFSET_MASK
+        op_mask = _OPCODE_MASK
         for i in range(start_i, end_i):
             t_a, t_s, _ = t_summary[i]
             c_a, c_s, _ = c_summary[i]
+            if not has_explicit_norm:
+                if t_s != c_s:
+                    mismatch_count += 1
+                    continue
+                tb0 = target_bytes[t_a]
+                cb0 = candidate_bytes[c_a]
+                if tb0 != cb0:
+                    if not use_reg_mask:
+                        mismatch_count += 1
+                        continue
+                    tk = reg_mask_kind[tb0]
+                    ck = reg_mask_kind[cb0]
+                    if tk == 2:
+                        t_ok = (tb0 < 0xB8 and t_s == 1) or (tb0 >= 0xB8 and t_s == 5)
+                    elif tk == 3:
+                        t_ok = t_s >= 2 and not (tb0 == 0x8D and target_bytes[t_a + 1] >= 0xC0)
+                    else:
+                        t_ok = tk == 1
+                    if t_ok:
+                        if ck == 2:
+                            c_ok = (cb0 < 0xB8 and c_s == 1) or (cb0 >= 0xB8 and c_s == 5)
+                        elif ck == 3:
+                            c_ok = c_s >= 2 and not (
+                                cb0 == 0x8D and candidate_bytes[c_a + 1] >= 0xC0
+                            )
+                        else:
+                            c_ok = ck == 1
+                        if c_ok and (tk != 2 or ck != 2 or (tb0 & op_mask) != (cb0 & op_mask)):
+                            mismatch_count += 1
+                            continue
+                elif t_s < 5:
+                    # Same opcode byte and length < 5 (no reloc fields possible):
+                    # compare slices or inline ModR/M reg-masking directly.
+                    t_end = t_a + t_s
+                    if t_s == 1:
+                        if has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]:
+                            invalid_reloc_count += 1
+                        else:
+                            exact_count += 1
+                        continue
+                    t_b = target_bytes[t_a:t_end]
+                    c_b = candidate_bytes[c_a : c_a + c_s]
+                    if t_b == c_b:
+                        if has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]:
+                            invalid_reloc_count += 1
+                        else:
+                            exact_count += 1
+                    elif use_reg_mask and (
+                        (
+                            reg_mask_kind[tb0] == 3
+                            and not (tb0 == 0x8D and (t_b[1] >= 0xC0 or c_b[1] >= 0xC0))
+                            and (t_b[1] & modrm_mask) == (c_b[1] & modrm_mask)
+                            and (t_s == 2 or t_b[2:] == c_b[2:])
+                        )
+                        or _register_mask_equal(t_b, t_b, c_b, c_b, cs_arch, cs_mode)
+                    ):
+                        reg_count += 1
+                    else:
+                        mismatch_count += 1
+                    continue
             t_end = t_a + t_s
             t_b = target_bytes[t_a:t_end]
             c_b = candidate_bytes[c_a : c_a + c_s]
@@ -2798,7 +2939,8 @@ def diff_functions(
                 else:
                     exact_count += 1
             else:
-                if norm_target is not None and norm_cand is not None:
+                if has_explicit_norm:
+                    assert norm_target is not None and norm_cand is not None
                     t_norm = norm_target[t_a:t_end]
                     c_norm = norm_cand[c_a : c_a + c_s]
                 else:
@@ -2818,9 +2960,7 @@ def diff_functions(
                     else:
                         reloc_count += 1
                 elif use_reg_mask and t_s == c_s and t_norm and c_norm:
-                    t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
-                    c_reg = _register_mask_insn(c_b, c_norm, cs_arch, cs_mode)
-                    if t_reg == c_reg:
+                    if _register_mask_equal(t_b, t_norm, c_b, c_norm, cs_arch, cs_mode):
                         reg_count += 1
                     else:
                         mismatch_count += 1
@@ -2841,6 +2981,7 @@ def diff_functions(
         }
 
     target_preformatted: list[tuple[int, int, str, str, bytes, str, str]] | None = None
+    cached_t_mnems: list[str] | None = None
     prefix_insns = 0
     full_resync_idx = -1
     if disassembler is not None:
@@ -2859,7 +3000,7 @@ def diff_functions(
         t_cached = fc.get(fkey)
         if t_cached is not None:
             fc.move_to_end(fkey)
-            target_preformatted, target_insns, target_addr_map = t_cached
+            target_preformatted, target_insns, target_addr_map, cached_t_mnems = t_cached
         else:
             target_preformatted = [
                 (
@@ -2877,7 +3018,8 @@ def diff_functions(
             target_addr_map = {
                 a: idx for idx, (a, _, _, _, _, _, _) in enumerate(target_preformatted)
             }
-            fc[fkey] = (target_preformatted, target_insns, target_addr_map)
+            cached_t_mnems = [m for _, _, m, _, _, _, _ in target_preformatted]
+            fc[fkey] = (target_preformatted, target_insns, target_addr_map, cached_t_mnems)
             if len(fc) > _DIFF_DISASM_CACHE_MAX:
                 fc.popitem(last=False)
         prefix = _common_prefix_len(target_bytes, candidate_bytes)
@@ -2894,26 +3036,72 @@ def diff_functions(
         else:
             resume_off = (target_preformatted[-1][0] + target_preformatted[-1][1]) if n_t_i else 0
             stopped_in_prefix = resume_off < prefix
-        if stopped_in_prefix or resume_off >= len(candidate_bytes):
+        cand_len = len(candidate_bytes)
+        if stopped_in_prefix or resume_off >= cand_len:
             cand_insns = target_insns[:prefix_insns]
         else:
             cand_insns = target_insns[:prefix_insns] if prefix_insns else []
             resync_start = -1
-            if len(target_bytes) == len(candidate_bytes):
+            if len(target_bytes) == cand_len:
                 suf = _common_suffix_len(target_bytes, candidate_bytes, prefix)
                 if suf >= 8:
                     resync_start = len(target_bytes) - suf
             cand_append = cand_insns.append
-            addr_get = target_addr_map.get if resync_start >= 0 else None
-            for addr, size, mnem, op in md.disasm_lite(candidate_bytes[resume_off:], resume_off):
-                if addr_get is not None and addr >= resync_start:
-                    hit_idx = addr_get(addr)
-                    if hit_idx is not None:
-                        full_resync_idx = hit_idx
+            addr_get = target_addr_map.get
+            if x86_32:
+                disasm_lite = md.disasm_lite
+                pos = resume_off
+                while pos < cand_len:
+                    t_idx = addr_get(pos)
+                    if t_idx is not None:
+                        if resync_start >= 0 and pos >= resync_start:
+                            full_resync_idx = t_idx
+                            break
+                        while t_idx < n_t_i:
+                            entry = target_insns[t_idx]
+                            t_a = entry[0]
+                            t_s = entry[1]
+                            t_end = t_a + t_s
+                            if (
+                                t_a != pos
+                                or t_end > cand_len
+                                or candidate_bytes[t_a:t_end] != entry[4]
+                            ):
+                                break
+                            cand_append(entry)
+                            pos = t_end
+                            t_idx += 1
+                            if resync_start >= 0 and pos >= resync_start:
+                                hit_idx = addr_get(pos)
+                                if hit_idx is not None:
+                                    full_resync_idx = hit_idx
+                                    break
+                        if full_resync_idx >= 0 or pos >= cand_len:
+                            break
+                    decoded = next(
+                        disasm_lite(candidate_bytes[pos : pos + X86_MAX_INSN_BYTES], pos, count=1),
+                        None,
+                    )
+                    if decoded is None:
                         break
-                cand_append((addr, size, mnem, op, candidate_bytes[addr : addr + size]))
-            if full_resync_idx >= 0:
-                cand_insns.extend(target_insns[full_resync_idx:])
+                    addr, size, mnem, op = decoded
+                    cand_append((addr, size, mnem, op, candidate_bytes[addr : addr + size]))
+                    pos = addr + size
+                if full_resync_idx >= 0:
+                    cand_insns.extend(target_insns[full_resync_idx:])
+            else:
+                resync_get = addr_get if resync_start >= 0 else None
+                for addr, size, mnem, op in md.disasm_lite(
+                    candidate_bytes[resume_off:], resume_off
+                ):
+                    if resync_get is not None and addr >= resync_start:
+                        hit_idx = resync_get(addr)
+                        if hit_idx is not None:
+                            full_resync_idx = hit_idx
+                            break
+                    cand_append((addr, size, mnem, op, candidate_bytes[addr : addr + size]))
+                if full_resync_idx >= 0:
+                    cand_insns.extend(target_insns[full_resync_idx:])
 
     lazy_x86_norm = False
     if reloc_offsets is not None:
@@ -2967,11 +3155,8 @@ def diff_functions(
 
     # Both human and machine reports use the same instruction records.
     insn_data: list[dict[str, Any]] = []
-    insn_append = insn_data.append
-    target_mnems = []
-    cand_mnems = []
-    t_mnem_append = target_mnems.append
-    c_mnem_append = cand_mnems.append
+    target_mnems: list[str]
+    cand_mnems: list[str]
     exact_count = 0
     reloc_count = 0
     invalid_reloc_count = 0
@@ -2984,37 +3169,36 @@ def diff_functions(
     start_full_i = 0
     end_full_i = max_insns
     has_fast_suffix = False
+    target_mnems = list(cached_t_mnems) if cached_t_mnems is not None else []
+    cand_mnems = []
     if (
         not has_invalid
         and not summary_only
         and target_preformatted is not None
+        and cached_t_mnems is not None
         and disassembler is None
         and not (reloc_offsets is not None and norm_target == norm_cand)
     ):
         if 0 < prefix_insns <= n_t_insns and prefix_insns <= n_c_insns:
-            for i in range(prefix_insns):
-                _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
-                t_mnem_append(t_m)
-                c_mnem_append(t_m)
-                if t_bytes_hex:
-                    t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-                    c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-                else:
-                    t_cell = None
-                    c_cell = None
-                insn_append(
-                    {
-                        "index": i,
-                        "match": "==",
-                        "target": t_cell,
-                        "candidate": c_cell,
-                    }
-                )
+            cand_mnems = cached_t_mnems[:prefix_insns]
+            insn_data = [
+                {
+                    "index": i,
+                    "match": "==",
+                    "target": {"bytes": bh, "disasm": ds} if bh else None,
+                    "candidate": {"bytes": bh, "disasm": ds} if bh else None,
+                }
+                for i, (_, _, _, _, _, bh, ds) in enumerate(target_preformatted[:prefix_insns])
+            ]
             exact_count = prefix_insns
             start_full_i = prefix_insns
         if n_t_insns == n_c_insns and start_full_i <= full_resync_idx < max_insns:
             end_full_i = full_resync_idx
             has_fast_suffix = True
+    insn_append = insn_data.append
+    t_mnem_append = target_mnems.append
+    c_mnem_append = cand_mnems.append
+    t_mnems_ready = cached_t_mnems is not None
     for i in range(start_full_i, end_full_i):
         t_bytes_hex = ""
         t_disasm = ""
@@ -3024,7 +3208,8 @@ def diff_functions(
         if has_t:
             if target_preformatted is not None:
                 t_a, t_s, t_m, t_o, t_b, t_bytes_hex, t_disasm = target_preformatted[i]
-                t_mnem_append(t_m)
+                if not t_mnems_ready:
+                    t_mnem_append(t_m)
             else:
                 t_a, t_s, t_m, t_o, t_b = target_insns[i]
                 t_mnem_append(t_m)
@@ -3041,7 +3226,7 @@ def diff_functions(
             c_mnem_append(c_m)
             if has_t:
                 t_end = t_a + t_s
-                if t_b == c_b:
+                if t_b is c_b or t_b == c_b:
                     if not summary_only:
                         c_bytes_hex = t_bytes_hex
                         c_disasm = t_disasm
@@ -3057,39 +3242,48 @@ def diff_functions(
                     if not summary_only:
                         c_bytes_hex = c_b.hex()
                         c_disasm = f"{c_m} {c_o}" if c_o else c_m
-                    if lazy_x86_norm:
-                        t_norm = (
-                            _zero_reloc_single_insn(t_b, cs_arch, cs_mode, md_det_box_full)
-                            if t_s >= 5
-                            else t_b
+                    if (
+                        lazy_x86_norm
+                        and t_b
+                        and c_b
+                        and t_b[0] != c_b[0]
+                        and (
+                            not use_reg_mask or t_s != c_s or _opcode0_diff_is_structural(t_b, c_b)
                         )
-                        c_norm = (
-                            _zero_reloc_single_insn(c_b, cs_arch, cs_mode, md_det_box_full)
-                            if c_s >= 5
-                            else c_b
-                        )
-                    else:
-                        t_norm = norm_target[t_a:t_end]
-                        c_norm = norm_cand[c_a : c_a + c_s]
-                    if t_norm == c_norm and t_norm:
-                        is_invalid = has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]
-                        if is_invalid:
-                            match_char = "XX"
-                            invalid_reloc_count += 1
-                            mismatch_count += 1
-                        else:
-                            match_char = "~~"
-                            reloc_count += 1
-                    elif use_reg_mask and t_s == c_s and t_norm and c_norm:
-                        t_reg = _register_mask_insn(t_b, t_norm, cs_arch, cs_mode)
-                        c_reg = _register_mask_insn(c_b, c_norm, cs_arch, cs_mode)
-                        if t_reg == c_reg:
-                            match_char = "RR"
-                            reg_count += 1
-                        else:
-                            mismatch_count += 1
-                    else:
+                    ):
                         mismatch_count += 1
+                    else:
+                        if lazy_x86_norm:
+                            t_norm = (
+                                _zero_reloc_single_insn(t_b, cs_arch, cs_mode, md_det_box_full)
+                                if t_s >= 5
+                                else t_b
+                            )
+                            c_norm = (
+                                _zero_reloc_single_insn(c_b, cs_arch, cs_mode, md_det_box_full)
+                                if c_s >= 5
+                                else c_b
+                            )
+                        else:
+                            t_norm = norm_target[t_a:t_end]
+                            c_norm = norm_cand[c_a : c_a + c_s]
+                        if t_norm == c_norm and t_norm:
+                            is_invalid = has_invalid and invalid_prefix[t_end] > invalid_prefix[t_a]
+                            if is_invalid:
+                                match_char = "XX"
+                                invalid_reloc_count += 1
+                                mismatch_count += 1
+                            else:
+                                match_char = "~~"
+                                reloc_count += 1
+                        elif use_reg_mask and t_s == c_s and t_norm and c_norm:
+                            if _register_mask_equal(t_b, t_norm, c_b, c_norm, cs_arch, cs_mode):
+                                match_char = "RR"
+                                reg_count += 1
+                            else:
+                                mismatch_count += 1
+                        else:
+                            mismatch_count += 1
             else:
                 if not summary_only:
                     c_bytes_hex = c_b.hex()
@@ -3108,25 +3302,19 @@ def diff_functions(
                 "candidate": {"bytes": c_bytes_hex, "disasm": c_disasm} if c_bytes_hex else None,
             }
         )
-    if has_fast_suffix and target_preformatted is not None:
-        for i in range(end_full_i, max_insns):
-            _, _, t_m, _, _, t_bytes_hex, t_disasm = target_preformatted[i]
-            t_mnem_append(t_m)
-            c_mnem_append(t_m)
-            if t_bytes_hex:
-                t_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-                c_cell = {"bytes": t_bytes_hex, "disasm": t_disasm}
-            else:
-                t_cell = None
-                c_cell = None
-            insn_append(
-                {
-                    "index": i,
-                    "match": "==",
-                    "target": t_cell,
-                    "candidate": c_cell,
-                }
+    if has_fast_suffix and target_preformatted is not None and cached_t_mnems is not None:
+        cand_mnems.extend(cached_t_mnems[end_full_i:])
+        insn_data.extend(
+            {
+                "index": i,
+                "match": "==",
+                "target": {"bytes": bh, "disasm": ds} if bh else None,
+                "candidate": {"bytes": bh, "disasm": ds} if bh else None,
+            }
+            for i, (_, _, _, _, _, bh, ds) in enumerate(
+                target_preformatted[end_full_i:], end_full_i
             )
+        )
         exact_count += max_insns - end_full_i
 
     payload: dict[str, Any] = {
@@ -3294,13 +3482,21 @@ def structural_similarity(
     # round(9999/20000, 4) == 0.5 reads a below-cut share as at-cut
     # (contradicting flag_sensitive), and round(19999/20000, 4) == 1.0 claims
     # identical mnemonics for a one-instruction difference.
-    mnemonic_stored = floor_places(mnemonic_ratio, 4)
-    structural_stored = floor_places(structural_ratio, 4)
+    mnemonic_stored = (
+        mnemonic_ratio if mnemonic_ratio in (0.0, 1.0) else floor_places(mnemonic_ratio, 4)
+    )
+    structural_stored = (
+        structural_ratio if structural_ratio in (0.0, 1.0) else floor_places(structural_ratio, 4)
+    )
 
     # Decide on exact values, not stored ratios (0.80004 is stored as 0.8):
-    # structural compares integer counts as a Fraction, mnemonic the raw
-    # ratio, matching presence.classify's exact-count rule.
-    structural_below_cut = total > 0 and Fraction(structural, total) < _FLAG_SENSITIVE_STRUCTURAL
+    # structural compares integer counts exactly, mnemonic the raw ratio,
+    # matching presence.classify's exact-count rule.
+    structural_below_cut = (
+        total > 0
+        and structural * _FLAG_SENSITIVE_STRUCTURAL.denominator
+        < _FLAG_SENSITIVE_STRUCTURAL.numerator * total
+    )
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.
     flag_sensitive = (
