@@ -993,6 +993,37 @@ class TestConditionalRebind:
             assert get_entry(tmp_path, 0x401000, "GAME")["name"] == "replacement"
         assert seen
 
+    @pytest.mark.parametrize(("other", "code"), [("unsigned int index", 0), ("int slot", 2)])
+    def test_wrong_line_marker_falls_back_to_the_definition_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str, code: int
+    ) -> None:
+        """CL 6 can emit a #line number that goes backwards (guild-rebrew spiel.c)."""
+        from rebrew.source.binding import app
+
+        cfg = _project(tmp_path)
+        change_source_binding(tmp_path, "GAME", 0x401000, reason="wrong claim")
+        source = cfg.reversed_dir / "replacement.c"
+        source.write_text(
+            "#if defined(SERVER)\n"
+            f"int replacement({other})\n{{\n return 1;\n}}\n"
+            "#else\n"
+            "int replacement(int slot)\n{\n return 2;\n}\n"
+            "#endif\n"
+        )
+
+        def preprocess(selected, path, flags, *, toolchain, source_lines):
+            source_lines.extend([4, 5, 6, 7])
+            return "int replacement(int slot)\n{\n return 2;\n}\n"
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("rebrew.source.binding.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.compiler.compile.preprocess_source", preprocess)
+        args = ["rebind", "0x401000", str(source), "--name", "replacement", "--reason", "proof"]
+        preview = CliRunner().invoke(app, [*args, "--dry-run", "--json"])
+        assert preview.exit_code == code, preview.output
+        if code:
+            assert "cannot locate" in cli_payload(preview)["error"]
+
     def test_targets_anchor_their_own_definitions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1755,6 +1786,13 @@ class TestRetargetReferences:
                 ],
             )
 
+    def invoke_rebind(self, cfg, twin):
+        from rebrew.source.binding import app
+
+        args = ["rebind", "0x401000", str(twin), "--name", "twin", "--reason", "twin proof"]
+        with patch("rebrew.source.binding.require_config", return_value=cfg):
+            return CliRunner().invoke(app, [*args, "--json"])
+
     def test_retargets_callers_and_removes_old_body(self, tmp_path):
         cfg, twin, caller = self.setup_twin(tmp_path)
         before = caller.read_bytes()
@@ -1857,6 +1895,34 @@ class TestRetargetReferences:
         assert result.exit_code == 2
         assert "injected failure" in cli_payload(result)["error"]
         assert {p: p.read_bytes() for p in before} == before
+
+    @pytest.mark.parametrize(
+        ("prototype", "accepted"),
+        [
+            ("int twin(short, int)", True),
+            ("void twin(unsigned int, struct item*)", True),
+            ("char* twin(int, void (*)(int, int))", True),
+            ("int twin(int)", False),
+            ("int twin(int, int, int)", False),
+            ("int twin(int, float)", False),
+            ("int twin(int, __int64)", False),
+            ("float twin(int, char*)", False),
+            ("int __stdcall twin(int, char*)", False),
+            ("int twin(int, struct item)", False),
+        ],
+    )
+    def test_caller_types_conflict_only_when_the_call_layout_differs(
+        self, tmp_path, prototype, accepted
+    ):
+        cfg, twin, _caller = self.setup_twin(tmp_path)
+        twin.write_text("int twin(int a, char* b) { return a; }\n")
+        (cfg.reversed_dir / "h.c").write_text(f"extern {prototype};\n")
+        result = self.invoke_rebind(cfg, twin)
+        assert (result.exit_code == 0) is accepted, result.output
+        if not accepted:
+            assert "already declared" in cli_payload(result)["error"]
+        name = get_entry(tmp_path, 0x401000, "GAME")["name"]
+        assert name == ("twin" if accepted else "f")
 
     def test_foreign_callers_keep_their_name(self, tmp_path):
         cfg, twin, caller = self.setup_twin(tmp_path)

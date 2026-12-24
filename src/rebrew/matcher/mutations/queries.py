@@ -546,8 +546,9 @@ QUERY_RETURN_FALSE = LazyQuery(
 QUERY_FOR_LOOP = _q(
     "(for_statement initializer: (_)? @init condition: (_)? @cond update: (_)? @update body: (compound_statement) @body ) @stmt"
 )
+#: The anchors limit a block to one statement: the conversion replaces the whole ``if``.
 QUERY_IF_ASSIGN_ELSE = _q(
-    "(if_statement condition: (parenthesized_expression) @cond consequence: [ (expression_statement (assignment_expression left: (identifier) @var1 right: (_) @val1)) (compound_statement (expression_statement (assignment_expression left: (identifier) @var1 right: (_) @val1))) ] alternative: (else_clause [ (expression_statement (assignment_expression left: (identifier) @var2 right: (_) @val2)) (compound_statement (expression_statement (assignment_expression left: (identifier) @var2 right: (_) @val2))) ]) ) @expr"
+    '(if_statement condition: (parenthesized_expression) @cond consequence: [ (expression_statement (assignment_expression left: (identifier) @var1 operator: "=" right: (_) @val1)) (compound_statement . (expression_statement (assignment_expression left: (identifier) @var1 operator: "=" right: (_) @val1)) .) ] alternative: (else_clause [ (expression_statement (assignment_expression left: (identifier) @var2 operator: "=" right: (_) @val2)) (compound_statement . (expression_statement (assignment_expression left: (identifier) @var2 operator: "=" right: (_) @val2)) .) ]) ) @expr'
 )
 QUERY_TERNARY = _q(
     "(expression_statement (assignment_expression left: (identifier) @var right: (conditional_expression condition: (_) @cond consequence: (_) @val_true alternative: (_) @val_false ) ) ) @expr"
