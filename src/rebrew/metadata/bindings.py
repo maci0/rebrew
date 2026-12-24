@@ -1352,6 +1352,31 @@ def _function_annotations_from_metadata(
         )
     sb_cls = SourceBinding
     results_append = results.append
+    if not prototypes_needed:
+        for module, va, entry in rows:
+            if (
+                target_key
+                and module
+                and module != target_name
+                and preset_module_key(module) != target_key
+            ):
+                continue
+            get = entry.get
+            kind = get("kind", "FUNCTION")
+            symbol = get("symbol", "")
+            name = get("name", "")
+            ann = sb_cls(
+                va,
+                0,
+                name if type(name) is str else str(name),
+                symbol if type(symbol) is str else str(symbol),
+                module,
+                kind=kind if type(kind) is str else str(kind),
+                filepath=rel,
+            )
+            apply_fn(ann, entry, include_evidence=include_evidence)
+            results_append(ann)
+        return results
     for module, va, entry in rows:
         if (
             target_key
@@ -1360,9 +1385,10 @@ def _function_annotations_from_metadata(
             and preset_module_key(module) != target_key
         ):
             continue
-        kind = entry.get("kind", "FUNCTION")
-        symbol = entry.get("symbol", "")
-        name = entry.get("name", "")
+        get = entry.get
+        kind = get("kind", "FUNCTION")
+        symbol = get("symbol", "")
+        name = get("name", "")
         ann = sb_cls(
             va,
             0,
@@ -1373,13 +1399,12 @@ def _function_annotations_from_metadata(
             filepath=rel,
         )
         apply_fn(ann, entry, include_evidence=include_evidence)
-        if prototypes_needed:
-            if anchored_prototypes is not None and ann.name in anchored_prototypes:
-                ann.prototype = anchored_prototypes[ann.name]
-            else:
-                if prototypes is None:
-                    prototypes = _DefinitionPrototypes(filepath, text)
-                ann.prototype = prototypes.get(ann.name)
+        if anchored_prototypes is not None and ann.name in anchored_prototypes:
+            ann.prototype = anchored_prototypes[ann.name]
+        else:
+            if prototypes is None:
+                prototypes = _DefinitionPrototypes(filepath, text)
+            ann.prototype = prototypes.get(ann.name)
         results_append(ann)
     return results
 
@@ -1444,6 +1469,9 @@ class _DefinitionPrototypes:
         return ""
 
 
+_DATA_MISSING = object()
+
+
 def _data_annotations_from_metadata(
     filepath: Path,
     target_name: str | None,
@@ -1460,13 +1488,19 @@ def _data_annotations_from_metadata(
     The target filter matches function synthesis: another target's module
     is omitted when *target_name* is set.
     """
-    from rebrew.metadata.data import data_rows_for_path
-    from rebrew.metadata.functions import as_metadata_int
-
     if rows is None:
+        from rebrew.metadata.data import data_rows_for_path
+
         rows = data_rows_for_path(metadata_dir, filepath)
+    if not rows:
+        return []
     rel = display_path if display_path is not None else rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
+    results_append = results.append
+    sb_cls = SourceBinding
+    data_kinds = DATA_KINDS
+    missing = _DATA_MISSING
+    parse_int: Any = None
     # Match the function synthesis filter: skip the fold when the raw
     # spelling already equals the target name.
     target_key = (
@@ -1482,50 +1516,66 @@ def _data_annotations_from_metadata(
             and preset_module_key(module) != target_key
         ):
             continue
-        raw_kind = entry.get("kind")
+        get = entry.get
+        raw_kind = get("kind")
         if raw_kind:
-            kind = str(raw_kind)
-            if kind not in DATA_KINDS:
+            kind = raw_kind if type(raw_kind) is str else str(raw_kind)
+            if kind not in data_kinds:
                 continue
         else:
             kind = "DATA"
-        ann = SourceBinding(
-            va=va,
-            module=module,
-            kind=kind,
-            name=str(entry.get("name") or ""),
-            filepath=rel,
-        )
-        if "size" in entry:
-            try:
-                parsed_size = as_metadata_int(entry["size"])
-            except (TypeError, ValueError) as exc:
-                logger.warning(
-                    "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
-                    "leaving the synthesized annotation's size at 0",
-                    module or "?",
-                    va,
-                    entry["size"],
-                    exc,
-                )
-            else:
-                # Writers refuse negatives; a hand-edited row must not become
-                # a back-facing extent in placement / pair / BSS consumers.
-                if parsed_size < 0:
+        raw_name = get("name")
+        name = raw_name if type(raw_name) is str else (str(raw_name) if raw_name else "")
+        ann = sb_cls(va, 0, name, "", module, kind=kind, filepath=rel)
+        raw_size = get("size", missing)
+        if raw_size is not missing:
+            if type(raw_size) is int:
+                if raw_size >= 0:
+                    ann.size = raw_size
+                else:
                     logger.warning(
                         "rebrew-data.toml size for %s[0x%x] is negative (%r); "
                         "leaving the synthesized annotation's size at 0",
                         module or "?",
                         va,
-                        entry["size"],
+                        raw_size,
+                    )
+            else:
+                if parse_int is None:
+                    from rebrew.metadata.functions import as_metadata_int
+
+                    parse_int = as_metadata_int
+                try:
+                    parsed_size = parse_int(raw_size)
+                except (TypeError, ValueError) as exc:
+                    logger.warning(
+                        "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
+                        "leaving the synthesized annotation's size at 0",
+                        module or "?",
+                        va,
+                        raw_size,
+                        exc,
                     )
                 else:
-                    ann.size = parsed_size
-        if section := entry.get("section"):
-            ann.section = str(section)
-        if note := entry.get("note"):
-            ann.note = str(note)
-        results.append(ann)
+                    # Writers refuse negatives; a hand-edited row must not become
+                    # a back-facing extent in placement / pair / BSS consumers.
+                    if parsed_size < 0:
+                        logger.warning(
+                            "rebrew-data.toml size for %s[0x%x] is negative (%r); "
+                            "leaving the synthesized annotation's size at 0",
+                            module or "?",
+                            va,
+                            raw_size,
+                        )
+                    else:
+                        ann.size = parsed_size
+        section = get("section")
+        if section:
+            ann.section = section if type(section) is str else str(section)
+        note = get("note")
+        if note:
+            ann.note = note if type(note) is str else str(note)
+        results_append(ann)
     return results
 
 

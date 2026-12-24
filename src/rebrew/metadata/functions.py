@@ -1960,6 +1960,21 @@ def merge_into_binding(ann: SourceBinding, directory: Path | str | Any) -> Sourc
 
 
 _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
+_RARE_EVIDENCE_KEYS = frozenset({"locals", "comments", "prove_constraints"})
+_RARE_ENTRY_KEYS = frozenset(
+    {
+        "toolchain",
+        "blocker",
+        "blocker_delta",
+        "ghidra",
+        "analysis",
+        "skip",
+        "source",
+        "struct",
+        "callers",
+    }
+)
+_ALL_RARE_KEYS = _RARE_EVIDENCE_KEYS | _RARE_ENTRY_KEYS
 
 
 def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[Any, Any]:
@@ -1967,20 +1982,29 @@ def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[A
     if type(value) is dict:
         if not value:
             return {}
-        atomic = _BINDING_ATOMIC_TYPES
         if deep_fallback:
+            for k, v in value.items():
+                if type(k) is not str or type(v) is not str:
+                    break
+            else:
+                return value.copy()
+            atomic = _BINDING_ATOMIC_TYPES
             for k, v in value.items():
                 if (type(k) is not str and type(k) not in atomic) or (
                     type(v) is not str and type(v) not in atomic
                 ):
                     return copy.deepcopy(value)
             return value.copy()
-        all_atomic = True
+        for v in value.values():
+            if type(v) is not str:
+                break
+        else:
+            return value.copy()
+        atomic = _BINDING_ATOMIC_TYPES
         for v in value.values():
             if type(v) is not str and type(v) not in atomic:
-                all_atomic = False
                 break
-        if all_atomic:
+        else:
             return value.copy()
         out: dict[Any, Any] = {}
         for k, v in value.items():
@@ -1989,12 +2013,12 @@ def _copy_flat_or_clone(value: dict[Any, Any], *, deep_fallback: bool) -> dict[A
                 if not v:
                     out[k] = {}
                     continue
-                flat_str = True
                 for sk, sv in v.items():
                     if type(sk) is not str or type(sv) is not str:
-                        flat_str = False
+                        out[k] = clone_plain(v)
                         break
-                out[k] = v.copy() if flat_str else clone_plain(v)
+                else:
+                    out[k] = v.copy()
             elif tv is str or tv in atomic:
                 out[k] = v
             else:
@@ -2018,31 +2042,23 @@ def apply_metadata_entry(
     ``prove_constraints``.
     """
     missing = _MISSING
+    get = entry.get
     if include_evidence:
-        origins = entry.get("origins")
-        if origins is not None and isinstance(origins, dict):
+        origins = get("origins")
+        if origins is not None and (type(origins) is dict or isinstance(origins, dict)):
             ann.origins = _copy_flat_or_clone(origins, deep_fallback=False)
-        verification = entry.get("verification")
-        if verification is not None and isinstance(verification, dict):
+        verification = get("verification")
+        if verification is not None and (
+            type(verification) is dict or isinstance(verification, dict)
+        ):
             ann.verification = _copy_flat_or_clone(verification, deep_fallback=True)
-        raw_locals = entry.get("locals")
-        if raw_locals is not None and isinstance(raw_locals, dict):
-            ann.locals = {
-                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
-            }
-        raw_comments = entry.get("comments")
-        if raw_comments is not None and isinstance(raw_comments, dict):
-            ann.comments = {
-                k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
-            }
-        raw_pc = entry.get("prove_constraints")
-        if raw_pc is not None and isinstance(raw_pc, dict):
-            ann.prove_constraints = clone_plain(raw_pc)
 
-    raw_size = entry.get("size", missing)
+    raw_size = get("size", missing)
     if raw_size is not missing:
         if type(raw_size) is int:
-            if raw_size < 0:
+            if raw_size >= 0:
+                ann.size = raw_size
+            else:
                 logger.warning(
                     "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
                     "leaving the annotation's own size",
@@ -2050,8 +2066,6 @@ def apply_metadata_entry(
                     getattr(ann, "va", 0) or 0,
                     raw_size,
                 )
-            else:
-                ann.size = raw_size
         else:
             try:
                 parsed_size = as_metadata_int(raw_size)
@@ -2080,103 +2094,123 @@ def apply_metadata_entry(
                 else:
                     ann.size = parsed_size
 
-    status = entry.get("status", missing)
+    status = get("status", missing)
     if status is not missing:
-        fast_statuses = KNOWN_STATUSES
         ann.status = (
             status
-            if type(status) is str and status in fast_statuses
+            if type(status) is str and status in KNOWN_STATUSES
             else canonical_status(str(status))
         )
 
-    cflags = entry.get("cflags", missing)
+    cflags = get("cflags", missing)
     if cflags is not missing:
         ann.cflags = cflags if type(cflags) is str else str(cflags)
 
-    toolchain = entry.get("toolchain", missing)
-    if toolchain is not missing:
-        ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
+    note = get("note", missing)
+    if note is not missing:
+        ann.note = note if type(note) is str else str(note)
 
-    blocker = entry.get("blocker", missing)
-    if blocker is not missing:
-        ann.blocker = blocker if type(blocker) is str else str(blocker)
+    raw_g = get("globals")
+    if raw_g is not None:
+        if type(raw_g) is list or isinstance(raw_g, list):
+            ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
+        elif type(raw_g) is str or isinstance(raw_g, str):
+            ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
 
-    raw_delta = entry.get("blocker_delta", missing)
-    if raw_delta is not missing:
-        try:
-            parsed_delta = raw_delta if type(raw_delta) is int else as_metadata_int(raw_delta)
-        except (ValueError, TypeError) as exc:
-            # A silently dropped delta makes prove classify the function
-            # undocumented without saying a value was lost.
-            logger.warning(
-                "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
-                "the annotation carries no delta",
-                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
-                getattr(ann, "va", 0) or 0,
-                raw_delta,
-                exc,
-            )
-            ann.blocker_delta = None
-        else:
-            # Writers refuse negatives; a hand-edited ``-5`` would render as a
-            # ``-5B`` quick-win in todo/batch instead of an unknown delta.
-            if parsed_delta < 0:
+    updated_by = get("updated_by", missing)
+    if updated_by is not missing:
+        ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
+
+    updated_at = get("updated_at", missing)
+    if updated_at is not missing:
+        ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
+
+    rare_keys = _ALL_RARE_KEYS if include_evidence else _RARE_ENTRY_KEYS
+    if not rare_keys.isdisjoint(entry):
+        if include_evidence:
+            raw_locals = get("locals")
+            if raw_locals is not None and (
+                type(raw_locals) is dict or isinstance(raw_locals, dict)
+            ):
+                ann.locals = {
+                    k if type(k) is str else str(k): clone_plain(v) for k, v in raw_locals.items()
+                }
+            raw_comments = get("comments")
+            if raw_comments is not None and (
+                type(raw_comments) is dict or isinstance(raw_comments, dict)
+            ):
+                ann.comments = {
+                    k if type(k) is str else str(k): clone_plain(v) for k, v in raw_comments.items()
+                }
+            raw_pc = get("prove_constraints")
+            if raw_pc is not None and (type(raw_pc) is dict or isinstance(raw_pc, dict)):
+                ann.prove_constraints = clone_plain(raw_pc)
+
+        toolchain = get("toolchain", missing)
+        if toolchain is not missing:
+            ann.toolchain = toolchain if type(toolchain) is str else str(toolchain)
+
+        blocker = get("blocker", missing)
+        if blocker is not missing:
+            ann.blocker = blocker if type(blocker) is str else str(blocker)
+
+        raw_delta = get("blocker_delta", missing)
+        if raw_delta is not missing:
+            try:
+                parsed_delta = raw_delta if type(raw_delta) is int else as_metadata_int(raw_delta)
+            except (ValueError, TypeError) as exc:
+                # A silently dropped delta makes prove classify the function
+                # undocumented without saying a value was lost.
                 logger.warning(
-                    "rebrew-functions.toml blocker_delta for %s[0x%x] is negative (%r); "
+                    "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
                     "the annotation carries no delta",
                     getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
                     getattr(ann, "va", 0) or 0,
                     raw_delta,
+                    exc,
                 )
                 ann.blocker_delta = None
             else:
-                ann.blocker_delta = parsed_delta
+                # Writers refuse negatives; a hand-edited ``-5`` would render as a
+                # ``-5B`` quick-win in todo/batch instead of an unknown delta.
+                if parsed_delta < 0:
+                    logger.warning(
+                        "rebrew-functions.toml blocker_delta for %s[0x%x] is negative (%r); "
+                        "the annotation carries no delta",
+                        getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                        getattr(ann, "va", 0) or 0,
+                        raw_delta,
+                    )
+                    ann.blocker_delta = None
+                else:
+                    ann.blocker_delta = parsed_delta
 
-    note = entry.get("note", missing)
-    if note is not missing:
-        ann.note = note if type(note) is str else str(note)
+        ghidra = get("ghidra", missing)
+        if ghidra is not missing:
+            ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
 
-    ghidra = entry.get("ghidra", missing)
-    if ghidra is not missing:
-        ann.ghidra = ghidra if type(ghidra) is str else str(ghidra)
+        if not ann.note:
+            analysis = get("analysis", missing)
+            if analysis is not missing:
+                ann.note = analysis if type(analysis) is str else str(analysis)
 
-    if not ann.note:
-        analysis = entry.get("analysis", missing)
-        if analysis is not missing:
-            ann.note = analysis if type(analysis) is str else str(analysis)
+        # METADATA_FIELD_TYPES admits str | int | bool; str() keeps it comparable to
+        # the raw entry, and the SKIP check reads falsy spellings itself.
+        skip = get("skip", missing)
+        if skip is not missing:
+            ann.skip = skip if type(skip) is str else str(skip)
 
-    # METADATA_FIELD_TYPES admits str | int | bool; str() keeps it comparable to
-    # the raw entry, and the SKIP check reads falsy spellings itself.
-    skip = entry.get("skip", missing)
-    if skip is not missing:
-        ann.skip = skip if type(skip) is str else str(skip)
+        src_val = get("source", missing)
+        if src_val is not missing:
+            ann.source = src_val if type(src_val) is str else str(src_val)
 
-    raw_g = entry.get("globals")
-    if raw_g is not None:
-        if isinstance(raw_g, list):
-            ann.globals_list = [g if type(g) is str else str(g) for g in raw_g]
-        elif isinstance(raw_g, str):
-            ann.globals_list = [g.strip() for g in raw_g.split(",") if g.strip()]
+        struct_val = get("struct", missing)
+        if struct_val is not missing:
+            ann.struct = struct_val if type(struct_val) is str else str(struct_val)
 
-    src_val = entry.get("source", missing)
-    if src_val is not missing:
-        ann.source = src_val if type(src_val) is str else str(src_val)
-
-    struct_val = entry.get("struct", missing)
-    if struct_val is not missing:
-        ann.struct = struct_val if type(struct_val) is str else str(struct_val)
-
-    callers_val = entry.get("callers", missing)
-    if callers_val is not missing:
-        ann.callers = callers_val if type(callers_val) is str else str(callers_val)
-
-    updated_by = entry.get("updated_by", missing)
-    if updated_by is not missing:
-        ann.updated_by = updated_by if type(updated_by) is str else str(updated_by)
-
-    updated_at = entry.get("updated_at", missing)
-    if updated_at is not missing:
-        ann.updated_at = updated_at if type(updated_at) is str else str(updated_at)
+        callers_val = get("callers", missing)
+        if callers_val is not missing:
+            ann.callers = callers_val if type(callers_val) is str else str(callers_val)
 
 
 #: Marks a GA run with a register-allocation or instruction-encoding residual.
