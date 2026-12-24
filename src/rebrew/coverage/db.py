@@ -278,6 +278,46 @@ def _canonical_cell_state(value: Any) -> str | None:
 
 def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) -> _CellRow:
     """Normalize one cell row from generated coverage data."""
+    if len(cell) == 5:
+        try:
+            raw_start = cell["start"]
+            raw_end = cell["end"]
+            raw_span = cell["span"]
+            raw_state = cell["state"]
+            functions = cell["functions"]
+        except KeyError:
+            pass
+        else:
+            if (
+                type(raw_start) is int
+                and raw_start >= 0
+                and type(raw_end) is int
+                and raw_end >= raw_start
+                and type(raw_span) is int
+                and raw_span >= 1
+                and type(raw_state) is str
+                and raw_state in KNOWN_CELL_STATES
+                and type(functions) is list
+            ):
+                if not functions:
+                    funcs_json = "[]"
+                elif len(functions) == 1 and type(functions[0]) is int:
+                    funcs_json = f"[{functions[0]}]"
+                elif all(type(fn_id) is int for fn_id in functions):
+                    funcs_json = f"[{', '.join(map(str, functions))}]"
+                else:
+                    funcs_json = json.dumps(functions)
+                return (
+                    target_name,
+                    sec_name,
+                    raw_start,
+                    raw_end,
+                    raw_span,
+                    raw_state,
+                    funcs_json,
+                    None,
+                    None,
+                )
     cell_get = cell.get
     raw_start = cell_get("start")
     start = (

@@ -36,6 +36,7 @@ lazy from rebrew.coverage.db import (
     FUNCTION_DB_STATUSES,
     GLOBAL_DB_STATUSES,
     HISTORY_RETENTION,
+    KNOWN_CELL_STATES,
     clamp_nonneg_int,
     clamp_unit_interval,
     dedupe_by_va,
@@ -118,6 +119,8 @@ _CELL_COLUMNS: tuple[str, ...] = (
 
 #: Section fields in serialized order.
 _SECTION_COLUMNS: tuple[str, ...] = ("va", "size", "fileOffset", "unitBytes", "columns")
+_CELL_COLUMNS_SET: frozenset[str] = frozenset(_CELL_COLUMNS)
+_SECTION_ALLOWED_KEYS: frozenset[str] = frozenset(_SECTION_COLUMNS) | {"cells"}
 
 #: Function fields in serialized order.
 _FUNCTION_COLUMNS: tuple[str, ...] = (
@@ -479,6 +482,79 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
     )
     document: dict[str, Any] = dict(zip(_SECTION_COLUMNS, values, strict=True))
     cells = sec.get("cells", [])
+    if type(cells) is list:
+        # Fast path: fuse ordering check, cell normalization, and output dict
+        # construction into one pass without intermediate 9-tuples.
+        known_states = KNOWN_CELL_STATES
+        out_cells: list[dict[str, Any]] = []
+        append = out_cells.append
+        previous = -1
+        fast_ok = True
+        for cell in cells:
+            if type(cell) is not dict:
+                fast_ok = False
+                break
+            try:
+                start = cell["start"]
+                end = cell["end"]
+                span = cell["span"]
+                state = cell["state"]
+                functions = cell["functions"]
+            except KeyError:
+                fast_ok = False
+                break
+            if (
+                type(start) is not int
+                or start <= previous
+                or type(end) is not int
+                or end < start
+                or type(span) is not int
+                or span < 1
+                or type(state) is not str
+                or state not in known_states
+                or type(functions) is not list
+            ):
+                fast_ok = False
+                break
+            if not functions:
+                funcs_out: list[Any] = []
+            elif len(functions) == 1 and type(functions[0]) is int:
+                funcs_out = [functions[0]]
+            elif all(type(fn_id) is int for fn_id in functions):
+                funcs_out = functions.copy()
+            else:
+                fast_ok = False
+                break
+            if len(cell) == 5:
+                label: str | None = None
+                parent: str | None = None
+            else:
+                raw_label = cell.get("label")
+                if raw_label is not None and type(raw_label) is not str:
+                    fast_ok = False
+                    break
+                raw_parent = cell.get("parent_function")
+                if raw_parent is not None and type(raw_parent) is not str:
+                    fast_ok = False
+                    break
+                label = raw_label
+                parent = raw_parent
+            append(
+                {
+                    "section": sec_name,
+                    "start": start,
+                    "end": end,
+                    "span": span,
+                    "state": state,
+                    "functions": funcs_out,
+                    "label": label,
+                    "parent_function": parent,
+                }
+            )
+            previous = start
+        if fast_ok:
+            document["cells"] = out_cells
+            return document
     rows = (normalize_cell_row("", sec_name, cell) for cell in cells if isinstance(cell, dict))
     # Generated grids already have unique, ordered starts. Stream those
     # rows directly so the wire tuples do not accumulate beside the output.
@@ -1238,11 +1314,15 @@ class Section:
         # for counts (the old ``_bucket_counts(self.cells)``) doubled the
         # per-cell work on every load.
         buckets: dict[str, int] = {}
+        buckets_get = buckets.get
+        bucket_of = BUCKET_OF_STATE.get
         counts = dict.fromkeys(_BUCKET_KEYS, 0)
         counts["total_cells"] = len(self.cells)
         for cell in self.cells:
-            buckets[cell.state] = buckets.get(cell.state, 0) + max(0, cell.size)
-            counts[BUCKET_OF_STATE.get(cell.state, "other")] += 1
+            size = max(cell.end - cell.start, 0)
+            state = cell.state
+            buckets[state] = buckets_get(state, 0) + size
+            counts[bucket_of(state, "other")] += 1
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -1580,12 +1660,147 @@ def _cell(row: dict[str, Any], path: Path, *, what: str = "cells") -> Cell:
     )
 
 
+_object_new = object.__new__
+_CELL_SET_START: Any = Cell.start.__set__  # type: ignore[attr-defined]
+_CELL_SET_END: Any = Cell.end.__set__  # type: ignore[attr-defined]
+_CELL_SET_SPAN: Any = Cell.span.__set__  # type: ignore[attr-defined]
+_CELL_SET_STATE: Any = Cell.state.__set__  # type: ignore[attr-defined]
+_CELL_SET_FUNCTIONS: Any = Cell.functions.__set__  # type: ignore[attr-defined]
+_CELL_SET_LABEL: Any = Cell.label.__set__  # type: ignore[attr-defined]
+_CELL_SET_PARENT: Any = Cell.parent_function.__set__  # type: ignore[attr-defined]
+_SECTION_SET_NAME: Any = Section.name.__set__  # type: ignore[attr-defined]
+_SECTION_SET_VA: Any = Section.va.__set__  # type: ignore[attr-defined]
+_SECTION_SET_SIZE: Any = Section.size.__set__  # type: ignore[attr-defined]
+_SECTION_SET_FILE_OFFSET: Any = Section.file_offset.__set__  # type: ignore[attr-defined]
+_SECTION_SET_UNIT_BYTES: Any = Section.unit_bytes.__set__  # type: ignore[attr-defined]
+_SECTION_SET_COLUMNS: Any = Section.columns.__set__  # type: ignore[attr-defined]
+_SECTION_SET_CELLS: Any = Section.cells.__set__  # type: ignore[attr-defined]
+_SECTION_SET_BUCKETS: Any = Section.buckets.__set__  # type: ignore[attr-defined]
+_SECTION_SET_COVERED: Any = Section.covered_bytes.__set__  # type: ignore[attr-defined]
+_SECTION_SET_PCT: Any = Section.coverage_pct.__set__  # type: ignore[attr-defined]
+_SECTION_SET_COUNT: Any = Section.cell_count.__set__  # type: ignore[attr-defined]
+_SECTION_SET_BUCKET_COUNTS: Any = Section.bucket_counts.__set__  # type: ignore[attr-defined]
+
+
 def _section(name: str, table: dict[str, Any], path: Path) -> Section:
-    _check_unknown_keys(table, frozenset(_SECTION_COLUMNS) | {"cells"}, f'sections."{name}"', path)
+    _check_unknown_keys(table, _SECTION_ALLOWED_KEYS, f'sections."{name}"', path)
     what = f'sections."{name}"'
     cell_what = f'cells of sections."{name}"'
-    cell_rows = _table_rows(table.get("cells", []), f"cells of {name}", path)
-    allowed = frozenset(_CELL_COLUMNS)
+    raw_cells = table.get("cells", [])
+    allowed = _CELL_COLUMNS_SET
+    if type(raw_cells) is list:
+        va = _opt_nonneg_field(table, "va", what, path)
+        sec_size = _nonneg_int_field(table, "size", what, path, absent=0)
+        file_offset = _opt_nonneg_field(table, "fileOffset", what, path)
+        unit_bytes = _nonneg_int_field(table, "unitBytes", what, path, absent=0)
+        columns = _nonneg_int_field(table, "columns", what, path, absent=0)
+        obj_new = _object_new
+        cell_cls = Cell
+        set_start = _CELL_SET_START
+        set_end = _CELL_SET_END
+        set_span = _CELL_SET_SPAN
+        set_state = _CELL_SET_STATE
+        set_functions = _CELL_SET_FUNCTIONS
+        set_label = _CELL_SET_LABEL
+        set_parent = _CELL_SET_PARENT
+        buckets: dict[str, int] = {}
+        buckets_get = buckets.get
+        bucket_of = BUCKET_OF_STATE.get
+        counts = dict.fromkeys(_BUCKET_KEYS, 0)
+        prev_state: str | None = None
+        run_bytes = 0
+        run_count = 0
+        built_cells: list[Cell] = []
+        append = built_cells.append
+        fast_ok = True
+        for row in raw_cells:
+            if type(row) is not dict or len(row) != 8 or not (row.keys() <= allowed):
+                fast_ok = False
+                break
+            start = row["start"]
+            end = row["end"]
+            span = row["span"]
+            state = row["state"]
+            functions = row["functions"]
+            label = row["label"]
+            parent = row["parent_function"]
+            if (
+                type(start) is not int
+                or start < 0
+                or type(end) is not int
+                or end < start
+                or type(span) is not int
+                or span < 0
+            ):
+                fast_ok = False
+                break
+            if type(state) is not str:
+                if state is None:
+                    state = ""
+                else:
+                    fast_ok = False
+                    break
+            if type(functions) is list:
+                funcs_tuple: tuple[str, ...] = tuple(map(str, functions)) if functions else ()
+            elif functions is None:
+                funcs_tuple = ()
+            else:
+                fast_ok = False
+                break
+            if type(label) is not str:
+                if label is None:
+                    label = ""
+                else:
+                    fast_ok = False
+                    break
+            if type(parent) is not str:
+                if parent is None:
+                    parent = ""
+                else:
+                    fast_ok = False
+                    break
+            cell = obj_new(cell_cls)
+            set_start(cell, start)
+            set_end(cell, end)
+            set_span(cell, span)
+            set_state(cell, state)
+            set_functions(cell, funcs_tuple)
+            set_label(cell, label)
+            set_parent(cell, parent)
+            append(cell)
+            if state == prev_state:
+                run_bytes += end - start
+                run_count += 1
+            else:
+                if prev_state is not None:
+                    buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
+                    counts[bucket_of(prev_state, "other")] += run_count
+                prev_state = state
+                run_bytes = end - start
+                run_count = 1
+        if fast_ok:
+            if prev_state is not None:
+                buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
+                counts[bucket_of(prev_state, "other")] += run_count
+            cell_count = len(built_cells)
+            counts["total_cells"] = cell_count
+            total = sum(buckets.values())
+            covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
+            section = obj_new(Section)
+            _SECTION_SET_NAME(section, name)
+            _SECTION_SET_VA(section, va)
+            _SECTION_SET_SIZE(section, sec_size)
+            _SECTION_SET_FILE_OFFSET(section, file_offset)
+            _SECTION_SET_UNIT_BYTES(section, unit_bytes)
+            _SECTION_SET_COLUMNS(section, columns)
+            _SECTION_SET_CELLS(section, tuple(built_cells))
+            _SECTION_SET_BUCKETS(section, MappingProxyType(buckets))
+            _SECTION_SET_COVERED(section, covered)
+            _SECTION_SET_PCT(section, floor_pct(covered, total, 2))
+            _SECTION_SET_COUNT(section, cell_count)
+            _SECTION_SET_BUCKET_COUNTS(section, MappingProxyType(counts))
+            return section
+    cell_rows = _table_rows(raw_cells, f"cells of {name}", path)
     for index, row in enumerate(cell_rows):
         _check_unknown_keys(row, allowed, cell_what, path, index)
     return Section(
