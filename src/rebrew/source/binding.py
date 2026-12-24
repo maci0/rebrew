@@ -381,6 +381,7 @@ def _refuse_conflicting_prototype(
 
     The name then already means another function in this target (a placeholder
     or a stale twin name); binding a definition to it breaks that caller.
+    Types that leave the call layout unchanged are no conflict.
     """
     if name not in text:
         return
@@ -416,11 +417,51 @@ def _refuse_conflicting_prototype(
         compatible = other == key
         if unspecified and other is not None:
             compatible = _unprototyped_compatible(key, other)
+        elif not compatible and other is not None and getattr(cfg, "arch", "") != "x86_16":
+            # Pointers and integers differ in size on 16-bit targets.
+            compatible = _call_layout(key) == _call_layout(other)
         if other is not None and not compatible:
             raise ValueError(
                 f"{name} is already declared as `{line.strip()}` in "
                 f"{identity_file(path, cfg.root)}; {_rename_first_hint(cfg, name)}"
             )
+
+
+_WORD_TYPES = frozenset(
+    ("void", "char", "short", "int", "long", "signed", "unsigned", "const", "volatile")
+)
+
+
+def _call_layout(key: str) -> tuple[str, ...]:
+    """What a call through this prototype puts where: convention, return and argument slots.
+
+    Integers of at most a word and pointers share one slot kind, so a caller that
+    passes ``int`` or ``short`` for a pointer parameter still calls the definition
+    correctly. Every other type (floating, 64-bit, by-value records, typedef names,
+    function-pointer returns) keeps its spelling. An unreadable key equals only itself.
+    """
+    prefix, opening, suffix = key.partition("(")
+    if not opening or not suffix.endswith(")") or suffix.startswith("*"):
+        return (key,)
+
+    def kind(text: str, pointer: bool) -> str:
+        words = text.split()
+        plain = all(word in _WORD_TYPES for word in words) and words.count("long") < 2
+        return "word" if pointer or plain else text
+
+    conventions = [word for word in prefix.replace("*", " ").split() if word.startswith("__")]
+    returned = " ".join(word for word in prefix.split() if not word.startswith("__"))
+    slots = [" ".join(conventions), kind(returned, "*" in returned)]
+    depth, start = 0, 0
+    parameters = suffix[:-1]
+    for index, char in enumerate(parameters + ","):
+        depth += (char == "(") - (char == ")")
+        if char == "," and depth == 0:
+            item = parameters[start:index]
+            start = index + 1
+            if item:
+                slots.append(kind(item, "*" in item or "[" in item))
+    return tuple(slots)
 
 
 def _unprototyped_compatible(key: str, other: str) -> bool:
@@ -713,6 +754,14 @@ def _change(
                     f"target {module} must compile one unambiguous definition of {name!r}"
                 )
             anchor_line = source_lines[active[0] - 1]
+            if anchor_line not in replacement_lines:
+                # CL 6 can write a #line number that goes backwards, so the mapped line may
+                # not be a definition. The definition's own text then has to single one out.
+                original = text.split("\n")
+                wanted = expanded.split("\n")[active[0] - 1].split()
+                same = [n for n in replacement_lines if original[n - 1].split() == wanted]
+                if len(same) == 1:
+                    anchor_line = same[0]
             if anchor_line not in replacement_lines:
                 raise ValueError(f"cannot locate the target's definition of {name!r} in {source}")
             selection_digest = hashlib.sha256(

@@ -843,7 +843,7 @@ def mut_materialize_constant(s: str, rng: random.Random) -> str | None:
     The local is declared at the enclosing function's body top (C89:
     declarations first) and its width follows the literal's magnitude: at most
     0xff ``unsigned char``, at most 0xffff ``unsigned short``, otherwise
-    ``int``.  Literals where C requires a constant expression are skipped.
+    ``int``; a negative literal takes the signed type.  Literals where C requires a constant expression are skipped.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -871,11 +871,15 @@ def mut_materialize_constant(s: str, rng: random.Random) -> str | None:
     if name in b_source:
         return None
     raw = b_source[lit_node.start_byte : lit_node.end_byte]
-    magnitude = abs(_parse_int_literal(decode_source(raw)) or 0)
-    if magnitude <= 0xFF:
+    value = _parse_int_literal(decode_source(raw)) or 0
+    if 0 <= value <= 0xFF:
         ctype = b"unsigned char"
-    elif magnitude <= 0xFFFF:
+    elif -0x80 <= value < 0:
+        ctype = b"signed char"
+    elif 0 <= value <= 0xFFFF:
         ctype = b"unsigned short"
+    elif -0x8000 <= value < 0:
+        ctype = b"short"
     else:
         ctype = b"int"
     decl = b"\n    " + ctype + b" " + name + b" = " + raw + b";"

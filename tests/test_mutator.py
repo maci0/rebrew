@@ -615,6 +615,12 @@ class TestMaterializeConstant:
         assert re.search(
             r"(?m)^    unsigned short _mk_\d+ = 0xffff;\n    return x & _mk_\d+;$", mid
         )
+        negative = mut_materialize_constant(
+            "int f(int x) {\n    x = -2;\n    return x;\n}\n", _rng()
+        )
+        assert negative is not None
+        assert "signed char _mk_" in negative and "unsigned" not in negative
+
         wide = mut_materialize_constant("int f(int x) {\n    return x & 0x10000;\n}\n", _rng())
         assert wide is not None
         assert re.search(r"(?m)^    int _mk_\d+ = 0x10000;\n    return x & _mk_\d+;$", wide)
@@ -1373,6 +1379,19 @@ class TestIfToTernary:
     def test_no_match(self) -> None:
         # Different variables on each side: no match
         assert mut_if_to_ternary("if (flag) x = 1; else y = 0;", _rng()) is None
+
+    def test_block_with_another_statement_no_match(self) -> None:
+        # The ternary would replace the whole ``if`` and lose ``y = 2``.
+        one = "if (flag) {\n    x = 1;\n} else {\n    x = 0;\n}"
+        assert mut_if_to_ternary(one, _rng()) == "x = (flag) ? 1 : 0;"
+        for lost in ("    y = 2;\n    x = 0;\n", "    x = 0;\n    y = 2;\n"):
+            assert mut_if_to_ternary(one.replace("    x = 0;\n", lost), _rng()) is None
+            first = lost.replace("x = 0", "x = 1")
+            assert mut_if_to_ternary(one.replace("    x = 1;\n", first), _rng()) is None
+
+    def test_compound_assignment_no_match(self) -> None:
+        assert mut_if_to_ternary("if (flag) x += 1; else x = 0;", _rng()) is None
+        assert mut_if_to_ternary("if (flag) x = 1; else x -= 1;", _rng()) is None
 
 
 class TestTernaryToIf:

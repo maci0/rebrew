@@ -14,7 +14,8 @@ import shlex
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from rebrew.verify.hash import cflags_equivalent
+from rebrew.utils import toml_safe
+from rebrew.verify.hash import cflags_equivalent, defines_fingerprint
 
 #: A CFLAGS string with an arbitrary tail: the tail is what decides whether
 #: shlex can tokenize the whole string (quotes, controls, truncation).
@@ -84,3 +85,10 @@ class TestCflagsEquivalent:
             assert not cflags_equivalent(f"{first} {second}", f"{second} {first}")
 
         check()
+
+
+def test_defines_fingerprint_survives_a_metadata_write() -> None:
+    """Stored evidence must equal the recomputed value for several defines."""
+    value = defines_fingerprint(["REBREW_GOLDDE", "REBREW_GOLD", "LEVEL=2"])
+    assert toml_safe(value) == value
+    assert value != defines_fingerprint(["REBREW_GOLDREBREW_GOLDDE", "LEVEL=2"])

@@ -5136,3 +5136,108 @@ image user for Wine. Replay with `rebrew test 0x0041FA00 --no-promote --json`
 using Guild's pinned Processor Pack image on Colima. Docker reports no readable
 source with the default image user and the same compile returns EXACT with
 `--user 501:20`.
+
+## 2026-12-22: Record assembly evidence for a function defined once per edition
+
+Problem: `source document-assembly` hashes a unique definition. A file that defines the same function twice under `#if defined(REBREW_GOLD)` / `#else` gets "has no unique parseable definition", so its reviewed inline assembly cannot carry evidence and W020 has to be answered with a blocker.
+
+Proposed capability: select the definition active for `--target` by evaluating the file's conditionals with that target's defines, and hash that body. Lint would look up the same body when it checks the record.
+
+Evidence/replay: in guild-rebrew, `rebrew source document-assembly src/Develop/Units/d3/d3_CreateFlightAnimation.c --symbol d3_CreateFlightAnimation --target Europa1400Gold.exe --evidence x --dry-run`. `PrepareFloorWater.c` has the same layout.
+
+## 2026-12-22: Symbolize addresses in an EXE without base relocations
+
+Problem: `rebrew source symbolize` uses the target's base relocations to tell an address from a number. The four client EXEs have none, so it finds nothing there, although their C had more than 6,000 address literals.
+
+Proposed capability: an evidence mode that accepts a literal when an edition compiling the line has a data or function row at that address, no other edition on the line names a different object, and the edition's native code holds the address as an operand. Arguments of macros such as `ADDR(tl, de)` belong to the edition that selects them.
+
+Evidence/replay: `rebrew-sr addr-symbols --dry-run FILE...` implements these rules; guild-rebrew 7f65b5cbb is its first batch (197 files).
+
+## 2026-12-22: Let a measured SIZE_MISMATCH replace a measured STUB
+
+Problem: `should_promote_status` keeps STUB against SIZE_MISMATCH to protect a user's classification. A STUB that `rebrew test` wrote itself (`verification.status = "STUB"`, no blocker) gets the same protection, so a row that once measured below 60% stays STUB when a later edit makes it better, and `test --source-targets` after a restored source does not restore the row.
+
+Proposed capability: apply the guard only when the STUB has a blocker or no verification record.
+
+Evidence/replay: in guild-rebrew, measure `d2_DrawAnimatedSprite.c` with a worse body, restore the file and run `rebrew test 0x4768a0 --target GildeGold.exe`. It reports SIZE_MISMATCH and the store keeps STUB.
+
+## 2026-12-23: Let `source rename` unify two names that no target shares
+
+Problem: one function shared by several editions had one name in the T&L rows and another in the DirectDraw rows. `rebrew source rename OLD NEW` refuses because `NEW` exists, although no single target has both names.
+
+Proposed capability: `--unify`, allowed when no target has a row, definition or storage owner for both names. It rewrites references, reports prototypes that now conflict and lists files where both definitions compile for one target.
+
+Evidence/replay: guild-rebrew unified 211 such pairs on 2026-12-23. `rebrew-sr edition-diff --names` finds them from the operands of agreeing native bodies.
+
+## 2026-12-23: Keep row order when saving function metadata
+
+Problem: `save_metadata` sorts the whole document. Writing 400 rows changed 1.09 million lines in guild-rebrew, so the commit could not be reviewed.
+
+Proposed capability: update rows in place and append new ones after their nearest neighbour by address. Sort only on request.
+
+Evidence/replay: load and save guild-rebrew's `rebrew-functions.toml` unchanged and run `git diff --stat`.
+
+## 2026-12-23: Merge measurements from several machines
+
+Problem: verdicts measured on many workers are in each worker's store. Nothing copies selected rows with their `verification` records into another store.
+
+Proposed capability: `rebrew metadata merge-measurements STORE... --base REV`, taking a row only when its compile input hashes equal those of the current tree.
+
+Evidence/replay: guild-rebrew measures about 500 files on 32 workers per batch.
+
+## 2026-12-23: Report extents that end in padding or in a neighbour
+
+Problem: 88 recorded extents in guild-rebrew ended in alignment NOPs, INT3 or the next function. Each one kept a matching body from a RELOC verdict.
+
+Proposed capability: `rebrew binary repair-extents --audit` lists rows whose last instructions are unreachable padding or whose extent holds another function's prologue after a return.
+
+Evidence/replay: guild-rebrew faba763fb repairs them.
+
+## 2026-12-23: Register several files at once
+
+Problem: `rebrew source register` takes one file. Registering 294 functions needed one start and one full store rewrite per file.
+
+Proposed capability: accept several files and write once.
+
+## 2026-12-23: Report editions that fail to compile
+
+Problem: `rebrew test FILE --source-targets --json` leaves out every row of an edition whose compile fails. A caller that compares two runs reads the missing rows as unchanged.
+
+Proposed capability: a result with status COMPILE_ERROR and the compiler text for each bound row of that edition, and a non-zero exit.
+
+Evidence/replay: put `#if defined(REBREW_GOLDDE)` / `#error x` / `#endif` into any shared file and run the command.
+
+## 2026-12-23: W020 and conditional code
+
+Problem: lint W020 asks for assembly evidence in every edition bound to a file, also where `#if` removes the inline assembly from that edition's compile. d2_CreateBitmapElement needed a second source file for this reason.
+
+Proposed capability: apply the target's defines before looking for `__asm`.
+
+Evidence/replay: guild-rebrew 79a93f95b, `d2_CreateBitmapElementGold.c`.
+
+## 2026-12-23: Compare behaviour with the original code
+
+Problem: similarity does not tell a different instruction order from a different meaning. Of the first 294 unmatched client functions of guild-rebrew, 89 behave differently from the original in an emulator; one calls `strchr` where the original calls `strrchr`.
+
+Proposed capability: `rebrew diff --behaviour VA`: run the object and the reference bytes from the same random memory, arguments and call results, with symbols placed by metadata, and report the first call, store or return value that differs.
+
+Evidence/replay: `rebrew-sr` 0.97.0, `scripts/native_behave.py`.
+
+- **A measured body should replace a stored STUB.** `should_promote_status` keeps STUB when `rebrew test` or `verify`
+  measures SIZE_MISMATCH. The comparator already returns STUB for a minimal placeholder body, so SIZE_MISMATCH means a
+  real body, and the row keeps its placeholder status and its "body not yet reconstructed" blocker for good.
+  Proposed: promote STUB to SIZE_MISMATCH when the comparison is not a minimal stub, and report blockers that call a
+  measured body missing. Evidence (2026-12-23): 38 STUB rows and 31 rows without a status in guild-rebrew had bodies with
+  graded similarity up to 98. Replay: `rebrew test src/Develop/Units/d2.v1/d2_DrawAnimatedSprite.c --source-targets`
+  at guild-rebrew 242a2a439 leaves GOLD 0x00476890 at STUB.
+
+## 2026-12-24: Lay out undefined variables at their native distances
+
+Problem: `rebrew build symbol-stubs` defines every unresolved variable as an object of its own with one element. Names that view one native table (in guild-rebrew the entity table at GOLDTL 0x7f4ca0, stride 0x21c, has more than ten) then have separate storage, and an array has room for its first element only. The relinked program reads and writes wrong memory although every function matches, and no verdict shows it.
+
+Proposed capability: `rebrew build data-layout --target T --log unresolved.txt --output data-layout.s`. It writes one zero-filled `.bss` block that holds each unresolved variable with a data row at its native distance from the block start. Names without a row stay in the stub file. Two companions:
+
+- a map check that compares the distance of every placed name with the native one and lists source-defined objects that share native bytes with a placed name,
+- `rebrew data resolve --from-operands`: the address of a variable without a row, from the DIR32 operands of EXACT and RELOC functions (native value minus object addend, unanimous over all uses). It also finds second C names of one address.
+
+Evidence/replay: guild-rebrew `scripts/client_data_layout.py`. In the four clients operands gave 763 to 941 addresses and 242 to 488 second names per edition without a conflict. They also showed three variable names that the source used for functions; an address in a code section must be reported, not laid out. MSVC 6 LINK accepts the block assembled with `llvm-mc -triple i686-pc-windows-msvc`, and the image does not grow.
