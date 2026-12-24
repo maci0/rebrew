@@ -613,6 +613,7 @@ def owner_of(
     names: list[str],
     files: list[Path],
     references: list[tuple[Path, dict[str, int]]] | None = None,
+    texts: Sequence[tuple[Path, str]] | None = None,
 ) -> Path | None:
     """The most-referencing file over *names* (None when nothing references them).
 
@@ -620,7 +621,8 @@ def owner_of(
     when every name is one word (``\\w+``): that count matches ``\\bname\\b``,
     including a name that is a prefix of another.  A repeated name is counted
     once, as in the alternation.  Any other name (a ``$`` in the symbol) falls
-    back to a fresh scan so the match is unchanged.
+    back to a fresh scan so the match is unchanged.  *texts* reuses already-read
+    ``(path, text)`` pairs on that fallback path.
     """
     if not names:
         return None
@@ -629,7 +631,7 @@ def owner_of(
     # One alternation instead of N separate compiles × findall passes.
     pat = _owner_pat(tuple(names))
     counts: dict[Path, int] = defaultdict(int)
-    for f, t in _read_sources_or_fail(files):
+    for f, t in texts if texts is not None else _read_sources_or_fail(files):
         n = len(pat.findall(t))
         if n:
             counts[f] = n
@@ -1269,7 +1271,7 @@ def fill_data(
     for addr, name, size in [*by_addr, (section_end, "", 0)]:
         if addr > start and (addr - start > 0x40 if previous else addr < raw_end):
             neighbors = [item for item in (previous, name) if item]
-            owner = owner_of(neighbors, files, references)
+            owner = owner_of(neighbors, files, references, texts=texts)
             if owner is not None:
                 raw_stop = min(addr, raw_end)
                 if not bss_only and raw_stop > start:
@@ -1898,7 +1900,8 @@ def own_data_globals(
     # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
     # per scanned file (scan_files already resolved the shared-tree subset).
     files = [f for f in scan_files(src_dir, shared_dir) if resolved_path(f) != stub_resolved]
-    references = reference_counts(files, root=src_dir)
+    texts = _read_sources_or_fail(files)
+    references = reference_counts(files, texts, root=src_dir)
     by_addr = sorted(toml.items(), key=lambda kv: kv[1])
     toml_next: dict[str, int] = {
         by_addr[i][0]: (by_addr[i + 1][1] if i + 1 < len(by_addr) else raw_end)
@@ -1974,7 +1977,7 @@ def own_data_globals(
                 skipped.append(name)  # non-finite float bytes; no C89 literal exists
                 continue
             is_array = True
-        owner = owner_of([name], files, references)
+        owner = owner_of([name], files, references, texts=texts)
         if owner is None:
             skipped.append(name)
             continue
