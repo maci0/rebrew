@@ -50,8 +50,8 @@ Covered by `verify`, `status`, `source graph`, `cache`, and `build round-trip`.
 - `verify` does not promote STATUS unconditionally: it writes through
   `update_statuses_batch` (gated by `should_promote_status`), recording the
   earned byte verdict (byte comparison updates status; PROVEN is not
-  protected per ADR-024; SKIP stays parked; STUB is protected against
-  placeholder size-mismatch demotions).
+  protected per ADR-024; SKIP stays parked; STUB is kept when no
+  target size was available to measure against).
 - `graph` runs no dataflow analysis; direct call edges come from identifiers
   in reversed sources, optionally plus binary-derived edges
   (`--include-dispatch` only; `--from-binary` adds binary xref edges to the

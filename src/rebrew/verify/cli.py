@@ -3788,9 +3788,9 @@ def _apply_or_preview_status(
             module: str = getattr(entry, "module", "") or ""
             # Mirror apply_status_updates' promotion decision so the preview
             # only claims updates a real run would actually write: parked SKIP
-            # never moves and a STUB's placeholder size-mismatch keeps the
-            # user's classification.  The path guards are the writer's alone —
-            # a preview names what the run decided, not what it will find.
+            # never moves and a STUB with no target size stays one.  The path
+            # guards are the writer's alone — a preview names what the run
+            # decided, not what it will find.
             if not should_promote_status(getattr(entry, "status", ""), status):
                 continue
             console.print(
@@ -3888,10 +3888,9 @@ def apply_status_updates(
             orphaned.append(f"0x{entry.va:x} -> {status}: annotation names no module")
             continue
         current_status = getattr(entry, "status", "")
-        # Parked SKIP never moves; a STUB's placeholder always size-mismatches
-        # (keep the user's classification); unchanged status is a no-op.  All
-        # decided by should_promote_status.  A tooling failure must not replace
-        # an earned byte match; the failure stays in this run's report.
+        # Parked SKIP never moves; unchanged status is a no-op.  All decided by
+        # should_promote_status.  A tooling failure must not replace an earned
+        # byte match; the failure stays in this run's report.
         if current_status != status and not should_promote_status(current_status, status):
             if (
                 canonical_status(str(current_status)) in EARNED_STATUSES

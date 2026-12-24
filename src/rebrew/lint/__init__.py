@@ -76,7 +76,7 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-_FILE_LINT_CACHE_VERSION = 3
+_FILE_LINT_CACHE_VERSION = 4
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 

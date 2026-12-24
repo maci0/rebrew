@@ -55,6 +55,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    in_json_target_sweep,
     json_print,
     option_default,
     parse_va,
@@ -345,8 +346,8 @@ def main(
         False,
         "--force-status",
         help=(
-            "Write the STATUS even where the promotion policy refuses it: unpark a "
-            "SKIP function or replace a STUB with SIZE_MISMATCH (single-function only)"
+            "Write the STATUS even where the promotion policy refuses it, for "
+            "example to unpark a SKIP function (single-function only)"
         ),
     ),
     fix_sizes: bool = typer.Option(
@@ -807,9 +808,10 @@ def main(
 
     # Documented exit-code contract (epilog): 0 = EXACT/RELOC match,
     # 1 = needs work (NEAR_MATCHING/STUB/SIZE_MISMATCH), 2 = tooling error
-    # (COMPILE_ERROR raises inside the run; an EXTRACT_ERROR exits 2 as well
-    # so single-file, multi-function, and batch modes agree).
-    if result["status"] in ("EXTRACT_ERROR", "NOT_RUN"):
+    # (COMPILE_ERROR raises inside the run, except in a JSON target sweep; an
+    # EXTRACT_ERROR exits 2 as well so single-file, multi-function, and batch
+    # modes agree).
+    if result["status"] in ("COMPILE_ERROR", "EXTRACT_ERROR", "NOT_RUN"):
         raise typer.Exit(code=EXIT_ERROR)
     if not is_matched(result["status"]):
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -1804,10 +1806,11 @@ def _run_test_impl(
             cmp.message = LINKED_MESSAGE
             measured_inputs = kept
 
-    if cmp.status == "NOT_RUN":
-        # The service never compiled the source: a result with no verdict, and
-        # nothing recorded.  The CLI prints it and exits 2.
-        not_run = build_result_dict_from_compare(
+    if cmp.status == "NOT_RUN" or (cmp.status == "COMPILE_ERROR" and in_json_target_sweep()):
+        # The service never compiled the source, or one target of a sweep
+        # rejected it: a result with no verdict, and nothing recorded.  The CLI
+        # prints it and exits 2.
+        no_verdict = build_result_dict_from_compare(
             source,
             symbol,
             va_str or "",
@@ -1816,11 +1819,11 @@ def _run_test_impl(
             target_bytes,
             include_mismatches=False,
         )
-        not_run["message"] = cmp.message
-        not_run["error"] = cmp.error.to_dict() if cmp.error is not None else None
+        no_verdict["message"] = cmp.message
+        no_verdict["error"] = cmp.error.to_dict() if cmp.error is not None else None
         if not json_output:
             console.print(f"[red]NOT_RUN[/red] {untrusted_ident(cmp.message)}")
-        return not_run
+        return no_verdict
     if cmp.status == "COMPILE_ERROR":
         # No error behind it: the toolchain ran and rejected the source.  The
         # message already starts COMPILE_ERROR: and keeps one diagnostic per line.
@@ -2140,8 +2143,7 @@ def _run_test_impl(
                 # and `rebrew todo` report a status the store never accepted.
                 log.warning(
                     "promotion policy refused %s for %s 0x%x: the function is "
-                    "parked or classified as a documented STUB, so the verify "
-                    "cache is left alone",
+                    "parked, so the verify cache is left alone",
                     new_status,
                     anno_module,
                     va_int_for_promote,
@@ -2260,9 +2262,10 @@ def _test_multi(
     workdir = writable_temp_dir("test_multi_")
     try:
         objs: dict[tuple[str | None, str], Any] = {}
-        # Groups whose remote compile gave no verdict, with the refusal: their
-        # functions read NOT_RUN and the run exits 2.
-        not_run: dict[tuple[str | None, str], RebrewError] = {}
+        # Groups with no object, as (status, message, error): the remote compile
+        # was refused, or one target of a JSON sweep rejected the source. Their
+        # functions read that status and the run exits 2.
+        no_object: dict[tuple[str | None, str], tuple[str, str, dict[str, Any] | None]] = {}
         cache_patches: list[dict[str, object]] = []
         # Fixed SIZE values batch into one metadata write after this file's
         # annotations; one TOML read-modify-write per stale size used to
@@ -2270,7 +2273,7 @@ def _test_multi(
         size_updates: list[dict[str, Any]] = []
         # STATUS writes share one metadata read-modify-write after the file's
         # comparisons. Cache patches wait for the per-row outcomes so a parked
-        # SKIP or documented STUB can never publish a verdict the store refused.
+        # SKIP can never publish a verdict the store refused.
         status_updates: list[dict[str, Any]] = []
         status_cache_patches: list[
             tuple[int | None, tuple[int, str, int, int], dict[str, Any], bool]
@@ -2288,7 +2291,7 @@ def _test_multi(
                 # One compile per distinct (toolchain, cflags): every annotation
                 # resolves the same override for most of a file, and a compile is a
                 # container invocation, not a parse.
-                if (tc_name, cf) in objs or (tc_name, cf) in not_run:
+                if (tc_name, cf) in objs or (tc_name, cf) in no_object:
                     continue
                 # A per-group object, so groups never read each other's bytes.
                 # Only msvc (/Fo) and posix (-o) honor an explicit name; borland
@@ -2331,12 +2334,25 @@ def _test_multi(
                     backend_errors=group_errors,
                 )
                 if obj_path is None and group_errors and service_unavailable(group_errors[0]):
-                    not_run[tc_name, cf] = group_errors[0]
+                    refusal = group_errors[0]
+                    no_object[tc_name, cf] = (
+                        "NOT_RUN",
+                        f"not run (service unavailable): {refusal}",
+                        refusal.to_dict(),
+                    )
                     continue
                 if obj_path is None:
+                    message = f"COMPILE ERROR (toolchain {tc_name}, cflags {cf}):\n{err}"
+                    if in_json_target_sweep():
+                        no_object[tc_name, cf] = (
+                            "COMPILE_ERROR",
+                            message,
+                            group_errors[0].to_dict() if group_errors else None,
+                        )
+                        continue
                     # No error behind it: the toolchain ran and rejected the source.
                     error_exit(
-                        f"COMPILE ERROR (toolchain {tc_name}, cflags {cf}):\n{err}",
+                        message,
                         json_mode=json_output,
                         kind="failure" if group_errors else TOOLCHAIN_REJECTED_KIND,
                     )
@@ -2405,15 +2421,15 @@ def _test_multi(
                 )
                 continue
 
-            refusal = not_run.get(ann_overrides)
-            if refusal is not None:
-                message = f"not run (service unavailable): {refusal}"
+            missing = no_object.get(ann_overrides)
+            if missing is not None:
+                status, message, error = missing
                 _record_issue(
                     sym,
                     ann,
-                    "NOT_RUN",
-                    refusal.to_dict(),
-                    f"[red]NOT_RUN[/red] {untrusted_ident(sym)}: {untrusted_ident(message)}",
+                    status,
+                    error,
+                    f"[red]{status}[/red] {untrusted_ident(sym)}: {untrusted_ident(message)}",
                     mark_error=True,
                     extra={"message": message},
                 )
@@ -2696,8 +2712,8 @@ def _test_multi(
                     f"{untrusted_ident(sym)} — {match_count}/{total}B"
                 )
 
-            # Keep an unclassified status empty so the policy reserves STUB
-            # protection for rows explicitly marked STUB in this path.
+            # Keep an unclassified status empty so the policy reserves the
+            # MISSING_SIZE guard for rows explicitly marked STUB in this path.
             old_status = ann.status or ""
 
             # Auto-promote: update STATUS in metadata (mirrors single-function path)
@@ -2796,8 +2812,7 @@ def _test_multi(
                 # store refused would outrank the metadata STATUS it never accepted.
                 log.warning(
                     "promotion policy refused %s for %s 0x%x: the "
-                    "function is parked or classified as a documented "
-                    "STUB, so the verify cache is left alone",
+                    "function is parked, so the verify cache is left alone",
                     promotion_status,
                     promotion_module,
                     promotion_va,

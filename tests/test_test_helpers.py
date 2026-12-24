@@ -192,12 +192,11 @@ class TestSizePersistence:
     """`rebrew test --va --size` persists the resolved SIZE so diff and
     near-diag need not re-supply it."""
 
-    def test_unmarked_function_keeps_stub_verdict(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """A function with no recorded STATUS must not gain SIZE_MISMATCH.
-
-        Single- and multi-function paths derived ``old_status`` differently
-        (`""` vs `ann.status or "STUB"`), so only a single-annotation file
-        wrote STATUS = "SIZE_MISMATCH". Both now read an empty status as STUB."""
+    def test_unmarked_function_records_a_measured_body(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A function with no recorded STATUS reads as STUB; a written body of
+        another length replaces that with SIZE_MISMATCH."""
         import shutil
 
         from typer.testing import CliRunner
@@ -236,12 +235,11 @@ class TestSizePersistence:
         result = CliRunner().invoke(
             umbrella, ["test", "src/x/single.c", "--size", "4", "--symbol", "_f1"]
         )
-        # Exit 1: SIZE_MISMATCH fails the gate; the verdict is still the
-        # interesting part, and it is not written to metadata.
+        # Exit 1: SIZE_MISMATCH fails the gate, and the verdict is recorded.
         assert result.exit_code == 1, result.output
         meta = (tmp_path / "rebrew-functions.toml").read_text()
         assert "size = 4" in meta
-        assert 'status = "STUB"' in meta, meta
+        assert 'status = "SIZE_MISMATCH"' in meta, meta
 
     @pytest.mark.parametrize(
         ("stored_size", "explicit_size", "va", "expected_size_writes"),
@@ -2266,3 +2264,65 @@ class TestMultiRemoteRefusalIsNotRun:
         assert all(r["message"].startswith("not run (service unavailable): ") for r in rows)
         assert all(r["error"]["status_code"] == 403 for r in rows)
         assert writes == []
+
+
+class TestTargetSweepReportsRejectedEditions:
+    """A target whose compiler rejects the shared source keeps its rows in the
+    sweep's JSON; it had only an error, which a comparison read as unchanged."""
+
+    @pytest.mark.parametrize("names", [["f"], ["f", "g"]], ids=["one-function", "two-functions"])
+    def test_each_bound_function_reads_compile_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str]
+    ) -> None:
+        import json
+        import shutil
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        fixture = Path(__file__).parent / "fixtures" / "mini_pe.exe"
+        (tmp_path / "original").mkdir()
+        shutil.copy(fixture, tmp_path / "original" / "x.exe")
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "a"\n'
+            '[targets.a]\nbinary = "original/x.exe"\nmodule = "A"\n'
+            '[targets.b]\nbinary = "original/x.exe"\nmodule = "B"\n'
+            '[compiler]\nprofile = "msvc-6.0"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "src").mkdir()
+        text = "".join(
+            f"/* ADDRESS: B 0x{0x1000 * (i + 1):x} */\nint {name}(void) {{ return 0; }}\n"
+            for i, name in enumerate(names)
+        )
+        write_source(
+            tmp_path / "src" / "shared.c",
+            text,
+            metadata_fields={
+                f"B.0x{0x1000 * (i + 1):x}": {"kind": "FUNCTION", "size": 3, "status": "STUB"}
+                for i in range(len(names))
+            },
+        )
+        diagnostic = "shared.c(2) : fatal error C1189: #error :  x"
+
+        def rejected(*_a: Any, **_k: Any) -> tuple[None, str]:
+            return None, diagnostic
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", rejected)
+        monkeypatch.setattr("rebrew.verify.test.compile_to_obj", rejected)
+        before = (tmp_path / "rebrew-functions.toml").read_text()
+        command = ["test", "src/shared.c", "--source-targets", "--json"]
+        result = CliRunner().invoke(umbrella, command)
+
+        assert result.exit_code == 2, result.output
+        targets = json.loads(result.stdout)["targets"]
+        assert "skipped" in targets["a"]
+        report = targets["b"]["result"]
+        rows = report.get("results", [report])
+        assert [(row["symbol"], row["status"]) for row in rows] == [
+            (f"_{name}", "COMPILE_ERROR") for name in names
+        ]
+        assert all(diagnostic in row["message"] for row in rows)
+        assert (tmp_path / "rebrew-functions.toml").read_text() == before

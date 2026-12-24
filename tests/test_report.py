@@ -711,7 +711,7 @@ class TestReportPayloadShape:
         # page carries the key that explains it.
         assert index.count("class='legend'") == 1
         assert page2.count("class='legend'") == 1
-        assert "A placeholder: no source, or a rewrite is needed." in page2
+        assert "A placeholder: the function is not written yet." in page2
         # A reader landing on page 2 from a link gets the same count intro
         # as page 1, not just the pager line.
         assert "reversed functions." in page2

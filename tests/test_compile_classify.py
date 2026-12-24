@@ -6,8 +6,6 @@ lazy from pathlib import Path
 import pytest
 
 from rebrew.compiler.compile import (
-    NEAR_MATCH_DEN,
-    NEAR_MATCH_NUM,
     UNCLASSIFIED_DIFF,
     CompareResult,
     classify_compare_result,
@@ -165,61 +163,40 @@ class TestClassifyCompareResult:
         assert r.status == "NEAR_MATCHING"
         assert r.delta == 1
 
-    def test_at_threshold_is_near_matching(self) -> None:
-        """Exactly at the threshold is NEAR_MATCHING: the comparison is
-        inclusive (>=), so a `>` here demotes a still-close function to
-        STUB with no test else catching it."""
-        total = 10
-        # Integer share (NUM/DEN), not ``int(0.60 * total)``: 0.60 is not
-        # exactly 3/5 in binary, and the classifier gates on the fraction.
-        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
-        r = classify_compare_result(
-            False,
-            "diff",
-            b"\x00" * count + b"\x01" * (total - count),
-            b"\x00" * count + b"\x02" * (total - count),
-            None,
-        )
-        assert r.match_percent == (NEAR_MATCH_NUM / NEAR_MATCH_DEN) * 100
+    def test_shifted_body_of_equal_length_is_near_matching(self) -> None:
+        """One instruction moved from the end to the start shifts every byte
+        between: few positions agree, but the body is written, not a stub."""
+        body = bytes(range(0x10, 0x70))
+        r = classify_compare_result(False, "diff", b"\x90" + body, body + b"\x90", None)
+        assert r.match_percent == 0.0
         assert r.status == "NEAR_MATCHING"
+        assert r.delta == len(body) + 1
+        assert r.match_count == 0
 
-    def test_just_below_threshold_is_stub(self) -> None:
-        total = 10
-        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
+    @pytest.mark.parametrize("agreeing", [0, 1, 5, 6, 9])
+    def test_byte_agreement_does_not_decide_the_status(self, agreeing: int) -> None:
+        differing = 10 - agreeing
         r = classify_compare_result(
             False,
             "diff",
-            b"\x00" * count + b"\x01" * (total - count),
-            b"\x00" * count + b"\x02" * (total - count),
+            b"\x00" * agreeing + b"\x01" * differing,
+            b"\x00" * agreeing + b"\x02" * differing,
             None,
         )
-        # Five of ten match → 50%, one step under the 60% NEAR cut.
-        # ``match_percent < threshold`` also passes a 0% mis-count.
-        assert r.match_percent == 50.0
-        assert r.status == "STUB"
-        assert r.delta == total - count
-        assert r.match_count == count
+        assert r.status == "NEAR_MATCHING"
+        assert r.match_percent == agreeing * 10.0
+        assert (r.delta, r.match_count) == (differing, agreeing)
 
     def test_message_names_the_decided_status(self) -> None:
-        """The compare step does not know NEAR_MATCHING from STUB yet; the
-        message must carry the status classification decided, not both."""
+        """The compare step writes its message before classification; the
+        message must carry the decided status, not both names."""
         msg = f"{UNCLASSIFIED_DIFF}: 1 byte diffs"
         near = classify_compare_result(
             False, msg, b"\x55\x89\xe5\x90\x90", b"\x55\x89\xe5\x91\x90", None
         )
-        stub = classify_compare_result(
-            False, msg, b"\x55\x89\xe5\x90\x90", b"\xaa\xbb\xcc\xdd\xee", None
-        )
+        empty = classify_compare_result(False, msg, b"", b"", None)
         assert near.message == "NEAR_MATCHING: 1 byte diffs"
-        assert stub.message == "STUB: 1 byte diffs"
-
-    def test_stub_below_threshold(self) -> None:
-        # 1 of 5 bytes match → 20% → STUB.
-        r = classify_compare_result(
-            False, "diff", b"\x55\x89\xe5\x90\x90", b"\xaa\xbb\xcc\xdd\xee", None
-        )
-        assert r.status == "STUB"
-        assert r.delta == 5
+        assert empty.message == "STUB: 1 byte diffs"
 
     def test_vector_mask_matches_scalar_mask_on_every_lane(self) -> None:
         """The NumPy diff/reloc mask must equal a lane-for-lane scalar scan.
@@ -363,7 +340,7 @@ class TestClassifyCompareResult:
         r = classify_compare_result(False, "diff", b"\x01" * 8, b"\x02" * 8, [-1])
         assert r.match_percent == 0.0
         assert r.delta == 8
-        assert r.status == "STUB"
+        assert r.status == "NEAR_MATCHING"
 
     def test_short_obj_penalized(self) -> None:
         r = classify_compare_result(False, "diff", b"\x55\x89\xe5", b"\x55", None)
@@ -435,9 +412,9 @@ class TestClassifyCompareResult:
     def test_size_mismatch_without_size_delta_unchanged(self) -> None:
         # Direct classify on untruncated bytes still counts the size diff via
         # abs(len diff); size_delta defaults to 0.
-        r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55\x89\xe5", b"\x55", None)
+        r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55\x89\xe5", b"\x55\x89", None)
         assert r.status == "SIZE_MISMATCH"
-        assert r.delta == 2
+        assert r.delta == 1
 
     def test_full_obj_size_passthrough(self) -> None:
         """full_obj_size records the pre-truncation compiled size so
@@ -519,53 +496,31 @@ class TestClassifyCompareResult:
 
 
 class TestClassifyMatchStatus:
-    """classify_match_status: raw-result → EXACT/RELOC/NEAR_MATCHING/STUB.
+    """classify_match_status: equal-length result → EXACT/RELOC/NEAR_MATCHING.
 
-    The threshold boundary is inclusive (>= NEAR_MATCH_THRESHOLD), and a
-    zero-length target must classify STUB rather than divide by zero.
+    The matching byte count decides no status; an empty comparison is STUB.
     """
 
     def test_matched_no_relocs_exact(self) -> None:
-        assert classify_match_status(True, 10, 10, []) == "EXACT"
+        assert classify_match_status(True, 10, relocs=[]) == "EXACT"
 
     def test_matched_default_relocs_exact(self) -> None:
         # The default relocs sentinel (empty tuple) must behave like [].
-        assert classify_match_status(True, 10, 10) == "EXACT"
+        assert classify_match_status(True, 10) == "EXACT"
 
     def test_matched_with_relocs_reloc(self) -> None:
-        assert classify_match_status(True, 9, 10, [4]) == "RELOC"
+        assert classify_match_status(True, 10, relocs=[4]) == "RELOC"
 
-    def test_at_threshold_is_near_matching(self) -> None:
-        # Exactly at the threshold counts as NEAR_MATCHING (>=, not >).
-        total = 100
-        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN
-        status = classify_match_status(False, count, total)
-        assert status == "NEAR_MATCHING"
-
-    def test_just_below_threshold_is_stub(self) -> None:
-        total = 100
-        count = total * NEAR_MATCH_NUM // NEAR_MATCH_DEN - 1
-        status = classify_match_status(False, count, total)
-        assert status == "STUB"
-
-    def test_above_threshold_near_matching(self) -> None:
-        assert classify_match_status(False, 90, 100) == "NEAR_MATCHING"
+    def test_unmatched_body_is_near_matching(self) -> None:
+        assert classify_match_status(False, 100) == "NEAR_MATCHING"
 
     def test_zero_total_is_stub_not_crash(self) -> None:
         # Empty comparison (both sides zero-length): no ZeroDivisionError.
-        assert classify_match_status(False, 0, 0) == "STUB"
+        assert classify_match_status(False, 0) == "STUB"
 
     def test_zero_total_with_relocs_still_unmatched(self) -> None:
         # Relocs never promote a non-matching result to RELOC.
-        assert classify_match_status(False, 0, 0, [4]) == "STUB"
-
-    def test_float_round_up_below_threshold_is_stub(self) -> None:
-        # 59999999999999997/10**17 is exactly 0.6 as a float but just
-        # below 3/5 exactly: the float compare promoted it to
-        # NEAR_MATCHING. The exact integer compare must not.
-        total = 100_000_000_000_000_000
-        assert classify_match_status(False, total * 3 // 5 - 3, total) == "STUB"
-        assert classify_match_status(False, total * 3 // 5, total) == "NEAR_MATCHING"
+        assert classify_match_status(False, 0, relocs=[4]) == "STUB"
 
 
 class TestIsMatched:
@@ -614,7 +569,7 @@ class TestIsMatched:
 
     def test_real_tiny_function_not_stub(self) -> None:
         """A genuinely tiny candidate (5B) against a small target (8B) is not
-        a stub: target < _STUB_TARGET_MIN."""
+        a stub: the target is not more than twice as large."""
         r = classify_compare_result(
             False,
             "SIZE_MISMATCH",
@@ -627,6 +582,21 @@ class TestIsMatched:
             full_target_size=8,
         )
         assert r.status == "SIZE_MISMATCH"
+
+    def test_placeholder_for_a_tiny_target_is_stub(self) -> None:
+        """A lone ``ret`` for a 6B import thunk is a placeholder like any other."""
+        r = classify_compare_result(
+            False,
+            "SIZE_MISMATCH",
+            b"\xff\x25\x00\x10\x40\x00",
+            b"\xc3",
+            None,
+            size_mismatch=True,
+            size_delta=5,
+            full_obj_size=1,
+            full_target_size=6,
+        )
+        assert r.status == "STUB"
 
 
 class TestCompareResultInvariant:

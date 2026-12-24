@@ -1197,15 +1197,20 @@ class TestUpdateStatusesBatchPromotionPolicy:
     def _read_status(self, metadata_dir: Path, va: int) -> str:
         return load_metadata(metadata_dir).get(("T", va), {}).get("status", "")
 
-    def test_stub_kept_against_size_mismatch(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("measured", "stored"), [("SIZE_MISMATCH", "SIZE_MISMATCH"), ("MISSING_SIZE", "STUB")]
+    )
+    def test_only_a_measured_body_replaces_a_stub(
+        self, tmp_path: Path, measured: str, stored: str
+    ) -> None:
         from rebrew.metadata.functions import update_statuses_batch
 
         update_statuses_batch(tmp_path, [{"module": "T", "va": 0x1000, "new_status": "STUB"}])
         changed = update_statuses_batch(
-            tmp_path, [{"module": "T", "va": 0x1000, "new_status": "SIZE_MISMATCH"}]
+            tmp_path, [{"module": "T", "va": 0x1000, "new_status": measured}]
         )
-        assert changed == 0
-        assert self._read_status(tmp_path, 0x1000) == "STUB"
+        assert changed == (stored != "STUB")
+        assert self._read_status(tmp_path, 0x1000) == stored
 
     def test_force_overrides_stub_guard(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import update_statuses_batch
@@ -1213,10 +1218,10 @@ class TestUpdateStatusesBatchPromotionPolicy:
         update_statuses_batch(tmp_path, [{"module": "T", "va": 0x1000, "new_status": "STUB"}])
         changed = update_statuses_batch(
             tmp_path,
-            [{"module": "T", "va": 0x1000, "new_status": "SIZE_MISMATCH", "force": True}],
+            [{"module": "T", "va": 0x1000, "new_status": "MISSING_SIZE", "force": True}],
         )
         assert changed == 1
-        assert self._read_status(tmp_path, 0x1000) == "SIZE_MISMATCH"
+        assert self._read_status(tmp_path, 0x1000) == "MISSING_SIZE"
 
     @pytest.mark.parametrize("earned", ["EXACT", "RELOC", "PROVEN"])
     @pytest.mark.parametrize("problem", ["MISSING_SIZE", "INVALID_VA"])
@@ -1264,6 +1269,7 @@ class TestUpdateStatusesBatchPromotionPolicy:
             {
                 ("T", 0x1000): {"status": "SKIP"},
                 ("T", 0x2000): {"status": "STUB"},
+                ("T", 0x4000): {"status": "STUB"},
             },
         )
         outcomes = [True]
@@ -1273,14 +1279,16 @@ class TestUpdateStatusesBatchPromotionPolicy:
                 {"module": "T", "va": 0x1000, "new_status": "EXACT"},
                 {"module": "T", "va": 0x2000, "new_status": "SIZE_MISMATCH"},
                 {"module": "T", "va": 0x3000, "new_status": "EXACT"},
+                {"module": "T", "va": 0x4000, "new_status": "MISSING_SIZE"},
             ],
             status_outcomes=outcomes,
         )
-        assert changed == 1
-        assert outcomes == [False, False, True]
+        assert changed == 2
+        assert outcomes == [False, True, True, False]
         assert self._read_status(tmp_path, 0x1000) == "SKIP"
-        assert self._read_status(tmp_path, 0x2000) == "STUB"
+        assert self._read_status(tmp_path, 0x2000) == "SIZE_MISMATCH"
         assert self._read_status(tmp_path, 0x3000) == "EXACT"
+        assert self._read_status(tmp_path, 0x4000) == "STUB"
 
     def test_same_status_still_clears_stale_blocker(self, tmp_path: Path) -> None:
         """An already-classified entry with a stale blocker is cleaned up by
@@ -1359,7 +1367,8 @@ class TestStatusCasePolicy:
         assert should_promote_status("proven", "NEAR_MATCHING") is True
         assert should_promote_status("proven", "SIZE_MISMATCH") is True
         assert should_promote_status("proven", "PROVEN") is False
-        assert should_promote_status("stub", "SIZE_MISMATCH") is False
+        assert should_promote_status("stub", "SIZE_MISMATCH") is True
+        assert should_promote_status("stub", "MISSING_SIZE") is False
         assert should_promote_status("stub", "EXACT") is True
         assert should_promote_status("near_matching", "RELOC") is True
         # Same status differing only by case is a no-op.

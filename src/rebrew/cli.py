@@ -1296,6 +1296,15 @@ _JSON_WRITE_CHARS = 1 << 16
 _JSON_CAPTURE: ContextVar[list[Any] | None] = ContextVar("rebrew_json_capture", default=None)
 
 
+def in_json_target_sweep() -> bool:
+    """Whether this run is one target of a JSON ``--all-targets`` / ``--source-targets`` sweep.
+
+    An error raised here leaves no rows for the target, and the caller reads
+    the document as a whole, so a command reports failures as rows instead.
+    """
+    return _JSON_CAPTURE.get() is not None
+
+
 @dataclass(frozen=True, slots=True)
 class _CapturedJSON:
     """One captured target document as compact :func:`_json_text` output."""
@@ -3245,6 +3254,7 @@ __all__ = [
     "error_exit",
     "exit_130_on_interrupt",
     "honor_force_color_off",
+    "in_json_target_sweep",
     "json_mode_active",
     "json_print",
     "no_input_requested",

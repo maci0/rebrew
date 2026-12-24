@@ -532,6 +532,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "lint": frozenset(
         {
+            "c_syntax.conditionals",
             "c_syntax.parser",
             "c_syntax.type_metadata",
             "catalog",

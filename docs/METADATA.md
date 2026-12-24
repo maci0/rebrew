@@ -705,8 +705,8 @@ a successful symbolic proof records `PROVEN`.
 Intake, `rebrew source document-unmatched`, `rebrew binsync import --create-missing`,
 and `rebrew source import-splat` can scaffold `STUB`. Lint never writes STATUS.
 
-The status writer keeps parked `SKIP`, protects `STUB` against `SIZE_MISMATCH`
-and `MISSING_SIZE`, and protects earned `EXACT`, `RELOC` and `PROVEN` against
+The status writer keeps parked `SKIP`, keeps `STUB` against `MISSING_SIZE`
+(no body was measured), and protects earned `EXACT`, `RELOC` and `PROVEN` against
 tooling failures. An accepted byte verdict replaces `PROVEN`; `force=True`
 bypasses the guards.
 
@@ -824,8 +824,8 @@ reports stale measurement evidence independently.
    record whose stored name is no identifier is repaired the same way from the
    anchor's name.
 2. **STATUS display precedence in status and todo.** Stored `PROVEN` and
-   `SKIP` win; stored `STUB` also wins over a cached `SIZE_MISMATCH`,
-   `MISSING_SIZE`, or `STUB`. Otherwise: the selected verify cache's applicable
+   `SKIP` win; stored `STUB` also wins over a cached `MISSING_SIZE`.
+   Otherwise: the selected verify cache's applicable
    verdict, then the ordinary stored status, then `STUB` for a sourced binding
    with neither. Offline coverage uses the portable document.
 3. **Per-function > per-library > per-module preset > project** for CFLAGS;

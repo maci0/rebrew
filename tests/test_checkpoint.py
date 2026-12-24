@@ -45,8 +45,15 @@ def checkpoint_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class TestCheckpoint:
+    @pytest.mark.parametrize(
+        ("measured", "obj_size"), [("NEAR_MATCHING", 16), ("SIZE_MISMATCH", 15)]
+    )
     def test_reports_falls_overclaims_and_reviewed_exceptions(
-        self, checkpoint_project: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        checkpoint_project: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        measured: str,
+        obj_size: int,
     ) -> None:
         def measure(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
             assert "--all-targets" in command and "--no-promote" in command
@@ -63,9 +70,9 @@ class TestCheckpoint:
                         {
                             "module": "B",
                             "va": "0x401000",
-                            "status": "STUB",
+                            "status": measured,
                             "size": 16,
-                            "obj_size": 16,
+                            "obj_size": obj_size,
                         }
                     ],
                 },
@@ -86,6 +93,27 @@ class TestCheckpoint:
             ("overclaim", None),
             ("stub", "shaping stub"),
         ]
+        assert report["items"][-1]["new"] == measured
+
+    def test_a_measured_placeholder_is_no_finding(
+        self, checkpoint_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reports = {
+            target: {
+                "functions_checked": True,
+                "results": [{"module": module, "va": "0x401000", "status": status, "size": 16}],
+            }
+            for target, module, status in (("a", "A", "RELOC"), ("b", "B", "STUB"))
+        }
+        monkeypatch.setattr(
+            checkpoint,
+            "run_process_group",
+            lambda command, **_: subprocess.CompletedProcess(
+                command, 1, json.dumps({"targets": reports}).encode(), b""
+            ),
+        )
+        result = CliRunner().invoke(app, ["checkpoint", "--json"])
+        assert [item["kind"] for item in json.loads(result.stdout)["items"]] == ["fall"]
 
     def test_incomplete_target_report_is_an_error(
         self, checkpoint_project: Path, monkeypatch: pytest.MonkeyPatch

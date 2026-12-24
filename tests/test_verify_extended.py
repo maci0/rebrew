@@ -2687,18 +2687,18 @@ class TestRunVerification:
         assert deferred == []
 
     @pytest.mark.parametrize(
-        ("kind", "status", "expected"),
+        ("kind", "status", "new_status", "expected"),
         [
-            # A STUB's placeholder always size-mismatches; the user's STUB
-            # classification must survive (SIZE_MISMATCH would orphan its
-            # blocker and empty the stub work queue).
-            ("STUB", "STUB", "STUB"),
+            # The comparator returns STUB for a placeholder, so this body is written.
+            ("STUB", "STUB", "SIZE_MISMATCH", "SIZE_MISMATCH"),
+            # Nothing was measured: the placeholder status still holds.
+            ("STUB", "STUB", "MISSING_SIZE", "STUB"),
             # EXACT regressing to SIZE_MISMATCH is real signal.
-            ("FUNCTION", "EXACT", "SIZE_MISMATCH"),
+            ("FUNCTION", "EXACT", "SIZE_MISMATCH", "SIZE_MISMATCH"),
         ],
     )
     def test_size_mismatch_promotion(
-        self, tmp_path: Path, kind: str, status: str, expected: str
+        self, tmp_path: Path, kind: str, status: str, new_status: str, expected: str
     ) -> None:
         from rebrew.metadata.functions import get_entry, update_source_status
         from rebrew.verify.cli import apply_status_updates
@@ -2712,7 +2712,7 @@ class TestRunVerification:
         )
         update_source_status(cfg.metadata_dir, status, "SERVER", 0x1000)
         entry = _ann(0x1000, status=status)
-        apply_status_updates([(entry, "SIZE_MISMATCH", 0)], cfg)
+        apply_status_updates([(entry, new_status, 0)], cfg)
         assert get_entry(cfg.metadata_dir, 0x1000, "SERVER").get("status") == expected
 
 

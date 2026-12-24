@@ -19,9 +19,9 @@ declares a symbol without owning storage.
 Generated C uses C89-safe block comments. Strings and function-body comments
 establish no identity.
 
-`rebrew source register [SOURCE] --dry-run` previews identities recovered from
+`rebrew source register [SOURCES]... --dry-run` previews identities recovered from
 these addresses; omit `--dry-run` to record them. It validates the whole
-selection before writing and preserves existing metadata fields. Without SOURCE
+selection before writing and preserves existing metadata fields. Without SOURCES
 it scans configured sources and headers. `--support "reason"` with one source
 records its target-scoped support purpose in `rebrew-functions.toml` under `[source.files]`.
 
