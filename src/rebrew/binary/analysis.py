@@ -1613,7 +1613,7 @@ class _RegisterImportCalls:
         ends: list[int],
     ) -> None:
         self._md = md
-        self._raw = raw
+        self._raw_view = memoryview(raw)
         self._base = base_va
         self._end = base_va + len(raw)
         self._slots = slots
@@ -1780,7 +1780,7 @@ class _RegisterImportCalls:
             return cached
         va = self._vas[index]
         offset = va - self._base
-        code = self._raw[offset : offset + X86_MAX_INSN_BYTES]
+        code = self._raw_view[offset : offset + X86_MAX_INSN_BYTES]
         insn = next(self._md.disasm(code, va, count=1), None)
         effect = (0, 0, _ALL_GPRS)
         if insn is not None and insn.mnemonic != "db" and not insn.group(capstone.CS_GRP_INT):
