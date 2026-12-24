@@ -3483,6 +3483,155 @@ def _fast_schema_json() -> bool:
     return True
 
 
+_HELP_CACHE_ENV_KEYS = (
+    "COLUMNS",
+    "LINES",
+    "NO_COLOR",
+    "TERM",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "FORCE_COLOR",
+    "PY_COLORS",
+    "REBREW_SKILLS_DIR",
+)
+
+
+def _help_cache_target(argv: list[str]) -> tuple[Any, bytes] | None:
+    """Return ``(cache_path, key_header)`` for a cacheable ``--help`` invocation.
+
+    Mirrors :func:`_fast_schema_json`'s safety rules: skips when stdout is a
+    TTY or lacks a binary buffer, tracing or shell completion is active,
+    ``XDG_CACHE_HOME`` is relative, or ``sys.argv[0]`` is not ``rebrew``.
+    """
+    if len(argv) < 2 or argv[-1] not in ("--help", "-h"):
+        return None
+    prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
+    if prog != "rebrew":
+        return None
+    if os.environ.get("TRACEPARENT") or os.environ.get("_REBREW_COMPLETE"):
+        return None
+    if not hasattr(sys.stdout, "buffer"):
+        return None
+    try:
+        if sys.stdout.isatty():
+            return None
+    except OSError, ValueError:
+        return None
+    cmd_idx = _root_command_index(argv)
+    if cmd_idx is None:
+        return None
+    if not PERSISTENT_CACHES.get() and argv[cmd_idx] not in _UNBOUNDED_IMAGE_COMMANDS:
+        return None
+    prefix = argv[:cmd_idx]
+    if prefix and (
+        any(tok in ("--version", "-V") for tok in prefix) or not _only_root_options(prefix)
+    ):
+        return None
+    tail = argv[cmd_idx + 1 : -1]
+    if any(tok.startswith("-") for tok in tail):
+        return None
+
+    import hashlib
+    from pathlib import Path
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and not Path(xdg).is_absolute():
+        return None
+    base_key = _clispec_cache_key()
+    if base_key is None:
+        return None
+
+    env_h = hashlib.blake2b(digest_size=16)
+    for token in argv:
+        env_h.update(token.encode("utf-8", errors="surrogateescape"))
+        env_h.update(b"\0")
+    env_h.update(b"\1")
+    for env_name in _HELP_CACHE_ENV_KEYS:
+        val = os.environ.get(env_name)
+        env_h.update(env_name.encode("ascii"))
+        env_h.update(
+            b"=\0" if val is None else b"=\1" + val.encode("utf-8", errors="surrogateescape")
+        )
+        env_h.update(b"\0")
+
+    argv_h = hashlib.blake2b(
+        b"\0".join(tok.encode("utf-8", errors="surrogateescape") for tok in argv),
+        digest_size=8,
+    ).hexdigest()
+    slug = (
+        "-".join(
+            "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in tok)
+            for tok in argv[cmd_idx:-1]
+        )[:48]
+        or "cmd"
+    )
+    cache_base = Path(xdg) if xdg else Path.home() / ".cache"
+    cache_path = cache_base / "rebrew" / "help" / f"{slug}-{argv_h}.cache"
+    key_header = f"{base_key}:{env_h.hexdigest()}\n".encode("ascii")
+    return cache_path, key_header
+
+
+def _help_cache_hit(cache_path: Any, key_header: bytes) -> bool:
+    """Write cached ``--help`` bytes to stdout when *cache_path* matches *key_header*."""
+    try:
+        cached = cache_path.read_bytes()
+    except OSError:
+        return False
+    if not cached.startswith(key_header):
+        return False
+    payload = cached[len(key_header) :]
+    try:
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        sys.exit(141)
+    return True
+
+
+@contextlib.contextmanager
+def _capture_and_cache_help(target: tuple[Any, bytes] | None) -> Generator[None]:
+    """Capture rendered ``--help`` stdout and persist it to cache on clean exit."""
+    if target is None:
+        yield
+        return
+    import io
+
+    cache_path, key_header = target
+    real_stdout = sys.stdout
+    buf = io.BytesIO()
+    encoding = getattr(real_stdout, "encoding", None) or "utf-8"
+    capture = io.TextIOWrapper(buf, encoding=encoding, errors="replace", newline="")
+    sys.stdout = capture
+    exit_code: int | str | None = 0
+    try:
+        yield
+    except SystemExit as exc:
+        exit_code = exc.code
+        raise
+    except BaseException:
+        exit_code = 1
+        raise
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            capture.flush()
+        sys.stdout = real_stdout
+        payload = buf.getvalue()
+        if payload:
+            if exit_code in (None, 0):
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+                    tmp_path.write_bytes(key_header + payload)
+                    tmp_path.replace(cache_path)
+                except OSError:
+                    pass
+            try:
+                real_stdout.buffer.write(payload)
+                real_stdout.buffer.flush()
+            except BrokenPipeError:
+                sys.exit(141)
+
+
 def _fast_dispatch(argv: list[str]) -> bool:
     """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
 
@@ -4726,6 +4875,13 @@ def main() -> None:
         root_help_only = (
             not component and not version_only and not completing and _asks_only_root_help(argv)
         )
+        help_cache_target = (
+            _help_cache_target(argv)
+            if component and not completing and not os.environ.get("TRACEPARENT")
+            else None
+        )
+        if help_cache_target is not None and _help_cache_hit(*help_cache_target):
+            return
         if (
             component
             and not domain_sub
@@ -4761,7 +4917,7 @@ def main() -> None:
         # Freeze the startup graph before commands allocate their working data.
         _freeze_startup_objects()
         gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
-        with _traced_command():
+        with _traced_command(), _capture_and_cache_help(help_cache_target):
             run_cli(entry, skip_metadata=version_only or root_help_only)
 
 
