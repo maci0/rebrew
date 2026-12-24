@@ -7,6 +7,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from tree_snapshot import snapshot_with_stat
 from typer.testing import CliRunner
 
 from rebrew.config import ProjectConfig
@@ -122,16 +123,12 @@ class TestSourceBindingHistory:
 
     def test_preview_preserves_every_file_and_mode(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
-        before = {
-            path: (path.read_bytes(), path.stat()) for path in tmp_path.rglob("*") if path.is_file()
-        }
+        before = snapshot_with_stat(tmp_path)
         report = change_source_binding(
             cfg.metadata_dir, "GAME", 0x401000, reason="native proof", dry_run=True
         )
         assert report["previous"]["status"] == "EXACT"
-        assert before == {
-            path: (path.read_bytes(), path.stat()) for path in tmp_path.rglob("*") if path.is_file()
-        }
+        assert snapshot_with_stat(tmp_path) == before
 
     def test_retirement_keeps_stored_instruction_counts(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
@@ -326,8 +323,7 @@ class TestSourceBindingHistory:
 
     def test_invalid_later_claim_is_never_published(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
-        path = cfg.metadata_dir / "rebrew-functions.toml"
-        before = path.read_bytes(), path.stat()
+        before = snapshot_with_stat(tmp_path)
         with pytest.raises(ValueError):
             change_source_binding(
                 cfg.metadata_dir,
@@ -341,7 +337,7 @@ class TestSourceBindingHistory:
                     "kind": "FUNCTION",
                 },
             )
-        assert (path.read_bytes(), path.stat()) == before
+        assert snapshot_with_stat(tmp_path) == before
 
 
 class TestBindingCommands:
