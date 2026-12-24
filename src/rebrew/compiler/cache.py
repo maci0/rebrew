@@ -1889,6 +1889,7 @@ def clear_include_closure_memo() -> None:
         _HEADER_TIME_MACRO_CACHE.clear()
 
 
+@lru_cache(maxsize=1)
 def _include_closure_disk_version() -> bytes:
     """Release, platform and the source of the modules that resolve and prove closures.
 

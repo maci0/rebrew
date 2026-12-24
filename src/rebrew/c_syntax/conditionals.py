@@ -12,6 +12,11 @@ lazy from collections.abc import Collection, Iterator, Mapping
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.MULTILINE)
 _COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.MULTILINE)
+_MACRO_NAME_RE = re.compile(rb"[A-Za-z_]\w*")
+_INACTIVE_RELEVANT_DIRECTIVES = frozenset(
+    {b"if", b"ifdef", b"ifndef", b"elif", b"else", b"endif", b"define", b"undef"}
+)
+_COND_WITH_BODY_DIRECTIVES = frozenset({b"if", b"ifdef", b"ifndef", b"elif"})
 _BRACE = re.compile(rb"[{}]")
 _MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 
@@ -233,24 +238,35 @@ def inactive_spans(
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return []
     _lexical, directives = _lexical_view(raw, "conditional")
-    parts = [
-        (
-            start,
-            end,
-            kind,
-            _CONDITION_COMMENT.sub(
-                b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+    parts: list[tuple[int, int, bytes, bytes]] = []
+    changed: set[str] = set()
+    for start, end, kind in directives:
+        if kind not in _INACTIVE_RELEVANT_DIRECTIVES:
+            continue
+        if kind in _COND_WITH_BODY_DIRECTIVES:
+            rest = (
+                _CONDITION_COMMENT.sub(
+                    b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+                )
+                .partition(kind)[2]
+                .strip()
             )
-            .partition(kind)[2]
-            .strip(),
-        )
-        for start, end, kind in directives
-    ]
-    changed = {
-        match[0].decode("ascii")
-        for _, _, kind, rest in parts
-        if kind in {b"define", b"undef"} and (match := re.match(rb"[A-Za-z_]\w*", rest))
-    }
+            parts.append((start, end, kind, rest))
+        elif kind in {b"else", b"endif"}:
+            parts.append((start, end, kind, b""))
+        else:
+            # define / undef: fast-path macro name without scanning whole body for comments.
+            after = raw[start:end].partition(kind)[2].lstrip(b" \t")
+            if after.startswith((b"/", b"\\\r\n", b"\\\n")):
+                after = (
+                    _CONDITION_COMMENT.sub(
+                        b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+                    )
+                    .partition(kind)[2]
+                    .lstrip()
+                )
+            if match := _MACRO_NAME_RE.match(after):
+                changed.add(match[0].decode("ascii"))
     defines = {name: value for name, value in defines.items() if name not in changed}
     undefined = {name for name in undefined if name not in changed and name not in defines}
     spans: list[tuple[int, int]] = []

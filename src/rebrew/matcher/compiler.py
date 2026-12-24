@@ -22,7 +22,7 @@ lazy import subprocess
 lazy import tempfile
 lazy import time
 lazy import warnings
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from typing import Any, cast
 
@@ -741,6 +741,34 @@ def generate_flag_combinations(
         combos = {_flag_combo_string(combo) for combo in itertools.product(*axes)}
 
     return sorted(combos)
+
+
+def count_flag_combinations(
+    tier: str = "targeted",
+    *,
+    profile: str = "",
+) -> int:
+    """Return the exact ceiling count of :func:`generate_flag_combinations` without materializing strings."""
+    flags_map, tiers_map = _flag_set_snapshot()
+    flags = flags_map.get(profile)
+    if flags is None:
+        flags, default_tiers = _default_flag_set(profile)
+    else:
+        default_tiers = MSVC_SWEEP_TIERS
+    tiers = tiers_map.get(profile, default_tiers)
+    if tier not in tiers:
+        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {list(tiers)}")
+    axes = _flags_to_axes(flags, tiers[tier])
+    total = math.prod(len(a) for a in axes)
+    if total <= _MAX_SWEEP_COMBOS:
+        return total
+    step = max(1, -(-total // _MAX_SWEEP_COMBOS))
+    axis_lcm = 1
+    for _axis in axes:
+        axis_lcm = axis_lcm * len(_axis) // math.gcd(axis_lcm, len(_axis))
+    while math.gcd(step, axis_lcm) != 1:
+        step += 1
+    return ((total - 1) // step) + 1
 
 
 # ---------------------------------------------------------------------------
@@ -1691,11 +1719,15 @@ def flag_sweep(
                 "rebrew match flags requires a registered flag set for this profile"
             )
 
-    combos = generate_flag_combinations(tier=tier, profile=profile)
+    base_combos = generate_flag_combinations(tier=tier, profile=profile)
     define_subsets = expand_define_matrix(define_matrix, posix_style=use_posix)
+    total_combos = len(base_combos) * len(define_subsets)
+    combos: list[str] | Generator[str]
     if len(define_subsets) > 1:
-        combos = [f"{df} {fl}".strip() for df in define_subsets for fl in combos]
-    log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
+        combos = (f"{df} {fl}".strip() for df in define_subsets for fl in base_combos)
+    else:
+        combos = base_combos
+    log.info("Sweeping %d flag combinations (tier=%s)...", total_combos, tier)
 
     # CLI -j bypasses config's positive_int validation (`match flags -j 0`), and
     # ThreadPoolExecutor(max_workers=0) raises ValueError: clamp to 1 (same
@@ -1815,7 +1847,7 @@ def flag_sweep(
         # different prefix at every -j. Per-submission checks make the
         # admitted prefix a pure function of the readings in submission
         # order, identical at any n_jobs.
-        for _ in range(min(n_jobs, len(combos))):
+        for _ in range(min(n_jobs, total_combos)):
             if deadline is not None and now() >= deadline:
                 break
             flags = next(combo_iter)
@@ -1860,12 +1892,12 @@ def flag_sweep(
     # best score is the best of what ran, not of the tier. Say so at WARNING
     # with both counts, so the verdict cannot be read as a whole-tier
     # "no exact flags" (the empty case already refuses downstream).
-    if submitted < len(combos):
+    if submitted < total_combos:
         log.warning(
             "Flag sweep truncated by deadline: scored %d of %d combinations (tier=%s); "
             "best score covers the submitted prefix only",
             submitted,
-            len(combos),
+            total_combos,
             tier,
         )
 

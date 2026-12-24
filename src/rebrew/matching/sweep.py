@@ -848,10 +848,7 @@ def sweep_candidate_count(
     if define_matrix:
         define_factor = 1 << len(compile_seam.parse_define_matrix(define_matrix))
     if not toolchains:
-        return (
-            len(compile_seam.generate_flag_combinations(tier=tier, profile=profile)) * define_factor
-            + 1
-        )
+        return compile_seam.count_flag_combinations(tier=tier, profile=profile) * define_factor + 1
     installed, _held_back = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
@@ -859,7 +856,7 @@ def sweep_candidate_count(
     if not flags:
         return len(selected)
     return sum(
-        len(compile_seam.generate_flag_combinations(tier=tier, profile=name)) * define_factor
+        compile_seam.count_flag_combinations(tier=tier, profile=name) * define_factor
         for name in selected
     )
 
