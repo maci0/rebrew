@@ -1234,9 +1234,41 @@ def _code_only(source: str) -> str:
     return _RE_CODE_ONLY_BLANK.sub(" ", source)
 
 
+_RE_DOUBLED_PAIR = re.compile(r"\b([A-Za-z]+)\s++\1\b")
+_DOUBLED_TYPE_KEYWORDS = frozenset(
+    {
+        "BOOL",
+        "int",
+        "DWORD",
+        "HANDLE",
+        "LPVOID",
+        "void",
+        "char",
+        "short",
+        "float",
+        "double",
+        "unsigned",
+        "signed",
+        "const",
+        "volatile",
+        "register",
+        "UINT",
+        "ULONG",
+        "BYTE",
+        "WORD",
+    }
+)
+
+
 def _doubled_type_keyword(code: str) -> bool:
     """True for a type keyword written twice in a row (``int int``), except ``long long``."""
-    return _RE_DOUBLED_TYPE.search(code) is not None
+    for m in _RE_DOUBLED_PAIR.finditer(code):
+        word = m.group(1)
+        if word in _DOUBLED_TYPE_KEYWORDS:
+            return True
+        if word == "long" and "long" in code[m.end() : m.end() + 12]:
+            return _RE_DOUBLED_TYPE.search(code) is not None
+    return False
 
 
 @lru_cache(maxsize=256)
@@ -1316,7 +1348,8 @@ def _quick_validate_ast_checks(source: str) -> bool:
     prune_exprs = "({" not in source
     containers = _VALIDATE_STMT_CONTAINERS
     has_colon = ":" in source
-    for child in tree.root_node.named_children:
+    root = tree.root_node
+    for child in root.named_children:
         if child.type != "function_definition":
             continue
         labels: set[bytes] | None = set() if has_colon else None

@@ -357,12 +357,17 @@ class LazyQuery:
             if len(req) == 1:
                 if req[0] not in source:
                     return False
-            elif not all(tok in source for tok in req):
-                return False
+            else:
+                for tok in req:
+                    if tok not in source:
+                        return False
         any_of = self._any_of
         if any_of:
             for group in any_of:
-                if not any(tok in source for tok in group):
+                for tok in group:
+                    if tok in source:
+                        break
+                else:
                     return False
         return True
 
