@@ -21,7 +21,7 @@ defaults to C89-safe block comments ([other styles](CONFIG.md#address-comment-sy
 
 `rebrew source register [SOURCES]... --dry-run` previews identities recovered from
 these addresses; without `--dry-run` it records them, validating the whole
-selection before writing and preserving existing fields. With no SOURCE it
+selection before writing and preserving existing fields. Without SOURCES it
 scans configured sources and headers. `--support "reason"` with one source
 records its target-scoped support purpose in `rebrew-functions.toml` under `[source.files]`.
 
@@ -111,7 +111,10 @@ source comments or rewrites obsolete blocks.
 
 ### Assembly warnings
 
-W020 checks each selected-target definition using `__asm` or `_emit`. It accepts
+W020 checks each selected-target definition using `__asm` or `_emit`. It skips
+assembly that `#if` removes for the target, judged by the targets' `defines`: a
+name only other targets define is undefined, and a condition on any other macro
+keeps its branches. It accepts
 a blocker on that definition or current evidence from
 `rebrew source document-assembly`. A byte match alone does not document provenance.
 

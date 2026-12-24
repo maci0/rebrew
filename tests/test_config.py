@@ -1219,6 +1219,22 @@ defines = ["V1"]
         assert cfg.defines == ["V1"]
         assert cfg.shared_dir == root / "src" / "shared"
 
+    def test_all_defines_names_every_targets_defines(self, tmp_path: Path) -> None:
+        toml = """\
+[project]
+default_target = "main"
+
+[targets.main]
+binary = "test.exe"
+defines = ["V1"]
+
+[targets.other]
+binary = "test.exe"
+defines = ["V1", "V2=3"]
+"""
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert (cfg.defines, cfg.all_defines) == (["V1"], {"V1", "V2"})
+
     def test_legacy_target_cflags_presets_rejected_as_unrecognized(self, tmp_path: Path) -> None:
         """Legacy [targets.X.cflags_presets] fallback was removed; warn as unrecognized."""
         toml = """\

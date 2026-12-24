@@ -595,6 +595,10 @@ class ProjectConfig:
     # flag a LIBRARY row another target links (D3DX8 on the TL client). ---
     all_library_modules: set[str] = field(default_factory=set)
 
+    # --- Names in ANY target's ``defines``: one that this target lacks is an
+    # edition switch it compiles without. ---
+    all_defines: set[str] = field(default_factory=set)
+
     # --- Linker settings for byte-identical reconstruction ([link]) ---
     link: LinkConfig = field(default_factory=LinkConfig)
 
@@ -920,6 +924,7 @@ class ProjectConfig:
             "r2_bogus_vas": list(self.r2_bogus_vas),
             "target_modules": sorted(self.target_modules),
             "all_library_modules": sorted(self.all_library_modules),
+            "all_defines": sorted(self.all_defines),
             "link": {
                 "file_align": self.link.file_align,
                 "stack_reserve": self.link.stack_reserve,
@@ -1627,9 +1632,14 @@ def load_config(
     # Every target's external libraries and library_modules: a LIBRARY row
     # belongs to whichever target links the archive.
     all_library_modules: set[str] = set()
-    for _t in targets_dict.values():
+    all_defines: set[str] = set()
+    for _name, _t in targets_dict.items():
         if not isinstance(_t, dict):
             continue
+        all_defines.update(
+            define.partition("=")[0]
+            for define in parse_defines(_t.get("defines"), f"targets.{_name}.defines")
+        )
         if "library_modules" in _t:
             all_library_modules.update(parse_str_list(_t["library_modules"], "library_modules"))
             all_library_modules.discard("")
@@ -1841,6 +1851,7 @@ def load_config(
         all_targets=all_target_names,
         target_modules=set(modules_by_target.values()),
         all_library_modules=all_library_modules,
+        all_defines=all_defines,
         # lint configuration — validated enums; unknown keys warn like other sections
         **(load_lint_settings(project_raw) if "lint" in project_raw else {}),
     )

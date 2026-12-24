@@ -1,13 +1,14 @@
 """Same-coordinate structural views for conditional C brace fragments.
 
-This does not evaluate macros. It selects structurally equivalent branches for
-AST parsing, and supplies each alternative so inventories retain source facts.
+The views do not evaluate macros. They select structurally equivalent branches for
+AST parsing, and supply each alternative so inventories retain source facts.
+``inactive_spans`` alone evaluates conditions, over macros its caller names.
 """
 
 import re
 import threading
 from dataclasses import dataclass, field
-lazy from collections.abc import Iterator
+lazy from collections.abc import Collection, Iterator, Mapping
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.MULTILINE)
 _COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.MULTILINE)
@@ -133,6 +134,150 @@ def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int,
     result_dirs = tuple(directives)
     _LEXICAL_VIEW_LOCAL.__dict__[caller] = (raw, result_lex, result_dirs)
     return result_lex, result_dirs
+
+
+_CONDITION_COMMENT = re.compile(rb"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_CONDITION_TOKEN = re.compile(
+    rb"\s*(?:(?P<name>[A-Za-z_]\w*)|(?P<number>(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*))[uUlL]*(?!\w)"
+    rb"|(?P<op>&&|\|\||!(?!=)|[()]))"
+)
+
+
+#: Condition values, ordered so that ``&&`` is min, ``||`` is max and ``!`` is 2 - x.
+_NO, _UNKNOWN, _YES = range(3)
+
+
+def _condition_value(
+    condition: bytes, defines: Mapping[str, str], undefined: Collection[str]
+) -> int:
+    """Value of an ``#if`` condition: ``_NO``, ``_YES`` or ``_UNKNOWN``.
+
+    Reads ``defined``, names, integers, ``!``, ``&&``, ``||`` and parentheses;
+    any other token leaves the whole condition unknown.
+    """
+    tokens: list[tuple[str, str]] = []
+    condition = condition.strip()
+    at = 0
+    while at < len(condition):
+        match = _CONDITION_TOKEN.match(condition, at)
+        if match is None or match.lastgroup is None:
+            return _UNKNOWN
+        tokens.append((match.lastgroup, match[match.lastgroup].decode("ascii")))
+        at = match.end()
+    tokens.reverse()
+
+    def take(text: str) -> bool:
+        if tokens and tokens[-1][1] == text:
+            tokens.pop()
+            return True
+        return False
+
+    def expect(kind: str, text: str = "") -> str:
+        if not tokens or tokens[-1][0] != kind or (text and tokens[-1][1] != text):
+            raise ValueError("unsupported condition")
+        return tokens.pop()[1]
+
+    def integer(text: str) -> int:
+        return _YES if text.strip("0xX") else _NO
+
+    def unary() -> int:
+        if take("!"):
+            return _YES - unary()
+        if take("("):
+            value = either()
+            expect("op", ")")
+            return value
+        if take("defined"):
+            enclosed = take("(")
+            name = expect("name")
+            if enclosed:
+                expect("op", ")")
+            return _YES if name in defines else _NO if name in undefined else _UNKNOWN
+        if tokens and tokens[-1][0] == "number":
+            return integer(tokens.pop()[1])
+        name = expect("name")
+        if name in defines:
+            literal = _CONDITION_TOKEN.fullmatch(defines[name].encode())
+            if literal is None or literal["number"] is None:
+                return _UNKNOWN
+            return integer(literal["number"].decode("ascii"))
+        return _NO if name in undefined else _UNKNOWN
+
+    def both() -> int:
+        value = unary()
+        while take("&&"):
+            value = min(value, unary())
+        return value
+
+    def either() -> int:
+        value = both()
+        while take("||"):
+            value = max(value, both())
+        return value
+
+    try:
+        value = either()
+    except ValueError, RecursionError:
+        return _UNKNOWN
+    return _UNKNOWN if tokens else value
+
+
+def inactive_spans(
+    raw: bytes, defines: Mapping[str, str], undefined: Collection[str]
+) -> list[tuple[int, int]]:
+    """Half-open spans of *raw* that a compile with *defines* certainly skips.
+
+    *undefined* names macros the compile lacks. A macro in neither, or one that
+    *raw* defines or undefines itself, is unknown and keeps its branches.
+    """
+    if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
+        return []
+    _lexical, directives = _lexical_view(raw, "conditional")
+    parts = [
+        (
+            start,
+            end,
+            kind,
+            _CONDITION_COMMENT.sub(
+                b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+            )
+            .partition(kind)[2]
+            .strip(),
+        )
+        for start, end, kind in directives
+    ]
+    changed = {
+        match[0].decode("ascii")
+        for _, _, kind, rest in parts
+        if kind in {b"define", b"undef"} and (match := re.match(rb"[A-Za-z_]\w*", rest))
+    }
+    defines = {name: value for name, value in defines.items() if name not in changed}
+    undefined = {name for name in undefined if name not in changed and name not in defines}
+    spans: list[tuple[int, int]] = []
+    # Per open conditional: an enclosing branch is skipped, some earlier branch
+    # is certainly taken, and where this branch starts if it is skipped.
+    stack: list[tuple[bool, bool, int | None]] = []
+    for start, end, kind, rest in parts:
+        if kind in {b"if", b"ifdef", b"ifndef"}:
+            skipped = bool(stack) and (stack[-1][0] or stack[-1][2] is not None)
+            taken = False
+        elif kind in {b"elif", b"else", b"endif"} and stack:
+            skipped, taken, opened = stack.pop()
+            if opened is not None and not skipped:
+                spans.append((opened, start))
+            if kind == b"endif":
+                continue
+        else:
+            continue
+        value = _YES
+        if kind == b"ifdef":
+            value = _condition_value(b"defined " + rest, defines, undefined)
+        elif kind == b"ifndef":
+            value = _condition_value(b"!defined " + rest, defines, undefined)
+        elif kind != b"else":
+            value = _condition_value(rest, defines, undefined)
+        stack.append((skipped, taken or value == _YES, end if taken or value == _NO else None))
+    return spans
 
 
 def top_level_blocks(raw: bytes) -> list[tuple[int, int]]:
