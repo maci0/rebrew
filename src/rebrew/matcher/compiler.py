@@ -109,6 +109,52 @@ _DEFAULT_SYMBOL_SIZE = 1000
 
 # Warn when flag sweep produces more than this many combinations
 _MAX_SWEEP_COMBOS = 100_000
+MAX_DEFINE_MATRIX_SIZE = 6
+
+
+def parse_define_matrix(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """Parse and validate macro names for ``--define-matrix`` (max 6 unique defines).
+
+    Accepts a comma-separated string or a sequence of macro names (with or
+    without a leading ``-D``/``/D`` prefix) and preserves input order.
+    """
+    if not raw:
+        return []
+    parts = raw.split(",") if isinstance(raw, str) else list(raw)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for part in parts:
+        token = str(part).strip()
+        if not token:
+            continue
+        cleaned = token[2:] if token.startswith(("-D", "/D")) else token
+        if not cleaned or any(ch.isspace() for ch in cleaned):
+            raise ValueError(f"Invalid macro name in --define-matrix: {token!r}")
+        if cleaned not in seen:
+            seen.add(cleaned)
+            unique.append(cleaned)
+    if len(unique) > MAX_DEFINE_MATRIX_SIZE:
+        raise ValueError(
+            f"--define-matrix supports at most {MAX_DEFINE_MATRIX_SIZE} defines "
+            f"({1 << MAX_DEFINE_MATRIX_SIZE} subsets), got {len(unique)}"
+        )
+    return unique
+
+
+def expand_define_matrix(
+    defines: str | list[str] | tuple[str, ...] | None, *, posix_style: bool = True
+) -> list[str]:
+    """Return all ``2^N`` ``-D`` (or ``/D``) subset flag strings for *defines*."""
+    names = parse_define_matrix(defines)
+    if not names:
+        return [""]
+    prefix = "-D" if posix_style else "/D"
+    subsets: list[str] = []
+    for r in range(len(names) + 1):
+        for combo in itertools.combinations(names, r):
+            subsets.append(" ".join(f"{prefix}{name}" for name in combo))
+    return subsets
+
 
 # Pre-compiled regex for MAP file symbol parsing
 _MAP_SYM_RE = re.compile(r"^\s*\d+:[0-9a-fA-F]+\s+\S+\s+([0-9a-fA-F]+)", re.MULTILINE)
@@ -1579,6 +1625,7 @@ def flag_sweep(
     section_va: int | None = None,
     name_to_va: dict[str, int] | None = None,
     iat_region: frozenset[int] | None = None,
+    define_matrix: str | list[str] | tuple[str, ...] | None = None,
 ) -> list[tuple[float, str]]:
     """Sweep compiler flags to find the best match.
 
@@ -1616,6 +1663,8 @@ def flag_sweep(
         name_to_va: Optional prebuilt symbol catalog mapping symbol names to VAs
             (avoids rebuilding the reversed-tree catalog per stub in batch sweeps).
         iat_region: Optional prebuilt IAT VA set paired with *name_to_va*.
+        define_matrix: Optional comma-separated macro names (or sequence) to
+            expand into all ``2^N`` ``-D``/``/D`` subsets combined with *tier*.
 
     """
     from concurrent.futures import FIRST_COMPLETED, wait
@@ -1623,10 +1672,9 @@ def flag_sweep(
     from .scoring import precompute_target, score_candidate
 
     now = clock if clock is not None else time.monotonic
+    use_posix = bool(posix_style or profile_flags_style(profile) == "posix")
 
-    if (
-        posix_style or profile_flags_style(profile) == "posix"
-    ) and profile not in _flag_set_snapshot()[1]:
+    if use_posix and profile not in _flag_set_snapshot()[1]:
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         spec = TOOLCHAINS.get(profile)
@@ -1644,6 +1692,11 @@ def flag_sweep(
             )
 
     combos = generate_flag_combinations(tier=tier, profile=profile)
+    define_subsets = expand_define_matrix(define_matrix, posix_style=use_posix)
+    if len(define_subsets) > 1:
+        combos = [
+            f"{df} {fl}".strip() for df in define_subsets for fl in combos
+        ]
     log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
 
     # CLI -j bypasses config's positive_int validation (`match flags -j 0`), and
