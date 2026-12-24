@@ -5474,6 +5474,8 @@ because the addresses come from the image. Findings (exit 1):
 | `split` | Another symbol stands for the variable and has its own storage. |
 | `neighbour` | The code reaches the variable from another variable's symbol plus an offset, and the link puts the two at another distance. |
 | `bound` | A loop over one variable ends at the address of another (an ordered compare with an immediate), and the link puts the two at another distance. |
+| `content` | The data there differs, for example a table with too few values in C. |
+| `code` | The stored status is RELOC or EXACT, but the linked code of the function differs, for example because the build uses another loader (`REBREW_RUNNER`) than `test` and `verify`. |
 
 `expected` is the address of the variable's own symbol, else the place most
 operands use. For a variable in `.rdata`, a place with the target's value wins.
@@ -5481,13 +5483,25 @@ An operand may use any copy of such a constant that has this value
 (`constant_copies`). A loop end written from the loop's own symbol and an index
 base before the table are no findings.
 
+`content` compares the width of a plain access, and the text at an address that
+starts one. An index or another address is compared up to the next data address
+in native code. A reference inside the same linked symbol does not end the
+comparison, nor does the size of a data row, which can be too small. Pointers
+are equal when they lead to the same function or variable, to functions with
+equal bytes, or to equal texts. Up to 15 zero bytes of padding are ignored. A
+finding shows the first dword that differs (`difference`, `native_bytes`,
+`built_bytes`). It can be the next variable: accept it after a review. Behind a
+variable of a linked library, differences are only counted when the code takes
+its address (`behind_library_data`). Operands with another finding are not
+compared.
+
 Data metadata supplies names and extents: a row that is too small gives false
 findings, one that is too large hides faults, so each finding shows
 `variable_size` (0: unknown). Accept a reviewed finding with
 [`accepted_operands`](CONFIG.md#accepted-operands). JSON adds `accepted`,
 `unused_accepted` and `skipped` (functions not compared, by reason). No
-comparable function is an error (exit 2). Compiler literals, code addresses and
-pointers in initialized data are outside this check: see
+comparable function is an error (exit 2). Code addresses and pointers in data
+that no matched function reaches are outside this check: see
 [`rebrew data audit-literals`](#rebrew-data-audit-literals),
 [`check_known_bindings`](CONFIG.md#known-operand-bindings) and `verify --data`.
 

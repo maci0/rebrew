@@ -11,8 +11,13 @@ in the link:
 - ``bound``: a loop over one variable ends at the address of another, and the
   link puts the two at another distance.
 
-Data metadata supplies the variables and their extents. Compiler literals,
-imports, code addresses and object-local labels are outside this check.
+The data there must be the same too (``content``,
+:mod:`rebrew.verify.operand_content`), and a function with a stored RELOC or
+EXACT must have the target's code in the link (``code``).
+
+Data metadata supplies the variables and their extents. Imports, code addresses
+and object-local labels are outside this check, and compiler literals take part
+in the content check only.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -28,8 +33,8 @@ lazy from typing import Any
 lazy from rebrew.binary.analysis import capstone_for
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.data.layout import data_symbol_size, link_objects, link_objects_in
-lazy from rebrew.data.ownership import LinkSymbol, cached_parse_link_map, is_compiler_literal
-lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_at_va
+lazy from rebrew.data.ownership import LinkSymbol, is_compiler_literal
+lazy from rebrew.formats.binary_loader import extract_bytes_at_va, section_at_va
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.metadata.functions import load_metadata
@@ -41,7 +46,7 @@ _ORDERED_JUMPS = frozenset({"ja", "jae", "jb", "jbe", "jg", "jge", "jl", "jle"})
 _FLAG_NEUTRAL = frozenset({"lea", "mov", "movsx", "movzx", "nop", "pop", "push"})
 _JUMP_WINDOW = 4
 # Alignment padding between a table and the next variable.
-_MAX_PADDING = 15
+MAX_PADDING = 15
 _REGISTER_BASE = re.compile(r"\[[^\]]*\be(?:[a-d]x|[sd]i|[sb]p)\b")
 
 
@@ -75,6 +80,7 @@ class Operand:
     immediate: bool = False
     indexed: bool = False
     ordered: bool = False
+    literal: bool = False
 
     @property
     def base(self) -> int:
@@ -162,8 +168,7 @@ def function_operands(
         for reloc in function.relocs
         if reloc.type == _DIR32
         and reloc.symbol not in function.local_symbols
-        and not is_compiler_literal(reloc.symbol)
-        and not reloc.symbol.startswith(("$SG", "__imp_"))
+        and not reloc.symbol.startswith("__imp_")
     ]
     if not selected:
         return []
@@ -193,6 +198,7 @@ def function_operands(
                 immediate=immediate,
                 indexed=not immediate and _REGISTER_BASE.search(text) is not None,
                 ordered=ordered and immediate,
+                literal=is_compiler_literal(reloc.symbol) or reloc.symbol.startswith("$SG"),
             )
         )
     return operands
@@ -247,7 +253,7 @@ def _loop_edges(
             (start, table)
             for start, table in starts
             if table.end <= operand.native
-            and operand.native - start.native <= table.size + _MAX_PADDING
+            and operand.native - start.native <= table.size + MAX_PADDING
         ]
         if not tables:
             continue
@@ -274,7 +280,8 @@ def compare_operands(
     index = VariableIndex(variables)
     by_function: dict[int, list[Operand]] = defaultdict(list)
     for operand in operands:
-        by_function[operand.function_va].append(operand)
+        if not operand.literal:
+            by_function[operand.function_va].append(operand)
     raw: list[tuple[str, Variable, Operand, int]] = []
     groups: dict[Variable, list[Operand]] = defaultdict(list)
     for siblings in by_function.values():
@@ -389,14 +396,42 @@ def _function_address(rows: Sequence[LinkSymbol], obj: Path) -> int | None:
     return addresses.pop() if len(addresses) == 1 else None
 
 
+@dataclass
+class CollectedOperands:
+    """Data operands of the functions whose linked code agrees with the target.
+
+    ``skipped`` counts the other functions by reason. ``code`` holds a finding
+    for each of them whose stored status claims a match.
+    """
+
+    operands: list[Operand] = field(default_factory=list)
+    compared: set[int] = field(default_factory=set)
+    skipped: Counter[str] = field(default_factory=Counter)
+    code: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _code_finding(va: int, row: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "kind": "code",
+        "symbol": str(row["symbol"]),
+        "variable": str(row.get("name") or row["symbol"]),
+        "variable_va": f"0x{va:08x}",
+        "variable_size": row["size"],
+        "count": 1,
+        "status": row["status"],
+        "reason": reason,
+        "operands": [],
+    }
+
+
 def collect_operands(
     cfg: ProjectConfig,
     image: Path,
     symbols: Sequence[LinkSymbol],
     target: BinaryInfo,
     built: BinaryInfo,
-) -> tuple[list[Operand], int, dict[str, int]]:
-    """Return ``(operands, functions compared, skipped functions by reason)``.
+) -> CollectedOperands:
+    """Read the data operands of every function that matches in the link.
 
     A function counts only when its object, the target and the image hold the
     same code outside relocated fields, so stored verdicts are not trusted and
@@ -408,9 +443,8 @@ def collect_operands(
         if symbol.is_function:
             functions[symbol.name].append(symbol)
     module = target_module(cfg)
-    operands: list[Operand] = []
-    compared = 0
-    skipped: Counter[str] = Counter()
+    result = CollectedOperands()
+    skipped = result.skipped
     raw_objects: dict[Path, bytes] = {}
     rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for (row_module, va), row in rows.items():
@@ -425,24 +459,29 @@ def collect_operands(
         if placed is None:
             skipped["not in the link map"] += 1
             continue
+        claimed = row.get("status") in {"RELOC", "EXACT"}
         try:
             if obj not in raw_objects:
                 raw_objects[obj] = obj.read_bytes()
             function = object_function(raw_objects[obj], str(symbol), size)
             native = native_span(target, va, size)
             linked = native_span(built, placed, size)
-        except OSError, ValueError:
+        except (OSError, ValueError) as exc:
             skipped["unreadable extent"] += 1
+            if claimed:
+                result.code.append(_code_finding(va, row, str(exc)))
             continue
         code = _masked(function.code, function)
         if code != _masked(native, function):
             skipped["does not match the target"] += 1
+            if claimed:
+                result.code.append(_code_finding(va, row, "other code than the target"))
             continue
         if code != _masked(linked, function):
             skipped["object differs from the image"] += 1
             continue
-        compared += 1
-        operands += function_operands(
+        result.compared.add(va)
+        result.operands += function_operands(
             function,
             name=str(row.get("name") or symbol),
             va=va,
@@ -450,7 +489,7 @@ def collect_operands(
             built=linked,
             info=target,
         )
-    return operands, compared, dict(sorted(skipped.items()))
+    return result
 
 
 def _loaded_bytes(info: BinaryInfo, va: int, size: int) -> bytes | None:
@@ -459,46 +498,12 @@ def _loaded_bytes(info: BinaryInfo, va: int, size: int) -> bytes | None:
     return None if raw is None else raw.ljust(size, b"\0")
 
 
-def _equal_constant(target: BinaryInfo, built: BinaryInfo, variable: Variable, delta: int) -> bool:
+def equal_constant_at(
+    target: BinaryInfo, built: BinaryInfo, variable: Variable, delta: int
+) -> bool:
     """Whether *built* holds the value of a read-only *variable* at distance *delta*."""
     section = section_at_va(target, variable.va)
     if not variable.size or section is None or section.name != ".rdata":
         return False
     value = _loaded_bytes(target, variable.va, variable.size)
     return value is not None and value == _loaded_bytes(built, variable.va + delta, variable.size)
-
-
-def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str, Any]:
-    """Compare the data operands of every matched function of *image* with the target."""
-    link_map = image.with_suffix(".map")
-    if not link_map.is_file():
-        raise ValueError(f"operand placement needs the link map {link_map}")
-    target, built = load_binary(Path(cfg.target_binary)), load_binary(image)
-    if target.format != "pe" or target.arch != "x86_32":
-        raise ValueError("operand placement requires an x86_32 PE target")
-    symbols = cached_parse_link_map(link_map, image=image)[0]
-    operands, compared, skipped = collect_operands(cfg, image, symbols, target, built)
-    if not compared:
-        reasons = ", ".join(f"{count} {reason}" for reason, count in skipped.items())
-        raise ValueError(f"no matched function to compare ({reasons or 'no rows'})")
-    addresses: dict[str, set[int]] = defaultdict(set)
-    for symbol in symbols:
-        if not symbol.is_function:
-            addresses[symbol.name].add(symbol.va)
-    findings, variables, copies = compare_operands(
-        operands,
-        target_variables(metadata, target_module(cfg), arch=cfg.arch),
-        {name: next(iter(found)) for name, found in addresses.items() if len(found) == 1},
-        lambda variable, delta: _equal_constant(target, built, variable, delta),
-    )
-    remaining, allowed, unused = apply_accepted(findings, cfg.accepted_operands)
-    return {
-        "functions": compared,
-        "operands": len(operands),
-        "variables": variables,
-        "constant_copies": copies,
-        "findings": remaining,
-        "accepted": allowed,
-        "unused_accepted": unused,
-        "skipped": skipped,
-    }

@@ -275,12 +275,19 @@ class TestDecoding:
         assert (pushed.immediate, pushed.indexed) == (True, False)
 
     def test_other_operands_are_left_out(self) -> None:
-        """Literals, imports, local labels and code addresses have their own checks."""
-        names = ["??_C@_03HASH@abc?$AA@", "$SG12", "__real@4@00000000000000000000"]
-        names += ["__imp__Sleep@4", "$L1"]
+        """Imports, local labels and code addresses have their own checks."""
+        names = ["__imp__Sleep@4", "$L1"]
         code = (b"\x68" + struct.pack("<I", 0x5040)) * len(names) + b"\x68\x10\x10\x00\x00"
         relocs = [(5 * index + 1, name) for index, name in enumerate([*names, "_callback"])]
         assert self._operands(code, relocs) == []
+
+    def test_literals_are_marked(self) -> None:
+        """They have no variable, so only their content is compared."""
+        names = ["??_C@_03HASH@abc?$AA@", "$SG12", "__real@4@00000000000000000000"]
+        code = (b"\x68" + struct.pack("<I", 0x5040)) * len(names)
+        operands = self._operands(code, [(5 * i + 1, name) for i, name in enumerate(names)])
+        assert [(row.symbol, row.literal) for row in operands] == [(name, True) for name in names]
+        assert compare_operands(operands, [], {}, lambda _variable, _delta: False) == ([], 0, 0)
 
 
 class TestAccepted:
@@ -451,9 +458,26 @@ class TestCommand:
     def test_constant_with_another_value(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """No other place holds 0.5, so the only operand of ``half`` agrees with itself."""
+        """No other place holds 0.5, so the only operand of ``half`` is in place."""
         result = _run(_project(tmp_path, config=ACCEPTED, half=0.25), monkeypatch, "--json")
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 1, result.output
+        (finding,) = cli_payload(result)["findings"]
+        assert (finding["kind"], finding["variable"]) == ("content", "half")
+        assert finding["native_bytes"].startswith(struct.pack("<f", 0.5).hex())
+        assert finding["built_bytes"].startswith(struct.pack("<f", 0.25).hex())
+
+    @pytest.mark.parametrize(("status", "code"), [("RELOC", 1), ("NEAR_MATCHING", 2)])
+    def test_stored_match_with_other_linked_code(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, code: int
+    ) -> None:
+        """The build can use another compiler run than the one that gave the verdict."""
+        root = _project(tmp_path)
+        store = root / "rebrew-functions.toml"
+        write_store_fixture(store, store.read_text() + f'status = "{status}"\n')
+        _image(root / "game.exe", bytes(20), bytes(8))
+        result = _run(root, monkeypatch)
+        assert result.exit_code == code, result.output
+        assert ("stored RELOC: other code than the target" in result.output) == (code == 1)
 
     def test_paging(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = _run(_project(tmp_path), monkeypatch, "--json", "--offset", "1")
