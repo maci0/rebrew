@@ -279,6 +279,20 @@ _X86_SUPER_CHUNK_RE = re.compile(
     _X86_NON_TERM_PAT + rb"*[\x70-\x7f]\x02" + _X86_NT2_PAT + rb"|" + _X86_CHUNK_RE.pattern,
     re.DOTALL,
 )
+#: C-regex collapsing consecutive identical fast-path x86-32 super-chunks into one match.
+#: Possessive quantifiers avoid re-scanning ``_X86_NON_TERM_PAT`` across disjoint alternatives.
+_X86_SUPER_RUN_RE = re.compile(
+    rb"("
+    + _X86_NON_TERM_PAT
+    + rb"*+(?:[\x70-\x7f]\x02"
+    + _X86_NT2_PAT
+    + rb"|"
+    + _X86_TERM_PAT
+    + rb"))\1*|"
+    + _X86_NON_TERM_PAT
+    + rb"++\Z",
+    re.DOTALL,
+)
 
 #: Bounded cache of pure chunk geometry: ``chunk_bytes -> (clen, rel_target, tkind, bounds)``.
 _CHUNK_INFO_CACHE: dict[bytes, tuple[int, int | None, int, frozenset[int]]] = {}
@@ -301,6 +315,259 @@ _IDENTITY_LIST_CACHE_MAX = 64
 #: Packed-int edge bit shift (``(src << _EDGE_SHIFT) | dst``) for O(1) tuple-free edge lookup.
 _EDGE_SHIFT = 20
 _EDGE_MAX_BLOCKS = 1 << _EDGE_SHIFT
+
+
+class _PackedEdgeRuns:
+    """Deferred packed edge collection keeping contiguous ``jcc +2`` diamond runs unexpanded.
+
+    Each entry ``(start, count)`` in ``runs`` represents ``count`` consecutive interior
+    diamonds at ``bi = start, start + 2, ..., start + 2 * (count - 1)``, contributing
+    ``(bi, bi + 1)``, ``(bi, bi + 2)``, and ``(bi + 1, bi + 2)``.  All diamond runs are
+    strictly ascending, non-overlapping, and disjoint from ``singles``.
+    """
+
+    __slots__ = ("_expanded", "runs", "singles", "total_len")
+
+    def __init__(
+        self,
+        singles: list[int],
+        runs: list[tuple[int, int]],
+        total_len: int,
+    ) -> None:
+        self.singles = singles
+        self.runs = runs
+        self.total_len = total_len
+        self._expanded: list[int] | None = None
+
+    def __len__(self) -> int:
+        return self.total_len
+
+    def expand(self) -> list[int]:
+        """Materialize all packed ``(src << _EDGE_SHIFT) | dst`` ints once."""
+        out = self._expanded
+        if out is not None:
+            return out
+        out = list(self.singles)
+        extend = out.extend
+        shift = _EDGE_SHIFT
+        edge_step = (2 << shift) | 2
+        one_shift = 1 << shift
+        for bi_start, run_k in self.runs:
+            base_e = (bi_start << shift) | bi_start
+            span_e = run_k * edge_step
+            extend(range(base_e + 1, base_e + 1 + span_e, edge_step))
+            extend(range(base_e + 2, base_e + 2 + span_e, edge_step))
+            extend(range(base_e + one_shift + 2, base_e + one_shift + 2 + span_e, edge_step))
+        self._expanded = out
+        return out
+
+
+def _edge_in_diamond_runs(e: int, runs: list[tuple[int, int]]) -> bool:
+    """Return True if packed edge *e* belongs to any diamond run in sorted *runs*."""
+    shift = _EDGE_SHIFT
+    src = e >> shift
+    dst = e & ((1 << shift) - 1)
+    diff = dst - src
+    if diff not in {1, 2}:
+        return False
+    for rs, rk in runs:
+        if src < rs:
+            return False
+        if src < rs + (rk << 1):
+            return diff == 1 or ((src & 1) == (rs & 1))
+    return False
+
+
+def _count_identity_edge_matches_runs(te: _PackedEdgeRuns, ce: _PackedEdgeRuns) -> int:
+    """Exact identity-mapping edge intersection count without expanding diamond runs."""
+    t_runs = te.runs
+    c_runs = ce.runs
+    matched = 0
+    i = 0
+    j = 0
+    nt = len(t_runs)
+    nc = len(c_runs)
+    while i < nt and j < nc:
+        ts, tk = t_runs[i]
+        cs, ck = c_runs[j]
+        te_end = ts + (tk << 1)
+        ce_end = cs + (ck << 1)
+        lo = max(cs, ts)
+        hi = min(ce_end, te_end)
+        if lo < hi:
+            # Step-1 edges (x, x + 1) exist for every x in [s, end).
+            matched += hi - lo
+            # Step-2 skip edges (x, x + 2) exist only when both runs share parity.
+            if (ts & 1) == (cs & 1):
+                matched += (hi - lo) >> 1
+        if te_end <= ce_end:
+            i += 1
+        else:
+            j += 1
+    t_singles = te.singles
+    c_singles = ce.singles
+    if t_singles and c_runs:
+        for e in t_singles:
+            if _edge_in_diamond_runs(e, c_runs):
+                matched += 1
+    if c_singles and t_runs:
+        for e in c_singles:
+            if _edge_in_diamond_runs(e, t_runs):
+                matched += 1
+    if t_singles and c_singles:
+        if len(t_singles) <= len(c_singles):
+            c_set = set(c_singles)
+            for e in t_singles:
+                if e in c_set:
+                    matched += 1
+        else:
+            t_set = set(t_singles)
+            for e in c_singles:
+                if e in t_set:
+                    matched += 1
+    return matched
+
+
+def _count_mapped_edge_matches_runs(
+    te: _PackedEdgeRuns,
+    ce: _PackedEdgeRuns,
+    match_arr: list[int],
+    all_matched: bool,
+) -> int:
+    """Exact mapped edge intersection count without expanding diamond runs into full sets."""
+    t_runs = te.runs
+    c_runs = ce.runs
+    t_singles = te.singles
+    c_singles = ce.singles
+    c_singles_set: set[int] = set(c_singles)
+    has_cs = bool(c_singles_set)
+    shift = _EDGE_SHIFT
+    mask = (1 << shift) - 1
+    n_cr = len(c_runs)
+    matched = 0
+
+    if n_cr == 2:
+        r0s, r0k = c_runs[0]
+        r0e = r0s + (r0k << 1)
+        r0p = r0s & 1
+        r1s, r1k = c_runs[1]
+        r1e = r1s + (r1k << 1)
+        r1p = r1s & 1
+        for ts, tk in t_runs:
+            te_end = ts + (tk << 1)
+            ma = match_arr[ts]
+            for bi in range(ts, te_end, 2):
+                mb = match_arr[bi + 1]
+                mc = match_arr[bi + 2]
+                if ma >= 0:
+                    if mb == ma + 1:
+                        if (
+                            r0s <= ma < r0e
+                            or r1s <= ma < r1e
+                            or (has_cs and ((ma << shift) | mb) in c_singles_set)
+                        ):
+                            matched += 1
+                    elif has_cs and mb >= 0 and ((ma << shift) | mb) in c_singles_set:
+                        matched += 1
+                    if mc == ma + 2:
+                        if (
+                            (r0s <= ma < r0e and (ma & 1) == r0p)
+                            or (r1s <= ma < r1e and (ma & 1) == r1p)
+                            or (has_cs and ((ma << shift) | mc) in c_singles_set)
+                        ):
+                            matched += 1
+                    elif has_cs and mc >= 0 and ((ma << shift) | mc) in c_singles_set:
+                        matched += 1
+                if mb >= 0:
+                    if mc == mb + 1:
+                        if (
+                            r0s <= mb < r0e
+                            or r1s <= mb < r1e
+                            or (has_cs and ((mb << shift) | mc) in c_singles_set)
+                        ):
+                            matched += 1
+                    elif has_cs and mc >= 0 and ((mb << shift) | mc) in c_singles_set:
+                        matched += 1
+                ma = mc
+        for e in t_singles:
+            ma = match_arr[e >> shift]
+            if ma >= 0:
+                mb = match_arr[e & mask]
+                if mb >= 0:
+                    diff = mb - ma
+                    if (
+                        (diff == 1 and (r0s <= ma < r0e or r1s <= ma < r1e))
+                        or (
+                            diff == 2
+                            and (
+                                (r0s <= ma < r0e and (ma & 1) == r0p)
+                                or (r1s <= ma < r1e and (ma & 1) == r1p)
+                            )
+                        )
+                        or (has_cs and ((ma << shift) | mb) in c_singles_set)
+                    ):
+                        matched += 1
+        return matched
+
+    if n_cr == 1:
+        r0s, r0k = c_runs[0]
+        r0e = r0s + (r0k << 1)
+        r0p = r0s & 1
+        for ts, tk in t_runs:
+            te_end = ts + (tk << 1)
+            ma = match_arr[ts]
+            for bi in range(ts, te_end, 2):
+                mb = match_arr[bi + 1]
+                mc = match_arr[bi + 2]
+                if ma >= 0:
+                    if mb == ma + 1:
+                        if r0s <= ma < r0e or (has_cs and ((ma << shift) | mb) in c_singles_set):
+                            matched += 1
+                    elif has_cs and mb >= 0 and ((ma << shift) | mb) in c_singles_set:
+                        matched += 1
+                    if mc == ma + 2:
+                        if (r0s <= ma < r0e and (ma & 1) == r0p) or (
+                            has_cs and ((ma << shift) | mc) in c_singles_set
+                        ):
+                            matched += 1
+                    elif has_cs and mc >= 0 and ((ma << shift) | mc) in c_singles_set:
+                        matched += 1
+                if mb >= 0:
+                    if mc == mb + 1:
+                        if r0s <= mb < r0e or (has_cs and ((mb << shift) | mc) in c_singles_set):
+                            matched += 1
+                    elif has_cs and mc >= 0 and ((mb << shift) | mc) in c_singles_set:
+                        matched += 1
+                ma = mc
+        for e in t_singles:
+            ma = match_arr[e >> shift]
+            if ma >= 0:
+                mb = match_arr[e & mask]
+                if mb >= 0:
+                    diff = mb - ma
+                    if (
+                        (diff == 1 and r0s <= ma < r0e)
+                        or (diff == 2 and r0s <= ma < r0e and (ma & 1) == r0p)
+                        or (has_cs and ((ma << shift) | mb) in c_singles_set)
+                    ):
+                        matched += 1
+        return matched
+
+    # General fallback for >= 3 candidate diamond runs: expand and use O(1) hash lookup.
+    te_exp = te.expand()
+    ce_lookup = set(ce.expand())
+    if all_matched:
+        for e in te_exp:
+            if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce_lookup:
+                matched += 1
+    else:
+        for e in te_exp:
+            ma = match_arr[e >> shift]
+            if ma >= 0:
+                mb = match_arr[e & mask]
+                if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
+                    matched += 1
+    return matched
 
 
 def _chunk_info_x86_32(chunk: bytes) -> tuple[int, int | None, int, frozenset[int]]:
@@ -505,10 +772,10 @@ def _segment_fast_x86_32_sim(
     # Single-pass fast path for va == 0 with non-overlapping forward jumps:
     # avoids building raw_chunks, target_list, block_of_off, and jump_blocks.
     if va == 0 and (
-        (collect_members and not collect_group_of and not collect_sizes and want_edge_set)
+        (collect_members and not collect_group_of and (want_edge_set or collect_sizes))
         or (collect_group_of and collect_sizes and not collect_members)
     ):
-        super_chunks = _X86_SUPER_CHUNK_RE.findall(code)
+        super_iter = _X86_SUPER_RUN_RE.finditer(code)
         shift = _EDGE_SHIFT
         blk_cache_1: dict[bytes, tuple[int, int]] = {}
         blk_get_1 = blk_cache_1.get
@@ -523,8 +790,13 @@ def _segment_fast_x86_32_sim(
             members_app_1 = members_1.append
             member_appends_1: list[Callable[[int], None]] = []
             mapp_app_1 = member_appends_1.append
+            group_sizes_1: list[int] = []
+            gs_app_1 = group_sizes_1.append
             edge_list_1: list[int] = []
             el_app_1 = edge_list_1.append
+            edge_runs_1: list[tuple[int, int]] = []
+            er_app_1 = edge_runs_1.append
+            run_edges_1 = 0
 
             def _reg_cand(raw_blk: bytes) -> tuple[int, int]:
                 c = blk_get_1(raw_blk)
@@ -542,6 +814,8 @@ def _segment_fast_x86_32_sim(
                     mlst: list[int] = []
                     members_app_1(mlst)
                     mapp_app_1(mlst.append)
+                    if collect_sizes:
+                        gs_app_1(icnt)
                 else:
                     gid = g_opt
                 res = (icnt, gid)
@@ -567,6 +841,8 @@ def _segment_fast_x86_32_sim(
             d_ic = 0
             d_gm1: Any = None
             d_gm2: Any = None
+            d_m1: list[int] = []
+            d_m2: list[int] = []
             last_uc = b""
             prev_uc = b""
             last_ic = 0
@@ -584,160 +860,227 @@ def _segment_fast_x86_32_sim(
             carry = b""
             ok_1pass = True
 
-            sc_idx = 0
-            n_sc = len(super_chunks)
-            edge_step = (2 << shift) | 2
-            one_shift = 1 << shift
-            el_extend = edge_list_1.extend
-            while sc_idx < n_sc:
-                ch = super_chunks[sc_idx]
-                sc_idx += 1
-                if carry:
-                    ch = carry + ch
-                    carry = b""
-                if ch != last_c:
-                    if ch == prev_c:
-                        last_c, prev_c = prev_c, last_c
-                        clen1, pclen1 = pclen1, clen1
-                        rt1, prt1 = prt1, rt1
-                        tk1, ptk1 = ptk1, tk1
-                        bnds1, pbnds1 = pbnds1, bnds1
-                        soff1, psoff1 = psoff1, soff1
+            for m_sc in super_iter:
+                base_ch = m_sc.group(1)
+                if base_ch is None:
+                    base_ch = m_sc.group(0)
+                    run_rem = 1
+                else:
+                    run_rem = (m_sc.end() - m_sc.start()) // len(base_ch)
+                while run_rem > 0:
+                    if carry:
+                        ch = carry + base_ch
+                        carry = b""
+                        rep_n = 1
+                        run_rem -= 1
                     else:
-                        sinfo1 = sinfo_get(ch)
-                        if sinfo1 is None:
-                            sinfo1 = _super_chunk_info_x86_32(ch)
-                        prev_c = last_c
-                        pclen1, prt1, ptk1, pbnds1, psoff1 = clen1, rt1, tk1, bnds1, soff1
-                        clen1, rt1, tk1, bnds1, soff1 = sinfo1
-                        last_c = ch
-                end1 = pos1 + clen1
-                if soff1:
-                    if end1 < 10:
-                        if p_bi >= 0 or end1 >= n:
-                            ok_1pass = False
-                            break
-                        h0, g0 = _reg_cand(ch[:soff1])
-                        member_appends_1[g0](bi1)
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                        total1 += h0
-                        bi1 += 1
-                        pos1 += soff1
-                        carry = ch[soff1:]
-                        continue
-                    if p_bi >= 0:
-                        if p_off < end1:
-                            rel1 = p_off - pos1
-                            if rel1 == 0:
-                                el_app_1((p_bi << shift) | bi1)
-                            elif rel1 == soff1:
-                                el_app_1((p_bi << shift) | (bi1 + 1))
-                                if p_tk == 1:
+                        ch = base_ch
+                        rep_n = run_rem
+                        run_rem = 0
+                    if ch != last_c:
+                        if ch == prev_c:
+                            last_c, prev_c = prev_c, last_c
+                            clen1, pclen1 = pclen1, clen1
+                            rt1, prt1 = prt1, rt1
+                            tk1, ptk1 = ptk1, tk1
+                            bnds1, pbnds1 = pbnds1, bnds1
+                            soff1, psoff1 = psoff1, soff1
+                        else:
+                            sinfo1 = sinfo_get(ch)
+                            if sinfo1 is None:
+                                sinfo1 = _super_chunk_info_x86_32(ch)
+                            prev_c = last_c
+                            pclen1, prt1, ptk1, pbnds1, psoff1 = (
+                                clen1,
+                                rt1,
+                                tk1,
+                                bnds1,
+                                soff1,
+                            )
+                            clen1, rt1, tk1, bnds1, soff1 = sinfo1
+                            last_c = ch
+                    end1 = pos1 + clen1
+                    if soff1:
+                        if end1 < 10:
+                            if p_bi >= 0 or end1 >= n:
+                                ok_1pass = False
+                                break
+                            h0, g0 = _reg_cand(ch[:soff1])
+                            member_appends_1[g0](bi1)
+                            el_app_1((bi1 << shift) | (bi1 + 1))
+                            total1 += h0
+                            bi1 += 1
+                            pos1 += soff1
+                            carry = ch[soff1:]
+                            if rep_n > 1:
+                                run_rem += rep_n - 1
+                            continue
+                        if p_bi >= 0:
+                            if p_off < end1:
+                                rel1 = p_off - pos1
+                                if rel1 == 0:
                                     el_app_1((p_bi << shift) | bi1)
-                            elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
-                                if p_tk == 1:
-                                    el_app_1((p_bi << shift) | bi1)
+                                elif rel1 == soff1:
+                                    el_app_1((p_bi << shift) | (bi1 + 1))
+                                    if p_tk == 1:
+                                        el_app_1((p_bi << shift) | bi1)
+                                elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
+                                    if p_tk == 1:
+                                        el_app_1((p_bi << shift) | bi1)
+                                else:
+                                    ok_1pass = False
+                                    break
+                                p_bi = -1
                             else:
                                 ok_1pass = False
                                 break
-                            p_bi = -1
-                        else:
-                            ok_1pass = False
-                            break
-                    if ch != last_dc:
-                        sk = (ch, soff1)
-                        sc = split_get_1(sk)
-                        if sc is None:
-                            sic1, sg1 = _reg_cand(ch[:soff1])
-                            sic2, sg2 = _reg_cand(ch[soff1:])
-                            sc = (sic1, sg1, sic2, sg2)
-                            split_cache_1[sk] = sc
-                        else:
-                            sic1, sg1, sic2, sg2 = sc
-                        d_ic = sic1 + sic2
-                        d_gm1 = member_appends_1[sg1]
-                        d_gm2 = member_appends_1[sg2]
-                        d_m1 = members_1[sg1]
-                        d_m2 = members_1[sg2]
-                        last_dc = ch
-                    if end1 < n:
-                        run_k = 1
-                        run_end = end1
-                        while sc_idx < n_sc and super_chunks[sc_idx] == ch and run_end + clen1 < n:
-                            sc_idx += 1
-                            run_k += 1
-                            run_end += clen1
+                        if ch != last_dc:
+                            sk = (ch, soff1)
+                            sc = split_get_1(sk)
+                            if sc is None:
+                                sic1, sg1 = _reg_cand(ch[:soff1])
+                                sic2, sg2 = _reg_cand(ch[soff1:])
+                                sc = (sic1, sg1, sic2, sg2)
+                                split_cache_1[sk] = sc
+                            else:
+                                sic1, sg1, sic2, sg2 = sc
+                            d_ic = sic1 + sic2
+                            d_gm1 = member_appends_1[sg1]
+                            d_gm2 = member_appends_1[sg2]
+                            d_m1 = members_1[sg1]
+                            d_m2 = members_1[sg2]
+                            last_dc = ch
+                        end_all = pos1 + rep_n * clen1
+                        run_k = rep_n - 1 if end_all >= n else rep_n
                         if run_k > 1:
-                            b_end = bi1 + 2 * run_k
+                            b_end = bi1 + (run_k << 1)
                             d_m1.extend(range(bi1, b_end, 2))
                             d_m2.extend(range(bi1 + 1, b_end, 2))
-                            base_e = (bi1 << shift) | bi1
-                            span_e = run_k * edge_step
-                            el_extend(range(base_e + 1, base_e + 1 + span_e, edge_step))
-                            el_extend(range(base_e + 2, base_e + 2 + span_e, edge_step))
-                            el_extend(
-                                range(
-                                    base_e + one_shift + 2,
-                                    base_e + one_shift + 2 + span_e,
-                                    edge_step,
-                                )
-                            )
+                            er_app_1((bi1, run_k))
+                            run_edges_1 += run_k * 3
                             total1 += d_ic * run_k
                             bi1 = b_end
-                            pos1 = run_end
+                            pos1 += run_k * clen1
+                            if end_all >= n:
+                                d_gm1(bi1)
+                                d_gm2(bi1 + 1)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                total1 += d_ic
+                                bi1 += 2
+                                pos1 = end_all
                             continue
+                        if rep_n == 1:
+                            if end1 < n:
+                                nxt_b = bi1 + 2
+                                d_gm1(bi1)
+                                d_gm2(bi1 + 1)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                el_app_1((bi1 << shift) | nxt_b)
+                                el_app_1(((bi1 + 1) << shift) | nxt_b)
+                            else:
+                                d_gm1(bi1)
+                                d_gm2(bi1 + 1)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                            total1 += d_ic
+                            bi1 += 2
+                            pos1 = end1
+                            continue
+                        # rep_n == 2 and end_all >= n: one interior diamond + one terminal diamond
                         nxt_b = bi1 + 2
                         d_gm1(bi1)
                         d_gm2(bi1 + 1)
                         el_app_1((bi1 << shift) | (bi1 + 1))
                         el_app_1((bi1 << shift) | nxt_b)
                         el_app_1(((bi1 + 1) << shift) | nxt_b)
-                    else:
-                        d_gm1(bi1)
-                        d_gm2(bi1 + 1)
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                    total1 += d_ic
-                    bi1 += 2
-                    pos1 = end1
-                    continue
-                if rt1 is not None and rt1 < 0:
-                    ok_1pass = False
-                    break
-                if p_bi >= 0 and p_off < end1:
-                    rel1 = p_off - pos1
-                    if rel1 == 0:
-                        el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-                    elif rel1 in bnds1:
-                        if ch != last_sc or rel1 != last_sr:
-                            sk = (ch, rel1)
-                            sc = split_get_1(sk)
-                            if sc is None:
-                                sic1, sg1 = _reg_cand(ch[:rel1])
-                                sic2, sg2 = _reg_cand(ch[rel1:])
-                                sc = (sic1, sg1, sic2, sg2)
-                                split_cache_1[sk] = sc
+                        d_gm1(nxt_b)
+                        d_gm2(nxt_b + 1)
+                        el_app_1((nxt_b << shift) | (nxt_b + 1))
+                        total1 += d_ic << 1
+                        bi1 += 4
+                        pos1 = end_all
+                        continue
+                    # Non-diamond chunk: process rep_n times.
+                    if rt1 is not None and rt1 < 0:
+                        ok_1pass = False
+                        break
+                    for _ in range(rep_n):
+                        end1 = pos1 + clen1
+                        if p_bi >= 0 and p_off < end1:
+                            rel1 = p_off - pos1
+                            if rel1 == 0:
+                                el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+                            elif rel1 in bnds1:
+                                if ch != last_sc or rel1 != last_sr:
+                                    sk = (ch, rel1)
+                                    sc = split_get_1(sk)
+                                    if sc is None:
+                                        sic1, sg1 = _reg_cand(ch[:rel1])
+                                        sic2, sg2 = _reg_cand(ch[rel1:])
+                                        sc = (sic1, sg1, sic2, sg2)
+                                        split_cache_1[sk] = sc
+                                    else:
+                                        sic1, sg1, sic2, sg2 = sc
+                                    last_sc = ch
+                                    last_sr = rel1
+                                    gm1_app = member_appends_1[sg1]
+                                    gm2_app = member_appends_1[sg2]
+                                el_app_1((p_bi << shift) | (bi1 + 1))
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                gm1_app(bi1)
+                                gm2_app(bi1 + 1)
+                                total1 += sic1 + sic2
+                                last_bi = bi1 + 1
+                                bi1 += 2
+                                if tk1:
+                                    if tk1 != 3:
+                                        if rt1 is not None:
+                                            tgt = end1 + rt1
+                                            if 10 <= tgt < n:
+                                                p_bi = last_bi
+                                                p_off = tgt
+                                                p_tk = tk1
+                                            elif tk1 == 1 and end1 < n:
+                                                el_app_1((last_bi << shift) | bi1)
+                                        elif tk1 == 1 and end1 < n:
+                                            el_app_1((last_bi << shift) | bi1)
+                                elif end1 < n:
+                                    el_app_1((last_bi << shift) | bi1)
+                                pos1 = end1
+                                continue
                             else:
-                                sic1, sg1, sic2, sg2 = sc
-                            last_sc = ch
-                            last_sr = rel1
-                            gm1_app = member_appends_1[sg1]
-                            gm2_app = member_appends_1[sg2]
-                        el_app_1((p_bi << shift) | (bi1 + 1))
-                        if p_tk == 1:
-                            el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                        gm1_app(bi1)
-                        gm2_app(bi1 + 1)
-                        total1 += sic1 + sic2
-                        last_bi = bi1 + 1
-                        bi1 += 2
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+
+                        if ch != last_uc:
+                            if ch == prev_uc:
+                                last_uc, prev_uc = prev_uc, last_uc
+                                last_ic, prev_ic = prev_ic, last_ic
+                                last_gm_app, prev_gm_app = prev_gm_app, last_gm_app
+                            else:
+                                c_hit = blk_get_1(ch)
+                                if c_hit is None:
+                                    c_hit = _reg_cand(ch)
+                                prev_uc, prev_ic, prev_gm_app = last_uc, last_ic, last_gm_app
+                                last_ic, last_g = c_hit
+                                last_gm_app = member_appends_1[last_g]
+                                last_uc = ch
+                        last_gm_app(bi1)
+                        total1 += last_ic
+                        last_bi = bi1
+                        bi1 += 1
                         if tk1:
                             if tk1 != 3:
                                 if rt1 is not None:
                                     tgt = end1 + rt1
                                     if 10 <= tgt < n:
+                                        if p_bi >= 0:
+                                            ok_1pass = False
+                                            break
                                         p_bi = last_bi
                                         p_off = tgt
                                         p_tk = tk1
@@ -748,59 +1091,30 @@ def _segment_fast_x86_32_sim(
                         elif end1 < n:
                             el_app_1((last_bi << shift) | bi1)
                         pos1 = end1
-                        continue
-                    else:
-                        if p_tk == 1:
-                            el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-
-                if ch != last_uc:
-                    if ch == prev_uc:
-                        last_uc, prev_uc = prev_uc, last_uc
-                        last_ic, prev_ic = prev_ic, last_ic
-                        last_gm_app, prev_gm_app = prev_gm_app, last_gm_app
-                    else:
-                        c_hit = blk_get_1(ch)
-                        if c_hit is None:
-                            c_hit = _reg_cand(ch)
-                        prev_uc, prev_ic, prev_gm_app = last_uc, last_ic, last_gm_app
-                        last_ic, last_g = c_hit
-                        last_gm_app = member_appends_1[last_g]
-                        last_uc = ch
-                last_gm_app(bi1)
-                total1 += last_ic
-                last_bi = bi1
-                bi1 += 1
-                if tk1:
-                    if tk1 != 3:
-                        if rt1 is not None:
-                            tgt = end1 + rt1
-                            if 10 <= tgt < n:
-                                if p_bi >= 0:
-                                    ok_1pass = False
-                                    break
-                                p_bi = last_bi
-                                p_off = tgt
-                                p_tk = tk1
-                            elif tk1 == 1 and end1 < n:
-                                el_app_1((last_bi << shift) | bi1)
-                        elif tk1 == 1 and end1 < n:
-                            el_app_1((last_bi << shift) | bi1)
-                elif end1 < n:
-                    el_app_1((last_bi << shift) | bi1)
-                pos1 = end1
+                    if not ok_1pass:
+                        break
+                if not ok_1pass:
+                    break
 
             if ok_1pass and p_bi < 0:
                 if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
                     return None
-                return bi1, total1, [], unique_1, members_1, [], edge_list_1
+                edges_out_1: Any = (
+                    _PackedEdgeRuns(edge_list_1, edge_runs_1, len(edge_list_1) + run_edges_1)
+                    if edge_runs_1
+                    else edge_list_1
+                )
+                return bi1, total1, [], unique_1, members_1, group_sizes_1, edges_out_1
         else:
             group_of_1: list[int] = []
             sizes_1: list[int] = []
-            edge_list_1: list[int] = []
+            edge_list_1 = []
             el_app_1 = edge_list_1.append
             go_app_1 = group_of_1.append
             sz_app_1 = sizes_1.append
+            edge_runs_1 = []
+            er_app_1 = edge_runs_1.append
+            run_edges_1 = 0
 
             def _reg_tgt(raw_blk: bytes) -> tuple[int, int]:
                 c = blk_get_1(raw_blk)
@@ -853,167 +1167,238 @@ def _segment_fast_x86_32_sim(
             carry = b""
             ok_1pass = True
 
-            sc_idx = 0
-            n_sc = len(super_chunks)
-            edge_step = (2 << shift) | 2
-            one_shift = 1 << shift
-            el_extend = edge_list_1.extend
             go_extend = group_of_1.extend
             sz_extend = sizes_1.extend
             d_gs: tuple[int, int] = (0, 0)
             d_szs: tuple[int, int] = (0, 0)
-            while sc_idx < n_sc:
-                ch = super_chunks[sc_idx]
-                sc_idx += 1
-                if carry:
-                    ch = carry + ch
-                    carry = b""
-                if ch != last_c:
-                    if ch == prev_c:
-                        last_c, prev_c = prev_c, last_c
-                        clen1, pclen1 = pclen1, clen1
-                        rt1, prt1 = prt1, rt1
-                        tk1, ptk1 = ptk1, tk1
-                        bnds1, pbnds1 = pbnds1, bnds1
-                        soff1, psoff1 = psoff1, soff1
+            for m_sc in super_iter:
+                base_ch = m_sc.group(1)
+                if base_ch is None:
+                    base_ch = m_sc.group(0)
+                    run_rem = 1
+                else:
+                    run_rem = (m_sc.end() - m_sc.start()) // len(base_ch)
+                while run_rem > 0:
+                    if carry:
+                        ch = carry + base_ch
+                        carry = b""
+                        rep_n = 1
+                        run_rem -= 1
                     else:
-                        sinfo1 = sinfo_get(ch)
-                        if sinfo1 is None:
-                            sinfo1 = _super_chunk_info_x86_32(ch)
-                        prev_c = last_c
-                        pclen1, prt1, ptk1, pbnds1, psoff1 = clen1, rt1, tk1, bnds1, soff1
-                        clen1, rt1, tk1, bnds1, soff1 = sinfo1
-                        last_c = ch
-                end1 = pos1 + clen1
-                if soff1:
-                    if end1 < 10:
-                        if p_bi >= 0 or end1 >= n:
-                            ok_1pass = False
-                            break
-                        h0, g0 = _reg_tgt(ch[:soff1])
-                        go_app_1(g0)
-                        sz_app_1(h0)
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                        total1 += h0
-                        bi1 += 1
-                        pos1 += soff1
-                        carry = ch[soff1:]
-                        continue
-                    if p_bi >= 0:
-                        if p_off < end1:
-                            rel1 = p_off - pos1
-                            if rel1 == 0:
-                                el_app_1((p_bi << shift) | bi1)
-                            elif rel1 == soff1:
-                                el_app_1((p_bi << shift) | (bi1 + 1))
-                                if p_tk == 1:
+                        ch = base_ch
+                        rep_n = run_rem
+                        run_rem = 0
+                    if ch != last_c:
+                        if ch == prev_c:
+                            last_c, prev_c = prev_c, last_c
+                            clen1, pclen1 = pclen1, clen1
+                            rt1, prt1 = prt1, rt1
+                            tk1, ptk1 = ptk1, tk1
+                            bnds1, pbnds1 = pbnds1, bnds1
+                            soff1, psoff1 = psoff1, soff1
+                        else:
+                            sinfo1 = sinfo_get(ch)
+                            if sinfo1 is None:
+                                sinfo1 = _super_chunk_info_x86_32(ch)
+                            prev_c = last_c
+                            pclen1, prt1, ptk1, pbnds1, psoff1 = (
+                                clen1,
+                                rt1,
+                                tk1,
+                                bnds1,
+                                soff1,
+                            )
+                            clen1, rt1, tk1, bnds1, soff1 = sinfo1
+                            last_c = ch
+                    end1 = pos1 + clen1
+                    if soff1:
+                        if end1 < 10:
+                            if p_bi >= 0 or end1 >= n:
+                                ok_1pass = False
+                                break
+                            h0, g0 = _reg_tgt(ch[:soff1])
+                            go_app_1(g0)
+                            sz_app_1(h0)
+                            el_app_1((bi1 << shift) | (bi1 + 1))
+                            total1 += h0
+                            bi1 += 1
+                            pos1 += soff1
+                            carry = ch[soff1:]
+                            if rep_n > 1:
+                                run_rem += rep_n - 1
+                            continue
+                        if p_bi >= 0:
+                            if p_off < end1:
+                                rel1 = p_off - pos1
+                                if rel1 == 0:
                                     el_app_1((p_bi << shift) | bi1)
-                            elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
-                                if p_tk == 1:
-                                    el_app_1((p_bi << shift) | bi1)
+                                elif rel1 == soff1:
+                                    el_app_1((p_bi << shift) | (bi1 + 1))
+                                    if p_tk == 1:
+                                        el_app_1((p_bi << shift) | bi1)
+                                elif rel1 < soff1 and rel1 not in _chunk_info_x86_32(ch[:soff1])[3]:
+                                    if p_tk == 1:
+                                        el_app_1((p_bi << shift) | bi1)
+                                else:
+                                    ok_1pass = False
+                                    break
+                                p_bi = -1
                             else:
                                 ok_1pass = False
                                 break
-                            p_bi = -1
-                        else:
-                            ok_1pass = False
-                            break
-                    if ch != last_dc:
-                        sk = (ch, soff1)
-                        sc = split_get_1(sk)
-                        if sc is None:
-                            d_ic1, d_g1 = _reg_tgt(ch[:soff1])
-                            d_ic2, d_g2 = _reg_tgt(ch[soff1:])
-                            sc = (d_ic1, d_g1, d_ic2, d_g2)
-                            split_cache_1[sk] = sc
-                        else:
-                            d_ic1, d_g1, d_ic2, d_g2 = sc
-                        d_sum = d_ic1 + d_ic2
-                        d_gs = (d_g1, d_g2)
-                        d_szs = (d_ic1, d_ic2)
-                        last_dc = ch
-                    if end1 < n:
-                        run_k = 1
-                        run_end = end1
-                        while sc_idx < n_sc and super_chunks[sc_idx] == ch and run_end + clen1 < n:
-                            sc_idx += 1
-                            run_k += 1
-                            run_end += clen1
+                        if ch != last_dc:
+                            sk = (ch, soff1)
+                            sc = split_get_1(sk)
+                            if sc is None:
+                                d_ic1, d_g1 = _reg_tgt(ch[:soff1])
+                                d_ic2, d_g2 = _reg_tgt(ch[soff1:])
+                                sc = (d_ic1, d_g1, d_ic2, d_g2)
+                                split_cache_1[sk] = sc
+                            else:
+                                d_ic1, d_g1, d_ic2, d_g2 = sc
+                            d_sum = d_ic1 + d_ic2
+                            d_gs = (d_g1, d_g2)
+                            d_szs = (d_ic1, d_ic2)
+                            last_dc = ch
+                        end_all = pos1 + rep_n * clen1
+                        run_k = rep_n - 1 if end_all >= n else rep_n
                         if run_k > 1:
-                            b_end = bi1 + 2 * run_k
+                            b_end = bi1 + (run_k << 1)
                             go_extend(d_gs * run_k)
                             sz_extend(d_szs * run_k)
-                            base_e = (bi1 << shift) | bi1
-                            span_e = run_k * edge_step
-                            el_extend(range(base_e + 1, base_e + 1 + span_e, edge_step))
-                            el_extend(range(base_e + 2, base_e + 2 + span_e, edge_step))
-                            el_extend(
-                                range(
-                                    base_e + one_shift + 2,
-                                    base_e + one_shift + 2 + span_e,
-                                    edge_step,
-                                )
-                            )
+                            er_app_1((bi1, run_k))
+                            run_edges_1 += run_k * 3
                             total1 += d_sum * run_k
                             bi1 = b_end
-                            pos1 = run_end
+                            pos1 += run_k * clen1
+                            if end_all >= n:
+                                go_app_1(d_g1)
+                                go_app_1(d_g2)
+                                sz_app_1(d_ic1)
+                                sz_app_1(d_ic2)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                total1 += d_sum
+                                bi1 += 2
+                                pos1 = end_all
+                            continue
+                        if rep_n == 1:
+                            if end1 < n:
+                                nxt_b = bi1 + 2
+                                go_app_1(d_g1)
+                                go_app_1(d_g2)
+                                sz_app_1(d_ic1)
+                                sz_app_1(d_ic2)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                el_app_1((bi1 << shift) | nxt_b)
+                                el_app_1(((bi1 + 1) << shift) | nxt_b)
+                            else:
+                                go_app_1(d_g1)
+                                go_app_1(d_g2)
+                                sz_app_1(d_ic1)
+                                sz_app_1(d_ic2)
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                            total1 += d_sum
+                            bi1 += 2
+                            pos1 = end1
                             continue
                         nxt_b = bi1 + 2
                         go_app_1(d_g1)
                         go_app_1(d_g2)
+                        go_app_1(d_g1)
+                        go_app_1(d_g2)
+                        sz_app_1(d_ic1)
+                        sz_app_1(d_ic2)
                         sz_app_1(d_ic1)
                         sz_app_1(d_ic2)
                         el_app_1((bi1 << shift) | (bi1 + 1))
                         el_app_1((bi1 << shift) | nxt_b)
                         el_app_1(((bi1 + 1) << shift) | nxt_b)
-                    else:
-                        go_app_1(d_g1)
-                        go_app_1(d_g2)
-                        sz_app_1(d_ic1)
-                        sz_app_1(d_ic2)
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                    total1 += d_sum
-                    bi1 += 2
-                    pos1 = end1
-                    continue
-                if rt1 is not None and rt1 < 0:
-                    ok_1pass = False
-                    break
-                if p_bi >= 0 and p_off < end1:
-                    rel1 = p_off - pos1
-                    if rel1 == 0:
-                        el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-                    elif rel1 in bnds1:
-                        if ch != last_sc or rel1 != last_sr:
-                            sk = (ch, rel1)
-                            sc = split_get_1(sk)
-                            if sc is None:
-                                sic1, sg1 = _reg_tgt(ch[:rel1])
-                                sic2, sg2 = _reg_tgt(ch[rel1:])
-                                sc = (sic1, sg1, sic2, sg2)
-                                split_cache_1[sk] = sc
+                        el_app_1((nxt_b << shift) | (nxt_b + 1))
+                        total1 += d_sum << 1
+                        bi1 += 4
+                        pos1 = end_all
+                        continue
+                    if rt1 is not None and rt1 < 0:
+                        ok_1pass = False
+                        break
+                    for _ in range(rep_n):
+                        end1 = pos1 + clen1
+                        if p_bi >= 0 and p_off < end1:
+                            rel1 = p_off - pos1
+                            if rel1 == 0:
+                                el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+                            elif rel1 in bnds1:
+                                if ch != last_sc or rel1 != last_sr:
+                                    sk = (ch, rel1)
+                                    sc = split_get_1(sk)
+                                    if sc is None:
+                                        sic1, sg1 = _reg_tgt(ch[:rel1])
+                                        sic2, sg2 = _reg_tgt(ch[rel1:])
+                                        sc = (sic1, sg1, sic2, sg2)
+                                        split_cache_1[sk] = sc
+                                    else:
+                                        sic1, sg1, sic2, sg2 = sc
+                                    last_sc = ch
+                                    last_sr = rel1
+                                el_app_1((p_bi << shift) | (bi1 + 1))
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+                                el_app_1((bi1 << shift) | (bi1 + 1))
+                                go_app_1(sg1)
+                                go_app_1(sg2)
+                                sz_app_1(sic1)
+                                sz_app_1(sic2)
+                                total1 += sic1 + sic2
+                                last_bi = bi1 + 1
+                                bi1 += 2
+                                if tk1:
+                                    if tk1 != 3:
+                                        if rt1 is not None:
+                                            tgt = end1 + rt1
+                                            if 10 <= tgt < n:
+                                                p_bi = last_bi
+                                                p_off = tgt
+                                                p_tk = tk1
+                                            elif tk1 == 1 and end1 < n:
+                                                el_app_1((last_bi << shift) | bi1)
+                                        elif tk1 == 1 and end1 < n:
+                                            el_app_1((last_bi << shift) | bi1)
+                                elif end1 < n:
+                                    el_app_1((last_bi << shift) | bi1)
+                                pos1 = end1
+                                continue
                             else:
-                                sic1, sg1, sic2, sg2 = sc
-                            last_sc = ch
-                            last_sr = rel1
-                        el_app_1((p_bi << shift) | (bi1 + 1))
-                        if p_tk == 1:
-                            el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-                        el_app_1((bi1 << shift) | (bi1 + 1))
-                        go_app_1(sg1)
-                        go_app_1(sg2)
-                        sz_app_1(sic1)
-                        sz_app_1(sic2)
-                        total1 += sic1 + sic2
-                        last_bi = bi1 + 1
-                        bi1 += 2
+                                if p_tk == 1:
+                                    el_app_1((p_bi << shift) | bi1)
+                                p_bi = -1
+
+                        if ch != last_uc:
+                            if ch == prev_uc:
+                                last_uc, prev_uc = prev_uc, last_uc
+                                last_ic, prev_ic = prev_ic, last_ic
+                                last_g, prev_g = prev_g, last_g
+                            else:
+                                c_hit = blk_get_1(ch)
+                                if c_hit is None:
+                                    c_hit = _reg_tgt(ch)
+                                prev_uc, prev_ic, prev_g = last_uc, last_ic, last_g
+                                last_ic, last_g = c_hit
+                                last_uc = ch
+                        go_app_1(last_g)
+                        sz_app_1(last_ic)
+                        total1 += last_ic
+                        last_bi = bi1
+                        bi1 += 1
                         if tk1:
                             if tk1 != 3:
                                 if rt1 is not None:
                                     tgt = end1 + rt1
                                     if 10 <= tgt < n:
+                                        if p_bi >= 0:
+                                            ok_1pass = False
+                                            break
                                         p_bi = last_bi
                                         p_off = tgt
                                         p_tk = tk1
@@ -1024,52 +1409,20 @@ def _segment_fast_x86_32_sim(
                         elif end1 < n:
                             el_app_1((last_bi << shift) | bi1)
                         pos1 = end1
-                        continue
-                    else:
-                        if p_tk == 1:
-                            el_app_1((p_bi << shift) | bi1)
-                        p_bi = -1
-
-                if ch != last_uc:
-                    if ch == prev_uc:
-                        last_uc, prev_uc = prev_uc, last_uc
-                        last_ic, prev_ic = prev_ic, last_ic
-                        last_g, prev_g = prev_g, last_g
-                    else:
-                        c_hit = blk_get_1(ch)
-                        if c_hit is None:
-                            c_hit = _reg_tgt(ch)
-                        prev_uc, prev_ic, prev_g = last_uc, last_ic, last_g
-                        last_ic, last_g = c_hit
-                        last_uc = ch
-                go_app_1(last_g)
-                sz_app_1(last_ic)
-                total1 += last_ic
-                last_bi = bi1
-                bi1 += 1
-                if tk1:
-                    if tk1 != 3:
-                        if rt1 is not None:
-                            tgt = end1 + rt1
-                            if 10 <= tgt < n:
-                                if p_bi >= 0:
-                                    ok_1pass = False
-                                    break
-                                p_bi = last_bi
-                                p_off = tgt
-                                p_tk = tk1
-                            elif tk1 == 1 and end1 < n:
-                                el_app_1((last_bi << shift) | bi1)
-                        elif tk1 == 1 and end1 < n:
-                            el_app_1((last_bi << shift) | bi1)
-                elif end1 < n:
-                    el_app_1((last_bi << shift) | bi1)
-                pos1 = end1
+                    if not ok_1pass:
+                        break
+                if not ok_1pass:
+                    break
 
             if ok_1pass and p_bi < 0:
                 if pos1 != n or bi1 >= _EDGE_MAX_BLOCKS:
                     return None
-                return bi1, total1, group_of_1, unique_1, [], sizes_1, edge_list_1
+                edges_out_1 = (
+                    _PackedEdgeRuns(edge_list_1, edge_runs_1, len(edge_list_1) + run_edges_1)
+                    if edge_runs_1
+                    else edge_list_1
+                )
+                return bi1, total1, group_of_1, unique_1, [], sizes_1, edges_out_1
 
     chunks = _X86_CHUNK_RE.findall(code)
     raw_chunks: list[tuple[int, int, bytes, int | None, int, frozenset[int]]] = []
@@ -2518,6 +2871,7 @@ def cfg_similarity(
     "candidate_blocks", "matched_blocks"}``.  Degenerate inputs (either side
     empty/undecodable) return all-zero scores.
     """
+    t_members_pre: list[list[int]] = []
     if build_cfg is not _DEFAULT_BUILD_CFG:
         t = build_cfg(target_code, va, cs_mode, cs_arch=cs_arch)
         c = build_cfg(candidate_code, va, cs_mode, cs_arch=cs_arch)
@@ -2571,15 +2925,15 @@ def cfg_similarity(
             _segment_fast_x86_32_sim(
                 target_code,
                 va,
-                collect_group_of=True,
-                collect_members=False,
+                collect_group_of=(va != 0),
+                collect_members=(va == 0),
                 collect_sizes=True,
             )
             if use_fast_x86
             else None
         )
         if t_fast is not None:
-            n_t, total_weights, t_group_of, t_unique, _, sizes_t, te = t_fast
+            n_t, total_weights, t_group_of, t_unique, t_members_pre, sizes_t, te = t_fast
         else:
             _, t_mnems, t_starts, t_ends, te = _segment_fast(target_code, va, cs_mode, cs_arch)
             n_t = len(t_starts)
@@ -2664,19 +3018,54 @@ def cfg_similarity(
                 sim_rows.append([0.0] * u_c)
                 continue
             srow: list[float] = []
-            for ch, cn in c_unique:
-                if not cn:
-                    srow.append(0.0)
-                    continue
-                small, large = (th, ch) if len(th) <= len(ch) else (ch, th)
-                dot = sum(v * lv for k, v in small.items() if (lv := large.get(k)))
-                if dot:
-                    sc = min(dot / (tn * cn), 1.0)
-                    if sc > one_cut:
-                        sc = 1.0
-                    srow.append(sc)
-                else:
-                    srow.append(0.0)
+            srow_app = srow.append
+            len_th = len(th)
+            if len_th == 1:
+                k0, v0 = next(iter(th.items()))
+                for ch, cn in c_unique:
+                    if not cn:
+                        srow_app(0.0)
+                        continue
+                    lv = ch.get(k0)
+                    if lv:
+                        sc = (v0 * lv) / (tn * cn)
+                        if sc > one_cut:
+                            sc = 1.0
+                        srow_app(sc)
+                    else:
+                        srow_app(0.0)
+            elif len_th == 2:
+                it_th = iter(th.items())
+                k0, v0 = next(it_th)
+                k1, v1 = next(it_th)
+                for ch, cn in c_unique:
+                    if not cn:
+                        srow_app(0.0)
+                        continue
+                    lv0 = ch.get(k0)
+                    lv1 = ch.get(k1)
+                    dot = (v0 * lv0 if lv0 else 0) + (v1 * lv1 if lv1 else 0)
+                    if dot:
+                        sc = dot / (tn * cn)
+                        if sc > one_cut:
+                            sc = 1.0
+                        srow_app(sc)
+                    else:
+                        srow_app(0.0)
+            else:
+                for ch, cn in c_unique:
+                    if not cn:
+                        srow_app(0.0)
+                        continue
+                    small, large = (th, ch) if len_th <= len(ch) else (ch, th)
+                    dot = sum(v * lv for k, v in small.items() if (lv := large.get(k)))
+                    if dot:
+                        sc = min(dot / (tn * cn), 1.0)
+                        if sc > one_cut:
+                            sc = 1.0
+                        srow_app(sc)
+                    else:
+                        srow_app(0.0)
             sim_rows.append(srow)
 
         c_pos = [0] * u_c
@@ -2705,6 +3094,7 @@ def cfg_similarity(
         to_float = float
         use_to_float = to_float is not _BUILTIN_FLOAT
         match_arr = [-1] * n_t
+        match_is_identity = False
         matched_count = 0
         # Fast path when every target group has a distinct strictly-top candidate
         # group with enough members: avoids order_t sorting and per-block rank scans.
@@ -2712,105 +3102,294 @@ def cfg_similarity(
         top_uc: list[int] = []
         top_score: list[float] = []
         top_list: list[list[int]] = []
+        t_members: list[list[int]] = t_members_pre
         if top_untied and not use_to_float and u_t <= u_c:
             top_uc = [r[0] if r else -1 for r in ranked_ucs]
             if all(uc >= 0 for uc in top_uc) and len(set(top_uc)) == u_t:
-                t_members: list[list[int]] = [[] for _ in range(u_t)]
-                for ti, ut in enumerate(t_group_of):
-                    t_members[ut].append(ti)
+                if not t_members:
+                    t_members = [[] for _ in range(u_t)]
+                    for ti, ut in enumerate(t_group_of):
+                        t_members[ut].append(ti)
                 if all(len(t_members[ut]) <= c_len[top_uc[ut]] for ut in range(u_t)):
                     one_to_one = True
+                    all_id = True
                     for ut in range(u_t):
                         t_ms = t_members[ut]
                         if not t_ms:
                             continue
                         uc_best = top_uc[ut]
                         c_ms = c_members[uc_best]
-                        for ti, ci in zip(t_ms, c_ms, strict=False):
-                            match_arr[ti] = ci
-                        ut_size = sizes_t[t_ms[0]]
-                        score_weight += sim_rows[ut][uc_best] * (len(t_ms) * ut_size)
-                        matched_count += len(t_ms)
+                        n_tms = len(t_ms)
+                        if all_id and (
+                            t_ms == c_ms if len(c_ms) == n_tms else t_ms == c_ms[:n_tms]
+                        ):
+                            pass
+                        else:
+                            all_id = False
+                        ut_size = (
+                            sizes_t[ut]
+                            if len(sizes_t) == u_t and not t_group_of
+                            else sizes_t[t_ms[0]]
+                        )
+                        score_weight += sim_rows[ut][uc_best] * (n_tms * ut_size)
+                        matched_count += n_tms
+                    if all_id and matched_count == n_t:
+                        match_is_identity = True
+                    else:
+                        for ut in range(u_t):
+                            t_ms = t_members[ut]
+                            if not t_ms:
+                                continue
+                            c_ms = c_members[top_uc[ut]]
+                            for ti, ci in zip(t_ms, c_ms, strict=False):
+                                match_arr[ti] = ci
         if not one_to_one:
-            order_t: Any = (
-                range(n_t)
-                if min(sizes_t) == max(sizes_t)
-                else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
-            )
             rank_ptr = [0] * u_t
-            if not has_ties and not use_to_float:
+            if not has_ties and not use_to_float and t_members:
+                # Group-bucketed matching: process target groups by descending block size.
+                # All blocks in the same group have identical size; a bucket with one group
+                # (or disjoint unexhausted top candidates) assigns in bulk without per-block
+                # sorting or rank scans.
                 if not top_uc:
                     top_uc = [r[0] if r else -1 for r in ranked_ucs]
-                top_score = [sim_rows[ut][r[0]] if r else 0.0 for ut, r in enumerate(ranked_ucs)]
-                top_list = [c_members[uc] if uc >= 0 else [] for uc in top_uc]
+                t_grp_sizes = [sum(th.values()) for th, _ in t_unique]
+                buckets: dict[int, list[int]] = {}
+                for ut in range(u_t):
+                    if t_members[ut]:
+                        sz = t_grp_sizes[ut]
+                        b = buckets.get(sz)
+                        if b is None:
+                            buckets[sz] = [ut]
+                        else:
+                            b.append(ut)
                 t_more_than_c = n_t > n_c
-                for ti in order_t:
-                    ut = t_group_of[ti]
-                    best_uc = top_uc[ut]
-                    if best_uc < 0:
-                        continue
-                    cur = c_pos[best_uc]
-                    if cur >= c_len[best_uc]:
+                for sz in sorted(buckets, reverse=True):
+                    if t_more_than_c and matched_count == n_c:
+                        break
+                    uts = buckets[sz]
+                    if len(uts) == 1:
+                        ut = uts[0]
+                        t_ms = t_members[ut]
+                        t_i = 0
+                        t_n = len(t_ms)
                         ranked = ranked_ucs[ut]
-                        p = rank_ptr[ut] + 1
+                        n_r = ranked_len[ut]
+                        p = rank_ptr[ut]
+                        srow = sim_rows[ut]
+                        while t_i < t_n and p < n_r:
+                            best_uc = ranked[p]
+                            cur = c_pos[best_uc]
+                            avail = c_len[best_uc] - cur
+                            if avail <= 0:
+                                p += 1
+                                continue
+                            rem = t_n - t_i
+                            take = min(rem, avail)
+                            c_ms = c_members[best_uc]
+                            for ti, ci in zip(
+                                t_ms[t_i : t_i + take],
+                                c_ms[cur : cur + take],
+                                strict=False,
+                            ):
+                                match_arr[ti] = ci
+                            c_pos[best_uc] = cur + take
+                            score_weight += srow[best_uc] * (take * sz)
+                            matched_count += take
+                            t_i += take
+                            if t_more_than_c and matched_count == n_c:
+                                break
+                            if take == avail:
+                                p += 1
+                        rank_ptr[ut] = p
+                    else:
+                        # Check if all groups in this size bucket map cleanly to disjoint top_ucs.
+                        seen_uc: set[int] = set()
+                        disjoint_ucs = True
+                        disjoint_fit = True
+                        cutoff_ti = n_t
+                        for ut in uts:
+                            uc0 = top_uc[ut]
+                            if uc0 < 0 or uc0 in seen_uc:
+                                disjoint_ucs = False
+                                disjoint_fit = False
+                                break
+                            seen_uc.add(uc0)
+                            avail0 = c_len[uc0] - c_pos[uc0]
+                            if avail0 < len(t_members[ut]):
+                                disjoint_fit = False
+                                if avail0 <= 0:
+                                    t0 = t_members[ut][0]
+                                    cutoff_ti = min(cutoff_ti, t0)
+                                else:
+                                    t0 = t_members[ut][avail0]
+                                    cutoff_ti = min(cutoff_ti, t0)
+                        if disjoint_fit:
+                            for ut in uts:
+                                t_ms = t_members[ut]
+                                uc0 = top_uc[ut]
+                                cur = c_pos[uc0]
+                                take = len(t_ms)
+                                c_ms = c_members[uc0]
+                                for ti, ci in zip(
+                                    t_ms,
+                                    c_ms[cur : cur + take],
+                                    strict=False,
+                                ):
+                                    match_arr[ti] = ci
+                                c_pos[uc0] = cur + take
+                                score_weight += sim_rows[ut][uc0] * (take * sz)
+                                matched_count += take
+                        else:
+                            # Peel the uncontended prefix strictly before cutoff_ti in bulk;
+                            # only the remaining tail enters the sorted interleaved loop.
+                            pairs_b: list[tuple[int, int]] = []
+                            if disjoint_ucs and cutoff_ti > 0:
+                                from bisect import bisect_left
+
+                                for ut in uts:
+                                    t_ms = t_members[ut]
+                                    k_pre = bisect_left(t_ms, cutoff_ti)
+                                    if k_pre:
+                                        uc0 = top_uc[ut]
+                                        cur = c_pos[uc0]
+                                        c_ms = c_members[uc0]
+                                        for ti, ci in zip(
+                                            t_ms[:k_pre],
+                                            c_ms[cur : cur + k_pre],
+                                            strict=False,
+                                        ):
+                                            match_arr[ti] = ci
+                                        c_pos[uc0] = cur + k_pre
+                                        score_weight += sim_rows[ut][uc0] * (k_pre * sz)
+                                        matched_count += k_pre
+                                    for ti in t_ms[k_pre:]:
+                                        pairs_b.append((ti, ut))
+                            else:
+                                for ut in uts:
+                                    for ti in t_members[ut]:
+                                        pairs_b.append((ti, ut))
+                            pairs_b.sort()
+                            for ti, ut in pairs_b:
+                                best_uc = top_uc[ut]
+                                if best_uc < 0:
+                                    continue
+                                cur = c_pos[best_uc]
+                                if cur >= c_len[best_uc]:
+                                    ranked = ranked_ucs[ut]
+                                    p = rank_ptr[ut] + 1
+                                    n_r = ranked_len[ut]
+                                    while p < n_r and c_pos[ranked[p]] >= c_len[ranked[p]]:
+                                        p += 1
+                                    rank_ptr[ut] = p
+                                    if p >= n_r:
+                                        top_uc[ut] = -1
+                                        continue
+                                    best_uc = ranked[p]
+                                    top_uc[ut] = best_uc
+                                    cur = c_pos[best_uc]
+                                match_arr[ti] = c_members[best_uc][cur]
+                                c_pos[best_uc] = cur + 1
+                                score_weight += sim_rows[ut][best_uc] * sz
+                                matched_count += 1
+                                if t_more_than_c and matched_count == n_c:
+                                    break
+            else:
+                if not t_group_of:
+                    t_group_of = [0] * n_t
+                    for g_idx, ms in enumerate(t_members):
+                        for ti in ms:
+                            t_group_of[ti] = g_idx
+                if len(sizes_t) != n_t:
+                    t_grp_sizes = [sum(th.values()) for th, _ in t_unique]
+                    sizes_t = [t_grp_sizes[ut] for ut in t_group_of]
+                order_t: Any = (
+                    range(n_t)
+                    if min(sizes_t) == max(sizes_t)
+                    else sorted(range(n_t), key=sizes_t.__getitem__, reverse=True)
+                )
+                if not has_ties and not use_to_float:
+                    if not top_uc:
+                        top_uc = [r[0] if r else -1 for r in ranked_ucs]
+                    top_score = [
+                        sim_rows[ut][r[0]] if r else 0.0 for ut, r in enumerate(ranked_ucs)
+                    ]
+                    top_list = [c_members[uc] if uc >= 0 else [] for uc in top_uc]
+                    t_more_than_c = n_t > n_c
+                    for ti in order_t:
+                        ut = t_group_of[ti]
+                        best_uc = top_uc[ut]
+                        if best_uc < 0:
+                            continue
+                        cur = c_pos[best_uc]
+                        if cur >= c_len[best_uc]:
+                            ranked = ranked_ucs[ut]
+                            p = rank_ptr[ut] + 1
+                            n_ranked = ranked_len[ut]
+                            while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
+                                p += 1
+                            rank_ptr[ut] = p
+                            if p >= n_ranked:
+                                top_uc[ut] = -1
+                                continue
+                            best_uc = ranked[p]
+                            top_uc[ut] = best_uc
+                            top_score[ut] = sim_rows[ut][best_uc]
+                            top_list[ut] = c_members[best_uc]
+                            cur = c_pos[best_uc]
+                        match_arr[ti] = top_list[ut][cur]
+                        c_pos[best_uc] = cur + 1
+                        score_weight += top_score[ut] * sizes_t[ti]
+                        matched_count += 1
+                        if t_more_than_c and matched_count == n_c:
+                            break
+                else:
+                    next_ci = [m[0] for m in c_members]
+                    for ti in order_t:
+                        ut = t_group_of[ti]
+                        ranked = ranked_ucs[ut]
+                        p = rank_ptr[ut]
                         n_ranked = ranked_len[ut]
                         while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
                             p += 1
                         rank_ptr[ut] = p
                         if p >= n_ranked:
-                            top_uc[ut] = -1
                             continue
+                        srow = sim_rows[ut]
                         best_uc = ranked[p]
-                        top_uc[ut] = best_uc
-                        top_score[ut] = sim_rows[ut][best_uc]
-                        top_list[ut] = c_members[best_uc]
-                        cur = c_pos[best_uc]
-                    match_arr[ti] = top_list[ut][cur]
-                    c_pos[best_uc] = cur + 1
-                    score_weight += top_score[ut] * sizes_t[ti]
-                    matched_count += 1
-                    if t_more_than_c and matched_count == n_c:
-                        break
-            else:
-                next_ci = [m[0] for m in c_members]
-                for ti in order_t:
-                    ut = t_group_of[ti]
-                    ranked = ranked_ucs[ut]
-                    p = rank_ptr[ut]
-                    n_ranked = ranked_len[ut]
-                    while p < n_ranked and c_pos[ranked[p]] >= c_len[ranked[p]]:
-                        p += 1
-                    rank_ptr[ut] = p
-                    if p >= n_ranked:
-                        continue
-                    srow = sim_rows[ut]
-                    best_uc = ranked[p]
-                    best_score = srow[best_uc]
-                    q = p + 1
-                    if q < n_ranked and srow[ranked[q]] == best_score:
-                        best_c = next_ci[best_uc]
-                        while q < n_ranked and srow[ranked[q]] == best_score:
-                            uc2 = ranked[q]
-                            if c_pos[uc2] < c_len[uc2]:
-                                ci2 = next_ci[uc2]
-                                if ci2 < best_c:
-                                    best_uc = uc2
-                                    best_c = ci2
-                            q += 1
-                    else:
-                        best_c = next_ci[best_uc]
-                    match_arr[ti] = best_c
-                    score_weight += (
-                        to_float(best_score) if use_to_float else best_score
-                    ) * sizes_t[ti]
-                    matched_count += 1
-                    if matched_count == n_c:
-                        break
-                    nxt = c_pos[best_uc] + 1
-                    c_pos[best_uc] = nxt
-                    if nxt < c_len[best_uc]:
-                        next_ci[best_uc] = c_members[best_uc][nxt]
+                        best_score = srow[best_uc]
+                        q = p + 1
+                        if q < n_ranked and srow[ranked[q]] == best_score:
+                            best_c = next_ci[best_uc]
+                            while q < n_ranked and srow[ranked[q]] == best_score:
+                                uc2 = ranked[q]
+                                if c_pos[uc2] < c_len[uc2]:
+                                    ci2 = next_ci[uc2]
+                                    if ci2 < best_c:
+                                        best_uc = uc2
+                                        best_c = ci2
+                                q += 1
+                        else:
+                            best_c = next_ci[best_uc]
+                        match_arr[ti] = best_c
+                        score_weight += (
+                            to_float(best_score) if use_to_float else best_score
+                        ) * sizes_t[ti]
+                        matched_count += 1
+                        if matched_count == n_c:
+                            break
+                        nxt = c_pos[best_uc] + 1
+                        c_pos[best_uc] = nxt
+                        if nxt < c_len[best_uc]:
+                            next_ci[best_uc] = c_members[best_uc][nxt]
     else:
+        if not t_group_of:
+            t_group_of = [0] * n_t
+            for g_idx, ms in enumerate(t_members_pre):
+                for ti in ms:
+                    t_group_of[ti] = g_idx
+        if len(sizes_t) != n_t:
+            t_grp_sizes = [sum(th.values()) for th, _ in t_unique]
+            sizes_t = [t_grp_sizes[ut] for ut in t_group_of]
         order_t = (
             range(n_t)
             if min(sizes_t) == max(sizes_t)
@@ -2861,6 +3440,7 @@ def cfg_similarity(
         next_ci = [m[0] for m in c_members]
         order_shifted = False
         match_arr = [-1] * n_t
+        match_is_identity = False
         matched_count = 0
         for ti in order_t:
             ut = t_group_of[ti]
@@ -2893,86 +3473,120 @@ def cfg_similarity(
     edge_matches = 0
     shift = _EDGE_SHIFT
     mask = (1 << shift) - 1
-    te_is_set = isinstance(te, set)
-    ce_is_set = isinstance(ce, set)
-    te_is_packed = te_is_set or (bool(te) and type(te[0]) is int)
-    ce_is_packed = ce_is_set or (bool(ce) and type(ce[0]) is int)
-    if te_is_packed and ce_is_packed:
-        te_packed: Any = te
-        is_identity = False
-        if matched_count == n_t and match_arr[0] == 0 and match_arr[n_t - 1] == n_t - 1:
+    te_is_runs = isinstance(te, _PackedEdgeRuns)
+    ce_is_runs = isinstance(ce, _PackedEdgeRuns)
+    if te_is_runs and ce_is_runs:
+        if match_is_identity:
+            is_identity = True
+        else:
+            is_identity = False
+            if matched_count == n_t and match_arr[0] == 0 and match_arr[n_t - 1] == n_t - 1:
+                id_list = _IDENTITY_LIST_CACHE.get(n_t)
+                if id_list is None:
+                    id_list = list(range(n_t))
+                    if len(_IDENTITY_LIST_CACHE) >= _IDENTITY_LIST_CACHE_MAX:
+                        _IDENTITY_LIST_CACHE.clear()
+                    _IDENTITY_LIST_CACHE[n_t] = id_list
+                is_identity = match_arr == id_list
+        if is_identity:
+            edge_matches = _count_identity_edge_matches_runs(te, ce)
+        else:
+            edge_matches = _count_mapped_edge_matches_runs(te, ce, match_arr, matched_count == n_t)
+        edge_union = len(te) + len(ce) - edge_matches
+        edge_sim = edge_matches / edge_union if edge_union else 1.0  # both empty = identical flow
+    else:
+        if match_is_identity:
             id_list = _IDENTITY_LIST_CACHE.get(n_t)
             if id_list is None:
                 id_list = list(range(n_t))
                 if len(_IDENTITY_LIST_CACHE) >= _IDENTITY_LIST_CACHE_MAX:
                     _IDENTITY_LIST_CACHE.clear()
                 _IDENTITY_LIST_CACHE[n_t] = id_list
-            is_identity = match_arr == id_list
-        if is_identity:
-            if not te_is_set and not ce_is_set and te == ce:
-                edge_matches = len(te)
-            elif te_is_set and ce_is_set:
-                edge_matches = len(te & ce)
-            elif ce_is_set:
-                edge_matches = len(ce) - len(ce.difference(te))
+            match_arr = id_list
+        if te_is_runs:
+            te = te.expand()
+        if ce_is_runs:
+            ce = ce.expand()
+        te_is_set = isinstance(te, set)
+        ce_is_set = isinstance(ce, set)
+        te_is_packed = te_is_set or (bool(te) and type(te[0]) is int)
+        ce_is_packed = ce_is_set or (bool(ce) and type(ce[0]) is int)
+        if te_is_packed and ce_is_packed:
+            te_packed: Any = te
+            is_identity = False
+            if matched_count == n_t and match_arr[0] == 0 and match_arr[n_t - 1] == n_t - 1:
+                id_list = _IDENTITY_LIST_CACHE.get(n_t)
+                if id_list is None:
+                    id_list = list(range(n_t))
+                    if len(_IDENTITY_LIST_CACHE) >= _IDENTITY_LIST_CACHE_MAX:
+                        _IDENTITY_LIST_CACHE.clear()
+                    _IDENTITY_LIST_CACHE[n_t] = id_list
+                is_identity = match_arr == id_list
+            if is_identity:
+                if not te_is_set and not ce_is_set and te == ce:
+                    edge_matches = len(te)
+                elif te_is_set and ce_is_set:
+                    edge_matches = len(te & ce)
+                elif ce_is_set:
+                    edge_matches = len(ce) - len(ce.difference(te))
+                else:
+                    ce_set = set(ce)
+                    edge_matches = len(ce_set) - len(ce_set.difference(te))
             else:
-                ce_set = set(ce)
-                edge_matches = len(ce_set) - len(ce_set.difference(te))
-        else:
-            ce_lookup = ce if ce_is_set else set(ce)
+                ce_lookup = ce if ce_is_set else set(ce)
+                if matched_count == n_t:
+                    for e in te_packed:
+                        if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce_lookup:
+                            edge_matches += 1
+                else:
+                    for e in te_packed:
+                        ma = match_arr[e >> shift]
+                        if ma >= 0:
+                            mb = match_arr[e & mask]
+                            if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
+                                edge_matches += 1
+        elif te_is_packed:
+            te_packed_2: Any = te
+            ce_set = set(ce)
             if matched_count == n_t:
-                for e in te_packed:
-                    if ((match_arr[e >> shift] << shift) | match_arr[e & mask]) in ce_lookup:
+                for e in te_packed_2:
+                    if (match_arr[e >> shift], match_arr[e & mask]) in ce_set:
                         edge_matches += 1
             else:
-                for e in te_packed:
+                for e in te_packed_2:
                     ma = match_arr[e >> shift]
                     if ma >= 0:
                         mb = match_arr[e & mask]
+                        if mb >= 0 and (ma, mb) in ce_set:
+                            edge_matches += 1
+        elif ce_is_packed:
+            ce_lookup = ce if ce_is_set else set(ce)
+            if matched_count == n_t:
+                for a, b in te:
+                    if ((match_arr[a] << shift) | match_arr[b]) in ce_lookup:
+                        edge_matches += 1
+            else:
+                for a, b in te:
+                    ma = match_arr[a]
+                    if ma >= 0:
+                        mb = match_arr[b]
                         if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
                             edge_matches += 1
-    elif te_is_packed:
-        te_packed_2: Any = te
-        ce_set = set(ce)
-        if matched_count == n_t:
-            for e in te_packed_2:
-                if (match_arr[e >> shift], match_arr[e & mask]) in ce_set:
-                    edge_matches += 1
         else:
-            for e in te_packed_2:
-                ma = match_arr[e >> shift]
-                if ma >= 0:
-                    mb = match_arr[e & mask]
-                    if mb >= 0 and (ma, mb) in ce_set:
+            ce_set = set(ce)
+            if matched_count == n_t:
+                for a, b in te:
+                    if (match_arr[a], match_arr[b]) in ce_set:
                         edge_matches += 1
-    elif ce_is_packed:
-        ce_lookup = ce if ce_is_set else set(ce)
-        if matched_count == n_t:
-            for a, b in te:
-                if ((match_arr[a] << shift) | match_arr[b]) in ce_lookup:
-                    edge_matches += 1
-        else:
-            for a, b in te:
-                ma = match_arr[a]
-                if ma >= 0:
-                    mb = match_arr[b]
-                    if mb >= 0 and ((ma << shift) | mb) in ce_lookup:
-                        edge_matches += 1
-    else:
-        ce_set = set(ce)
-        if matched_count == n_t:
-            for a, b in te:
-                if (match_arr[a], match_arr[b]) in ce_set:
-                    edge_matches += 1
-        else:
-            for a, b in te:
-                ma = match_arr[a]
-                if ma >= 0:
-                    mb = match_arr[b]
-                    if mb >= 0 and (ma, mb) in ce_set:
-                        edge_matches += 1
-    edge_union = len(te) + len(ce) - edge_matches
-    edge_sim = edge_matches / edge_union if edge_union else 1.0  # both empty = identical flow
+            else:
+                for a, b in te:
+                    ma = match_arr[a]
+                    if ma >= 0:
+                        mb = match_arr[b]
+                        if mb >= 0 and (ma, mb) in ce_set:
+                            edge_matches += 1
+        edge_union = len(te) + len(ce) - edge_matches
+        edge_sim = edge_matches / edge_union if edge_union else 1.0  # both empty = identical flow
 
     # Floored like every other percent in rebrew (floor_pct): rounding to
     # nearest reads an imperfect match as 100.0 (999999/1000000 -> 100.0).
