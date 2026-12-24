@@ -223,10 +223,9 @@ class ScanResult:
         multiple_definitions = 0
         library_owned = 0
         globals_map = self.globals
-        globals_out: dict[str, dict[str, Any]] = {}
+        globals_out: dict[str, Any] = dict.fromkeys(sorted(globals_map))
         entry_cls = GlobalEntry
-        for k in sorted(globals_map):
-            g = globals_map[k]
+        for k, g in globals_map.items():
             annotated = g.annotated
             defined_in = g.defined_in
             library_owners = g.library_owners
@@ -2598,6 +2597,10 @@ def verify_bss_layout(
     type_sizes: dict[str, int] = {}
     type_sizes_get = type_sizes.get
     bss_entry_cls = BssEntry
+    unpatched_est = (
+        getattr(getattr(estimate_type_size, "__wrapped__", estimate_type_size), "__module__", "")
+        == "rebrew.data.layout"
+    )
     for entry in scan.globals.values():
         va = entry.va
         if bss_va <= va < bss_end and (va or entry.annotated):
@@ -2609,21 +2612,65 @@ def verify_bss_layout(
                 if tstr:
                     cached = type_sizes_get(tstr)
                     if cached is None:
-                        raw = estimate_type_size(tstr)
-                        cached = raw if type(raw) is int and raw >= 0 else 0
+                        if (
+                            unpatched_est
+                            and "[" in tstr
+                            and tstr[-1] == "]"
+                            and "(" not in tstr
+                            and ")" not in tstr
+                        ):
+                            b_idx = tstr.find("[")
+                            base = tstr[:b_idx].strip()
+                            pos = b_idx
+                            n_tstr = len(tstr)
+                            count = 1
+                            ok = bool(base)
+                            while ok and pos < n_tstr:
+                                ch = tstr[pos]
+                                if ch in (" ", "\t"):
+                                    pos += 1
+                                    continue
+                                if ch != "[":
+                                    ok = False
+                                    break
+                                close = tstr.find("]", pos + 1)
+                                if close < 0:
+                                    ok = False
+                                    break
+                                dim_s = tstr[pos + 1 : close].strip()
+                                if (
+                                    not dim_s
+                                    or dim_s[0] == "0"
+                                    or len(dim_s) > 9
+                                    or not (dim_s.isascii() and dim_s.isdigit())
+                                ):
+                                    ok = False
+                                    break
+                                count *= int(dim_s)
+                                if count > 0x7FFFFFFF:
+                                    ok = False
+                                    break
+                                pos = close + 1
+                            if ok:
+                                elem = type_sizes_get(base)
+                                if elem is None:
+                                    raw_elem = estimate_type_size(base)
+                                    elem = (
+                                        raw_elem if type(raw_elem) is int and raw_elem >= 0 else 0
+                                    )
+                                    type_sizes[base] = elem
+                                prod = elem * count
+                                if prod <= 0x7FFFFFFF:
+                                    cached = prod
+                        if cached is None:
+                            raw = estimate_type_size(tstr)
+                            cached = raw if type(raw) is int and raw >= 0 else 0
                         type_sizes[tstr] = cached
                     size_hint = cached
                 else:
                     size_hint = 4
             decl = entry.declared_in
-            append_entry(
-                bss_entry_cls(
-                    name=entry.name,
-                    va=va,
-                    size_hint=size_hint,
-                    source_file=decl[0] if decl else "",
-                )
-            )
+            append_entry(bss_entry_cls(entry.name, va, size_hint, decl[0] if decl else ""))
 
     bss_entries.sort(key=attrgetter("va"))
     report.known_entries = bss_entries
@@ -2636,14 +2683,7 @@ def verify_bss_layout(
     if first.va > bss_va:
         gap_size = first.va - bss_va
         if gap_size >= _BSS_GAP_BYTES_MIN:
-            report.gaps.append(
-                BssGap(
-                    offset=bss_va,
-                    size=gap_size,
-                    before="<bss_start>",
-                    after=first.name,
-                )
-            )
+            report.gaps.append(BssGap(bss_va, gap_size, "<bss_start>", first.name))
 
     frontier = first.va + first.size_hint
     frontier_name = first.name
@@ -2651,6 +2691,7 @@ def verify_bss_layout(
     # No later entry can expose a gap once the frontier covers the section.
     uncovered = 0
     gaps_append = report.gaps.append
+    bss_gap_cls = BssGap
     for bss_entry in entries:
         if frontier >= bss_end:
             break
@@ -2659,14 +2700,7 @@ def verify_bss_layout(
         if gap_size > 0:
             uncovered += gap_size
             if gap_size >= _BSS_GAP_BYTES_MIN:
-                gaps_append(
-                    BssGap(
-                        offset=frontier,
-                        size=gap_size,
-                        before=frontier_name,
-                        after=bss_entry.name,
-                    )
-                )
+                gaps_append(bss_gap_cls(frontier, gap_size, frontier_name, bss_entry.name))
         end = ev + bss_entry.size_hint
         if end > frontier:
             frontier, frontier_name = end, bss_entry.name
