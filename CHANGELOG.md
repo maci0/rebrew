@@ -16,6 +16,7 @@
 - **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
 - **Fix:** CI installs its compilers again: `libc6-dev` is pinned at 2.39-0ubuntu8.14. Ubuntu noble dropped 2.39-0ubuntu8.13 from its archive.
 - **Changed:** `check_known_bindings` compares switch tables. A compiler label (`$L123`) in the function's own COFF section resolves to its offset, so a table whose entries name other cases is a conflict and the function no longer measures `RELOC`. The entries were masked as unresolved.
+- **Changed:** `verify --data` with a link map no longer reports `DRIFT` for a symbol the map does not name when the map shows other data displaced. The bytes at the reference address belong to something else there. Such a row is `UNCHECKED` with a `reason`, counts as not comparable, and replaces a stored verdict.
 
 ## [6.185.0] - 2026-12-23
 
