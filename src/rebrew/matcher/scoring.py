@@ -542,6 +542,34 @@ _X86_32_FIXED_MNEM: tuple[str, ...] = tuple(
 )
 
 
+_PACK_U32_INTO = struct.Struct("<I").pack_into
+_X86_32_OP_MNEM: tuple[str, ...] = tuple(
+    X86_32_ONE_BYTE_MNEMS[op] or X86_32_MODRM_MNEMS[op] or _X86_32_FIXED_MNEM[op]
+    for op in range(256)
+)
+#: 256-entry ModR/M decode table for 1-byte ModR/M opcodes:
+#: ``> 0`` = exact length with no disp32 (2, 3, or 4);
+#: ``0`` = ``mod==0, rm==4`` (check SIB);
+#: ``-6`` = ``mod==0, rm==5`` (6 bytes, disp32 at +2, always zero for 0x89/0x8B);
+#: ``-7`` = ``mod==2, rm!=4`` (6 bytes, disp32 at +2, threshold check);
+#: ``-8`` = ``mod==2, rm==4`` (7 bytes, disp32 at +3, threshold check).
+_X86_32_MODRM_INFO: tuple[int, ...] = tuple(
+    2
+    if (m >> 6) == 3
+    else (4 if (m & 7) == 4 else 3)
+    if (m >> 6) == 1
+    else (-6 if (m & 7) == 5 else (0 if (m & 7) == 4 else 2))
+    if (m >> 6) == 0
+    else (-8 if (m & 7) == 4 else -7)
+    for m in range(256)
+)
+#: Frequency-ordered dispatch kind for the bounds-check-free fast loop in
+#: ``_normalize_and_mnems_x86_32`` (1=ModR/M, 2=5B mov/push imm32,
+#: 3=5B call/jmp/moffs32, 4=0x83, 5=1B, 6=2B, 7=0xFF, 8=0x0F jcc, 0=tail/fallback).
+_X86_32_FAST_KIND_MAP: tuple[int, ...] = (0, 5, 1, 3, 2, 6, 4, 0, 0, 8, 7)
+_X86_32_FAST_NORM_KIND: tuple[int, ...] = tuple(_X86_32_FAST_KIND_MAP[k] for k in _X86_32_NORM_KIND)
+
+
 def _normalize_and_mnems_x86_32(
     code: bytes,
     cs_arch: int = _DEFAULT_CS_ARCH,
@@ -578,11 +606,11 @@ def _normalize_and_mnems_x86_32(
     out = bytearray(code)
     mnems: list[str] = []
     append_mnem = mnems.append
-    zero4 = _ZERO4
+    pack_u32 = _PACK_U32_INTO
+    fast_kind = _X86_32_FAST_NORM_KIND
     norm_kind = _X86_32_NORM_KIND
-    one_byte = X86_32_ONE_BYTE_MNEMS
-    fast_modrm = X86_32_MODRM_MNEMS
-    fixed_mnem = _X86_32_FIXED_MNEM
+    op_mnem = _X86_32_OP_MNEM
+    modrm_info = _X86_32_MODRM_INFO
     jcc_mnems = X86_32_JCC_MNEMS
     grp1_mnems = X86_32_GRP1_MNEMS
     grp2_mnems = _X86_32_GRP2_MNEMS
@@ -590,135 +618,282 @@ def _normalize_and_mnems_x86_32(
     md_det: capstone.Cs | None = None
 
     pos = 0
+    # Fast loop: every handled instruction is <= 8 bytes, so skip per-instruction
+    # bounds checks while at least 8 bytes remain.
+    fast_end = code_len - 8
+    while pos < fast_end:
+        op0 = code[pos]
+        kind = fast_kind[op0]
+
+        if kind == 1:
+            # Standard 1-byte ModR/M ALU / mov / lea / test instructions.
+            modrm = code[pos + 1]
+            mi = modrm_info[modrm]
+            if mi > 0:
+                if op0 == 0x8D and modrm >= 0xC0:  # lea reg, reg is invalid in x86
+                    break
+                append_mnem(op_mnem[op0])
+                pos += mi
+                continue
+            append_mnem(op_mnem[op0])
+            if mi == -6:
+                if op0 in (0x8B, 0x89):
+                    pack_u32(out, pos + 2, 0)
+                else:
+                    b3 = code[pos + 5]
+                    if (
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 4] > 1
+                                or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                    ):
+                        pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if mi == 0:
+                if (code[pos + 2] & 7) == 5:
+                    b3 = code[pos + 6]
+                    if (
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 5] > 1
+                                or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 5] < 0xFF)
+                    ):
+                        pack_u32(out, pos + 3, 0)
+                    pos += 7
+                else:
+                    pos += 3
+                continue
+            if mi == -7:
+                b3 = code[pos + 5]
+                if (
+                    0 < b3 < 0xFF
+                    or (
+                        b3 == 0
+                        and (
+                            code[pos + 4] > 1
+                            or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                        )
+                    )
+                    or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                ):
+                    pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            # mod == 2, rm == 4: 7 bytes, disp32 at +3.
+            b3 = code[pos + 6]
+            if (
+                0 < b3 < 0xFF
+                or (
+                    b3 == 0
+                    and (
+                        code[pos + 5] > 1
+                        or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                    )
+                )
+                or (b3 == 0xFF and code[pos + 5] < 0xFF)
+            ):
+                pack_u32(out, pos + 3, 0)
+            pos += 7
+            continue
+        if kind == 2:
+            # 5-byte mov reg, imm32 or push imm32: zero imm32 iff u32 > 0x10000000.
+            append_mnem(op_mnem[op0])
+            b3 = code[pos + 4]
+            if b3 > 0x10 or (b3 == 0x10 and (code[pos + 3] or code[pos + 2] or code[pos + 1])):
+                pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 3:
+            # 5-byte call/jmp rel32, mov al/eax [moffs32].
+            append_mnem(op_mnem[op0])
+            pack_u32(out, pos + 1, 0)
+            pos += 5
+            continue
+        if kind == 4:
+            # 0x83 ALU r/m32, imm8.
+            modrm = code[pos + 1]
+            mod = modrm >> 6
+            if mod == 3:
+                append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                pos += 3
+                continue
+            if mod == 1:
+                append_mnem(grp1_mnems[(modrm >> 3) & 7])
+                pos += 5 if (modrm & 7) == 4 else 4
+                continue
+            if modrm == 0x3D:
+                append_mnem("cmp")
+                pack_u32(out, pos + 2, 0)
+                pos += 7
+                continue
+            break
+        if kind == 5:
+            # 1-byte instructions.
+            append_mnem(op_mnem[op0])
+            pos += 1
+            continue
+        if kind == 6:
+            # 2-byte short branches & push imm8.
+            append_mnem(op_mnem[op0])
+            pos += 2
+            continue
+        if kind == 7:
+            # 6-byte indirect call/jmp [abs32] (FF 15 / FF 25).
+            op1 = code[pos + 1]
+            if op1 == 0x15:
+                append_mnem("call")
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            if op1 == 0x25:
+                append_mnem("jmp")
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            break
+        if kind == 8:
+            # 6-byte near jcc (0F 8x rel32).
+            op1 = code[pos + 1]
+            if 0x80 <= op1 <= 0x8F:
+                append_mnem(jcc_mnems[op1 - 0x80])
+                pack_u32(out, pos + 2, 0)
+                pos += 6
+                continue
+            break
+        break
+
+    # Safe tail / fallback loop with full bounds checks and Capstone fallback.
     while pos < code_len:
         op0 = code[pos]
         kind = norm_kind[op0]
 
         if kind == 2:
-            # Standard 1-byte ModR/M ALU / mov / lea / test instructions.
             if pos + 2 <= code_len:
-                mm = fast_modrm[op0]
-                assert mm is not None
                 modrm = code[pos + 1]
-                mod = modrm >> 6
-                rm = modrm & 7
-                if mod == 3:
-                    if op0 != 0x8D:  # lea reg, reg is invalid in x86
-                        append_mnem(mm)
-                        pos += 2
+                mi = modrm_info[modrm]
+                if mi > 0:
+                    if (op0 != 0x8D or modrm < 0xC0) and pos + mi <= code_len:
+                        append_mnem(op_mnem[op0])
+                        pos += mi
                         continue
-                elif mod == 1:
-                    ilen = 4 if rm == 4 else 3
-                    if pos + ilen <= code_len:
-                        append_mnem(mm)
-                        pos += ilen
+                elif mi == -6:
+                    if pos + 6 <= code_len:
+                        append_mnem(op_mnem[op0])
+                        if op0 in (0x8B, 0x89):
+                            pack_u32(out, pos + 2, 0)
+                        else:
+                            b3 = code[pos + 5]
+                            if (
+                                0 < b3 < 0xFF
+                                or (
+                                    b3 == 0
+                                    and (
+                                        code[pos + 4] > 1
+                                        or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                                    )
+                                )
+                                or (b3 == 0xFF and code[pos + 4] < 0xFF)
+                            ):
+                                pack_u32(out, pos + 2, 0)
+                        pos += 6
                         continue
-                elif mod == 0:
-                    if rm == 5:
-                        if pos + 6 <= code_len:
-                            append_mnem(mm)
-                            if op0 in (0x8B, 0x89):
-                                out[pos + 2 : pos + 6] = zero4
-                            else:
-                                b3 = code[pos + 5]
-                                b2 = code[pos + 4]
+                elif mi == 0:
+                    if pos + 3 <= code_len:
+                        if (code[pos + 2] & 7) == 5:
+                            if pos + 7 <= code_len:
+                                append_mnem(op_mnem[op0])
+                                b3 = code[pos + 6]
                                 if (
-                                    (
+                                    0 < b3 < 0xFF
+                                    or (
                                         b3 == 0
                                         and (
-                                            b2 > 1 or (b2 == 1 and (code[pos + 3] or code[pos + 2]))
-                                        )
-                                    )
-                                    or (b3 == 0xFF and b2 < 0xFF)
-                                    or (0 < b3 < 0xFF)
-                                ):
-                                    out[pos + 2 : pos + 6] = zero4
-                            pos += 6
-                            continue
-                    elif rm == 4:
-                        if pos + 3 <= code_len:
-                            if (code[pos + 2] & 7) == 5:
-                                if pos + 7 <= code_len:
-                                    append_mnem(mm)
-                                    b3 = code[pos + 6]
-                                    b2 = code[pos + 5]
-                                    if (
-                                        (
-                                            b3 == 0
-                                            and (
-                                                b2 > 1
-                                                or (b2 == 1 and (code[pos + 4] or code[pos + 3]))
+                                            code[pos + 5] > 1
+                                            or (
+                                                code[pos + 5] == 1
+                                                and (code[pos + 4] or code[pos + 3])
                                             )
                                         )
-                                        or (b3 == 0xFF and b2 < 0xFF)
-                                        or (0 < b3 < 0xFF)
-                                    ):
-                                        out[pos + 3 : pos + 7] = zero4
-                                    pos += 7
-                                    continue
-                            else:
-                                append_mnem(mm)
-                                pos += 3
+                                    )
+                                    or (b3 == 0xFF and code[pos + 5] < 0xFF)
+                                ):
+                                    pack_u32(out, pos + 3, 0)
+                                pos += 7
                                 continue
-                    else:
-                        append_mnem(mm)
-                        pos += 2
-                        continue
-                elif rm == 4:  # mod == 2
-                    if pos + 7 <= code_len:
-                        append_mnem(mm)
-                        b3 = code[pos + 6]
-                        b2 = code[pos + 5]
+                        else:
+                            append_mnem(op_mnem[op0])
+                            pos += 3
+                            continue
+                elif mi == -7:
+                    if pos + 6 <= code_len:
+                        append_mnem(op_mnem[op0])
+                        b3 = code[pos + 5]
                         if (
-                            (b3 == 0 and (b2 > 1 or (b2 == 1 and (code[pos + 4] or code[pos + 3]))))
-                            or (b3 == 0xFF and b2 < 0xFF)
-                            or (0 < b3 < 0xFF)
+                            0 < b3 < 0xFF
+                            or (
+                                b3 == 0
+                                and (
+                                    code[pos + 4] > 1
+                                    or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                                )
+                            )
+                            or (b3 == 0xFF and code[pos + 4] < 0xFF)
                         ):
-                            out[pos + 3 : pos + 7] = zero4
-                        pos += 7
+                            pack_u32(out, pos + 2, 0)
+                        pos += 6
                         continue
-                elif pos + 6 <= code_len:  # mod == 2
-                    append_mnem(mm)
-                    b3 = code[pos + 5]
-                    b2 = code[pos + 4]
+                elif pos + 7 <= code_len:  # mi == -8
+                    append_mnem(op_mnem[op0])
+                    b3 = code[pos + 6]
                     if (
-                        (b3 == 0 and (b2 > 1 or (b2 == 1 and (code[pos + 3] or code[pos + 2]))))
-                        or (b3 == 0xFF and b2 < 0xFF)
-                        or (0 < b3 < 0xFF)
+                        0 < b3 < 0xFF
+                        or (
+                            b3 == 0
+                            and (
+                                code[pos + 5] > 1
+                                or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                            )
+                        )
+                        or (b3 == 0xFF and code[pos + 5] < 0xFF)
                     ):
-                        out[pos + 2 : pos + 6] = zero4
-                    pos += 6
+                        pack_u32(out, pos + 3, 0)
+                    pos += 7
                     continue
         elif kind == 1:
-            m1 = one_byte[op0]
-            assert m1 is not None
-            append_mnem(m1)
+            append_mnem(op_mnem[op0])
             pos += 1
             continue
         elif kind == 4:
-            # 5-byte mov reg, imm32 or push imm32: zero imm32 iff u32 > 0x10000000.
             if pos + 5 <= code_len:
-                append_mnem(fixed_mnem[op0])
+                append_mnem(op_mnem[op0])
                 b3 = code[pos + 4]
                 if b3 > 0x10 or (b3 == 0x10 and (code[pos + 3] or code[pos + 2] or code[pos + 1])):
-                    out[pos + 1 : pos + 5] = zero4
+                    pack_u32(out, pos + 1, 0)
                 pos += 5
                 continue
         elif kind == 5:
-            # 2-byte short branches & push imm8.
             if pos + 2 <= code_len:
-                append_mnem(fixed_mnem[op0])
+                append_mnem(op_mnem[op0])
                 pos += 2
                 continue
         elif kind == 3:
-            # 5-byte call/jmp rel32, mov al/eax [moffs32].
             if pos + 5 <= code_len:
-                append_mnem(fixed_mnem[op0])
-                out[pos + 1 : pos + 5] = zero4
+                append_mnem(op_mnem[op0])
+                pack_u32(out, pos + 1, 0)
                 pos += 5
                 continue
         elif kind == 6:
-            # 0x83 ALU r/m32, imm8.
             if pos + 2 <= code_len:
                 modrm = code[pos + 1]
                 mod = modrm >> 6
@@ -734,7 +909,7 @@ def _normalize_and_mnems_x86_32(
                         continue
                 if modrm == 0x3D and pos + 7 <= code_len:
                     append_mnem("cmp")
-                    out[pos + 2 : pos + 6] = zero4
+                    pack_u32(out, pos + 2, 0)
                     pos += 7
                     continue
         elif kind == 7:
@@ -757,13 +932,18 @@ def _normalize_and_mnems_x86_32(
                     if rm == 5 and pos + 7 <= code_len:
                         append_mnem(grp2_mnems[(modrm >> 3) & 7])
                         b3 = code[pos + 5]
-                        b2 = code[pos + 4]
                         if (
-                            (b3 == 0 and (b2 > 1 or (b2 == 1 and (code[pos + 3] or code[pos + 2]))))
-                            or (b3 == 0xFF and b2 < 0xFF)
-                            or (0 < b3 < 0xFF)
+                            0 < b3 < 0xFF
+                            or (
+                                b3 == 0
+                                and (
+                                    code[pos + 4] > 1
+                                    or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                                )
+                            )
+                            or (b3 == 0xFF and code[pos + 4] < 0xFF)
                         ):
-                            out[pos + 2 : pos + 6] = zero4
+                            pack_u32(out, pos + 2, 0)
                         pos += 7
                         continue
                     if rm == 4:
@@ -772,19 +952,21 @@ def _normalize_and_mnems_x86_32(
                                 if pos + 8 <= code_len:
                                     append_mnem(grp2_mnems[(modrm >> 3) & 7])
                                     b3 = code[pos + 6]
-                                    b2 = code[pos + 5]
                                     if (
-                                        (
+                                        0 < b3 < 0xFF
+                                        or (
                                             b3 == 0
                                             and (
-                                                b2 > 1
-                                                or (b2 == 1 and (code[pos + 4] or code[pos + 3]))
+                                                code[pos + 5] > 1
+                                                or (
+                                                    code[pos + 5] == 1
+                                                    and (code[pos + 4] or code[pos + 3])
+                                                )
                                             )
                                         )
-                                        or (b3 == 0xFF and b2 < 0xFF)
-                                        or (0 < b3 < 0xFF)
+                                        or (b3 == 0xFF and code[pos + 5] < 0xFF)
                                     ):
-                                        out[pos + 3 : pos + 7] = zero4
+                                        pack_u32(out, pos + 3, 0)
                                     pos += 8
                                     continue
                             else:
@@ -800,28 +982,35 @@ def _normalize_and_mnems_x86_32(
                         if pos + 8 <= code_len:
                             append_mnem(grp2_mnems[(modrm >> 3) & 7])
                             b3 = code[pos + 6]
-                            b2 = code[pos + 5]
                             if (
-                                (
+                                0 < b3 < 0xFF
+                                or (
                                     b3 == 0
-                                    and (b2 > 1 or (b2 == 1 and (code[pos + 4] or code[pos + 3])))
+                                    and (
+                                        code[pos + 5] > 1
+                                        or (code[pos + 5] == 1 and (code[pos + 4] or code[pos + 3]))
+                                    )
                                 )
-                                or (b3 == 0xFF and b2 < 0xFF)
-                                or (0 < b3 < 0xFF)
+                                or (b3 == 0xFF and code[pos + 5] < 0xFF)
                             ):
-                                out[pos + 3 : pos + 7] = zero4
+                                pack_u32(out, pos + 3, 0)
                             pos += 8
                             continue
                     elif pos + 7 <= code_len:
                         append_mnem(grp2_mnems[(modrm >> 3) & 7])
                         b3 = code[pos + 5]
-                        b2 = code[pos + 4]
                         if (
-                            (b3 == 0 and (b2 > 1 or (b2 == 1 and (code[pos + 3] or code[pos + 2]))))
-                            or (b3 == 0xFF and b2 < 0xFF)
-                            or (0 < b3 < 0xFF)
+                            0 < b3 < 0xFF
+                            or (
+                                b3 == 0
+                                and (
+                                    code[pos + 4] > 1
+                                    or (code[pos + 4] == 1 and (code[pos + 3] or code[pos + 2]))
+                                )
+                            )
+                            or (b3 == 0xFF and code[pos + 4] < 0xFF)
                         ):
-                            out[pos + 2 : pos + 6] = zero4
+                            pack_u32(out, pos + 2, 0)
                         pos += 7
                         continue
         elif kind == 8:
@@ -830,25 +1019,23 @@ def _normalize_and_mnems_x86_32(
                 pos += 3
                 continue
         elif kind == 9:
-            # 6-byte near jcc (0F 8x rel32).
             if pos + 6 <= code_len:
                 op1 = code[pos + 1]
                 if 0x80 <= op1 <= 0x8F:
                     append_mnem(jcc_mnems[op1 - 0x80])
-                    out[pos + 2 : pos + 6] = zero4
+                    pack_u32(out, pos + 2, 0)
                     pos += 6
                     continue
         elif kind == 10 and pos + 6 <= code_len:
-            # 6-byte indirect call/jmp [abs32] (FF 15 / FF 25).
             op1 = code[pos + 1]
             if op1 == 0x15:
                 append_mnem("call")
-                out[pos + 2 : pos + 6] = zero4
+                pack_u32(out, pos + 2, 0)
                 pos += 6
                 continue
             if op1 == 0x25:
                 append_mnem("jmp")
-                out[pos + 2 : pos + 6] = zero4
+                pack_u32(out, pos + 2, 0)
                 pos += 6
                 continue
 
@@ -1630,10 +1817,20 @@ def _mnemonic_edits(
     """Count replaced instructions and the longest equal run of the LCS alignment."""
     end_a = end_b = total_diffed = longest_run = 0
     # The final zero-length block also counts any trailing replacement.
-    for a, b, size in LCSseq.opcodes(target, candidate).as_matching_blocks():
-        total_diffed += max(a - end_a, b - end_b)
-        longest_run = max(longest_run, size)
-        end_a, end_b = a + size, b + size
+    for blk in LCSseq.opcodes(target, candidate).as_matching_blocks():
+        a = blk.a
+        b = blk.b
+        size = blk.size
+        da = a - end_a
+        db = b - end_b
+        if da > db:
+            total_diffed += da
+        else:
+            total_diffed += db
+        if size > longest_run:  # ruff: ignore[if-stmt-min-max]  # avoids builtins.max call overhead
+            longest_run = size
+        end_a = a + size
+        end_b = b + size
     return total_diffed, longest_run
 
 
