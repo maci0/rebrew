@@ -155,7 +155,7 @@ def get_ts_parser() -> tuple[Any, Any] | None:
 # matches the source-text memo and lets scan_globals reuse parses across its
 # extern and role passes. Sources over the size cap are parsed and forgotten.
 _PARSE_MEMO_MAX = 8192
-_PARSE_MEMO_MAX_BYTES = 256 * 1024
+_PARSE_MEMO_MAX_BYTES = 2 * 1024 * 1024
 # A tree costs several times its source, so a count bound alone leaves the
 # heap as the limit (a full scan parks a tree per file in long-lived
 # processes).  Bound retained source as ``matcher.ast_engine`` bounds its tree
@@ -2152,6 +2152,69 @@ _BODY_FAST_NO_PP_RE = re.compile(
     r"([{}])"
 )
 
+# Non-code token scanner for the no-'#' fast path: checks whether any comment,
+# string literal, or char literal is unclosed or contains '{'/'}'.  When none
+# do, every brace in source is a real code brace and str.find avoids allocating
+# one re.Match per brace.
+_NON_CODE_BRACE_RE = re.compile(
+    r"//[^\n]*+"
+    r"|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/"
+    r'|"(?:[^"\\]++|\\.)*+"'
+    r"|'(?:[^'\\]++|\\.)*+'"
+    r"|/\*"
+    r'|"'
+    r"|'"
+)
+
+
+def _has_non_code_brace(source: str) -> bool:
+    for match in _NON_CODE_BRACE_RE.finditer(source):
+        tok = match.group()
+        if tok in ("/*", '"', "'") or "{" in tok or "}" in tok:
+            return True
+    return False
+
+
+def _no_pp_brace_ranges(source: str) -> list[tuple[int, int, bool]] | None:
+    depth = 0
+    body_start = -1
+    is_init = False
+    ranges: list[tuple[int, int, bool]] = []
+    append = ranges.append
+    find = source.find
+    ws = " \t\r\n"
+    n_open = find("{", 0)
+    n_close = find("}", 0)
+    while n_open >= 0 or n_close >= 0:
+        if n_open >= 0 and (n_close < 0 or n_open < n_close):
+            if depth == 0:
+                idx = n_open - 1
+                while idx >= 0 and source[idx] in ws:
+                    idx -= 1
+                if idx >= 0:
+                    ch = source[idx]
+                    if ch == ")":
+                        body_start = n_open + 1
+                        is_init = False
+                    elif ch == "=":
+                        body_start = n_open + 1
+                        is_init = True
+                    else:
+                        body_start = -1
+                else:
+                    body_start = -1
+            depth += 1
+            n_open = find("{", n_open + 1)
+        else:
+            if depth <= 0:
+                return None
+            depth -= 1
+            if depth == 0 and body_start >= 0:
+                append((body_start, n_close, is_init))
+                body_start = -1
+            n_close = find("}", n_close + 1)
+    return ranges if depth == 0 else None
+
 
 def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
     """Return ``(body_start, body_end, is_init)`` spans, or ``None`` if braces are unbalanced.
@@ -2164,11 +2227,19 @@ def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
     cached = recall_source_value("top_level_body_ranges_memo", source)
     if cached is not None:
         return None if cached is False else list(cached)
-    depth = 0
-    body_start = -1
-    is_init = False
-    ranges: list[tuple[int, int, bool]] = []
     if "#" not in source:
+        if (
+            '"' not in source and "'" not in source and "//" not in source and "/*" not in source
+        ) or not _has_non_code_brace(source):
+            fast = _no_pp_brace_ranges(source)
+            store_source_value(
+                "top_level_body_ranges_memo", source, False if fast is None else tuple(fast)
+            )
+            return fast
+        depth = 0
+        body_start = -1
+        is_init = False
+        ranges: list[tuple[int, int, bool]] = []
         for match in _BODY_FAST_NO_PP_RE.finditer(source):
             tok = match.group(1)
             if tok == "{":
@@ -2198,6 +2269,11 @@ def top_level_body_ranges(source: str) -> list[tuple[int, int, bool]] | None:
             return None
         store_source_value("top_level_body_ranges_memo", source, tuple(ranges))
         return ranges
+
+    depth = 0
+    body_start = -1
+    is_init = False
+    ranges = []
 
     body_pp_depth = 0
     body_pp_ok = True
@@ -4080,9 +4156,19 @@ PREPROC_BRANCH_TYPES: frozenset[str] = frozenset(
 FILE_SCOPE_CONTAINERS: frozenset[str] = PREPROC_BRANCH_TYPES | {"translation_unit"}
 
 
+#: Byte pattern for a declaration semicolon followed only by whitespace,
+#: comments, or preprocessor lines before a block opening brace (the shape
+#: tree-sitter produces for pointer-returning K&R parameter declarations).
+_KR_CANDIDATE_RE = re.compile(
+    rb";(?:[ \t\r\n]++|//[^\n]*+|/\*[^*]*+\*++(?:[^/*][^*]*+\*++)*+/|#[^\n\\]*+(?:\\[\s\S][^\n\\]*+)*+)*+\{"
+)
+
+
 def _mask_old_style_bytes(tree: Any, data: bytes) -> bytes | None:
     """Return masked bytes when *tree* has pointer-returning K&R parameter declarations, else None."""
     if b"*" not in data or b"{" not in data or b";" not in data:
+        return None
+    if not tree.root_node.has_error and _KR_CANDIDATE_RE.search(data) is None:
         return None
     spans = []
     pending = [tree.root_node]
@@ -4329,30 +4415,45 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
         parse_input = None
 
     def _collect(tree_list: Any) -> None:
+        fn_containers = _FN_CONTAINER_TYPES
+        find_name = find_function_name_in_node
+        found_setdefault = found.setdefault
+        sites_setdefault = sites.setdefault
+        by_line_get = by_line_all.get
         for tree, parsed, _regions in tree_list:
             pending = [tree.root_node]
+            pop = pending.pop
+            extend = pending.extend
             while pending:
-                node = pending.pop()
+                node = pop()
                 ntype = node.type
                 if ntype == "function_definition":
+                    start_byte = node.start_byte
                     node_line = node.start_point[0] + 1
                     declarator = node.child_by_field_name("declarator")
                     body = node.child_by_field_name("body")
-                    name = find_function_name_in_node(declarator, parsed) if declarator else None
+                    name = find_name(declarator, parsed) if declarator is not None else None
                     if name:
-                        sites.setdefault((name, node_line), node.start_byte)
-                    if name and body is not None:
-                        slot = by_line_all.setdefault(node_line, {})
-                        if name not in slot:
-                            text = parsed[node.start_byte : body.start_byte].decode(
-                                "utf-8", errors="surrogateescape"
-                            )
-                            signature = " ".join(text.split())
-                            slot[name] = signature
-                            found.setdefault(name, signature)
+                        sites_setdefault((name, node_line), start_byte)
+                        if body is not None:
+                            slot = by_line_get(node_line)
+                            if slot is None:
+                                text = parsed[start_byte : body.start_byte].decode(
+                                    "utf-8", "surrogateescape"
+                                )
+                                signature = " ".join(text.split())
+                                by_line_all[node_line] = {name: signature}
+                                found_setdefault(name, signature)
+                            elif name not in slot:
+                                text = parsed[start_byte : body.start_byte].decode(
+                                    "utf-8", "surrogateescape"
+                                )
+                                signature = " ".join(text.split())
+                                slot[name] = signature
+                                found_setdefault(name, signature)
                     continue
-                if ntype in _FN_CONTAINER_TYPES:
-                    pending.extend(reversed(node.named_children))
+                if ntype in fn_containers:
+                    extend(reversed(node.named_children))
 
     _collect(trees)
     if not found and parse_input is not None and parse_input is not source:
@@ -4361,11 +4462,12 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
         store_source_value("function_signatures_memo", source, tuple(found.items()))
         store_source_value("function_signatures_by_line_memo", source, by_line_all)
         # Address anchors also need the definition lines from this same walk.
-        store_source_value(
-            "function_definitions_memo",
-            source,
-            tuple(sorted(sites, key=lambda site: (site[1], sites[site], site[0]))),
-        )
+        ordered_items = [
+            (node_line, start_byte, name) for (name, node_line), start_byte in sites.items()
+        ]
+        ordered_items.sort()
+        ordered_sites = tuple([(name, node_line) for node_line, _start, name in ordered_items])
+        store_source_value("function_definitions_memo", source, ordered_sites)
     elif line in by_line_all:
         # A line-filtered first call has no full memo to seed; remember only
         # this line's slice so repeat lookups for that line skip the walk.
