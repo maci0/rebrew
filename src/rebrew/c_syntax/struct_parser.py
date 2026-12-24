@@ -175,16 +175,26 @@ def _top_level_type_def_nodes(root: Any, code_bytes: bytes) -> list[Any]:
             if type_node is not None and type_node.type in ("struct_specifier", "enum_specifier"):
                 append(type_node)
             else:
-                chunk = code_bytes[child.start_byte : child.end_byte]
-                if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+                sb = child.start_byte
+                eb = child.end_byte
+                if (
+                    code_bytes.find(b"struct", sb, eb) >= 0
+                    or code_bytes.find(b"enum", sb, eb) >= 0
+                    or code_bytes.find(b"typedef", sb, eb) >= 0
+                ):
                     extend(_sorted_type_def_nodes(child))
         elif ctype == "comment":
             continue
         elif ctype in ("struct_specifier", "enum_specifier"):
             append(child)
         else:
-            chunk = code_bytes[child.start_byte : child.end_byte]
-            if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+            sb = child.start_byte
+            eb = child.end_byte
+            if (
+                code_bytes.find(b"struct", sb, eb) >= 0
+                or code_bytes.find(b"enum", sb, eb) >= 0
+                or code_bytes.find(b"typedef", sb, eb) >= 0
+            ):
                 extend(_sorted_type_def_nodes(child))
     return out
 
@@ -216,6 +226,7 @@ def _iter_definition_nodes(
         tree, _ = parse_c_source(code_bytes)
     nodes = _top_level_type_def_nodes(tree.root_node, code_bytes)
 
+    wanted_str = wanted.decode("ascii") if wanted is not None else None
     prev_end = -1
     for node in nodes:
         start_b = node.start_byte
@@ -227,6 +238,12 @@ def _iter_definition_nodes(
             continue
         ntype = node.type
         if ntype == "type_definition":
+            if (
+                wanted_str is not None
+                and wanted is not None
+                and code_bytes.find(wanted, start_b, end_b) < 0
+            ):
+                continue
             span = code_bytes[start_b:end_b]
             has_body = b"{" in span
             if b"\x00" in span or (has_body and span.count(b"{") != span.count(b"}")):
@@ -244,11 +261,16 @@ def _iter_definition_nodes(
                     kinds = _K_TYPEDEF
             else:
                 kinds = _K_TYPEDEF
+            if wanted_str is not None and wanted_str not in kinds:
+                continue
         else:
+            kinds = _K_TYPEDEF_STRUCT if ntype == "struct_specifier" else _K_ENUM
+            if wanted_str is not None and wanted_str not in kinds:
+                continue
             parent = node.parent
             if parent is None or parent.type == "type_definition":
                 continue
-            if b"{" not in code_bytes[start_b:end_b]:
+            if code_bytes.find(b"{", start_b, end_b) < 0:
                 continue
             end_byte = end_b
             next_sibling = node.next_sibling
@@ -257,7 +279,6 @@ def _iter_definition_nodes(
             span = code_bytes[start_b:end_byte]
             if b"\x00" in span or span.count(b"{") != span.count(b"}"):
                 continue
-            kinds = _K_TYPEDEF_STRUCT if ntype == "struct_specifier" else _K_ENUM
         # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
         # UnicodeDecodeError skipping the rest of the file.
         yield kinds, span.decode(encoding, errors="replace"), node, code_bytes

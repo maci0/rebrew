@@ -1526,6 +1526,8 @@ def strip_cc(source: str) -> str:
     Tree-sitter's standard C grammar doesn't recognise ``__cdecl``,
     ``__stdcall``, etc., causing parse errors.
     """
+    if " __cdecl " in source:
+        source = source.replace(" __cdecl ", "  ")
     if _has_cc_keyword(source):
         source = _CC_PATTERN.sub("", source)
     return strip_declspecs(source)
