@@ -1264,7 +1264,12 @@ def _annotations_from_metadata(
     if preloaded_data_rows is None or preloaded_data_rows:
         results.extend(
             _data_annotations_from_metadata(
-                filepath, target_name, base_dir, metadata_dir, rows=preloaded_data_rows
+                filepath,
+                target_name,
+                base_dir,
+                metadata_dir,
+                rows=preloaded_data_rows,
+                relative_path=relative_path,
             )
         )
     if len(results) > 1:
@@ -1525,23 +1530,92 @@ class _DefinitionPrototypes:
     """Read function prototypes from C definitions, independently of anchors."""
 
     def __init__(self, filepath: Path, text: str | None = None) -> None:
-        from rebrew.c_syntax.parser import function_signatures
-
         try:
             if text is None:
                 text, _ = read_source_text(filepath)
         except OSError as exc:
             logger.warning("cannot read %s for its function prototypes: %s", filepath, exc)
             text = ""
+        self._text = text
         self._lines = split_source_lines(text)
-        self._found = function_signatures(text) if text else {}
+        self._found: dict[str, str] = {}
+        self._parsed = not text
+        self._simple_source = bool(
+            text
+            and "/*" not in text
+            and "//" not in text
+            and "#" not in text
+            and '"' not in text
+            and "'" not in text
+        )
         self._first_probe = True
         self._by_name: dict[str, list[int]] | None = None
+
+    def _ensure_parsed(self) -> None:
+        if self._parsed:
+            return
+        from rebrew.c_syntax.parser import function_signatures
+
+        self._found.update(function_signatures(self._text))
+        self._parsed = True
+
+    def _trivial_signature(self, name: str) -> str | None:
+        """Extract a unique simple C definition header without invoking tree-sitter.
+
+        Only runs on plain C sources free of comments, preprocessor directives,
+        and literals. Returns ``None`` on any ambiguity so the caller falls back
+        to tree-sitter ``function_signatures``.
+        """
+        needle = f"{name}("
+        needle_sp = f"{name} ("
+        matched: str | None = None
+        lines = self._lines
+        n_lines = len(lines)
+        for index, raw_line in enumerate(lines):
+            if needle not in raw_line and needle_sp not in raw_line:
+                continue
+            stripped = raw_line.strip()
+            if stripped.endswith(";") or "(" not in stripped or ")" not in stripped:
+                continue
+            if "{" in stripped:
+                header = stripped.split("{", 1)[0].strip()
+            else:
+                following = next(
+                    (lines[i].strip() for i in range(index + 1, n_lines) if lines[i].strip()), ""
+                )
+                if not following.startswith("{"):
+                    continue
+                header = stripped
+            if not header.endswith(")"):
+                return None
+            paren_idx = header.find("(")
+            if paren_idx <= 0 or header.count("(") != header.count(")"):
+                return None
+            before = header[:paren_idx].strip()
+            if not before or not all(ch.isalnum() or ch in "_ *" for ch in before):
+                return None
+            last_tok = before.replace("*", " ").split()[-1]
+            if last_tok != name:
+                return None
+            sig = " ".join(header.split())
+            if matched is not None:
+                return None
+            matched = sig
+        return matched if matched is not None else ""
 
     def get(self, name: str) -> str:
         """The signature of *name*'s definition, or ``""``."""
         if not name:
             return ""
+        found = self._found.get(name)
+        if found is not None:
+            return found
+        if not self._parsed and self._simple_source:
+            sig = self._trivial_signature(name)
+            if sig is not None:
+                self._found[name] = sig
+                return sig
+        self._ensure_parsed()
         if name not in self._found:
             self._found[name] = self._line_signature(name)
         return self._found[name]
@@ -1592,6 +1666,7 @@ def _data_annotations_from_metadata(
     *,
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     display_path: str | None = None,
+    relative_path: str | None = None,
 ) -> list[SourceBinding]:
     """Data rows from ``rebrew-data.toml`` whose ``file`` matches.
 
@@ -1603,7 +1678,7 @@ def _data_annotations_from_metadata(
     if rows is None:
         from rebrew.metadata.data import data_rows_for_path
 
-        rows = data_rows_for_path(metadata_dir, filepath)
+        rows = data_rows_for_path(metadata_dir, filepath, relative_path=relative_path)
     if not rows:
         return []
     rel = display_path if display_path is not None else rel_display_path(filepath, base_dir)
@@ -2909,6 +2984,14 @@ def source_bindings(
             anchors = parse_address_anchors(text, syntax=syntax)
         except ValueError as exc:
             raise SourceRefusal(f"{filepath}: {exc}", path=str(filepath), line=None) from exc
+    if (
+        relative_path is None
+        and metadata_dir is not None
+        and filepath.parent == metadata_dir
+        and not filepath.is_symlink()
+    ):
+        fname = filepath.name
+        relative_path = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
     if preloaded_data_rows is None and data_entries is not None and metadata_dir is not None:
         from rebrew.metadata.data import data_file_index, data_rows_for_path
 
@@ -2916,6 +2999,7 @@ def source_bindings(
             metadata_dir,
             filepath,
             index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
+            relative_path=relative_path,
         )
     if function_entries is None and metadata_dir is not None:
         function_entries = load_metadata(metadata_dir, deepcopy=False, slim=not include_evidence)
