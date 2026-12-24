@@ -254,10 +254,9 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
     """
     from rebrew.data.layout import estimate_type_size
 
-    # Typed per-section accumulators: counts = [globals, annotated, declared_bytes]
-    sec_counts: dict[str, list[int]] = {}
-    sec_ranges: dict[str, list[tuple[int, int]]] = {}
-    sec_counts_get = sec_counts.get
+    # Per-section bucket: (counts=[globals, annotated, declared_bytes], ranges, ranges.append)
+    sec_buckets: dict[str, tuple[list[int], list[tuple[int, int]], Any]] = {}
+    sec_buckets_get = sec_buckets.get
     type_sizes: dict[str, int] = {}
     type_sizes_get = type_sizes.get
     unpatched_est = (
@@ -269,19 +268,22 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # "unknown" invented a fourth section for link stand-ins whose bytes
         # already belong to a named global. A VA that misses every section
         # still lands in unknown.
-        has_addr = entry.has_address
+        annotated = entry.annotated
+        va = entry.va
         sec_name = entry.section
-        if not has_addr and not sec_name:
+        if not annotated and va == 0 and not sec_name:
             continue
         if not sec_name:
             sec_name = "unknown"
-        counts = sec_counts_get(sec_name)
-        if counts is None:
+        bucket = sec_buckets_get(sec_name)
+        if bucket is None:
             counts = [0, 0, 0]
-            sec_counts[sec_name] = counts
-            sec_ranges[sec_name] = []
+            ranges: list[tuple[int, int]] = []
+            bucket = (counts, ranges, ranges.append)
+            sec_buckets[sec_name] = bucket
+        counts = bucket[0]
         counts[0] += 1
-        if entry.annotated:
+        if annotated:
             counts[1] += 1
             tstr = entry.type_str
             if tstr:
@@ -340,20 +342,20 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
             else:
                 size_hint = 4
             counts[2] += size_hint
-            if has_addr and size_hint > 0:
-                va = entry.va
-                sec_ranges[sec_name].append((va, va + size_hint))
+            if size_hint > 0:
+                bucket[2]((va, va + size_hint))
 
     out: list[dict[str, Any]] = []
     # The four canonical names lead, in a fixed order; any other section the
     # loader reported (an NE target's SEG0/SEG3, say) follows sorted, so a
     # global in it still reaches the table instead of only the `total`.
     known = (".data", ".rdata", ".bss", "unknown")
-    extra = sorted(sec for sec in sec_counts if sec not in known)
+    extra = sorted(sec for sec in sec_buckets if sec not in known)
     for sec_name in (*known, *extra):
-        counts = sec_counts_get(sec_name)
-        if counts is None:
+        bucket = sec_buckets_get(sec_name)
+        if bucket is None:
             continue
+        counts, ranges, _ = bucket
         sec = sections.get(sec_name)
         # clamped_nonneg_int, not bare int(): int(100.9) truncates a
         # corrupt float size to 100 and int(inf/nan) raises out of the
@@ -368,7 +370,7 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # keeps the raw sum of the declared type sizes.
         parsed_va = try_parse_int(sec.get("va", 0)) if sec else None
         sec_va = parsed_va if parsed_va is not None else 0
-        covered = merged_span_bytes(sec_ranges[sec_name], (sec_va, size) if size else None)
+        covered = merged_span_bytes(ranges, (sec_va, size) if size else None)
         out.append(
             {
                 "name": sec_name,

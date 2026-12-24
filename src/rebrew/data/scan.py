@@ -153,22 +153,53 @@ class GlobalEntry:
                 "generated_owners": self.generated_owners,
                 "annotated": annotated,
             }
+        elif has_addr:
+            d = {
+                "name": self.name,
+                "type": self.type_str,
+                "va": f"0x{va:08x}",
+                "declared_in": self.declared_in,
+                "defined_in": self.defined_in,
+                "referenced_in": self.referenced_in,
+                "library_owners": self.library_owners,
+                "storage_kind": self.storage_kind,
+                "size": self.size,
+                "backing": self.backing,
+                "link_symbol": self.link_symbol,
+                "generated_owners": self.generated_owners,
+                "annotated": annotated,
+            }
+        elif section:
+            d = {
+                "name": self.name,
+                "type": self.type_str,
+                "section": section,
+                "declared_in": self.declared_in,
+                "defined_in": self.defined_in,
+                "referenced_in": self.referenced_in,
+                "library_owners": self.library_owners,
+                "storage_kind": self.storage_kind,
+                "size": self.size,
+                "backing": self.backing,
+                "link_symbol": self.link_symbol,
+                "generated_owners": self.generated_owners,
+                "annotated": annotated,
+            }
         else:
-            d = {"name": self.name, "type": self.type_str}
-            if has_addr:
-                d["va"] = f"0x{va:08x}"
-            if section:
-                d["section"] = section
-            d["declared_in"] = self.declared_in
-            d["defined_in"] = self.defined_in
-            d["referenced_in"] = self.referenced_in
-            d["library_owners"] = self.library_owners
-            d["storage_kind"] = self.storage_kind
-            d["size"] = self.size
-            d["backing"] = self.backing
-            d["link_symbol"] = self.link_symbol
-            d["generated_owners"] = self.generated_owners
-            d["annotated"] = annotated
+            d = {
+                "name": self.name,
+                "type": self.type_str,
+                "declared_in": self.declared_in,
+                "defined_in": self.defined_in,
+                "referenced_in": self.referenced_in,
+                "library_owners": self.library_owners,
+                "storage_kind": self.storage_kind,
+                "size": self.size,
+                "backing": self.backing,
+                "link_symbol": self.link_symbol,
+                "generated_owners": self.generated_owners,
+                "annotated": annotated,
+            }
         if self.module:
             d["module"] = self.module
         if self.declaration:
@@ -188,20 +219,100 @@ class ScanResult:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON shape of the scan, with per-category counts in ``summary``."""
-        annotated = 0
+        annotated_count = 0
         multiple_definitions = 0
         library_owned = 0
         globals_map = self.globals
         globals_out: dict[str, dict[str, Any]] = {}
+        entry_cls = GlobalEntry
         for k in sorted(globals_map):
             g = globals_map[k]
-            if g.annotated:
-                annotated += 1
-            if len(g.defined_in) > 1:
+            annotated = g.annotated
+            defined_in = g.defined_in
+            library_owners = g.library_owners
+            if annotated:
+                annotated_count += 1
+            if len(defined_in) > 1:
                 multiple_definitions += 1
-            if g.library_owners:
+            if library_owners:
                 library_owned += 1
-            globals_out[k] = g.to_dict()
+            if type(g) is entry_cls:
+                va = g.va
+                section = g.section
+                if annotated or va != 0:
+                    if section:
+                        d: dict[str, Any] = {
+                            "name": g.name,
+                            "type": g.type_str,
+                            "va": f"0x{va:08x}",
+                            "section": section,
+                            "declared_in": g.declared_in,
+                            "defined_in": defined_in,
+                            "referenced_in": g.referenced_in,
+                            "library_owners": library_owners,
+                            "storage_kind": g.storage_kind,
+                            "size": g.size,
+                            "backing": g.backing,
+                            "link_symbol": g.link_symbol,
+                            "generated_owners": g.generated_owners,
+                            "annotated": annotated,
+                        }
+                    else:
+                        d = {
+                            "name": g.name,
+                            "type": g.type_str,
+                            "va": f"0x{va:08x}",
+                            "declared_in": g.declared_in,
+                            "defined_in": defined_in,
+                            "referenced_in": g.referenced_in,
+                            "library_owners": library_owners,
+                            "storage_kind": g.storage_kind,
+                            "size": g.size,
+                            "backing": g.backing,
+                            "link_symbol": g.link_symbol,
+                            "generated_owners": g.generated_owners,
+                            "annotated": annotated,
+                        }
+                elif section:
+                    d = {
+                        "name": g.name,
+                        "type": g.type_str,
+                        "section": section,
+                        "declared_in": g.declared_in,
+                        "defined_in": defined_in,
+                        "referenced_in": g.referenced_in,
+                        "library_owners": library_owners,
+                        "storage_kind": g.storage_kind,
+                        "size": g.size,
+                        "backing": g.backing,
+                        "link_symbol": g.link_symbol,
+                        "generated_owners": g.generated_owners,
+                        "annotated": annotated,
+                    }
+                else:
+                    d = {
+                        "name": g.name,
+                        "type": g.type_str,
+                        "declared_in": g.declared_in,
+                        "defined_in": defined_in,
+                        "referenced_in": g.referenced_in,
+                        "library_owners": library_owners,
+                        "storage_kind": g.storage_kind,
+                        "size": g.size,
+                        "backing": g.backing,
+                        "link_symbol": g.link_symbol,
+                        "generated_owners": g.generated_owners,
+                        "annotated": annotated,
+                    }
+                if g.module:
+                    d["module"] = g.module
+                if g.declaration:
+                    d["declaration"] = g.declaration
+                if g.conflict:
+                    d["conflict"] = True
+                globals_out[k] = d
+            else:
+                globals_out[k] = g.to_dict()
         total = len(globals_map)
         return {
             "globals": globals_out,
@@ -209,8 +320,8 @@ class ScanResult:
             "type_conflicts": self.type_conflicts,
             "summary": {
                 "total": total,
-                "annotated": annotated,
-                "unannotated": total - annotated,
+                "annotated": annotated_count,
+                "unannotated": total - annotated_count,
                 "data_entries": len(self.data_annotations),
                 "conflicts": len(self.type_conflicts),
                 "multiple_definitions": multiple_definitions,
@@ -2484,19 +2595,29 @@ def verify_bss_layout(
     # Collect BSS globals (those with VAs in the .bss range)
     bss_entries: list[BssEntry] = []
     append_entry = bss_entries.append
+    type_sizes: dict[str, int] = {}
+    type_sizes_get = type_sizes.get
+    bss_entry_cls = BssEntry
     for entry in scan.globals.values():
         va = entry.va
-        if (entry.annotated or va) and bss_va <= va < bss_end:
+        if bss_va <= va < bss_end and (va or entry.annotated):
             size = entry.size
             if type(size) is int and size >= 0:
                 size_hint = size
             else:
-                size_hint = estimate_type_size(entry.type_str) if entry.type_str else 4
-                if type(size_hint) is not int or size_hint < 0:
-                    size_hint = 0
+                tstr = entry.type_str
+                if tstr:
+                    cached = type_sizes_get(tstr)
+                    if cached is None:
+                        raw = estimate_type_size(tstr)
+                        cached = raw if type(raw) is int and raw >= 0 else 0
+                        type_sizes[tstr] = cached
+                    size_hint = cached
+                else:
+                    size_hint = 4
             decl = entry.declared_in
             append_entry(
-                BssEntry(
+                bss_entry_cls(
                     name=entry.name,
                     va=va,
                     size_hint=size_hint,
