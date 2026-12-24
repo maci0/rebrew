@@ -1368,6 +1368,12 @@ class RemoteCompiles:
 #: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.
 _BEGIN_LINE = re.compile(r"\+ ([0-9a-f]{16})")
 _END_LINE = re.compile(r"([1b?0]) ([0-9]+) ([0-9a-f]{16})")
+#: A ``#line`` directive (group 1), or a comment or literal that can hold its spelling.
+_LINE_DIRECTIVE = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+    r"""|(^[ \t]*\#[ \t]*line\b(?:\\\r?\n|[^\n])*)""",
+    re.DOTALL | re.MULTILINE,
+)
 #: A preprocessor line marker in :func:`preprocess_source` output.
 _LINE_MARKER = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?([0-9]+)[ \t]+"([^"]+)"')
 
@@ -3024,6 +3030,9 @@ def preprocess_source(
 ) -> str:
     """Expand one C file, optionally appending original line numbers to *source_lines*.
 
+    The numbers are lines of the file on disk: the ``#line`` directives of
+    *source* itself are blanked first, since they renumber the output.
+
     With *include_headers*, return the compiler's complete output. Source
     line mappings refer to the filtered source-only output.
     """
@@ -3037,14 +3046,25 @@ def preprocess_source(
     flag = "/P" if spec.effective_arg_style == "msvc" else "-E"
     with TemporaryDirectory(prefix="rebrew-bind-source-") as directory:
         workdir = Path(directory)
+        unit = source
+        if source_lines is not None:
+            text = source.read_text(encoding="utf-8", errors="surrogateescape", newline="")
+            masked = _LINE_DIRECTIVE.sub(
+                lambda match: match[0] if match[1] is None else "\n" * match[1].count("\n"), text
+            )
+            if masked != text:
+                unit = workdir / "source" / source.name
+                unit.parent.mkdir()
+                unit.write_text(masked, encoding="utf-8", errors="surrogateescape", newline="")
         artifact, error = compile_to_obj(
             cfg,
-            source,
+            unit,
             [*safe_shlex_split(cflags), flag],
             workdir,
             obj_name=source.with_suffix(".i").name,
             toolchain=toolchain,
             use_cache=False,
+            cache_source_dir=resolved_path(source).parent,
         )
         if artifact is None:
             raise ValueError(error)

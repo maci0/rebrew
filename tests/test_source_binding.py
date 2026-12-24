@@ -64,10 +64,12 @@ def _host_cc_compile(
     assert cc is not None
     spec = TOOLCHAINS[kwargs["toolchain"] or selected.compiler_profile]
     output = workdir / kwargs["obj_name"]
+    includes = kwargs.get("cache_source_dir") or path.parent
     subprocess.run(
         [
             cc,
-            *effective_compile_flags(selected, spec, flags, path.parent),
+            *effective_compile_flags(selected, spec, flags, includes),
+            f"-I{includes}",
             path.name,
             "-o",
             str(output),
@@ -993,36 +995,60 @@ class TestConditionalRebind:
             assert get_entry(tmp_path, 0x401000, "GAME")["name"] == "replacement"
         assert seen
 
-    @pytest.mark.parametrize(("other", "code"), [("unsigned int index", 0), ("int slot", 2)])
-    def test_wrong_line_marker_falls_back_to_the_definition_text(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: str, code: int
+    def test_line_directive_of_the_source_does_not_move_the_definition(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """CL 6 can emit a #line number that goes backwards (guild-rebrew spiel.c)."""
+        """Two bodies with one spelling, after a #line that renumbers the file."""
+        import shutil
+
         from rebrew.source.binding import app
 
+        if shutil.which("cc") is None:
+            pytest.skip("requires a C preprocessor")
         cfg = _project(tmp_path)
-        change_source_binding(tmp_path, "GAME", 0x401000, reason="wrong claim")
-        source = cfg.reversed_dir / "replacement.c"
+        source = cfg.reversed_dir / "shared.c"
+        (tmp_path / "rebrew-project.toml").write_text(
+            """
+[project]
+default_target = "server"
+shared_dir = ""
+[compiler]
+profile = "gcc-14.2.0"
+[targets.server]
+binary = "reference.exe"
+reversed_dir = "src"
+module = "GAME"
+defines = ["SERVER"]
+"""
+        )
+        source.with_name("near.h").write_text("#define RESULT 1\n")
         source.write_text(
+            '#include "near.h"\n'
+            "/*\n#line 7 */\n"
+            "#line 2\n"
             "#if defined(SERVER)\n"
-            f"int replacement({other})\n{{\n return 1;\n}}\n"
+            "int replacement(int slot)\n{\n    return RESULT;\n}\n"
             "#else\n"
-            "int replacement(int slot)\n{\n return 2;\n}\n"
+            "int replacement(int slot)\n{\n    return 2;\n}\n"
             "#endif\n"
         )
-
-        def preprocess(selected, path, flags, *, toolchain, source_lines):
-            source_lines.extend([4, 5, 6, 7])
-            return "int replacement(int slot)\n{\n return 2;\n}\n"
-
+        before = source.read_bytes()
+        change_source_binding(tmp_path, "GAME", 0x401000, reason="wrong claim")
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("rebrew.source.binding.require_config", lambda **kw: cfg)
-        monkeypatch.setattr("rebrew.compiler.compile.preprocess_source", preprocess)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _host_cc_compile)
         args = ["rebind", "0x401000", str(source), "--name", "replacement", "--reason", "proof"]
-        preview = CliRunner().invoke(app, [*args, "--dry-run", "--json"])
-        assert preview.exit_code == code, preview.output
-        if code:
-            assert "cannot locate" in cli_payload(preview)["error"]
+        runner = CliRunner()
+        preview = runner.invoke(app, [*args, "--dry-run", "--json"])
+        assert preview.exit_code == 0, preview.output
+        assert source.read_bytes() == before
+        digest = cli_payload(preview)["input_digest"]
+        applied = runner.invoke(app, [*args, "--expected-digest", digest, "--json"])
+        assert applied.exit_code == 0, applied.output
+        lines = source.read_text().split("\n")
+        anchor = next(
+            n for n, line in enumerate(lines) if "0x00401000" in line or "0x401000" in line
+        )
+        assert anchor < lines.index("#else")
 
     def test_targets_anchor_their_own_definitions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
