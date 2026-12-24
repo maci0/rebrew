@@ -496,14 +496,13 @@ def load_metadata_collection(
 ) -> dict[str, Any]:
     """Merge validated records, refusing duplicates rather than hiding durable state."""
     paths = metadata_paths(path)
-    clone_member = clone or validate is not None
 
     if len(paths) == 1:
         if roundtrip:
             return _load_roundtrip(paths[0], description, validate)
         stat = paths[0].stat()
         fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
-        doc = _parsed_member(paths[0], fingerprint, clone=clone_member)
+        doc = _parsed_member(paths[0], fingerprint, clone=clone)
         if validate is not None:
             validate(doc)
         return doc
