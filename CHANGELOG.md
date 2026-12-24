@@ -18,6 +18,7 @@
 - **Changed:** `check_known_bindings` compares switch tables. A compiler label (`$L123`) in the function's own COFF section resolves to its offset, so a table whose entries name other cases is a conflict and the function no longer measures `RELOC`. The entries were masked as unresolved.
 - **Changed:** `verify --data` with a link map no longer reports `DRIFT` for a symbol the map does not name when the map shows other data displaced. The bytes at the reference address belong to something else there. Such a row is `UNCHECKED` with a `reason`, counts as not comparable, and replaces a stored verdict.
 - **Fix:** `lint --all-targets` runs every target. A target with a finding ended the sweep with `SystemExit`, and `--json` printed nothing.
+- **Fix:** `doctor` accepts a toolchain image that the `unshare` backend has already exported. Without a container runtime it reported the image as not built although compiles worked.
 
 ## [6.185.0] - 2026-12-23
 
