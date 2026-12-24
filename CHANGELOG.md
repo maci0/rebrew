@@ -23,6 +23,7 @@
 - **Fix:** `build check-data-placement` reads symbol addresses from the image's link map. Without a map it takes the objects of the CMake target that links the image; it took the first target of the build directory. It fails with exit 2 when build and metadata share no symbol, where it reported 0 symbols and exit 0.
 - **Fix:** `--image-headers` works with the `unshare` backend and no container runtime: headers come from the exported image that the compiler runs from. A header that `/FI` forces in is followed instead of refused.
 - **Changed:** `source check-readability` reports `pairs` and `complete` in JSON and prints how many file and target pairs lack evidence, so a review without evidence no longer reads as clean.
+- **Feature:** `build check-data-placement --operands` finds matched functions that reach other data in the link than in the target: one variable under two names with separate storage (`split`), access through another variable's symbol (`neighbour`), and a loop that ends at another variable's address (`bound`). RELOC masks these operands. `[[targets.<name>.accepted_operands]]` records reviewed findings with a reason.
 
 ## [6.185.0] - 2026-12-23
 

@@ -5461,12 +5461,43 @@ everything after it by the same delta, so object rows point at the culprit and
 symbol rows show the victims. Terminal: a "placement drift by object" table;
 JSON: the same rows under `per_object`.
 
+`--operands` checks code instead of symbols. RELOC masks address operands, so a
+function can match and still reach other memory in the link. For every function
+whose object, target and linked bytes agree outside relocated fields, the
+command reads each data address from both images. Operands that reach one
+variable in the target must reach one variable in the link. It needs an x86_32
+PE target and the image's link map. Private data that the map omits is covered,
+because the addresses come from the image. Findings (exit 1):
+
+| `kind` | Meaning |
+| --- | --- |
+| `split` | Another symbol stands for the variable and has its own storage. |
+| `neighbour` | The code reaches the variable from another variable's symbol plus an offset, and the link puts the two at another distance. |
+| `bound` | A loop over one variable ends at the address of another (an ordered compare with an immediate), and the link puts the two at another distance. |
+
+`expected` is the address of the variable's own symbol, else the place most
+operands use. For a variable in `.rdata`, a place with the target's value wins.
+An operand may use any copy of such a constant that has this value
+(`constant_copies`). A loop end written from the loop's own symbol and an index
+base before the table are no findings.
+
+Data metadata supplies names and extents: a row that is too small gives false
+findings, one that is too large hides faults, so each finding shows
+`variable_size` (0: unknown). Accept a reviewed finding with
+[`accepted_operands`](CONFIG.md#accepted-operands). JSON adds `accepted`,
+`unused_accepted` and `skipped` (functions not compared, by reason). No
+comparable function is an error (exit 2). Compiler literals, code addresses and
+pointers in initialized data are outside this check: see
+[`rebrew data audit-literals`](#rebrew-data-audit-literals),
+[`check_known_bindings`](CONFIG.md#known-operand-bindings) and `verify --data`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--data-metadata` | path | none | Data metadata file (default: configured metadata directory/rebrew-data.toml) |
 | `--built` | path | none | Built image (default: build/<target>) |
-| `--limit` | int | `15` | Max misplaced symbols to print (0 = none) |
-| `--offset` | int | `0` | Skip this many misplaced symbols before listing |
+| `--operands` | flag | `False` | Check where matched functions reach data in the link. Excludes --cut and --fields. |
+| `--limit` | int | `15` | Max misplaced symbols or operand findings to print (0 = none) |
+| `--offset` | int | `0` | Skip this many misplaced symbols or operand findings before listing |
 | `--cut` | str | none | VA of a .data cut. Score size shifts of the bytes after it |
 | `--shift-step` | int | `8` | Bytes between candidate size shifts |
 | `--shifts` | int | `4` | Candidate shifts to try on each side of zero |
