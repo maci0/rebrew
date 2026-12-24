@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import patch
 lazy from pathlib import Path
 
+from tree_snapshot import snapshot_with_stat
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
@@ -32,8 +33,7 @@ class TestClearCflags:
         update_field(cfg.metadata_dir, 0x401000, "cflags", "/G6", module="GAME")
         update_source_status(cfg.metadata_dir, "EXACT", va=0x401000, module="GAME")
         before = get_entry(cfg.metadata_dir, 0x401000, "GAME")
-        path = cfg.metadata_dir / "rebrew-functions.toml"
-        snapshot = path.read_bytes(), path.stat()
+        snapshot = snapshot_with_stat(tmp_path)
         with patch("rebrew.source.cflags.require_config", return_value=cfg):
 
             def invoke(*options: str) -> dict[str, Any]:
@@ -45,7 +45,7 @@ class TestClearCflags:
                 return parsed
 
             assert invoke("--dry-run")["previous_cflags"] == "/G6"
-            assert (path.read_bytes(), path.stat()) == snapshot
+            assert snapshot_with_stat(tmp_path) == snapshot
             assert invoke()["cleared"]
             assert not invoke()["cleared"]
         after = get_entry(cfg.metadata_dir, 0x401000, "GAME")
