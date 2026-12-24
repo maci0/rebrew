@@ -180,7 +180,11 @@ resolved DIR32 symbol/addend bindings during test, verify and related import.
 The default remains false for tolerant source agreement. JSON results include
 `relocation_bindings` with offset, symbol, kind, bound VA, expected/native operand
 and status. Unresolved operands and explicit IAT policy remain separate; this
-is not complete strict operand proof or raw-link provider evidence. Checked
+is not complete strict operand proof or raw-link provider evidence. A compiler
+label (`$L123`) in the function's own COFF section resolves to its offset, so a
+switch table whose entries name other cases is a conflict. Compiler literals
+stay unresolved: compare them with
+[`rebrew data audit-literals`](CLI.md#rebrew-data-audit-literals). Checked
 verification reuses compiled objects but rechecks current bindings instead of
 trusting a stored comparison. The policy is part of the compiler-config digest.
 

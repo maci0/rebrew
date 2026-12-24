@@ -15,6 +15,7 @@
 - **Fix:** `source binding rebind` finds a definition that is present once per target even when CL 6 writes a `#line` number that goes backwards: the definition's own text decides when the mapped line is not a definition.
 - **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
 - **Fix:** CI installs its compilers again: `libc6-dev` is pinned at 2.39-0ubuntu8.14. Ubuntu noble dropped 2.39-0ubuntu8.13 from its archive.
+- **Changed:** `check_known_bindings` compares switch tables. A compiler label (`$L123`) in the function's own COFF section resolves to its offset, so a table whose entries name other cases is a conflict and the function no longer measures `RELOC`. The entries were masked as unresolved.
 
 ## [6.185.0] - 2026-12-23
 
