@@ -132,7 +132,10 @@ def findings(
     expression. Files or targets whose selected lines cannot be audited are
     listed under ``unavailable`` with the reason, not silently dropped.
 
-    Returns ``{"items": [...], "total": len(items), "unavailable": [...]}``.
+    Returns ``{"items": [...], "total": len(items), "unavailable": [...],
+    "pairs": N, "complete": bool}``. ``pairs`` counts the file and target pairs
+    under review and ``complete`` is false when any evidence is unavailable, so
+    ``total == 0`` with ``complete == False`` is not a clean result.
     Each item carries
     ``kind`` (``duplicate-declaration`` or ``raw-address``), ``file``, and
     ``line``, plus ``name``/``header`` for a duplicate or
@@ -174,9 +177,11 @@ def findings(
     # One map+PE load per build for the whole dirty set: each file used to
     # re-read the same link map and both images inside missing_relocations.
     image_cache: dict[tuple[str, str, bool], Any] = {}
+    pairs = 0
     for path, selected in lines.items():
         file = str(path)
         targets = [cfg for cfg in configs if file in source_unit_sets[cfg.target_name]]
+        pairs += max(1, len(targets))
         if not targets:
             unavailable.append(
                 {
@@ -275,4 +280,10 @@ def findings(
                         "expression": next(iter(expressions)),
                     }
                 )
-    return {"items": items, "total": len(items), "unavailable": unavailable}
+    return {
+        "items": items,
+        "total": len(items),
+        "unavailable": unavailable,
+        "pairs": pairs,
+        "complete": not unavailable,
+    }
