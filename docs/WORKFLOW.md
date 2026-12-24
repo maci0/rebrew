@@ -189,9 +189,8 @@ rebrew verify  # rechecks tracked functions, reusing unchanged verdicts; auto-up
 rebrew verify --no-cache  # ignore saved verdicts; the compiler-object cache may still be reused
 ```
 
-The writer preserves parked `SKIP`, `STUB` against `SIZE_MISMATCH` or
-`MISSING_SIZE`, and earned `EXACT`, `RELOC`, or `PROVEN` against tooling
-failures (`INFRASTRUCTURE_STATUSES` or `MISSING_SIZE`). It does not preserve
+The writer preserves parked `SKIP`, `STUB` against `MISSING_SIZE`, and earned
+`EXACT`, `RELOC`, or `PROVEN` against tooling failures (`INFRASTRUCTURE_STATUSES` or `MISSING_SIZE`). It does not preserve
 `PROVEN` against a byte verdict: the next `EXACT`, `RELOC`, `NEAR_MATCHING`,
 or `STUB` result replaces it. See the
 [verdict writer rules](METADATA.md#who-owns-which-fact).

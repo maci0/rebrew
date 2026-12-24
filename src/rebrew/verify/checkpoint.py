@@ -198,15 +198,10 @@ def _findings(
             )
         if actual is not None and _RANK.get(status, 0) > _RANK.get(actual, 0):
             changes.append(("overclaim", status, actual))
-        size = verdict.get("size")
-        if (
-            status == "STUB"
-            # type() rejects bool: isinstance(True, int) would treat size as 1.
-            and type(size) is int
-            and size > 0
-            and verdict.get("obj_size") == size
-        ):
-            changes.append(("stub", status, f"{actual} size {size}"))
+        # The comparator calls a placeholder STUB, so any better byte verdict
+        # means the row still names a written body a placeholder.
+        if status == "STUB" and actual is not None and _RANK.get(actual, 0) > _RANK["STUB"]:
+            changes.append(("stub", status, actual))
         for kind, first, second in changes:
             items.append(
                 {

@@ -71,6 +71,8 @@ For a shared source, `rebrew test FILE --source-targets --json` or
 only eligible targets, with explicit skip reasons. FILE must be an existing
 current-directory-relative or absolute path, even with `verify --root`.
 Malformed target inputs fail independently; a wholly unbound scope fails.
+`test` gives each function of a target whose compile fails a `COMPILE_ERROR`
+row under that target's `result`, and exits 2.
 Use `--all-targets` to make an absent binding an error.
 
 ## Coverage / interchange

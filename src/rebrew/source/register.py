@@ -30,7 +30,7 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew source register\n\n"
-        "  rebrew source register src/shared/net.c --dry-run\n\n"
+        "  rebrew source register src/shared/net.c src/shared/ui.c --dry-run\n\n"
         '  rebrew source register src/link_shims.c --support "native link layout"'
     ),
 )
@@ -148,8 +148,8 @@ def plan_registration(
 
 @app.callback(invoke_without_command=True)
 def main(
-    source: Path | None = typer.Argument(
-        None, help="Source to register (default: configured sources and headers)"
+    sources: list[Path] | None = typer.Argument(
+        None, help="Sources to register in one write (default: configured sources and headers)"
     ),
     support: str | None = typer.Option(
         None, "--support", help="Record a reason for a support file without a native address"
@@ -161,11 +161,11 @@ def main(
     """Register syntax-bound identities; never import metadata from source comments."""
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        paths = [source] if source is not None else iter_sources_and_headers(cfg.reversed_dir, cfg)
+        paths = sources or iter_sources_and_headers(cfg.reversed_dir, cfg)
         if support is not None:
-            if source is None or not source.is_file() or not support.strip():
+            if len(sources or ()) != 1 or not paths[0].is_file() or not support.strip():
                 raise ValueError("--support requires one source file and a non-empty reason")
-            relative = identity_file(source, cfg.metadata_dir)
+            relative = identity_file(paths[0], cfg.metadata_dir)
             if not dry_run:
                 set_source_file(cfg.metadata_dir, relative, cfg.module, support)
             result = {

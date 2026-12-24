@@ -31,6 +31,7 @@ from rebrew.lint.metadata_rules import (
     check_W037_data_definition,
 )
 lazy import rebrew.metadata.bindings as _bindings
+lazy from rebrew.c_syntax.conditionals import inactive_spans
 lazy from rebrew.c_syntax.parser import (
     blank_top_level_bodies,
     find_c_function_definitions,
@@ -627,6 +628,24 @@ _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
     ("section", "SECTION"),
     ("note", "NOTE"),
 )
+
+
+def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | None) -> list[str]:
+    """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target."""
+    defines = {
+        name: value if sep else "1"
+        for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
+    }
+    undefined = set(getattr(cfg, "all_defines", None) or ()) - set(defines)
+    if not defines and not undefined:
+        return code_lines
+    raw = source.encode("utf-8", errors="surrogateescape")
+    compiled = list(code_lines)
+    for start, end in inactive_spans(raw, defines, undefined):
+        first = raw.count(b"\n", 0, start)
+        last = min(first + raw.count(b"\n", start, end), len(compiled))
+        compiled[first:last] = [""] * (last - first)
+    return compiled
 
 
 def check_W020_asm_dump(
@@ -1939,7 +1958,7 @@ def lint_file(
     if "__asm" in code_text or "_emit" in code_text:
         check_W020_asm_dump(
             result,
-            code_lines,
+            _compiled_lines(code_lines, text, cfg),
             text,
             function_rows_for_file(
                 filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)

@@ -286,21 +286,21 @@ _BYTE_MATCH_STATUSES: frozenset[CompareStatus] = frozenset(
     status for status in get_args(CompareStatus) if status in MATCHED_STATUSES
 )
 
-#: Match-quality threshold for NEAR_MATCHING vs STUB classification.
+#: Positional byte agreement from which ``rebrew todo`` ranks a proof higher.
+#: It decides no status: one inserted instruction shifts every later byte.
 NEAR_MATCH_THRESHOLD = 0.60
 #: Exact threshold as a fraction: 0.60 in binary floating point is not
 #: 3/5, and ``match_count / total`` can round up to it from just below
-#: (59999999999999997/10**17 is exactly 0.6 as a float), promoting a
-#: STUB to NEAR_MATCHING. Classify by cross-multiplied integers.
+#: (59999999999999997/10**17 is exactly 0.6 as a float). Compare
+#: cross-multiplied integers.
 NEAR_MATCH_NUM = 3
 NEAR_MATCH_DEN = 5
 
-#: Message prefix a compare step writes before classification knows NEAR_MATCHING from STUB.
+#: Message prefix a compare step writes before classification decides the status.
 UNCLASSIFIED_DIFF = "NEAR_MATCHING/STUB"
 
-#: A candidate body this small against a much larger target is an unimplemented skeleton stub.
+#: A body this small against a target more than twice as large is an unimplemented skeleton stub.
 _STUB_BODY_MAX_BYTES = 8
-_STUB_TARGET_MIN_BYTES = 12
 
 #: The last place, in percent, that ``floored_match_percent`` keeps (six decimals).
 _FLOORED_PERCENT_STEP = 1e-6
@@ -449,16 +449,19 @@ def is_matched(status: str) -> bool:
 
 def classify_match_status(
     matched: bool,
-    match_count: int,
     total: int,
+    *,
     relocs: list[int] | tuple[()] = (),
-) -> str:
-    """Determine the canonical status string from match results."""
+) -> CompareStatus:
+    """Status of a compared body whose length equals the target's *total* bytes.
+
+    The number of agreeing bytes does not decide it: one inserted instruction
+    shifts every later byte, so a written body can agree in few positions. STUB
+    means a placeholder; here only an empty comparison returns it.
+    """
     if matched:
         return "RELOC" if relocs else "EXACT"
-    if total > 0 and match_count * NEAR_MATCH_DEN >= total * NEAR_MATCH_NUM:
-        return "NEAR_MATCHING"
-    return "STUB"
+    return "NEAR_MATCHING" if total > 0 else "STUB"
 
 
 #: Below this compared length the one-shot big-int XOR beats NumPy
@@ -570,7 +573,9 @@ def classify_compare_result(
     compile, and any :class:`~rebrew.compiler.toolchain.ToolchainError`, become
     ``NOT_RUN`` (no compiler verdict on the source). ``COMPILE_ERROR`` in *msg*
     without that structured error is the compiler rejecting the source.
-    Matched and near-match byte paths follow when those do not apply.
+    Matched and near-match byte paths follow when those do not apply:
+    unequal lengths are ``SIZE_MISMATCH``, or ``STUB`` for a minimal placeholder
+    body; equal lengths are ``NEAR_MATCHING`` however few bytes agree.
     """
     inv = inv_reloc_offsets or []
     relocs = reloc_offsets or []
@@ -579,7 +584,7 @@ def classify_compare_result(
         n = len(target_bytes) if target_bytes is not None else 0
         return CompareResult(
             matched=True,
-            status="RELOC" if relocs else "EXACT",
+            status=classify_match_status(True, n, relocs=relocs),
             match_percent=100.0,
             delta=0,
             obj_bytes=obj_bytes,
@@ -631,16 +636,15 @@ def classify_compare_result(
         # charged the 5 missing bytes twice (delta 11 for 1 diff + 5 missing).
         delta = max(abs(target_len - len(obj_bytes)), size_delta) + mismatches
 
-    if size_mismatch or (msg and "SIZE_MISMATCH" in msg):
+    if (
+        size_mismatch
+        or (msg and "SIZE_MISMATCH" in msg)
+        or len(target_bytes or b"") != len(obj_bytes)
+    ):
         orig_cand = full_obj_size if full_obj_size is not None else len(obj_bytes or b"")
         orig_tgt = full_target_size if full_target_size is not None else len(target_bytes or b"")
         status: CompareStatus
-        if (
-            obj_bytes is not None
-            and orig_cand <= _STUB_BODY_MAX_BYTES
-            and orig_tgt >= _STUB_TARGET_MIN_BYTES
-            and orig_tgt > orig_cand * 2
-        ):
+        if obj_bytes is not None and orig_cand <= _STUB_BODY_MAX_BYTES and orig_tgt > orig_cand * 2:
             status = "STUB"
             msg = (
                 f"candidate is a minimal {orig_cand}B stub body - the target is "
@@ -648,18 +652,10 @@ def classify_compare_result(
             )
         else:
             status = "SIZE_MISMATCH"
-    elif (
-        target_bytes is not None
-        and target_bytes
-        and matching_bytes * NEAR_MATCH_DEN >= len(target_bytes) * NEAR_MATCH_NUM
-    ):
-        # Exact integer compare: (matching/target)*100 as a float can
-        # round up to 60.0 from just below the threshold.
-        status = "NEAR_MATCHING"
-        if msg and not msg.startswith("NEAR_MATCHING"):
-            msg = f"{msg} - run 'rebrew match flags <file>' to try flag variants"
     else:
-        status = "STUB"
+        status = classify_match_status(False, len(obj_bytes))
+        if status == "NEAR_MATCHING" and msg and not msg.startswith("NEAR_MATCHING"):
+            msg = f"{msg} - run 'rebrew match flags <file>' to try flag variants"
     if msg.startswith(UNCLASSIFIED_DIFF):
         msg = status + msg.removeprefix(UNCLASSIFIED_DIFF)
 

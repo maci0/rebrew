@@ -1353,6 +1353,46 @@ class TestW020AsmDump:
             7
         ]
 
+    @pytest.mark.parametrize(
+        ("opening", "warns"),
+        [
+            ("#if defined(GOLD)", {"GOLD"}),
+            ("#ifndef GOLD", {"TL"}),
+            ("#if !defined(GOLD) && defined(TL)", {"TL"}),
+            ("#if defined(GOLD) || defined(HAVE_X)", {"GOLD", "TL"}),
+            ("#if defined(HAVE_X)", {"GOLD", "TL"}),
+            ("#if GOLD_REV > 2", {"GOLD", "TL"}),
+            ("#define GOLD\n#ifdef GOLD", {"GOLD", "TL"}),
+            ("#ifdef TL\n#elif 1", {"GOLD"}),
+            ("#if 1\n#else\n#if GOLD", set()),
+            ("#ifdef GOLD /* one\n edition */", {"GOLD", "TL"}),
+            ("#if (defined GOLD || \\\n  defined TL) && !0x0", {"GOLD", "TL"}),
+            ("#if GOLD && !(TL || 0)", {"GOLD"}),
+        ],
+    )
+    def test_assembly_removed_for_the_target_is_not_reported(
+        self, tmp_path: Path, opening: str, warns: set[str]
+    ) -> None:
+        source = (
+            f"int shared(void) {{\n{opening}\n    __asm {{ mov eax, 1 }}\n"
+            f"{'#endif\n' * opening.count('#if')}    return 0;\n}}\n"
+        )
+        rows = {
+            f"{module}.0x408880": {"kind": "FUNCTION", "symbol": "_shared", "name": "shared"}
+            for module in ("GOLD", "TL")
+        }
+        anchors = "/* ADDRESS: GOLD 0x408880 */\n/* ADDRESS: TL 0x408880 */\n"
+        file = _write_c(tmp_path, "shared.c", SourceFixture(anchors + source, rows))
+        found = set()
+        for module in ("GOLD", "TL"):
+            cfg = _make_cfg(module=module, reversed_dir=tmp_path, root=tmp_path)
+            cfg.target_modules = {"GOLD", "TL"}
+            cfg.defines = [module]
+            cfg.all_defines = {"GOLD", "TL"}
+            if any(code == "W020" for _, code, _ in lint_file(file, cfg=cfg).warnings):
+                found.add(module)
+        assert found == warns
+
     def test_string_literals_do_not_break_function_ownership(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_identity, set_fields
 

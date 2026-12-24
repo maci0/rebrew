@@ -40,6 +40,7 @@ from rebrew.todo.models import (
 )
 from rebrew.todo.render import CATEGORY_COLORS, render_stats_header, render_todo_panel
 from rebrew.utils import floor_pct
+from rebrew.workspace.status import PARTIAL_COMPARISON_STATUSES
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -172,8 +173,6 @@ def main(
         # collect_status pass below; loading twice re-hashed the whole cache
         # file and re-walked every entry.
         verify_raw = load_cache_raw(cfg)
-        from rebrew.metadata.functions import canonical_status
-
         # Follow status accounting: use the union of covered functions and
         # inventory entries, excluding library attributions. When the binary is
         # available, use the live status report as the source of these counts
@@ -202,18 +201,15 @@ def main(
                 accounted_bytes = progress.accounted_text_bytes
                 byte_coverage_pct = progress.byte_coverage_pct
             documented = 0
-            # Only inspect the verify-cache overlay for STUB rows carrying a
+            # Only inspect the verify-cache overlay for rows carrying a
             # non-target marker (avoids rebuilding counts/sets already owned by
             # progress).
             for va_int, info in existing.items():
-                ann_status = info.get("status", "STUB")
-                if canonical_status(ann_status or "") == "STUB" and any(
-                    m in info.get("blocker", "") for m in NON_TARGET_MARKERS
-                ):
+                if any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS):
                     if verify_statuses is None:
                         verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
-                    if effective_status(ann_status, verify_statuses.get(va_int)) == "STUB":
-                        documented += 1
+                    s = effective_status(info.get("status", "STUB"), verify_statuses.get(va_int))
+                    documented += s in PARTIAL_COMPARISON_STATUSES
         else:
             verify_statuses = load_verify_statuses(cfg, raw=verify_raw)
             status_counts = {}
@@ -221,13 +217,11 @@ def main(
             for va_int, info in existing.items():
                 ann_status = info.get("status", "STUB")
                 s = effective_status(ann_status, verify_statuses.get(va_int))
-                # Documented non-targets stay STUB, the bucket `rebrew status` uses.
-                # `documented` is how many of those STUB rows carry the marker, not
-                # a seventh bucket and not the NO_SOURCE remainder.
-                if (
-                    s == "STUB"
-                    and canonical_status(ann_status or "") == "STUB"
-                    and any(m in info.get("blocker", "") for m in NON_TARGET_MARKERS)
+                # Documented non-targets stay in their status bucket, as in
+                # `rebrew status`. `documented` is how many unmatched rows carry the
+                # marker, not a seventh bucket and not the NO_SOURCE remainder.
+                if s in PARTIAL_COMPARISON_STATUSES and any(
+                    m in info.get("blocker", "") for m in NON_TARGET_MARKERS
                 ):
                     documented += 1
                 status_counts[s] = status_counts.get(s, 0) + 1

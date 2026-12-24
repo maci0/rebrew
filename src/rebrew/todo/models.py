@@ -64,7 +64,7 @@ PROVE_MAX_DIFF_BYTES = 8
 #: rank effort, not feasibility.
 PROVE_MAX_FUNC_BYTES = 500
 
-#: Blocker substrings that mark a STUB as a documented *non-target* (intake /
+#: Blocker substrings that mark an unmatched row as a documented *non-target* (intake /
 #: document-unmatched write these for IAT import thunks). Never suggested
 #: as fix-delta quick-wins or flag-sweep targets.
 NON_TARGET_MARKERS = ("not a decomp target",)

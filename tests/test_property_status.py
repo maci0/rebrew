@@ -159,7 +159,7 @@ class TestShouldPromoteStatusInvariants:
         expected = (
             cur != neu
             and not is_status_parked(cur)
-            and not (cur == "STUB" and neu in ("SIZE_MISMATCH", "MISSING_SIZE"))
+            and not (cur == "STUB" and neu == "MISSING_SIZE")
         )
         assert should_promote_status(current, new) is expected
 
@@ -182,27 +182,25 @@ class TestShouldPromoteStatusInvariants:
             assert should_promote_status(current, new) is False
 
     @given(st.sampled_from(_STATUSES))
-    def test_stub_to_size_mismatch_refused(self, current: str) -> None:  # type: ignore[misc]
+    def test_only_a_measured_body_replaces_a_stub(self, current: str) -> None:  # type: ignore[misc]
         # Literal STUB asserted on every draw; the guard below additionally
         # covers any sampled spelling that canonicalizes to STUB.
-        assert should_promote_status("STUB", "SIZE_MISMATCH") is False
+        assert should_promote_status("STUB", "SIZE_MISMATCH") is True
         assert should_promote_status("STUB", "MISSING_SIZE") is False
         if canonical_status(current) == "STUB":
-            assert should_promote_status(current, "SIZE_MISMATCH") is False
+            assert should_promote_status(current, "SIZE_MISMATCH") is True
             assert should_promote_status(current, "MISSING_SIZE") is False
 
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
     def test_symmetric_under_rule_set(self, current: str, new: str) -> None:  # type: ignore[misc]
-        """Within the sampled domain, reject SKIP, unchanged statuses and STUB
-        placeholder demotions."""
+        """Within the sampled domain, reject SKIP, unchanged statuses and a
+        STUB that was not measured."""
         cur = canonical_status(current)
         neu = canonical_status(new)
         if is_status_parked(cur):
             expected = False
         else:
-            expected = (
-                not (cur == "STUB" and neu in ("SIZE_MISMATCH", "MISSING_SIZE")) and cur != neu
-            )
+            expected = not (cur == "STUB" and neu == "MISSING_SIZE") and cur != neu
         assert should_promote_status(current, new) is expected
 
     def test_normal_promotion_allowed(self) -> None:
@@ -232,7 +230,7 @@ class TestShouldPromoteStatusInvariants:
                 if is_status_parked(current):
                     assert should_promote_status(current, new) is False, (current, new)
             if canonical_status(current) == "STUB":
-                assert should_promote_status(current, "SIZE_MISMATCH") is False
+                assert should_promote_status(current, "SIZE_MISMATCH") is True
                 assert should_promote_status(current, "MISSING_SIZE") is False
 
     def test_skip_refuses_byte_match(self) -> None:

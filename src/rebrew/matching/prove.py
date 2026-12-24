@@ -2218,8 +2218,8 @@ def _promote_already_matched(
         # the store refused would make the cache outrank the metadata
         # permanently, so leave both at the pre-prove verdict.
         log.warning(
-            "promotion policy refused %s for %s 0x%x: the function is parked "
-            "or classified as a documented STUB, so the verify cache is left alone",
+            "promotion policy refused %s for %s 0x%x: the function is parked, "
+            "so the verify cache is left alone",
             new_status,
             ann.module,
             ann.va,

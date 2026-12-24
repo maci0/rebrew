@@ -262,11 +262,12 @@ INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
 )
 
 
-# Machine verdicts meaning only "this stub has no real body yet"; a documented
-# STUB is not demoted to one. Shared by the writer's promotion policy
+# Outcomes that measured no body, so a stored STUB stands. SIZE_MISMATCH is not
+# one: the comparator returns STUB for a placeholder body, so SIZE_MISMATCH means
+# a written one. Shared by the writer's promotion policy
 # (``metadata.functions.should_promote_status``) and the status overlay
 # (``status.effective_status``) so they agree on placeholders.
-STUB_PLACEHOLDER_STATUSES: tuple[str, ...] = ("SIZE_MISMATCH", "MISSING_SIZE")
+STUB_PLACEHOLDER_STATUSES: tuple[str, ...] = ("MISSING_SIZE",)
 
 # Statuses of a function that has a real body whose bytes do not match yet.
 # A blocker-documented STUB joins them case by case: it is parked at a wall,
@@ -309,8 +310,8 @@ def effective_status(ann_status: str, cached: str | None) -> str:
     it is dropped in favour of the annotation, mirroring
     ``data_status_bucket``'s read path, so a typo can neither masquerade as
     a status nor erase an earned one.  Metadata STUB wins over the cache's
-    SIZE_MISMATCH/MISSING_SIZE/STUB (a stub's size mismatch is expected);
-    every other cached verdict wins.  A sourced function without either
+    MISSING_SIZE, which measured no body; every other cached verdict wins.
+    A sourced function without either
     status defaults to STUB.
     """
     ann = canonical_status(ann_status or "")
@@ -325,11 +326,7 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         ann = ""
     if ann in ("PROVEN", "SKIP"):
         return ann
-    if (
-        ann == "STUB"
-        and cache is not None
-        and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
-    ):
+    if ann == "STUB" and cache in STUB_PLACEHOLDER_STATUSES:
         return ann
     if ann in EARNED_STATUSES and cache is not None and cache in INFRASTRUCTURE_OR_MISSING_SIZE:
         return ann
