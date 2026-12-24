@@ -449,6 +449,11 @@ class _OperandCarrier(Protocol):
     op_str: str
 
 
+@lru_cache(maxsize=2048)
+def _normalize_op_str(op_str: str) -> str:
+    return _REGISTER_RE.sub("R", op_str)
+
+
 def normalized_operands(insn: _OperandCarrier) -> str:
     """Operand string with register names stripped — detects register-alloc churn.
 
@@ -460,7 +465,7 @@ def normalized_operands(insn: _OperandCarrier) -> str:
     instruction-level matcher should normalise registers the same way rather
     than growing a second rule.
     """
-    return _REGISTER_RE.sub("R", insn.op_str)
+    return _normalize_op_str(insn.op_str)
 
 
 #: Direct calls whose target operand is an immediate address.  x86 uses

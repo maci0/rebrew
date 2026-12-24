@@ -2085,6 +2085,73 @@ def _segment_fast(
     return offs, mnems, starts, ends, edges
 
 
+def _segment_from_insns(
+    insns: Any,
+    va: int,
+) -> tuple[list[int], list[str], list[int], list[int], list[tuple[int, int]]]:
+    """Direct basic-block and edge segmentation from pre-disassembled ``Insn`` records.
+
+    Matches :func:`_segment_fast` semantics without calling Capstone.
+    """
+    n_insns = len(insns)
+    if not n_insns:
+        return [], [], [], [], []
+    cond_jumps = _COND_JUMPS
+    end_mnems = _BLOCK_END_MNEMONICS
+    offs: list[int] = []
+    mnems: list[str] = []
+    offs_append = offs.append
+    mnems_append = mnems.append
+    leaders: set[int] = {0}
+    leaders_add = leaders.add
+    pending_jumps: list[tuple[int, int]] = []
+    pending_append = pending_jumps.append
+    for idx, insn in enumerate(insns):
+        mnem = insn.mnemonic
+        offs_append(insn.va - va)
+        mnems_append(mnem)
+        if mnem in cond_jumps or mnem == "jmp":
+            tgt = _parse_direct_target_off(insn.op_str, va)
+            if tgt is not None:
+                pending_append((idx, tgt))
+            leaders_add(idx + 1)
+        elif mnem in end_mnems:
+            leaders_add(idx + 1)
+    jump_targets: dict[int, int] = {}
+    if pending_jumps:
+        index_of_offset = dict(zip(offs, range(n_insns), strict=True))
+        get_idx = index_of_offset.get
+        for j_idx, tgt_off in pending_jumps:
+            target_idx = get_idx(tgt_off)
+            if target_idx is not None:
+                leaders_add(target_idx)
+                jump_targets[j_idx] = target_idx
+    leaders.discard(n_insns)
+    starts = sorted(leaders)
+    n_blocks = len(starts)
+    ends = [*starts[1:], n_insns]
+    block_of_index = dict(zip(starts, range(n_blocks), strict=True))
+    edges: list[tuple[int, int]] = []
+    edges_append = edges.append
+    jt_get = jump_targets.get
+    last_block = n_blocks - 1
+    for bi in range(n_blocks):
+        last_i = ends[bi] - 1
+        last_mnem = mnems[last_i]
+        conditional = last_mnem in cond_jumps
+        if conditional or last_mnem == "jmp":
+            target = jt_get(last_i)
+            tgt_blk = -1
+            if target is not None:
+                tgt_blk = block_of_index[target]
+                edges_append((bi, tgt_blk))
+            if conditional and bi < last_block and tgt_blk != bi + 1:
+                edges_append((bi, bi + 1))
+        elif last_mnem not in end_mnems and bi < last_block:
+            edges_append((bi, bi + 1))
+    return offs, mnems, starts, ends, edges
+
+
 def build_cfg(
     code: bytes,
     va: int = 0,
@@ -2864,12 +2931,18 @@ def cfg_similarity(
     cs_mode: int = capstone.CS_MODE_32,
     *,
     cs_arch: int = capstone.CS_ARCH_X86,
+    target_insns: Any = None,
+    candidate_insns: Any = None,
 ) -> dict[str, float]:
     """CFG structural similarity (0-100) between two functions' byte streams.
 
     Returns ``{"node_sim", "edge_sim", "overall", "target_blocks",
     "candidate_blocks", "matched_blocks"}``.  Degenerate inputs (either side
     empty/undecodable) return all-zero scores.
+
+    When *target_insns* and/or *candidate_insns* are provided (sequences of
+    :class:`~rebrew.binary.analysis.Insn` records for the corresponding byte
+    streams at *va*), reuse them instead of re-disassembling with Capstone.
     """
     t_members_pre: list[list[int]] = []
     if build_cfg is not _DEFAULT_BUILD_CFG:
@@ -2920,6 +2993,32 @@ def cfg_similarity(
             collect_sizes=False,
         )
     else:
+        # Single-block, zero-edge fast path when both pre-disassembled streams
+        # share identical mnemonics and contain no internal branches/terminators.
+        if target_insns is not None and candidate_insns is not None:
+            n_ti = len(target_insns)
+            if n_ti and n_ti == len(candidate_insns):
+                cond_jumps = _COND_JUMPS
+                end_mnems = _BLOCK_END_MNEMONICS
+                all_same_single = True
+                last_idx = n_ti - 1
+                for i in range(n_ti):
+                    tm = target_insns[i].mnemonic
+                    if tm != candidate_insns[i].mnemonic:
+                        all_same_single = False
+                        break
+                    if tm in cond_jumps or tm == "jmp" or (i < last_idx and tm in end_mnems):
+                        all_same_single = False
+                        break
+                if all_same_single:
+                    return {
+                        "node_sim": 100.0,
+                        "edge_sim": 100.0,
+                        "overall": 100.0,
+                        "target_blocks": 1,
+                        "candidate_blocks": 1,
+                        "matched_blocks": 1,
+                    }
         use_fast_x86 = cs_arch == capstone.CS_ARCH_X86 and cs_mode == capstone.CS_MODE_32
         t_fast = (
             _segment_fast_x86_32_sim(
@@ -2929,13 +3028,17 @@ def cfg_similarity(
                 collect_members=(va == 0),
                 collect_sizes=True,
             )
-            if use_fast_x86
+            if use_fast_x86 and target_insns is None
             else None
         )
         if t_fast is not None:
             n_t, total_weights, t_group_of, t_unique, t_members_pre, sizes_t, te = t_fast
         else:
-            _, t_mnems, t_starts, t_ends, te = _segment_fast(target_code, va, cs_mode, cs_arch)
+            _, t_mnems, t_starts, t_ends, te = (
+                _segment_from_insns(target_insns, va)
+                if target_insns is not None
+                else _segment_fast(target_code, va, cs_mode, cs_arch)
+            )
             n_t = len(t_starts)
             if not n_t:
                 return {
@@ -2943,7 +3046,11 @@ def cfg_similarity(
                     "edge_sim": 0.0,
                     "overall": 0.0,
                     "target_blocks": 0,
-                    "candidate_blocks": len(_segment_fast(candidate_code, va, cs_mode, cs_arch)[2]),
+                    "candidate_blocks": len(
+                        _segment_from_insns(candidate_insns, va)[2]
+                        if candidate_insns is not None
+                        else _segment_fast(candidate_code, va, cs_mode, cs_arch)[2]
+                    ),
                     "matched_blocks": 0,
                 }
             t_group_of, t_unique, _, sizes_t = _group_unique_hists_ranges(
@@ -2965,13 +3072,17 @@ def cfg_similarity(
                 collect_sizes=False,
                 want_edge_set=True,
             )
-            if use_fast_x86
+            if use_fast_x86 and candidate_insns is None
             else None
         )
         if c_fast is not None:
             n_c, _, _, c_unique, c_members, _, ce = c_fast
         else:
-            _, c_mnems, c_starts, c_ends, ce = _segment_fast(candidate_code, va, cs_mode, cs_arch)
+            _, c_mnems, c_starts, c_ends, ce = (
+                _segment_from_insns(candidate_insns, va)
+                if candidate_insns is not None
+                else _segment_fast(candidate_code, va, cs_mode, cs_arch)
+            )
             n_c = len(c_starts)
             if not n_c:
                 return {
