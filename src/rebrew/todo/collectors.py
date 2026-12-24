@@ -163,31 +163,32 @@ def collect_active_functions(
     verify_only_add = verify_only.add
     _hex_lower = "0123456789abcdef"
     for va_str, entry in verify_entries.items():
-        if (
-            type(va_str) is str
-            and len(va_str) == 10
-            and va_str.startswith("0x")
-            and not va_str[2:].strip(_hex_lower)
-        ):
-            va = int(va_str, 16)
-            padded[va] = entry
-            if va not in existing:
-                verify_only_add(va)
-        else:
-            va = canonical_va_key(va_str)
-            # type() rejects bool: isinstance(True, int) would join VA 1.
-            if type(va) is int:
+        if type(va_str) is str:
+            n = len(va_str)
+            if 2 < n <= 10 and va_str.startswith("0x") and not va_str[2:].strip(_hex_lower):
+                va = int(va_str, 16)
+                if n == 10:
+                    padded[va] = entry
                 if va not in existing:
                     verify_only_add(va)
-                if va_str == f"0x{va:08x}":
-                    padded[va] = entry
+                continue
+        va = canonical_va_key(va_str)
+        # type() rejects bool: isinstance(True, int) would join VA 1.
+        if type(va) is int:
+            if va not in existing:
+                verify_only_add(va)
+            if va_str == f"0x{va:08x}":
+                padded[va] = entry
 
     use_default_overlay = overlay_status is effective_status
     matched_statuses = MATCHED_STATUSES
     fuzzy_statuses = FUZZY_STATUSES
+    partial_statuses = PARTIAL_COMPARISON_STATUSES
     infra_or_missing = INFRASTRUCTURE_OR_MISSING_SIZE
     ga_prefix = GA_CEILING_PREFIX
+    ga_first = ga_prefix[0]
     non_target_markers = NON_TARGET_MARKERS
+    single_non_target = non_target_markers[0] if len(non_target_markers) == 1 else None
     fast_statuses = frozenset(
         {
             "EXACT",
@@ -205,11 +206,31 @@ def collect_active_functions(
     name_by_va_get = name_by_va.get
     items_append = items.append
     has_padded = bool(padded)
-    # Inline the common caller-boost path: ``caller_count`` +
-    # ``caller_boost_for_count`` were two function calls per item on the
-    # 19k-item todo pass. Only a plain positive int count hits the fast
-    # path; every other shape keeps the full helpers' semantics.
+
+    # Pre-fold caller counts into a single name -> (boost, suffix) map when
+    # every entry is a plain int, avoiding per-item ``"_" + name`` allocation
+    # and a second dict lookup on the hot loop.
+    caller_by_name_get: Callable[[str], tuple[float, str] | None] | None = None
     caller_get = caller_counts_map.get if caller_counts_map else None
+    if caller_counts_map:
+        _totals: dict[str, int] = {}
+        _all_plain = True
+        for _k, _v in caller_counts_map.items():
+            if type(_k) is not str or type(_v) is not int:
+                _all_plain = False
+                break
+            _totals[_k] = _totals.get(_k, 0) + _v
+            if _k.startswith("_"):
+                _bare = _k[1:]
+                _totals[_bare] = _totals.get(_bare, 0) + _v
+        if _all_plain:
+            _caller_by_name: dict[str, tuple[float, str]] = {}
+            for _k, _c in _totals.items():
+                if _c > 0:
+                    _b = 15.0 if _c >= 3 else 5.0 * _c
+                    _caller_by_name[_k] = (_b, f" — declared by {_c} unfinished source file(s)")
+            caller_by_name_get = _caller_by_name.get
+
     reloc_desc = (
         "RELOC — identical only with relocations masked; the toolchain output itself still differs"
     )
@@ -220,7 +241,18 @@ def collect_active_functions(
     _todo_item = TodoItem
     _calc_roi = calculate_roi
     _try_parse_int = try_parse_int
+    _parse_bd = parse_byte_delta
+    _truncate = truncate_text
     _empty_str_list_factory = list
+
+    int_str_cache: dict[str, int] = {}
+    int_str_cache_get = int_str_cache.get
+    bd_cache: dict[str, int | None] = {}
+    bd_cache_get = bd_cache.get
+    trunc_cache: dict[tuple[str, int], str] = {}
+    trunc_cache_get = trunc_cache.get
+    improve_desc_cache: dict[str, tuple[str, tuple[str, ...]]] = {}
+    improve_desc_cache_get = improve_desc_cache.get
 
     if verify_only:
         from itertools import chain, repeat
@@ -232,30 +264,29 @@ def collect_active_functions(
     for va, info in va_iter:
         v_entry = padded_get(va) if has_padded else None
         v_status = v_entry.status if v_entry is not None else None
-        if info is not None:
-            info_get = info.get
-            raw_status = info_get("status", "STUB")
-        else:
-            info_get = None
-            raw_status = "STUB"
+        raw_status = info.get("status", "STUB") if info is not None else "STUB"
         if use_default_overlay and v_status is None:
             if raw_status == "SKIP":
                 continue
             if raw_status == "EXACT":
-                if info_get is None or info_get("source") != "naked":
+                if info is None or info.get("source") != "naked":
                     continue
                 status = "EXACT"
-            elif raw_status == "RELOC" and info_get is not None and info_get("source") != "naked":
-                raw_size = info_get("size")
-                if type(raw_size) is int:
+            elif raw_status == "RELOC" and info is not None and info.get("source") != "naked":
+                raw_size = info.get("size")
+                if raw_size is None:
+                    size = None
+                elif type(raw_size) is int:
                     size = raw_size
-                elif (
-                    type(raw_size) is str
-                    and raw_size.isascii()
-                    and raw_size.isdigit()
-                    and len(raw_size) <= 4000
-                ):
-                    size = int(raw_size)
+                elif type(raw_size) is str:
+                    cached_size = int_str_cache_get(raw_size)
+                    if cached_size is not None:
+                        size = cached_size
+                    elif raw_size.isascii() and raw_size.isdigit() and len(raw_size) <= 4000:
+                        size = int(raw_size)
+                        int_str_cache[raw_size] = size
+                    else:
+                        size = _try_parse_int(raw_size)
                 else:
                     size = _try_parse_int(raw_size)
                 if not size:
@@ -266,9 +297,9 @@ def collect_active_functions(
                         CAT_EXACT_ONLY,
                         0.0,
                         va,
-                        info_get("symbol") or name_by_va_get(va) or f"FUN_{va:08x}",
+                        info.get("symbol") or name_by_va_get(va) or f"FUN_{va:08x}",
                         size,
-                        info_get("filename", ""),
+                        info.get("filename", ""),
                         reloc_desc,
                         f"rebrew test 0x{va:08x} --linked",
                         None,
@@ -293,7 +324,7 @@ def collect_active_functions(
 
         # Byte-exact assembly still needs a C reconstruction, so keep it queued.
         matched = status in matched_statuses
-        naked = matched and info_get is not None and info_get("source") == "naked"
+        naked = matched and info is not None and info.get("source") == "naked"
         if matched and not naked and status != "RELOC":
             continue
 
@@ -301,31 +332,35 @@ def collect_active_functions(
         # can carry alignment padding or run into a missed neighbour.
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
-        raw_size = info_get("size") if info_get is not None else None
-        # ``try_parse_int`` only: a >4300-digit string ``int()`` raises
-        # ``ValueError`` out of the collector; it returns ``None`` there.
-        if type(raw_size) is int:
-            size = raw_size
-        elif (
-            type(raw_size) is str
-            and raw_size.isascii()
-            and raw_size.isdigit()
-            and len(raw_size) <= 4000
-        ):
-            size = int(raw_size)
+        if info is not None:
+            raw_size = info.get("size")
+            if raw_size is None:
+                size = None
+            elif type(raw_size) is int:
+                size = raw_size
+            elif type(raw_size) is str:
+                cached_size = int_str_cache_get(raw_size)
+                if cached_size is not None:
+                    size = cached_size
+                elif raw_size.isascii() and raw_size.isdigit() and len(raw_size) <= 4000:
+                    size = int(raw_size)
+                    int_str_cache[raw_size] = size
+                else:
+                    size = _try_parse_int(raw_size)
+            else:
+                size = _try_parse_int(raw_size)
+            if not size:
+                size = size_by_va_get(va) or 0
+            # Negative SIZE is truthy through the ``or`` chain; clamp to
+            # unknown (0) like the prove lane and status/coverage collectors.
+            size = max(size, 0)
+            name = info.get("symbol") or name_by_va_get(va) or f"FUN_{va:08x}"
+            filename = info.get("filename", "")
         else:
-            size = _try_parse_int(raw_size)
-        if not size:
             size = size_by_va_get(va) or 0
-        # Negative SIZE is truthy through the ``or`` chain; clamp to
-        # unknown (0) like the prove lane and status/coverage collectors.
-        size = max(size, 0)
-        name = (
-            (info_get("symbol") if info_get is not None else None)
-            or name_by_va_get(va)
-            or f"FUN_{va:08x}"
-        )
-        filename = info_get("filename", "") if info_get is not None else ""
+            size = max(size, 0)
+            name = name_by_va_get(va) or f"FUN_{va:08x}"
+            filename = ""
 
         if matched:
             items_append(
@@ -350,15 +385,25 @@ def collect_active_functions(
         # Documented non-targets (IAT import thunks):
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
         # Listed under their own category so the decision stays auditable.
-        blocker = info_get("blocker", "") if info_get is not None else ""
-        if blocker and status in PARTIAL_COMPARISON_STATUSES:
-            is_non_target = False
-            for m in non_target_markers:
-                if m in blocker:
-                    is_non_target = True
-                    break
+        blocker = info.get("blocker", "") if info is not None else ""
+        if blocker and status in partial_statuses:
+            if single_non_target is not None:
+                is_non_target = single_non_target in blocker
+            else:
+                is_non_target = False
+                for m in non_target_markers:
+                    if m in blocker:
+                        is_non_target = True
+                        break
             if is_non_target:
-                b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
+                if len(blocker) <= 60:
+                    b_short = blocker
+                else:
+                    tk = (blocker, 60)
+                    b_short = trunc_cache_get(tk)
+                    if b_short is None:
+                        b_short = _truncate(blocker, 60)
+                        trunc_cache[tk] = b_short
                 items_append(
                     _todo_item(
                         CAT_DOCUMENTED,
@@ -395,26 +440,33 @@ def collect_active_functions(
 
         calc_delta = v_delta
         if calc_delta is None and status in fuzzy_statuses and not unmeasured:
-            raw_bd = info_get("blocker_delta", "") if info_get is not None else ""
+            raw_bd = info.get("blocker_delta", "") if info is not None else ""
             if raw_bd:
                 if type(raw_bd) is int:
                     parsed_bd: int | None = raw_bd
-                elif (
-                    type(raw_bd) is str
-                    and raw_bd.isascii()
-                    and raw_bd.isdigit()
-                    and len(raw_bd) <= 4000
-                ):
-                    parsed_bd = int(raw_bd)
+                elif type(raw_bd) is str:
+                    cached_bd = int_str_cache_get(raw_bd)
+                    if cached_bd is not None:
+                        parsed_bd = cached_bd
+                    elif raw_bd.isascii() and raw_bd.isdigit() and len(raw_bd) <= 4000:
+                        parsed_bd = int(raw_bd)
+                        int_str_cache[raw_bd] = parsed_bd
+                    else:
+                        parsed_bd = _try_parse_int(raw_bd)
                 else:
                     parsed_bd = _try_parse_int(raw_bd)
             else:
                 parsed_bd = None
-            calc_delta = (
-                parsed_bd
-                if parsed_bd is not None
-                else (parse_byte_delta(blocker) if blocker else None)
-            )
+            if parsed_bd is not None:
+                calc_delta = parsed_bd
+            elif blocker:
+                cached_pbd = bd_cache_get(blocker, ...)
+                if cached_pbd is ...:
+                    cached_pbd = _parse_bd(blocker)
+                    bd_cache[blocker] = cached_pbd
+                calc_delta = cached_pbd
+            else:
+                calc_delta = None
 
         zero_delta = calc_delta == 0
         if zero_delta:
@@ -506,12 +558,19 @@ def collect_active_functions(
                 # led here already ran, so this is improve-match work.
                 category = CAT_IMPROVE_MATCH
                 if blocker:
-                    b_short = blocker if len(blocker) <= 50 else truncate_text(blocker, 50)
+                    if len(blocker) <= 50:
+                        b_short = blocker
+                    else:
+                        tk = (blocker, 50)
+                        b_short = trunc_cache_get(tk)
+                        if b_short is None:
+                            b_short = _truncate(blocker, 50)
+                            trunc_cache[tk] = b_short
                     desc = f"PROVEN, bytes still differ — Blocked: {b_short}"
                 else:
                     desc = "PROVEN, bytes still differ"
                 cmd = f"rebrew diff 0x{va:08x}"
-            elif blocker and blocker[0] == ga_prefix[0] and blocker.startswith(ga_prefix):
+            elif blocker and blocker[0] == ga_first and blocker.startswith(ga_prefix):
                 # A register-only result is a candidate for symbolic verification.
                 # Without angr, keep the item in the matching queue.
                 if prover_available is None:
@@ -537,14 +596,28 @@ def collect_active_functions(
                 structural = bool(blocker) and "STRUCTURAL" in blocker
                 if structural:
                     category = CAT_IMPROVE_MATCH
-                    b_short = blocker if len(blocker) <= 70 else truncate_text(blocker, 70)
+                    if len(blocker) <= 70:
+                        b_short = blocker
+                    else:
+                        tk = (blocker, 70)
+                        b_short = trunc_cache_get(tk)
+                        if b_short is None:
+                            b_short = _truncate(blocker, 70)
+                            trunc_cache[tk] = b_short
                     desc = f"Needs implementation/fixing — Blocked: {b_short}"
                     cmd = f"rebrew diff 0x{va:08x}"
                 else:
                     category = CAT_FIX_DELTA
                     desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
                     if blocker:
-                        b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
+                        if len(blocker) <= 60:
+                            b_short = blocker
+                        else:
+                            tk = (blocker, 60)
+                            b_short = trunc_cache_get(tk)
+                            if b_short is None:
+                                b_short = _truncate(blocker, 60)
+                                trunc_cache[tk] = b_short
                         desc += f" — Blocked: {b_short}"
                     cmd = (
                         f"rebrew diff 0x{va:08x}"
@@ -554,29 +627,51 @@ def collect_active_functions(
             else:
                 category = CAT_IMPROVE_MATCH
                 if blocker:
-                    b_short = blocker if len(blocker) <= 50 else truncate_text(blocker, 50)
-                    desc = f"Needs implementation/fixing — Blocked: {b_short}"
-                    # rebrew diagnose near --fix-blocker writes the suggested GA operators
-                    # after "— try: "; expose them as structured data (and a
-                    # short terminal hint) so todo consumers can act without
-                    # re-running diagnose near.
-                    if "— try: " in blocker:
-                        mutations = [
-                            m.strip()
-                            for m in blocker.split("— try: ", 1)[1].split(",")
-                            if m.strip()
-                        ]
-                        if mutations:
-                            desc += f" [try: {', '.join(mutations[:3])}]"
+                    cached_imp = improve_desc_cache_get(blocker)
+                    if cached_imp is not None:
+                        desc, mut_tuple = cached_imp
+                        if mut_tuple:
+                            mutations = list(mut_tuple)
+                    else:
+                        if len(blocker) <= 50:
+                            b_short = blocker
+                        else:
+                            tk = (blocker, 50)
+                            b_short = trunc_cache_get(tk)
+                            if b_short is None:
+                                b_short = _truncate(blocker, 50)
+                                trunc_cache[tk] = b_short
+                        desc = f"Needs implementation/fixing — Blocked: {b_short}"
+                        # rebrew diagnose near --fix-blocker writes the suggested GA operators
+                        # after "— try: "; expose them as structured data (and a
+                        # short terminal hint) so todo consumers can act without
+                        # re-running diagnose near.
+                        if "— try: " in blocker:
+                            mut_tuple = tuple(
+                                m.strip()
+                                for m in blocker.split("— try: ", 1)[1].split(",")
+                                if m.strip()
+                            )
+                            if mut_tuple:
+                                mutations = list(mut_tuple)
+                                desc += f" [try: {', '.join(mut_tuple[:3])}]"
+                        else:
+                            mut_tuple = ()
+                        improve_desc_cache[blocker] = (desc, mut_tuple)
                 else:
                     desc = "Needs implementation/fixing"
                 # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
                 # resolve_source_arg from the project root.
                 cmd = f"rebrew diff 0x{va:08x}"
 
-        # Fast path only for plain int counts (the ``caller_counts`` census
-        # shape); bool/float/str counts keep the full helpers' coercion.
-        if caller_get is not None:
+        if caller_by_name_get is not None:
+            caller_hit = caller_by_name_get(name)
+            if caller_hit is not None:
+                boost, caller_sfx = caller_hit
+                desc += caller_sfx
+            else:
+                boost = 0.0
+        elif caller_get is not None:
             _c1 = caller_get(name, 0)
             _c2 = caller_get("_" + name, 0)
             if type(_c1) is int and type(_c2) is int:
