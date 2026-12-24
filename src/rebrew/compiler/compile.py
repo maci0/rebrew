@@ -4141,6 +4141,7 @@ def _extract_and_compare(
     section_va: int | None = None,
     iat_region: frozenset[int] | None = None,
     check_known_bindings: bool = False,
+    compute_referents: bool = True,
     cfg: ProjectConfig | None = None,
     toolchain: str | None = None,
 ) -> CompareResult:
@@ -4225,21 +4226,22 @@ def _extract_and_compare(
         if check_known_bindings or getattr(cfg, "arch", "") in {"mips32", "mips64"}
         else None
     )
-    referents = relocation_referents(
-        bindings
-        if bindings is not None
-        else relocation_binding_evidence(
-            obj_bytes,
-            target_bytes,
-            coff_relocs,
-            name_to_va,
-            section_va=section_va,
-            iat_region=iat_region,
+    if bindings is not None:
+        referents = relocation_referents(bindings, section_va)
+    elif compute_referents and name_to_va:
+        referents = relocation_referents(
+            relocation_binding_evidence(
+                obj_bytes,
+                target_bytes,
+                coff_relocs,
+                name_to_va,
+                section_va=section_va,
+                iat_region=iat_region,
+            ),
+            section_va,
         )
-        if name_to_va
-        else [],
-        section_va,
-    )
+    else:
+        referents = {}
 
     size_mismatch = len(obj_bytes) != len(target_bytes)
     orig_obj_len = len(obj_bytes)

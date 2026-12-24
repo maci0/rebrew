@@ -149,10 +149,10 @@ def expand_define_matrix(
     if not names:
         return [""]
     prefix = "-D" if posix_style else "/D"
+    prefixed = [f"{prefix}{name}" for name in names]
     subsets: list[str] = []
-    for r in range(len(names) + 1):
-        for combo in itertools.combinations(names, r):
-            subsets.append(" ".join(f"{prefix}{name}" for name in combo))
+    for r in range(len(prefixed) + 1):
+        subsets.extend(" ".join(combo) for combo in itertools.combinations(prefixed, r))
     return subsets
 
 
@@ -516,7 +516,7 @@ def _flags_to_axes(flags: Flags, tier_ids: list[str] | None = None) -> list[list
 
 def _flag_combo_string(combo: tuple[str, ...] | list[str]) -> str:
     """Join non-empty axis choices the way a compiler command line expects."""
-    return " ".join(flag for flag in combo if flag)
+    return " ".join([flag for flag in combo if flag])
 
 
 def _product_combo_at(axes: list[list[str]], index: int) -> list[str]:
@@ -538,9 +538,20 @@ def _product_combo_at(axes: list[list[str]], index: int) -> list[str]:
 
 def _sample_flag_product_strings(axes: list[list[str]], step: int, total: int) -> set[str]:
     """Every *step*-th product combo via mixed-radix indexing (no odometer walk)."""
+    rev_axes = tuple((axis, len(axis)) for axis in reversed(axes))
     combos: set[str] = set()
+    add = combos.add
     for index in range(0, total, step):
-        combos.add(_flag_combo_string(_product_combo_at(axes, index)))
+        remaining = index
+        parts: list[str] = []
+        append = parts.append
+        for axis, axis_len in rev_axes:
+            remaining, choice = divmod(remaining, axis_len)
+            flag = axis[choice]
+            if flag:
+                append(flag)
+        parts.reverse()
+        add(" ".join(parts))
     return combos
 
 
