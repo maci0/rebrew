@@ -11,13 +11,15 @@ in the link:
 - ``bound``: a loop over one variable ends at the address of another, and the
   link puts the two at another distance.
 
+- ``literal``: some functions use a compiler's string literal where others use
+  a variable, so they miss what the program writes to it.
+
 The data there must be the same too (``content``,
 :mod:`rebrew.verify.operand_content`), and a function with a stored RELOC or
 EXACT must have the target's code in the link (``code``).
 
 Data metadata supplies the variables and their extents. Imports, code addresses
-and object-local labels are outside this check, and compiler literals take part
-in the content check only.
+and object-local labels are outside this check.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import bisect
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -312,6 +314,37 @@ def compare_operands(
             kind = "split" if inside else "neighbour"
             raw.append((kind, variable, operand, operand.native + delta))
     return _grouped(raw), len(groups), copies
+
+
+def literal_findings(
+    operands: Iterable[Operand],
+    variables: Iterable[Variable],
+    writable: Callable[[int], bool],
+    reported: Container[tuple[int, int]] = (),
+) -> list[dict[str, Any]]:
+    """Return addresses that some operands reach as a string literal and others by name.
+
+    A constant text that the target's compiler shares between functions looks
+    the same, so *writable* leaves out read-only addresses only. Literals in
+    *reported* (function address, offset) already have a finding for their data.
+    """
+    index = VariableIndex(variables)
+    literals: dict[int, list[Operand]] = defaultdict(list)
+    named: dict[int, list[Operand]] = defaultdict(list)
+    for operand in operands:
+        if not operand.literal:
+            named[operand.native].append(operand)
+        elif (operand.function_va, operand.offset) not in reported:
+            literals[operand.native].append(operand)
+    raw: list[tuple[str, Variable, Operand, int]] = []
+    for native, members in literals.items():
+        if native not in named or not writable(native):
+            continue
+        votes = Counter((operand.symbol, operand.built) for operand in named[native])
+        symbol, place = min(votes, key=lambda vote: (-votes[vote], vote))
+        variable = index.owner(native) or Variable(native, 0, symbol, symbol)
+        raw += [("literal", variable, operand, place) for operand in members]
+    return _grouped(raw)
 
 
 def _grouped(raw: Iterable[tuple[str, Variable, Operand, int]]) -> list[dict[str, Any]]:

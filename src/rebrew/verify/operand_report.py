@@ -21,6 +21,7 @@ lazy from rebrew.verify.operand_placement import (
     collect_operands,
     compare_operands,
     equal_constant_at,
+    literal_findings,
     target_variables,
 )
 
@@ -71,6 +72,7 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
         {name: next(iter(places)) for name, places in addresses.items() if len(places) == 1},
         lambda variable, delta: equal_constant_at(target, built, variable, delta),
     )
+    native = Memory(target)
     functions = {
         va: (str(row.get("symbol") or ""), size)
         for (row_module, va), row in load_metadata(
@@ -78,7 +80,6 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
         ).items()
         if row_module == module and type(size := row.get("size")) is int and size > 0
     }
-    native = Memory(target)
     content, behind = ContentCheck(
         native,
         Memory(built),
@@ -93,8 +94,18 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
         for finding in findings
         for row in finding["operands"]
     )
+    literals = literal_findings(
+        found.operands,
+        data,
+        native.is_writable,
+        {
+            (int(row["function_va"], 16), row["offset"])
+            for finding in content
+            for row in finding["operands"]
+        },
+    )
     remaining, allowed, unused = apply_accepted(
-        [*found.code, *findings, *content], cfg.accepted_operands
+        [*found.code, *findings, *content, *literals], cfg.accepted_operands
     )
     return {
         "functions": len(found.compared),

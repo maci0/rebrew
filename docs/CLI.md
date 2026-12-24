@@ -5474,6 +5474,7 @@ because the addresses come from the image. Findings (exit 1):
 | `split` | Another symbol stands for the variable and has its own storage. |
 | `neighbour` | The code reaches the variable from another variable's symbol plus an offset, and the link puts the two at another distance. |
 | `bound` | A loop over one variable ends at the address of another (an ordered compare with an immediate), and the link puts the two at another distance. |
+| `literal` | Some functions use a string literal where others use a variable, so they miss what the program writes to it. A constant text that the target shares between functions looks the same: accept it after a review. Read-only data and literals with a `content` finding are left out. |
 | `content` | The data there differs, for example a table with too few values in C. |
 | `code` | The stored status is RELOC or EXACT, but the linked code of the function differs, for example because the build uses another loader (`REBREW_RUNNER`) than `test` and `verify`. |
 

@@ -25,6 +25,7 @@ from rebrew.verify.operand_placement import (
     apply_accepted,
     compare_operands,
     function_operands,
+    literal_findings,
     target_variables,
 )
 
@@ -225,6 +226,32 @@ class TestConstants:
         )
         assert [row["count"] for row in findings] == [2]
         assert {row["function"] for row in findings[0]["operands"]} == {"f1", "f2"}
+
+
+class TestLiterals:
+    def _findings(self, *operands: Operand, writable: bool = True) -> list[dict[str, Any]]:
+        return literal_findings(operands, [TABLE, NEXT], lambda _va: writable)
+
+    def test_literal_in_place_of_a_variable(self) -> None:
+        """One function passes "german" where the others pass the name read from a file."""
+        literal = replace(_operand("??_C@_06IAFA@german?$AA@", 0x5040, 0x900), literal=True)
+        named = [_operand("_next", 0x5040, 0x100, function=n) for n in (2, 3)]
+        (finding,) = self._findings(literal, *named)
+        assert (finding["kind"], finding["symbol"], finding["variable"]) == (
+            "literal",
+            literal.symbol,
+            "next",
+        )
+        (row,) = finding["operands"]
+        assert (row["function"], row["expected"]) == ("f1", "0x00005140")
+        assert self._findings(literal, *named, writable=False) == []
+        reported = {(literal.function_va, literal.offset)}
+        assert literal_findings([literal, *named], [NEXT], lambda _va: True, reported) == []
+
+    def test_one_kind_of_operand_is_clean(self) -> None:
+        literal = replace(_operand("$SG12", 0x5040, 0x900), literal=True)
+        assert self._findings(literal, replace(literal, function_va=2)) == []
+        assert self._findings(literal, _operand("_next", 0x5044, 0x100, addend=4)) == []
 
 
 class TestDecoding:

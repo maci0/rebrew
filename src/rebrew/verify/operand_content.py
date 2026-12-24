@@ -48,6 +48,10 @@ class Memory:
                 (section.va, section.va + size, raw.ljust(size, b"\0"), section.is_code_section)
             )
         self._starts = [row[0] for row in self._sections]
+        read_only = info.sections.get(".rdata")
+        self._read_only = (
+            range(read_only.va, read_only.va + read_only.size) if read_only else range(0)
+        )
 
     def _section(self, va: int) -> tuple[int, int, bytes, bool] | None:
         index = bisect.bisect_right(self._starts, va) - 1
@@ -62,6 +66,10 @@ class Memory:
         """Whether *va* is in a section without code."""
         section = self._section(va)
         return section is not None and not section[3]
+
+    def is_writable(self, va: int) -> bool:
+        """Whether *va* is data outside the read-only ``.rdata`` section."""
+        return self.is_data(va) and va not in self._read_only
 
     def read(self, va: int, size: int) -> bytes:
         """Return up to *size* bytes at *va*, cut at the end of the section."""
