@@ -156,8 +156,7 @@ def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[
     call ``close()`` (or exhausts it) rather than dropping the reference,
     or the two handles stay pinned until collection.
     """
-    path = Path(lib_path)
-    with path.open("rb") as stream:
+    with Path(lib_path).open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
         if size == 0:
             # mmap refuses a zero-length mapping; an empty file is not ``!<arch>``.
@@ -195,28 +194,34 @@ def parse_archive_bytes(
     prev_offset = 0
     next_nul = -1
     next_gnu = -1
+    _int = int
+    _trailer = b"`\n"
     while pos < data_len:
-        if pos & 1:
-            pos += 1
-            if pos >= data_len:
+        pos += pos & 1
+        member_start = pos + 60
+        if member_start > data_len:
+            if pos == data_len:
                 break
-        if pos + 60 > data_len:
             raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
 
-        hdr = data[pos : pos + 60]
-        if hdr[58] != 96 or hdr[59] != 10:  # b"`\n"
+        hdr = data[pos:member_start]
+        if not hdr.endswith(_trailer):
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
-        size_digits = hdr[48:58].strip()
-        if not size_digits.isdigit():
+        size_raw = hdr[48:58]
+        # Reject "-", "+", and "_" which int() accepts but ar writers never emit;
+        # for all other byte sequences int() agrees with strip().isdigit().
+        if 45 in size_raw or 43 in size_raw or 95 in size_raw:
             raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
-        size = int(size_digits)
+        try:
+            size = _int(size_raw)
+        except ValueError:
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from None
 
-        member_start = pos + 60
         member_end = member_start + size
         if member_end > data_len:
             raise ValueError(f"{lib_path}: truncated archive member at offset {member_start}")
 
-        name_field = hdr[:16].rstrip(b" ")
+        name_field = hdr[:16].rstrip()
         pos = member_end
 
         if not name_field:
@@ -229,7 +234,7 @@ def parse_archive_bytes(
             else:
                 name_bytes = name_field
             try:
-                name = name_bytes.decode("ascii")
+                name = name_bytes.decode()
             except UnicodeDecodeError:
                 name = decode_binary_name(name_field).rstrip("/")
             yield name, data[member_start:member_end]
@@ -271,8 +276,8 @@ def parse_archive_bytes(
         if not name_bytes:
             continue
         rest = name_bytes[1:]
-        if rest and rest.isdigit():
-            offset = int(rest)
+        if rest and 48 <= rest[0] <= 57 and rest.isdigit():
+            offset = _int(rest)
             if offset >= long_names_len:
                 raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
             if long_names_str is not None:
