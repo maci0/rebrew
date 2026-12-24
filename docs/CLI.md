@@ -295,7 +295,7 @@ promoting `--cflags` write fails if a CMake pin would override it.
 `rebrew test --all` rejects `--cflags`, `--toolchain`, `--size`, `--va`,
 `--symbol`, `--target-bin`, `--force-status`, `--fix-sizes`, `--linked`,
 `--watch`, `--instructions`, and `--object-evidence` (exit 2). `--dir`,
-`--module`, and `--jobs` require `--all`. `--object-evidence` requires `--json`
+`--module`, `--jobs`, and `--graded` require `--all`. `--object-evidence` requires `--json`
 and a source selection by path, symbol, or VA. `--all-targets` excludes
 `--watch`, `--va`, and `--target-bin`.
 
@@ -315,7 +315,12 @@ Promoting test/verify writes the percent as protected function-row
 `similarity`, counts in `verification`; `--no-promote` records neither.
 
 The same results carry `graded_similarity` (0–100), `cfg_similarity` (0–100)
-and `graded` counts. Neither score appears in `verify` rows or metadata.
+and `graded` counts. Neither score is stored in metadata. `verify --json
+--graded` and `test --all --json --graded` add `graded_similarity`, `graded`,
+`target_instructions` and `candidate_instructions` to every row whose function
+was compared. Saved verdicts do not hold them, so `--graded` compares every
+selected function like `--no-cache`. The number of instruction differences is
+`target_instructions + candidate_instructions - 2 * graded.level_pairs[0]`.
 Graded alignment pairs instructions by an LCS of exact normalized text, then
 aligns each unequal hunk again by an LCS of progressively coarser keys. A pair
 weighs the deepest level at which both instructions agree: 1.0 identical (L0),
@@ -392,6 +397,7 @@ writing metadata.
 | `--watch` | flag | `False` | Watch the source file and re-test on every change (terminal only; no --json) |
 | `--context` | path | none | C declarations to compile with the source (e.g. 'rebrew export context' output); the result records the context hash it was earned under |
 | `--instructions` | flag | `False` | With --json, add the instruction-level comparison of a rebuild that is not EXACT: both listings, their alignment rows and operand spans (single function only) |
+| `--graded` | flag | `False` | With --json, add graded_similarity, graded and the instruction counts to each compared row. Saved verdicts are not used |
 | `--object-evidence` | flag | `False` | Include compiled function and relocation digests in JSON |
 | `--source-targets` | flag | `False` | Repeat this command for every target bound to the given source file. Unbound targets are skipped. Excludes --target and --all-targets. |
 | `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
@@ -629,6 +635,7 @@ Output prefixes for unambiguous parsing:
 | `--experimental-unshare` | flag | `False` | Experimental Linux namespace runner for 32-bit MSVC or Borland Wine; no Docker fallback |
 | `--output` / `-o` | path | none | Write the JSON report to a file (explicit export; the --compare baseline lives in .rebrew/ and needs no flag) |
 | `--instructions` | flag | `False` | With --json, add to each function compiled in this run whose rebuild is not EXACT its instruction-level comparison (as rebrew test --instructions) |
+| `--graded` | flag | `False` | With --json, add graded_similarity, graded and the instruction counts to each compared row. Saved verdicts are not used |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
 | `--source-targets` | flag | `False` | Repeat this command for every target bound to the given source file. Unbound targets are skipped. Excludes --target and --all-targets. |
 | `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |

@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from cli_json import cli_payload
 
 from rebrew.compare.instruction_diff import (
@@ -363,6 +364,88 @@ class TestVerifyInstructionsOption:
         cli = CliRunner().invoke(umbrella, ["verify", "--instructions"])
         assert cli.exit_code == 2
         assert "--instructions requires --json" in cli.output
+
+
+GRADED_FIELDS = {"graded_similarity", "graded", "target_instructions", "candidate_instructions"}
+
+
+class TestGradedRows:
+    """``--graded`` on whole targets."""
+
+    def _run(self, *args: str) -> dict[str, dict[str, Any]]:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        cli = CliRunner().invoke(umbrella, [*args, "--json"])
+        assert cli.exit_code == 1, cli.output
+        return {row["va"]: row for row in cli_payload(cli)["results"]}
+
+    @pytest.fixture
+    def compiled(self, tmp_path: Path, monkeypatch: Any) -> list[int]:
+        """Project whose second function gets ``nop`` for its first byte; lists the compares."""
+        from rebrew.compiler.compile import CompareResult
+
+        TestVerifyInstructionsOption()._project(tmp_path, monkeypatch)
+        compared: list[int] = []
+
+        def compare(
+            _cfg: Any, _source: Any, symbol: str, target: bytes, *_a: Any, **_k: Any
+        ) -> Any:
+            compared.append(len(compared))
+            exact = symbol.endswith("f1")
+            return CompareResult(
+                matched=exact,
+                status="EXACT" if exact else "NEAR_MATCHING",
+                match_percent=100.0 if exact else 66.7,
+                delta=0 if exact else 1,
+                obj_bytes=target if exact else b"\x90" + target[1:],
+                reloc_offsets=[],
+            )
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_and_compare", compare)
+        return compared
+
+    @pytest.mark.parametrize("command", [("verify", "--no-promote"), ("test", "--all")])
+    def test_every_compared_row_has_the_scores(
+        self, compiled: list[int], command: tuple[str, ...]
+    ) -> None:
+        rows = self._run(*command, "--graded")
+        assert all(row.keys() >= GRADED_FIELDS for row in rows.values())
+        exact, near = rows["0x00401000"], rows["0x00401010"]
+        assert exact["graded_similarity"] == 100.0 > near["graded_similarity"]
+        assert exact["graded"]["level_pairs"][0] == exact["target_instructions"]
+        plain = self._run(*command)
+        assert plain == {
+            va: {key: value for key, value in row.items() if key not in GRADED_FIELDS}
+            for va, row in rows.items()
+        }
+
+    def test_saved_verdicts_are_measured_again(self, compiled: list[int]) -> None:
+        self._run("verify")
+        measured = len(compiled)
+        assert all(row.keys() >= GRADED_FIELDS for row in self._run("verify", "--graded").values())
+        assert len(compiled) == measured + 2
+        saved = [path for path in Path(".rebrew").rglob("*") if path.is_file()]
+        assert saved and not any(b"graded" in path.read_bytes() for path in saved)
+
+    @pytest.mark.parametrize(
+        ("args", "message"),
+        [
+            (["verify", "--graded"], "--graded requires --json"),
+            (["test", "--all", "--graded"], "--graded requires --json"),
+            (["test", "f.c", "--graded", "--json"], "--graded requires --all"),
+        ],
+    )
+    def test_refusals(self, compiled: list[int], args: list[str], message: str) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        cli = CliRunner().invoke(umbrella, args)
+        assert cli.exit_code == 2
+        assert message in cli.output
+        assert compiled == []
 
 
 class TestDirectCallWithoutInstructions:

@@ -139,6 +139,10 @@ ALL_TARGETS_HELP = (
     "Does not change which items each target selects. Excludes --target."
 )
 ALL_ITEMS_HELP_SUFFIX = " in the selected target. Does not select other targets."
+GRADED_HELP = (
+    "With --json, add graded_similarity, graded and the instruction counts to each compared row. "
+    "Saved verdicts are not used"
+)
 NO_CACHE_HELP = (
     "Ignore the verification-result cache for selected functions. "
     "The compiler-object cache may still be reused."
@@ -3211,6 +3215,7 @@ __all__ = [
     "EXIT_SIGPIPE",
     "EXPECTED_DIGEST_HELP",
     "GLOBAL_SHORT_FLAGS",
+    "GRADED_HELP",
     "JOBS_HELP",
     "LINK_MAP_HELP",
     "MIN_STRING_LEN_HELP",

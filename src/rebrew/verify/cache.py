@@ -594,6 +594,18 @@ RESULT_FIELDS: tuple[str, ...] = (
 )
 
 
+#: Row fields that a report has only when an option asks for them. Never saved.
+_OPTION_FIELDS = frozenset(
+    {
+        "instructions",
+        "graded_similarity",
+        "graded",
+        "target_instructions",
+        "candidate_instructions",
+    }
+)
+
+
 def order_result_row(row: dict[str, Any]) -> dict[str, Any]:
     """*row*'s verdict fields in :data:`RESULT_FIELDS` order, extras dropped.
 
@@ -1706,6 +1718,9 @@ def save_baseline(
     --watch`` save cannot interleave.
     """
     baseline = dict(report)
+    baseline["results"] = [
+        {k: v for k, v in row.items() if k not in _OPTION_FIELDS} for row in report["results"]
+    ]
     baseline["compiler_hash"] = compiler_config_hash(cfg)
     baseline["binary_id"] = binary_id(cfg) if reference_id is None else reference_id
     path = baseline_path(cfg)

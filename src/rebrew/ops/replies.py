@@ -843,6 +843,10 @@ class VerifyRow(TypedDict, total=False):
     source: str | None
     compile: CompileRecord | None
     instructions: InstructionComparison
+    graded_similarity: float
+    graded: GradedCounts
+    target_instructions: int
+    candidate_instructions: int
     error: NotRunError
     not_run_reason: NotRunReason
 
