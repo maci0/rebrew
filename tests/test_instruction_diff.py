@@ -388,11 +388,20 @@ class TestGradedRows:
 
         TestVerifyInstructionsOption()._project(tmp_path, monkeypatch)
         compared: list[int] = []
+        image = "sha256:" + "a" * 64
 
         def compare(
-            _cfg: Any, _source: Any, symbol: str, target: bytes, *_a: Any, **_k: Any
+            _cfg: Any,
+            _source: Any,
+            symbol: str,
+            target: bytes,
+            *_a: Any,
+            image_receipts: list[str] | None = None,
+            **_k: Any,
         ) -> Any:
             compared.append(len(compared))
+            if image_receipts is not None:
+                image_receipts.append(image)
             exact = symbol.endswith("f1")
             return CompareResult(
                 matched=exact,
@@ -404,18 +413,19 @@ class TestGradedRows:
             )
 
         monkeypatch.setattr("rebrew.compiler.compile.compile_and_compare", compare)
+        monkeypatch.setattr("rebrew.verify.hash.current_compiler_image", lambda *_a: image)
         return compared
 
     @pytest.mark.parametrize("command", [("verify", "--no-promote"), ("test", "--all")])
     def test_every_compared_row_has_the_scores(
         self, compiled: list[int], command: tuple[str, ...]
     ) -> None:
+        plain = self._run(*command)
         rows = self._run(*command, "--graded")
         assert all(row.keys() >= GRADED_FIELDS for row in rows.values())
         exact, near = rows["0x00401000"], rows["0x00401010"]
         assert exact["graded_similarity"] == 100.0 > near["graded_similarity"]
         assert exact["graded"]["level_pairs"][0] == exact["target_instructions"]
-        plain = self._run(*command)
         assert plain == {
             va: {key: value for key, value in row.items() if key not in GRADED_FIELDS}
             for va, row in rows.items()
@@ -424,6 +434,8 @@ class TestGradedRows:
     def test_saved_verdicts_are_measured_again(self, compiled: list[int]) -> None:
         self._run("verify")
         measured = len(compiled)
+        self._run("verify")
+        assert len(compiled) == measured, "the plain run must use the saved verdicts"
         assert all(row.keys() >= GRADED_FIELDS for row in self._run("verify", "--graded").values())
         assert len(compiled) == measured + 2
         saved = [path for path in Path(".rebrew").rglob("*") if path.is_file()]

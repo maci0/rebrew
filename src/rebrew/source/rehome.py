@@ -28,7 +28,7 @@ app = typer.Typer(
         "  # Join a shared definition\n"
         "  rebrew source rehome 0x4f13a0=src/game/ahm.c:ahm_CountBusyWorkers -t TL\n\n"
         "  rebrew source rehome --from src/a/x.c --to src/b/y.c  # After git mv\n\n"
-        "[dim]The destination must define each moved function (or NAME after a colon, which also renames the row); the definition text is not moved. A LIBRARY row may move to a library_*.h header, which declares no bodies. A support-file reason of the old path stays: delete it with rebrew orphans drop OLD --support.[/dim]"
+        "[dim]The destination must define each moved function (or NAME after a colon, which also renames the row); the definition text is not moved. A LIBRARY row may move to a library_*.h header, which declares no bodies. A support-file reason of the old path stays: delete it from the project root with rebrew orphans drop OLD --support.[/dim]"
     ),
 )
 
