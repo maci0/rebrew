@@ -129,6 +129,14 @@ class TestIfElseCallToTernaryArg:
         res = mut_if_else_call_to_ternary_arg(src, _rng())
         assert res is None
 
+    def test_block_with_another_statement_no_match(self) -> None:
+        # The call would replace the whole ``if`` and lose ``n = 1``.
+        for lost in ("n = 1;\n    Fn(a);", "Fn(a);\n    n = 1;"):
+            src = f"if (flag) {{\n    {lost}\n}} else {{\n    Fn(b);\n}}"
+            assert mut_if_else_call_to_ternary_arg(src, _rng()) is None
+            src = f"if (flag) {{\n    Fn(b);\n}} else {{\n    {lost}\n}}"
+            assert mut_if_else_call_to_ternary_arg(src, _rng()) is None
+
 
 class TestTernaryArgToIfElseCall:
     def test_expands_ternary_arg_to_if_else_calls(self) -> None:

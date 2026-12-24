@@ -610,9 +610,10 @@ def mut_add_loop_break(s: str, rng: random.Random) -> str | None:
 # --- If/else call to ternary arg ---
 
 
+#: The anchors limit a block to one statement: the conversion replaces the whole ``if``.
 _QUERY_IF_ELSE_CALL = LazyQuery(
     C_LANGUAGE,
-    "(if_statement condition: (parenthesized_expression) @cond consequence: [(expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)) (compound_statement (expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)))] alternative: (else_clause [(expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)) (compound_statement (expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)))])) @expr",
+    "(if_statement condition: (parenthesized_expression) @cond consequence: [(expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)) (compound_statement . (expression_statement (call_expression function: (_) @fn1 arguments: (argument_list) @args1)) .)] alternative: (else_clause [(expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)) (compound_statement . (expression_statement (call_expression function: (_) @fn2 arguments: (argument_list) @args2)) .)])) @expr",
 )
 
 

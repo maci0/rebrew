@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+- **Fix:** GA operator `mut_materialize_constant` gives a negative literal a signed local. `x = -1` became `unsigned char m = -1; x = m`, which stores 255.
+- **Fix:** GA operators `mut_if_to_ternary` and `mut_if_else_call_to_ternary_arg` convert only branches of one statement, and `mut_if_to_ternary` only plain assignments. They dropped the other statements of a branch and read `x += 1` as `x = 1`.
+- **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
+- **Fix:** `source binding rebind` finds a definition that is present once per target even when CL 6 writes a `#line` number that goes backwards: the definition's own text decides when the mapped line is not a definition.
+- **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
+
 ## [6.185.0] - 2026-12-23
 
 - **Breaking:** the vendored recompile-toolchains manifest (`src/rebrew/compiler/toolchains.json`) is release 1.24.0 (was 1.23.2): `TOOLCHAINS_RELEASE` is `1.24.0` and `TOOLCHAINS_MANIFEST_SHA256` is `43e608e8ab87146349ac915b104dc5286b00b0db674ec0fb00a38692e76bd8ad`. `BUILTIN_TOOLCHAINS` gains `msvc-2.1`, `msvc-ppc-14.00.4609`, `msvc-ppc-16.00.10224`, `gcc-2.91.60-psx`, `prodg-3.9.3p`, and Metrowerks CodeWarrior for PlayStation (`mwccps1-r4`, `mwccps1-r5`) and Dreamcast (`mwccdc-r1`, `mwccdc-r1-fc4`, `mwccdc-r2`, `mwccdc-r3.02`): 358 profiles, was 347, each new one with a measured smoke golden. `PROFILE_COMPAT` (`rebrew.toolchain_detect.PROFILE_COMPAT`, `rebrew.toolchain_detect.tables.PROFILE_COMPAT`) lists `msvc-2.1` under `msvc`.

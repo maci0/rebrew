@@ -67,12 +67,15 @@ def defines_fingerprint(defines: Iterable[str] | None) -> str:
     Distinct macro names commute, but repeating one name does not: the compiler
     keeps its last definition. Sorting the raw strings loses that order and can
     reuse a verdict measured with a different macro value.
+
+    Newline separates the names because the value is stored as verification
+    evidence: :func:`rebrew.utils.toml_safe` drops NUL on every metadata write.
     """
     latest: dict[str, str] = {}
     for define in defines or ():
         name, separator, value = define.partition("=")
         latest[name] = f"{name}={value}" if separator and value else name
-    return "\x00".join(latest[name] for name in sorted(latest)) or "(none)"
+    return "\n".join(latest[name] for name in sorted(latest)) or "(none)"
 
 
 def cfg_defines_fingerprint(cfg: ProjectConfig) -> str:
