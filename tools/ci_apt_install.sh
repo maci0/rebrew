@@ -36,7 +36,7 @@ declare -A APT_PINS=(
 # arch payload; jq and libjson-c-dev pull same-version libraries.
 # Bump payload and metapackage together.
 declare -A APT_PINS_EXTRA=(
-  [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.2 g++-13=13.3.0-6ubuntu2~24.04.2 libc6-dev=2.39-0ubuntu8.13"
+  [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.2 g++-13=13.3.0-6ubuntu2~24.04.2 libc6-dev=2.39-0ubuntu8.14"
   [clang]="clang-18=1:18.1.3-1ubuntu1"
   [clang-format]="clang-format-18=1:18.1.3-1ubuntu1"
   [clang-tidy]="clang-tidy-18=1:18.1.3-1ubuntu1"

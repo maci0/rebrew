@@ -8874,7 +8874,7 @@ class TestCiAptInstall:
         for payload in (
             "gcc-13=13.3.0-6ubuntu2~24.04.2",
             "g++-13=13.3.0-6ubuntu2~24.04.2",
-            "libc6-dev=2.39-0ubuntu8.13",
+            "libc6-dev=2.39-0ubuntu8.14",
             "clang-18=1:18.1.3-1ubuntu1",
             "clang-format-18=1:18.1.3-1ubuntu1",
             "clang-tidy-18=1:18.1.3-1ubuntu1",
@@ -9132,7 +9132,7 @@ class TestCiAptInstall:
                 # pin too (apt-path version check), so answer per-package.
                 cases = "".join(f"  {p}) printf '{payload_ver}\\n' ;;\n" for p in payload_pkgs)
                 if package == "build-essential":
-                    cases += "  libc6-dev) printf '2.39-0ubuntu8.13\\n' ;;\n"
+                    cases += "  libc6-dev) printf '2.39-0ubuntu8.14\\n' ;;\n"
                 dpkg.write_text(
                     "#!/bin/sh\n"
                     'for a in "$@"; do last="$a"; done\n'
