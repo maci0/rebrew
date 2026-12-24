@@ -1297,6 +1297,8 @@ def _function_annotations_from_metadata(
     display_path: str | None = None,
     apply_fn: Any = None,
     target_key: str | None = None,
+    default_apply: Any = None,
+    known_statuses: Any = None,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     if apply_fn is None:
@@ -1353,6 +1355,14 @@ def _function_annotations_from_metadata(
     sb_cls = SourceBinding
     results_append = results.append
     if not prototypes_needed:
+        if default_apply is None or known_statuses is None:
+            from rebrew.metadata.functions import KNOWN_STATUSES, apply_metadata_entry
+
+            if default_apply is None:
+                default_apply = apply_metadata_entry
+            if known_statuses is None:
+                known_statuses = KNOWN_STATUSES
+        use_fast_path = apply_fn is default_apply
         for module, va, entry in rows:
             if (
                 target_key
@@ -1361,6 +1371,108 @@ def _function_annotations_from_metadata(
                 and preset_module_key(module) != target_key
             ):
                 continue
+            if use_fast_path and type(entry) is dict:
+                kind = "FUNCTION"
+                symbol = ""
+                name = ""
+                size = 0
+                status = ""
+                cflags = ""
+                note = ""
+                globals_list: list[str] | None = None
+                updated_by = ""
+                updated_at = ""
+                origins: dict[str, Any] | None = None
+                verification: dict[str, Any] | None = None
+                fallback = False
+                for k, v in entry.items():
+                    if k == "name":
+                        name = v if type(v) is str else str(v)
+                    elif k == "symbol":
+                        symbol = v if type(v) is str else str(v)
+                    elif k == "kind":
+                        kind = v if type(v) is str else str(v)
+                    elif k == "size":
+                        if type(v) is int and v >= 0:
+                            size = v
+                        else:
+                            fallback = True
+                    elif k == "status":
+                        if type(v) is str and v in known_statuses:
+                            status = v
+                        else:
+                            fallback = True
+                    elif k == "cflags":
+                        cflags = v if type(v) is str else str(v)
+                    elif k == "note":
+                        note = v if type(v) is str else str(v)
+                    elif k == "globals":
+                        if v is not None:
+                            if type(v) is list:
+                                for g in v:
+                                    if type(g) is not str:
+                                        fallback = True
+                                        break
+                                else:
+                                    globals_list = v.copy()
+                            else:
+                                fallback = True
+                    elif k == "updated_by":
+                        updated_by = v if type(v) is str else str(v)
+                    elif k == "updated_at":
+                        updated_at = v if type(v) is str else str(v)
+                    elif k == "origins":
+                        if include_evidence and v is not None:
+                            if type(v) is dict:
+                                if v:
+                                    for sv in v.values():
+                                        if type(sv) is not str:
+                                            fallback = True
+                                            break
+                                    else:
+                                        origins = v.copy()
+                                else:
+                                    origins = {}
+                            else:
+                                fallback = True
+                    elif k == "verification":
+                        if include_evidence and v is not None:
+                            if type(v) is dict:
+                                if v:
+                                    for sk, sv in v.items():
+                                        if type(sk) is not str or type(sv) is not str:
+                                            fallback = True
+                                            break
+                                    else:
+                                        verification = v.copy()
+                                else:
+                                    verification = {}
+                            else:
+                                fallback = True
+                    elif k == "file":
+                        continue
+                    else:
+                        fallback = True
+                if not fallback:
+                    ann = sb_cls(va, size, name, symbol, module, kind=kind, filepath=rel)
+                    if status:
+                        ann.status = status
+                    if cflags:
+                        ann.cflags = cflags
+                    if note:
+                        ann.note = note
+                    if globals_list is not None:
+                        ann.globals_list = globals_list
+                    if updated_by:
+                        ann.updated_by = updated_by
+                    if updated_at:
+                        ann.updated_at = updated_at
+                    if origins is not None:
+                        ann.origins = origins
+                    if verification is not None:
+                        ann.verification = verification
+                    results_append(ann)
+                    continue
             get = entry.get
             kind = get("kind", "FUNCTION")
             symbol = get("symbol", "")
@@ -1846,6 +1958,7 @@ def iter_source_bindings(
             base_prefix_len = len(base_prefix)
     metadata_ready = False
     apply_fn: Any = None
+    known_statuses: Any = None
     target_key = (
         target
         if target and target.isascii() and target.isupper()
@@ -1861,9 +1974,14 @@ def iter_source_bindings(
     for src in sources:
         # Reuse store indexes across files.
         if metadata_dir is not None and not metadata_ready:
-            from rebrew.metadata.functions import apply_metadata_entry, load_metadata
+            from rebrew.metadata.functions import (
+                KNOWN_STATUSES,
+                apply_metadata_entry,
+                load_metadata,
+            )
 
             apply_fn = apply_metadata_entry
+            known_statuses = KNOWN_STATUSES
             metadata_dir = resolve_metadata_dir(metadata_dir)
             project_root = project_root or _binding_project_root(metadata_dir)
             same_roots = (
@@ -1965,6 +2083,8 @@ def iter_source_bindings(
                     display_path=display_rel,
                     apply_fn=apply_fn,
                     target_key=target_key,
+                    default_apply=apply_fn,
+                    known_statuses=known_statuses,
                 )
                 if data_rows:
                     annos.extend(

@@ -2042,6 +2042,158 @@ def apply_metadata_entry(
     ``prove_constraints``.
     """
     missing = _MISSING
+    if type(entry) is dict:
+        known_statuses = KNOWN_STATUSES
+        analysis: Any = missing
+        for k, v in entry.items():
+            if k == "size":
+                if type(v) is int:
+                    if v >= 0:
+                        ann.size = v
+                    else:
+                        logger.warning(
+                            "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
+                            "leaving the annotation's own size",
+                            getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                            getattr(ann, "va", 0) or 0,
+                            v,
+                        )
+                else:
+                    try:
+                        parsed_size = as_metadata_int(v)
+                    except (ValueError, TypeError) as exc:
+                        logger.warning(
+                            "rebrew-functions.toml size for %s[0x%x] is not an integer (%r: %s); "
+                            "leaving the annotation's own size",
+                            getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                            getattr(ann, "va", 0) or 0,
+                            v,
+                            exc,
+                        )
+                    else:
+                        if parsed_size < 0:
+                            logger.warning(
+                                "rebrew-functions.toml size for %s[0x%x] is negative (%r); "
+                                "leaving the annotation's own size",
+                                getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                                getattr(ann, "va", 0) or 0,
+                                v,
+                            )
+                        else:
+                            ann.size = parsed_size
+            elif k == "status":
+                ann.status = (
+                    v if type(v) is str and v in known_statuses else canonical_status(str(v))
+                )
+            elif k == "cflags":
+                ann.cflags = v if type(v) is str else str(v)
+            elif k == "note":
+                ann.note = v if type(v) is str else str(v)
+            elif k == "globals":
+                if v is not None:
+                    if type(v) is list:
+                        for g in v:
+                            if type(g) is not str:
+                                ann.globals_list = [g2 if type(g2) is str else str(g2) for g2 in v]
+                                break
+                        else:
+                            ann.globals_list = v.copy()
+                    elif isinstance(v, list):
+                        ann.globals_list = [g if type(g) is str else str(g) for g in v]
+                    elif type(v) is str or isinstance(v, str):
+                        ann.globals_list = [g.strip() for g in v.split(",") if g.strip()]
+            elif k == "updated_by":
+                ann.updated_by = v if type(v) is str else str(v)
+            elif k == "updated_at":
+                ann.updated_at = v if type(v) is str else str(v)
+            elif k == "origins":
+                if include_evidence and v is not None:
+                    if type(v) is dict:
+                        if not v:
+                            ann.origins = {}
+                        else:
+                            for sv in v.values():
+                                if type(sv) is not str:
+                                    ann.origins = _copy_flat_or_clone(v, deep_fallback=False)
+                                    break
+                            else:
+                                ann.origins = v.copy()
+                    elif isinstance(v, dict):
+                        ann.origins = _copy_flat_or_clone(v, deep_fallback=False)
+            elif k == "verification":
+                if include_evidence and v is not None:
+                    if type(v) is dict:
+                        if not v:
+                            ann.verification = {}
+                        else:
+                            for sk, sv in v.items():
+                                if type(sk) is not str or type(sv) is not str:
+                                    ann.verification = _copy_flat_or_clone(v, deep_fallback=True)
+                                    break
+                            else:
+                                ann.verification = v.copy()
+                    elif isinstance(v, dict):
+                        ann.verification = _copy_flat_or_clone(v, deep_fallback=True)
+            elif k in {"file", "symbol", "name", "kind"}:
+                continue
+            elif k == "locals":
+                if include_evidence and v is not None and (type(v) is dict or isinstance(v, dict)):
+                    ann.locals = {
+                        lk if type(lk) is str else str(lk): clone_plain(lv) for lk, lv in v.items()
+                    }
+            elif k == "comments":
+                if include_evidence and v is not None and (type(v) is dict or isinstance(v, dict)):
+                    ann.comments = {
+                        ck if type(ck) is str else str(ck): clone_plain(cv) for ck, cv in v.items()
+                    }
+            elif k == "prove_constraints":
+                if include_evidence and v is not None and (type(v) is dict or isinstance(v, dict)):
+                    ann.prove_constraints = clone_plain(v)
+            elif k == "toolchain":
+                ann.toolchain = v if type(v) is str else str(v)
+            elif k == "blocker":
+                ann.blocker = v if type(v) is str else str(v)
+            elif k == "blocker_delta":
+                try:
+                    parsed_delta = v if type(v) is int else as_metadata_int(v)
+                except (ValueError, TypeError) as exc:
+                    logger.warning(
+                        "rebrew-functions.toml blocker_delta for %s[0x%x] is not an integer (%r: %s); "
+                        "the annotation carries no delta",
+                        getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                        getattr(ann, "va", 0) or 0,
+                        v,
+                        exc,
+                    )
+                    ann.blocker_delta = None
+                else:
+                    if parsed_delta < 0:
+                        logger.warning(
+                            "rebrew-functions.toml blocker_delta for %s[0x%x] is negative (%r); "
+                            "the annotation carries no delta",
+                            getattr(ann, "module", None) or getattr(ann, "symbol", None) or "?",
+                            getattr(ann, "va", 0) or 0,
+                            v,
+                        )
+                        ann.blocker_delta = None
+                    else:
+                        ann.blocker_delta = parsed_delta
+            elif k == "ghidra":
+                ann.ghidra = v if type(v) is str else str(v)
+            elif k == "analysis":
+                analysis = v
+            elif k == "skip":
+                ann.skip = v if type(v) is str else str(v)
+            elif k == "source":
+                ann.source = v if type(v) is str else str(v)
+            elif k == "struct":
+                ann.struct = v if type(v) is str else str(v)
+            elif k == "callers":
+                ann.callers = v if type(v) is str else str(v)
+        if analysis is not missing and not ann.note:
+            ann.note = analysis if type(analysis) is str else str(analysis)
+        return
+
     get = entry.get
     if include_evidence:
         origins = get("origins")
