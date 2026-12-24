@@ -5,6 +5,7 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import TargetOption, error_exit, json_print, require_config, run_standalone
+lazy from rebrew.c_syntax.conditionals import compile_condition
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.source_provenance import document_assembly
 lazy from rebrew.utils import console, untrusted_ident
@@ -46,7 +47,13 @@ def main(
     source = file if file.is_absolute() else cfg.root / file
     try:
         report = document_assembly(
-            cfg.metadata_dir, source, symbol, target_module(cfg), evidence, dry_run=dry_run
+            cfg.metadata_dir,
+            source,
+            symbol,
+            target_module(cfg),
+            evidence,
+            dry_run=dry_run,
+            condition=compile_condition(cfg),
         )
     except (OSError, ValueError, ImportError) as exc:
         error_exit(str(exc), json_mode=json_output)

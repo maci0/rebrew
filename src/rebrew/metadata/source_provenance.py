@@ -6,7 +6,7 @@ import logging
 import threading
 lazy import contextlib
 lazy import hashlib
-lazy from collections.abc import Sequence
+lazy from collections.abc import Collection, Mapping, Sequence
 lazy from contextlib import nullcontext
 lazy from dataclasses import replace
 lazy from pathlib import Path
@@ -20,6 +20,7 @@ from rebrew.metadata.functions import (
     METADATA_FIELDS,
     invalidate_metadata_cache_for,
 )
+lazy from rebrew.c_syntax.conditionals import inactive_spans, mask_commented_macros
 lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
     function_definition_bounded,
@@ -69,6 +70,7 @@ __all__ = [
     "SourceFilePurpose",
     "clear_source_read_cache",
     "consolidate_source_metadata",
+    "definition_versions",
     "document_assembly",
     "function_definition_hashes",
     "load_source_files",
@@ -148,27 +150,18 @@ def _has_outer_fn_def(node: Any) -> bool:
     return False
 
 
-def function_definition_hashes(source: str) -> dict[str, str]:
-    """Hash unique bounded definitions; ambiguous or malformed bodies are excluded.
+def _definition_spans(source: str) -> dict[str, tuple[tuple[int, int, bool], ...]]:
+    """``{name: ((start, end, bounded), ...)}`` byte spans of the definitions in *source*.
 
-    Header-macro ERROR nodes that ``function_definition_bounded`` accepts do
-    not by themselves make a definition ambiguous. Two definitions of one
-    name, a prototype, or a body or declarator the grammar cannot bound still
-    produce no hash. The digest is the original source bytes of the node.
-
-    Memoized per thread by exact source text in the parser's bounded
-    source-value memo (``provenance_hashes_memo``, the slot the lint lanes
-    already populated externally): a batch lint/validate pass asks for the
-    same file text once per record, and the full mask/parse/query/hash walk
-    otherwise reran per ask. Sources over the memo's size cap stay uncached.
-    Callers get a copy; mutating it cannot poison the stored entry.
+    Memoized per thread by exact source text (``definition_versions_memo``).
+    Sources over the memo's size cap stay uncached. Callers must not mutate it.
     """
-    cached = recall_source_value("provenance_hashes_memo", source)
+    cached = recall_source_value("definition_versions_memo", source)
     if isinstance(cached, dict):
-        return dict(cached)
+        return cached
     from tree_sitter import QueryCursor
 
-    masked = mask_msvc_syntax(source)
+    masked = mask_msvc_syntax(mask_commented_macros(source))
     tree, parsed = parse_c_source(masked)
     if (
         "*" in masked
@@ -184,9 +177,7 @@ def function_definition_hashes(source: str) -> dict[str, str]:
         va_masked = mask_va_arg_types(masked)
         if va_masked != masked:
             tree, parsed = parse_c_source(va_masked)
-    raw = source.encode("utf-8", errors="surrogateescape")
-    hashes: dict[str, str] = {}
-    ambiguous: set[str] = set()
+    spans: dict[str, list[tuple[int, int, bool]]] = {}
     # Top-level nodes inside a reparsed block are judged from that block alone.
     recovered = list(recovered_trees(tree, parsed))
     cursor = QueryCursor(_fn_def_query())
@@ -218,12 +209,56 @@ def function_definition_hashes(source: str) -> dict[str, str]:
         name = find_function_name_in_node(declarator, parsed) if declarator else None
         if not name:
             continue
-        if name in hashes or not function_definition_bounded(node):
-            ambiguous.add(name)
-        hashes[name] = hashlib.sha256(raw[node.start_byte : node.end_byte]).hexdigest()
-    result = {name: digest for name, digest in hashes.items() if name not in ambiguous}
-    store_source_value("provenance_hashes_memo", source, result)
-    return dict(result)
+        span = (node.start_byte, node.end_byte, function_definition_bounded(node))
+        spans.setdefault(name, []).append(span)
+    result = {name: tuple(found) for name, found in spans.items()}
+    store_source_value("definition_versions_memo", source, result)
+    return result
+
+
+def definition_versions(source: str) -> dict[str, tuple[str, ...]]:
+    """Hash every definition of each name, in source order.
+
+    ``#if`` branches can define one name several times. A name with a body or
+    declarator the grammar cannot bound is left out.
+    """
+    raw = source.encode("utf-8", errors="surrogateescape")
+    return {
+        name: tuple(hashlib.sha256(raw[start:end]).hexdigest() for start, end, _ in spans)
+        for name, spans in _definition_spans(source).items()
+        if all(bounded for _, _, bounded in spans)
+    }
+
+
+def function_definition_hashes(
+    source: str, condition: tuple[Mapping[str, str], Collection[str]] | None = None
+) -> dict[str, str]:
+    """Hash unique bounded definitions; ambiguous or malformed bodies are excluded.
+
+    Header-macro ERROR nodes that ``function_definition_bounded`` accepts do
+    not by themselves make a definition ambiguous. Two definitions of one
+    name, a prototype, or a body or declarator the grammar cannot bound still
+    produce no hash. The digest is the original source bytes of the node.
+
+    *condition*, a target's :func:`~rebrew.c_syntax.conditionals.compile_condition`,
+    selects among several definitions the one that the target compiles.
+    """
+    hashes = {
+        name: found[0] for name, found in definition_versions(source).items() if not found[1:]
+    }
+    if condition is None:
+        return hashes
+    raw = source.encode("utf-8", errors="surrogateescape")
+    compiled = bytearray(raw)
+    for start, end in inactive_spans(raw, *condition):
+        compiled[start:end] = b"".join(b"\n" if byte == 10 else b" " for byte in raw[start:end])
+    if compiled == raw:
+        return hashes
+    selected = _definition_spans(compiled.decode("utf-8", errors="surrogateescape"))
+    for name, spans in selected.items():
+        if name not in hashes and len(spans) == 1 and spans[0][2]:
+            hashes[name] = hashlib.sha256(raw[spans[0][0] : spans[0][1]]).hexdigest()
+    return hashes
 
 
 _READ_CACHE: dict[
@@ -422,8 +457,13 @@ def document_assembly(
     evidence: str | None,
     *,
     dry_run: bool = False,
+    condition: tuple[Mapping[str, str], Collection[str]] | None = None,
 ) -> dict[str, Any]:
-    """Record or clear evidence atomically; never write target identities or verdicts."""
+    """Record or clear evidence atomically; never write target identities or verdicts.
+
+    *condition* selects the target's definition when branches of the file
+    define *symbol* several times (see :func:`function_definition_hashes`).
+    """
     directory = directory.resolve()
     file = (directory / file).resolve()
     relative = file.relative_to(directory).as_posix()
@@ -434,7 +474,7 @@ def document_assembly(
     entry = None
     if evidence is not None:
         source, _ = read_source_text(file)
-        hashes = function_definition_hashes(source)
+        hashes = function_definition_hashes(source, condition)
         if symbol not in hashes:
             raise ValueError(f"{symbol!r} has no unique parseable definition in {relative}")
         entry = {"source_hash": hashes[symbol], "evidence": evidence.strip()}
@@ -584,7 +624,7 @@ def rename_source_provenance(
             new_relative = destination.relative_to(directory).as_posix()
             if new_relative != relative and new_relative in definitions:
                 raise ValueError(f"source provenance already exists for {new_relative}")
-            old_hashes, new_hashes = (function_definition_hashes(text) for text in (before, after))
+            old_versions, new_versions = (definition_versions(text) for text in (before, after))
             for symbol in list(records):
                 new_symbol = (
                     symbol_rename[1] if symbol_rename and symbol == symbol_rename[0] else symbol
@@ -594,14 +634,16 @@ def rename_source_provenance(
                         f"source provenance already exists for {relative}:{new_symbol}"
                     )
                 modules = records[symbol]
-                for entry in modules.values():
-                    if (
-                        entry["source_hash"] == old_hashes.get(symbol)
-                        and new_symbol in new_hashes
-                        and entry["source_hash"] != new_hashes[new_symbol]
-                    ):
-                        entry["source_hash"] = new_hashes[new_symbol]
-                        changed = True
+                old_hashes = old_versions.get(symbol, ())
+                new_hashes = new_versions.get(new_symbol, ())
+                if len(old_hashes) == len(new_hashes):
+                    # An edit in place keeps the order of the definitions.
+                    followed = dict(zip(old_hashes, new_hashes, strict=True))
+                    for entry in modules.values():
+                        digest = followed.get(entry["source_hash"], entry["source_hash"])
+                        if digest != entry["source_hash"]:
+                            entry["source_hash"] = digest
+                            changed = True
                 if new_symbol != symbol:
                     del records[symbol]
                     records[new_symbol] = modules
@@ -813,23 +855,29 @@ def plan_source_rehome(
     provenance_records, file_records = _load(directory)
     definitions: dict[tuple[str, str, str], AssemblyProvenance] = {}
     files: dict[tuple[str, str], SourceFilePurpose] = {}
-    new_hashes: dict[str, str] | None = None
-    old_hashes: dict[str, dict[str, str]] = {}
+    new_versions: dict[str, tuple[str, ...]] | None = None
+    old_versions: dict[str, dict[str, tuple[str, ...]]] = {}
     for record in provenance_records:
         if record.file == destination and destination not in source_texts:
             raise ValueError(f"destination {destination} has unselected source evidence")
         if record.file in source_texts:
-            if new_hashes is None:
-                new_hashes = function_definition_hashes(merged_text)
-            if record.symbol not in new_hashes:
-                raise ValueError(f"merged output has no unique definition for {record.symbol}")
-            file_old_hashes = old_hashes.get(record.file)
-            if file_old_hashes is None:
-                file_old_hashes = function_definition_hashes(source_texts[record.file])
-                old_hashes[record.file] = file_old_hashes
+            if new_versions is None:
+                new_versions = definition_versions(merged_text)
+            merged_hashes = new_versions.get(record.symbol, ())
+            if not merged_hashes:
+                raise ValueError(f"merged output has no parseable definition for {record.symbol}")
+            if record.file not in old_versions:
+                old_versions[record.file] = definition_versions(source_texts[record.file])
             source_hash = record.source_hash
-            if file_old_hashes.get(record.symbol) == source_hash:
-                source_hash = new_hashes[record.symbol]
+            if (
+                source_hash in old_versions[record.file].get(record.symbol, ())
+                and source_hash not in merged_hashes
+            ):
+                if len(merged_hashes) > 1:
+                    raise ValueError(
+                        f"merged output changes the reviewed definition of {record.symbol}"
+                    )
+                source_hash = merged_hashes[0]
             record = replace(record, file=destination, source_hash=source_hash)
         key = (record.file, record.symbol, record.module)
         if key in definitions and definitions[key] != record:

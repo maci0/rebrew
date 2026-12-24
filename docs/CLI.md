@@ -2388,8 +2388,10 @@ The CLI records evidence under `[source.definitions]` in format-3
 `rebrew-functions.toml` at `cfg.metadata_dir`, sharing its lock and atomic writer.
 Never hand-edit it; keep it in version control and ignore its `.lock`.
 Records bind the metadata-relative file, C identifier, target module and SHA-256 of the parsed
-definition's source text (signature and body, comments included). A duplicate
-or unparseable definition refuses before writing; a malformed existing store
+definition's source text (signature and body, comments included). When
+`#if` branches define the name several times, the record takes the definition
+that the target's `defines` select. A definition that stays ambiguous or
+unparseable refuses before writing; a malformed existing store
 is never overwritten. `--dry-run` creates neither store nor lock.
 
 W020 accepts evidence only for that exact definition and target while its hash

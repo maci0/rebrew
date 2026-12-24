@@ -31,7 +31,11 @@ from rebrew.lint.metadata_rules import (
     check_W037_data_definition,
 )
 lazy import rebrew.metadata.bindings as _bindings
-lazy from rebrew.c_syntax.conditionals import inactive_spans
+lazy from rebrew.c_syntax.conditionals import (
+    compile_condition,
+    inactive_spans,
+    mask_commented_macros,
+)
 lazy from rebrew.c_syntax.parser import (
     blank_top_level_bodies,
     find_c_function_definitions,
@@ -44,7 +48,6 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
-lazy from rebrew.c_syntax.parser import store_source_value as _store_source_value
 lazy from rebrew.config import DEFAULT_LINT_MAX_LINE_LENGTH, ProjectConfig, inventory_path_for
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
@@ -59,6 +62,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.metadata.data import data_rows_for_path, load_data_metadata
 lazy from rebrew.metadata.functions import canonical_status, load_metadata
 lazy from rebrew.metadata.source_provenance import (
+    definition_versions,
     function_definition_hashes,
     load_source_provenance,
 )
@@ -424,8 +428,8 @@ def documented_assembly_symbols(
                 for record in load_source_provenance(metadata_dir)
                 if record.file == relative and record.module in folded
             ]
-        hashes = function_definition_hashes(source) if records else {}
-        return {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
+        versions = definition_versions(source) if records else {}
+        return {r.symbol for r in records if r.source_hash in versions.get(r.symbol, ())}
     except OSError, ValueError, ImportError:
         # The batch artifact check reports unusable records; they never exempt assembly.
         return set()
@@ -630,40 +634,51 @@ _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
 )
 
 
-_DEFINE_FLAG = re.compile(r"""(?:^|[\s"'])[-/][DU]\s*["']?([A-Za-z_]\w*)""")
-
-
 def _compiled_lines(
-    code_lines: list[str],
-    source: str,
-    cfg: ProjectConfig | None,
-    rows: list[tuple[str, int, dict[str, Any]]],
+    code_lines: list[str], source: str, condition: tuple[dict[str, str], set[str]]
 ) -> list[str]:
-    """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target.
-
-    A macro that compiler flags define or undefine, per function included, is
-    unknown.
-    """
-    flags = [
-        str(getattr(cfg, "base_cflags", "") or ""),
-        str(getattr(cfg, "cflags", "") or ""),
-        *(getattr(cfg, "cflags_presets", None) or {}).values(),
-        *(str(row.get("cflags") or "") for _, _, row in rows),
-    ]
-    flagged = {name for text in flags for name in _DEFINE_FLAG.findall(text)}
-    defines = {
-        name: value if sep else "1"
-        for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
-    }
-    undefined = set(getattr(cfg, "all_defines", None) or ()) - set(defines) - flagged
-    defines = {name: value for name, value in defines.items() if name not in flagged}
+    """*code_lines* with the lines blank that ``#if`` removes under *condition*."""
     raw = source.encode("utf-8", errors="surrogateescape")
     compiled = list(code_lines)
-    for start, end in inactive_spans(raw, defines, undefined):
+    for start, end in inactive_spans(raw, *condition):
         first = raw.count(b"\n", 0, start)
         last = min(first + raw.count(b"\n", start, end), len(compiled))
         compiled[first:last] = [""] * (last - first)
     return compiled
+
+
+_MACRO_NAME = re.compile(r"\s*#\s*define\s+([A-Za-z_]\w*)")
+
+
+def _assembly_macros(code_lines: list[str]) -> tuple[dict[str, str], set[int]]:
+    """``({macro: text}, directive lines)`` of the macros that expand to assembly.
+
+    A macro that uses such a macro counts too. Line indexes start at 0.
+    """
+    texts: dict[str, str] = {}
+    directives: set[int] = set()
+    i = 0
+    while i < len(code_lines):
+        if not code_lines[i].lstrip().startswith("#"):
+            i += 1
+            continue
+        first = i
+        while code_lines[i].rstrip().endswith("\\") and i + 1 < len(code_lines):
+            i += 1
+        i += 1
+        directives.update(range(first, i))
+        if match := _MACRO_NAME.match(code_lines[first]):
+            body = "\n".join([code_lines[first][match.end() :], *code_lines[first + 1 : i]])
+            texts[match[1]] = texts.get(match[1], "") + body
+    found = {name: text for name, text in texts.items() if "__asm" in text or "_emit" in text}
+    pending = list(found)
+    while pending:
+        used = re.compile(rf"\b{re.escape(pending.pop())}\b")
+        for name, text in texts.items():
+            if name not in found and used.search(text):
+                found[name] = text
+                pending.append(name)
+    return found, directives
 
 
 def check_W020_asm_dump(
@@ -679,12 +694,15 @@ def check_W020_asm_dump(
     preloaded_provenance: dict[str, list[Any]] | None = None,
     relative_path: str | None = None,
     provenance_hashes_cache: dict[str, dict[str, str]] | None = None,
+    condition: tuple[dict[str, str], set[str]] | None = None,
 ) -> None:
     """Warn once per undocumented assembly function, using its own target rows.
 
     A byte match alone does not establish original assembly provenance.
     Documented partial assembly can match bytes; its blocker suppresses only
-    that definition. Naked assembly is handled by E023.
+    that definition. Naked assembly is handled by E023. Assembly in a macro
+    belongs to the definitions that use the macro. *condition* selects the
+    target's definition where branches define one name several times.
     """
     if not any("__asm" in code or "_emit" in code for code in code_lines):
         return
@@ -709,15 +727,16 @@ def check_W020_asm_dump(
     definitions: list[tuple[int, int, str]] = []
     parsed = b""
     try:
+        parseable = mask_commented_macros(source)
         cached_skeleton = (
-            blank_top_level_bodies(source)
-            if len(source) > 1024
-            else _recall_source_value("skeleton_memo", source)
+            blank_top_level_bodies(parseable)
+            if len(parseable) > 1024
+            else _recall_source_value("skeleton_memo", parseable)
         )
-        parse_input = cached_skeleton if isinstance(cached_skeleton, str) else source
+        parse_input = cached_skeleton if isinstance(cached_skeleton, str) else parseable
         tree, parsed = parse_c_source(mask_msvc_syntax(parse_input))
-        if parse_input is not source and tree.root_node.has_error:
-            tree, parsed = parse_c_source(mask_msvc_syntax(source))
+        if parse_input is not parseable and tree.root_node.has_error:
+            tree, parsed = parse_c_source(mask_msvc_syntax(parseable))
     except ImportError:
         tree = None
     pending = [tree.root_node] if tree is not None else []
@@ -755,12 +774,7 @@ def check_W020_asm_dump(
                 if provenance_hashes_cache is not None and relative in provenance_hashes_cache:
                     hashes = provenance_hashes_cache[relative]
                 else:
-                    cached_hashes = _recall_source_value("provenance_hashes_memo", source)
-                    if isinstance(cached_hashes, dict):
-                        hashes = cached_hashes
-                    else:
-                        hashes = function_definition_hashes(source)
-                        _store_source_value("provenance_hashes_memo", source, hashes)
+                    hashes = function_definition_hashes(source, condition)
                     if provenance_hashes_cache is not None:
                         provenance_hashes_cache[relative] = hashes
             else:
@@ -784,9 +798,16 @@ def check_W020_asm_dump(
     )
     fn_header_lines = [line_no for line_no, _ in sorted_fn_headers]
     seen: set[int] = set()
+    macros, directives = _assembly_macros(code_lines)
+    macro_use = re.compile(rf"\b(?:{'|'.join(map(re.escape, macros))})\b") if macros else None
     for i, code in enumerate(code_lines, start=1):
-        if "_emit" not in code and "__asm" not in code:
+        if i - 1 in directives:
             continue
+        if "_emit" not in code and "__asm" not in code:
+            used = macro_use.search(code) if macro_use is not None else None
+            if used is None:
+                continue
+            code = macros[used[0]]
         # Definitions are sorted and non-overlapping spans of one file.
         at = bisect.bisect_right(definition_starts, i) - 1
         in_def = at >= 0 and definitions[at][0] <= i <= definitions[at][1]
@@ -1977,9 +1998,12 @@ def lint_file(
         _function_rows = function_rows_for_file(
             filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
         )
+        _condition = compile_condition(
+            cfg, [str(row.get("cflags") or "") for _, _, row in _function_rows]
+        )
         check_W020_asm_dump(
             result,
-            _compiled_lines(code_lines, text, cfg, _function_rows),
+            _compiled_lines(code_lines, text, _condition),
             text,
             _function_rows,
             all_headers,
@@ -1989,6 +2013,7 @@ def lint_file(
             preloaded_provenance=preloaded_provenance,
             relative_path=relative,
             provenance_hashes_cache=provenance_hashes_cache,
+            condition=_condition,
         )
     _extern_vars: list[Any] | None = None
     has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)

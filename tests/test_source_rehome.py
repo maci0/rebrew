@@ -158,3 +158,17 @@ def test_move_joins_the_evidence_of_other_modules(tmp_path: Path) -> None:
     assert {(r.file, r.symbol, r.module) for r in records} == {("b.c", "f", "A"), ("b.c", "f", "B")}
     assert len({r.source_hash for r in records}) == 2
     assert {(r.file, r.module) for r in load_source_files(tmp_path)} == {("b.c", "A"), ("b.c", "B")}
+
+
+def test_plan_joins_twin_bodies_under_a_conditional(tmp_path: Path) -> None:
+    texts = {}
+    for name, module in (("a.c", "A"), ("b.c", "B")):
+        texts[name] = f"int f(void) {{ return {ord(module)}; }}\n"
+        (tmp_path / name).write_text(texts[name])
+        document_assembly(tmp_path, tmp_path / name, "f", module, "Reviewed original assembly")
+    before = {r.module: r.source_hash for r in load_source_provenance(tmp_path)}
+    merged = f"#ifdef GOLD\n{texts['a.c']}#else\n{texts['b.c']}#endif\n"
+    definitions, _files = plan_source_rehome(tmp_path, texts, "b.c", merged)
+    assert {r.module: r.source_hash for r in definitions} == before
+    with pytest.raises(ValueError, match="changes the reviewed definition of f"):
+        plan_source_rehome(tmp_path, texts, "b.c", merged.replace("return 65", "return 1"))

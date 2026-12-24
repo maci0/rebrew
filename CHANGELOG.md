@@ -5,6 +5,9 @@
 - **Fix:** `test FILE --source-targets --json` (and `--all-targets`) reports the functions of a target that rejects the source as `COMPILE_ERROR` rows with the compiler text, and still exits 2. The target had only an error and no rows, so a comparison of two runs read them as unchanged.
 - **Feature:** `rebrew source register FILE...` takes several files and writes the metadata stores once. One invalid anchor refuses the whole selection.
 - **Fix:** lint W020 skips inline assembly that `#if` removes for the selected target. It evaluates `#if`, `#ifdef`, `#elif` and `#else` over the `defines` of the configured targets and keeps a branch whose condition uses any other macro. Headers are not read.
+- **Fix:** Assembly evidence works in a file with one body per target. `source document-assembly`, W020 and W031 take the definition that the target's `defines` select, and rename, merge and `source rehome` keep each target's record.
+- **Fix:** lint W020 reports assembly in a macro at the functions that use the macro, where `source document-assembly` can record it. It named `<unparsed definition>`.
+- **Fix:** A comment inside a continued `#define` no longer hides the function around it from assembly evidence.
 - **Fix:** `source rehome --from OLD --to NEW` joins the evidence of both files per definition and module. It refused whenever NEW held any evidence.
 - **Breaking:** `rebrew.compiler.result.classify_match_status` (and re-export `rebrew.compiler.compile.classify_match_status`) is `classify_match_status(matched, total, *, relocs=())`. The matching byte count no longer decides a status; drop that argument and name `relocs`.
 - **Breaking:** `rebrew.workspace.status.STUB_PLACEHOLDER_STATUSES` (and re-export `rebrew.metadata.functions.STUB_PLACEHOLDER_STATUSES`) is `("MISSING_SIZE",)`, dropping `"SIZE_MISMATCH"`.
