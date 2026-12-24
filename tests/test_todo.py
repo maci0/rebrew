@@ -833,6 +833,14 @@ class TestCollectors:
         assert "not a decomp target" in items[0].description
         assert items[0].command == ""  # no suggested action
 
+    def test_non_target_is_not_offered_to_the_prover(self) -> None:
+        row = {"status": "NEAR_MATCHING", "symbol": "thunk", "size": "6"}
+        marked = {**row, "blocker": "IAT import thunk - not a decomp target"}
+        items = collect_prover_candidates(
+            {0x1000: marked, 0x2000: row}, {}, {}, prover_available_fn=lambda: True
+        )
+        assert [item.va for item in items] == [0x2000]
+
     def test_active_functions_delphi_blocker_is_actionable(self) -> None:
         """Delphi spans compare through whole-program builds: a stale
         not-reproducible blocker from an older intake is actionable work,
