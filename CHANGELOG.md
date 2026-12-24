@@ -9,6 +9,7 @@
 - **Breaking:** `rebrew.workspace.status.STUB_PLACEHOLDER_STATUSES` (and re-export `rebrew.metadata.functions.STUB_PLACEHOLDER_STATUSES`) is `("MISSING_SIZE",)`, dropping `"SIZE_MISMATCH"`.
 - **Breaking:** `rebrew.status_style.STATUS_SUMMARIES` (and re-exports `rebrew.coverage.dashboard_assets.STATUS_SUMMARIES`, `rebrew.coverage.report.STATUS_SUMMARIES`) updates the `NEAR_MATCHING` and `STUB` summary strings to match the new placeholder semantics.
 - **Breaking:** `rebrew.source.register.main` takes `sources: list[Path] | None` instead of `source: Path | None`.
+- **Breaking:** `rebrew.config.constants.KNOWN_TARGET_KEYS` (and re-exports `rebrew.config.KNOWN_TARGET_KEYS`, `rebrew.config.project.KNOWN_TARGET_KEYS`, `rebrew.binary.cfg.KNOWN_TARGET_KEYS`) adds `accepted_operands`.
 - **Fix:** GA operator `mut_materialize_constant` gives a negative literal a signed local. `x = -1` became `unsigned char m = -1; x = m`, which stores 255.
 - **Fix:** GA operators `mut_if_to_ternary` and `mut_if_else_call_to_ternary_arg` convert only branches of one statement, and `mut_if_to_ternary` only plain assignments. They dropped the other statements of a branch and read `x += 1` as `x = 1`.
 - **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
