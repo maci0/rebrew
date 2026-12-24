@@ -573,20 +573,10 @@ def collect_source_files(source_dir: Path) -> list[Path]:
 
 def _resolve_tu_toolchain(cfg: ProjectConfig, src: Path, toolchain: str | None) -> str | None:
     """Resolve toolchain profile for *src*, preferring a sibling ``-g++`` profile for C++ TUs."""
-    if toolchain:
-        return toolchain
-    if src.suffix.lower() in {".cc", ".cpp", ".cxx"}:
-        profile = getattr(cfg, "compiler_profile", "") or ""
-        if profile.endswith("-gcc"):
-            candidate = profile[:-4] + "-g++"
-            from rebrew.compiler.toolchain import get_toolchain
+    from rebrew.compiler.toolchain import resolve_tu_toolchain
 
-            try:
-                if get_toolchain(candidate) is not None:
-                    return candidate
-            except KeyError, ValueError, OSError:
-                return None
-    return None
+    profile = getattr(cfg, "compiler_profile", "") or ""
+    return resolve_tu_toolchain(profile, src.suffix, toolchain)
 
 
 def _compile_sources_with_flags(

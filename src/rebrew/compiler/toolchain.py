@@ -699,6 +699,29 @@ def profile_family(profile: str) -> str:
     return spec.family if spec is not None else ""
 
 
+_CPP_SOURCE_SUFFIXES = frozenset({".cc", ".cpp", ".cxx"})
+
+
+def resolve_tu_toolchain(
+    profile: str,
+    suffix: str,
+    toolchain: str | None = None,
+) -> str | None:
+    """Resolve toolchain profile for a translation unit *suffix*.
+
+    Returns *toolchain* when explicitly specified, otherwise prefers a sibling
+    ``-g++`` profile when *suffix* is a C++ source extension and *profile*
+    ends with ``-gcc``.
+    """
+    if toolchain:
+        return toolchain
+    if suffix.lower() in _CPP_SOURCE_SUFFIXES and profile.endswith("-gcc"):
+        candidate = profile[:-4] + "-g++"
+        if candidate in TOOLCHAINS:
+            return candidate
+    return None
+
+
 #: Candidate MSVC toolchain layouts per profile, best first: the full master
 #: (Bin+Include+Lib) then the vendored compile-only mirrors (newer codegen
 #: first; docs/TOOLCHAIN.md notes SP3 codegen differs from SP6).  The mirror
@@ -3031,6 +3054,7 @@ __all__ = [
     "registry_snapshot",
     "require_toolchains_repo",
     "resolve_msvc_toolchain",
+    "resolve_tu_toolchain",
     "run_compiler_container",
     "run_toolchain",
     "runtime_on_path",

@@ -183,6 +183,32 @@ def resolve_arg_params(
     )
 
 
+_CPP_SUFFIXES = frozenset({".cc", ".cpp", ".cxx"})
+
+
+def _resolve_cxx_compiler_cmd(cl_cmd: str) -> str | None:
+    """Return a sibling C++ compiler command (``g++``/``clang++``) if available."""
+    import shutil
+
+    parts = safe_shlex_split(cl_cmd)
+    if not parts:
+        return None
+    compiler = parts[-1]
+    parent, sep, name = compiler.rpartition("/")
+    lower = name.lower()
+    if lower.endswith("gcc"):
+        cxx_name = name[:-3] + "g++"
+    elif lower.endswith("clang"):
+        cxx_name = name[:-5] + "clang++"
+    else:
+        return None
+    cxx_candidate = f"{parent}{sep}{cxx_name}" if sep else cxx_name
+    if Path(cxx_candidate).is_file() or shutil.which(cxx_candidate):
+        parts[-1] = cxx_candidate
+        return shlex.join(parts)
+    return None
+
+
 def resolve_build_params(
     cfg: Any,
     seed_c: str,
@@ -299,6 +325,21 @@ def resolve_build_params(
 
         compile_cfg = copy.copy(compile_cfg)
         compile_cfg.compiler_profile = toolchain_name
+    elif cl is None and seed_c_path.suffix.lower() in _CPP_SUFFIXES:
+        import copy
+
+        from rebrew.compiler.toolchain import resolve_tu_toolchain
+
+        cxx_profile = resolve_tu_toolchain(
+            getattr(compile_cfg, "compiler_profile", "") or "",
+            seed_c_path.suffix,
+        )
+        if cxx_profile:
+            compile_cfg = copy.copy(compile_cfg)
+            compile_cfg.compiler_profile = cxx_profile
+        cxx_cmd = _resolve_cxx_compiler_cmd(cl_resolved)
+        if cxx_cmd:
+            cl_resolved = cxx_cmd
     if cl is not None:
         # Caller override: resolve paths relative to root.
         # safe_shlex_split, not POSIX shlex.split: a Windows compiler path
@@ -403,6 +444,7 @@ def _run_flag_sweep_for(
     p: BuildParams, cl_cmd: str, inc_dir: str, profile: str, tier: str, jobs: int, **kwargs: Any
 ) -> list[tuple[float, str]]:
     """Run :func:`flag_sweep` for *p* with the given compiler profile and options."""
+    kwargs.setdefault("source_ext", p.seed_c.suffix or ".c")
     return flag_sweep(
         p.seed_src,
         p.target_bytes,
@@ -438,6 +480,7 @@ def _build_candidate(
     # exactly as the flag-sweep combos and the GA candidates already do.
     # *clock* is consumed here, never forwarded to the compile seam.
     replay = clock is not None
+    kwargs.setdefault("source_ext", p.seed_c.suffix or ".c")
     return compile_seam.build_candidate_obj_only(
         p.seed_src,
         cl_cmd,
@@ -463,6 +506,7 @@ def run_single_flag_sweep(
     timeout_min: int = 0,
     *,
     clock: Callable[[], float] | None = None,
+    define_matrix: str = "",
 ) -> None:
     """Run compiler flag sweep on one function and report results.
 
@@ -480,6 +524,13 @@ def run_single_flag_sweep(
     combo count on a fast and a slow machine alike.
     """
     deadline = timeout_deadline(timeout_min, clock)
+    sweep_kwargs: dict[str, Any] = {
+        "deadline": deadline,
+        "clock": clock,
+        "posix_style": getattr(p.cfg, "posix_style", False),
+    }
+    if define_matrix:
+        sweep_kwargs["define_matrix"] = define_matrix
     try:
         results = _run_flag_sweep_for(
             p,
@@ -488,9 +539,7 @@ def run_single_flag_sweep(
             getattr(p.cfg, "compiler_profile", ""),
             tier,
             jobs,
-            deadline=deadline,
-            clock=clock,
-            posix_style=getattr(p.cfg, "posix_style", False),
+            **sweep_kwargs,
         )
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
@@ -776,7 +825,14 @@ def _installed_toolchains(
 
 
 def sweep_candidate_count(
-    p: BuildParams, tier: str, *, toolchains: bool, flags: bool, only: str = "", exclude: str = ""
+    p: BuildParams,
+    tier: str,
+    *,
+    toolchains: bool,
+    flags: bool,
+    only: str = "",
+    exclude: str = "",
+    define_matrix: str = "",
 ) -> int:
     """How many compiles a flag or toolchain search of *p* makes, compiling nothing.
 
@@ -788,8 +844,14 @@ def sweep_candidate_count(
     count is a ceiling.
     """
     profile = str(getattr(p.cfg, "compiler_profile", "") or "")
+    define_factor = 1
+    if define_matrix:
+        define_factor = 1 << len(compile_seam.parse_define_matrix(define_matrix))
     if not toolchains:
-        return len(compile_seam.generate_flag_combinations(tier=tier, profile=profile)) + 1
+        return (
+            len(compile_seam.generate_flag_combinations(tier=tier, profile=profile)) * define_factor
+            + 1
+        )
     installed, _held_back = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
@@ -797,7 +859,8 @@ def sweep_candidate_count(
     if not flags:
         return len(selected)
     return sum(
-        len(compile_seam.generate_flag_combinations(tier=tier, profile=name)) for name in selected
+        len(compile_seam.generate_flag_combinations(tier=tier, profile=name)) * define_factor
+        for name in selected
     )
 
 
