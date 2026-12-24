@@ -14,6 +14,8 @@
 - **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
 - **Fix:** `source binding rebind` finds a definition that is present once per target even when CL 6 writes a `#line` number that goes backwards: the definition's own text decides when the mapped line is not a definition.
 - **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
+- **Fix:** `verify` and `test --all` compile a file once alone when its object from a shared compiler run does not match, and take the verdict from that object. VC6 can emit other code for a file there than alone (`fild` and `fdivp` for `fidiv`). The cache keeps the two objects apart, and other commands read single-file objects only. Run `rebrew verify --no-cache` once to replace saved verdicts.
+- **Breaking:** `rebrew.compiler.cache.CACHE_SCHEMA_VERSION` is 24. The compile cache starts empty after the upgrade, since old entries do not say whether they come from a shared compiler run.
 - **Fix:** CI installs its compilers again: `libc6-dev` is pinned at 2.39-0ubuntu8.14. Ubuntu noble dropped 2.39-0ubuntu8.13 from its archive.
 
 ## [6.185.0] - 2026-12-23

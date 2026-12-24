@@ -173,6 +173,11 @@ compile runs against the tag and bypasses the cache. Remote compiles also bypass
 the local object cache; their execution provenance belongs to the service runner
 (transport: `rebrew/compiler/recompile_client.py`).
 
+`verify` and `test --all` compile many files in one compiler run. VC6 can emit
+other code for a file there than alone, so such an object is cached apart from
+single-file objects and decides a match only. For any other verdict the file is
+compiled alone. Every other command ignores batch objects.
+
 Local compile and per-entry verification caches hash reached header contents,
 forced (`/FI`, `-include`) headers included. A nonliteral include uses a
 conservative fingerprint of the header trees; a header absent on the host is
