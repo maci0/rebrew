@@ -20,6 +20,7 @@
 - **Fix:** `lint --all-targets` runs every target. A target with a finding ended the sweep with `SystemExit`, and `--json` printed nothing.
 - **Fix:** `doctor` accepts a toolchain image that the `unshare` backend has already exported. Without a container runtime it reported the image as not built although compiles worked.
 - **Fix:** `data audit-literals` reads a literal in an uninitialized section as zeros. It read the COFF header, so an empty string looked different from native.
+- **Fix:** `build check-data-placement` reads symbol addresses from the image's link map. Without a map it takes the objects of the CMake target that links the image; it took the first target of the build directory. It fails with exit 2 when build and metadata share no symbol, where it reported 0 symbols and exit 0.
 
 ## [6.185.0] - 2026-12-23
 

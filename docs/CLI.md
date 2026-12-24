@@ -2202,7 +2202,8 @@ translation unit with host Clang. Every configured compiler context selecting
 the file must parse, and candidates must leave the typed AST unchanged in
 each after Clang reparses the edits. Macro expansions and
 same-type floating casts stay.
-`--image-headers` reads SDK headers from the local compiler images.
+`--image-headers` reads SDK headers from the local compiler images (from the
+exported image with the `unshare` backend, which needs no container runtime).
 With a plain pointer and an integer constant, a redundant cast in
 `*(T *)(p + K)` can become `p[K]`.
 
@@ -2288,7 +2289,9 @@ address is flagged only with a unique named storage candidate backed by
 native relocation and raw link-map evidence in every target.
 
 It writes nothing and exits 1 on any candidate. Missing evidence appears
-under `unavailable` in JSON.
+under `unavailable` in JSON and does not change the exit status. `complete` is
+false then, and `pairs` counts the file and target pairs under review: a
+`total` of 0 is a clean result only with `complete`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5443,9 +5446,12 @@ rebrew build symbol-stubs --relink build/CMakeFiles/app.dir/link.txt \
 
 `rebrew build check-data-placement [OPTIONS]`
 
-Post-edit check: walk the link's object files (objdump, link order), compute
-each symbol's current `.data` VA and compare with the data metadata. Misplaced
-symbols (exit 1) mean object-order or TU layout drift. Project-only:
+Post-edit check: compare each symbol's current `.data` VA with the data
+metadata. Addresses come from the image's sibling link map (`<name>.map`).
+Without a map, the command adds up the objects of the CMake target that links
+`--built`, in link order. A name with several addresses in the map is left out.
+Misplaced symbols (exit 1) mean object-order or TU layout drift. No common
+symbol between build and metadata is an error (exit 2). Project-only:
 `--built` defaults to the active target's `build/<target>`, and a missing or
 unreadable `rebrew-project.toml` is a usage error, never a guessed binary name.
 
