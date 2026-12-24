@@ -3054,6 +3054,7 @@ __all__ = [
     "registry_snapshot",
     "require_toolchains_repo",
     "resolve_msvc_toolchain",
+    "resolve_tu_toolchain",
     "run_compiler_container",
     "run_toolchain",
     "runtime_on_path",
