@@ -1694,9 +1694,7 @@ def flag_sweep(
     combos = generate_flag_combinations(tier=tier, profile=profile)
     define_subsets = expand_define_matrix(define_matrix, posix_style=use_posix)
     if len(define_subsets) > 1:
-        combos = [
-            f"{df} {fl}".strip() for df in define_subsets for fl in combos
-        ]
+        combos = [f"{df} {fl}".strip() for df in define_subsets for fl in combos]
     log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
 
     # CLI -j bypasses config's positive_int validation (`match flags -j 0`), and

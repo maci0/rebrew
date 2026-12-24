@@ -220,9 +220,7 @@ class TestAutoCppSelection:
 
     def test_resolve_cxx_compiler_cmd_for_gcc_and_clang(self) -> None:
         with patch("shutil.which", return_value="/usr/bin/arm-linux-gnueabi-g++"):
-            assert (
-                _resolve_cxx_compiler_cmd("arm-linux-gnueabi-gcc") == "arm-linux-gnueabi-g++"
-            )
+            assert _resolve_cxx_compiler_cmd("arm-linux-gnueabi-gcc") == "arm-linux-gnueabi-g++"
         with patch("shutil.which", return_value="/usr/bin/clang++"):
             assert _resolve_cxx_compiler_cmd("clang") == "clang++"
         with patch("shutil.which", return_value=None):

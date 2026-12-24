@@ -849,8 +849,7 @@ def sweep_candidate_count(
         define_factor = 1 << len(compile_seam.parse_define_matrix(define_matrix))
     if not toolchains:
         return (
-            len(compile_seam.generate_flag_combinations(tier=tier, profile=profile))
-            * define_factor
+            len(compile_seam.generate_flag_combinations(tier=tier, profile=profile)) * define_factor
             + 1
         )
     installed, _held_back = _installed_toolchains(
