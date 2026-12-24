@@ -5241,3 +5241,19 @@ Proposed capability: `rebrew build data-layout --target T --log unresolved.txt -
 - `rebrew data resolve --from-operands`: the address of a variable without a row, from the DIR32 operands of EXACT and RELOC functions (native value minus object addend, unanimous over all uses). It also finds second C names of one address.
 
 Evidence/replay: guild-rebrew `scripts/client_data_layout.py`. In the four clients operands gave 763 to 941 addresses and 242 to 488 second names per edition without a conflict. They also showed three variable names that the source used for functions; an address in a code section must be reported, not laid out. MSVC 6 LINK accepts the block assembled with `llvm-mc -triple i686-pc-windows-msvc`, and the image does not grow.
+
+## 2026-12-25: Conditions in the include scan
+
+Problem: the include scan that `source check-readability` and the contract checks use evaluates no conditions. `windows.h` names `macwin32.h` under `#ifdef _MAC`. No VC6 image has that header, so every file that includes `windows.h` counts as incomplete, also with `--image-headers`.
+
+Proposed capability: skip an `#include` whose branch the target's defines and the compiler's predefined macros rule out. Keep it when the condition is not decidable.
+
+Evidence/replay: `rebrew source check-readability --base HEAD --image-headers --json` in guild-rebrew after an edit of `gm_GetTileDistance.c` reports 230 pairs and `complete: false`.
+
+## 2026-12-25: Confirm a falling verdict with a second compile
+
+Problem: a batch compile stored a wrong object for `gm_GetTileDistance` (GOLDDETL 0x4ede60, 45 bytes, 43 in every other compile). The object cache then repeated the false fall in each later run.
+
+Proposed capability: when `verify` lowers a stored verdict whose inputs are unchanged, compile that file alone without the cache, use that result, and report the difference as a batch fault.
+
+Evidence/replay: 108 batches with random neighbours did not reproduce it, so a test needs a compiler double that answers differently in a batch.
