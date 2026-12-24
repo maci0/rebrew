@@ -25,6 +25,7 @@
 - **Changed:** `source check-readability` reports `pairs` and `complete` in JSON and prints how many file and target pairs lack evidence, so a review without evidence no longer reads as clean.
 - **Feature:** `build check-data-placement --operands` finds matched functions that reach other data in the link than in the target: one variable under two names with separate storage (`split`), access through another variable's symbol (`neighbour`), and a loop that ends at another variable's address (`bound`). RELOC masks these operands. `[[targets.<name>.accepted_operands]]` records reviewed findings with a reason.
 - **Feature:** `build check-data-placement --operands` also compares the data that matched functions reach (`content`): a table with too few values in C, an empty copy, or a string literal in place of a table. It reports functions stored as RELOC or EXACT whose linked code differs from the target (`code`).
+- **Breaking:** `rebrew.config.constants.KNOWN_TARGET_KEYS` (and re-exports `rebrew.config.KNOWN_TARGET_KEYS`, `rebrew.config.project.KNOWN_TARGET_KEYS`, `rebrew.binary.cfg.KNOWN_TARGET_KEYS`) adds `accepted_operands`.
 
 ## [6.185.0] - 2026-12-23
 
