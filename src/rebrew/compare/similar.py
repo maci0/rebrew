@@ -274,16 +274,70 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
                     mnemonics[mn] = mnem_get(mn, 0) + 1
                     pos += 2 + mlen
                     continue
-        if op0 == 0xFF and pos + 6 <= code_len:
+        if op0 == 0x2E and pos + 3 <= code_len and code[pos + 1] == 0x8D:
+            modrm = code[pos + 2]
+            if (modrm >> 6) != 3:
+                mlen = _modrm_len_32(code, pos + 2, code_len)
+                if mlen > 0 and pos + 2 + mlen <= code_len:
+                    mnemonics["lea"] = mnem_get("lea", 0) + 1
+                    pos += 2 + mlen
+                    continue
+        if op0 == 0x66 and pos + 2 <= code_len:
             op1 = code[pos + 1]
-            if op1 == 0x15:
-                mnemonics["call"] = mnem_get("call", 0) + 1
-                pos += 6
+            if op1 == 0x90:
+                mnemonics["nop"] = mnem_get("nop", 0) + 1
+                pos += 2
                 continue
-            if op1 == 0x25:
-                mnemonics["jmp"] = mnem_get("jmp", 0) + 1
-                pos += 6
+            if op1 in (0x81, 0x83) and pos + 3 <= code_len:
+                mlen = _modrm_len_32(code, pos + 2, code_len)
+                imm_len = 2 if op1 == 0x81 else 1
+                if mlen > 0 and pos + 2 + mlen + imm_len <= code_len:
+                    gm = grp1_mnems[(code[pos + 2] >> 3) & 7]
+                    mnemonics[gm] = mnem_get(gm, 0) + 1
+                    pos += 2 + mlen + imm_len
+                    continue
+            if op1 == 0x85 and pos + 3 <= code_len:
+                mlen = _modrm_len_32(code, pos + 2, code_len)
+                if mlen > 0 and pos + 2 + mlen <= code_len:
+                    mnemonics["test"] = mnem_get("test", 0) + 1
+                    pos += 2 + mlen
+                    continue
+        if op0 == 0xFF and pos + 2 <= code_len:
+            reg = (code[pos + 1] >> 3) & 7
+            ff_mnem = (
+                "inc"
+                if reg == 0
+                else "dec"
+                if reg == 1
+                else "call"
+                if reg == 2
+                else "jmp"
+                if reg == 4
+                else "push"
+                if reg == 6
+                else None
+            )
+            if ff_mnem is not None:
+                mlen = _modrm_len_32(code, pos + 1, code_len)
+                if mlen > 0 and pos + 1 + mlen <= code_len:
+                    mnemonics[ff_mnem] = mnem_get(ff_mnem, 0) + 1
+                    pos += 1 + mlen
+                    continue
+        if op0 == 0xDD and pos + 2 <= code_len:
+            modrm = code[pos + 1]
+            if 0xD8 <= modrm <= 0xDF:
+                mnemonics["fstp"] = mnem_get("fstp", 0) + 1
+                pos += 2
                 continue
+            if (modrm >> 6) != 3:
+                reg = (modrm >> 3) & 7
+                if reg in {0, 3}:
+                    mlen = _modrm_len_32(code, pos + 1, code_len)
+                    if mlen > 0 and pos + 1 + mlen <= code_len:
+                        mn = "fld" if reg == 0 else "fstp"
+                        mnemonics[mn] = mnem_get(mn, 0) + 1
+                        pos += 1 + mlen
+                        continue
         if mv is None:
             mv = memoryview(code)
         decoded = next(md.disasm_lite(mv[pos : pos + X86_MAX_INSN_BYTES], va + pos, count=1), None)
@@ -312,10 +366,12 @@ def _disasm_signature_resolved(
     calls = 0
     branches = 0
     for mnemonic, count in mnemonics.items():
-        if mnemonic.startswith("call"):
-            calls += count
-        elif mnemonic.startswith("j"):
-            branches += count
+        if mnemonic:
+            m0 = mnemonic[0]
+            if m0 == "j":
+                branches += count
+            elif m0 == "c" and mnemonic.startswith("call"):
+                calls += count
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
 
 
@@ -756,16 +812,74 @@ def find_similar(
         raise ValueError("Requested size must be non-negative")
     if not query_size:
         return []
+    from rebrew.formats.binary_loader import MAX_BINARY_SIZE
+    from rebrew.formats.binary_model import BinaryInfo, section_at_va
+
     image = None
+    use_section_cache = False
+    cached_sec_va = 0
+    cached_sec_end = -1
+    cached_sec_file_offset = 0
+    cached_sec_raw_size = 0
+    cached_img_data: bytes = b""
+    cached_img_len = 0
     facts = signature_facts(cfg.target_binary)
 
     def signature(va: int, extent: int) -> dict[str, Any] | None:
-        nonlocal image
+        nonlocal \
+            image, \
+            use_section_cache, \
+            cached_sec_va, \
+            cached_sec_end, \
+            cached_sec_file_offset, \
+            cached_sec_raw_size, \
+            cached_img_data, \
+            cached_img_len
         if extent < 0:
             raise ValueError("Requested size must be non-negative")
         if image is None:
             image = load_binary(cfg.target_binary)
-        code = extract_bytes_at_va(image, va, extent, trim_padding=False) or b""
+            if isinstance(image, BinaryInfo):
+                use_section_cache = True
+                cached_img_data = image.data
+                cached_img_len = len(cached_img_data)
+        if not use_section_cache:
+            code = extract_bytes_at_va(image, va, extent, trim_padding=False) or b""
+        elif extent == 0:
+            code = b""
+        elif cached_sec_va <= va < cached_sec_end and extent <= MAX_BINARY_SIZE:
+            offset = va - cached_sec_va
+            avail = cached_sec_raw_size - offset
+            if avail <= 0:
+                code = b""
+            else:
+                file_pos = cached_sec_file_offset + offset
+                max_read = min(avail, extent)
+                if file_pos < 0 or file_pos + max_read > cached_img_len:
+                    code = b""
+                else:
+                    code = cached_img_data[file_pos : file_pos + max_read]
+        else:
+            sec = section_at_va(image, va)
+            if sec is not None and extent <= MAX_BINARY_SIZE:
+                cached_sec_va = sec.va
+                mapped = sec.size or sec.raw_size
+                cached_sec_end = sec.va + mapped
+                cached_sec_file_offset = sec.file_offset
+                cached_sec_raw_size = sec.raw_size
+                offset = va - cached_sec_va
+                avail = cached_sec_raw_size - offset
+                if avail <= 0:
+                    code = b""
+                else:
+                    file_pos = cached_sec_file_offset + offset
+                    max_read = min(avail, extent)
+                    if file_pos < 0 or file_pos + max_read > cached_img_len:
+                        code = b""
+                    else:
+                        code = cached_img_data[file_pos : file_pos + max_read]
+            else:
+                code = extract_bytes_at_va(image, va, extent, trim_padding=False) or b""
         if stock_disasm:
             return facts.get(
                 signature_key(code, va, cs_arch, cs_mode),
@@ -826,11 +940,74 @@ def find_similar(
         [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for _, _, _, sig in candidates],
     )[0]
 
+    q_calls = query_sig["calls"]
+    q_branches = query_sig["branches"]
+    q_ints_ok = (
+        type(q_calls) is int_type
+        and type(q_branches) is int_type
+        and type(query_size) is int_type
+        and query_size > 0
+        and q_calls >= 0
+        and q_branches >= 0
+        and q_calls < _RATIO_EXACT_INT
+        and q_branches < _RATIO_EXACT_INT
+        and query_size < _RATIO_EXACT_INT
+    )
+    math_floor = math.floor
+    math_isfinite = math.isfinite
     results: list[dict[str, Any]] = []
     for (va, cand_size, name, sig), cos_scaled in zip(candidates, cos_row, strict=True):
-        score = _weighted_score(
-            query_sig, sig, _unscale_cosine(float(cos_scaled)), query_size, cand_size
-        )
+        c_calls = sig["calls"]
+        c_branches = sig["branches"]
+        if (
+            q_ints_ok
+            and type(c_calls) is int_type
+            and type(c_branches) is int_type
+            and type(cand_size) is int_type
+            and cand_size > 0
+            and 0 <= c_calls < _RATIO_EXACT_INT
+            and 0 <= c_branches < _RATIO_EXACT_INT
+            and cand_size < _RATIO_EXACT_INT
+        ):
+            raw_cos = float(cos_scaled) / 60.0
+            if not math_isfinite(raw_cos) or raw_cos <= 0.0:
+                hist = 0.0
+            elif raw_cos >= 1.0:
+                hist = 100.0
+            else:
+                hist = raw_cos * 100.0
+            if q_calls == c_calls:
+                calls_s = 100.0
+            elif q_calls == 0 or c_calls == 0:
+                calls_s = 0.0
+            else:
+                calls_s = (q_calls / c_calls if q_calls < c_calls else c_calls / q_calls) * 100.0
+            if q_branches == c_branches:
+                branches_s = 100.0
+            elif q_branches == 0 or c_branches == 0:
+                branches_s = 0.0
+            else:
+                branches_s = (
+                    q_branches / c_branches if q_branches < c_branches else c_branches / q_branches
+                ) * 100.0
+            if query_size == cand_size:
+                size_s = 100.0
+            else:
+                size_s = (
+                    query_size / cand_size if query_size < cand_size else cand_size / query_size
+                ) * 100.0
+            raw_score = 0.5 * hist + 0.15 * calls_s + 0.15 * branches_s + 0.2 * size_s
+            scaled = raw_score * 1_000_000.0
+            floored = math_floor(scaled)
+            frac = scaled - floored
+            if 1e-5 < frac < 0.99999:
+                score = floored / 1_000_000.0 if floored else 0.0
+            else:
+                score = floor_places(raw_score, 6)
+        else:
+            score = _weighted_score(
+                query_sig, sig, _unscale_cosine(float(cos_scaled)), query_size, cand_size
+            )
         if score >= min_score:
             results.append({"va": f"0x{va:08x}", "size": cand_size, "name": name, "score": score})
 

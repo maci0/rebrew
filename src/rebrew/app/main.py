@@ -53,6 +53,7 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
+    add_global_options,
     argv_format_choice,
     attached_output_value,
     bundled_short,
@@ -499,11 +500,42 @@ def _umbrella_registrations(typer_app: Any) -> tuple[Any, ...]:
     )
 
 
+_CLONE_DICT_ONLY_CACHE: dict[type, bool] = {}
+
+
+def _is_dict_only_type(cls: type) -> bool:
+    """True when *cls* has no non-empty ``__slots__`` or custom copy/state hooks."""
+    ok = _CLONE_DICT_ONLY_CACHE.get(cls)
+    if ok is not None:
+        return ok
+    ok = all(
+        base is object
+        or (
+            not base.__dict__.get("__slots__")
+            and "__copy__" not in base.__dict__
+            and "__getstate__" not in base.__dict__
+            and "__setstate__" not in base.__dict__
+        )
+        for base in cls.__mro__
+    )
+    _CLONE_DICT_ONLY_CACHE[cls] = ok
+    return ok
+
+
+def _fast_shallow_copy(obj: Any) -> Any:
+    """Shallow-copy a plain ``__dict__`` Click object without ``copy._reconstruct``."""
+    cls = type(obj)
+    if _is_dict_only_type(cls):
+        cloned = object.__new__(cls)
+        cloned.__dict__ = obj.__dict__.copy()
+        return cloned
+    return copy.copy(obj)
+
+
 def _clone_click_command(command: Any) -> Any:
     """Shallow-copy a Click command/group tree so in-place mutations stay isolated."""
-    cloned = copy.copy(command)
-    cloned.__dict__ = dict(command.__dict__)
-    cloned.params = [copy.copy(p) for p in command.params]
+    cloned = _fast_shallow_copy(command)
+    cloned.params = list(command.params)
     children = getattr(command, "commands", None)
     if children:
         cloned.commands = {name: _clone_click_command(child) for name, child in children.items()}
@@ -530,6 +562,7 @@ def _install_umbrella_click_cache() -> None:
                 if hit is not None and hit[0] == key:
                     return _clone_click_command(hit[1])
             built = orig_get_group(typer_instance)
+            add_global_options(built)
             with _UMBRELLA_CLICK_CACHE_LOCK:
                 hit = _UMBRELLA_CLICK_CACHE
                 if hit is not None and hit[0] == key:
