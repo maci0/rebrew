@@ -1368,6 +1368,7 @@ class TestW020AsmDump:
             ("#ifdef GOLD /* one\n edition */", {"GOLD", "TL"}),
             ("#if (defined GOLD || \\\n  defined TL) && !0x0", {"GOLD", "TL"}),
             ("#if GOLD && !(TL || 0)", {"GOLD"}),
+            ("// note \\\n#if 0", {"GOLD", "TL"}),
         ],
     )
     def test_assembly_removed_for_the_target_is_not_reported(
@@ -1392,6 +1393,29 @@ class TestW020AsmDump:
             if any(code == "W020" for _, code, _ in lint_file(file, cfg=cfg).warnings):
                 found.add(module)
         assert found == warns
+
+    @pytest.mark.parametrize("where", ["none", "project", "function"])
+    def test_a_macro_from_compiler_flags_keeps_its_branch(self, tmp_path: Path, where: str) -> None:
+        cflags = "/O2 /D TL"
+        row = {"kind": "FUNCTION", "symbol": "_f", "name": "f"}
+        if where == "function":
+            row["cflags"] = cflags
+        text = (
+            "/* ADDRESS: GOLD 0x408880 */\n"
+            "int f(void) {\n#if TL\n    __asm { mov eax, 1 }\n#endif\n    return 0;\n}\n"
+        )
+        file = _write_c(tmp_path, "f.c", SourceFixture(text, {"GOLD.0x408880": row}))
+        cfg = _make_cfg(module="GOLD", reversed_dir=tmp_path, root=tmp_path)
+        cfg.defines, cfg.all_defines = ["GOLD"], {"GOLD", "TL"}
+        if where == "project":
+            cfg.cflags = cflags
+        codes = [code for _, code, _ in lint_file(file, cfg=cfg).warnings]
+        assert ("W020" in codes) is (where != "none")
+
+    def test_constant_condition_needs_no_defines(self, tmp_path: Path) -> None:
+        body = "int f(void) {\n#if 0\n    __asm { mov eax, 1 }\n#endif\n    return 0;\n}\n"
+        result = _lint_naked(tmp_path, body)
+        assert not any(code == "W020" for _, code, _ in result.warnings)
 
     def test_string_literals_do_not_break_function_ownership(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_identity, set_fields

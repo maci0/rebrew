@@ -136,6 +136,8 @@ def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int,
     return result_lex, result_dirs
 
 
+#: A line comment that a backslash carries on: ``_lexical_view`` ends it too early.
+_CONTINUED_COMMENT = re.compile(rb"//[^\n]*\\\r?\n")
 _CONDITION_COMMENT = re.compile(rb"/\*.*?\*/|//[^\n]*", re.DOTALL)
 _CONDITION_TOKEN = re.compile(
     rb"\s*(?:(?P<name>[A-Za-z_]\w*)|(?P<number>(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*))[uUlL]*(?!\w)"
@@ -229,8 +231,13 @@ def inactive_spans(
 
     *undefined* names macros the compile lacks. A macro in neither, or one that
     *raw* defines or undefines itself, is unknown and keeps its branches.
+    Headers are not read. A source with a continued line comment has no spans.
     """
-    if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
+    if (
+        b"#" not in raw
+        or _COND_DIRECTIVE.search(raw) is None
+        or _CONTINUED_COMMENT.search(raw) is not None
+    ):
         return []
     _lexical, directives = _lexical_view(raw, "conditional")
     parts = [

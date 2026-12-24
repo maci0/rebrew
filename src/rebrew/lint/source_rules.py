@@ -630,15 +630,33 @@ _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
 )
 
 
-def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | None) -> list[str]:
-    """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target."""
+_DEFINE_FLAG = re.compile(r"""(?:^|[\s"'])[-/][DU]\s*["']?([A-Za-z_]\w*)""")
+
+
+def _compiled_lines(
+    code_lines: list[str],
+    source: str,
+    cfg: ProjectConfig | None,
+    rows: list[tuple[str, int, dict[str, Any]]],
+) -> list[str]:
+    """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target.
+
+    A macro that compiler flags define or undefine, per function included, is
+    unknown.
+    """
+    flags = [
+        str(getattr(cfg, "base_cflags", "") or ""),
+        str(getattr(cfg, "cflags", "") or ""),
+        *(getattr(cfg, "cflags_presets", None) or {}).values(),
+        *(str(row.get("cflags") or "") for _, _, row in rows),
+    ]
+    flagged = {name for text in flags for name in _DEFINE_FLAG.findall(text)}
     defines = {
         name: value if sep else "1"
         for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
     }
-    undefined = set(getattr(cfg, "all_defines", None) or ()) - set(defines)
-    if not defines and not undefined:
-        return code_lines
+    undefined = set(getattr(cfg, "all_defines", None) or ()) - set(defines) - flagged
+    defines = {name: value for name, value in defines.items() if name not in flagged}
     raw = source.encode("utf-8", errors="surrogateescape")
     compiled = list(code_lines)
     for start, end in inactive_spans(raw, defines, undefined):
@@ -1956,13 +1974,14 @@ def lint_file(
             result, lines, code_lines, _file_statuses, _documented_assembly, strip_line=strip_line
         )
     if "__asm" in code_text or "_emit" in code_text:
+        _function_rows = function_rows_for_file(
+            filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
+        )
         check_W020_asm_dump(
             result,
-            _compiled_lines(code_lines, text, cfg),
+            _compiled_lines(code_lines, text, cfg, _function_rows),
             text,
-            function_rows_for_file(
-                filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
-            ),
+            _function_rows,
             all_headers,
             _own_module,
             filepath,
