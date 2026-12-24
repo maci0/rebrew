@@ -19,6 +19,7 @@
 - **Changed:** `verify --data` with a link map no longer reports `DRIFT` for a symbol the map does not name when the map shows other data displaced. The bytes at the reference address belong to something else there. Such a row is `UNCHECKED` with a `reason`, counts as not comparable, and replaces a stored verdict.
 - **Fix:** `lint --all-targets` runs every target. A target with a finding ended the sweep with `SystemExit`, and `--json` printed nothing.
 - **Fix:** `doctor` accepts a toolchain image that the `unshare` backend has already exported. Without a container runtime it reported the image as not built although compiles worked.
+- **Fix:** `data audit-literals` reads a literal in an uninitialized section as zeros. It read the COFF header, so an empty string looked different from native.
 
 ## [6.185.0] - 2026-12-23
 
