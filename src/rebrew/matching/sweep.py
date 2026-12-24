@@ -328,9 +328,12 @@ def resolve_build_params(
     elif cl is None and seed_c_path.suffix.lower() in _CPP_SUFFIXES:
         import copy
 
-        from rebrew.match_lib import _resolve_tu_toolchain
+        from rebrew.compiler.toolchain import resolve_tu_toolchain
 
-        cxx_profile = _resolve_tu_toolchain(compile_cfg, seed_c_path, None)
+        cxx_profile = resolve_tu_toolchain(
+            getattr(compile_cfg, "compiler_profile", "") or "",
+            seed_c_path.suffix,
+        )
         if cxx_profile:
             compile_cfg = copy.copy(compile_cfg)
             compile_cfg.compiler_profile = cxx_profile
