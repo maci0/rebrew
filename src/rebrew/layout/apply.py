@@ -1122,8 +1122,11 @@ class Applier:
             for target, va in places.items():
                 if old[target, va] != file:
                     moves[target].append(f"{va:#x}={self.configs[target].root / file}")
+        stored = load_metadata(self._first.metadata_dir, deepcopy=False, slim=True)
         plans = [
-            plan_rehoming(self.configs[target], found) for target, found in moves.items() if found
+            plan_rehoming(self.configs[target], found, stored=stored)
+            for target, found in moves.items()
+            if found
         ]
         updates = [
             {
