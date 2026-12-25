@@ -626,6 +626,39 @@ class TestPlacement:
         assert res["unplaced"] == 1
         assert res["matched"] == 3
 
+    @pytest.mark.parametrize("built", [b"\x09\x06\x07\x08", None], ids=["other", "missing"])
+    def test_displaced_image_says_nothing_about_an_unmapped_symbol(
+        self, tmp_path: Path, built: bytes | None
+    ) -> None:
+        from rebrew.data.verify import verify_data_bytes
+
+        meta = tmp_path / "rebrew-data.toml"
+        _write(meta, self.META)
+        expected = {0x1000: b"\x01\x02\x03\x04", 0x2000: bytes(4), 0x3000: b"\x05\x06\x07\x08"}
+        actual = {k: v for k, v in {**expected, 0x3000: built}.items() if v is not None}
+
+        def run(zero_va: int) -> dict:
+            return verify_data_bytes(
+                metadata_path=meta,
+                expected=expected,
+                actual=actual,
+                sizes={0x1000: 4, 0x2000: 4, 0x3000: 4},
+                built_symbols={"_g_init": 0x1000, "_g_zero": zero_va},
+            )
+
+        res = run(0x33AC)
+        row = next(r for r in res["results"] if r["name"] == "g_unmapped")
+        assert row["status"] == "UNCHECKED"
+        assert "link map" in row["reason"]
+        assert "first_diff" not in row
+        assert (res["mismatched"], res["missing"]) == ([], [])
+        assert (res["compared"], res["not_comparable"], res["unplaced"]) == (2, 1, 1)
+
+        # Every mapped symbol at its reference VA: the bytes there are comparable.
+        res = run(0x2000)
+        assert res["results"][-1]["status"] == "DRIFT"
+        assert len(res["mismatched"]) + len(res["missing"]) == 1
+
     def test_identical_image_places_records_the_map_does_not_name(self, tmp_path: Path) -> None:
         from rebrew.data.verify import verify_data_bytes
 

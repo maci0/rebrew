@@ -119,8 +119,8 @@ def collect_actual_vas(root: Path, binary: Path) -> dict[str, int]:
         return map_function_vas(cached_parse_link_map(link_map, image=binary)[0])
 
     try:
-        objects = link_objects(root)
-    except FileNotFoundError:
+        objects = link_objects(root, binary.name)
+    except FileNotFoundError, ValueError:
         return exported_symbol_vas(binary)
     here: dict[str, int] = {}
     tot = 0

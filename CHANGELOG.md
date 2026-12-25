@@ -12,9 +12,17 @@
 - **Fix:** GA operator `mut_materialize_constant` gives a negative literal a signed local. `x = -1` became `unsigned char m = -1; x = m`, which stores 255.
 - **Fix:** GA operators `mut_if_to_ternary` and `mut_if_else_call_to_ternary_arg` convert only branches of one statement, and `mut_if_to_ternary` only plain assignments. They dropped the other statements of a branch and read `x += 1` as `x = 1`.
 - **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
-- **Fix:** `source binding rebind` finds a definition that is present once per target even when CL 6 writes a `#line` number that goes backwards: the definition's own text decides when the mapped line is not a definition.
+- **Fix:** `source binding rebind` finds the target's definition in a file that has its own `#line` directives, also when every body is spelled the same. The preprocessor counted lines from these directives, so the mapped line was not a definition. `source check-symbol-rewrites` reads the same line numbers.
 - **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
 - **Fix:** CI installs its compilers again: `libc6-dev` is pinned at 2.39-0ubuntu8.14. Ubuntu noble dropped 2.39-0ubuntu8.13 from its archive.
+- **Changed:** `check_known_bindings` compares switch tables. A compiler label (`$L123`) in the function's own COFF section resolves to its offset, so a table whose entries name other cases is a conflict and the function no longer measures `RELOC`. The entries were masked as unresolved.
+- **Changed:** `verify --data` with a link map no longer reports `DRIFT` for a symbol the map does not name when the map shows other data displaced. The bytes at the reference address belong to something else there. Such a row is `UNCHECKED` with a `reason`, counts as not comparable, and replaces a stored verdict.
+- **Fix:** `lint --all-targets` runs every target. A target with a finding ended the sweep with `SystemExit`, and `--json` printed nothing.
+- **Fix:** `doctor` accepts a toolchain image that the `unshare` backend has already exported. Without a container runtime it reported the image as not built although compiles worked.
+- **Fix:** `data audit-literals` reads a literal in an uninitialized section as zeros. It read the COFF header, so an empty string looked different from native.
+- **Fix:** `build check-data-placement` reads symbol addresses from the image's link map. Without a map it takes the objects of the CMake target that links the image; it took the first target of the build directory. It fails with exit 2 when build and metadata share no symbol, where it reported 0 symbols and exit 0.
+- **Fix:** `--image-headers` works with the `unshare` backend and no container runtime: headers come from the exported image that the compiler runs from. A header that `/FI` forces in is followed instead of refused.
+- **Changed:** `source check-readability` reports `pairs` and `complete` in JSON and prints how many file and target pairs lack evidence, so a review without evidence no longer reads as clean.
 
 ## [6.185.0] - 2026-12-23
 

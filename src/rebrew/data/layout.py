@@ -2515,6 +2515,28 @@ def built_data_va(dll: Path) -> int:
     return section.va
 
 
+def built_data_vas_from_map(built: Path, link_map: Path) -> list[tuple[str, str, int]]:
+    """``(object, C name, VA)`` of each data symbol the map places in *built*'s .data.
+
+    A name that the map gives several addresses (a static in more than one
+    object) is left out: the metadata does not say which one a row means.
+    """
+    from rebrew.data.ownership import cached_parse_link_map
+
+    section = load_binary(built).initialized_data_section()
+    if section is None:
+        raise ValueError("no .data section in the built binary")
+    rows = [
+        (row.object or row.member, c_name_from_symbol(row.name), row.va)
+        for row in cached_parse_link_map(link_map, image=built)[0]
+        if not row.is_function and section.va <= row.va < section.va + section.size
+    ]
+    addresses: dict[str, set[int]] = {}
+    for _obj, name, va in rows:
+        addresses.setdefault(name, set()).add(va)
+    return [row for row in rows if len(addresses[row[1]]) == 1]
+
+
 def built_text_va(dll: Path) -> int:
     """image-base-correct .text VA of a built binary (never hardcode)."""
     return _built_section_va(dll, ".text")

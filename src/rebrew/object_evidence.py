@@ -198,7 +198,12 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
                 raise ValueError("literal section is incomplete")
             pool = sections[pool_idx - 1]
             a, b = definition.value, definition.value + extent
-            if extent <= 0 or b > pool.sizeof_raw_data or pool.offset + b > len(raw):
+            zero_filled = bool(int(pool.characteristics) & 0x80)
+            if (
+                extent <= 0
+                or b > pool.sizeof_raw_data
+                or (not zero_filled and pool.offset + b > len(raw))
+            ):
                 raise ValueError("literal extent is not completely file-backed in the object")
             addrs = reloc_addrs.get(pool_idx)
             if addrs is None:
@@ -210,7 +215,8 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
                 raise ValueError("literal payload contains unresolved relocations")
             pool_content = pool_bytes.get(pool_idx)
             if pool_content is None:
-                pool_content = bytes(pool.content)
+                # An uninitialized section has file offset 0, the COFF header.
+                pool_content = bytes(pool.sizeof_raw_data) if zero_filled else bytes(pool.content)
                 pool_bytes[pool_idx] = pool_content
             value = pool_content[a:b]
             if len(value) != extent:

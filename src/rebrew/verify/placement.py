@@ -1,8 +1,8 @@
 """Compare the built image's .data symbol addresses with the data metadata.
 
-Read the linked image's .data base and the object symbol tables in link order.
-Compare addresses for symbols present in both the build and the selected
-module's data metadata. Differences can indicate changes in object order or
+Read symbol addresses from the image's sibling link map. Without a map, add up
+the image's objects in link order from its .data base. Compare addresses for
+symbols present in both the build and the selected module's data metadata. Differences can indicate changes in object order or
 in a translation unit's layout.
 
 Usage:
@@ -28,7 +28,7 @@ from rebrew.cli import (
     select_output_fields,
     untrusted_ident,
 )
-lazy from rebrew.data.layout import built_data_va
+lazy from rebrew.data.layout import built_data_va, built_data_vas_from_map
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.utils import numpy_module
@@ -173,11 +173,9 @@ def main(
         )
     from rebrew.data.layout import data_symbols, link_objects, obj_data_symbol_offsets
 
-    data_va = built_data_va(dll)
     expected = data_symbols(metadata, module=getattr(cfg, "module", None))
 
     here: dict[str, int] = {}
-    tot = 0
     # Per-object drift: misplaced .data symbols per linked object and its
     # offset; one drifted TU shifts everything after it by the same delta.
     per_object: dict[str, dict[str, int]] = {}
@@ -187,26 +185,38 @@ def main(
         # inventory is empty and nothing is reported.
         from rebrew.data.layout import link_objects_in
 
-        if (dll.parent / "CMakeFiles").is_dir():
-            objects = link_objects_in(dll.parent)
+        link_map = dll.with_suffix(".map")
+        placed_symbols: list[tuple[str, str, int]] = []
+        if link_map.is_file():
+            placed_symbols = built_data_vas_from_map(dll, link_map)
         else:
-            objects = link_objects(root)
-        for obj in objects:
-            dsize, syms = obj_data_symbol_offsets(obj)
-            obj_stats = per_object.setdefault(
-                str(obj), {"symbols": 0, "misplaced": 0, "delta_sum": 0}
-            )
-            for sym, off in syms.items():
-                va = data_va + tot + off
-                here.setdefault(sym, va)
-                if sym in expected:
-                    obj_stats["symbols"] += 1
-                    if va != expected[sym]:
-                        obj_stats["misplaced"] += 1
-                        obj_stats["delta_sum"] += va - expected[sym]
-            tot += dsize
-    except (RuntimeError, OSError) as exc:
+            if (dll.parent / "CMakeFiles").is_dir():
+                objects = link_objects_in(dll.parent, dll.name)
+            else:
+                objects = link_objects(root, dll.name)
+            next_va = built_data_va(dll)
+            for obj in objects:
+                dsize, syms = obj_data_symbol_offsets(obj)
+                placed_symbols += [(str(obj), sym, next_va + off) for sym, off in syms.items()]
+                next_va += dsize
+    except (RuntimeError, OSError, ValueError) as exc:
         error_exit(f"cannot inventory build objects: {exc}", json_mode=json_output)
+    for obj_name, sym, va in placed_symbols:
+        here.setdefault(sym, va)
+        if sym in expected:
+            obj_stats = per_object.setdefault(
+                obj_name, {"symbols": 0, "misplaced": 0, "delta_sum": 0}
+            )
+            obj_stats["symbols"] += 1
+            if va != expected[sym]:
+                obj_stats["misplaced"] += 1
+                obj_stats["delta_sum"] += va - expected[sym]
+    if expected and not expected.keys() & here.keys():
+        error_exit(
+            f"nothing to compare: {dll.name} has {len(here)} .data symbols and the data "
+            f"metadata of this target {len(expected)}, with no name in common",
+            json_mode=json_output,
+        )
 
     good = bad = 0
     bads: list[tuple[str, int, int]] = []

@@ -53,7 +53,9 @@ def verify_data_bytes(
     Zero-fill spans inside the image supply zero bytes.
 
     Placement uses built_symbols from the link map and checked private COFF
-    symbols. Aliases inherit a bounded offset from placed backing storage.
+    symbols. When the map places another symbol elsewhere, different or missing
+    bytes at the reference VA say nothing about a symbol the map does not name:
+    it stays UNCHECKED, counts as not comparable and carries a reason. Aliases inherit a bounded offset from placed backing storage.
     Inventory spans may use checked section-relative coordinates. A matching
     symbol placed at its reference VA is EXACT. A symbol placed elsewhere is
     DISPLACED regardless of its bytes. VERIFIED means matching bytes with
@@ -66,7 +68,7 @@ def verify_data_bytes(
     db = load_data_document(metadata_path)
     matched = 0
     mismatched: list[dict[str, Any]] = []
-    missing: list[str] = []
+    missing: list[tuple[tuple[str, int], str]] = []
     compared = 0
     results: list[dict[str, Any]] = []
     row_meta: list[tuple[str, int, dict[str, Any]]] = []
@@ -124,7 +126,7 @@ def verify_data_bytes(
         compared += 1
         if got is None or len(got) < size:
             row["status"] = "DRIFT"
-            missing.append(name)
+            missing.append(((module, va), name))
             continue
         exp_mv = memoryview(exp)[:size]
         got_mv = memoryview(got)[:size]
@@ -150,6 +152,7 @@ def verify_data_bytes(
     exact = 0
     displaced: list[dict[str, Any]] = []
     unplaced = 0
+    unknown: set[tuple[str, int]] = set()
     if need_placement:
         from collections import deque
 
@@ -178,6 +181,7 @@ def verify_data_bytes(
                 if child_key not in resolved:
                     resolved[child_key] = (parent_placed_va + delta, "backing-offset")
                     queue.append(child_key)
+        unplaced_drift: list[tuple[tuple[str, int], dict[str, Any]]] = []
         for row, (_, va, fields) in zip(results, row_meta, strict=True):
             if (fields.get("section") or "") not in selected_sections:
                 continue
@@ -194,6 +198,8 @@ def verify_data_bytes(
                 placement = (va, "identical-image")
             if placement is None:
                 unplaced += 1
+                if row["status"] == "DRIFT":
+                    unplaced_drift.append((key, row))
                 continue
             built_va, method = placement
             row["built_va"] = f"0x{built_va:x}"
@@ -208,11 +214,19 @@ def verify_data_bytes(
             elif row["status"] == DATA_STATUS_VERIFIED:
                 row["status"] = DATA_STATUS_EXACT
                 exact += 1
+        if displaced:
+            for key, row in unplaced_drift:
+                row["status"] = "UNCHECKED"
+                row["reason"] = "not in the link map of an image with displaced data"
+                row.pop("first_diff", None)
+                unknown.add(key)
+            compared -= len(unknown)
+            mismatched = [r for r in mismatched if (r["module"], int(r["va"], 16)) not in unknown]
     total = len(results)
     return {
         "matched": matched,
         "mismatched": mismatched,
-        "missing": missing,
+        "missing": [name for key, name in missing if key not in unknown],
         "total": total,
         "compared": compared,
         "not_comparable": total - compared,

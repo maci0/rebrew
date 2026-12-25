@@ -704,6 +704,15 @@ verdict caches distinguish the loader. CMake warm sessions apply to Wine.
 Remote Recompile must advertise `pe-runner`. Zine needs an image that
 includes it; Zine 0.10.0 can fail MSVC 6.0 `/VERSION` and DLL export links.
 
+VC6 can emit other code for unchanged input, probably because some of its
+choices follow the order in which the heap hands freed memory back. Two cases
+are measured with `msvc-6.0-sp5-pp`: wibo with `/W3` or `/W4` compiled one
+function to 54 bytes that takes 52 under Wine or without the flag, and one Wine
+batch of many files stored an object that 108 later batches and every single
+compile contradicted. When a verdict falls without a change of its inputs, run
+`rebrew cache clear`, then compile that file alone with
+`REBREW_RUNNER=wine rebrew test FILE`.
+
 `rebrew doctor` reports a host Wibo binary (informational); `rebrew toolchain
 install-wibo` downloads it without changing image-backed configuration.
 
