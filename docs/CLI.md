@@ -628,7 +628,7 @@ Output prefixes for unambiguous parsing:
 | `--functions` | flag | `False` | Also compile and verify functions with --data or --whole-binary (the default when neither image-only check is selected) |
 | `--built` | path | none | Built image (configured `raw_link` if set, otherwise `build/<target>`) |
 | `--raw-link` | flag | `False` | Confirm --built is an unmodified raw link. Required for --data verdict writes and --text linked EXACT promotion unless --built matches configured raw_link. Postlink byte copies cannot establish these verdicts |
-| `--link-map` | path | none | MSVC link map for the built image, defaulting to its adjacent `.map`. Data `EXACT` requires matching bytes at the reference VA. A map can establish `DISPLACED`. Without a map, `--text` uses the object walk for placement. |
+| `--link-map` | path | none | MSVC link map for the built image, defaulting to its adjacent `.map`. Data `EXACT` requires matching bytes at the reference VA. A map can establish `DISPLACED`. When it does for any symbol, a symbol that the map does not name and whose bytes differ stays `UNCHECKED`. Without a map, `--text` uses the object walk for placement. |
 | `--text` | flag | `False` | Check .text function placement against metadata addresses (position-alignment gate). With an acknowledged raw link, a RELOC function placed at its VA whose linked bytes equal the reference becomes EXACT (linked EXACT) |
 | `--whole-binary` | flag | `False` | Compare built binary against the reference: sections, exports, imports, resources, headers; image-only unless --functions, --text, or a source/scope selection is given |
 | `--context` | path | none | C declarations to compile with every source (e.g. 'rebrew export context' output); each result records the context hash it was earned under |
@@ -2209,7 +2209,8 @@ translation unit with host Clang. Every configured compiler context selecting
 the file must parse, and candidates must leave the typed AST unchanged in
 each after Clang reparses the edits. Macro expansions and
 same-type floating casts stay.
-`--image-headers` reads SDK headers from the local compiler images.
+`--image-headers` reads SDK headers from the local compiler images (from the
+exported image with the `unshare` backend, which needs no container runtime).
 With a plain pointer and an integer constant, a redundant cast in
 `*(T *)(p + K)` can become `p[K]`.
 
@@ -2295,7 +2296,9 @@ address is flagged only with a unique named storage candidate backed by
 native relocation and raw link-map evidence in every target.
 
 It writes nothing and exits 1 on any candidate. Missing evidence appears
-under `unavailable` in JSON.
+under `unavailable` in JSON and does not change the exit status. `complete` is
+false then, and `pairs` counts the file and target pairs under review: a
+`total` of 0 is a clean result only with `complete`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5450,9 +5453,12 @@ rebrew build symbol-stubs --relink build/CMakeFiles/app.dir/link.txt \
 
 `rebrew build check-data-placement [OPTIONS]`
 
-Post-edit check: walk the link's object files (objdump, link order), compute
-each symbol's current `.data` VA and compare with the data metadata. Misplaced
-symbols (exit 1) mean object-order or TU layout drift. Project-only:
+Post-edit check: compare each symbol's current `.data` VA with the data
+metadata. Addresses come from the image's sibling link map (`<name>.map`).
+Without a map, the command adds up the objects of the CMake target that links
+`--built`, in link order. A name with several addresses in the map is left out.
+Misplaced symbols (exit 1) mean object-order or TU layout drift. No common
+symbol between build and metadata is an error (exit 2). Project-only:
 `--built` defaults to the active target's `build/<target>`, and a missing or
 unreadable `rebrew-project.toml` is a usage error, never a guessed binary name.
 
@@ -5462,12 +5468,58 @@ everything after it by the same delta, so object rows point at the culprit and
 symbol rows show the victims. Terminal: a "placement drift by object" table;
 JSON: the same rows under `per_object`.
 
+`--operands` checks code instead of symbols. RELOC masks address operands, so a
+function can match and still reach other memory in the link. For every function
+whose object, target and linked bytes agree outside relocated fields, the
+command reads each data address from both images. Operands that reach one
+variable in the target must reach one variable in the link. It needs an x86_32
+PE target and the image's link map. Private data that the map omits is covered,
+because the addresses come from the image. Findings (exit 1):
+
+| `kind` | Meaning |
+| --- | --- |
+| `split` | Another symbol stands for the variable and has its own storage. |
+| `neighbour` | The code reaches the variable from another variable's symbol plus an offset, and the link puts the two at another distance. |
+| `bound` | A loop over one variable ends at the address of another (an ordered compare with an immediate), and the link puts the two at another distance. |
+| `literal` | Some functions use a string literal where others use a variable, so they miss what the program writes to it. A constant text that the target shares between functions looks the same: accept it after a review. Read-only data and literals with a `content` finding are left out. |
+| `content` | The data there differs, for example a table with too few values in C. |
+| `code` | The stored status is RELOC or EXACT, but the linked code of the function differs, for example because the build uses another loader (`REBREW_RUNNER`) than `test` and `verify`. |
+
+`expected` is the address of the variable's own symbol, else the place most
+operands use. For a variable in `.rdata`, a place with the target's value wins.
+An operand may use any copy of such a constant that has this value
+(`constant_copies`). A loop end written from the loop's own symbol and an index
+base before the table are no findings.
+
+`content` compares the width of a plain access, and the text at an address that
+starts one. An index or another address is compared up to the next data address
+in native code. A reference inside the same linked symbol does not end the
+comparison, nor does the size of a data row, which can be too small. Pointers
+are equal when they lead to the same function or variable, to functions with
+equal bytes, or to equal texts. Up to 15 zero bytes of padding are ignored. A
+finding shows the first dword that differs (`difference`, `native_bytes`,
+`built_bytes`). It can be the next variable: accept it after a review. Behind a
+variable of a linked library, differences are only counted when the code takes
+its address (`behind_library_data`). Operands with another finding are not
+compared.
+
+Data metadata supplies names and extents: a row that is too small gives false
+findings, one that is too large hides faults, so each finding shows
+`variable_size` (0: unknown). Accept a reviewed finding with
+[`accepted_operands`](CONFIG.md#accepted-operands). JSON adds `accepted`,
+`unused_accepted` and `skipped` (functions not compared, by reason). No
+comparable function is an error (exit 2). Code addresses and pointers in data
+that no matched function reaches are outside this check: see
+[`rebrew data audit-literals`](#rebrew-data-audit-literals),
+[`check_known_bindings`](CONFIG.md#known-operand-bindings) and `verify --data`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--data-metadata` | path | none | Data metadata file (default: configured metadata directory/rebrew-data.toml) |
 | `--built` | path | none | Built image (default: build/<target>) |
-| `--limit` | int | `15` | Max misplaced symbols to print (0 = none) |
-| `--offset` | int | `0` | Skip this many misplaced symbols before listing |
+| `--operands` | flag | `False` | Check where matched functions reach data in the link. Excludes --cut and --fields. |
+| `--limit` | int | `15` | Max misplaced symbols or operand findings to print (0 = none) |
+| `--offset` | int | `0` | Skip this many misplaced symbols or operand findings before listing |
 | `--cut` | str | none | VA of a .data cut. Score size shifts of the bytes after it |
 | `--shift-step` | int | `8` | Bytes between candidate size shifts |
 | `--shifts` | int | `4` | Candidate shifts to try on each side of zero |

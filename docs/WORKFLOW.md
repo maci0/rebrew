@@ -126,6 +126,7 @@ rebrew match batch --near-miss --threshold 5
 | Independent statements compile in a different order | `rebrew match climb <file>` |
 | Diff grows after an unexpected function boundary | `rebrew diagnose gap <file>` |
 | Function bytes match but data addresses differ | `rebrew build check-data-placement` |
+| Functions match but the relinked program behaves differently | `rebrew build check-data-placement --operands` |
 
 ### 8. Update metadata
 

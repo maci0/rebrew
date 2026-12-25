@@ -29,6 +29,7 @@ rebrew verify --whole-binary --built build/<target>
 rebrew verify --text --built build/<target>
 rebrew build check-text-placement --built build/<target>
 rebrew build check-data-placement --built build/<target>
+rebrew build check-data-placement --operands --built build/<target> # matched code reading other data in the link
 ```
 
 `rebrew verify` checks eligible function bindings in the selected scope, reusing cached

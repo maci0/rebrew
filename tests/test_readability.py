@@ -102,6 +102,8 @@ _REPORT = {
         },
     ],
     "unavailable": [{"file": "src/x.c", "reason": "no compiler"}],
+    "pairs": 2,
+    "complete": False,
 }
 
 
@@ -135,7 +137,12 @@ class TestReadabilityCli:
         from rebrew.source.readability_cli import app
 
         _cli_project(tmp_path, monkeypatch)
-        clean = {"items": [], "unavailable": [{"file": "src/x.c", "reason": "no compiler"}]}
+        clean = {
+            "items": [],
+            "unavailable": [{"file": "src/x.c", "reason": "no compiler"}],
+            "pairs": 3,
+            "complete": False,
+        }
         with (
             patch("rebrew.source.readability_cli.changed_lines", return_value={}),
             patch("rebrew.source.readability_cli.findings", return_value=clean),
@@ -143,6 +150,7 @@ class TestReadabilityCli:
             text = CliRunner().invoke(app, [])
             assert text.exit_code == 0, text.output
             assert "src/x.c: no compiler" in text.output
+            assert "incomplete review: 1 of 3 file and target pairs" in text.output
             as_json = CliRunner().invoke(app, ["--json"])
             assert as_json.exit_code == 0, as_json.output
             payload = json.loads(as_json.output.strip().splitlines()[-1])

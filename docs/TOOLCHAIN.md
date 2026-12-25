@@ -173,6 +173,11 @@ compile runs against the tag and bypasses the cache. Remote compiles also bypass
 the local object cache; their execution provenance belongs to the service runner
 (transport: `rebrew/compiler/recompile_client.py`).
 
+`verify` and `test --all` compile many files in one compiler run. VC6 can emit
+other code for a file there than alone, so such an object is cached apart from
+single-file objects and decides a match only. For any other verdict the file is
+compiled alone. Every other command ignores batch objects.
+
 Local compile and per-entry verification caches hash reached header contents,
 forced (`/FI`, `-include`) headers included. A nonliteral include uses a
 conservative fingerprint of the header trees; a header absent on the host is
@@ -697,12 +702,23 @@ Set `REBREW_RUNNER=wine|wibo|zine` to choose the loader inside the toolchain
 image, including under unshare. MSVC and GameCube/Wii `mwcc-*` default to
 Wine; `mwccarm-*`, `mwccpsp-*`, `mwccps1-*`, `mwccdc-*`, most `mwcps2-*`, and `gcc-*-sn*` to Wibo.
 Wine is most compatible. Wibo starts faster but some tools fail, including
-MSVC 6.0 debug builds that write a PDB.
+MSVC 6.0 debug builds that write a PDB. VC6 can also emit other code under
+wibo 1.2.0 than under Wine, because its heap reuses memory in another order.
+Use one loader for the build and for `test` and `verify`.
 
 After changing loaders, use a fresh CMake build tree or rebuild. Object and
 verdict caches distinguish the loader. CMake warm sessions apply to Wine.
 Remote Recompile must advertise `pe-runner`. Zine needs an image that
 includes it; Zine 0.10.0 can fail MSVC 6.0 `/VERSION` and DLL export links.
+
+VC6 can emit other code for unchanged input, probably because some of its
+choices follow the order in which the heap hands freed memory back. Two cases
+are measured with `msvc-6.0-sp5-pp`: wibo with `/W3` or `/W4` compiled one
+function to 54 bytes that takes 52 under Wine or without the flag, and one Wine
+batch of many files stored an object that 108 later batches and every single
+compile contradicted. When a verdict falls without a change of its inputs, run
+`rebrew cache clear`, then compile that file alone with
+`REBREW_RUNNER=wine rebrew test FILE`.
 
 `rebrew doctor` reports a host Wibo binary (informational); `rebrew toolchain
 install-wibo` downloads it without changing image-backed configuration.

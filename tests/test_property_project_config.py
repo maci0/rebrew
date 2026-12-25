@@ -63,6 +63,7 @@ _KNOWN_KEYS = [
     "check_known_bindings",
     "content_window",
     "external_ranges",
+    "accepted_operands",
     "source_ext",
     "bin_dir",
 ]

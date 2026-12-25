@@ -220,8 +220,11 @@ def run_for_each_target(
             else:
                 console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
                 run_one(name)
-        except typer.Exit as exc:
-            code = int(getattr(exc, "exit_code", 0) or 0)
+        except (typer.Exit, SystemExit) as exc:
+            raw_code = exc.code if isinstance(exc, SystemExit) else exc.exit_code
+            code = raw_code if type(raw_code) is int else EXIT_ERROR if raw_code else 0
+            if code == EXIT_INTERRUPTED:
+                raise
             worst = max(worst, code)
             if code:
                 failure = f"target command exited with code {code}"

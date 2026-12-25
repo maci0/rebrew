@@ -22,6 +22,7 @@ lazy from rebrew.compiler.toolchain import (
     get_toolchain,
     image_msvc_env,
     kill_container,
+    unshare_image_id,
 )
 lazy from rebrew.utils import container_backend, container_runtime, remove_tree, run_process_group
 
@@ -37,7 +38,11 @@ def _remove_tree_quietly(path: Path) -> None:
 
 
 class ImageHeaders:
-    """Extract headers directly from admitted images; never trust a host cache."""
+    """Extract headers directly from admitted images; never trust a host cache.
+
+    The ``unshare`` backend compiles from its own export of the image, so its
+    headers come from that export and need no container runtime.
+    """
 
     def __init__(self, runtime: str | None = None) -> None:
         self.backend = container_backend(runtime)
@@ -67,14 +72,20 @@ class ImageHeaders:
 
     @staticmethod
     def _image_id(image: str, backend: str) -> str:
-        identity = cached_image_digest(image, runtime=backend, refresh=True)
+        if backend == "unshare":
+            identity = unshare_image_id(image, record=False)
+        else:
+            identity = cached_image_digest(image, runtime=backend, refresh=True)
         if not identity:
             raise ValueError(f"cannot inspect compiler image {image}: no immutable id")
         return identity
 
     def get(self, profile: str, *, runtime: str | None = None) -> Path:
         """Return the image's INCLUDE directory, extracted from its content ID."""
-        backend = container_backend(runtime) if runtime else self.backend
+        if runtime == "unshare":
+            backend = runtime
+        else:
+            backend = container_backend(runtime) if runtime else self.backend
         tree_key = (backend, profile)
         with self._lock:
             hit = self.trees.get(tree_key)
@@ -100,13 +111,34 @@ class ImageHeaders:
             self.trees[tree_key] = entry
         return Path(entry["root"])
 
-    def _extract(self, profile: str, backend: str) -> dict[str, Any]:
-        """Build one profile's INCLUDE tree off the map lock (docker I/O)."""
-        spec = get_toolchain(profile)
-        if not spec.image or not spec.tool_root or not image_msvc_env(spec):
-            raise ValueError(f"unsupported image header profile: {profile}")
-        image_id = self._image_id(spec.image, backend)
-        include = (PurePosixPath(spec.tool_root).parent / "Include").as_posix()
+    @staticmethod
+    def _export_archive(image_id: str, include: str) -> bytes:
+        """Tar the INCLUDE directory of the unshare backend's image export."""
+        from rebrew.compiler.unshare import UnshareError, exported_rootfs
+
+        output = io.BytesIO()
+        try:
+            rootfs = exported_rootfs(image_id).resolve()
+            tree = (rootfs / include.lstrip("/")).resolve(strict=True)
+            if not tree.is_relative_to(rootfs):
+                raise ValueError("unsafe image header path")
+
+            def plain_file(entry: tarfile.TarInfo) -> tarfile.TarInfo:
+                # Equal headers may share an inode; tar stores the second as a link.
+                if entry.islnk():
+                    entry.type, entry.linkname = tarfile.REGTYPE, ""
+                    entry.size = (tree / entry.name).stat().st_size
+                return entry
+
+            with tarfile.open(fileobj=output, mode="w") as archive:
+                archive.add(tree, arcname=".", filter=plain_file)
+        except (OSError, tarfile.TarError, UnshareError) as exc:
+            raise ValueError(f"cannot extract headers from compiler image {image_id}") from exc
+        return output.getvalue()
+
+    @staticmethod
+    def _container_archive(image_id: str, include: str, backend: str) -> bytes:
+        """Tar the INCLUDE directory inside a container of the image."""
         name = "rebrew-headers-" + uuid.uuid4().hex[:12]
         try:
             result = run_process_group(
@@ -139,6 +171,19 @@ class ImageHeaders:
         except BaseException:
             kill_container(name, runtime=container_runtime(backend))
             raise
+        return bytes(result.stdout)
+
+    def _extract(self, profile: str, backend: str) -> dict[str, Any]:
+        """Build one profile's INCLUDE tree off the map lock (image I/O)."""
+        spec = get_toolchain(profile)
+        if not spec.image or not spec.tool_root or not image_msvc_env(spec):
+            raise ValueError(f"unsupported image header profile: {profile}")
+        image_id = self._image_id(spec.image, backend)
+        include = (PurePosixPath(spec.tool_root).parent / "Include").as_posix()
+        if backend == "unshare":
+            archive_bytes = self._export_archive(image_id, include)
+        else:
+            archive_bytes = self._container_archive(image_id, include, backend)
         # Unique slot per attempt (not ``len(trees)``): concurrent extractors
         # must not share a path, and a failed attempt must not leave files a
         # later publish reuses under the same name.
@@ -167,7 +212,7 @@ class ImageHeaders:
         os_path_join = os.path.join
         os_makedirs = os.makedirs
         try:
-            with tarfile.open(fileobj=io.BytesIO(result.stdout), mode="r:") as archive:
+            with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as archive:
                 for entry in archive:
                     entry_name = entry.name
                     path = PurePosixPath(entry_name)

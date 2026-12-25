@@ -112,7 +112,9 @@ Set `check_known_bindings = true` per target for test/verify and
 `rebrew source import-related` when resolved native DIR32 operands must agree.
 Read `relocation_bindings` conflicts
 and unresolved entries; the policy keeps unresolved/IAT handling and does
-not turn masked agreement into complete proof.
+not turn masked agreement into complete proof. Switch table entries
+(`$L123`) must reach the same case. Compiler literals stay unresolved: check
+them with `rebrew data audit-literals`.
 
 [File organization](file-organization.md) covers `--shared-definition`,
 `--all-modules`, reviewed reference ownership, native identity retirement,

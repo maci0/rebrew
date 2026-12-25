@@ -15,6 +15,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from bin_util import make_coff_obj
 from source_util import write_source
 
 from rebrew.compare.coff_reloc import build_name_to_va
@@ -514,6 +515,68 @@ class TestStrictOperandProof:
         assert smart_reloc_compare(
             obj, native, records, {"_other": 0x9000}, check_known_bindings=True
         )[0]
+
+    def test_known_binding_policy_rejects_a_switch_table_with_other_cases(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.compare.coff_reloc import (
+            binding_evidence_current,
+            relocation_binding_evidence,
+            relocation_referents,
+            smart_reloc_compare,
+        )
+        from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+        # Two table entries at +8 and +12 that name the labels at +4 and +6.
+        # The function starts at 16, so a section offset is not a label offset.
+        path = tmp_path / "f.obj"
+        path.write_bytes(
+            make_coff_obj(
+                bytes(16) + b"\x90" * 8 + bytes(8),
+                func_symbol="_f",
+                func_value=16,
+                label_relocs=[(24, 6, 20), (28, 6, 22)],
+            )
+        )
+        code, _, records = parse_obj_symbol_and_relocs(path, "_f")
+        assert code is not None
+
+        def native(*labels: int) -> bytes:
+            return b"\x90" * 8 + b"".join((0x401000 + v).to_bytes(4, "little") for v in labels)
+
+        def compare(
+            target: bytes, *, strict: bool = False, known: bool = False
+        ) -> tuple[bool, list[int]]:
+            result = smart_reloc_compare(
+                code,
+                target,
+                records,
+                {"_x": 0x9000},
+                section_va=0x401000,
+                strict=strict,
+                check_known_bindings=known,
+            )
+            return result[0], result[4]
+
+        swapped = native(6, 4)
+        assert compare(swapped) == (True, [])
+        assert compare(swapped, known=True) == (False, [8, 12])
+        assert compare(native(4, 6), known=True) == (True, [])
+        assert compare(native(4, 6), strict=True) == (True, [])
+        # Without the function VA the labels stay unresolved.
+        assert smart_reloc_compare(
+            code, swapped, records, {"_x": 0x9000}, check_known_bindings=True
+        )[0]
+
+        evidence = relocation_binding_evidence(
+            code, swapped, records, {"_x": 0x9000}, section_va=0x401000
+        )
+        assert [(r["status"], r["bound_va"]) for r in evidence] == [
+            ("CONFLICT", 0x401004),
+            ("CONFLICT", 0x401006),
+        ]
+        assert binding_evidence_current(evidence, {})
+        assert relocation_referents(evidence, 0x401000) == {}
 
     def test_known_binding_policy_preserves_explicit_iat_policy(self) -> None:
         from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare

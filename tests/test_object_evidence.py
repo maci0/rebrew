@@ -135,6 +135,28 @@ class TestLiteralEvidence:
             assert lit.error == ""
             assert lit.value == value
 
+    def test_literal_in_an_uninitialized_section_is_zero(self) -> None:
+        # CL puts "" in a section without raw data. Its file offset is 0, so
+        # the audit read the first byte of the COFF header.
+        name = "??_C@_00A@?$AA@"
+        raw = bytearray(
+            make_coff_obj(
+                b"\xb8" + bytes(4) + b"\xc3\xcc\xcc",
+                relocs=[(1, 6, name)],
+                func_symbol="_helper",
+                section_symbols=[(name, 0)],
+            )
+        )
+        symtab = struct.unpack_from("<I", raw, 8)[0]
+        struct.pack_into("<H", raw, 2, 2)
+        struct.pack_into("<I", raw, 8, symtab + 40)
+        for offset in (40, 44):
+            struct.pack_into("<I", raw, offset, struct.unpack_from("<I", raw, offset)[0] + 40)
+        struct.pack_into("<h", raw, symtab + 2 * 18 + 12, 2)
+        raw[60:60] = struct.pack("<8sIIIIIIHHI", b".bss", 0, 0, 1, 0, 0, 0, 0, 0, 0xC0001080)
+        literal = object_function(bytes(raw), "_helper", 8).literals[0]
+        assert (literal.value, literal.error) == (b"\0", "")
+
     @pytest.mark.parametrize(
         ("name", "size"),
         [
