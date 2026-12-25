@@ -791,6 +791,7 @@ class TestMipsObjectComparison:
                     instruction.to_bytes(4, order) + bytes(4),
                     "",
                     _precompiled_obj=str(obj),
+                    _accept_batch=False,
                     name_to_va={"callee": 0x2000},
                     section_va=0x1000,
                 )
@@ -886,6 +887,7 @@ class TestMipsHalfWordAndLocalJumps:
             target,
             "",
             _precompiled_obj=str(obj),
+            _accept_batch=False,
             name_to_va={"g_var": self._G_VAR, "ext": 0x2000},
             section_va=0x1000,
         )
@@ -952,6 +954,7 @@ class TestMipsHalfWordAndLocalJumps:
                 target,
                 "",
                 _precompiled_obj=str(obj),
+                _accept_batch=False,
                 name_to_va=catalog,
                 section_va=0x1000,
             )
@@ -1059,6 +1062,7 @@ class TestElfI386Calls:
             target,
             "",
             _precompiled_obj=str(obj),
+            _accept_batch=False,
             name_to_va={"ext": self._EXT, "other": self._OTHER},
             section_va=self._VA,
         )
@@ -1098,6 +1102,7 @@ class TestPpcRelocationFields:
             b"".join(word.to_bytes(4, "big") for word in [_PPC_NOP, target, *tail]),
             "",
             _precompiled_obj=str(obj),
+            _accept_batch=False,
             name_to_va=_PPC_NAME_TO_VA,
             section_va=_PPC_SECTION_VA,
         )
@@ -1196,6 +1201,7 @@ class TestPpcRelocationFields:
             (0x80630010_38600000).to_bytes(8, "big"),
             "",
             _precompiled_obj=str(obj),
+            _accept_batch=False,
             name_to_va=_PPC_NAME_TO_VA,
             section_va=_PPC_SECTION_VA,
         )
@@ -1246,6 +1252,7 @@ def _compare_ppc_object_words(tmp_path: Path, obj: Path, words: list[int]) -> An
         b"".join(word.to_bytes(4, "big") for word in words),
         "",
         _precompiled_obj=str(obj),
+        _accept_batch=False,
         name_to_va=_PPC_NAME_TO_VA,
         section_va=_PPC_SECTION_VA,
     )

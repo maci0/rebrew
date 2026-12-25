@@ -271,6 +271,33 @@ class TestRunForEachTarget:
         assert set(doc["targets"]) == {"alpha", "beta"}
         assert doc["targets"]["alpha"] == {"target": "alpha"}
 
+    def test_system_exit_of_one_target_does_not_end_the_sweep(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # `lint` leaves with SystemExit. It ended the sweep at the first
+        # target with a finding, and JSON mode printed nothing.
+        from rebrew.cli import json_print
+
+        def run(n: str) -> None:
+            json_print({"target": n})
+            if n == "alpha":
+                raise SystemExit(1)
+
+        assert run_for_each_target(["alpha", "beta"], run, json_mode=True) == 1
+        doc = json.loads(capsys.readouterr().out)
+        assert doc["targets"] == {"alpha": {"target": "alpha"}, "beta": {"target": "beta"}}
+
+    def test_interrupt_ends_the_sweep(self) -> None:
+        seen: list[str] = []
+
+        def run(n: str) -> None:
+            seen.append(n)
+            raise SystemExit(130)
+
+        with pytest.raises(SystemExit):
+            run_for_each_target(["alpha", "beta"], run, json_mode=False)
+        assert seen == ["alpha"]
+
     def test_all_targets_run_rejects_target_combo(self) -> None:
         with pytest.raises(typer.Exit) as exc:
             all_targets_run(

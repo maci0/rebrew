@@ -650,6 +650,8 @@ ignored_symbols = "_bad"
         ("key", "target_line", "cache_line"),
         [
             ("external_ranges", 'external_ranges = ["0x2000-0x1000"]', ""),
+            ("accepted_operands", 'accepted_operands = "_a"', ""),
+            ("accepted_operands", '[[targets.main.accepted_operands]]\nsymbol = "_a"', ""),
             ("iat_thunks", 'iat_thunks = ["0xZZ"]', ""),
             ("r2_bogus_vas", "r2_bogus_vas = [1.5]", ""),
             ("dll_exports", '[targets.main.dll_exports]\n"nothex" = "f"', ""),
@@ -2200,6 +2202,42 @@ external_ranges = ["0x5e0000-0x64ffff", "not-a-band"]
         root = _make_project(tmp_path, toml)
         with pytest.raises(ConfigError, match="invalid range"):
             load_config(root)
+
+
+class TestAcceptedOperands:
+    """``[[targets.<name>.accepted_operands]]`` needs all three fields and no other."""
+
+    ENTRY = '{ symbol = "_a", variable = "b", reason = "original bug" }'
+
+    @staticmethod
+    def _load(tmp_path: Path, entries: str) -> ProjectConfig:
+        toml = (
+            '[project]\ndefault_target = "main"\n\n[targets.main]\nbinary = "test.exe"\n'
+            f"accepted_operands = [{entries}]\n"
+        )
+        return load_config(_make_project(tmp_path, toml))
+
+    def test_entries_load(self, tmp_path: Path) -> None:
+        cfg = self._load(tmp_path, self.ENTRY)
+        expected = [{"symbol": "_a", "variable": "b", "reason": "original bug"}]
+        assert cfg.accepted_operands == expected
+        assert cfg.as_dict()["accepted_operands"] == expected
+        assert self._load(tmp_path, "").accepted_operands == []
+
+    @pytest.mark.parametrize(
+        ("entries", "match"),
+        [
+            ('{ symbol = "_a", variable = "b" }', "symbol, variable and reason"),
+            ('{ symbol = "_a", variable = "b", reason = " " }', "symbol, variable and reason"),
+            ('{ symbol = "_a", variable = 1, reason = "x" }', "symbol, variable and reason"),
+            (ENTRY.replace(" }", ", va = 1 }"), "symbol, variable and reason"),
+            ('"_a"', "symbol, variable and reason"),
+            (f"{ENTRY}, {ENTRY}", "duplicate entry for _a and b"),
+        ],
+    )
+    def test_malformed_entry_raises(self, tmp_path: Path, entries: str, match: str) -> None:
+        with pytest.raises(ConfigError, match=match):
+            self._load(tmp_path, entries)
 
 
 class TestParseHexDict:

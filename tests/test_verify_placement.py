@@ -7,6 +7,7 @@ each symbol's computed VA is compared with metadata.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bin_util import make_pe
@@ -186,7 +187,9 @@ def _patch_layout(
         expected = {"sym_a": 0x3000, "sym_b": 0x3020}
     monkeypatch.setattr(dl, "data_symbols", lambda _metadata, **_kwargs: expected)
     if fail is not None:
-        monkeypatch.setattr(dl, "link_objects", lambda _root: (_ for _ in ()).throw(fail))
+        monkeypatch.setattr(
+            dl, "link_objects", lambda _root, _target=None: (_ for _ in ()).throw(fail)
+        )
         return
 
     objs = [Path(f"/fake/obj{i}.obj") for i in range(len(objects or []))]
@@ -196,7 +199,7 @@ def _patch_layout(
         assert objects is not None
         return objects[index]
 
-    monkeypatch.setattr(dl, "link_objects", lambda _root: objs)
+    monkeypatch.setattr(dl, "link_objects", lambda _root, _target=None: objs)
     monkeypatch.setattr(dl, "obj_data_symbol_offsets", _offsets)
 
 
@@ -356,6 +359,77 @@ class TestVerifyPlacement:
         assert payload["correct"] == 2
         assert payload["misplaced"] == 0
         assert payload["misplaced_list"] == []
+
+    def test_two_targets_of_one_build_directory_keep_their_objects(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.data.layout as dl
+        from rebrew.verify.placement import app
+
+        root = _project(tmp_path)
+        monkeypatch.chdir(root)
+        _patch_layout(monkeypatch)
+        # The helper target sorts first and has no symbol of interest.
+        for name, output in (("a_helper", "helper"), ("b_server", "server")):
+            directory = root / "build" / "CMakeFiles" / f"{name}.dir"
+            directory.mkdir(parents=True)
+            (directory / "objects1.rsp").write_text(f"{name}.obj\n", encoding="utf-8")
+            (directory / "link.txt").write_text(f"link /out:{output} @objects1.rsp\n")
+        monkeypatch.setattr(
+            dl,
+            "obj_data_symbol_offsets",
+            lambda obj: (16, {"sym_a": 0} if obj.name == "b_server.obj" else {"other": 0}),
+        )
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert (payload["symbols"], payload["correct"]) == (1, 1)
+
+    def test_link_map_gives_the_addresses(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.data.layout as dl
+        from rebrew.formats.binary_model import SectionInfo
+        from rebrew.verify.placement import app
+
+        root = _project(tmp_path)
+        monkeypatch.chdir(root)
+        _patch_layout(monkeypatch, fail=RuntimeError("objects are not read"))
+        data = SectionInfo(".data", 0x403000, 0x100, 0x200, 0x100)
+        image = SimpleNamespace(initialized_data_section=lambda: data)
+        monkeypatch.setattr(dl, "load_binary", lambda _path: image)
+        monkeypatch.setattr(
+            dl,
+            "data_symbols",
+            lambda _metadata, **_kwargs: {"sym_a": 0x403000, "sym_b": 0x403020, "twin": 0x403030},
+        )
+        (root / "build" / "server.map").write_text(
+            "  Address         Publics by Value              Rva+Base     Lib:Object\n"
+            " 0001:00000000       _sym_b                     00401000 f   a.obj\n"
+            " 0002:00000000       _sym_a                     00403000     a.obj\n"
+            " 0002:00000028       _sym_b                     00403028     b.obj\n"
+            " 0002:00000030       _twin                      00403030     a.obj\n"
+            " 0002:00000040       _twin                      00403040     b.obj\n"
+        )
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["symbols"] == 2
+        assert payload["misplaced_list"] == [
+            {"symbol": "sym_b", "expected": "0x403020", "actual": "0x403028", "delta": 8}
+        ]
+        assert [row["object"] for row in payload["per_object"]] == ["b.obj"]
+
+    def test_nothing_to_compare_is_an_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        _patch_layout(monkeypatch, objects=[(16, {})])
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 2
+        assert "nothing to compare" in result.output
 
     def test_terminal_output_lists_misplaced(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

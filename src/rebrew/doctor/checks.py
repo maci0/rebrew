@@ -325,14 +325,15 @@ def image_availability_cache() -> Generator[None]:
 
 def image_available(cfg: ProjectConfig, image: str) -> bool:
     """Inspect the same image store as the configured execution backend."""
-    from rebrew.compiler.toolchain import image_present
+    from rebrew.compiler.toolchain import image_present, unshare_image_id
 
     backend = getattr(cfg, "execution_backend", "")
     if backend == "host":
         from rebrew.compiler.host import host_image_id
 
         return bool(host_image_id(image))
-    key = (backend if backend and backend != "unshare" else "", image)
+    key = (backend, image)
+    runtime = "" if backend == "unshare" else backend
     scoped = _IMAGE_AVAILABILITY_CACHE.get()
     if scoped is not None:
         lock, cache = scoped
@@ -340,7 +341,10 @@ def image_available(cfg: ProjectConfig, image: str) -> bool:
             hit = cache.get(key)
         if hit is not None:
             return hit
-    result = image_present(image, runtime=key[0]) if key[0] else image_present(image)
+    result = image_present(image, runtime=runtime) if runtime else image_present(image)
+    if not result and backend == "unshare":
+        # The runner compiles from its own export, also without a container runtime.
+        result = bool(unshare_image_id(image, record=False))
     if scoped is not None:
         lock, cache = scoped
         with lock:

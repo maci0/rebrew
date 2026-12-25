@@ -755,14 +755,6 @@ def _change(
                 )
             anchor_line = source_lines[active[0] - 1]
             if anchor_line not in replacement_lines:
-                # CL 6 can write a #line number that goes backwards, so the mapped line may
-                # not be a definition. The definition's own text then has to single one out.
-                original = text.split("\n")
-                wanted = expanded.split("\n")[active[0] - 1].split()
-                same = [n for n in replacement_lines if original[n - 1].split() == wanted]
-                if len(same) == 1:
-                    anchor_line = same[0]
-            if anchor_line not in replacement_lines:
                 raise ValueError(f"cannot locate the target's definition of {name!r} in {source}")
             selection_digest = hashlib.sha256(
                 expanded.encode("utf-8", errors="surrogateescape")

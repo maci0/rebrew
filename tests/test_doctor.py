@@ -312,6 +312,7 @@ class TestConfiguredRunner:
         import rebrew.doctor as doctor
 
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda image: False)
+        monkeypatch.setattr("rebrew.compiler.unshare.recorded_image_id", lambda tag: "")
 
         def unexpected_probe(spec) -> None:
             pytest.fail("a missing image cannot be admitted to unshare")
@@ -324,6 +325,26 @@ class TestConfiguredRunner:
         assert result.status == WARN
         assert "unshare" in result.message
         assert "toolchain build" in result.fix
+
+    def test_exported_unshare_image_needs_no_container_runtime(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.doctor as doctor
+
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.image_present", lambda image, runtime=None: False
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.unshare.recorded_image_id", lambda tag: "sha256:" + "0" * 64
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.check_experimental_unshare", lambda spec: None
+        )
+        cfg = _make_cfg(tmp_path, compiler_profile="msvc-6.0", execution_backend="unshare")
+        for check in (doctor.check_runner, doctor.check_compiler, doctor.check_toolchain_backed):
+            assert check(cfg).status == OK
+        docker = _make_cfg(tmp_path, compiler_profile="msvc-6.0", execution_backend="docker")
+        assert doctor.check_compiler(docker).status == FAIL
 
 
 class TestCheckLibs:

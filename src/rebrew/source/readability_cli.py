@@ -50,6 +50,13 @@ def main(
             console.print(f"{item['file']}:{item['line']}: {detail}", markup=False)
         for item in report["unavailable"]:
             console.print(f"{item['file']}: {item['reason']}", markup=False)
+        if not report["complete"]:
+            missing = len({(item["file"], item.get("target")) for item in report["unavailable"]})
+            console.print(
+                f"incomplete review: {missing} of {report['pairs']} file and target pairs "
+                "lack evidence",
+                markup=False,
+            )
     if report["items"]:
         raise typer.Exit(EXIT_MISMATCH)
 

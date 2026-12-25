@@ -44,7 +44,7 @@ A list of tables:
 
 ## Failure modes
 
-`verify --data --json` has a `data.results` row per visible named symbol: `{module, va, name, size, status}`, plus `first_diff` on content mismatch. Identity is `(module, va)`; aliases keep separate verdicts and other targets' symbols are excluded. Rows also carry `input_hash` and `definition_hash`; only an acknowledged raw-link comparison writes them into canonical verification evidence. Incomplete reference bytes stay `UNCHECKED`; missing or truncated built bytes are `DRIFT`.
+`verify --data --json` has a `data.results` row per visible named symbol: `{module, va, name, size, status}`, plus `first_diff` on content mismatch. Identity is `(module, va)`; aliases keep separate verdicts and other targets' symbols are excluded. Rows also carry `input_hash` and `definition_hash`; only an acknowledged raw-link comparison writes them into canonical verification evidence. Incomplete reference bytes stay `UNCHECKED`; missing or truncated built bytes are `DRIFT`. In an image with displaced data, a symbol the link map does not name is `UNCHECKED` with a `reason` instead of `DRIFT`.
 
 | Symptom | Cause | Fix |
 |---|---|---|

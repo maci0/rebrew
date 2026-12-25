@@ -67,7 +67,9 @@ def _patch_layout(
 
     monkeypatch.setattr(ta, "built_text_va", lambda _dll: text_base)
     if fail is not None:
-        monkeypatch.setattr(dl, "link_objects", lambda _root: (_ for _ in ()).throw(fail))
+        monkeypatch.setattr(
+            dl, "link_objects", lambda _root, _target=None: (_ for _ in ()).throw(fail)
+        )
         return
 
     objs = [Path(f"/fake/obj{i}.obj") for i in range(len(objects or []))]
@@ -77,7 +79,7 @@ def _patch_layout(
         assert objects is not None
         return objects[index]
 
-    monkeypatch.setattr(dl, "link_objects", lambda _root: objs)
+    monkeypatch.setattr(dl, "link_objects", lambda _root, _target=None: objs)
     monkeypatch.setattr(dl, "obj_text_symbol_offsets", _offsets)
 
 
@@ -422,7 +424,9 @@ class TestExportFallback:
         monkeypatch.chdir(_project(tmp_path, {"a.c": _TWO_FUNCS_C}))
         pe = _export_pe(tmp_path / "build" / "game", ["alpha"])
         monkeypatch.setattr(
-            dl, "link_objects", lambda _root: (_ for _ in ()).throw(FileNotFoundError("no rsp"))
+            dl,
+            "link_objects",
+            lambda _root, _target=None: (_ for _ in ()).throw(FileNotFoundError("no rsp")),
         )
         monkeypatch.setattr(ta, "built_text_va", lambda _dll: FAKE_TEXT_VA)
         actual = ta.collect_actual_vas(tmp_path, pe)
@@ -549,7 +553,7 @@ class TestDecoratedTextSymbols:
         _size, syms = obj_text_symbol_offsets(obj)
         assert syms == {"_foo": 0, "foo": 4, "hook": 8}
 
-        monkeypatch.setattr(dl, "link_objects", lambda _root: [obj])
+        monkeypatch.setattr(dl, "link_objects", lambda _root, _target=None: [obj])
         monkeypatch.setattr(ta, "built_text_va", lambda _binary: 0x1000)
         actual = ta.collect_actual_vas(tmp_path, tmp_path / "game.exe")
         assert actual == {"_foo": 0x1000, "foo": 0x1004, "hook": 0x1008}

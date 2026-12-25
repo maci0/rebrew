@@ -292,10 +292,11 @@ def contract_contexts(
     }
     from rebrew.compiler.overrides import batch_override_scope
 
-    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple, unknown_profile)
+    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple,
+    # unknown_profile, text of the headers that /FI forces in)
     # so thousands of TUs sharing one directory/flag set avoid repeated toolchain & flag parsing.
     include_cfg_cache: dict[
-        tuple[str, str | None, str], tuple[bool, tuple[str, ...], str | None]
+        tuple[str, str | None, str], tuple[bool, tuple[str, ...], str | None, str]
     ] = {}
     resolved_cache: dict[str, Path] = {}
     units_by_spelling: dict[str, set[Path]] = {}
@@ -359,6 +360,13 @@ def contract_contexts(
                     includes = extract_include_dirs(effective)
                     if cfg.compiler_includes != Path():
                         includes.append(str(cfg.compiler_includes))
+                    # CL reads ``/FIname`` as ``#include "name"`` on the first line.
+                    forced = [
+                        flag
+                        for flag in effective
+                        if msvc_include_parents and flag.startswith(("/FI", "-FI")) and flag[3:]
+                    ]
+                    forced_text = "".join(f'#include "{flag[3:]}"\n' for flag in forced)
                     if image_headers is not None:
                         if any(
                             flag.lower() in {"/x", "-x"}
@@ -366,15 +374,21 @@ def contract_contexts(
                             or flag.startswith("@")
                             or flag.lower().startswith(("-include", "-imacros", "-isystem"))
                             for flag in effective
+                            if flag not in forced
                         ):
                             raise ValueError(
                                 f"{source}: unsupported include-affecting compiler flag"
                             )
-                        runtime = backend if backend not in ("unshare", "host") else None
+                        runtime = backend if backend != "host" else None
                         includes.append(str(image_headers.get(profile, runtime=runtime)))
-                    cached_inc = (msvc_include_parents, tuple(includes), unknown_profile)
+                    cached_inc = (
+                        msvc_include_parents,
+                        tuple(includes),
+                        unknown_profile,
+                        forced_text,
+                    )
                     include_cfg_cache[cfg_key] = cached_inc
-                msvc_include_parents, includes_tuple, unknown_profile = cached_inc
+                msvc_include_parents, includes_tuple, unknown_profile, forced_text = cached_inc
                 if unknown_profile is not None:
                     unknown.append(
                         {
@@ -386,7 +400,7 @@ def contract_contexts(
                 misses: list[tuple[str, tuple[str, ...]]] = []
                 contents: dict[str, bytes] = {}
                 paths, fallback, _stats, consistent = scan_include_closure(
-                    text,
+                    forced_text + text,
                     str(source.parent),
                     includes_tuple,
                     unresolved=misses,

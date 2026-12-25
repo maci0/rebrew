@@ -12,6 +12,7 @@ import pytest
 
 from rebrew.compiler.cache import include_specs, scan_include_closure
 from rebrew.compiler.image_headers import ImageHeaders
+from rebrew.compiler.toolchain import get_toolchain
 from rebrew.config import ProjectConfig
 from rebrew.source.contracts import contract_contexts
 
@@ -106,6 +107,30 @@ def test_shared_profile_keeps_images_from_each_backend(runtime, monkeypatch) -> 
         assert docker_root != sbx_root
         assert images.image_ids() == {f"{profile}@docker": IMAGE, f"{profile}@sbx": IMAGE}
     assert [cmd[0] for cmd in calls if cmd[1] == "run"] == ["docker", "nerdctl"]
+
+
+def test_unshare_reads_headers_from_its_export(tmp_path: Path, monkeypatch) -> None:
+    def no_runtime(args, **_kwargs):
+        raise FileNotFoundError(args[0])
+
+    monkeypatch.setattr("rebrew.compiler.image_headers.run_process_group", no_runtime)
+    monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", no_runtime)
+    monkeypatch.setattr("rebrew.compiler.unshare.recorded_image_id", lambda _tag: IMAGE)
+    monkeypatch.setattr("rebrew.compiler.unshare.exported_rootfs", lambda _id: tmp_path)
+    profile = "msvc-6.0-sp5-pp"
+    tool_root = get_toolchain(profile).tool_root
+    assert tool_root is not None
+    include = tmp_path / tool_root.lstrip("/") / ".." / "Include"
+    (tmp_path / tool_root.lstrip("/")).mkdir(parents=True)
+    include.resolve().mkdir()
+    (include.resolve() / "api.h").write_bytes(b"int sdk;\n")
+    (include.resolve() / "twin.h").hardlink_to(include.resolve() / "api.h")
+    with ImageHeaders() as images:
+        root = images.get(profile, runtime="unshare")
+        assert (root / "api.h").read_bytes() == b"int sdk;\n"
+        assert (root / "twin.h").read_bytes() == b"int sdk;\n"
+        images.verify()
+        assert images.image_ids() == {profile: IMAGE}
 
 
 def test_changed_extraction_and_image_identity_are_rejected(runtime):
@@ -235,9 +260,23 @@ def test_unresolved_and_macro_includes_stay_unknown(tmp_path: Path, runtime, dir
     ]
 
 
-@pytest.mark.parametrize(
-    "flag", ["/FIhidden.h", "-FIhidden.h", "-FI hidden.h", "/X", "-X", "@flags.rsp"]
-)
+@pytest.mark.parametrize("flag", ["/FIbuild.h", "-FIbuild.h"])
+def test_forced_header_belongs_to_the_closure(tmp_path: Path, runtime, flag):
+    src = tmp_path / "src"
+    src.mkdir()
+    unit = src / "unit.c"
+    unit.write_text("void unit(void) {}\n")
+    (src / "build.h").write_text("#include <api.h>\n#include <missing.h>\n")
+    cfg = ProjectConfig(root=tmp_path, reversed_dir=src, module="GAME")
+    cfg.base_cflags = flag
+    with ImageHeaders() as images:
+        contexts, unknown = contract_contexts(cfg, image_headers=images)
+    assert contexts[(src / "build.h").resolve()] == {unit}
+    assert any(path.name == "inner.h" for path in contexts)
+    assert [row["missing"] for row in unknown] == [["missing.h"]]
+
+
+@pytest.mark.parametrize("flag", ["-FI hidden.h", "/X", "-X", "@flags.rsp"])
 def test_include_affecting_compiler_flags_are_rejected(tmp_path: Path, runtime, flag):
     src = tmp_path / "src"
     src.mkdir()
@@ -443,6 +482,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, "tests")
 from test_image_headers import archive, IMAGE
+from rebrew.compiler.toolchain import get_toolchain
 from rebrew.config import ProjectConfig
 from rebrew.source.contracts import reconcile_contract
 import subprocess

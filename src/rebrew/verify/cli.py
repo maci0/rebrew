@@ -1447,7 +1447,8 @@ def main(
             for row in data_report["results"]:
                 module, va, status = row["module"], int(row["va"], 16), row["status"]
                 entry = entries.get((module, va))
-                if entry is not None and status != DATA_STATUS_UNCHECKED:
+                # A row with a reason was measured: it replaces a verdict from before.
+                if entry is not None and (status != DATA_STATUS_UNCHECKED or "reason" in row):
                     status_updates.append(
                         {
                             "module": module,
@@ -1513,8 +1514,8 @@ def main(
             if data_report["not_comparable"]:
                 console.print(
                     f"  [dim]{data_report['not_comparable']} symbol(s) not comparable: no file bytes "
-                    f"(zero-fill tail) or outside {'.data/.rdata'} — a zero above bounds only what "
-                    f"was compared[/dim]"
+                    f"(zero-fill tail), outside {'.data/.rdata'}, or not in the link map of an image with "
+                    f"displaced data. A zero above bounds only what was compared[/dim]"
                 )
             for m in data_report["mismatched"][:_DISPLAY_ROWS_MAX]:
                 console.print(
