@@ -72,6 +72,33 @@ class TestPredict:
     def test_an_unknown_filter_exits_2(self, linked: Path, option: str) -> None:
         assert f"{option} must be one of" in run("predict", option, "x", code=2)["error"]
 
+    @pytest.fixture
+    def validated(self, linked: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+        """A linked image whose map gives these addresses."""
+        native = link(BOTH)
+        symbols = {row.symbol: row.va for row in (*native.functions, *native.variables)}
+        monkeypatch.setattr(cli.require_config(), "raw_link", "game.exe")
+        monkeypatch.setattr(cli, "load_binary", lambda _path: None)
+        monkeypatch.setattr(cli, "NativeImage", lambda _info: native.image)
+        monkeypatch.setattr(
+            "rebrew.data.ownership.cached_parse_link_map",
+            lambda *_args, **_options: (
+                [SimpleNamespace(name=name, va=va) for name, va in symbols.items()],
+            ),
+        )
+        return symbols
+
+    @pytest.mark.usefixtures("validated")
+    def test_the_model_equals_its_own_link(self) -> None:
+        reply = run("predict", "--objects", "good.rsp", "--validate")
+        assert (reply["fields"], reply["wrong"]) == (16, 0)
+
+    def test_a_section_without_an_address_is_no_validation(self, validated: dict[str, int]) -> None:
+        for name in [name for name in validated if "_data" in name and "_get_" not in name]:
+            del validated[name]
+        reply = run("predict", "--objects", "good.rsp", "--validate", code=2)
+        assert "no address for .data" in reply["error"]
+
     def test_a_target_without_a_link_needs_the_list(self, linked: Path) -> None:
         assert "pass --objects FILE" in run("predict", code=2)["error"]
 
@@ -115,13 +142,15 @@ class TestApply:
 
     def test_a_preview_writes_nothing(self, project: Project) -> None:
         reply = run("apply", "one.c", "--dry-run")
-        assert (reply["written"], reply["lost"]) == (False, [])
-        assert reply["compared"] == reply["equal"] == len(NAMES)
+        [unit] = reply["units"]
+        assert (reply["written"], unit["applied"], unit["lost"]) == (False, True, [])
+        assert unit["compared"] == unit["equal"] == len(NAMES)
         assert reply["files"] == {"src/a.c": "removed", "src/one.c": "changed"}
         assert (project.root / "src/a.c").is_file()
 
-    def test_a_change_without_loss_is_written(self, project: Project) -> None:
-        reply = run("apply", "one.c")
+    @pytest.mark.parametrize("units", ["one.c", "--all-units"])
+    def test_a_change_without_loss_is_written(self, project: Project, units: str) -> None:
+        reply = run("apply", units)
         assert reply["written"]
         assert not (project.root / "src/a.c").exists()
 
@@ -130,7 +159,7 @@ class TestApply:
         project.built["src/one.c"] = project.built["src/one.c"].replace(b"\xa1", b"\xa3", 1)
         reply = run("apply", "one.c", code=1)
         assert not reply["written"]
-        assert [row["name"] for row in reply["lost"]] == [ALONE.removeprefix("_")]
+        assert [row["name"] for row in reply["units"][0]["lost"]] == [ALONE.removeprefix("_")]
         assert (project.root / "src/a.c").is_file()
         assert run("apply", "one.c", "--allow-lost", code=1)["written"]
         assert not (project.root / "src/a.c").exists()
@@ -139,4 +168,4 @@ class TestApply:
         project.built.clear()
         reply = run("apply", "one.c", "--allow-lost", code=1)
         assert not reply["written"]
-        assert "C2065" in reply["failed"][0]["error"]
+        assert "C2065" in reply["units"][0]["failed"][0]["error"]

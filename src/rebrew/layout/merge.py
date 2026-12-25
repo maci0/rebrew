@@ -19,6 +19,7 @@ lazy from collections.abc import Set as AbstractSet
 lazy from typing import Any
 
 from rebrew.layout.c_items import (
+    TOKENS,
     Item,
     Signature,
     SourceReader,
@@ -268,9 +269,12 @@ def _same_variable(a: str, b: str) -> bool:
 # text
 
 
+_LITERALS = re.compile(f"({TOKENS.pattern})", re.DOTALL)
+
+
 def rename_word(text: str, old: str, new: str) -> str:
     """Rename a name outside literals and comments; ``struct x`` renames the tag only."""
-    parts = re.split(r'("(?:\\.|[^"\\\n])*"|/\*.*?\*/)', text, flags=re.DOTALL)
+    parts = _LITERALS.split(text)
     tag, _, name = old.rpartition(" ")
     head = rf"(?<=\b{tag} )" if tag else r"(?<![\w.])(?<!->)"
     pattern = re.compile(rf"{head}{re.escape(name)}\b")
@@ -1905,8 +1909,8 @@ def _renamed(item: Item, names: Mapping[str, str]) -> Item:
         name = names.get(name, names.get(name.split()[-1] if name.split() else name, name))
         if " " in item.name and " " not in name:
             name = f"{item.name.split()[0]} {name}"
-    sig = item.sig and Signature(
-        item.sig.name, fixed(item.sig.returns), tuple(map(fixed, item.sig.params))
+    sig = item.sig and replace(
+        item.sig, returns=fixed(item.sig.returns), params=tuple(map(fixed, item.sig.params))
     )
     if item.kind != "func":
         return replace(item, name=name, text=fixed(item.text), sig=sig, type=fixed(item.type))

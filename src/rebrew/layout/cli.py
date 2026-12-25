@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
-import time
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -27,9 +27,14 @@ from rebrew.cli import (
     run_cli,
 )
 lazy from rebrew.compiler.overrides import batch_override_scope
+lazy from rebrew.compiler.toolchain import (
+    batch_image_admission,
+    include_cache_scope,
+    warm_session_scope,
+)
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.layout.apply import Applier
+lazy from rebrew.layout.apply import Applier, Outcome
 lazy from rebrew.layout.compare import KINDS, Comparison, Finding, LayoutComparison
 lazy from rebrew.layout.evidence import CLASSES, Evidence, NativeImage
 lazy from rebrew.layout.link import SECTIONS, LinkModel
@@ -73,12 +78,14 @@ _FAILURES = (OSError, ValueError, KeyError, RuntimeError)
 
 @contextmanager
 def _step(name: str) -> Generator[None]:
-    """Log the CPU time of one step with ``--verbose``."""
-    start = time.process_time()
+    """Log the time of one step with ``--verbose``; the CPU time includes child processes."""
+    start = os.times()
     try:
         yield
     finally:
-        _logger.info("%s: %.3f s CPU", name, time.process_time() - start)
+        end = os.times()
+        cpu = sum(end[:4]) - sum(start[:4])
+        _logger.info("%s: %.2f s CPU, %.2f s", name, cpu, end.elapsed - start.elapsed)
 
 
 def _find_inputs(cfg: ProjectConfig, objects: Path | None) -> LinkInputs:
@@ -115,8 +122,7 @@ def _validate_model(cfg: ProjectConfig, tables: ObjectTables, inputs: LinkInputs
     starts: dict[str, int] = {}
     for output in SECTIONS:
         # The first contribution with a public symbol gives the start of the section.
-        first = next(iter(model.contributions(output).tolist()), None)
-        if first is None:
+        if not len(model.contributions(output)):
             continue
         addresses, _common = model.place({output: 0})
         for symbol in (tables.sym_sec >= 0).nonzero()[0].tolist():
@@ -124,6 +130,8 @@ def _validate_model(cfg: ProjectConfig, tables: ObjectTables, inputs: LinkInputs
             if addresses[home] >= 0 and (va := placed.get(tables.symbol_name(symbol))) is not None:
                 starts[output] = va - int(addresses[home]) - int(tables.sym_value[symbol])
                 break
+        else:
+            raise ValueError(f"the link map gives no address for {output}")
     first_common = next(
         (placed[name] for name in (tables.names[i] for i in model.common) if name in placed), None
     )
@@ -385,6 +393,12 @@ def _print_plan(plan: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> 
                 f"{start['up_to']}, but no unit does",
                 markup=False,
             )
+    for row in plan["without_common_unit"]:
+        places = "; ".join(f"{name}: {', '.join(units)}" for name, units in row["units"].items())
+        console.print(
+            f"{row['name']}: no unit suits all targets, {row['unit']} taken ({places})",
+            markup=False,
+        )
     for kind, count in plan["counts"].items():
         parts = ", ".join(f"{number} {certainty}" for certainty, number in count.items())
         console.print(f"{kind}: {parts}", markup=False)
@@ -456,14 +470,15 @@ def solve_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run\n\n"
-        "  rebrew layout apply Units/bio/bio.c --units units.tsv --json\n\n"
-        "Exit 1 and no change when a function that matched would not match any more. The build "
-        "lists under mentions still need the new file."
+        "  rebrew layout apply --all-units --units units.tsv --json\n\n"
+        "A unit in which a function that matched would not match any more is left out, and the "
+        "exit code is 1. The build lists under mentions still need the new files."
     ),
 )
 def apply_cmd(
-    unit: str = typer.Argument(..., help="Unit of the plan"),
-    units: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
+    units: list[str] | None = typer.Argument(None, metavar="UNIT...", help="Units of the plan"),
+    all_units: bool = typer.Option(False, "--all-units", help="Every unit with a source file"),
+    table: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
     pins: Path | None = typer.Option(None, "--pins", help=_PINS_HELP),
     objects: list[str] | None = typer.Option(None, "--objects", help=_OBJECTS_HELP),
     allow_lost: bool = typer.Option(
@@ -474,34 +489,57 @@ def apply_cmd(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Merge the files of one unit, move its variables there and compare every function."""
+    """Merge the files of units, move their variables there and compare every function."""
     cfg = require_config(target=target, json_mode=json_output)
+    if bool(units) == all_units:
+        error_exit("name the units or pass --all-units", json_mode=json_output)
     try:
-        targets, natives = _read_plan_inputs(cfg, units, pins, objects)
+        targets, natives = _read_plan_inputs(cfg, table, pins, objects)
         with _step("plan"):
             plan = Plan(targets)
         configs = {name: load_config(root=cfg.root, target=name) for name in cfg.all_targets}
         applier = Applier(plan, configs, natives)
-        with _step("merge"):
-            change = applier.change(unit)
+        chosen = list(dict.fromkeys(units or applier.units()))
+        workers = jobs or cfg.default_jobs
         with (
-            _step("compare"),
+            _step("merge and compare"),
             tempfile.TemporaryDirectory(prefix="rebrew-layout-") as folder,
             batch_override_scope(),
+            batch_image_admission(),
+            warm_session_scope(workers=workers),
+            include_cache_scope(),
         ):
-            result = applier.compare(change, Path(folder), jobs or cfg.default_jobs)
-        broken = result["failed"] or change.bodies
-        write = not dry_run and not broken and (allow_lost or not result["lost"])
-        counts = applier.write(change) if write else {}
+            result = applier.run(chosen, Path(folder), workers, allow_lost=allow_lost)
+        write = not dry_run and any(outcome.applied for outcome in result)
+        with _step("write"):
+            counts = applier.write() if write else {}
     except _FAILURES as exc:
         error_exit(str(exc), json_mode=json_output)
     payload = {
-        "unit": unit,
-        "file": change.path,
         "written": write,
+        "units": [_outcome(outcome) for outcome in result],
         "files": {
-            path: "removed" if text is None else "changed" for path, text in change.files.items()
+            path: "removed" if text is None else "changed"
+            for path, text in applier.reader.texts.items()
         },
+        **counts,
+        "mentions": applier.mentions(),
+    }
+    if json_output:
+        json_print(payload)
+    else:
+        _print_outcomes(payload)
+    if any(row["error"] or row["lost"] or not row["applied"] for row in payload["units"]):
+        raise typer.Exit(code=EXIT_MISMATCH)
+
+
+def _outcome(outcome: Outcome) -> dict[str, Any]:
+    change = outcome.change
+    return {
+        "unit": outcome.unit,
+        "file": change.path,
+        "applied": outcome.applied,
+        "error": outcome.error,
         "functions": [name for name, _file, _places in change.moved],
         "variables": [{"name": name, "from": file} for name, file in change.variables],
         "notes": [asdict(note) for note in change.notes],
@@ -509,39 +547,39 @@ def apply_cmd(
             {"name": function.name, "file": function.path, "targets": sorted(function.targets)}
             for function in change.bodies
         ],
-        **result,
-        **counts,
-        "mentions": applier.mentions(change),
+        "compared": outcome.compared,
+        "equal": outcome.equal,
+        "gained": outcome.gained,
+        "lost": outcome.lost,
+        "failed": outcome.failed,
+        "layout": outcome.layout,
     }
-    if json_output:
-        json_print(payload)
-    else:
-        _print_change(payload)
-    if broken or result["lost"]:
-        raise typer.Exit(code=EXIT_MISMATCH)
 
 
-def _print_change(payload: Mapping[str, Any]) -> None:
-    for note in payload["notes"]:
-        console.print(f"{note['kind']} {note['name']}: {note['text']}", markup=False)
-    for row in payload["without_body"]:
-        names = ", ".join(row["targets"])
-        console.print(f"no body for {names}: {row['name']} of {row['file']}", markup=False)
-    for row in payload["failed"]:
-        console.print(f"{row['target']}: {row['file']}: {row['error']}", markup=False)
-    for row in payload["lost"]:
-        console.print(f"{row['target']} {row['va']} {row['name']}: match lost", markup=False)
-    for row in payload["layout"]:
-        console.print(f"{row['target']}: {row['findings']} layout finding(s)", markup=False)
+def _print_outcomes(payload: Mapping[str, Any]) -> None:
+    for unit in payload["units"]:
+        for note in unit["notes"]:
+            console.print(f"{note['kind']} {note['name']}: {note['text']}", markup=False)
+        for row in unit["without_body"]:
+            names = ", ".join(row["targets"])
+            console.print(f"no body for {names}: {row['name']} of {row['file']}", markup=False)
+        for row in unit["failed"]:
+            console.print(f"{row['target']}: {row['file']}: {row['error']}", markup=False)
+        for row in unit["lost"]:
+            console.print(f"{row['target']} {row['va']} {row['name']}: match lost", markup=False)
+        for row in unit["layout"]:
+            console.print(f"{row['target']}: {row['findings']} layout finding(s)", markup=False)
+        state = unit["error"] or (
+            f"{len(unit['functions'])} functions and {len(unit['variables'])} variables moved, "
+            f"{unit['equal']} of {unit['compared']} compared functions match"
+        )
+        out = "" if unit["applied"] else "; left out"
+        console.print(f"{unit['unit']}: {state}{out}", markup=False)
     for path in payload["mentions"]:
         console.print(f"{path} still names a removed file", markup=False)
+    count = sum(unit["applied"] for unit in payload["units"])
     state = "written" if payload["written"] else "nothing written"
-    console.print(
-        f"{payload['file']}: {len(payload['functions'])} functions and "
-        f"{len(payload['variables'])} variables moved, {payload['equal']} of "
-        f"{payload['compared']} compared functions match; {state}",
-        markup=False,
-    )
+    console.print(f"{count} of {len(payload['units'])} units; {state}", markup=False)
 
 
 def main_entry() -> None:

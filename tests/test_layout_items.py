@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.layout.c_items import Item, SourceReader, identifiers, strip_comments
+from rebrew.layout.c_items import Item, SourceReader, identifiers, squeeze, strip_comments
 from rebrew.layout.merge import rename_word
 from rebrew.layout.values import c_string, element_size, initial_value
 
@@ -127,6 +127,8 @@ def test_words_in_strings_and_comments_are_no_names() -> None:
     assert identifiers(text) == {"call", "one", "four"}
     assert "three" not in strip_comments(text)
     assert rename_word('one("one", p->one, one)', "one", "two") == 'two("one", p->one, two)'
+    assert rename_word("n + 'n'; // n", "n", "count") == "count + 'n'; // n"
+    assert squeeze('f( "a  b" ,  "" , \' \' ) /* x */ ;') == 'f("a  b","",\' \');'
 
 
 @pytest.mark.parametrize(

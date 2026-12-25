@@ -5786,7 +5786,7 @@ Predict where the linker places code and data, and list what differs from the ta
 | `rebrew layout predict` | List every place where the link of the present objects leaves the native layout. |
 | `rebrew layout check` | Compare single objects with the blocks they have in the native image. |
 | `rebrew layout solve` | Plan the source edits that lead to the native layout, without a compile or a link. |
-| `rebrew layout apply` | Merge the files of one unit, move its variables there and compare every function. |
+| `rebrew layout apply` | Merge the files of units, move their variables there and compare every function. |
 
 The model follows CL and LINK of MSVC 6:
 
@@ -5892,24 +5892,29 @@ Several targets are solved together: a variable gets one unit that suits all of 
 
 `certainty` is `forced` (the images allow one answer), `tied` (`choices` lists the units that fit; settle it with `--pins`) or `free` (the images leave the content open).
 
-JSON: `targets` (`target`, `units`, `problems`, `contradicted_starts`), `counts`, `units`, `items`, `total`, `offset`, `limit`, `truncated`.
+A variable that no unit suits in all targets goes to the unit most of its users are in; `without_common_unit` lists it with the units each target allows.
+
+JSON: `targets` (`target`, `units`, `problems`, `contradicted_starts`), `without_common_unit` (`name`, `unit`, `units`), `counts`, `units`, `items`, `total`, `offset`, `limit`, `truncated`.
 
 ### `rebrew layout apply`
 
-`rebrew layout apply [OPTIONS] UNIT`
+`rebrew layout apply [OPTIONS] [UNIT…]`
 
-Merge the files of one unit, move its variables there and compare every function. Functions follow the native order. Where two files declare one name differently, each function keeps what its file saw: by a cast at the call, a macro around the functions of the file, or a new name for a type. Text of one target stays behind that target's condition.
+Merge the files of units, move their variables there and compare every function. Functions follow the native order. Where two files declare one name differently, each function keeps what its file saw: by a cast at the call, a macro around the functions of the file, or a new name for a type. Text of one target stays behind that target's condition.
 
-The merged source is compiled for every target that has a function in it. Nothing is written when it does not compile, when a function has no body, or when a function that matched would not match any more; then the exit code is 1. A change that is written also moves the function and data rows of all targets.
+Every changed source is compiled for the targets that have a function or variable in it. A unit is left out when a source does not compile, when a function has no body, or when a function that matched would not match any more; then the exit code is 1. A function also counts as lost when one of its operands names another symbol than the native code and did not before. One declaration must define one variable: `int a, b;` is refused. One transaction writes the sources of all other units and moves the function and data rows of all targets.
+
+Several units give the same result as one command for each, in the order given; `--all-units` takes the order of the plan. One command is much faster: units merge and compile in parallel, and the rows are written once.
 
 ```bash
 rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run
-rebrew layout apply Units/bio/bio.c --units units.tsv --json
+rebrew layout apply --all-units --units units.tsv --json
 ```
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `UNIT` | str | required | Unit of the plan |
+| `UNIT` | str | none | Units of the plan |
+| `--all-units` | flag | `False` | Every unit with a source file |
 | `--units` | path | units derived from the selected target | Unit table; covers all its targets |
 | `--pins` | path | none | Table with the columns `name` and `unit` that settles tied variables |
 | `--objects` | text | the CMake link of each `raw_link` | `TARGET=FILE` object list of one target; repeatable |
@@ -5917,7 +5922,7 @@ rebrew layout apply Units/bio/bio.c --units units.tsv --json
 | `--jobs` / `-j` | int | `project.jobs`, or 4 | Parallel jobs |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
-JSON: `unit`, `file`, `written`, `files`, `functions`, `variables`, `notes` (`kind`, `name`, `text`), `without_body`, `compared`, `equal`, `gained`, `lost` (`file`, `target`, `va`, `name`, `was`), `failed`, `layout`, `function_rows`, `data_rows`, `mentions`. `mentions` lists project files, such as build lists, that still name a removed source.
+JSON: `written`, `units` (`unit`, `file`, `applied`, `error`, `functions`, `variables`, `notes` (`kind`, `name`, `text`), `without_body`, `compared`, `equal`, `gained`, `lost` (`file`, `target`, `va`, `name`, `was`), `failed`, `layout`), `files`, `function_rows`, `data_rows`, `mentions`. `mentions` lists project files, such as build lists, that still name a removed source.
 
 Register allocation can depend on unrelated text of the file, so a merge can lose a few functions whose own text is right. `lost` is the list to work on.
 

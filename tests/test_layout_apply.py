@@ -10,14 +10,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from layout_util import Linked, Symbol, coff, link
+from layout_util import DATA, Linked, Section, Symbol, coff, link
 from source_util import write_store_fixture
 from test_layout_compare import TWO, UNITS, load, plan, source
 
 import rebrew.layout.apply as apply_module
-from rebrew.layout.apply import Applier
+from rebrew.layout.apply import Applier, Outcome
 from rebrew.layout.project import Native
-from rebrew.metadata.coordinated import coordinated_inputs
 lazy from rebrew.config import ProjectConfig
 
 NAMES = [
@@ -25,6 +24,7 @@ NAMES = [
 ]
 #: The unit one.c has two files: the first reader stands alone.
 ALONE = NAMES[0]
+OTHER = "_get_two_data0"
 STORES = ("rebrew-functions.toml", "rebrew-data.toml")
 
 
@@ -48,24 +48,57 @@ class Project:
     def rows(self, store: str) -> dict[str, Any]:
         return tomllib.loads((self.root / store).read_text(encoding="utf-8"))
 
-    def compare(self) -> dict[str, Any]:
+    def read_again(self) -> None:
+        """Take sources the test wrote into account."""
+        old = self.applier
+        self.applier = Applier(old.plan, old.configs, old.natives)
+
+    def data_rows(self) -> list[dict[str, Any]]:
+        rows = self.rows("rebrew-data.toml").values()
+        return [row for row in rows if isinstance(row, dict)]
+
+    def run(self, *units: str, jobs: int = 1) -> list[Outcome]:
         folder = self.root / "built"
         folder.mkdir(exist_ok=True)
-        return self.applier.compare(self.applier.change("one.c"), folder, 1)
+        return self.applier.run(units or ["one.c"], folder, jobs)
+
+    def write(self) -> dict[str, int]:
+        self.applier.accept(self.applier.change("one.c"))
+        return self.applier.write()
 
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
+    return build(tmp_path, monkeypatch, {ALONE: "src/a.c"}, {"one_data0": "src/a.c"})
+
+
+@pytest.fixture
+def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
+    """Both units have two files, and one more file defines a variable of each."""
+    rows = dict.fromkeys(("one_data0", "two_data0"), "src/values.c")
+    result = build(tmp_path, monkeypatch, {ALONE: "src/a.c", OTHER: "src/b.c"}, rows)
+    values = "int one_data0 = 5;\nint two_data0 = 7;\n"
+    (tmp_path / "src/values.c").write_text(values, encoding="utf-8")
+    return result
+
+
+def build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: dict[str, str], rows: dict[str, str]
+) -> Project:
+    """A project of two units.
+
+    *split* gives functions a file of their own, *rows* gives the data rows of variables a file.
+    """
     one = source("one")
     native = link({"one.c.obj": one, "two.c.obj": TWO})
     functions = [
-        replace(row, file="src/a.c" if row.symbol == ALONE else f"src/{row.file}")
-        for row in native.functions
+        replace(row, file=split.get(row.symbol, f"src/{row.file}")) for row in native.functions
     ]
     (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
     (tmp_path / "src").mkdir()
-    (tmp_path / "src/a.c").write_text(text([ALONE]), encoding="utf-8")
-    (tmp_path / "src/one.c").write_text(text(NAMES[1:]), encoding="utf-8")
+    for file in sorted({row.file for row in functions}):
+        names = [row.symbol for row in functions if row.file == file]
+        (tmp_path / file).write_text(text(names), encoding="utf-8")
     lines = ["format = 3"]
     for row in functions:
         lines += [f'["M.0x{row.va:x}"]', f'name = "{row.name}"', f'symbol = "{row.symbol}"']
@@ -74,7 +107,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
     data = ["format = 2"]
     for variable in native.variables:
         data += [f'["M.0x{variable.va:x}"]', f'name = "{variable.name}"', "size = 4"]
-        data += ['file = "src/a.c"'] * (variable.name == "one_data0")
+        if variable.name in rows:
+            data.append(f'file = "{rows[variable.name]}"')
     write_store_fixture(tmp_path / "rebrew-data.toml", "\n".join(data) + "\n")
     cfg = cast(
         "ProjectConfig",
@@ -89,14 +123,21 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
         ),
     )
     parts = {
-        "src/a.c.obj": coff([load("_one_data0")], [Symbol(ALONE, 1, function=True)]),
+        **{
+            f"{file}.obj": coff(
+                [load(symbol.removeprefix("_get"))], [Symbol(symbol, 1, function=True)]
+            )
+            for symbol, file in split.items()
+        },
         "src/one.c.obj": one,
         "src/two.c.obj": TWO,
     }
     solved = plan(Linked(native.image, functions, native.variables), parts, UNITS)
     monkeypatch.setattr(apply_module, "include_folders", lambda *_: [tmp_path / "src"])
     image = Native(native.image, functions, native.variables, opt_ref=False)
-    result = Project(tmp_path, Applier(solved, {"T": cfg}, {"T": image}), {"src/one.c": one})
+    values = coff([Section(".data", bytes(4), DATA)], [Symbol("_value", 1)])
+    built = {"src/one.c": one, "src/two.c": TWO, "src/values.c": values}
+    result = Project(tmp_path, Applier(solved, {"T": cfg}, {"T": image}), built)
 
     def compile_text(_cfg: object, _text: str, path: str, folder: Path) -> Path:
         if path not in result.built:
@@ -128,6 +169,7 @@ class TestChange:
 
     def test_a_file_that_others_include_stays(self, project: Project) -> None:
         (project.root / "src/other.c").write_text('#include "a.c"\n', encoding="utf-8")
+        project.read_again()
         change = project.applier.change("one.c")
         assert "src/a.c" not in change.files
         note = next(note for note in change.notes if note.kind == "include")
@@ -135,6 +177,7 @@ class TestChange:
 
     def test_a_file_that_stays_loses_the_moved_addresses(self, project: Project) -> None:
         (project.root / "src/other.c").write_text('#include "a.c"\n', encoding="utf-8")
+        project.read_again()
         file = project.root / "src/a.c"
         plain = text([ALONE]) + "\nint stays(void)\n{\n\treturn 0;\n}\n"
         marked = plain.replace("int get_", "/* ADDRESS: M 0x401000 */\nint get_")
@@ -143,7 +186,7 @@ class TestChange:
         change = project.applier.change("one.c")
         assert change.files["src/a.c"] == marked.replace("/* ADDRESS: M 0x401000 */\n", "")
         # Only its includers compile it: there is no object for it here.
-        assert project.compare()["failed"] == []
+        assert project.run()[0].failed == []
 
     def test_a_file_with_other_functions_keeps_them(self, project: Project) -> None:
         more = text([ALONE]) + "\nint stays(void)\n{\n\treturn 0;\n}\n"
@@ -155,41 +198,126 @@ class TestChange:
 
     @pytest.mark.parametrize("other", ["", "int two_data0 = 7;\n"])
     def test_a_data_file_keeps_the_variables_of_other_units(
-        self, project: Project, other: str
+        self, pair: Project, other: str
     ) -> None:
-        file = project.root / "src/values.c"
-        file.write_text(f"int one_data0 = 5;\n{other}", encoding="utf-8")
-        store = project.root / "rebrew-data.toml"
-        rows = store.read_text(encoding="utf-8").replace("src/a.c", "src/values.c")
-        write_store_fixture(store, rows)
-        change = project.applier.change("one.c")
+        (pair.root / "src/values.c").write_text(f"int one_data0 = 5;\n{other}", encoding="utf-8")
+        change = pair.applier.change("one.c")
         assert "int one_data0 = 5;" in (change.files["src/one.c"] or "")
         assert change.files["src/values.c"] == (other or None)
 
+    def test_a_declaration_of_several_variables_is_refused(self, pair: Project) -> None:
+        source = "int one_data0 = 5, two_data0 = 7;\n"
+        (pair.root / "src/values.c").write_text(source, encoding="utf-8")
+        with pytest.raises(ValueError, match=r"values\.c: .* one_data0, two_data0"):
+            pair.applier.change("one.c")
 
-class TestCompare:
+    def test_a_file_that_changed_since_it_was_read_is_refused(self, project: Project) -> None:
+        project.applier.reader.items("src/a.c")
+        with (project.root / "src/a.c").open("a", encoding="utf-8") as stream:
+            stream.write("int more;\n")
+        with pytest.raises(ValueError, match=r"src/a\.c changed after it was read"):
+            project.applier.change("one.c")
+
+    def test_a_file_declares_what_it_still_uses(self, pair: Project) -> None:
+        # The header has the declaration for another target only.
+        header = "#ifdef GOLD\nextern int one_data0;\n#endif\n"
+        (pair.root / "src/values.h").write_text(header, encoding="utf-8")
+        text = '#include "values.h"\n\nint one_data0 = 5;\nint* two_data0 = &one_data0;\n'
+        (pair.root / "src/values.c").write_text(text, encoding="utf-8")
+        old = pair.applier
+        gold = SimpleNamespace(**{**vars(old.configs["T"]), "module": "G", "defines": ["GOLD"]})
+        configs = {**old.configs, "G": cast("ProjectConfig", gold)}
+        change = Applier(old.plan, configs, old.natives).change("one.c")
+        assert change.files["src/values.c"] == text.replace(
+            "int one_data0 = 5;\n", "extern int one_data0;\n"
+        )
+
+
+class TestRun:
     def test_equal_code_loses_nothing(self, project: Project) -> None:
-        result = project.compare()
-        assert (result["compared"], result["equal"]) == (len(NAMES), len(NAMES))
-        assert (result["lost"], result["failed"]) == ([], [])
+        [result] = project.run()
+        assert (result.compared, result.equal, result.applied) == (len(NAMES), len(NAMES), True)
+        assert (result.lost, result.failed) == ([], [])
 
     def test_changed_code_is_lost(self, project: Project) -> None:
         # Another opcode in the first reader.
         project.built["src/one.c"] = project.built["src/one.c"].replace(b"\xa1", b"\xa3", 1)
-        lost = project.compare()["lost"]
-        assert [(row["name"], row["was"]) for row in lost] == [(ALONE[1:], "src/a.c")]
+        [result] = project.run()
+        assert [(row["name"], row["was"]) for row in result.lost] == [(ALONE[1:], "src/a.c")]
+        assert not result.applied
+
+    def test_code_that_names_another_variable_is_lost(self, project: Project) -> None:
+        project.built["src/one.c"] = source("one", swap=("_one_data0", "_one_data1"))
+        [result] = project.run()
+        assert [row["name"] for row in result.lost] == ["get_one_data0"]
+
+    def test_a_data_file_must_still_compile(self, pair: Project) -> None:
+        del pair.built["src/values.c"]
+        [result] = pair.run("one.c")
+        assert [row["file"] for row in result.failed] == ["src/values.c"]
+        assert not result.applied
 
     def test_a_compile_error_is_reported(self, project: Project) -> None:
         project.built.clear()
-        result = project.compare()
-        assert [row["error"] for row in result["failed"]] == ["src/one.c: error C2065"]
-        assert len(result["lost"]) == len(NAMES)
+        [result] = project.run()
+        assert [row["error"] for row in result.failed] == ["src/one.c: error C2065"]
+        assert len(result.lost) == len(NAMES)
+
+    @pytest.mark.parametrize("jobs", [1, 2])
+    def test_units_follow_each_other(self, pair: Project, jobs: int) -> None:
+        assert [outcome.applied for outcome in pair.run("one.c", "two.c", jobs=jobs)] == [
+            True,
+            True,
+        ]
+        texts = pair.applier.reader.texts
+        gone = {path for path, content in texts.items() if content is None}
+        assert gone == {"src/a.c", "src/b.c", "src/values.c"}
+        assert b"int one_data0 = 5;" in (texts["src/one.c"] or b"")
+        assert b"int two_data0 = 7;" in (texts["src/two.c"] or b"")
+        assert pair.applier.write() == {"function_rows": 2, "data_rows": 2}
+
+    def test_a_unit_with_a_loss_is_left_out(self, pair: Project) -> None:
+        pair.built["src/one.c"] = pair.built["src/one.c"].replace(b"\xa1", b"\xa3", 1)
+        assert [outcome.applied for outcome in pair.run("one.c", "two.c")] == [False, True]
+        texts = pair.applier.reader.texts
+        assert texts.keys() == {"src/b.c", "src/two.c", "src/values.c"}
+        assert texts["src/values.c"] == b"int one_data0 = 5;\n"
+        assert pair.applier.write() == {"function_rows": 1, "data_rows": 1}
+        assert (pair.root / "src/a.c").is_file()
+
+    def test_a_later_unit_takes_a_variable_from_an_earlier_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = build(
+            tmp_path, monkeypatch, {ALONE: "src/a.c", OTHER: "src/b.c"}, {"two_data0": "src/a.c"}
+        )
+        with (tmp_path / "src/a.c").open("a", encoding="utf-8") as stream:
+            stream.write("int two_data0 = 7;\n")
+        first, second = project.run("one.c", "two.c")
+        assert "int two_data0 = 7;" in (first.change.files["src/one.c"] or "")
+        assert second.change.variables == [("two_data0", "src/one.c")]
+        texts = project.applier.reader.texts
+        assert b"int two_data0" not in (texts["src/one.c"] or b"")
+        assert b"int two_data0 = 7;" in (texts["src/two.c"] or b"")
+        project.applier.write()
+        files = [row.get("file") for row in project.data_rows()]
+        assert set(files) == {None, "src/two.c"}
 
 
 class TestWrite:
+    def test_rows_that_changed_since_they_were_read_stay(self, project: Project) -> None:
+        store = project.root / "rebrew-functions.toml"
+        with store.open("a", encoding="utf-8") as stream:
+            stream.write('\n["M.0x1"]\nname = "x"\n')
+        kept = store.read_bytes()
+        with pytest.raises(ValueError, match="changed"):
+            project.write()
+        assert store.read_bytes() == kept
+        assert (project.root / "src/a.c").is_file()
+
     def test_files_and_rows_move_together(self, project: Project) -> None:
         change = project.applier.change("one.c")
-        assert project.applier.write(change) == {"function_rows": 1, "data_rows": 1}
+        assert project.write() == {"function_rows": 1, "data_rows": 1}
         assert not (project.root / "src/a.c").exists()
         assert (project.root / "src/one.c").read_text(encoding="utf-8") == change.files["src/one.c"]
         functions = project.rows("rebrew-functions.toml")
@@ -201,17 +329,12 @@ class TestWrite:
             row for row in functions.values() if isinstance(row, dict) and "moved_from" in row
         )
         assert (moved["name"], moved["moved_from"]) == (ALONE[1:], "src/a.c")
-        files = [
-            row.get("file")
-            for row in project.rows("rebrew-data.toml").values()
-            if isinstance(row, dict)
-        ]
+        files = [row.get("file") for row in project.data_rows()]
         assert set(files) == {None, "src/one.c"}
 
     def test_the_sources_come_back_when_a_row_cannot_move(
         self, project: Project, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        change = project.applier.change("one.c")
         names = ("src/a.c", "src/one.c", "rebrew-functions.toml", "rebrew-data.toml")
         before = {name: (project.root / name).read_bytes() for name in names}
 
@@ -220,14 +343,14 @@ class TestWrite:
 
         monkeypatch.setattr(apply_module, "plan_rehoming", refuse)
         with pytest.raises(ValueError, match="no row"):
-            project.applier.write(change)
+            project.write()
         assert {name: (project.root / name).read_bytes() for name in names} == before
 
     def test_a_source_edited_in_the_meantime_stays(self, project: Project) -> None:
-        change = project.applier.change("one.c")
+        project.applier.accept(project.applier.change("one.c"))
         (project.root / "src/a.c").write_text("/* edited */\n", encoding="utf-8")
         with pytest.raises(ValueError, match="inputs changed"):
-            project.applier.write(change)
+            project.applier.write()
         assert (project.root / "src/a.c").read_text(encoding="utf-8") == "/* edited */\n"
 
     def test_no_row_moves_when_the_last_store_refuses(
@@ -239,25 +362,28 @@ class TestWrite:
         before = {store: project.rows(store) for store in STORES}
         monkeypatch.setattr("rebrew.metadata.data.set_data_fields_batch", refuse)
         with pytest.raises(ValueError, match="no"):
-            project.applier.write(project.applier.change("one.c"))
+            project.write()
         assert {store: project.rows(store) for store in STORES} == before
         assert (project.root / "src/a.c").is_file()
 
     def test_a_new_file_goes_away_again(
         self, project: Project, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        change = project.applier.change("one.c")
-        change.path = "src/new/unit.c"
-        change.files = {"src/new/unit.c": "int x;\n"}
-        change.inputs = coordinated_inputs(project.root, [project.root / change.path])
-        with pytest.raises(ValueError, match="does not define"):
-            project.applier.write(change)
+        applier = project.applier
+        monkeypatch.setattr(applier, "unit_path", lambda _unit: "src/new/unit.c")
+
+        def refuse(*_args: object, **_options: object) -> None:
+            raise ValueError("no row")
+
+        monkeypatch.setattr(apply_module, "plan_rehoming", refuse)
+        with pytest.raises(ValueError, match="no row"):
+            project.write()
         assert not (project.root / "src/new/unit.c").exists()
 
     def test_build_lists_that_name_a_removed_file(self, project: Project) -> None:
         (project.root / "CMakeLists.txt").write_text("add_library(x src/a.c)\n", encoding="utf-8")
-        change = project.applier.change("one.c")
-        assert project.applier.mentions(change) == []
+        project.applier.accept(project.applier.change("one.c"))
+        assert project.applier.mentions() == []
         for command in (["init", "-q"], ["add", "CMakeLists.txt", "src"]):
             subprocess.run(["git", *command], cwd=project.root, check=True, timeout=30)
-        assert project.applier.mentions(change) == ["CMakeLists.txt"]
+        assert project.applier.mentions() == ["CMakeLists.txt"]

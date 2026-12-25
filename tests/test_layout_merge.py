@@ -9,8 +9,8 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.layout.c_items import SourceReader
-from rebrew.layout.merge import Conditions, Definition, Function, UnitMerge
+from rebrew.layout.c_items import Item, Signature, SourceReader
+from rebrew.layout.merge import Conditions, Definition, Function, UnitMerge, _renamed
 
 DEFINES = {"A": {"ALPHA": "1"}, "B": {"BETA": "1"}, "S": {"SERVER": "1"}}
 ALL = frozenset(DEFINES)
@@ -165,6 +165,12 @@ class TestCalls:
             tmp_path, {"src/a.c": one, "src/b.c": two}, [("one", "src/a.c"), ("two", "src/b.c")]
         )
         assert "((void(__stdcall*)(float, int)) Beep)(1.0f, 2);" in text
+
+    def test_a_renamed_type_keeps_the_calling_convention(self) -> None:
+        sig = Signature("f", "Old*", ("Old",), "__stdcall")
+        item = Item("func", "f", "Old* __stdcall f(Old a)", frozenset("A"), sig=sig)
+        found = _renamed(item, {"Old": "New"}).sig
+        assert found == Signature("f", "New*", ("New",), "__stdcall")
 
     def test_a_call_without_a_prototype_stays_one(self, tmp_path: Path) -> None:
         files = {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import itertools
 import re
 from dataclasses import dataclass, field, replace
@@ -15,8 +16,9 @@ from rebrew.c_syntax.conditionals import compiled_view, conditional_regions
 from rebrew.c_syntax.parser import parse_c_source
 from rebrew.source.layout import mask_for_parse
 
-_TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*', re.DOTALL)
-_TOKENS_B = re.compile(_TOKENS.pattern.encode(), re.DOTALL)
+#: Literals and comments.
+TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*', re.DOTALL)
+_TOKENS_B = re.compile(TOKENS.pattern.encode(), re.DOTALL)
 _LEADING = re.compile(rb"(?:__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\)|\w+|\s+)+")
 _CONVENTION = re.compile(r"\b(?:__stdcall|__fastcall|WINAPI|CALLBACK)\b")
 _WORD = re.compile(r"\b[A-Za-z_]\w*")
@@ -75,7 +77,7 @@ class Item:
     pack: str = ""
     #: Type of a variable, with the dimensions of an array behind it.
     type: str = ""
-    #: Functions a piece of raw text defines.
+    #: Functions a piece of raw text defines, or every variable of one definition.
     inside: tuple[str, ...] = ()
 
     @property
@@ -106,20 +108,23 @@ class Item:
 
 def strip_comments(text: str) -> str:
     """Put a blank in place of each comment; a ``/*`` inside a string is text."""
-    return _TOKENS.sub(lambda match: " " if match[0][0] == "/" else match[0], text)
+    return TOKENS.sub(lambda match: " " if match[0][0] == "/" else match[0], text)
 
 
 @functools.cache
 def squeeze(text: str) -> str:
     """Text without comments and layout, for comparison."""
-    text = re.sub(r"\s+", " ", strip_comments(text)).strip()
-    return re.sub(r" ?([^\w\s\"']) ?", r"\1", text)
+    text = strip_comments(text)
+    literals = iter(TOKENS.findall(text))
+    text = re.sub(r"\s+", " ", TOKENS.sub('""', text)).strip()
+    text = re.sub(r" ?([^\w\s\"']) ?", r"\1", text)
+    return re.sub(r'""', lambda _: next(literals), text)
 
 
 @functools.cache
 def identifiers(text: str) -> frozenset[str]:
     """Names in *text* outside comments and literals."""
-    return frozenset(_WORD.findall(_TOKENS.sub(" ", text)))
+    return frozenset(_WORD.findall(TOKENS.sub(" ", text)))
 
 
 def parse_tree(source: bytes) -> Any:
@@ -350,6 +355,8 @@ class _Reader:
                 node,
                 type=tag + variable_type(node, declarators[0]),
             )
+            if len(declarators) > 1:
+                self.items[-1].inside = tuple(map(declared_name, declarators))
             return
         base = self.source[node.start_byte : declarators[0].start_byte].decode(**_ENCODING)
         for declarator in declarators:
@@ -399,7 +406,11 @@ class SourceReader:
         self._defines = {target: dict(macros) for target, macros in defines.items()}
         names = {name for macros in defines.values() for name in macros} | _OTHER_COMPILERS
         self._undefined = {target: names - set(macros) for target, macros in defines.items()}
-        self._items: dict[tuple[str, frozenset[str]], list[Item]] = {}
+        #: Files that differ from the disk; None for a removed one.
+        self.texts: dict[str, bytes | None] = {}
+        #: SHA-256 of every file as it was read from disk.
+        self.digests: dict[str, str] = {}
+        self._items: dict[tuple[str, frozenset[str], bytes | None], list[Item]] = {}
         self._switches: dict[str, frozenset[str]] = {}
         self._names: dict[str, frozenset[str]] = {}
         self._system: dict[str, list[Item]] = {}
@@ -412,9 +423,42 @@ class SourceReader:
 
         *on* names switches of a header that its includer defines.
         """
-        if (path, on) not in self._items:
-            self._items[path, on] = self.parse(path, (self.root / path).read_bytes(), on)
-        return self._items[path, on]
+        key = (path, on, self.texts.get(path))
+        if key not in self._items:
+            self._items[key] = self.parse(path, self.read(path), on)
+        return self._items[key]
+
+    def read(self, path: str) -> bytes:
+        """Text of the file *path* below the root."""
+        text = self.texts.get(path)
+        if text is None:
+            text = (self.root / path).read_bytes()
+            self.digests[path] = hashlib.sha256(text).hexdigest()
+        return text
+
+    def exists(self, path: str) -> bool:
+        """Whether the project has the file *path*."""
+        return self.texts[path] is not None if path in self.texts else (self.root / path).is_file()
+
+    def put(self, path: str, text: bytes | None) -> None:
+        """Give the file *path* a new text without writing it; None removes the file."""
+        if self.exists(path) != (text is not None):
+            self._resolved.clear()
+            self._includes.clear()
+        self.texts[path] = text
+        self._forget(path)
+
+    def reset(self) -> None:
+        """Take every file as it is on disk."""
+        self._resolved.clear()
+        self._includes.clear()
+        for path in self.texts:
+            self._forget(path)
+        self.texts.clear()
+
+    def _forget(self, path: str) -> None:
+        for cache in (self._names, self._system, self._index, self._includes):
+            cache.pop(path, None)
 
     @functools.cached_property
     def _header_macros(self) -> frozenset[str]:
@@ -526,7 +570,11 @@ class SourceReader:
             if path.is_file():
                 path = path.resolve()
                 root = self.root.resolve()
-                return path.relative_to(root).as_posix() if path.is_relative_to(root) else None
+                if not path.is_relative_to(root):
+                    return None
+                found = path.relative_to(root).as_posix()
+                if self.texts.get(found, b"") is not None:
+                    return found
         return None
 
 
@@ -584,7 +632,9 @@ def _whole_conditionals(
 ) -> tuple[int, int]:
     """Extend a span over every conditional it holds only a part of."""
     for region in regions:
-        inside = sum(start <= at < end for at, _stop in region)
-        if 0 < inside < len(region):
+        first, last = region[0][0], region[-1][0]
+        if last < start or first >= end or (start <= first and last < end):
+            continue  # nearly all: the span has no part of it, or the whole
+        if any(start <= at < end for at, _stop in region):
             start, end = min(start, region[0][0]), max(end, region[-1][1])
     return start, end

@@ -1,21 +1,22 @@
-"""Carry out the plan for one unit: merge its files, move its variables, compile and compare.
+"""Carry out the plan for some units: merge their files, move their variables, compile and compare.
 
-Nothing is written before the new sources compile for every target. A function that matched
-before and does not match behind the change stops the write, so the tree never loses a match
+Nothing is written before the new sources compile for every target. A unit is left out when a
+function that matched before would not match behind its change, so the tree never loses a match
 without a decision.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import re
 import struct
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from concurrent.futures import Future
 lazy from typing import Any
 
 from rebrew.compiler.compile import effective_compile_flags, extract_include_dirs
@@ -23,6 +24,7 @@ from rebrew.compiler.overrides import resolve_compile_overrides_cached
 from rebrew.config import ProjectConfig, target_module
 from rebrew.layout.c_items import Item, SourceReader, identifiers
 from rebrew.layout.evidence import Evidence
+from rebrew.layout.forks import fork_map
 from rebrew.layout.link import LinkModel
 from rebrew.layout.merge import Definition, Function, Note, UnitMerge
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
@@ -34,7 +36,7 @@ from rebrew.metadata.data import data_file_index
 from rebrew.metadata.functions import load_metadata
 from rebrew.source.c_rename import c_name_from_symbol
 from rebrew.source.rehoming import plan_rehoming, write_rehomings
-from rebrew.utils import git_text
+from rebrew.utils import context_thread_pool, git_text
 lazy from rebrew.layout.solve import Plan, Variable
 
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
@@ -96,8 +98,45 @@ class Change:
     notes: list[Note] = field(default_factory=list)
     #: Functions without a body for a target that has them.
     bodies: list[Function] = field(default_factory=list)
-    #: State of the files and the metadata the change was worked out from.
-    inputs: dict[str, str | None] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """One new text to compile for one target, with the addresses of its functions."""
+
+    path: str
+    target: str
+    text: str
+    functions: frozenset[int]
+
+
+@dataclass(frozen=True, slots=True)
+class Checked:
+    """What one compiled text shows."""
+
+    #: Compiler message when there is no object.
+    error: str = ""
+    #: Whether each function has its native code.
+    equal: Mapping[int, bool] = field(default_factory=dict)
+    #: Number of layout findings by kind, for a target of the plan.
+    findings: Mapping[str, int] | None = None
+
+
+@dataclass(slots=True)
+class Outcome:
+    """One unit of a run: its change, what the compiler says, and whether it is accepted."""
+
+    unit: str
+    change: Change
+    applied: bool = False
+    #: Why there is no new text.
+    error: str = ""
+    compared: int = 0
+    equal: int = 0
+    gained: int = 0
+    lost: list[dict[str, str]] = field(default_factory=list)
+    failed: list[dict[str, str]] = field(default_factory=list)
+    layout: list[dict[str, Any]] = field(default_factory=list)
 
 
 class Applier:
@@ -111,18 +150,45 @@ class Applier:
         self.configs = dict(configs)
         self.natives = dict(natives)
         self._first = next(iter(self.configs.values()))
+        #: State of the metadata before its rows are read.
+        self._metadata = coordinated_inputs(self._first.metadata_dir, [])
         self.root = self._first.root.resolve()
         self.defines = target_defines(self.configs)
-        self.rows = self._load_rows()
+        self._disk_rows = self._load_rows()
+        #: File and name of every data row by module and address.
+        self._disk_data = {
+            (module, va): (file, str(row.get("name") or ""))
+            for file, rows in data_file_index(self._first.metadata_dir, copy=False).items()
+            for module, va, row in rows
+        }
+        sources = sorted({(self.root / file).parent for file, _name in self._disk_rows})
+        folders = include_folders(self.configs.values(), sources)
+        self.reader = SourceReader(self.root, self.defines, folders)
+        self._disk_includes = self._find_includes(sources)
+        #: State of the files and the metadata before the first change that touches them.
+        self._inputs: dict[str, dict[str, str | None]] = {}
+        self._names: dict[str, dict[int, str]] = {}
+        self._equal = self._matching_rows()
+        self._merged: dict[tuple[Any, ...], tuple[str, list[Note], list[Function]]] = {}
+        self._checked: dict[Task, Checked] = {}
+        #: Address of every symbol with one row, and the operands that already name another one.
+        self._places: dict[str, dict[str, int]] = {}
+        self._wrong: dict[str, set[tuple[int, int]]] = {}
+        self.reset()
+
+    def reset(self) -> None:
+        """Take the project as it is on disk, without any accepted change."""
+        self.reader.reset()
+        self.rows = {key: dict(places) for key, places in self._disk_rows.items()}
         #: Targets of every function by file and name.
         self._functions: dict[str, dict[str, frozenset[str]]] = defaultdict(dict)
         for (file, name), places in self.rows.items():
             self._functions[file][name] = frozenset(places)
-        sources = sorted({(self.root / file).parent for file, _name in self.rows})
-        folders = include_folders(self.configs.values(), sources)
-        self.reader = SourceReader(self.root, self.defines, folders)
-        self._names: dict[str, dict[int, str]] = {}
-        self._equal = self._matching_rows()
+        self._data_files = {key: file for key, (file, _name) in self._disk_data.items()}
+        self._data: dict[str, dict[tuple[str, int], str]] = defaultdict(dict)
+        for key, (file, name) in self._disk_data.items():
+            self._data[file][key] = name
+        self._includes = dict(self._disk_includes)
 
     def _load_rows(self) -> dict[tuple[str, str], dict[str, int]]:
         """Address by target of every function that has a C file."""
@@ -167,15 +233,22 @@ class Applier:
         best = max(folders, key=lambda folder: (known(folder), len(folder.parts)))
         return (best / unit).relative_to(self.root).as_posix()
 
-    def change(self, unit: str) -> Change:
-        """Work out the new sources of *unit* without writing them."""
-        if unit not in self.plan.functions:
-            raise ValueError(f"the plan has no unit {unit}")
-        functions = [
+    def units(self) -> list[str]:
+        """Every unit of the plan with a source file."""
+        return [unit for unit in self.plan.names if self._members(unit)]
+
+    def _members(self, unit: str) -> list[Function]:
+        return [
             Function(name, file, frozenset(self.rows[file, name]))
             for symbol, file in self.plan.functions[unit]
             if (file, name := c_name_from_symbol(symbol)) in self.rows
         ]
+
+    def change(self, unit: str) -> Change:
+        """Work out the new sources of *unit* without writing them."""
+        if unit not in self.plan.functions:
+            raise ValueError(f"the plan has no unit {unit}")
+        functions = self._members(unit)
         if not functions:
             raise ValueError(f"no function of {unit} has a source file")
         path = self.unit_path(unit)
@@ -186,28 +259,17 @@ class Applier:
             edit["unit"] == unit and edit["edit"] in _REWRITES for edit in self.plan.edits
         ):
             return Change(path, {}, [], [])
+        for file in files:
+            self._items(file)
         definitions, variables = self._definitions(unit, files)
-        merge = UnitMerge(
-            self.reader,
-            path,
-            functions,
-            rows={
-                (file, name): targets
-                for file in dict.fromkeys((*files, path))
-                for name, targets in self._functions.get(file, {}).items()
-            },
-            defines=self.defines,
-            variables=definitions,
-        )
-        result = Change(path, {path: merge.run()}, [], variables)
-        result.notes = list(merge.notes)
-        result.bodies = merge.lost
+        text, notes, bodies = self._merge(path, functions, files, definitions)
+        result = Change(path, {path: text}, [], variables, list(notes), bodies)
         taken: dict[str, set[str]] = defaultdict(set)
         for function in functions:
             if function.path != path:
                 taken[function.path].add(function.name)
                 places = self.rows[function.path, function.name]
-                result.moved.append((function.name, function.path, places))
+                result.moved.append((function.name, function.path, dict(places)))
         gone: dict[str, set[str]] = defaultdict(set)
         for name, file in variables:
             gone[file].add(name)
@@ -220,23 +282,103 @@ class Applier:
                 continue
             result.files[file] = self._rest(file, taken[file], gone[file])
         result.notes.sort()
-        result.inputs = coordinated_inputs(self._first.metadata_dir, self._paths(result))
+        for file in sorted(result.files.keys() - self._inputs.keys()):
+            inputs = coordinated_inputs(self._first.metadata_dir, [self.root / file])
+            digest = self.reader.digests.get(file)
+            if digest is not None and digest not in inputs.values():
+                raise ValueError(f"{file} changed after it was read")
+            self._inputs[file] = inputs
         return result
 
-    def _paths(self, change: Change) -> list[Path]:
-        return [self.root / path for path in change.files]
+    def _items(self, path: str) -> list[Item]:
+        """Items of a file; one declaration must not define several variables."""
+        items = self.reader.items(path)
+        for item in items:
+            if item.kind == "data" and len(item.inside) > 1:
+                names = ", ".join(item.inside)
+                raise ValueError(f"{path}: one declaration defines {names}; give each its own")
+        return items
 
-    @functools.cached_property
-    def included(self) -> dict[str, list[str]]:
-        """C files that other sources include as code, with those sources."""
-        folders = {(self.root / file).parent for file in self._functions}
+    def _merge(
+        self,
+        path: str,
+        functions: list[Function],
+        files: Sequence[str],
+        definitions: list[Definition],
+    ) -> tuple[str, list[Note], list[Function]]:
+        """Text of the unit; the same input is merged once.
+
+        Beside its files a merge reads headers, which stay, and what the files of the
+        definitions include and declare, which stays too.
+        """
+        homes = dict.fromkeys((*files, path))
+        key = (
+            path,
+            tuple(functions),
+            tuple((file, self.reader.texts.get(file)) for file in homes),
+            tuple(
+                (one.name, tuple((item.path, item.text, item.targets) for item in one.items))
+                for one in definitions
+            ),
+        )
+        if key not in self._merged:
+            merge = UnitMerge(
+                self.reader,
+                path,
+                functions,
+                rows={
+                    (file, name): targets
+                    for file in homes
+                    for name, targets in self._functions.get(file, {}).items()
+                },
+                defines=self.defines,
+                variables=definitions,
+            )
+            self._merged[key] = (merge.run(), list(merge.notes), merge.lost)
+        return self._merged[key]
+
+    def accept(self, change: Change) -> None:
+        """Make the change part of the state in memory that :meth:`write` writes."""
+        for path, text in change.files.items():
+            source = None if text is None else text.encode(**_ENCODING)
+            self.reader.put(path, source)
+            self._includes.pop(path, None)
+            if found := self._code_includes(path, source or b""):
+                self._includes[path] = found
+        here = self._functions[change.path]
+        for name, file, places in change.moved:
+            del self.rows[file, name], self._functions[file][name]
+            self.rows.setdefault((change.path, name), {}).update(places)
+            here[name] = frozenset(self.rows[change.path, name])
+        gone = {(file, name) for name, file in change.variables}
+        for file in change.files.keys() - {change.path}:
+            rows = self._data.get(file, {})
+            for key, name in list(rows.items()):
+                if change.files[file] is None or (file, name) in gone:
+                    del rows[key]
+                    self._data[change.path][key] = name
+                    self._data_files[key] = change.path
+
+    def _find_includes(self, folders: Iterable[Path]) -> dict[str, list[str]]:
+        """C files every source includes as code."""
         found: dict[str, list[str]] = {}
         for source in sorted(path for folder in folders for path in folder.glob("*.[ch]")):
             path = source.relative_to(self.root).as_posix()
-            for name in _CODE_INCLUDE.findall(source.read_bytes()):
-                spelled = f'"{name.decode(**_ENCODING)}"'
-                if file := self.reader.resolve(spelled, path):
-                    found.setdefault(file, []).append(path)
+            if files := self._code_includes(path, source.read_bytes()):
+                found[path] = files
+        return found
+
+    def _code_includes(self, path: str, source: bytes) -> list[str]:
+        names = (f'"{name.decode(**_ENCODING)}"' for name in _CODE_INCLUDE.findall(source))
+        return [file for name in names if (file := self.reader.resolve(name, path))]
+
+    @property
+    def included(self) -> dict[str, list[str]]:
+        """C files that other sources include as code, with those sources."""
+        found: dict[str, list[str]] = {}
+        for source, files in sorted(self._includes.items()):
+            for file in files:
+                found.setdefault(file, []).append(source)
         return found
 
     def _definitions(
@@ -251,7 +393,7 @@ class Applier:
             for file in self._origins(variable):
                 if file in files:
                     continue
-                found = [i for i in self.reader.items(file) if (i.kind, i.name) == ("data", name)]
+                found = [i for i in self._items(file) if (i.kind, i.name) == ("data", name)]
                 if found:
                     items += found
                     moved.append((name, file))
@@ -305,32 +447,21 @@ class Applier:
         """
         found: dict[str, None] = {}
         for target, storage in variable.storage.items():
-            row = self._data_files.get((target, storage.va), "")
-            if row.lower().endswith(".c") and (self.root / row).is_file():
+            row = self._data_files.get((target_module(self.configs[target]), storage.va), "")
+            if row.lower().endswith(".c") and self.reader.exists(row):
                 found.setdefault(row)
             if storage.item < 0:
                 continue
             evidence = self.plan.targets[target].native.evidence
             built = evidence.model.tables.paths[evidence.object_of(storage.item)]
             source = built.rpartition(".")[0]
-            if source.lower().endswith(".c") and (self.root / source).is_file():
+            if source.lower().endswith(".c") and self.reader.exists(source):
                 found.setdefault(source)
         return list(found)
 
-    @functools.cached_property
-    def _data_files(self) -> dict[tuple[str, int], str]:
-        """File of every data row by target and address."""
-        modules = {target_module(cfg): name for name, cfg in self.configs.items()}
-        return {
-            (modules[module], va): file
-            for file, rows in data_file_index(self._first.metadata_dir, copy=False).items()
-            for module, va, _row in rows
-            if module in modules
-        }
-
     def _without_anchors(self, path: str, names: set[str]) -> dict[str, str | None]:
         """The file without the address comments of definitions whose rows move away."""
-        text = (self.root / path).read_bytes().decode(**_ENCODING)
+        text = self.reader.read(path).decode(**_ENCODING)
         anchors = parse_address_anchors(text, syntax=self._first.address_comments)
         drop = {anchor.line for anchor in anchors if anchor.name in names}
         lines = enumerate(text.split("\n"), 1)
@@ -350,7 +481,7 @@ class Applier:
 
     def _without(self, path: str, functions: set[str], variables: set[str]) -> str:
         """Text of a file without the functions and variables that move away."""
-        source = (self.root / path).read_bytes().replace(b"\r\n", b"\n")
+        source = self.reader.read(path).replace(b"\r\n", b"\n")
         items = self.reader.items(path)
         kept = [
             item
@@ -371,117 +502,219 @@ class Applier:
             directives = list(_DIRECTIVE.finditer(source, item.top, item.start))
             top = directives[-1].end() if directives else item.top
             before = source[:top].rstrip()
-            source = before + b"\n\n" * bool(before) + replacement + source[item.end :].lstrip()
+            behind = replacement + source[item.end :].lstrip()
+            source = before + (b"\n\n" if before and behind else b"\n" * bool(before)) + behind
         while (shorter := _EMPTY_CONDITION.sub(b"", source)) != source:
             source = shorter
         return source.decode(**_ENCODING)
 
     def _declared(self, path: str, item: Item) -> bool:
-        """Whether the file or a header it includes declares the variable besides its definition."""
-        seen: set[str] = set()
-        front = [path]
-        while front:
-            current = front.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            for other in self.reader.items(current):
-                if (other.kind, other.name) == ("extern", item.name):
-                    return True
-                if other.kind == "include" and (found := self.reader.resolve(other.name, current)):
-                    front.append(found)
-        return False
+        """Whether the file or its headers declare the variable for all targets that define it."""
+        seen: dict[str, frozenset[str]] = {}
+        self.reader.close(path, item.targets, seen)
+        found = frozenset[str]().union(
+            *(
+                other.targets & on
+                for file, on in seen.items()
+                for other in self.reader.index(file).get((item.space, item.name), ())
+                if other.kind == "extern"
+            )
+        )
+        return found >= item.targets
 
     # -- the check
 
-    def compare(self, change: Change, folder: Path, jobs: int) -> dict[str, Any]:
-        """Compile the new sources and compare every function with its native code.
+    def run(
+        self, units: Sequence[str], folder: Path, jobs: int, *, allow_lost: bool = False
+    ) -> list[Outcome]:
+        """Accept every unit of *units* that keeps all matches, one behind the other.
+
+        A unit that is not compiled yet counts as good until all texts are known; then the
+        units go through again. So the result is that of one unit at a time.
+        """
+        self.reset()
+        for unit in units:
+            if unit not in self.plan.functions:
+                raise ValueError(f"the plan has no unit {unit}")
+        for merged, inputs in fork_map(self._merge_alone, units, jobs):
+            self._merged |= merged
+            self._inputs |= inputs
+        while True:
+            built: dict[Task, Future[Path | str]] = {}
+            with context_thread_pool(jobs) as pool:
+                try:
+                    result = self._pass(
+                        units,
+                        lambda task: pool.submit(self._compile, task, folder),
+                        built,
+                        allow_lost,
+                    )
+                except BaseException:
+                    pool.shutdown(cancel_futures=True)
+                    raise
+            if not built:
+                return result
+            self._compare_all({task: future.result() for task, future in built.items()}, jobs)
+
+    def _pass(
+        self,
+        units: Sequence[str],
+        submit: Callable[[Task], Future[Path | str]],
+        built: dict[Task, Future[Path | str]],
+        allow_lost: bool,
+    ) -> list[Outcome]:
+        """Take the units in turn; start the compiles nobody has seen and note them in *built*."""
+        self.reset()
+        result = []
+        for unit in units:
+            try:
+                change = self.change(unit)
+            except ValueError as exc:
+                result.append(Outcome(unit, Change("", {}, [], []), error=str(exc)))
+                continue
+            tasks = self._tasks(change)
+            missing = [task for task in tasks if task not in self._checked]
+            for task in missing:
+                if task not in built:
+                    built[task] = submit(task)
+            outcome = Outcome(unit, change) if missing else self._judge(unit, change, tasks)
+            good = not outcome.failed and not change.bodies
+            outcome.applied = good and (allow_lost or not outcome.lost)
+            if outcome.applied:
+                self.accept(change)
+            result.append(outcome)
+        return result
+
+    def _merge_alone(self, unit: str) -> tuple[dict[Any, Any], dict[str, Any]]:
+        """Merge one unit on the sources as they are; most results hold behind other units too."""
+        merged, self._merged = self._merged, {}
+        inputs, self._inputs = self._inputs, {}
+        try:
+            with contextlib.suppress(ValueError):  # comes again when it is the unit's turn
+                self.change(unit)
+            return self._merged, self._inputs
+        finally:
+            self._merged, self._inputs = merged, inputs
+
+    def _tasks(self, change: Change) -> list[Task]:
+        """Texts to compile for a change that is not accepted yet."""
+        moved = {(file, name) for name, file, _places in change.moved}
+        data = self._data_targets(change)
+        result = []
+        included = self.included
+        for path, text in change.files.items():
+            # A file that stays as an include is compiled with its includer.
+            if text is None or (path != change.path and path in included):
+                continue
+            found: dict[str, set[int]] = {target: set() for target in self.configs}
+            for name in self._functions.get(path, ()):
+                if (path, name) not in moved:
+                    for target, va in self.rows[path, name].items():
+                        found[target].add(va)
+            if path == change.path:
+                for _name, _file, places in change.moved:
+                    for target, va in places.items():
+                        found[target].add(va)
+            result += [
+                Task(path, target, text, frozenset(functions))
+                for target, functions in found.items()
+                if functions or target in data[path]
+            ]
+        return result
+
+    def _data_targets(self, change: Change) -> dict[str, set[str]]:
+        """Targets that have a variable in a changed file, by file, after the change."""
+        modules = {target_module(cfg): name for name, cfg in self.configs.items()}
+        gone = {(file, name) for name, file in change.variables}
+        result: dict[str, set[str]] = defaultdict(set)
+        for path, text in change.files.items():
+            for (module, _va), name in self._data.get(path, {}).items():
+                if module in modules:
+                    moves = text is None or (path, name) in gone
+                    result[change.path if moves else path].add(modules[module])
+        return result
+
+    def _compare_all(self, built: Mapping[Task, Path | str], jobs: int) -> None:
+        for target in dict.fromkeys(task.target for task in built):
+            native = self._native(target)
+            if target in self.plan.targets and target not in self._places:
+                rows = [(row.symbol, row.va) for row in (*native.functions, *native.variables)]
+                count = Counter(symbol for symbol, _va in rows)
+                self._places[target] = {symbol: va for symbol, va in rows if count[symbol] == 1}
+                evidence = self.plan.targets[target].native.evidence
+                self._wrong[target] = evidence.wrong_operands(self._places[target])
+        found = fork_map(lambda pair: self._compare(*pair), list(built.items()), jobs)
+        self._checked |= zip(built, found, strict=True)
+
+    def _compare(self, task: Task, built: Path | str) -> Checked:
+        if isinstance(built, str):
+            return Checked(built)
+        native = self._native(task.target)
+        rows = [
+            replace(row, file=task.path)
+            if row.va in task.functions
+            else replace(row, file="")
+            if row.file == task.path
+            else row
+            for row in native.functions
+        ]
+        tables = load_objects([built], self.root)
+        tables.paths = [f"{task.path}.obj"]
+        evidence = Evidence(LinkModel(tables), native.image, rows, native.variables)
+        equal = {
+            row.va: bool(evidence.equal[item])
+            for item, row in evidence.row.items()
+            if row.file == task.path
+        }
+        if task.target not in self.plan.targets or not evidence.row:
+            return Checked(equal=equal)
+        # A field that names another variable than before is a loss too.
+        wrong = evidence.wrong_operands(self._places[task.target])
+        for va, _offset in wrong - self._wrong[task.target]:
+            equal[va] = False
+        comparison, _elsewhere = check_unit(evidence, native_opt_ref=native.opt_ref)
+        return Checked(equal=equal, findings=dict(sorted(comparison.by_kind.items())))
+
+    def _judge(self, unit: str, change: Change, tasks: Sequence[Task]) -> Outcome:
+        """What the compiled texts say about a change.
 
         What matched before comes from the objects of the plan, and from the stored status for
         targets the plan does not cover.
         """
-        moved = {
-            (target, address)
-            for _name, _file, places in change.moved
-            for target, address in places.items()
+        result = Outcome(unit, change)
+        names = {
+            (target, va): (name, file)
+            for file in {*change.files, *(file for _name, file, _places in change.moved)}
+            for name in self._functions.get(file, ())
+            for target, va in self.rows[file, name].items()
         }
-        # A file that stays as an include has no functions of its own any more.
-        texts = {
-            path: text
-            for path, text in change.files.items()
-            if text is not None and (path == change.path or path not in self.included)
-        }
-        users: dict[str, set[str]] = {path: set() for path in change.files}
-        for (file, _name), places in self.rows.items():
-            if file in users:
-                users[file].update(places)
-        users.setdefault(change.path, set()).update(target for target, _address in moved)
         order = {target: index for index, target in enumerate(self.configs)}
-        tasks = [
-            (path, target)
-            for path in texts
-            for target in sorted(users[path], key=order.__getitem__)
-        ]
-        with ThreadPoolExecutor(jobs) as pool:
-            built = list(pool.map(lambda task: self._compile(texts[task[0]], *task, folder), tasks))
-        good: dict[tuple[str, int], bool] = {}
-        failed: list[dict[str, str]] = []
-        layout: list[dict[str, Any]] = []
-        for (path, target), (built_file, error) in zip(tasks, built, strict=True):
-            if built_file is None:
-                failed.append({"file": path, "target": target, "error": error})
-                continue
-            native = self._native(target)
-            rows = [
-                replace(row, file=change.path) if (target, row.va) in moved else row
-                for row in native.functions
-            ]
-            tables = load_objects([built_file], self.root)
-            tables.paths = [f"{path}.obj"]
-            evidence = Evidence(LinkModel(tables), native.image, rows, native.variables)
-            for item, row in evidence.row.items():
-                if row.file == path:
-                    good[target, row.va] = bool(evidence.equal[item])
-            if path == change.path and target in self.plan.targets and evidence.row:
-                comparison, _elsewhere = check_unit(evidence, native_opt_ref=native.opt_ref)
-                kinds = dict(sorted(comparison.by_kind.items()))
-                layout.append({"target": target, "findings": sum(kinds.values()), "by_kind": kinds})
-        before = self._matched(change)
-        lost = [
-            {
-                "file": change.path if key in moved else file,
-                "target": key[0],
-                "va": f"0x{key[1]:08x}",
-                "name": name,
-                "was": file,
-            }
-            for key, (name, file) in before.items()
-            if not good.get(key)
-        ]
-        return {
-            "compared": len(good),
-            "equal": sum(good.values()),
-            "gained": sum(value and key not in before for key, value in good.items()),
-            "lost": lost,
-            "failed": failed,
-            "layout": layout,
-        }
+        for task in sorted(tasks, key=lambda task: order[task.target]):
+            checked = self._checked[task]
+            if checked.error:
+                result.failed.append(
+                    {"file": task.path, "target": task.target, "error": checked.error}
+                )
+            result.compared += len(checked.equal)
+            result.equal += sum(checked.equal.values())
+            for va in sorted(task.functions):
+                was, now = (task.target, va) in self._equal, checked.equal.get(va, False)
+                result.gained += now and not was
+                if was and not now:
+                    name, file = names[task.target, va]
+                    row = {"file": task.path, "target": task.target, "va": f"0x{va:08x}"}
+                    result.lost.append({**row, "name": name, "was": file})
+            if task.path == change.path and checked.findings is not None:
+                count = sum(checked.findings.values())
+                result.layout.append(
+                    {"target": task.target, "findings": count, "by_kind": checked.findings}
+                )
+        return result
 
     def _native(self, target: str) -> Native:
         if target not in self.natives:
             self.natives[target] = load_native(self.configs[target])
         return self.natives[target]
-
-    def _matched(self, change: Change) -> dict[tuple[str, int], tuple[str, str]]:
-        """Functions of the changed files that match now, with name and file, by address."""
-        result: dict[tuple[str, int], tuple[str, str]] = {}
-        for (file, name), places in self.rows.items():
-            if file in change.files:
-                for target, address in places.items():
-                    if (target, address) in self._equal:
-                        result[target, address] = (name, file)
-        order = {target: index for index, target in enumerate(self.configs)}
-        return dict(sorted(result.items(), key=lambda entry: (order[entry[0][0]], entry[0][1])))
 
     def _matching_rows(self) -> set[tuple[str, int]]:
         """Target and address of every function that matches before the change."""
@@ -495,54 +728,65 @@ class Applier:
             (target, address) for target, address in self._stored if target not in self.plan.targets
         }
 
-    def _compile(self, text: str, path: str, target: str, folder: Path) -> tuple[Path | None, str]:
+    def _compile(self, task: Task, folder: Path) -> Path | str:
+        """The object, or the message of the compiler."""
         try:
-            return compile_text(self.configs[target], text, path, folder), ""
+            return compile_text(self.configs[task.target], task.text, task.path, folder)
         except ValueError as exc:
-            return None, str(exc)
+            return str(exc)
 
     # -- the write
 
-    def write(self, change: Change) -> dict[str, Any]:
-        """Write the files and move the rows in one transaction; an error restores everything."""
-        paths = self._paths(change)
+    def write(self) -> dict[str, int]:
+        """Write the accepted state in one transaction; an error restores everything."""
+        texts = self.reader.texts
+        if not texts:
+            return {"function_rows": 0, "data_rows": 0}
+        paths = [self.root / path for path in texts]
+        inputs = {key: value for path in texts for key, value in self._inputs[path].items()}
+        inputs |= self._metadata
         for path in paths:
             path.parent.mkdir(parents=True, exist_ok=True)
         with coordinated_transaction(
-            self._first.metadata_dir, paths, expected_inputs=change.inputs
+            self._first.metadata_dir, paths, expected_inputs=inputs
         ) as staged:
-            for path, text in change.files.items():
+            for path, text in texts.items():
                 if text is not None:
-                    staged.publish(self.root / path, text.encode(**_ENCODING))
-            return self._move_rows(change)
+                    staged.publish(self.root / path, text)
+            return self._move_rows()
 
-    def _move_rows(self, change: Change) -> dict[str, Any]:
-        plans = []
-        for target, cfg in self.configs.items():
-            path = cfg.root / change.path
-            moves = [f"{at[target]:#x}={path}" for _name, _file, at in change.moved if target in at]
-            if moves:
-                plans.append(plan_rehoming(cfg, moves))
-        names = {(file, name) for name, file in change.variables}
-        removed = {path for path, text in change.files.items() if text is None}
+    def _move_rows(self) -> dict[str, int]:
+        moves: dict[str, list[str]] = {target: [] for target in self.configs}
+        old = {
+            (target, va): file
+            for (file, _name), places in self._disk_rows.items()
+            for target, va in places.items()
+        }
+        for (file, _name), places in self.rows.items():
+            for target, va in places.items():
+                if old[target, va] != file:
+                    moves[target].append(f"{va:#x}={self.configs[target].root / file}")
+        plans = [
+            plan_rehoming(self.configs[target], found) for target, found in moves.items() if found
+        ]
         updates = [
             {
                 "module": module,
                 "va": va,
-                "fields": {"file": change.path, "moved_from": file},
+                "fields": {"file": file, "moved_from": self._disk_data[module, va][0]},
                 "updated_by": "rehome",
             }
-            for file, rows in sorted(data_file_index(self._first.metadata_dir, copy=False).items())
-            for module, va, row in rows
-            if file in removed or (file, str(row.get("name") or "")) in names
+            for (module, va), file in self._data_files.items()
+            if file != self._disk_data[module, va][0]
         ]
         data = write_rehomings(self._first, plans, updates) if plans or updates else 0
         functions = sum(len(plan.rows) for plan in plans)
         return {"function_rows": functions, "data_rows": data}
 
-    def mentions(self, change: Change) -> list[str]:
+    def mentions(self) -> list[str]:
         """Tracked text files that still name a removed file, such as build lists."""
-        removed = [path for path, text in change.files.items() if text is None]
+        texts = self.reader.texts
+        removed = [path for path, text in texts.items() if text is None]
         if not removed:
             return []
         endings = {
@@ -557,4 +801,4 @@ class Applier:
         except RuntimeError, ValueError, OSError:
             return []
         stores = {"rebrew-functions.toml", "rebrew-data.toml"}
-        return sorted(set(found.splitlines()) - stores - set(change.files))
+        return sorted(set(found.splitlines()) - stores - set(texts))
