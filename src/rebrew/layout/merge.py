@@ -841,11 +841,12 @@ class UnitMerge:
         rows: Mapping[tuple[str, str], frozenset[str]],
         defines: Mapping[str, Mapping[str, str]],
         variables: Sequence[Definition] = (),
+        data: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         """Merge *functions*, which are in native order, into the project file *unit*.
 
-        *rows* holds the targets of every function row by file and name; a file is compiled for
-        the targets that have a row in it.
+        *rows* holds the targets of every function row by file and name, *data* the targets that
+        have a variable in a file. A file is compiled for the targets that have either in it.
         """
         self.reader = reader
         self.unit = unit
@@ -861,7 +862,7 @@ class UnitMerge:
         #: Functions that the unit's own file keeps although they belong elsewhere.
         self.guests: list[str] = []
         self._rank = {(f.path, f.name): index for index, f in enumerate(functions)}
-        compiled: dict[str, set[str]] = {path: set() for path in self.files}
+        compiled = {path: set((data or {}).get(path, ())) for path in self.files}
         for (file, _name), on in rows.items():
             if file in compiled:
                 compiled[file] |= on
@@ -1576,7 +1577,10 @@ class UnitMerge:
                         if file != path and o.targets & item.targets
                     ]
                     alike = {file for file, other in others if other == text}
-                    declared = any(o.space == "name" and o.name == item.name for o in content)
+                    declared = any(
+                        o.space == "name" and o.name == item.name and o.targets & item.targets
+                        for o in content
+                    )
                     strangers = self._users[item.name] - alike - {path}
                     if not strangers and not declared and all(o == text for _, o in others):
                         continue

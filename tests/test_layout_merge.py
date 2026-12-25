@@ -25,11 +25,12 @@ def merge(
     unit: str = "src/unit.c",
     rows: Mapping[tuple[str, str], str] | None = None,
     variables: Sequence[Definition] = (),
+    data: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[str, UnitMerge]:
     """Merge *files*; *order* names ``(function, file)`` or ``(function, file, targets)``.
 
     A name without targets is a function of both clients. *rows* adds functions that belong to
-    other units.
+    other units, *data* targets that have a variable in a file.
     """
     for path, text in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +42,9 @@ def merge(
     table = {(function.path, function.name): function.targets for function in functions}
     table |= {key: frozenset(targets) for key, targets in (rows or {}).items()}
     reader = SourceReader(root, DEFINES, [root / "src"])
-    result = UnitMerge(reader, unit, functions, rows=table, defines=DEFINES, variables=variables)
+    result = UnitMerge(
+        reader, unit, functions, rows=table, defines=DEFINES, variables=variables, data=data
+    )
     return result.run(), result
 
 
@@ -107,6 +110,26 @@ def test_a_missing_body_is_reported(tmp_path: Path) -> None:
     files = {"src/a.c": "#if defined(ALPHA)\nint one(void)\n{\n\treturn 1;\n}\n#endif\n"}
     _, result = merge(tmp_path, files, [("one", "src/a.c")])
     assert [(f.name, f.targets) for f in result.lost] == [("one", frozenset("B"))]
+
+
+def test_a_file_is_compiled_for_the_targets_of_its_variables(tmp_path: Path) -> None:
+    # The server uses the text of the unit's own file only; the clients spell it as a macro.
+    server = '#if defined(SERVER)\nchar text[] = "x";\n#else\n#define text "x"\n#endif\n'
+    files = {
+        "src/unit.c": f"{server}\nchar* one(void)\n{{\n\treturn text;\n}}\n",
+        "src/b.c": "extern int count;\n\nint two(void)\n{\n\treturn count;\n}\n",
+    }
+    order = [("one", "src/unit.c", "AB"), ("two", "src/b.c", "AB")]
+    without, _ = merge(tmp_path, files, order)
+    assert "SERVER" not in without
+    text, _ = merge(tmp_path, files, order, data={"src/unit.c": frozenset("ABS")})
+    assert text.count("#define text") == text.count("char text[]") == 1
+    assert "two" not in seen_by(text, "S")
+    assert 'char text[] = "x";' in seen_by(text, "S")
+    for target in ("A", "B"):
+        seen = seen_by(text, target)
+        assert '#define text "x"' in seen
+        assert "int two(void)" in seen
 
 
 class TestVariables:

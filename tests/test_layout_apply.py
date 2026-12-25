@@ -232,6 +232,43 @@ class TestChange:
             "int one_data0 = 5;\n", "extern int one_data0;\n"
         )
 
+    def with_server(self, pair: Project, text: str) -> Applier:
+        """The project with a second target that has all variables of values.c and no plan."""
+        (pair.root / "src/values.c").write_text(text, encoding="utf-8")
+        store = pair.root / "rebrew-data.toml"
+        rows = store.read_text(encoding="utf-8")
+        for address, name in ((0x5000, "one_data0"), (0x5004, "server_table")):
+            rows += f'\n["G.0x{address:x}"]\nname = "{name}"\nsize = 4\nfile = "src/values.c"\n'
+        write_store_fixture(store, rows)
+        old = pair.applier
+        gold = SimpleNamespace(**{**vars(old.configs["T"]), "module": "G", "defines": ["GOLD"]})
+        configs = {**old.configs, "G": cast("ProjectConfig", gold)}
+        return Applier(old.plan, configs, old.natives)
+
+    def test_a_target_without_a_plan_keeps_its_definitions(self, pair: Project) -> None:
+        applier = self.with_server(pair, "/* First. */\nint one_data0 = 5;\nint two_data0 = 7;\n")
+        change = applier.change("one.c")
+        assert "int one_data0 = 5;" in (change.files["src/one.c"] or "")
+        assert change.files["src/values.c"] == (
+            "/* First. */\n\n#if defined(GOLD)\nint one_data0 = 5;\n#endif\nint two_data0 = 7;\n"
+        )
+        assert [(task.path, task.target) for task in applier._tasks(change)] == [
+            ("src/one.c", "T"),
+            ("src/values.c", "T"),
+            ("src/values.c", "G"),
+        ]
+        applier.accept(change)
+        places = {key: file for key, file in applier._data_files.items() if key[0] == "G"}
+        assert set(places.values()) == {"src/values.c"}
+
+    def test_one_table_with_two_names(self, pair: Project) -> None:
+        table = "#ifdef GOLD\nint server_table[1] = {\n#else\nint one_data0 = {\n#endif\n\t5};\n"
+        user = "int* two_data0 = &one_data0;\n"
+        change = self.with_server(pair, f"{table}{user}").change("one.c")
+        assert change.files["src/values.c"] == (
+            f"#if defined(GOLD)\n{table}#else\nextern int one_data0;\n#endif\n{user}"
+        )
+
 
 class TestRun:
     def test_equal_code_loses_nothing(self, project: Project) -> None:

@@ -26,7 +26,7 @@ from rebrew.layout.c_items import Item, SourceReader, identifiers
 from rebrew.layout.evidence import Evidence
 from rebrew.layout.forks import fork_map
 from rebrew.layout.link import LinkModel
-from rebrew.layout.merge import Definition, Function, Note, UnitMerge
+from rebrew.layout.merge import Conditions, Definition, Function, Note, UnitMerge
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
@@ -149,11 +149,13 @@ class Applier:
         self.plan = plan
         self.configs = dict(configs)
         self.natives = dict(natives)
+        self._planned = frozenset(plan.targets)
         self._first = next(iter(self.configs.values()))
         #: State of the metadata before its rows are read.
         self._metadata = coordinated_inputs(self._first.metadata_dir, [])
         self.root = self._first.root.resolve()
         self.defines = target_defines(self.configs)
+        self._targets = {target_module(cfg): name for name, cfg in self.configs.items()}
         self._disk_rows = self._load_rows()
         #: File and name of every data row by module and address.
         self._disk_data = {
@@ -192,7 +194,7 @@ class Applier:
 
     def _load_rows(self) -> dict[tuple[str, str], dict[str, int]]:
         """Address by target of every function that has a C file."""
-        modules = {target_module(cfg): name for name, cfg in self.configs.items()}
+        modules = self._targets
         stored = load_metadata(
             next(iter(self.configs.values())).metadata_dir, deepcopy=False, slim=True
         )
@@ -312,10 +314,11 @@ class Applier:
         definitions include and declare, which stays too.
         """
         homes = dict.fromkeys((*files, path))
+        data = {file: self._data_targets(file) for file in homes}
         key = (
             path,
             tuple(functions),
-            tuple((file, self.reader.texts.get(file)) for file in homes),
+            tuple((file, self.reader.texts.get(file), on) for file, on in data.items()),
             tuple(
                 (one.name, tuple((item.path, item.text, item.targets) for item in one.items))
                 for one in definitions
@@ -333,6 +336,7 @@ class Applier:
                 },
                 defines=self.defines,
                 variables=definitions,
+                data=data,
             )
             self._merged[key] = (merge.run(), list(merge.notes), merge.lost)
         return self._merged[key]
@@ -350,14 +354,28 @@ class Applier:
             del self.rows[file, name], self._functions[file][name]
             self.rows.setdefault((change.path, name), {}).update(places)
             here[name] = frozenset(self.rows[change.path, name])
+        for file, key in self._moving_rows(change):
+            self._data[change.path][key] = self._data[file].pop(key)
+            self._data_files[key] = change.path
+
+    def _moving_rows(self, change: Change) -> list[tuple[str, tuple[str, int]]]:
+        """Data rows that go to the file of the unit, with their present file.
+
+        A target outside the plan keeps its definitions as long as their file stays.
+        """
         gone = {(file, name) for name, file in change.variables}
-        for file in change.files.keys() - {change.path}:
-            rows = self._data.get(file, {})
-            for key, name in list(rows.items()):
-                if change.files[file] is None or (file, name) in gone:
-                    del rows[key]
-                    self._data[change.path][key] = name
-                    self._data_files[key] = change.path
+        return [
+            (file, key)
+            for file in sorted(change.files.keys() - {change.path})
+            for key, name in self._data.get(file, {}).items()
+            if change.files[file] is None
+            or ((file, name) in gone and self._targets.get(key[0]) in self.plan.targets)
+        ]
+
+    def _data_targets(self, path: str) -> frozenset[str]:
+        """Targets that have a variable in a file."""
+        modules = {module for module, _va in self._data.get(path, ())}
+        return frozenset(self._targets[module] for module in modules & self._targets.keys())
 
     def _find_includes(self, folders: Iterable[Path]) -> dict[str, list[str]]:
         """C files every source includes as code."""
@@ -394,8 +412,11 @@ class Applier:
                 if file in files:
                     continue
                 found = [i for i in self._items(file) if (i.kind, i.name) == ("data", name)]
-                if found:
-                    items += found
+                planned = [
+                    item.for_targets(on) for item in found if (on := item.targets & self._planned)
+                ]
+                if planned:
+                    items += planned
                     moved.append((name, file))
             value = functools.partial(self._values, variable, section)
             kind = next((s.type for s in variable.storage.values() if s.type), "")
@@ -475,43 +496,91 @@ class Applier:
             return None
         gone = {("func", name) for name in functions} | {("data", name) for name in variables}
         left = {(item.kind, item.name) for item in self.reader.items(path)} - gone
-        if not any(kind not in {"include", "proto", "extern"} for kind, _name in left):
+        if not self._staying(path, variables) and not any(
+            kind not in {"include", "proto", "extern"} for kind, _name in left
+        ):
             return None
         return self._without(path, functions, variables)
+
+    def _staying(self, path: str, variables: set[str]) -> dict[tuple[int, int], frozenset[str]]:
+        """Targets outside the plan that keep a definition of *variables*, by its place."""
+        outside = self._data_targets(path).union(*self._functions.get(path, {}).values())
+        outside -= self._planned
+        items = self.reader.items(path)
+        moved = {(i.start, i.end) for i in items if i.kind == "data" and i.name in variables}
+        result: dict[tuple[int, int], frozenset[str]] = {}
+        for item in items:
+            place = (item.start, item.end)
+            if place in moved and (here := item.targets & outside):
+                result[place] = result.get(place, frozenset()) | here
+        return result
+
+    @functools.cached_property
+    def _conditions(self) -> Conditions:
+        return Conditions(self.defines)
 
     def _without(self, path: str, functions: set[str], variables: set[str]) -> str:
         """Text of a file without the functions and variables that move away."""
         source = self.reader.read(path).replace(b"\r\n", b"\n")
-        items = self.reader.items(path)
-        kept = [
-            item
-            for item in items
-            if (item.kind, item.name) not in {("func", name) for name in functions}
-        ]
-        words = set[str]().union(*(identifiers(i.text) for i in kept if i.name not in variables))
-        for item in reversed(items):
-            replacement = b""
-            if item.kind == "data" and item.name in variables:
-                if item.name in words and not self._declared(path, item):
-                    head = re.sub(r"^(?:static|extern)\s+", "", item.text)
-                    head = re.split(r"\s*=", head, maxsplit=1)[0].rstrip("; \n")
-                    replacement = f"extern {head};\n".encode(**_ENCODING)
-            elif item.kind != "func" or item.name not in functions:
+        staying = self._staying(path, variables)
+        # Two targets can give one table different names.
+        places: dict[tuple[int, int], list[Item]] = defaultdict(list)
+        for item in self.reader.items(path):
+            places[item.start, item.end].append(item)
+        gone = {("func", name) for name in functions} | {("data", name) for name in variables}
+        words = set[str]().union(
+            *(
+                identifiers(item.text)
+                for items in places.values()
+                if not any((item.kind, item.name) in gone for item in items)
+                for item in items
+            )
+        )
+        for (start, end), items in reversed(places.items()):
+            moved = [item for item in items if (item.kind, item.name) in gone]
+            if not moved:
                 continue
+            replacement = "".join(
+                self._extern(path, item)
+                for item in moved
+                if item.kind == "data" and item.name in words
+            )
+            top = min(item.top for item in items)
+            if stay := staying.get((start, end)):
+                everyone = frozenset[str]().union(*(item.targets for item in items))
+                condition = self._conditions.select(stay, everyone & (stay | self._planned))
+                text = source[start:end].decode(**_ENCODING)
+                other = f"#else\n{replacement}" if replacement else ""
+                replacement = f"#if {condition}\n{text}\n{other}#endif\n" if condition else text
+                top = start  # with the comments
             # A condition between the comments and the text stays.
-            directives = list(_DIRECTIVE.finditer(source, item.top, item.start))
-            top = directives[-1].end() if directives else item.top
+            directives = list(_DIRECTIVE.finditer(source, top, start))
+            top = directives[-1].end() if directives else top
             before = source[:top].rstrip()
-            behind = replacement + source[item.end :].lstrip()
+            behind = replacement.encode(**_ENCODING) + source[end:].lstrip()
             source = before + (b"\n\n" if before and behind else b"\n" * bool(before)) + behind
         while (shorter := _EMPTY_CONDITION.sub(b"", source)) != source:
             source = shorter
         return source.decode(**_ENCODING)
 
+    def _extern(self, path: str, item: Item) -> str:
+        """Declaration of a variable for the file it leaves, unless the file has one."""
+        if self._declared(path, item):
+            return ""
+        head = re.sub(r"^(?:static|extern)\s+", "", item.text)
+        head = re.split(r"\s*=", head, maxsplit=1)[0].rstrip("; \n")
+        if head.startswith("#"):  # a condition splits the definition
+            base, bracket, rest = item.type.partition("[")
+            if "(" in item.type:
+                raise ValueError(f"{path}: a condition splits {item.name}")
+            head = f"{base} {item.name}{bracket}{rest}"
+        return f"extern {head};\n"
+
     def _declared(self, path: str, item: Item) -> bool:
-        """Whether the file or its headers declare the variable for all targets that define it."""
+        """Whether the file or its headers declare the variable for all targets it leaves."""
+        wanted = item.targets & self._planned
         seen: dict[str, frozenset[str]] = {}
-        self.reader.close(path, item.targets, seen)
+        self.reader.close(path, wanted, seen)
         found = frozenset[str]().union(
             *(
                 other.targets & on
@@ -520,7 +589,7 @@ class Applier:
                 if other.kind == "extern"
             )
         )
-        return found >= item.targets
+        return found >= wanted
 
     # -- the check
 
@@ -599,7 +668,12 @@ class Applier:
     def _tasks(self, change: Change) -> list[Task]:
         """Texts to compile for a change that is not accepted yet."""
         moved = {(file, name) for name, file, _places in change.moved}
-        data = self._data_targets(change)
+        data = {path: self._data_targets(path) for path in change.files}
+        data[change.path] = data.get(change.path, frozenset()) | {
+            self._targets[module]
+            for _file, (module, _va) in self._moving_rows(change)
+            if module in self._targets
+        }
         result = []
         included = self.included
         for path, text in change.files.items():
@@ -620,18 +694,6 @@ class Applier:
                 for target, functions in found.items()
                 if functions or target in data[path]
             ]
-        return result
-
-    def _data_targets(self, change: Change) -> dict[str, set[str]]:
-        """Targets that have a variable in a changed file, by file, after the change."""
-        modules = {target_module(cfg): name for name, cfg in self.configs.items()}
-        gone = {(file, name) for name, file in change.variables}
-        result: dict[str, set[str]] = defaultdict(set)
-        for path, text in change.files.items():
-            for (module, _va), name in self._data.get(path, {}).items():
-                if module in modules:
-                    moves = text is None or (path, name) in gone
-                    result[change.path if moves else path].add(modules[module])
         return result
 
     def _compare_all(self, built: Mapping[Task, Path | str], jobs: int) -> None:
