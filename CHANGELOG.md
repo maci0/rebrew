@@ -6,6 +6,7 @@
 - **Breaking:** `rebrew.lint.source_rules.documented_assembly_symbols` is `rebrew.lint.source_rules.documented_assembly_spans` and returns byte spans, which `rebrew.lint.source_rules.check_E023_naked_asm` takes as `documented`. E023 exempted every body of a documented name. The re-export `rebrew.lint.source_rules.function_definition_spans` is gone; import it from `rebrew.c_syntax.parser`.
 - **Fix:** A comment inside a continued `#define` no longer hides the function around it from assembly evidence.
 - **Fix:** `source rehome --from OLD --to NEW` joins the evidence of both files per definition and module. It refused whenever NEW held any evidence.
+- **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s.
 
 ## [6.188.0] - 2026-12-25
 

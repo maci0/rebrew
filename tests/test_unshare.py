@@ -2846,6 +2846,37 @@ class TestWarmSessionScope:
 
 
 class TestWiboWarmSessionCmake:
+    @pytest.mark.parametrize(
+        ("args", "warm"),
+        [
+            (["/I{project}/src", "/Fo{work}/a.obj", "{work}/a.c"], True),
+            (["/I/work/include", "{work}/a.c"], False),
+            (["/work/a.c"], False),
+        ],
+    )
+    def test_warm_pool_takes_a_project_below_a_folder_named_work(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str], warm: bool
+    ) -> None:
+        project = tmp_path / "work" / "project"
+        workdir = tmp_path / "work" / "runs" / "one"
+        workdir.mkdir(parents=True)
+        done = subprocess.CompletedProcess(["warm-session"], 0, "", "")
+        monkeypatch.setattr(unshare, "_default_session_argv", lambda *_: ("/bin/true",))
+        monkeypatch.setattr(unshare, "_run_on_pool", lambda *_: done)
+        result = unshare._try_run_in_warm_pool(
+            unshare._SessionPool(1),
+            _IMAGE_ID,
+            [arg.format(project=project, work=workdir) for arg in args],
+            entrypoint=None,
+            workdir=workdir,
+            mounts=[(str(project), str(project))],
+            env={},
+            timeout=5,
+            project_cwd=None,
+            session=None,
+        )
+        assert result == (done if warm else None)
+
     def test_cmake_unshare_passes_true_session_for_wibo_when_warm(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

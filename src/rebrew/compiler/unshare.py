@@ -2135,6 +2135,18 @@ def _run_on_pool(pool: _SessionPool, request: _SessionRequest) -> subprocess.Com
     return subprocess.CompletedProcess(["warm-session"], status, stdout, stderr)
 
 
+def _names_container_work(args: list[str], workdir: Path, mounts: list[tuple[str, str]]) -> bool:
+    """Whether an argument means the container's ``/work``, not a host folder of that name."""
+    known = {str(workdir), str(workdir.resolve()), *(dest for _source, dest in mounts)}
+    folders = sorted((p for p in known if not f"{p}/".startswith("/work/")), key=len, reverse=True)
+    for arg in args:
+        for folder in folders:
+            arg = arg.replace(folder, "")
+        if arg == "/work" or "/work/" in arg:
+            return True
+    return False
+
+
 def _try_run_in_warm_pool(
     pool: _SessionPool,
     image_id: str,
@@ -2153,7 +2165,7 @@ def _try_run_in_warm_pool(
         mount_root = str(workdir.resolve())
         req_cwd = str(project_cwd.resolve())
     else:
-        if any(a == "/work" or "/work/" in a for a in args):
+        if _names_container_work(args, workdir, mounts):
             return None
         pair = _pool_mount_root(workdir, mounts)
         if pair is None:
