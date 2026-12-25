@@ -37,7 +37,7 @@ from rebrew.compare.instruction_clones import (
     function_units,
     load_function_units,
 )
-lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
+lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, cs_iter_state
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.matcher.scoring import (
@@ -149,6 +149,8 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
     imm2_mnems = _X86_32_IMM2_MNEMS
     imm5_mnems = _X86_32_IMM5_MNEMS
     mv: memoryview | None = None
+    iter_state: Any = False
+    csh: Any = None
     pos = 0
     while pos < code_len:
         op0 = code[pos]
@@ -338,6 +340,31 @@ def _x86_32_histogram(code: bytes, va: int, md: Any) -> dict[str, int]:
                         mnemonics[mn] = mnem_get(mn, 0) + 1
                         pos += 1 + mlen
                         continue
+        if iter_state is False:
+            csh = getattr(md, "csh", None)
+            iter_state = cs_iter_state() if csh is not None else None
+        if iter_state is not None:
+            (
+                disasm_iter,
+                c_code,
+                c_size,
+                c_addr,
+                c_code_ref,
+                c_size_ref,
+                c_addr_ref,
+                insn,
+                insn_ref,
+            ) = iter_state
+            insn_slice = code[pos : pos + X86_MAX_INSN_BYTES]
+            c_code.value = insn_slice
+            c_size.value = len(insn_slice)
+            c_addr.value = va + pos
+            if not disasm_iter(csh, c_code_ref, c_size_ref, c_addr_ref, insn_ref):
+                break
+            mnemonic = insn.mnemonic.decode("ascii")
+            mnemonics[mnemonic] = mnem_get(mnemonic, 0) + 1
+            pos += insn.size
+            continue
         if mv is None:
             mv = memoryview(code)
         decoded = next(md.disasm_lite(mv[pos : pos + X86_MAX_INSN_BYTES], va + pos, count=1), None)
