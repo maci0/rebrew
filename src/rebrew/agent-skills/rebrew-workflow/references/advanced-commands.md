@@ -28,6 +28,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | Command | Purpose |
 |---------|---------|
 | `rebrew build check-exports` | Verify the recompiled binary's export table matches the original target. |
+| `rebrew layout predict` | List every place where the link of the present objects leaves the native layout, without linking. Continue with `rebrew layout solve` and `rebrew layout apply`. |
 | `rebrew build order-sources` | Order source files by their first function's original VA (position-aligned `.text`). |
 | `rebrew build calibrate-bss` | Calibrate a BSS tail pad so the raw link's `.data` VirtualSize matches the reference. |
 | `rebrew library inspect` | List a `.lib`'s members: sections (size, alignment, COMDAT), defined, COMMON and undefined symbols, short imports; `--refs`/`--defines SYMBOL` find who pulls or supplies a symbol when reproducing link order. |

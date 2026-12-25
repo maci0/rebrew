@@ -1102,6 +1102,13 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
         is_group=True,
     ),
     CliComponent(
+        name="layout",
+        module="rebrew.layout.cli",
+        is_group=True,
+        help="Predict where the linker places code and data, and list what differs from the target.",
+        panel=Panel.ANALYSIS,
+    ),
+    CliComponent(
         name="library",
         module="rebrew.app.builtins",
         help="Identify libraries, compare code, and manage source providers and compiler settings.",

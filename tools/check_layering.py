@@ -497,6 +497,31 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "utils",
         }
     ),
+    "layout": frozenset(
+        {
+            "c_syntax.conditionals",
+            "c_syntax.parser",
+            "cli",
+            "compiler.compile",
+            "compiler.overrides",
+            "compiler.toolchain",
+            "config",
+            "data.layout",
+            "data.ownership",
+            "errors",
+            "formats.binary_loader",
+            "formats.binary_model",
+            "metadata.anchors",
+            "metadata.bindings",
+            "metadata.coordinated",
+            "metadata.data",
+            "metadata.functions",
+            "source.c_rename",
+            "source.layout",
+            "source.rehoming",
+            "utils",
+        }
+    ),
     "library": frozenset(
         {
             "binary.analysis",
@@ -720,6 +745,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "binary.gate",
             "blocker",
             "buildsys.link_order",
+            "c_syntax.conditionals",
             "c_syntax.operand_rewrite",
             "c_syntax.parser",
             "c_syntax.readability",

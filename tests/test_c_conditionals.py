@@ -1,5 +1,6 @@
 """Conditional opening braces must not consume later C definitions."""
 
+from rebrew.c_syntax.conditionals import compiled_view
 from rebrew.c_syntax.parser import (
     find_c_function_definitions,
     find_extern_variables,
@@ -101,3 +102,10 @@ void tail(void) {}
     _, spans = source_layout(source)
     (first,) = [span for span in spans if span.name == "aa"]
     assert first.inside_pp
+
+
+def test_an_open_elif_reports_the_start_of_its_conditional() -> None:
+    source = b"int a;\n#ifdef ABSENT\nint b;\n#elif OTHER\nint c;\n#endif\nint d;\n"
+    view, unsettled = compiled_view(source, {}, ["ABSENT"])
+    assert view.split() == b"int a; int c; int d;".split()
+    assert unsettled == [source.index(b"#if")]

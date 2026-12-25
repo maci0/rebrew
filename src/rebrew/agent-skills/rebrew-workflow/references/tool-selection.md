@@ -39,6 +39,7 @@ and user-overridden skills.
 | Repartition function TOML or refresh a library inventory | `rebrew metadata split-functions --dry-run`, `rebrew library headers FILE --dry-run` |
 | Review native inventory extents against stored byte verdicts | `rebrew binary preview-extents` |
 | Review a larger function extent | `rebrew verify --fix-sizes` checks the extended native window. `rebrew coverage catalog --fix-sizes` grows managed extents from the catalog |
+| Find and rebuild the original source units of an MSVC 6 image | `rebrew layout predict`, `rebrew layout check FILE`, `rebrew layout solve --units UNITS`, `rebrew layout apply --all-units --units UNITS --dry-run` |
 | Source ordering, linked placement and TU data | `rebrew build order-sources`, `rebrew build link-order`, `rebrew build check-text-placement`, `rebrew build check-data-placement`, `rebrew build check-tu-data` |
 | Compare build objects, inspect providers or load a DLL | `rebrew build compare-objects`, `rebrew build link-providers`, `rebrew build wine-load` |
 | Render status as an SVG | `rebrew coverage progress-svg` |

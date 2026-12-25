@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- **Feature:** `rebrew layout` rebuilds the native layout of an MSVC 6 image. `layout predict` models where CL and LINK place every function, variable and literal and lists each contradiction with the target; it never links. `layout check` does the same for single sources or objects. `layout solve` plans the edits (merge, move, define, order, rename) that lead to the native layout, for several targets together. `layout apply` merges the files of one unit, several or all, moves their variables, compiles the result for every target and leaves out every unit in which a function loses its match.
+- **Breaking:** `rebrew.app.builtins.BUILTIN_COMPONENTS` (and re-export `rebrew.app.main.BUILTIN_COMPONENTS`) adds `layout`.
+- **Breaking:** removed unused module-level re-exported imports `rebrew.source.rehome.is_library_header_name` and `rebrew.source.rehome.try_parse_int` (import them directly from `rebrew.utils`).
+- **Changed:** `source rehome SPEC…` writes the function rows and their assembly evidence under one lock. An error between the two leaves the rows moved.
+- **Fix:** `source rehome` finds a function whose header a condition splits. It reported that the file does not define it.
 - **Fix:** A row that intake marked with kind `STUB` becomes a `FUNCTION` with the first verdict of a written body, `SIZE_MISMATCH` and `NEAR_MATCHING` included. `todo` never offers a documented non-target to the prover. `test --all` reports a failed compile before a missing symbol or `SIZE`.
 - **Fix:** Assembly evidence works in a file with one body per target. `source document-assembly`, W020 and W031 take the definition that the target's `defines` select, and rename, merge and `source rehome` keep each target's record.
 - **Fix:** lint W020 reports assembly in a macro at the functions that use the macro, where `source document-assembly` can record it. It named `<unparsed definition>`.

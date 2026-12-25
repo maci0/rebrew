@@ -86,6 +86,7 @@ if TYPE_CHECKING:
     from rebrew.ghidra.client import McpApplyAborted as McpApplyAborted
     from rebrew.ghidra.client import McpError as McpError
     from rebrew.ghidra.client import McpErrorKind as McpErrorKind
+    from rebrew.layout.objects import ObjectError as ObjectError
     from rebrew.library.flirt import SignatureFileError as SignatureFileError
     from rebrew.library.flirt import SignatureIndexKeyError as SignatureIndexKeyError
     from rebrew.library.vendor import VendorError as VendorError
@@ -353,6 +354,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "NoDecompilationError": ("rebrew.c_syntax.struct_recover", "NoDecompilationError"),
     "NoFunctionsFound": ("rebrew.ops.core", "NoFunctionsFound"),
     "NotLzexeError": ("rebrew.formats.lzexe", "NotLzexeError"),
+    "ObjectError": ("rebrew.layout.objects", "ObjectError"),
     "Omf16Error": ("rebrew.formats.omf16", "Omf16Error"),
     "OrphanInventoryError": ("rebrew.orphans", "OrphanInventoryError"),
     "PaddingReadError": ("rebrew.binary.discover", "PaddingReadError"),
@@ -487,6 +489,7 @@ __all__ = [
     "NoDecompilationError",
     "NoFunctionsFound",
     "NotLzexeError",
+    "ObjectError",
     "Omf16Error",
     "OpsError",
     "OrphanInventoryError",

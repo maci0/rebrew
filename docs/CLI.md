@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 273 surfaces: 238 leaf commands and 35 groups, including the
+The CLI exposes 278 surfaces: 242 leaf commands and 36 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for
@@ -163,6 +163,7 @@ nested operations.
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
 | [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
+| [`rebrew layout`](#rebrew-layout) | 5 | Predict where the linker places code and data, and list what differs from the target. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 39 | Inspect binaries and extract functions or resources. |
 | [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
@@ -5774,6 +5775,161 @@ with a `.map` suffix.
 | --- | --- | --- | --- |
 | `--link-map` | path | none | MSVC link map of the build (default: build/<target>.map) |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+## Layout
+
+### `rebrew layout`
+
+`rebrew layout [OPTIONS] COMMAND [ARGS]…`
+
+Predict where the linker places code and data, and list what differs from the target. The commands read x86 COFF objects of MSVC and the function rows of the target; they never link. `--verbose` logs the CPU time of each step.
+
+| Operation | Purpose |
+| --- | --- |
+| `rebrew layout predict` | List every place where the link of the present objects leaves the native layout. |
+| `rebrew layout check` | Compare single objects with the blocks they have in the native image. |
+| `rebrew layout solve` | Plan the source edits that lead to the native layout, without a compile or a link. |
+| `rebrew layout apply` | Merge the files of units, move their variables there and compare every function. |
+
+The model follows CL and LINK of MSVC 6:
+
+- `.text` follows the order of the definitions. Referenced COMDATs stay; identical ones fold under `/OPT:ICF`, which `/OPT:REF` implies without `/OPT:NOICF`.
+- `.data` holds initialized variables, then literals, per object. `.bss` holds uninitialized statics by the hash of their names, then variables defined with `= 0`.
+- COMMON variables lie behind `.bss`, in the reverse order of all symbol tables.
+- CL reads a variable of one or two bytes as 32 bits only when the same file defines it outside COMMON at an offset divisible by four. Such a native read proves which unit owns the variable.
+
+### `rebrew layout predict`
+
+`rebrew layout predict [OPTIONS]`
+
+List every place where the link of the present objects leaves the native layout. Exit 1 with findings.
+
+```bash
+rebrew layout predict --json
+rebrew layout predict --objects objects.rsp --kind hole
+rebrew layout predict --validate
+```
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--objects` | path | the CMake link of `raw_link` | Object list in link order, one per line or a response file |
+| `--validate` | flag | `False` | Compare the model with the linked `raw_link` image instead: every relocated field that names an object of the link must have the predicted value; fields that name a library or an import are not checked |
+| `--section` | str | none | Only findings of `.text`, `.rdata`, `.data`, `.bss` or `COMMON` |
+| `--kind` | str | none | Only findings of this kind |
+| `--limit` | int | unlimited | Maximum findings to list (0 = none) |
+| `--offset` | int | `0` | Skip this many findings before listing |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+| Kind | Meaning |
+| --- | --- |
+| `class` | The item is in another section than in the native image. |
+| `object` | The item lies among the items of another object. |
+| `order` | The order inside the object differs. |
+| `hole` | The native image has bytes between two neighbours that no object supplies. |
+| `overlap` | Two neighbours are closer in the native image than their sizes allow. |
+| `absent` | The native image has no address for the item. |
+| `operand` | Two references give one item different native addresses. |
+| `owner` | `check` only: only code of this unit names the variable, but the object does not define it. |
+| `code` | `check` only: the function differs from the native code. |
+
+JSON: `target`, `objects`, `native` (`opt_ref`, `bss_start`, `common_start`), `sections`, `by_kind`, `items` (`kind`, `section`, `native`, `object`, `names`, `count`, `detail`, `size`), `total`, `offset`, `limit`, `truncated`. With `--validate`: `target`, `fields`, `wrong`, `first_wrong`.
+
+### `rebrew layout check`
+
+`rebrew layout check [OPTIONS] FILES...`
+
+Compare single objects with the blocks they have in the native image. A C source is compiled with the settings of the target first. Exit 1 when an object differs.
+
+```bash
+rebrew layout check src/game/player.c
+rebrew layout check build/player.obj --json
+```
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `FILES` | path | required | C sources or their objects |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+### `rebrew layout solve`
+
+`rebrew layout solve [OPTIONS]`
+
+Plan the source edits that lead to the native layout, without a compile or a link. Exit 1 while edits remain that `--unit` and `--edit` select. The same inputs always give the same plan.
+
+```bash
+rebrew layout solve --json
+rebrew layout solve --units units.tsv --unit src/game/player.c
+rebrew layout solve --units units.tsv --edit move --limit 20
+```
+
+`--units` names a tab-separated table with a header line. `first` and `last` are the addresses of the first and the last function of the unit; `target` is a target or its module:
+
+```text
+unit	target	first	last
+src/game/player.c	game.exe	0x00401000	0x00403a10
+```
+
+Several targets are solved together: a variable gets one unit that suits all of them. Without `--units` the units of the selected target follow from its source files and its `.data` and COMMON blocks.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--units` | path | units derived from the selected target | Unit table; covers all its targets |
+| `--pins` | path | none | Table with the columns `name` and `unit` that settles tied variables |
+| `--objects` | text | the CMake link of each `raw_link` | `TARGET=FILE` object list of one target; repeatable |
+| `--unit` | str | none | Only this unit |
+| `--edit` | str | none | Only edits of this kind |
+| `--limit` | int | unlimited | Maximum edits to list (0 = none) |
+| `--offset` | int | `0` | Skip this many edits before listing |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+| Edit | Meaning |
+| --- | --- |
+| `merge` | Put the listed files into one source. |
+| `move` | Define the variable in this unit instead of its present file. |
+| `define` | Define a variable that no source defines in some targets. |
+| `class` | Give the variable the initial value, `= 0` or neither that its section needs. |
+| `literal` | The bytes look like a string literal: write it in place. |
+| `order` | The targets disagree about its place in the unit. |
+| `rename` | A COMMON variable's name must hash between those of its neighbours. |
+| `add` | Bytes no row covers: a variable or literal is missing. |
+
+`certainty` is `forced` (the images allow one answer), `tied` (`choices` lists the units that fit; settle it with `--pins`) or `free` (the images leave the content open).
+
+A variable that no unit suits in all targets goes to the unit most of its users are in; `without_common_unit` lists it with the units each target allows.
+
+JSON: `targets` (`target`, `units`, `problems`, `contradicted_starts`), `without_common_unit` (`name`, `unit`, `units`), `counts`, `units`, `items`, `total`, `offset`, `limit`, `truncated`.
+
+### `rebrew layout apply`
+
+`rebrew layout apply [OPTIONS] [UNIT…]`
+
+Merge the files of units, move their variables there and compare every function. Functions follow the native order. Where two files declare one name differently, each function keeps what its file saw: by a cast at the call, a macro around the functions of the file, or a new name for a type. Text of one target stays behind that target's condition.
+
+Every changed source is compiled for the targets that have a function or variable in it. A unit is left out when a source does not compile, when a function has no body, or when a function that matched would not match any more; then the exit code is 1. A function also counts as lost when one of its operands names another symbol than the native code and did not before. A target outside the plan keeps the definitions its files have: a variable that moves stays there behind the target's condition. One declaration must define one variable: `int a, b;` is refused. One transaction writes the sources of all other units and moves the function and data rows of all targets.
+
+Several units give the same result as one command for each, in the order given; `--all-units` takes the order of the plan. One command is much faster: units merge and compile in parallel, and the rows are written once.
+
+A file without functions compiles only as the last unit leaves it. When that text has an error, every state of the file compiles, so the unit that broke it is left out. `--verbose` logs the CPU and wall time of every step.
+
+```bash
+rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run
+rebrew layout apply --all-units --units units.tsv --json
+```
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `UNIT` | str | none | Units of the plan |
+| `--all-units` | flag | `False` | Every unit with a source file |
+| `--units` | path | units derived from the selected target | Unit table; covers all its targets |
+| `--pins` | path | none | Table with the columns `name` and `unit` that settles tied variables |
+| `--objects` | text | the CMake link of each `raw_link` | `TARGET=FILE` object list of one target; repeatable |
+| `--allow-lost` | flag | `False` | Write the change although functions lose their match |
+| `--jobs` / `-j` | int | `project.jobs`, or 4 | Parallel jobs |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+JSON: `written`, `units` (`unit`, `file`, `applied`, `error`, `functions`, `variables`, `notes` (`kind`, `name`, `text`), `without_body`, `compared`, `equal`, `gained`, `lost` (`file`, `target`, `va`, `name`, `was`), `failed`, `layout`), `files`, `function_rows`, `data_rows`, `mentions`. `mentions` lists project files, such as build lists, that still name a removed source.
+
+Register allocation can depend on unrelated text of the file, so a merge can lose a few functions whose own text is right. `lost` is the list to work on.
 
 ## Coverage
 
