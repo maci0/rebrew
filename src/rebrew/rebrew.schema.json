@@ -3228,6 +3228,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "candidate_instructions": {
+                  "type": "integer"
+                },
                 "compile": {
                   "oneOf": [
                     {
@@ -3504,6 +3507,36 @@
                 },
                 "filepath": {
                   "type": "string"
+                },
+                "graded": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "level_pairs": {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "resolved_operands": {
+                      "type": "integer"
+                    },
+                    "symbol_conflicts": {
+                      "type": "integer"
+                    },
+                    "unresolved_operands": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "level_pairs",
+                    "symbol_conflicts",
+                    "resolved_operands",
+                    "unresolved_operands"
+                  ],
+                  "type": "object"
+                },
+                "graded_similarity": {
+                  "type": "number"
                 },
                 "instructions": {
                   "additionalProperties": false,
@@ -3863,6 +3896,9 @@
                 },
                 "symbol": {
                   "type": "string"
+                },
+                "target_instructions": {
+                  "type": "integer"
                 },
                 "total": {
                   "oneOf": [
@@ -17165,6 +17201,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "candidate_instructions": {
+                  "type": "integer"
+                },
                 "compile": {
                   "oneOf": [
                     {
@@ -17441,6 +17480,36 @@
                 },
                 "filepath": {
                   "type": "string"
+                },
+                "graded": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "level_pairs": {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "resolved_operands": {
+                      "type": "integer"
+                    },
+                    "symbol_conflicts": {
+                      "type": "integer"
+                    },
+                    "unresolved_operands": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "level_pairs",
+                    "symbol_conflicts",
+                    "resolved_operands",
+                    "unresolved_operands"
+                  ],
+                  "type": "object"
+                },
+                "graded_similarity": {
+                  "type": "number"
                 },
                 "instructions": {
                   "additionalProperties": false,
@@ -17800,6 +17869,9 @@
                 },
                 "symbol": {
                   "type": "string"
+                },
+                "target_instructions": {
+                  "type": "integer"
                 },
                 "total": {
                   "oneOf": [

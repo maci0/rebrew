@@ -59,6 +59,7 @@ from rebrew.cli import (
     DIR_HELP,
     EXIT_ERROR,
     EXIT_MISMATCH,
+    GRADED_HELP,
     JOBS_HELP,
     MODULE_HELP,
     NO_CACHE_HELP,
@@ -1006,6 +1007,11 @@ def main(
             "its instruction-level comparison (as rebrew test --instructions)"
         ),
     ),
+    graded: bool = typer.Option(
+        False,
+        "--graded",
+        help=GRADED_HELP,
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
@@ -1017,6 +1023,9 @@ def main(
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)
+    graded = option_default(graded, False)
+    if graded and not option_default(json_output, False):
+        error_exit("--graded requires --json", json_mode=False, code=EXIT_ERROR)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     all_targets = option_default(all_targets, False)
@@ -1102,6 +1111,7 @@ def main(
             "context": context,
             "experimental_unshare": experimental_unshare,
             "instructions": instructions,
+            "graded": graded,
             "json_output": json_output,
             "target": target,
             "all_targets": False,
@@ -1704,6 +1714,7 @@ def main(
                 no_promote=no_promote,
                 context=compile_context,
                 instructions=instructions,
+                graded=graded,
                 defer_status=linked_write,
             )
     else:
@@ -1860,6 +1871,7 @@ def run_batch(
     no_promote: bool = False,
     context: CompileContext | None = None,
     instructions: bool = False,
+    graded: bool = False,
     defer_status: bool = False,
 ) -> BatchResult:
     """Prepare, scope and verify a batch, then synchronize STATUS.
@@ -1869,9 +1881,11 @@ def run_batch(
     report + baseline + gate).  *full* ignores saved verification verdicts
     (``--no-cache``); the compile-object cache may still be reused.
     *no_promote* (test's measure-only mode) previews STATUS writes while the
-    results still compute. *defer_status* leaves the STATUS sync to the caller
+    results still compute. *graded* adds the graded scores to each row, which
+    saved verdicts do not hold, so it implies *full*. *defer_status* leaves the STATUS sync to the caller
     (``BatchResult.deferred``), so a later linked promotion writes one verdict.
     """
+    full = full or graded
     single_only_files: set[str] | None = None
     if batch_file and not origin_filter and not batch_dir:
         bf_path = Path(batch_file)
@@ -1948,6 +1962,7 @@ def run_batch(
             context,
             name_to_va=name_to_va,
             instructions=instructions,
+            graded=graded,
         )
     else:
         v_passed, v_failed, v_fail_details, v_results, deferred = 0, 0, [], [], []
@@ -3509,6 +3524,7 @@ def run_verification(
     context: CompileContext | None = None,
     name_to_va: dict[str, int] | None = None,
     instructions: bool = False,
+    graded: bool = False,
 ) -> tuple[
     int,
     int,
@@ -3786,6 +3802,13 @@ def run_verification(
                             if result.instructions is not None:
                                 # --instructions' comparison; never cached either.
                                 row["instructions"] = result.instructions
+                            if graded and result.graded_similarity is not None:
+                                # Never cached: the cache writers keep RESULT_FIELDS only.
+                                alignment = result.alignment or {}
+                                row["graded_similarity"] = result.graded_similarity
+                                row["graded"] = result.graded
+                                for key in ("target_instructions", "candidate_instructions"):
+                                    row[key] = alignment.get(key)
                             if result.error is not None:
                                 # The structured backend failure; the cache writers
                                 # skip a row that carries one.
