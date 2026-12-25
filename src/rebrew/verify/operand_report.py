@@ -39,9 +39,10 @@ def _native_references(
             continue
         code = extract_bytes_at_va(target, va, size, trim_padding=False) or b""
         for _address, _size, _mnemonic, text in decoder.disasm_lite(code, va):
-            found.update(
-                value for word in _ADDRESS.findall(text) if data.is_data(value := int(word, 16))
-            )
+            for word in _ADDRESS.findall(text):
+                value = int(word, 16)
+                if data.is_data(value):
+                    found.add(value)
     return found
 
 
@@ -66,11 +67,13 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
         if not symbol.is_function:
             addresses[symbol.name].add(symbol.va)
     data = target_variables(metadata, module, arch=cfg.arch)
+    index = VariableIndex(data)
     findings, variables, copies = compare_operands(
         found.operands,
         data,
         {name: next(iter(places)) for name, places in addresses.items() if len(places) == 1},
         lambda variable, delta: equal_constant_at(target, built, variable, delta),
+        index=index,
     )
     native = Memory(target)
     functions = {
@@ -83,7 +86,7 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
     content, behind = ContentCheck(
         native,
         Memory(built),
-        VariableIndex(data),
+        index,
         functions,
         placements,
         _native_references(target, native, functions, found.compared),
@@ -103,6 +106,7 @@ def operand_report(cfg: ProjectConfig, image: Path, metadata: Path) -> dict[str,
             for finding in content
             for row in finding["operands"]
         },
+        index=index,
     )
     remaining, allowed, unused = apply_accepted(
         [*found.code, *findings, *content, *literals], cfg.accepted_operands
