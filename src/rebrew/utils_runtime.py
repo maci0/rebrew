@@ -54,6 +54,79 @@ class TerminalTable(Table):
             yield from super().__rich_console__(console, options)
             return
 
+        if self.show_header and self.caption is None and not self.show_footer:
+            headers: list[str] = [
+                h
+                for column in columns
+                if isinstance((h := column.header), str) and h.isascii() and "[" not in h
+            ]
+            if (
+                len(headers) == len(columns)
+                and (
+                    self.title is None
+                    or (
+                        isinstance(self.title, str)
+                        and self.title.isascii()
+                        and "[" not in self.title
+                    )
+                )
+                and all(column.style is None for column in columns)
+                and all(row.style is None for row in self.rows)
+                and options.max_width > 0
+            ):
+                label_width = max((len(h) for h in headers), default=0)
+                max_label = max(1, options.max_width // 3)
+                value_width = options.max_width - label_width - 2
+                if label_width <= max_label and value_width > 0:
+                    all_plain = True
+                    for col_cells in cells:
+                        for value in col_cells:
+                            if (
+                                not isinstance(value, str)
+                                or not value.isascii()
+                                or "[" in value
+                                or "\n" in value
+                                or "\r" in value
+                                or "\t" in value
+                                or len(value) > value_width
+                            ):
+                                all_plain = False
+                                break
+                        if not all_plain:
+                            break
+                    if all_plain:
+                        from rich.segment import Segment
+
+                        header_style = (
+                            console.get_style(self.header_style) if self.header_style else None
+                        )
+                        title_style = (
+                            console.get_style(self.title_style) if self.title_style else None
+                        )
+                        nl = Segment.line()
+                        blank = Segment(" " * options.max_width)
+                        if self.title is not None:
+                            yield Segment(self.title.center(options.max_width), title_style)
+                            yield nl
+                        padded_labels = [f"{h:<{label_width}} " for h in headers]
+                        n_rows = len(self.rows)
+                        if not n_rows:
+                            for label in padded_labels:
+                                yield Segment(label, header_style)
+                                yield Segment(" " * (value_width + 1))
+                                yield nl
+                            return
+                        for row_index in range(n_rows):
+                            if row_index:
+                                yield blank
+                                yield nl
+                            for col_index, label in enumerate(padded_labels):
+                                val = cells[col_index][row_index]
+                                yield Segment(label, header_style)
+                                yield Segment(f" {val:<{value_width}}")
+                                yield nl
+                        return
+
         stacked = Table(
             title=self.title,
             caption=self.caption,

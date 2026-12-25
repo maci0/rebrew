@@ -4130,7 +4130,16 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 return False
             i += 1
         if not json_output:
-            return False
+
+            def _run_doctor_text() -> None:
+                doctor_int = _import_mod("rebrew.doctor.integrations")
+                report = doctor_int.run_doctor(target=target)
+                doctor_int.render_doctor(report)
+                if not report.passed:
+                    sys.exit(2)
+
+            _run_fast_callable(_run_doctor_text, json_mode=False)
+            return True
 
         def _run_doctor_json() -> None:
             run_doctor = _load_cmd_main("rebrew.doctor.integrations", "run_doctor")
@@ -4471,6 +4480,159 @@ def _fast_dispatch(argv: list[str]) -> bool:
             _fast_json_print(payload)
 
         _run_fast_callable(_run_toolchain_list_json, json_mode=True)
+        return True
+
+    if cmd == "toolchain" and len(rest) == 1 and rest[0] == "list":
+        is_tty = False
+        try:
+            is_tty = sys.stderr.isatty()
+        except AttributeError, ValueError, OSError:
+            is_tty = False
+        if not is_tty and not os.environ.get("FORCE_COLOR") and not os.environ.get("COLUMNS"):
+
+            def _run_toolchain_list_text() -> None:
+                tc_mod = _import_mod("rebrew.compiler.toolchain")
+                rows = tc_mod.list_toolchains()
+                show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
+                headers = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
+                if show_origin:
+                    headers.append("Origin")
+                headers.append("Withdrawn")
+                width = 80
+                label_width = max(len(h) for h in headers)
+                value_width = width - label_width - 2
+                records: list[list[str]] = []
+                plain = value_width > 0
+                for r in rows:
+                    vals = [
+                        r["name"],
+                        r["image"] or "host-only",
+                        r["binary"],
+                        r["runtime"],
+                        r["flags_style"],
+                        r["obj_ext"],
+                    ]
+                    if show_origin:
+                        vals.append(r.get("origin", "packaged"))
+                    vals.append(r["withdrawn"] or "")
+                    for v in vals:
+                        if (
+                            not isinstance(v, str)
+                            or not v.isascii()
+                            or "[" in v
+                            or "\n" in v
+                            or "\r" in v
+                            or "\t" in v
+                        ):
+                            plain = False
+                            break
+                    if not plain:
+                        break
+                    records.append(vals)
+                if not plain:
+                    tc_cli = _import_mod("rebrew.toolchain_cli")
+                    tc_cli.list_cmd(json_output=False, offset=0, limit=None, fields=None)
+                    return
+                labels = [f"{h:<{label_width}}  " for h in headers]
+                cont_prefix = " " * (label_width + 2)
+                blank = " " * width
+                out: list[str] = ["Toolchains".center(width)]
+                if not records:
+                    for lbl in labels:
+                        out.append(f"{lbl}{'':<{value_width}}")
+                else:
+                    for idx, vals in enumerate(records):
+                        if idx:
+                            out.append(blank)
+                        for lbl, val in zip(labels, vals, strict=True):
+                            if len(val) <= value_width:
+                                out.append(f"{lbl}{val:<{value_width}}")
+                            else:
+                                import textwrap
+
+                                chunks = textwrap.wrap(
+                                    val,
+                                    width=value_width,
+                                    break_long_words=True,
+                                    break_on_hyphens=False,
+                                )
+                                for chunk_idx, chunk in enumerate(chunks):
+                                    prefix = lbl if chunk_idx == 0 else cont_prefix
+                                    out.append(f"{prefix}{chunk:<{value_width}}")
+                status = "available" if tc_mod.docker_available() else "NOT available"
+                out.append(f"container runtime: {status}")
+                sys.stderr.write("\n".join(out) + "\n")
+                sys.stderr.flush()
+
+            _run_fast_callable(_run_toolchain_list_text, json_mode=False)
+            return True
+
+    if cmd == "cfg" and len(rest) == 1 and rest[0] == "path":
+
+        def _run_cfg_path_text() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            print(str(root / "rebrew-project.toml"))
+
+        _run_fast_callable(_run_cfg_path_text, json_mode=False)
+        return True
+
+    if cmd == "cfg" and len(rest) == 2 and rest[0] == "path" and rest[1] == "--json":
+
+        def _run_cfg_path_json() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            _fast_json_print({"path": str(root / "rebrew-project.toml")})
+
+        _run_fast_callable(_run_cfg_path_json, json_mode=True)
+        return True
+
+    if cmd == "cfg" and len(rest) == 1 and rest[0] == "show":
+
+        def _run_cfg_show_text() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            cfg_mod = _import_mod("rebrew.config")
+            redact_mod = _import_mod("rebrew.binary.cfg_redact")
+            tomlkit_mod = _import_mod("tomlkit")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            toml_path = root / "rebrew-project.toml"
+            if not toml_path.exists():
+                _fast_write_error("error", f"{toml_path} not found.")
+                sys.exit(2)
+            try:
+                doc = cfg_mod.load_project_toml(toml_path)
+            except Exception as exc:
+                if type(exc).__name__ == "ConfigError":
+                    _fast_write_error("error", f"Config error: {exc}")
+                    sys.exit(2)
+                raise
+            print(tomlkit_mod.dumps(redact_mod.plain_redacted(doc)))
+
+        _run_fast_callable(_run_cfg_show_text, json_mode=False)
         return True
 
     if cmd == "cfg" and len(rest) == 2 and rest[0] == "show" and rest[1] == "--json":
