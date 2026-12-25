@@ -3125,22 +3125,33 @@ def _is_in_binsync_state(root: Path, source: Path) -> bool:
     return any(rel == b or b in rel.parents for b in binsync_state_relpaths(root))
 
 
-def _write_backup_manifest(bundle: Path, files: list[tuple[str, bytes]]) -> None:
+def _hash_file_stream(path: Path, *, chunk_size: int = 1 << 20) -> tuple[int, str]:
+    """Return ``(size, sha256_hex)`` for *path* by streaming in fixed chunks."""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(chunk_size):
+            size += len(chunk)
+            digest.update(chunk)
+    return size, digest.hexdigest()
+
+
+def _write_backup_manifest(bundle: Path, files: list[tuple[str, int, str]]) -> None:
     """Write the bundle manifest: relative path, size and sha256 per file.
 
     The manifest lists every file the backup wrote (never the manifest
     itself) so a later reader can confirm the bundle is complete before
-    restoring.  ``files`` is ``(relative_path, payload)`` in write order.
+    restoring.  ``files`` is ``(relative_path, size, sha256)`` in write order.
     """
     import json as _json
 
     entries = [
         {
             "path": rel,
-            "size": len(payload),
-            "sha256": hashlib.sha256(payload).hexdigest(),
+            "size": size,
+            "sha256": digest,
         }
-        for rel, payload in files
+        for rel, size, digest in files
     ]
     document = {"version": BACKUP_MANIFEST_VERSION, "files": entries}
     from rebrew.utils import atomic_write_bytes
@@ -3450,10 +3461,6 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # alone missed its journal/ledger/extern-names (the DB row's
     # ``exists()`` is what resolves that dir); also adopt any dir holding
     # a carried ``.rebrew`` extra, same skip rules as the TOML walk.
-    state_bases: list[Path] = [root]
-    for _directory, _tree in toml_store_trees(root):
-        if _directory not in state_bases:
-            state_bases.append(_directory)
     _base_markers = (
         _GA_RUNS_REL,
         _GA_PRUNED_KEYS_REL,
@@ -3470,14 +3477,64 @@ def extra_durable_sources(root: Path) -> list[Path]:
         Path(".rebrew") / "metadata-journal.toml",
         Path(".rebrew") / "metadata-replication.toml",
     )
-    for _directory, _folders, _files in os.walk(root):
-        _parent = Path(_directory)
-        if _parent != root and _PROJECT_CONFIG_NAME in _files:
-            _folders[:] = []
+    snapshots = root / _SNAPSHOTS_DIR_REL
+    state_bases: list[Path] = [root]
+    state_bases_set: set[Path] = {root}
+    cache_dirs: set[Path] = {root}
+    found_trees: dict[Path, list[Path]] = {}
+    walk_coverage_tomls: list[Path] = []
+    # Track directories descended from a store drop-in (``*.d``) so store
+    # discovery preserves ``skip_store_dropins=True`` while base markers,
+    # cache dirs, and coverage exports still match the non-drop-in walks.
+    dropin_subtrees: set[Path] = set()
+    store_dropin_names = {Path(name).with_suffix(".d").name for name in _TOML_STORE_NAMES}
+
+    def _add_state_base(path: Path) -> None:
+        if path not in state_bases_set:
+            state_bases_set.add(path)
+            state_bases.append(path)
+
+    for directory, folders, files in os.walk(root):
+        parent = Path(directory)
+        if parent != root and _PROJECT_CONFIG_NAME in files:
+            folders[:] = []
             continue
-        if any(_kept(_parent / _rel) for _rel in _base_markers) and _parent not in state_bases:
-            state_bases.append(_parent)
-        _prune_walk_dirs(_folders)
+        in_dropin = parent in dropin_subtrees
+        if not in_dropin:
+            file_set = set(files)
+            folder_set = set(folders)
+            for name in _TOML_STORE_NAMES:
+                if name in file_set or Path(name).with_suffix(".d").name in folder_set:
+                    members = metadata_paths(parent / name)
+                    if members:
+                        found_trees.setdefault(parent, []).extend(members)
+        if ".rebrew" in folders:
+            if any(_kept(parent / _rel) for _rel in _base_markers):
+                _add_state_base(parent)
+            if (
+                _kept(parent / _NAME_COVER_REL)
+                or (parent / _DATA_SCAN_ROLES_REL).is_dir()
+                or (parent / ".rebrew" / "metadata-doc").is_dir()
+            ):
+                cache_dirs.add(parent)
+        if parent != snapshots:
+            for fname in sorted(files):
+                if fold_ident(fname).startswith("coverage-") and fname.casefold().endswith(".toml"):
+                    candidate = parent / fname
+                    if _kept(candidate):
+                        walk_coverage_tomls.append(candidate)
+        _prune_walk_dirs(folders)
+        if in_dropin:
+            for folder in folders:
+                dropin_subtrees.add(parent / folder)
+        else:
+            for folder in folders:
+                if folder in store_dropin_names:
+                    dropin_subtrees.add(parent / folder)
+
+    store_trees = sorted(found_trees.items())
+    for _directory, _tree in store_trees:
+        _add_state_base(_directory)
 
     def _add_base_extras(base: Path) -> None:
         ga_runs = base / _GA_RUNS_REL
@@ -3638,19 +3695,6 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # Scan/document caches sit beside the stores (metadata_dir, possibly
     # nested); collect at root and every dir holding one. Walk-based, not
     # toml_store_trees, so SQLite bundles (no TOML trees) find the same dirs.
-    cache_dirs = {root}
-    for directory, folders, _files in os.walk(root):
-        parent = Path(directory)
-        if parent != root and _PROJECT_CONFIG_NAME in _files:
-            folders[:] = []
-            continue
-        if (
-            _kept(parent / _NAME_COVER_REL)
-            or (parent / _DATA_SCAN_ROLES_REL).is_dir()
-            or (parent / ".rebrew" / "metadata-doc").is_dir()
-        ):
-            cache_dirs.add(parent)
-        _prune_walk_dirs(folders)
     for cache_dir in sorted(cache_dirs):
         cover = cache_dir / _NAME_COVER_REL
         if _kept(cover):
@@ -3674,24 +3718,14 @@ def extra_durable_sources(root: Path) -> list[Path]:
             ):
                 _add_source(p)
 
-    snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
         _add_coverage_tomls(snapshots)
     # Coverage exports land in any `--output` dir the operator chose; the
     # documented default is snapshots/ (above) and the legacy db/ dir still
     # holds the only copy of history import-history has not yet imported.
-    # Sweep in-tree coverage-*.toml (skipping nested projects, hidden dirs
-    # and backup bundles) so an export to db/ or another in-tree dir is not
-    # silently dropped from the bundle. An absolute --output stays outside
-    # the tree and is the operator's separate copy.
-    for directory, folders, files in os.walk(root):
-        parent = Path(directory)
-        if parent != root and _PROJECT_CONFIG_NAME in files:
-            folders[:] = []
-            continue
-        if parent != snapshots:
-            _add_coverage_tomls(parent)
-        _prune_walk_dirs(folders)
+    # Collected during the single walk above (skipping nested projects, hidden
+    # dirs and backup bundles).
+    _add_sources(walk_coverage_tomls)
     # The walk skips hidden `.rebrew/`, yet it is a valid `--output`
     # (`coverage export --output .rebrew`) whose exports may hold status
     # history import-history has not merged. Sweep only its top level, not
@@ -3705,7 +3739,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
     # (`<store>.toml.before-transfer` plus rotated `.1`, `.2`, from
     # metadata_transfer._snapshot_destination): the only copy of what a
     # backend migrate replaced. The SQLite copy under .rebrew/ is carried above.
-    for _directory, tree in toml_store_trees(root):
+    for _directory, tree in store_trees:
         for store_file in tree:
             for sibling in sorted(
                 store_file.parent.glob(store_file.name + ".before-transfer*"), key=os.fspath
@@ -4470,7 +4504,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
         with _StagedBackup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, staged):
-            written: list[tuple[str, bytes]] = []
+            written: list[tuple[str, int, str]] = []
             for source in sources:
                 mode = _BINSYNC_MODE if _is_in_binsync_state(root, source) else _extra_mode(source)
                 _stage_backup_file(root, bundle, source, mode, written)
@@ -4481,18 +4515,52 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     return published
 
 
-def _stage_backup_file(
-    root: Path, bundle: Path, source: Path, mode: int, written: list[tuple[str, bytes]]
-) -> None:
-    from rebrew.utils import atomic_write_bytes
+_BACKUP_STREAM_THRESHOLD = 1 << 20
 
+
+def _stage_backup_file(
+    root: Path, bundle: Path, source: Path, mode: int, written: list[tuple[str, int, str]]
+) -> None:
     rel = source.relative_to(root)
     dest = bundle / rel
-    payload = source.read_bytes()
-    atomic_write_bytes(dest, payload, mode=mode)
-    if not file_bytes_equal(dest, payload):
+    if source.stat().st_size <= _BACKUP_STREAM_THRESHOLD:
+        from rebrew.utils import atomic_write_bytes
+
+        payload = source.read_bytes()
+        atomic_write_bytes(dest, payload, mode=mode)
+        if not file_bytes_equal(dest, payload):
+            raise MetadataStorageError(f"{dest}: backup verification failed")
+        written.append((str(rel), len(payload), hashlib.sha256(payload).hexdigest()))
+        return
+
+    import tempfile
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    src_hash = hashlib.sha256()
+    src_size = 0
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=dest.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with source.open("rb") as src, os.fdopen(fd, "wb") as dst:
+            fd = -1
+            while chunk := src.read(_BACKUP_STREAM_THRESHOLD):
+                src_size += len(chunk)
+                src_hash.update(chunk)
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        tmp_path.chmod(mode)
+        tmp_path.replace(dest)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+    src_digest = src_hash.hexdigest()
+    dst_size, dst_digest = _hash_file_stream(dest)
+    if dst_size != src_size or dst_digest != src_digest:
         raise MetadataStorageError(f"{dest}: backup verification failed")
-    written.append((str(rel), payload))
+    written.append((str(rel), src_size, src_digest))
 
 
 def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
@@ -4844,7 +4912,8 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     backup_dir = _require_off_tree(root, backup_dir)
     with _StagedBackup(backup_dir, nested=True) as (bundle, staged):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
-        written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
+        db_size, db_digest = _hash_file_stream(dest)
+        written: list[tuple[str, int, str]] = [(METADATA_BACKUP_FILENAME, db_size, db_digest)]
         _warn_missing_backup_binaries(root)
         for rel in target_binary_relpaths(root, required=True):
             _stage_backup_file(root, bundle, root / rel, 0o444, written)
@@ -4858,11 +4927,13 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
         for extra in extras:
             mode = extra.stat().st_mode & 0o777 if extra == config else _extra_mode(extra)
             _stage_backup_file(root, bundle, extra, mode, written)
+        written_paths: set[Path] = {root / rel for rel, _size, _digest in written}
         for stray in _stray_toml_stores(root):
-            if any(stray == (root / rel) for rel, _payload in written):
+            if stray in written_paths:
                 continue
             _validate_extra(stray)
             _stage_backup_file(root, bundle, stray, _extra_mode(stray), written)
+            written_paths.add(stray)
         for rel in binsync_state_relpaths(root, required=True):
             for source in sorted(p for p in (root / rel).rglob("*") if p.is_file()):
                 _stage_backup_file(root, bundle, source, _BINSYNC_MODE, written)

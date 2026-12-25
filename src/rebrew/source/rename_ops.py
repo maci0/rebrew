@@ -54,6 +54,7 @@ lazy from rebrew.metadata.bindings import (
     FUNCTION_KINDS,
     SourceBinding,
     read_source_bindings,
+    source_bindings,
 )
 lazy from rebrew.metadata.storage import input_digest, metadata_store_paths
 lazy from rebrew.source.c_rename import (
@@ -462,6 +463,11 @@ class _Project:
         self._data_rows: dict[tuple[str, int], dict[str, Any]] | None = None
         self._data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
         self._data_modules_by_file: dict[str, set[str]] | None = None
+        self._function_modules_by_file: dict[str, set[str]] | None = None
+        self._resolved_metadata_dir: Path | None = None
+        self._resolved_paths: dict[Path, Path] = {}
+        self._binding_root: Path | None = None
+        self._binding_root_loaded = False
         self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
         self._stored_files: dict[Path, str] = {}
@@ -529,6 +535,31 @@ class _Project:
             # must not escape to pool workers that could mutate it.
             return list(self._annotations_locked(path))
 
+    def _resolved_meta_dir_locked(self) -> Path:
+        if self._resolved_metadata_dir is None:
+            from rebrew.metadata.functions import resolve_metadata_dir
+
+            self._resolved_metadata_dir = resolve_metadata_dir(self._metadata_dir)
+        return self._resolved_metadata_dir
+
+    def _resolved_path_locked(self, path: Path) -> Path:
+        hit = self._resolved_paths.get(path)
+        if hit is None:
+            hit = resolved_path(path)
+            self._resolved_paths[path] = hit
+        return hit
+
+    def _binding_root_locked(self) -> Path | None:
+        if not self._binding_root_loaded:
+            root = getattr(self.cfg, "root", None)
+            if root is None:
+                from rebrew.workspace.config import walk_up_to_root
+
+                root = walk_up_to_root(self._resolved_meta_dir_locked())
+            self._binding_root = root
+            self._binding_root_loaded = True
+        return self._binding_root
+
     def _annotations_locked(self, path: Path) -> list[SourceBinding]:
         if path not in self._annotations:
             from rebrew.metadata.data import data_file_index, data_rows_for_path
@@ -541,14 +572,21 @@ class _Project:
                 self._data_index = data_file_index(
                     self._metadata_dir, data_entries=data_rows, copy=False
                 )
+            preloaded_data = (
+                data_rows_for_path(self._metadata_dir, path, index=self._data_index)
+                if self._data_index
+                else []
+            )
             self._annotations[path] = _rename_annotations(
                 self.cfg,
                 path,
+                text=self.texts[path][0] if path in self.texts else None,
                 function_entries=function_rows,
                 data_entries=data_rows,
-                preloaded_data_rows=data_rows_for_path(
-                    self._metadata_dir, path, index=self._data_index
-                ),
+                preloaded_data_rows=preloaded_data,
+                project_root=self._binding_root_locked(),
+                resolved_metadata_dir=self._resolved_meta_dir_locked(),
+                resolved_filepath=self._resolved_path_locked(path),
             )
         return self._annotations[path]
 
@@ -606,6 +644,53 @@ class _Project:
         with self._lock:
             return self._modules_locked(path)
 
+    @staticmethod
+    def _index_modules_by_file(
+        rows: dict[tuple[str, int], dict[str, Any]],
+    ) -> dict[str, set[str]]:
+        if not rows:
+            return {}
+        import unicodedata
+
+        by_file: dict[str, set[str]] = {}
+        by_file_get = by_file.get
+        mod_key_cache: dict[str, str] = {}
+        mod_key_get = mod_key_cache.get
+        isascii = str.isascii
+        normalize = unicodedata.normalize
+        last_mod = ""
+        last_mk = ""
+        for (module, _va), row in rows.items():
+            raw_file = row.get("file")
+            if not raw_file:
+                continue
+            if module == last_mod:
+                mk = last_mk
+            else:
+                mk = mod_key_get(module) or ""
+                if not mk:
+                    mk = preset_module_key(module)
+                    mod_key_cache[module] = mk
+                last_mod = module
+                last_mk = mk
+            if type(raw_file) is str:
+                bucket = by_file_get(raw_file)
+                if bucket is not None:
+                    bucket.add(mk)
+                    continue
+                stored = raw_file
+            else:
+                stored = str(raw_file)
+            norm = stored.replace("\\", "/") if "\\" in stored else stored
+            if not isascii(norm):
+                norm = normalize("NFC", norm)
+            bucket = by_file_get(norm)
+            if bucket is None:
+                by_file[norm] = {mk}
+            else:
+                bucket.add(mk)
+        return by_file
+
     def _modules_locked(self, path: Path) -> frozenset[str] | None:
         if path in self._modules:
             return self._modules[path]
@@ -614,25 +699,32 @@ class _Project:
         if fold_suffix(path.suffix) == _HEADER_SUFFIX:
             self._modules[path] = None
             return None
-        mods = {preset_module_key(e.module) for e in self.annotations(path) if e.module}
         if self._data_modules_by_file is None:
-            by_file: dict[str, set[str]] = {}
-            mod_key_cache: dict[str, str] = {}
-            for (module, _va), row in self._data_rows_locked().items():
-                stored = str(row.get("file") or "")
-                if not stored:
-                    continue
-                norm = stored.replace("\\", "/")
-                if not norm.isascii():
-                    norm = unicodedata.normalize("NFC", norm)
-                mk = mod_key_cache.get(module)
-                if mk is None:
-                    mk = mod_key_cache[module] = preset_module_key(module)
-                by_file.setdefault(norm, set()).add(mk)
-            self._data_modules_by_file = by_file
+            self._data_modules_by_file = self._index_modules_by_file(self._data_rows_locked())
         rel = self.stored_file(path).replace("\\", "/")
         if not rel.isascii():
             rel = unicodedata.normalize("NFC", rel)
+        raw = self.texts[path][2] if path in self.texts else None
+        if raw is not None and b"/*" not in raw and b"//" not in raw:
+            # No C comments means no ADDRESS anchors or forbidden metadata comments,
+            # so module membership comes solely from metadata file fields.
+            if self._function_modules_by_file is None:
+                self._function_modules_by_file = self._index_modules_by_file(
+                    self._function_rows_locked()
+                )
+            func_mods = self._function_modules_by_file.get(rel)
+            data_mods = self._data_modules_by_file.get(rel)
+            if func_mods and data_mods:
+                result: frozenset[str] | None = frozenset(func_mods | data_mods)
+            elif func_mods:
+                result = frozenset(func_mods)
+            elif data_mods:
+                result = frozenset(data_mods)
+            else:
+                result = None
+            self._modules[path] = result
+            return result
+        mods = {preset_module_key(e.module) for e in self.annotations(path) if e.module}
         data_mods = self._data_modules_by_file.get(rel)
         if data_mods:
             mods.update(data_mods)
@@ -645,21 +737,34 @@ def _rename_annotations(
     cfg: ProjectConfig,
     path: Path,
     *,
+    text: str | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+    project_root: Path | None = None,
+    resolved_metadata_dir: Path | None = None,
+    resolved_filepath: Path | None = None,
 ) -> list[SourceBinding]:
     """Read the managed identities bound to each source across all targets."""
     metadata_dir = getattr(cfg, "metadata_dir", path.parent)
+    if text is None:
+        text, _ = read_source_text(path)
     # No target filter: one parse returns the rows of every module bound to
-    # the file.
-    parsed = read_source_bindings(
+    # the file. Rename only inspects identity fields, never prototypes or evidence.
+    parsed = source_bindings(
+        text,
         path,
-        metadata_dir=metadata_dir,
-        project_root=getattr(cfg, "root", None),
+        None,
+        None,
+        metadata_dir,
+        project_root=project_root if project_root is not None else getattr(cfg, "root", None),
+        with_prototypes=False,
+        include_evidence=False,
         function_entries=function_entries,
         data_entries=data_entries,
         preloaded_data_rows=preloaded_data_rows,
+        resolved_metadata_dir=resolved_metadata_dir,
+        resolved_filepath=resolved_filepath,
     )
     return list({(e.module, e.va, e.kind): e for e in parsed}.values())
 
@@ -755,27 +860,25 @@ def _row_name_collisions(
     """
 
     renamed = renamed or set()
-
-    def counted(module: str) -> bool:
-        return modules is None or module in modules
-
-    taken = [
-        f"{module}.0x{va:08x}"
-        for (module, va), row in project.function_rows().items()
-        if counted(module)
-        and (KIND_FUNCTION, module, va) not in renamed
-        and (
-            row.get("name") == new_name
-            or (row.get("symbol") and c_name_from_symbol(str(row["symbol"])) == new_name)
-        )
-    ]
-    taken += [
-        f"{module}.0x{va:08x}"
-        for (module, va), row in project.data_rows().items()
-        if counted(module)
-        and (KIND_DATA, module, va) not in renamed
-        and row.get("name") == new_name
-    ]
+    taken: list[str] = []
+    for (module, va), row in project.function_rows().items():
+        if modules is not None and module not in modules:
+            continue
+        if (KIND_FUNCTION, module, va) in renamed:
+            continue
+        if row.get("name") == new_name:
+            taken.append(f"{module}.0x{va:08x}")
+            continue
+        sym = row.get("symbol")
+        if sym and c_name_from_symbol(sym if type(sym) is str else str(sym)) == new_name:
+            taken.append(f"{module}.0x{va:08x}")
+    for (module, va), row in project.data_rows().items():
+        if modules is not None and module not in modules:
+            continue
+        if (KIND_DATA, module, va) in renamed:
+            continue
+        if row.get("name") == new_name:
+            taken.append(f"{module}.0x{va:08x}")
     return taken
 
 
@@ -1733,8 +1836,14 @@ def _plan_symbol_rows(
     for (module, va), row in function_rows.items():
         if (module, va) in bound:
             continue
-        symbol = str(row.get("symbol") or "")
-        if row.get("name") == old or (symbol and c_name_from_symbol(symbol) == old):
+        if row.get("name") == old:
+            plan.notes.append(
+                f"left {module}.0x{va:08x} ({row.get('file') or 'no file'}): "
+                "bound to another definition"
+            )
+            continue
+        sym = row.get("symbol")
+        if sym and c_name_from_symbol(sym if type(sym) is str else str(sym)) == old:
             plan.notes.append(
                 f"left {module}.0x{va:08x} ({row.get('file') or 'no file'}): "
                 "bound to another definition"

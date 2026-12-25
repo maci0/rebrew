@@ -156,8 +156,7 @@ def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[
     call ``close()`` (or exhausts it) rather than dropping the reference,
     or the two handles stay pinned until collection.
     """
-    path = Path(lib_path)
-    with path.open("rb") as stream:
+    with Path(lib_path).open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
         if size == 0:
             # mmap refuses a zero-length mapping; an empty file is not ``!<arch>``.
@@ -186,40 +185,56 @@ def parse_archive_bytes(
     pos = 8
     data_len = len(data)
     long_names = b""
+    long_names_str: str | None = None
     long_names_len = 0
-    long_delim: bytes | None = None
+    long_delim_bytes: bytes | None = None
+    long_delim_str: str | None = None
     has_nul = False
     has_gnu = False
+    prev_offset = 0
+    next_nul = -1
+    next_gnu = -1
+    _int = int
+    _trailer = b"`\n"
     while pos < data_len:
-        if pos & 1:
-            pos += 1
-            if pos >= data_len:
+        pos += pos & 1
+        member_start = pos + 60
+        if member_start > data_len:
+            if pos == data_len:
                 break
-        if pos + 60 > data_len:
             raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
 
-        if data[pos + 58] != 96 or data[pos + 59] != 10:  # b"`\n"
+        hdr = data[pos:member_start]
+        if not hdr.endswith(_trailer):
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
+        size_raw = hdr[48:58]
+        # Reject "-", "+", and "_" which int() accepts but ar writers never emit;
+        # for all other byte sequences int() agrees with strip().isdigit().
+        if 45 in size_raw or 43 in size_raw or 95 in size_raw:
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
         try:
-            size = _ar_member_size(data[pos + 48 : pos + 58])
-        except ValueError as exc:
-            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from exc
+            size = _int(size_raw)
+        except ValueError:
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from None
 
-        member_start = pos + 60
         member_end = member_start + size
         if member_end > data_len:
             raise ValueError(f"{lib_path}: truncated archive member at offset {member_start}")
 
-        name_field = data[pos : pos + 16].rstrip(b" ")
+        name_field = hdr[:16].rstrip()
         pos = member_end
 
         if not name_field:
             continue
 
         if name_field[0] != 47:  # b"/" — common short member name
-            name_bytes = name_field.rstrip(b"/") if name_field[-1] == 47 else name_field
+            # Since name_field[0] != 47, a trailing "/" guarantees len >= 2.
+            if name_field[-1] == 47:
+                name_bytes = name_field[:-1] if name_field[-2] != 47 else name_field.rstrip(b"/")
+            else:
+                name_bytes = name_field
             try:
-                name = name_bytes.decode("ascii")
+                name = name_bytes.decode()
             except UnicodeDecodeError:
                 name = decode_binary_name(name_field).rstrip("/")
             yield name, data[member_start:member_end]
@@ -230,33 +245,93 @@ def parse_archive_bytes(
             long_names_len = len(long_names)
             has_nul = b"\0" in long_names
             has_gnu = b"/\n" in long_names
-            if has_nul and not has_gnu:
-                long_delim = b"\0"
-            elif has_gnu and not has_nul:
-                long_delim = b"/\n"
+            try:
+                long_names_str = long_names.decode("ascii")
+            except UnicodeDecodeError:
+                long_names_str = None
+            prev_offset = 0
+            if long_names_str is not None:
+                next_nul = long_names_str.find("\0") if has_nul else -1
+                next_gnu = long_names_str.find("/\n") if has_gnu else -1
+                long_delim_bytes = None
+                if has_nul and not has_gnu:
+                    long_delim_str = "\0"
+                elif has_gnu and not has_nul:
+                    long_delim_str = "/\n"
+                else:
+                    long_delim_str = None
             else:
-                long_delim = None
+                next_nul = long_names.find(b"\0") if has_nul else -1
+                next_gnu = long_names.find(b"/\n") if has_gnu else -1
+                long_delim_str = None
+                if has_nul and not has_gnu:
+                    long_delim_bytes = b"\0"
+                elif has_gnu and not has_nul:
+                    long_delim_bytes = b"/\n"
+                else:
+                    long_delim_bytes = None
             continue
 
         name_bytes = name_field.rstrip(b"/") if name_field[-1] == 47 else name_field
         if not name_bytes:
             continue
         rest = name_bytes[1:]
-        if rest and rest.isdigit():
-            offset = int(rest)
+        if rest and 48 <= rest[0] <= 57 and rest.isdigit():
+            offset = _int(rest)
             if offset >= long_names_len:
                 raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
-            if long_delim is not None:
-                end = long_names.find(long_delim, offset)
+            if long_names_str is not None:
+                if long_delim_str is not None:
+                    end = long_names_str.find(long_delim_str, offset)
+                elif has_nul and has_gnu:
+                    if offset < prev_offset:
+                        next_nul = long_names_str.find("\0", offset)
+                        next_gnu = long_names_str.find("/\n", offset)
+                    else:
+                        if 0 <= next_nul < offset:
+                            next_nul = long_names_str.find("\0", offset)
+                        if 0 <= next_gnu < offset:
+                            next_gnu = long_names_str.find("/\n", offset)
+                    prev_offset = offset
+                    if next_nul < 0:
+                        end = next_gnu
+                    elif next_gnu < 0 or next_nul < next_gnu:
+                        end = next_nul
+                    else:
+                        end = next_gnu
+                else:
+                    end = -1
+                if end <= offset:
+                    raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
+                name = long_names_str[offset:end]
             else:
-                end = _find_long_name_end(long_names, offset, has_nul, has_gnu)
-            if end <= offset:
-                raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
-            long_bytes = long_names[offset:end]
-            try:
-                name = long_bytes.decode("ascii")
-            except UnicodeDecodeError:
-                name = decode_binary_name(long_bytes)
+                if long_delim_bytes is not None:
+                    end = long_names.find(long_delim_bytes, offset)
+                elif has_nul and has_gnu:
+                    if offset < prev_offset:
+                        next_nul = long_names.find(b"\0", offset)
+                        next_gnu = long_names.find(b"/\n", offset)
+                    else:
+                        if 0 <= next_nul < offset:
+                            next_nul = long_names.find(b"\0", offset)
+                        if 0 <= next_gnu < offset:
+                            next_gnu = long_names.find(b"/\n", offset)
+                    prev_offset = offset
+                    if next_nul < 0:
+                        end = next_gnu
+                    elif next_gnu < 0 or next_nul < next_gnu:
+                        end = next_nul
+                    else:
+                        end = next_gnu
+                else:
+                    end = -1
+                if end <= offset:
+                    raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
+                long_bytes = long_names[offset:end]
+                try:
+                    name = long_bytes.decode("ascii")
+                except UnicodeDecodeError:
+                    name = decode_binary_name(long_bytes)
             yield name, data[member_start:member_end]
             continue
 

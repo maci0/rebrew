@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 lazy import hashlib
 lazy import json
+lazy import os
 lazy import time
 lazy import weakref
 lazy from collections.abc import Iterable
@@ -961,6 +962,8 @@ def _header_entries(src_dir: Path) -> list[_HeaderEntry]:
 #: bound retained memory by size. Lock access for concurrent ``verify -j N`` fingerprinting.
 _SOURCE_MEMO_MAX_BYTES = 64 * 1024 * 1024
 _SOURCE_MEMO: OrderedDict[tuple[str, int, int, int, int], tuple[bytes, str]] = OrderedDict()
+_SOURCE_MEMO_BY_RAW_MAX = 8192
+_SOURCE_MEMO_BY_RAW: dict[tuple[str, int, int, int, int], tuple[str, int, int, int, int]] = {}
 _SOURCE_MEMO_BYTES = 0
 _SOURCE_MEMO_LOCK = threading.Lock()
 
@@ -970,11 +973,22 @@ def clear_source_memo() -> None:
     global _SOURCE_MEMO_BYTES
     with _SOURCE_MEMO_LOCK:
         _SOURCE_MEMO.clear()
+        _SOURCE_MEMO_BY_RAW.clear()
         _SOURCE_MEMO_BYTES = 0
 
 
+_REAL_PATH_READ_BYTES = Path.read_bytes
+
+
 def _source_body(
-    path_str: str, mtime_ns: int, size: int, ino: int, ctime_ns: int
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+    ino: int,
+    ctime_ns: int,
+    *,
+    racy: bool | None = None,
+    raw_key: tuple[str, int, int, int, int] | None = None,
 ) -> tuple[bytes, str]:
     """``(bytes, sha256)`` for *path_str*, memoized per stat identity.
 
@@ -996,19 +1010,42 @@ def _source_body(
     key = (path_str, mtime_ns, size, ino, ctime_ns)
     # Inside the racily-clean window a same-stat rewrite can hide behind
     # this key: never serve its hit blindly (see ``_is_racy``).
-    racy = _is_racy(mtime_ns)
+    if racy is None:
+        racy = _is_racy(mtime_ns)
     if not racy:
         with _SOURCE_MEMO_LOCK:
             hit = _SOURCE_MEMO.get(key)
             if hit is not None:
                 _SOURCE_MEMO.move_to_end(key)
+                if raw_key is not None:
+                    if len(_SOURCE_MEMO_BY_RAW) >= _SOURCE_MEMO_BY_RAW_MAX:
+                        _SOURCE_MEMO_BY_RAW.clear()
+                    _SOURCE_MEMO_BY_RAW[raw_key] = key
                 return hit
     # The annotation scan just read these bytes. Reuse them instead of a
     # second open. 2000 files: 21 ms → the hash alone.
     path_obj = Path(path_str)
     data = cached_source_bytes(path_obj, mtime_ns, size, ino, ctime_ns)
     if data is None:
-        data = path_obj.read_bytes()
+        if os.name == "posix" and Path.read_bytes is _REAL_PATH_READ_BYTES:
+            fd = os.open(path_str, os.O_RDONLY)
+            try:
+                read_sz = size + 1
+                chunk = os.read(fd, read_sz)
+                if len(chunk) < read_sz:
+                    data = chunk
+                else:
+                    chunks = [chunk]
+                    while True:
+                        more = os.read(fd, 65536)
+                        if not more:
+                            break
+                        chunks.append(more)
+                    data = b"".join(chunks)
+            finally:
+                os.close(fd)
+        else:
+            data = path_obj.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if racy:
         # Fresh read above: never serve a prior hit blindly while racy.
@@ -1033,9 +1070,17 @@ def _source_body(
     with _SOURCE_MEMO_LOCK:
         if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
             _SOURCE_MEMO.move_to_end(key)
+            if raw_key is not None:
+                if len(_SOURCE_MEMO_BY_RAW) >= _SOURCE_MEMO_BY_RAW_MAX:
+                    _SOURCE_MEMO_BY_RAW.clear()
+                _SOURCE_MEMO_BY_RAW[raw_key] = key
             return _SOURCE_MEMO[key]
         _SOURCE_MEMO[key] = (data, digest)
         _SOURCE_MEMO_BYTES += len(data)
+        if raw_key is not None:
+            if len(_SOURCE_MEMO_BY_RAW) >= _SOURCE_MEMO_BY_RAW_MAX:
+                _SOURCE_MEMO_BY_RAW.clear()
+            _SOURCE_MEMO_BY_RAW[raw_key] = key
         # Keep the newest entry even if its source alone exceeds the budget.
         while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
             _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
@@ -1054,7 +1099,32 @@ def source_hash(filepath: Path) -> str:
     under a key ``_source_body`` refused to create, then an aged blind
     serve could disagree with the next racy re-read.
     """
-    st = filepath.stat()
+    if os.name == "posix":
+        raw_path = os.fspath(filepath)
+        st = os.lstat(raw_path)
+        is_reg = (st.st_mode & 0o170000) == 0o100000
+        if is_reg:
+            mtime_ns = st.st_mtime_ns
+            racy = _is_racy(mtime_ns)
+            raw_key = (raw_path, mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+            if not racy:
+                with _SOURCE_MEMO_LOCK:
+                    canon_key = _SOURCE_MEMO_BY_RAW.get(raw_key)
+                    if canon_key is not None:
+                        hit = _SOURCE_MEMO.get(canon_key)
+                        if hit is not None:
+                            _SOURCE_MEMO.move_to_end(canon_key)
+                            return hit[1]
+            return _source_body(
+                str(resolved_path(filepath)),
+                mtime_ns,
+                st.st_size,
+                st.st_ino,
+                st.st_ctime_ns,
+                racy=racy,
+                raw_key=raw_key if not racy else None,
+            )[1]
+    st = os.stat(filepath)  # ruff: ignore[os-stat] -- source-hash hot path
     return _source_body(
         str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
     )[1]
@@ -1103,11 +1173,23 @@ def entry_headers_fp(
 
     compiler_profile = getattr(cfg, "compiler_profile", "") or ""
     spec = TOOLCHAINS.get(toolchain or compiler_profile)
-    source_dir = filepath.parent
-    source_dir_str = str(source_dir)
+    raw_path = os.fspath(filepath)
+    source_dir: Path | None = None
+    if (
+        os.name == "posix"
+        and raw_path.startswith("/")
+        and "\\" not in raw_path
+        and not raw_path.endswith("/")
+    ):
+        source_dir_str = raw_path.rpartition("/")[0] or "/"
+    else:
+        source_dir = filepath.parent
+        source_dir_str = str(source_dir)
     base_cflags = getattr(cfg, "base_cflags", "") or ""
     shared = getattr(cfg, "shared_dir", None)
     shared_raw = str(shared) if shared is not None else ""
+    raw_comp_inc = getattr(cfg, "compiler_includes", None)
+    comp_inc_key = str(raw_comp_inc) if raw_comp_inc is not None else ""
     inc_key = (
         source_dir_str,
         base_cflags,
@@ -1116,7 +1198,7 @@ def entry_headers_fp(
         compiler_profile,
         str(cfg.root),
         shared_raw,
-        compiler_dir(getattr(cfg, "compiler_includes", None)),
+        comp_inc_key,
         bool(getattr(cfg, "posix_style", False)),
         id(spec),
         spec.image if spec is not None else None,
@@ -1129,6 +1211,8 @@ def entry_headers_fp(
         flags_tuple, include_dirs_tuple, flags_style, has_forced = cached_inc
         include_dirs = list(include_dirs_tuple)
     else:
+        if source_dir is None:
+            source_dir = filepath.parent
         shared_path: Path | None = None
         shared_resolved = ""
         source_resolved = ""
@@ -1197,14 +1281,48 @@ def entry_headers_fp(
             # Reuse the memoized source body: source_hash() just read it, so a
             # second open+read per entry is pure waste on a 500-source batch.
             try:
-                st = filepath.stat()
-                source_bytes, _ = _source_body(
-                    str(resolved_path(filepath)),
-                    st.st_mtime_ns,
-                    st.st_size,
-                    st.st_ino,
-                    st.st_ctime_ns,
-                )
+                if os.name == "posix":
+                    st = os.lstat(raw_path)
+                    if (st.st_mode & 0o170000) == 0o100000:
+                        mtime_ns = st.st_mtime_ns
+                        racy = _is_racy(mtime_ns)
+                        raw_key = (raw_path, mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+                        if not racy:
+                            with _SOURCE_MEMO_LOCK:
+                                canon_key = _SOURCE_MEMO_BY_RAW.get(raw_key)
+                                if canon_key is not None:
+                                    hit = _SOURCE_MEMO.get(canon_key)
+                                    if hit is not None:
+                                        _SOURCE_MEMO.move_to_end(canon_key)
+                                        source_bytes = hit[0]
+                        if source_bytes is None:
+                            source_bytes, _ = _source_body(
+                                str(resolved_path(filepath)),
+                                mtime_ns,
+                                st.st_size,
+                                st.st_ino,
+                                st.st_ctime_ns,
+                                racy=racy,
+                                raw_key=raw_key if not racy else None,
+                            )
+                    else:
+                        st = os.stat(raw_path)  # ruff: ignore[os-stat] -- entry-headers hot path
+                        source_bytes, _ = _source_body(
+                            str(resolved_path(filepath)),
+                            st.st_mtime_ns,
+                            st.st_size,
+                            st.st_ino,
+                            st.st_ctime_ns,
+                        )
+                else:
+                    st = os.stat(filepath)  # ruff: ignore[os-stat] -- entry-headers hot path
+                    source_bytes, _ = _source_body(
+                        str(resolved_path(filepath)),
+                        st.st_mtime_ns,
+                        st.st_size,
+                        st.st_ino,
+                        st.st_ctime_ns,
+                    )
             except OSError:
                 source_bytes = filepath.read_bytes()
         content = source_bytes.decode("utf-8", errors="surrogateescape")

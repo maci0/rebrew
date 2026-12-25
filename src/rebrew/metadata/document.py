@@ -963,7 +963,6 @@ def load_metadata_doc(
         # Not resolved_path: its memo keys on the leaf's lstat and misses a
         # retargeted ancestor symlink over a hardlinked store link.
         path = path.resolve()
-    version = metadata_format(path)
     store = metadata_store(path)
     # Share one read-only SQLite/PostgreSQL connection across
     # fingerprint() -> digest() -> read() for DB backends (or routed readers),
@@ -994,7 +993,7 @@ def load_metadata_doc(
                 cache,
                 description,
                 store,
-                version,
+                None,
                 deepcopy=deepcopy,
                 known_fields=known_fields,
                 slim=slim,
@@ -1005,7 +1004,7 @@ def load_metadata_doc(
         cache,
         description,
         store,
-        version,
+        None,
         deepcopy=deepcopy,
         known_fields=known_fields,
         slim=slim,
@@ -1018,7 +1017,7 @@ def _load_metadata_doc_in_scope(
     cache: MetadataDocCache,
     description: str,
     store: Any,
-    version: int,
+    version: int | None,
     *,
     deepcopy: bool,
     known_fields: frozenset[str] | None,
@@ -1031,6 +1030,7 @@ def _load_metadata_doc_in_scope(
         pop_metadata_doc_cache(cache, path)
         raise
     if not current_fp:
+        metadata_format(path)
         pop_metadata_doc_cache(cache, path)
         return {}
     # Stat cannot tell a same-size, mtime-restoring rewrite of an aged file
@@ -1141,6 +1141,7 @@ def _load_metadata_doc_in_scope(
         elif use_nohist:
             _write_nohist_doc_cache(path, current_fp, known_fields, published, digest)
         return clone_plain(published) if deepcopy else published
+    resolved_version = version if version is not None else metadata_format(path)
     parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
 
     def validate(doc: Any) -> None:
@@ -1149,7 +1150,7 @@ def _load_metadata_doc_in_scope(
             doc,
             known_fields=known_fields,
             source=str(path),
-            version=version,
+            version=resolved_version,
             deepcopy=False,
         )
         parsed[:] = [rows]

@@ -335,6 +335,11 @@ def estimate_difficulty(
 # ---------------------------------------------------------------------------
 
 
+_CALLING_CONV_SEARCH = re.compile(
+    r"__|WINAPI|CALLBACK|APIENTRY|STDCALL|FASTCALL|VECTORCALL|PASCAL|stdcall|fastcall|vectorcall"
+).search
+
+
 def load_data(
     cfg: ProjectConfig,
     *,
@@ -724,9 +729,6 @@ def load_data(
 
             # bind_source_text: this function's ``source_bindings`` parameter
             # would shadow the binder that joins pre-read text with the store.
-            # Keep pre-read text for files that already parsed: a second
-            # ``iter_source_bindings`` pass would re-read each file from disk.
-            pending: list[tuple[Path, str, Any, list[Any]]] = []
             parse_failed: list[Path] = []
             # With an explicit module (always here), address_comments_for_file
             # selects by module key only, so one resolution serves every file;
@@ -754,16 +756,27 @@ def load_data(
                     and isinstance(sc_payload.get("entries"), dict)
                 ):
                     anchor_sidecar = sc_payload["entries"]
-            syntax_cache: dict[str, Any] = {}
+            os_open = _os.open
+            os_read = _os.read
+            os_close = _os.close
+            read_flags = _os.O_RDONLY | getattr(_os, "O_BINARY", 0)
+            from rebrew.metadata.anchors import metadata_comments
+            from rebrew.metadata.bindings import derive_c_symbol
+
+            metadata_get = metadata.get
+            conv_search = _CALLING_CONV_SEARCH
+            syntax = address_comments_for_file(
+                Path(unindexed[0]), module=module_name, project_root=project_root
+            )
+            module_bytes = (
+                module_name.encode("utf-8") if module_name and module_name.isascii() else None
+            )
+            addr_finditer = ADDRESS_BYTES_MODULE_RE.finditer
+            syntax_regex = syntax.regex
+            syntax_style = syntax.style
             for cfile_str in unindexed:
-                cfile = Path(cfile_str)
                 anchors: list[Any] | None = None
-                syntax = syntax_cache.get(module_name)
-                if syntax is None:
-                    syntax = address_comments_for_file(
-                        cfile, module=module_name, project_root=project_root
-                    )
-                    syntax_cache[module_name] = syntax
+                cfile: Path | None = None
                 if anchor_sidecar is not None:
                     res_parent_str, fname = _resolved_parent_str(cfile_str, dir_cache)
                     fname_nfc = fname if fname.isascii() else nfc_norm("NFC", fname)
@@ -773,6 +786,7 @@ def load_data(
                     )
                     sc_entry = anchor_sidecar.get(meta_rel)
                     if sc_entry is not None and len(sc_entry) == 7:
+                        cfile = Path(cfile_str)
                         try:
                             sc_stat = cfile.stat()
                         except OSError:
@@ -784,8 +798,8 @@ def load_data(
                             and sc_entry[1] == sc_stat.st_ctime_ns
                             and sc_entry[2] == sc_stat.st_size
                             and sc_entry[3] == sc_stat.st_ino
-                            and sc_entry[4] == syntax.regex
-                            and sc_entry[5] == syntax.style
+                            and sc_entry[4] == syntax_regex
+                            and sc_entry[5] == syntax_style
                         ):
                             try:
                                 anchors = [AddressAnchor(*row) for row in sc_entry[6]]
@@ -794,42 +808,209 @@ def load_data(
                 text: str | None = None
                 if anchors is None:
                     try:
-                        raw = cfile.read_bytes()
+                        fd = os_open(cfile_str, read_flags)
+                        try:
+                            raw = os_read(fd, 65536)
+                            if len(raw) == 65536:
+                                parts = [raw]
+                                while True:
+                                    chunk = os_read(fd, 65536)
+                                    if not chunk:
+                                        break
+                                    parts.append(chunk)
+                                raw = b"".join(parts)
+                        finally:
+                            os_close(fd)
                     except OSError:
                         continue
                     if not custom_syntax:
                         if b"ADDRESS:" not in raw:
                             continue
-                        if target_key and not any(
-                            (mod_s := m.group(1).decode("utf-8", errors="replace")) == module_name
-                            or preset_module_key(mod_s) == target_key
-                            for m in ADDRESS_BYTES_MODULE_RE.finditer(raw)
-                        ):
-                            continue
+                        if target_key:
+                            matched_mod = False
+                            for m in addr_finditer(raw):
+                                raw_mod = m.group(1)
+                                if module_bytes is not None and raw_mod == module_bytes:
+                                    matched_mod = True
+                                    break
+                                mod_s = raw_mod.decode("utf-8", errors="replace")
+                                if mod_s == module_name or preset_module_key(mod_s) == target_key:
+                                    matched_mod = True
+                                    break
+                            if not matched_mod:
+                                continue
                     text = raw.decode("utf-8", errors="replace")
                     try:
                         anchors = parse_address_anchors(text, syntax=syntax)
                     except ValueError:
                         # Same refusal path as a full re-read: keep raising via
                         # ``iter_source_bindings`` so callers still see SourceRefusal.
-                        parse_failed.append(cfile)
+                        parse_failed.append(cfile if cfile is not None else Path(cfile_str))
                         continue
-                if any(
-                    a.kind not in DATA_KINDS
-                    and (
-                        not target_key
-                        or a.module == module_name
-                        or preset_module_key(a.module) == target_key
-                    )
-                    for a in anchors
-                ):
-                    if text is None:
+                if not anchors:
+                    continue
+                if text is None:
+                    has_fn = False
+                    for a in anchors:
+                        if a.kind not in data_kinds:
+                            amod = a.module
+                            if not target_key or amod == module_name:
+                                has_fn = True
+                                break
+                            mkey = mod_keys_get(amod)
+                            if mkey is None:
+                                mkey = preset_module_key(amod)
+                                mod_keys[amod] = mkey
+                            if mkey == target_key:
+                                has_fn = True
+                                break
+                    if not has_fn:
+                        continue
+                    try:
+                        fd = os_open(cfile_str, read_flags)
                         try:
-                            text = cfile.read_bytes().decode("utf-8", errors="replace")
-                        except OSError:
+                            raw = os_read(fd, 65536)
+                            if len(raw) == 65536:
+                                parts = [raw]
+                                while True:
+                                    chunk = os_read(fd, 65536)
+                                    if not chunk:
+                                        break
+                                    parts.append(chunk)
+                                raw = b"".join(parts)
+                        finally:
+                            os_close(fd)
+                        text = raw.decode("utf-8", errors="replace")
+                    except OSError:
+                        continue
+                # Fast path: this file is not in `indexed_files`, so
+                # `_annotations_from_metadata` is guaranteed empty. Build rows
+                # directly from `anchors` + `metadata` when there are no
+                # forbidden comments, conflicts, history, or stored file
+                # bindings.
+                can_fast = not metadata_comments(text, syntax=syntax)
+                fast_rows: list[tuple[int, dict[str, str], str]] | None = None
+                if can_fast:
+                    claimed: dict[tuple[str, int], str] = {}
+                    fast_rows = []
+                    rel_name: str | None = None
+                    for anchor in anchors:
+                        amod = anchor.module
+                        if target_key:
+                            if amod == module_name:
+                                mod_key = target_key
+                            else:
+                                mod_key = mod_keys_get(amod)
+                                if mod_key is None:
+                                    mod_key = preset_module_key(amod)
+                                    mod_keys[amod] = mod_key
+                            if mod_key != target_key:
+                                continue
+                        else:
+                            mod_key = mod_keys_get(amod)
+                            if mod_key is None:
+                                mod_key = preset_module_key(amod) if amod else ""
+                                mod_keys[amod] = mod_key
+                        if anchor.kind == "DATA":
                             continue
-                    pending.append((cfile, text, syntax, anchors))
-            for cfile, text, syntax, anchors in pending:
+                        va = anchor.va
+                        ckey = (mod_key, va)
+                        prev_name = claimed.get(ckey)
+                        aname = anchor.name
+                        if prev_name is None:
+                            claimed[ckey] = aname
+                        elif prev_name != aname:
+                            can_fast = False
+                            break
+                        stored = metadata_get((amod, va))
+                        if stored is None or stored.get("binding_history") or stored.get("file"):
+                            can_fast = False
+                            break
+                        if va < floor:
+                            continue
+                        raw_size = stored.get("size")
+                        if type(raw_size) is int:
+                            if raw_size < 0:
+                                can_fast = False
+                                break
+                            size_str = str(raw_size)
+                        elif raw_size is None:
+                            size_str = "0"
+                        else:
+                            try:
+                                size_str = str(as_metadata_int(raw_size))
+                            except ValueError, TypeError:
+                                size_str = "0"
+                        raw_kind = stored.get("kind")
+                        if raw_kind is None:
+                            kind_str = "FUNCTION"
+                        else:
+                            kind_str = raw_kind if type(raw_kind) is str else str(raw_kind)
+                            if kind_str != "FUNCTION" and (
+                                kind_str in data_kinds or kind_str.upper() in data_kinds
+                            ):
+                                continue
+                        raw_status = stored.get("status")
+                        if raw_status is None:
+                            status_str = ""
+                        elif type(raw_status) is str and raw_status in fast_statuses:
+                            status_str = raw_status
+                        else:
+                            status_str = stored_status_str(raw_status)
+                        blocker = stored.get("blocker", "")
+                        raw_delta = stored.get("blocker_delta")
+                        if raw_delta is None:
+                            delta_str = ""
+                        elif type(raw_delta) is int:
+                            delta_str = str(raw_delta)
+                        else:
+                            try:
+                                delta_str = str(as_metadata_int(raw_delta))
+                            except ValueError, TypeError:
+                                delta_str = ""
+                        symbol = stored.get("symbol", "")
+                        symbol_str = symbol if type(symbol) is str else str(symbol)
+                        if not symbol_str:
+                            if anchor.symbol:
+                                symbol_str = anchor.symbol
+                            else:
+                                proto = anchor.prototype
+                                if not proto or conv_search(proto) is None:
+                                    symbol_str = "_" + aname if aname else ""
+                                else:
+                                    symbol_str = derive_c_symbol(aname, proto)
+                        source = stored.get("source", "")
+                        if rel_name is None:
+                            rel_name = (
+                                cfile_str[src_prefix_len:]
+                                if (
+                                    src_prefix
+                                    and cfile_str.startswith(src_prefix)
+                                    and "\\" not in cfile_str
+                                )
+                                else rel_display_path(Path(cfile_str), src_dir)
+                            )
+                        row = {
+                            "filename": rel_name,
+                            "size": size_str,
+                            "status": status_str,
+                            "module": amod or "",
+                            "kind": kind_str,
+                            "blocker": blocker if type(blocker) is str else str(blocker),
+                            "blocker_delta": delta_str,
+                            "symbol": symbol_str,
+                            "source": source if type(source) is str else str(source),
+                        }
+                        fast_rows.append((va, row, mod_key))
+                if can_fast and fast_rows is not None:
+                    for va, row, mod_key in fast_rows:
+                        existing[va] = row
+                        covered_vas[va] = row["filename"]
+                        if not target_key or mod_key == target_key:
+                            source_vas_add(va)
+                    continue
+                if cfile is None:
+                    cfile = Path(cfile_str)
                 entries = bind_source_text(
                     text,
                     cfile,
@@ -847,7 +1028,7 @@ def load_data(
                 )
                 if not entries:
                     continue
-                _record_bound_entries(_rel_display(cfile, _os.fspath(cfile)), entries)
+                _record_bound_entries(_rel_display(cfile, cfile_str), entries)
             if parse_failed:
                 for cfile, entries in iter_source_bindings(
                     parse_failed,

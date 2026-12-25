@@ -632,6 +632,8 @@ _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
 
 def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | None) -> list[str]:
     """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target."""
+    if "#" not in source:
+        return code_lines
     defines = {
         name: value if sep else "1"
         for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
@@ -640,11 +642,20 @@ def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | Non
     if not defines and not undefined:
         return code_lines
     raw = source.encode("utf-8", errors="surrogateescape")
+    spans = inactive_spans(raw, defines, undefined)
+    if not spans:
+        return code_lines
     compiled = list(code_lines)
-    for start, end in inactive_spans(raw, defines, undefined):
-        first = raw.count(b"\n", 0, start)
-        last = min(first + raw.count(b"\n", start, end), len(compiled))
+    cursor = 0
+    line_no = 0
+    total = len(compiled)
+    for start, end in spans:
+        first = line_no + raw.count(b"\n", cursor, start)
+        raw_last = first + raw.count(b"\n", start, end)
+        last = min(raw_last, total)
         compiled[first:last] = [""] * (last - first)
+        cursor = end
+        line_no = raw_last
     return compiled
 
 

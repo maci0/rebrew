@@ -3369,7 +3369,10 @@ class TestLiveCommitShaReply:
             files = "x" * (MAX_LIVE_SHA_BYTES + 1)
             return httpx.Response(200, json={"sha": src.commit, "files": files}, request=request)
 
-        monkeypatch.setattr(httpx, "stream", _streamed(_github))
+        def _github_stream(_self: object, method: str, url: str, **kwargs: Any) -> Any:
+            return _streamed(_github)(method, url, **kwargs)
+
+        monkeypatch.setattr(httpx.Client, "stream", _github_stream)
         result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
         assert result.exit_code == 0, result.output
         assert cli_payload(result) == {"toolchains": {"msvc-7.1-sp1": "current"}, "drifted": []}

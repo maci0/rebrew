@@ -1336,7 +1336,7 @@ def run_all(
         )
 
     if flag_sweep:
-        from rebrew.compare.coff_reloc import build_name_to_va
+        from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
 
         # Shared relocation-validation catalog (same as test/verify): the
         # sweep's reloc-masked score alone cannot certify a match: a
@@ -1346,6 +1346,7 @@ def run_all(
         # Validate every sweep "exact" against
         # the catalog before promoting.
         name_to_va = build_name_to_va(cfg)
+        iat_region = build_iat_region(cfg)
         matched, failed = _run_batch_flag_sweep(
             stubs,
             cfg,
@@ -1355,6 +1356,7 @@ def run_all(
             json_output,
             mode_label,
             name_to_va=name_to_va,
+            iat_region=iat_region,
             timeout_min=timeout_min,
             clock=clock,
             now=now,
@@ -1366,8 +1368,9 @@ def run_all(
     matched_count = 0
     failed_count = 0
     ga_results: list[dict[str, Any]] = []
-    # Filled on the first stub that reaches the GA; shared by every later one.
+    # Filled on the first stub that reaches the sweep/GA; shared by every later one.
     batch_catalog: list[dict[str, int]] = []
+    batch_iat: list[frozenset[int]] = []
 
     # Print the run header for every stub up front (deterministic order).
     for i, stub in enumerate(stubs, 1):
@@ -1511,11 +1514,43 @@ def run_all(
         # round-trips through JSON and ``--seed``); an unmasked sum past
         # 2**63-1 corrupts in JSON consumers that read numbers as doubles.
         stub_seed = None if seed is None else (seed + int(stub.va, 16)) & ((1 << 63) - 1)
+        # The reloc-validation catalog (and IAT region for flags-then-ga) is
+        # the same for every stub, and building it re-walks and re-parses the
+        # whole reversed tree (tree-sitter per source).  Build it once per
+        # batch, on the first stub that reaches the sweep or GA, instead of
+        # once per stub.  The lock spans the emptiness test, the append, and
+        # the snapshot for this stub: under ``-j N`` every worker reaches this
+        # before the first one finishes its tree walk, so an unguarded test
+        # would let all of them build the catalog, and an unlocked read after
+        # a failed build races a peer's append under free threading.
+        with _BATCH_CATALOG_LOCK:
+            if not batch_catalog:
+                try:
+                    from rebrew.compare.coff_reloc import build_name_to_va
+
+                    batch_catalog.append(build_name_to_va(cfg))
+                except Exception as exc:
+                    log.warning("reloc-validation catalog unavailable: %s", exc)
+            name_to_va = batch_catalog[0] if batch_catalog else None
+            if flag_sweep_then_ga and not batch_iat:
+                try:
+                    from rebrew.compare.coff_reloc import build_iat_region
+
+                    batch_iat.append(build_iat_region(cfg))
+                except Exception as exc:
+                    log.warning("IAT region unavailable: %s", exc)
+            iat_region = batch_iat[0] if batch_iat else None
         sweep_flags: str | None = None
         if flag_sweep_then_ga:
             try:
                 _s, best_flags, _all = run_flag_sweep(
-                    stub, cfg, tier=tier, jobs=intra_jobs, clock=clock
+                    stub,
+                    cfg,
+                    tier=tier,
+                    jobs=intra_jobs,
+                    clock=clock,
+                    name_to_va=name_to_va,
+                    iat_region=iat_region,
                 )
                 if best_flags and math.isfinite(_s):
                     sweep_flags = best_flags
@@ -1550,24 +1585,6 @@ def run_all(
                     f"  [dim]Resuming {untrusted_ident(stub.symbol)} from generation "
                     f"{resume_from.generation}[/dim]"
                 )
-        # The reloc-validation catalog is the same for every stub, and building
-        # it re-walks and re-parses the whole reversed tree (tree-sitter per
-        # source).  Build it once per batch, on the first stub that reaches the
-        # GA, instead of once per stub.  The lock spans the emptiness test, the
-        # append, and the snapshot for this stub: under ``-j N`` every worker
-        # reaches this before the first one finishes its tree walk, so an
-        # unguarded test would let all of them build the catalog, and an
-        # unlocked read after a failed build races a peer's append under free
-        # threading.
-        with _BATCH_CATALOG_LOCK:
-            if not batch_catalog:
-                try:
-                    from rebrew.compare.coff_reloc import build_name_to_va
-
-                    batch_catalog.append(build_name_to_va(cfg))
-                except Exception as exc:
-                    log.warning("reloc-validation catalog unavailable: %s", exc)
-            name_to_va = batch_catalog[0] if batch_catalog else None
         try:
             matched, output_summary, best_score, generations_run, used_seed = _run_one_stub_ga(
                 stub,
@@ -1799,6 +1816,7 @@ def _run_batch_flag_sweep(
     timeout_min: int = 0,
     clock: Callable[[], float] | None = None,
     now: Callable[[], datetime] | None = None,
+    iat_region: frozenset[int] | None = None,
 ) -> tuple[int, int]:
     """Execute batch flag sweep across all discovered NEAR_MATCHING functions.
 
@@ -1848,7 +1866,14 @@ def _run_batch_flag_sweep(
         sweep_deadline = timeout_deadline(timeout_min, clock)
         try:
             best_score, best_flags, all_results = run_flag_sweep(
-                stub, cfg, tier=tier, jobs=jobs, deadline=sweep_deadline, clock=clock
+                stub,
+                cfg,
+                tier=tier,
+                jobs=jobs,
+                deadline=sweep_deadline,
+                clock=clock,
+                name_to_va=name_to_va,
+                iat_region=iat_region,
             )
         except Exception as exc:  # one bad sweep must not abort the batch
             log.warning("Flag sweep failed for %s: %s", stub.symbol, exc, exc_info=True)

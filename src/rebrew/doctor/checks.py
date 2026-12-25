@@ -352,6 +352,73 @@ def image_available(cfg: ProjectConfig, image: str) -> bool:
     return result
 
 
+_TOOLCHAIN_DETECTION_CACHE: ContextVar[
+    tuple[
+        threading.Lock,
+        dict[tuple[Path, tuple[int, int, int, int], tuple[tuple[int, int], ...]], Any],
+    ]
+    | None
+] = ContextVar("doctor_toolchain_detection_cache", default=None)
+
+
+@contextmanager
+def toolchain_detection_cache() -> Generator[None]:
+    """Memoize :func:`detect_toolchain_cached` results for the duration of one ``run_doctor`` call.
+
+    ``check_toolchain_alignment``, ``check_crt_linkage``, and ``check_opt_level``
+    (plus ``check_compiler`` on unconfigured 16-bit targets) each probe the same
+    target binary with ``detect_toolchain``, otherwise re-spawning external tools
+    and re-scanning PE/code heuristics up to three times per run.
+    """
+    token = _TOOLCHAIN_DETECTION_CACHE.set((threading.Lock(), {}))
+    try:
+        yield
+    finally:
+        _TOOLCHAIN_DETECTION_CACHE.reset(token)
+
+
+def detect_toolchain_cached(
+    binary: str | Path,
+    *,
+    exclude_ranges: Sequence[tuple[int, int]] | None = None,
+) -> Any:
+    """Call ``rebrew.toolchain_detect.detect_toolchain`` with per-run memoization."""
+    from rebrew.toolchain_detect import detect_toolchain
+
+    excluded = list(exclude_ranges) if exclude_ranges else []
+    scoped = _TOOLCHAIN_DETECTION_CACHE.get()
+    if scoped is None:
+        return (
+            detect_toolchain(binary, exclude_ranges=excluded)
+            if exclude_ranges is not None
+            else detect_toolchain(binary)
+        )
+
+    bin_path = Path(binary)
+    try:
+        st = bin_path.stat()
+    except OSError:
+        return (
+            detect_toolchain(binary, exclude_ranges=excluded)
+            if exclude_ranges is not None
+            else detect_toolchain(binary)
+        )
+    stat_fp = (st.st_size, st.st_mtime_ns, st.st_ino, st.st_dev)
+    key = (resolved_path(bin_path), stat_fp, tuple(excluded))
+    lock, cache = scoped
+    with lock:
+        if key in cache:
+            return cache[key]
+    result = (
+        detect_toolchain(binary, exclude_ranges=excluded)
+        if exclude_ranges is not None
+        else detect_toolchain(binary)
+    )
+    with lock:
+        cache[key] = result
+    return result
+
+
 def check_compiler(cfg: ProjectConfig) -> CheckResult:
     """Check that the compiler command is executable."""
     # A 16-bit target needs a profile registered with bits=16 (the same set
@@ -373,9 +440,9 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
             else (profiles_16[0] if profiles_16 else "msvc-1.52")
         )
         try:
-            from rebrew.toolchain_detect import detect_toolchain, suggest_profile
+            from rebrew.toolchain_detect import suggest_profile
 
-            info = detect_toolchain(cfg.target_binary)
+            info = detect_toolchain_cached(cfg.target_binary)
             guess = suggest_profile(info, cfg.target_binary)
             if guess:
                 hint = guess
@@ -671,7 +738,6 @@ def check_toolchain_alignment(
 
     from rebrew.toolchain_detect import (
         DIE_UNAVAILABLE,
-        detect_toolchain,
         profile_matches_detection,
     )
 
@@ -679,7 +745,7 @@ def check_toolchain_alignment(
         # Game code only: library bands (`external_ranges`) were compiled with
         # Microsoft's own settings and must not decide the code-generator family.
         excluded = exclude_ranges_fn(cfg) if exclude_ranges_fn is not None else []
-        info = detect_toolchain(binary, exclude_ranges=excluded)
+        info = detect_toolchain_cached(binary, exclude_ranges=excluded)
     except Exception as exc:  # doctor must survive detector failure
         return CheckResult(
             name="Toolchain alignment", status=SKIP, message=f"detection failed: {exc}"

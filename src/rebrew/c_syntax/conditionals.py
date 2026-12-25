@@ -12,6 +12,11 @@ lazy from collections.abc import Collection, Iterator, Mapping
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.MULTILINE)
 _COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.MULTILINE)
+_MACRO_NAME_RE = re.compile(rb"[A-Za-z_]\w*")
+_INACTIVE_RELEVANT_DIRECTIVES = frozenset(
+    {b"if", b"ifdef", b"ifndef", b"elif", b"else", b"endif", b"define", b"undef"}
+)
+_COND_WITH_BODY_DIRECTIVES = frozenset({b"if", b"ifdef", b"ifndef", b"elif"})
 _BRACE = re.compile(rb"[{}]")
 _MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 
@@ -233,24 +238,35 @@ def inactive_spans(
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return []
     _lexical, directives = _lexical_view(raw, "conditional")
-    parts = [
-        (
-            start,
-            end,
-            kind,
-            _CONDITION_COMMENT.sub(
-                b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+    parts: list[tuple[int, int, bytes, bytes]] = []
+    changed: set[str] = set()
+    for start, end, kind in directives:
+        if kind not in _INACTIVE_RELEVANT_DIRECTIVES:
+            continue
+        if kind in _COND_WITH_BODY_DIRECTIVES:
+            rest = (
+                _CONDITION_COMMENT.sub(
+                    b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+                )
+                .partition(kind)[2]
+                .strip()
             )
-            .partition(kind)[2]
-            .strip(),
-        )
-        for start, end, kind in directives
-    ]
-    changed = {
-        match[0].decode("ascii")
-        for _, _, kind, rest in parts
-        if kind in {b"define", b"undef"} and (match := re.match(rb"[A-Za-z_]\w*", rest))
-    }
+            parts.append((start, end, kind, rest))
+        elif kind in {b"else", b"endif"}:
+            parts.append((start, end, kind, b""))
+        else:
+            # define / undef: fast-path macro name without scanning whole body for comments.
+            after = raw[start:end].partition(kind)[2].lstrip(b" \t")
+            if after.startswith((b"/", b"\\\r\n", b"\\\n")):
+                after = (
+                    _CONDITION_COMMENT.sub(
+                        b" ", raw[start:end].replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+                    )
+                    .partition(kind)[2]
+                    .lstrip()
+                )
+            if match := _MACRO_NAME_RE.match(after):
+                changed.add(match[0].decode("ascii"))
     defines = {name: value for name, value in defines.items() if name not in changed}
     undefined = {name for name in undefined if name not in changed and name not in defines}
     spans: list[tuple[int, int]] = []
@@ -352,15 +368,49 @@ def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Ite
             else:
                 variants.append(wanted)
     mask = _MASK
-    n_fragments = len(fragments)
-    for chosen in [{}, *variants]:
-        result = bytearray(raw)
-        for index in range(n_fragments):
-            group = fragments[index]
+    order = sorted(range(len(fragments)), key=lambda i: fragments[i].start)
+    # Precompute the baseline view once: all directives blanked and only branch 0 kept.
+    baseline = bytearray(raw)
+    for index in order:
+        group = fragments[index]
+        for start, end in group.directives:
+            baseline[start:end] = raw[start:end].translate(mask)
+        for alternative, (start, end) in enumerate(group.branches):
+            if alternative != 0:
+                baseline[start:end] = raw[start:end].translate(mask)
+    yield bytes(baseline)
+    for chosen in variants:
+        result = baseline.copy()
+        restored: set[int] = set()
+        for index in order:
             pick = chosen.get(index, 0)
-            for start, end in group.directives:
-                result[start:end] = raw[start:end].translate(mask)
-            for alternative, (start, end) in enumerate(group.branches):
-                if alternative != pick:
+            enclosed_restored = any(
+                outer in restored and chosen.get(outer, 0) == req
+                for outer, req in needs[index].items()
+            )
+            if pick == 0 and not enclosed_restored:
+                continue
+            group = fragments[index]
+            if pick != 0:
+                restored.add(index)
+                if enclosed_restored:
+                    for start, end in group.directives:
+                        result[start:end] = raw[start:end].translate(mask)
+                    for alternative, (start, end) in enumerate(group.branches):
+                        if alternative == pick:
+                            result[start:end] = raw[start:end]
+                        else:
+                            result[start:end] = raw[start:end].translate(mask)
+                else:
+                    # Only branch 0 was unmasked in baseline; swap branch 0 -> pick.
+                    b0_start, b0_end = group.branches[0]
+                    result[b0_start:b0_end] = raw[b0_start:b0_end].translate(mask)
+                    bp_start, bp_end = group.branches[pick]
+                    result[bp_start:bp_end] = raw[bp_start:bp_end]
+            else:
+                for start, end in group.directives:
                     result[start:end] = raw[start:end].translate(mask)
+                for alternative, (start, end) in enumerate(group.branches):
+                    if alternative != 0:
+                        result[start:end] = raw[start:end].translate(mask)
         yield bytes(result)

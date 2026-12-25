@@ -590,14 +590,19 @@ def _display_built(root: Path, path: Path, *, resolved_root: Path | None = None)
 
 
 def attach_file_similarity(
-    report: StatusReport, cfg: ProjectConfig, *, info: BinaryInfo | None = None
+    report: StatusReport,
+    cfg: ProjectConfig,
+    *,
+    info: BinaryInfo | None = None,
+    built_bytes: bytes | None = None,
 ) -> None:
     """Score the raw link when configured, otherwise the built image.
 
     *info* is the caller's already-parsed target binary (``collect_status``
     has one). Passing it skips a second ``load_binary`` and reuses the
     image bytes when the parse already holds them, so status does not
-    re-read the reference file for the section windows.
+    re-read the reference file for the section windows. *built_bytes*
+    likewise reuses raw-link bytes already read for embedded-data credit.
     """
     raw = getattr(cfg, "raw_link", None)
     resolved_root = Path(cfg.root).resolve()
@@ -624,7 +629,7 @@ def attach_file_similarity(
     # ``BinaryInfo.data`` is the same bytes a fresh ``read_bytes`` would
     # return (often already warm from gap/tail accounting on this run).
     reference = info.data if info is not None else ref.read_bytes()
-    produced = built.read_bytes()
+    produced = built_bytes if built_bytes is not None else built.read_bytes()
     matched, total = compare_file_bytes(reference, produced)
     report.file_matched_bytes = matched
     report.file_total_bytes = total
@@ -1080,21 +1085,25 @@ def _matching_embedded_bytes(
     reference: BinaryInfo,
     items: list[tuple[int, int]],
     pieces: list[tuple[int, int]],
-) -> int:
+) -> tuple[int, bytes | None]:
     """Credit embedded data reproduced at its reference VA in the configured raw link. Each
     item (its pieces outside function claims) counts whole when every byte is equal, else not
-    at all, as a function does; a byte shared by overlapping items counts once."""
+    at all, as a function does; a byte shared by overlapping items counts once.
+
+    Also returns the loaded ``raw_link`` bytes so :func:`attach_file_similarity`
+    avoids reading the file a second time.
+    """
     from rebrew.formats.binary_loader import load_binary
 
     raw_link = getattr(cfg, "raw_link", None)
     if not pieces or raw_link is None:
-        return 0
+        return 0, None
     raw_path = Path(raw_link)
     if not raw_path.is_absolute():
         raw_path = cfg.root / raw_path
     try:
         if raw_path.samefile(cfg.target_binary):
-            return 0
+            return 0, None
         built = load_binary(raw_path)
     except (OSError, ValueError) as exc:
         # An unreadable configured raw_link is a broken link, not "nothing
@@ -1105,10 +1114,11 @@ def _matching_embedded_bytes(
             raw_path,
             exc,
         )
-        return 0
+        return 0, None
+    built_data = built.data
     section = built.sections.get(".text")
     if section is None:
-        return 0
+        return 0, built_data
     # _nonneg_int: a corrupt bool/float/negative .text bound must not invent a
     # 1-byte window that credits embedded data outside the real section.
     sec_va = _nonneg_int(section.va) or 0
@@ -1123,14 +1133,13 @@ def _matching_embedded_bytes(
     # comparing, as before.
     ref_section = reference.sections.get(".text")
     if ref_section is None:
-        return 0
+        return 0, built_data
     ref_va = _nonneg_int(ref_section.va) or 0
     ref_size = _nonneg_int(ref_section.size) or 0
     ref_raw = _nonneg_int(ref_section.raw_size) or 0
     ref_end = ref_va + min(ref_size, ref_raw)
     built_off = (_nonneg_int(section.file_offset) or 0) - sec_va
     ref_off = (_nonneg_int(ref_section.file_offset) or 0) - ref_va
-    built_data = built.data
     ref_data = reference.data
     built_len = len(built_data)
     ref_len = len(ref_data)
@@ -1169,14 +1178,14 @@ def _matching_embedded_bytes(
         if not reproduced(lo, hi):
             failed.append(lo)
     if not failed:
-        return sum(hi - lo for lo, hi in pieces)
+        return sum(hi - lo for lo, hi in pieces), built_data
 
     credited = []
     for lo, hi in items:
         first = bisect.bisect_left(failed, lo)
         if first == len(failed) or failed[first] >= hi:
             credited.append((lo, hi))
-    return sum(hi - lo for lo, hi in _clip_merged(merge_claimed(credited), pieces))
+    return sum(hi - lo for lo, hi in _clip_merged(merge_claimed(credited), pieces)), built_data
 
 
 def _split_tail_fill(
@@ -2142,6 +2151,7 @@ def collect_status(
         counts[bucket] += 1
         if size > 0:
             data_spans[bucket].append((va, va + size))
+    raw_link_bytes: bytes | None = None
     if embedded and loaded is not None:
         claimed = merge_claimed([(va, va + size) for va, size in spans])
         # Subtract claims from the union, never from every overlapping
@@ -2150,7 +2160,7 @@ def collect_status(
             piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
         ]
         report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
-        report.embedded_data_matched_bytes = _matching_embedded_bytes(
+        report.embedded_data_matched_bytes, raw_link_bytes = _matching_embedded_bytes(
             cfg, loaded[1], embedded, pieces
         )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
@@ -2209,6 +2219,11 @@ def collect_status(
         report.verify_info = load_verify_info(
             cfg, library_vas, cache_raw, sources=sources_arg, counts=verify_counts
         )
-        attach_file_similarity(report, cfg, info=loaded[1] if loaded is not None else None)
+        attach_file_similarity(
+            report,
+            cfg,
+            info=loaded[1] if loaded is not None else None,
+            built_bytes=raw_link_bytes,
+        )
 
     return report

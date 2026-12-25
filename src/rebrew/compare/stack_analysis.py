@@ -79,7 +79,13 @@ def _parse_bp_slot_fast(op_str: str) -> tuple[bool, int | None]:
     return True, disp if disp != 0 else None
 
 
-def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
+def analyze_frame(
+    code: bytes,
+    va: int,
+    cs_mode: int,
+    *,
+    insns: Any = None,
+) -> dict[str, Any]:
     """Derive the x86 stack frame of *code* from disassembly.
 
     Tracks ESP across explicit stack operations (push/pop/pushad/sub/add/
@@ -95,11 +101,11 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
       (negative = local below the frame pointer)
 
     Returns an empty frame when disassembly fails.
+
+    When *insns* is provided (a sequence of :class:`~rebrew.binary.analysis.Insn`
+    records for *code* at *va*), reuse it instead of running ``disasm_lite`` again.
     """
     word = 8 if cs_mode == capstone.CS_MODE_64 else 4 if cs_mode == capstone.CS_MODE_32 else 2
-    # Per-thread handle: near-diag runs analyze_frame from GA/match worker
-    # threads, and a shared ``Cs`` races on its libcapstone handle.
-    md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
     md_det: Any = None
     # Lazily resolved capstone detail constants, set on first detail decode.
     sp_regs: frozenset[int] | None = None
@@ -144,8 +150,23 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     parse_bp_slot = _parse_bp_slot_fast
 
     try:
-        lite_iter = md_lite.disasm_lite(code, va)
-        for addr, size, mnem, op_str in lite_iter:
+        if insns is not None:
+            _iter: Any = insns
+            _from_insns = True
+        else:
+            # Per-thread handle: near-diag runs analyze_frame from GA/match worker
+            # threads, and a shared ``Cs`` races on its libcapstone handle.
+            md_lite = capstone_handle(capstone.CS_ARCH_X86, cs_mode, detail=False)
+            _iter = md_lite.disasm_lite(code, va)
+            _from_insns = False
+        for _item in _iter:
+            if _from_insns:
+                addr = _item.va
+                size = _item.size
+                mnem = _item.mnemonic
+                op_str = _item.op_str
+            else:
+                addr, size, mnem, op_str = _item
             if not frame_pointer and prev_push_bp and mnem == "mov" and op_str in fp_mov_ops:
                 frame_pointer = True
             prev_push_bp = mnem == "push" and op_str in bp_names

@@ -2015,6 +2015,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 and _only_global_tokens(list(args))
                 and not _json_requested(list(args), ctx=ctx)
                 and VersionedGroup._root_format(ctx) != "json"
+                and (ctx.parent is not None or argv_format_choice(list(args), ctx=ctx) != "json")
             ):
                 args = [*args, "--help"]
         try:

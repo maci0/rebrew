@@ -853,17 +853,57 @@ def fetch_kuna(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     )
 
 
+#: Relocated NE segment slices keyed by ``(resolved path, st_ino, st_mtime_ns,
+#: st_size, segment)``. Bounded LRU so batch NE decompilation does not re-read,
+#: re-parse, and re-relocate the entire NE binary per function.
+_NE_SLICE_CACHE_MAX = 8
+_NE_SLICE_CACHE: dict[tuple[str, int, int, int, int], Any] = {}
+_NE_SLICE_CACHE_LOCK = threading.Lock()
+
+
+def _cached_ne_slice(binary: Path, segment: int) -> Any:
+    """Return the relocated :class:`NeSlice` for *segment*, cached by file identity."""
+    from rebrew.formats.binary_model import read_binary_capped
+    from rebrew.formats.ne_relocations import build_ne_slice
+
+    try:
+        resolved = str(binary.resolve())
+        st = Path(resolved).stat()
+        cache_key: tuple[str, int, int, int, int] | None = (
+            resolved,
+            st.st_ino,
+            st.st_mtime_ns,
+            st.st_size,
+            segment,
+        )
+    except OSError:
+        cache_key = None
+    if cache_key is not None:
+        with _NE_SLICE_CACHE_LOCK:
+            cached = _NE_SLICE_CACHE.pop(cache_key, None)
+            if cached is not None:
+                _NE_SLICE_CACHE[cache_key] = cached
+                return cached
+    sliced = build_ne_slice(read_binary_capped(binary, what="NE"), segment)
+    if cache_key is not None:
+        with _NE_SLICE_CACHE_LOCK:
+            if cache_key in _NE_SLICE_CACHE:
+                _NE_SLICE_CACHE.pop(cache_key)
+            elif len(_NE_SLICE_CACHE) >= _NE_SLICE_CACHE_MAX:
+                _NE_SLICE_CACHE.pop(next(iter(_NE_SLICE_CACHE)))
+            _NE_SLICE_CACHE[cache_key] = sliced
+    return sliced
+
+
 def _fetch_kuna_ne(
     kuna: str, binary: Path, va: int, root: Path, env: dict[str, str] | None
 ) -> str | None:
     """Decompile the NE function at flat address *va* from its relocated segment slice."""
-    from rebrew.formats.binary_model import read_binary_capped
     from rebrew.formats.ne_loader import NeParseError
-    from rebrew.formats.ne_relocations import build_ne_slice
 
     segment, offset = (va >> _NE_SEGMENT_SHIFT) + 1, va & _NE_OFFSET_MASK
     try:
-        sliced = build_ne_slice(read_binary_capped(binary, what="NE"), segment)
+        sliced = _cached_ne_slice(binary, segment)
     except (OSError, NeParseError, ValueError) as exc:
         warnings.warn(f"kuna cannot read NE segment {segment} for 0x{va:08x}: {exc}", stacklevel=3)
         return None
