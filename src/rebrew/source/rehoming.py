@@ -235,10 +235,13 @@ def write_rehomings(
         return set_data_fields_batch(cfg.metadata_dir, list(data)) if data else 0
 
 
-def plan_rehoming(cfg: Any, specs: list[str]) -> Rehoming:
+def plan_rehoming(
+    cfg: Any, specs: list[str], *, stored: dict[tuple[str, int], dict[str, Any]] | None = None
+) -> Rehoming:
     """Check the moves :func:`rehome_functions` describes without writing them.
 
-    Whether the assembly evidence can follow shows in the write.
+    Whether the assembly evidence can follow shows in the write. *stored* is a slim snapshot of
+    the function rows, for a caller that plans several targets.
     """
     from rebrew.config import target_module
     from rebrew.metadata.functions import identity_file, load_metadata, validate_identity_file
@@ -250,7 +253,8 @@ def plan_rehoming(cfg: Any, specs: list[str]) -> Rehoming:
         raise ValueError("no target module configured to address the function metadata")
     # One snapshot for every spec: a get_entry per spec re-fingerprints and
     # re-hashes the whole store each time.  Entries are only read here.
-    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    if stored is None:
+        stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     module_key = unicodedata.normalize("NFC", module)
     source_by_value: dict[str, Path] = {}
     defined_by_path: dict[Path, set[str]] = {}

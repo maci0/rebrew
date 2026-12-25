@@ -6,11 +6,19 @@ import re
 from collections import Counter
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
+lazy from typing import Any
 
 import pytest
 
 from rebrew.layout.c_items import Item, Signature, SourceReader
-from rebrew.layout.merge import Conditions, Definition, Function, UnitMerge, _renamed
+from rebrew.layout.merge import (
+    Conditions,
+    Definition,
+    Function,
+    UnitMerge,
+    _renamed,
+    declaration,
+)
 
 DEFINES = {"A": {"ALPHA": "1"}, "B": {"BETA": "1"}, "S": {"SERVER": "1"}}
 ALL = frozenset(DEFINES)
@@ -26,6 +34,9 @@ def merge(
     rows: Mapping[tuple[str, str], str] | None = None,
     variables: Sequence[Definition] = (),
     data: Mapping[str, frozenset[str]] | None = None,
+    staying: Mapping[str, frozenset[str]] | None = None,
+    shared: frozenset[str] = frozenset(),
+    outside: frozenset[str] = frozenset(),
 ) -> tuple[str, UnitMerge]:
     """Merge *files*; *order* names ``(function, file)`` or ``(function, file, targets)``.
 
@@ -43,7 +54,16 @@ def merge(
     table |= {key: frozenset(targets) for key, targets in (rows or {}).items()}
     reader = SourceReader(root, DEFINES, [root / "src"])
     result = UnitMerge(
-        reader, unit, functions, rows=table, defines=DEFINES, variables=variables, data=data
+        reader,
+        unit,
+        functions,
+        rows=table,
+        defines=DEFINES,
+        variables=variables,
+        data=data,
+        staying=staying,
+        shared=shared,
+        outside=outside,
     )
     return result.run(), result
 
@@ -106,6 +126,17 @@ def test_text_of_one_target_stays_behind_its_condition(tmp_path: Path) -> None:
     assert "int two(void)" in seen_by(text, "B")
 
 
+@pytest.mark.parametrize(
+    ("head", "end"),
+    [("int f(int x)", ";"), ("#ifdef A\nint f(int x)\n#else\nint f(char x)\n#endif", "\n;")],
+)
+def test_a_declaration_ends_behind_a_condition(tmp_path: Path, head: str, end: str) -> None:
+    (tmp_path / "a.c").write_text(f"{head}\n{{\n\treturn x;\n}}\n", encoding="utf-8")
+    reader = SourceReader(tmp_path, {"A": {"A": "1"}, "B": {}})
+    item = next(item for item in reader.items("a.c") if item.kind == "func")
+    assert declaration(item).text == head + end
+
+
 def test_a_missing_body_is_reported(tmp_path: Path) -> None:
     files = {"src/a.c": "#if defined(ALPHA)\nint one(void)\n{\n\treturn 1;\n}\n#endif\n"}
     _, result = merge(tmp_path, files, [("one", "src/a.c")])
@@ -153,6 +184,113 @@ int two(void)\n{\n\treturn get();\n}
     assert places == sorted(places)
 
 
+class TestStaying:
+    """A file that remains beside the unit keeps its definitions."""
+
+    A = """int count = 2;
+static const float half = 0.5f;
+
+float part(int n)
+{
+	return n * half;
+}
+
+static int next(void)
+{
+	return count + 1;
+}
+
+int one(void)
+{
+	return next() + (int) part(count);
+}
+
+int other(void)
+{
+	return next();
+}
+"""
+
+    def unit(self, root: Path, staying: Mapping[str, frozenset[str]], **more: Any) -> str:
+        rows = {("src/a.c", "other"): "AB"}
+        order = [("one", "src/a.c")]
+        return merge(root, {"src/a.c": self.A}, order, rows=rows, staying=staying, **more)[0]
+
+    def test_external_names_are_declared(self, tmp_path: Path) -> None:
+        text = self.unit(tmp_path, {"src/a.c": frozenset()})
+        assert "extern int count;" in text
+        assert "float part(int n);" in text
+        assert "int count = 2;" not in text
+        assert "return n * half;" not in text
+        assert text.count("static int next(void)") == 1
+
+    def test_the_last_unit_takes_them(self, tmp_path: Path) -> None:
+        text = self.unit(tmp_path, {})
+        assert "int count = 2;" in text
+        assert "return n * half;" in text
+
+    def test_a_target_can_keep_a_variable_of_the_unit(self, tmp_path: Path) -> None:
+        variables = [Definition("count", ".data")]
+        data = {"src/a.c": frozenset("ABS")}
+        text = self.unit(tmp_path, {"src/a.c": frozenset("S")}, variables=variables, data=data)
+        assert "int count = 2;" in seen_by(text, "A")
+        assert "int count = 2;" not in seen_by(text, "S")
+        assert "extern int count;" in seen_by(text, "S")
+
+    def test_included_code_keeps_the_macros_in_front_of_it(self, tmp_path: Path) -> None:
+        (tmp_path / "src").mkdir()
+        body = "int used(void)\n{\n\treturn table + other;\n}\n"
+        (tmp_path / "src/body.c").write_text(body, encoding="utf-8")
+        blocks = "".join(
+            f"#if defined({name})\n#define table {value}\n#define other {value}0\n"
+            f'#include "body.c"\n{undo}#endif\n'
+            for name, value, undo in (
+                ("ALPHA", "first", "#undef table\n#undef other\n"),
+                ("BETA", "second", ""),
+            )
+        )
+        files = {"src/a.c": "int one(void)\n{\n\treturn 1;\n}\n" + blocks}
+        text, _ = merge(tmp_path, files, [("one", "src/a.c")])
+        for target, value in (("A", "first"), ("B", "second")):
+            seen = seen_by(text, target)
+            front = seen[: seen.index("body.c")]
+            assert f"#define table {value}" in front
+            assert f"#define other {value}0" in front
+
+    def test_a_shared_variable_is_external(self, tmp_path: Path) -> None:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src/a.h").write_text("extern float half;\n", encoding="utf-8")
+        a = f'#include "a.h"\n#undef half\n{self.A}'
+        for shared, text in (
+            (frozenset(), "static const float half"),
+            ({"half"}, "\nconst float half"),
+        ):
+            merged, _ = merge(
+                tmp_path,
+                {"src/a.c": a},
+                [("one", "src/a.c")],
+                rows={("src/a.c", "other"): "AB"},
+                variables=[Definition("half", ".rdata")],
+                staying={"src/a.c": frozenset()},
+                shared=frozenset(shared),
+            )
+            assert f"{text} = 0.5f;" in merged
+            # VC6 refuses a definition with other qualifiers than its declaration.
+            assert "#define half half_in_header" in merged
+
+    def test_a_definition_that_a_condition_splits(self, tmp_path: Path) -> None:
+        a = self.A.replace(
+            "int count = 2;", "#if defined(ALPHA)\nint count =\n#else\nint count =\n#endif\n\t2;"
+        )
+        order = [("one", "src/a.c")]
+        rows = {("src/a.c", "other"): "AB"}
+        text, _ = merge(
+            tmp_path, {"src/a.c": a}, order, rows=rows, staying={"src/a.c": frozenset()}
+        )
+        assert "extern int count;" in text
+        assert "extern #" not in text
+
+
 class TestVariables:
     A = "extern int count;\n\nint one(void)\n{\n\treturn count;\n}\n"
 
@@ -192,6 +330,68 @@ class TestVariables:
         assert "int count = 7;" in text
         assert "rest" not in text
 
+    def ordered(self, root: Path, *names: str, **options: Any) -> list[str]:
+        """Variables of a unit in order; the plan places *names*."""
+        source = (
+            "#ifdef BETA\nint first = 1;\n#endif\nint count = 7;\nint total = 0;\nint last = 2;\n"
+        )
+        source += "\nint one(void)\n{\n\treturn count;\n}\n"
+        variables = [Definition(name, ".bss") for name in names]
+        text, _ = merge(
+            root, {"src/a.c": source}, [("one", "src/a.c")], variables=variables, **options
+        )
+        return re.findall(r"^int (\w+)[ ;]", text, re.MULTILINE)
+
+    def test_a_target_outside_the_plan_keeps_its_order(self, tmp_path: Path) -> None:
+        assert self.ordered(tmp_path, "count")[:2] == ["count", "first"]
+        outside = frozenset("B")
+        assert self.ordered(tmp_path, "count", outside=outside) == [
+            "first",
+            "count",
+            "total",
+            "last",
+        ]
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
+            self.ordered(tmp_path, "last", "count", outside=outside)
+
+    def test_the_order_holds_for_every_target_outside_the_plan(self, tmp_path: Path) -> None:
+        # S has extra above count, B below it.
+        source = "#ifdef SERVER\nint extra = 1;\nint count = 7;\n#else\nint count = 7;\nint extra = 1;\n#endif\n"
+        files = {"src/a.c": source + "\nint one(void)\n{\n\treturn count;\n}\n"}
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
+            merge(
+                tmp_path,
+                files,
+                [("one", "src/a.c", "BS")],
+                variables=[Definition("count", ".data")],
+                outside=frozenset("BS"),
+            )
+
+    def test_functions_outside_the_plan_keep_their_order(self, tmp_path: Path) -> None:
+        body = "int {}(void)\n{{\n\treturn {};\n}}\n"
+        two = f"#ifdef BETA\n{body.format('two', 2)}#endif\n"
+        rest = f"#ifndef BETA\n{body.format('two', 2)}#endif\n"
+        files = {"src/a.c": body.format("zero", 0) + two + body.format("one", 1) + rest}
+        order = [(name, "src/a.c") for name in ("zero", "one", "two")]
+        text, _ = merge(tmp_path, files, order, outside=frozenset("B"))
+        assert re.findall(r"^int (\w+)\(void\)$", seen_by(text, "B"), re.MULTILINE) == [
+            "zero",
+            "two",
+            "one",
+        ]
+        assert re.findall(r"^int (\w+)\(void\)$", seen_by(text, "A"), re.MULTILINE) == [
+            "zero",
+            "one",
+            "two",
+        ]
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of functions"):
+            merge(
+                tmp_path,
+                {"src/a.c": "".join(body.format(n, 1) for n in ("one", "two"))},
+                [("two", "src/a.c"), ("one", "src/a.c")],
+                outside=frozenset("B"),
+            )
+
     def moved(self, root: Path, source: str, name: str) -> str:
         """The unit with a definition that comes from another file."""
         (root / "src").mkdir()
@@ -210,6 +410,20 @@ class TestVariables:
         source = "struct B { struct A* a; };\nstruct A { struct B* b; };\nstruct A value = {0};\n"
         text = self.moved(tmp_path, source, "value")
         assert text.count("struct A {") == text.count("struct B {") == 1
+
+    def test_a_table_of_unknown_size_is_not_defined(self, tmp_path: Path) -> None:
+        files = {"src/a.c": self.A.replace("extern int count;", "extern int count[];\n#define X")}
+        variables = [
+            Definition(
+                "count", "COMMON", value=lambda _: {"A": "", "B": ""}, sizes={"A": 0, "B": 8}
+            )
+        ]
+        text, result = merge(tmp_path, files, [("one", "src/a.c")], variables=variables)
+        assert "count[0]" not in text
+        assert "int count[2];" in seen_by(text, "B")
+        assert [note.text for note in result.notes if note.kind == "undefined"] == [
+            "no data row of A has its size"
+        ]
 
     def test_each_target_has_its_section(self, tmp_path: Path) -> None:
         sections = {"A": "COMMON", "B": ".bss"}

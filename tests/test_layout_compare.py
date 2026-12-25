@@ -48,11 +48,12 @@ def source(
     order: Sequence[int] = (),
     swap: tuple[str, str] = ("", ""),
     defines: bool = True,
+    more: Sequence[str] = (),
 ) -> bytes:
     """An object with *data*, ``= 0`` and tentative variables of four bytes and their readers.
 
     *order* gives the functions another order; the code of the first name in *swap* reads the
-    second one. Without *defines* the variables are ``extern``.
+    second one. Without *defines* the variables are ``extern``. *more* are other variables.
     """
     initial = [f"_{tag}_data{i}" for i in range(data)]
     zeroed = [f"_{tag}_zero{i}" for i in range(zero)]
@@ -76,6 +77,9 @@ def source(
         # CL writes them from the highest bucket down.
         tentative.sort(key=lambda name: name_bucket(name[1:]), reverse=True)
         symbols += [Symbol(name, 0, 4) for name in tentative]
+    if more:
+        sections.append(Section(".data", bytes(4 * len(more)), DATA))
+        symbols += [Symbol(name, len(sections), 4 * i) for i, name in enumerate(more)]
     return coff(sections, symbols)
 
 

@@ -6,6 +6,7 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+lazy from collections.abc import Sequence
 
 from rebrew.config import target_module
 from rebrew.data.layout import cmake_link_dir, link_objects_in
@@ -156,14 +157,16 @@ def compile_source(cfg: ProjectConfig, source: Path, folder: Path) -> Path:
     return _compile(cfg, source, source, folder, [])
 
 
-def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path) -> Path:
-    """Compile *text* as if it were the project file *path*."""
+def compile_text(
+    cfg: ProjectConfig, text: str, path: str, folder: Path, include: Sequence[Path] = ()
+) -> Path:
+    """Compile *text* as if it were the project file *path*; *include* are more folders."""
     home = cfg.root / path
     copy = Path(tempfile.mkdtemp(dir=folder), home.name)
     copy.write_bytes(text.encode("utf-8", "surrogateescape"))
     # The folder of a new unit may not exist yet; the nearest one above has the same flags.
     beside = next(parent for parent in home.parents if parent.is_dir())
-    return _compile(cfg, copy, home, folder, [str(beside)])
+    return _compile(cfg, copy, home, folder, [str(beside), *map(str, include)])
 
 
 def _compile(

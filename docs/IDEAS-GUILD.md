@@ -5265,3 +5265,11 @@ Problem: a batch compile stored a wrong object for `gm_GetTileDistance` (GOLDDET
 Proposed capability: when `verify` lowers a stored verdict whose inputs are unchanged, compile that file alone without the cache, use that result, and report the difference as a batch fault.
 
 Evidence/replay: 108 batches with random neighbours did not reproduce it, so a test needs a compiler double that answers differently in a batch.
+
+## 2026-12-25: Assembly evidence of helpers in `layout apply`
+
+Problem: `layout apply` moves the reviewed assembly evidence of functions that have a row. A helper without a row, such as a `static` fill loop, moves with its users, but its record keeps the name of the removed file. `rebrew lint` then reports W031 for the record and W020 for the new file.
+
+Proposed capability: move the record with the helper. When several files bring the same helper, keep one record with the evidence of all.
+
+Evidence/replay: `rebrew layout apply --all-units` in guild-rebrew at 039b224fea, then `rebrew lint --all-targets`: 103 records of removed files, for example `copy0` and `fill0` of `PrepareFloorWater.c`, now in `d3_floor.c`.

@@ -27,9 +27,25 @@ from rebrew.layout.c_items import Item, SourceReader, identifiers
 from rebrew.layout.evidence import CLASSES, Evidence, native_regions
 from rebrew.layout.forks import fork_map
 from rebrew.layout.link import LinkModel
-from rebrew.layout.merge import Conditions, Definition, Function, Note, UnitMerge
+from rebrew.layout.merge import (
+    Conditions,
+    Definition,
+    Function,
+    Note,
+    UnitMerge,
+    declaration,
+    external,
+    is_code,
+)
 from rebrew.layout.native import BSS, COMMON
-from rebrew.layout.project import Native, compile_text, load_native, load_objects
+from rebrew.layout.objects import Externals, externals
+from rebrew.layout.project import (
+    Native,
+    compile_text,
+    link_inputs,
+    load_native,
+    load_objects,
+)
 from rebrew.layout.steps import step
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
@@ -84,6 +100,12 @@ _DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*\n", re.MULTILINE)
 _EMPTY_CONDITION = re.compile(
     rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b[^\n]*\n\s*#[ \t]*endif\b[^\n]*\n", re.MULTILINE
 )
+#: Kinds of C items that put nothing into an object.
+_INERT = frozenset({"include", "proto", "extern", "type", "define", "undef", "comment"})
+#: Pragmas that only change how the code behind them compiles.
+_COMPILER_PRAGMA = re.compile(r"#\s*pragma\s+(?:function|intrinsic|once|optimize|pack|warning)\b")
+#: ``__LINE__``, and the literals in which it is plain text.
+_LINE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b__LINE__\b""")
 #: Edits that need a new text of the unit.
 _REWRITES = frozenset({"merge", "move", "define", "class", "order"})
 
@@ -126,6 +148,7 @@ class Checked:
     wrong: frozenset[tuple[int, int]] = frozenset()
     #: Number of layout findings by kind, for a target of the plan.
     findings: Mapping[str, int] | None = None
+    symbols: Externals = field(default_factory=Externals)
 
 
 @dataclass(slots=True)
@@ -142,6 +165,8 @@ class Outcome:
     gained: int = 0
     lost: list[dict[str, str]] = field(default_factory=list)
     failed: list[dict[str, str]] = field(default_factory=list)
+    #: Names that would have no definition or several in the link.
+    symbols: list[dict[str, Any]] = field(default_factory=list)
     layout: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -185,6 +210,16 @@ class Applier:
         #: Address of every symbol with one row, and the operands that already name another one.
         self._places: dict[str, dict[str, int]] = {}
         self._wrong: dict[str, set[tuple[int, int]]] = {}
+        self._externals: dict[str, list[tuple[str, Externals]]] = {}
+        #: Names every target takes from libraries.
+        self._libraries: dict[str, set[str]] = {}
+        #: Last accepted text of every file of a pass, as compiled for each target.
+        self._last: dict[str, list[Task]] = {}
+        #: Units a link would refuse, with the names.
+        self._rejected: dict[str, list[dict[str, Any]]] = {}
+        #: Number of definitions the units now have, by target and generated file.
+        self.replaced: dict[str, Counter[str]] = defaultdict(Counter)
+        self._disk_by_name = self._find_by_name()
         self.reset()
 
     def reset(self) -> None:
@@ -200,6 +235,7 @@ class Applier:
         for key, (file, name) in self._disk_data.items():
             self._data[file][key] = name
         self._includes = dict(self._disk_includes)
+        self._by_name = dict(self._disk_by_name)
 
     def _load_rows(self) -> dict[tuple[str, str], dict[str, int]]:
         """Address by target of every function that has a C file."""
@@ -274,26 +310,39 @@ class Applier:
             return Change(path, {}, [], [])
         for file in files:
             self._items(file)
-        definitions, variables = self._definitions(unit, files)
-        text, notes, bodies = self._merge(path, functions, files, definitions)
-        result = Change(path, {path: text}, [], variables, list(notes), bodies)
+        definitions, variables = self._definitions(unit, files, path)
         taken: dict[str, set[str]] = defaultdict(set)
+        moved = []
         for function in functions:
             if function.path != path:
                 taken[function.path].add(function.name)
                 places = self.rows[function.path, function.name]
-                result.moved.append((function.name, function.path, dict(places)))
+                moved.append((function.name, function.path, dict(places)))
         gone: dict[str, set[str]] = defaultdict(set)
         for name, file in variables:
             gone[file].add(name)
+        included = self.included
+        rest: dict[str, str | None] = {}
+        shared: set[str] = set()
         for file in dict.fromkeys((*taken, *gone)):
-            if file == path:
+            if file == path or file in included:
                 continue
-            if users := self.included.get(file):
-                result.notes.append(Note("include", file, f"stays, included by {', '.join(users)}"))
-                result.files |= self._without_anchors(file, taken[file] | gone[file])
+            rest[file] = self._rest(file, taken[file], gone[file])
+            if rest[file] is not None and gone[file]:
+                shared |= gone[file] & self._words(file, self._gone(taken[file], gone[file]))
+        staying = {file for file, text in rest.items() if text is not None}
+        text, notes, bodies = self._merge(path, functions, files, definitions, staying, shared)
+        result = Change(path, {path: text}, moved, variables, list(notes), bodies)
+        result.files |= rest
+        for file in dict.fromkeys((*taken, *gone)):
+            if file == path or file not in included:
                 continue
-            result.files[file] = self._rest(file, taken[file], gone[file])
+            if inline := self._inlined(result, file, included[file], taken[file], gone[file]):
+                result.files |= {path: inline, file: None}
+                continue
+            users = ", ".join(included[file])
+            result.notes.append(Note("include", file, f"stays, included by {users}"))
+            result.files |= self._without_anchors(file, taken[file] | gone[file])
         result.notes.sort()
         for file in sorted(result.files.keys() - self._inputs.keys()):
             inputs = source_inputs([self.root / file])
@@ -318,6 +367,8 @@ class Applier:
         functions: list[Function],
         files: Sequence[str],
         definitions: list[Definition],
+        staying: set[str],
+        shared: set[str],
     ) -> tuple[str, list[Note], list[Function]]:
         """Text of the unit; the same input is merged once.
 
@@ -334,6 +385,8 @@ class Applier:
                 (one.name, tuple((item.path, item.text, item.targets) for item in one.items))
                 for one in definitions
             ),
+            frozenset(staying),
+            frozenset(shared),
         )
         if key not in self._merged:
             merge = UnitMerge(
@@ -348,6 +401,9 @@ class Applier:
                 defines=self.defines,
                 variables=definitions,
                 data=data,
+                staying=dict.fromkeys(staying, frozenset(self.configs) - self._planned),
+                shared=frozenset(shared),
+                outside=frozenset(self.configs) - self._planned,
             )
             self._merged[key] = (merge.run(), list(merge.notes), merge.lost)
         return self._merged[key]
@@ -360,6 +416,8 @@ class Applier:
             self._includes.pop(path, None)
             if found := self._code_includes(path, source or b""):
                 self._includes[path] = found
+            if text is None and (named := self._by_name.pop(path, None)):
+                self._by_name[change.path] = self._by_name.get(change.path, frozenset()) | named
         here = self._functions[change.path]
         for name, file, places in change.moved:
             del self.rows[file, name], self._functions[file][name]
@@ -384,9 +442,30 @@ class Applier:
         ]
 
     def _data_targets(self, path: str) -> frozenset[str]:
-        """Targets that have a variable in a file."""
+        """Targets that compile a file, besides those of its functions."""
         modules = {module for module, _va in self._data.get(path, ())}
-        return frozenset(self._targets[module] for module in modules & self._targets.keys())
+        found = frozenset(self._targets[module] for module in modules & self._targets.keys())
+        return found | self._by_name.get(path, frozenset())
+
+    def _from_library(self, symbol: str) -> frozenset[str]:
+        """Targets whose link takes *symbol* from a library: none of their objects defines it."""
+        for target in self.plan.targets:
+            if target not in self._libraries:
+                self._libraries[target] = _undefined(self._linked(target))
+        return frozenset(target for target, names in self._libraries.items() if symbol in names)
+
+    def _find_by_name(self) -> dict[str, frozenset[str]]:
+        """Targets that link a C file although they have no row in it: a build list names it."""
+        rows = {(file, on) for (file, _), places in self._disk_rows.items() for on in places}
+        for (module, _va), (file, _name) in self._disk_data.items():
+            if module in self._targets:
+                rows.add((file, self._targets[module]))
+        found: dict[str, set[str]] = defaultdict(set)
+        for target in self.configs:
+            for file, _names in self._linked(target):
+                if (file, target) not in rows and file.endswith(".c") and self.reader.exists(file):
+                    found[file].add(target)
+        return {file: frozenset(targets) for file, targets in found.items()}
 
     def _find_includes(self, folders: Iterable[Path]) -> dict[str, list[str]]:
         """C files every source includes as code."""
@@ -411,28 +490,31 @@ class Applier:
         return found
 
     def _definitions(
-        self, unit: str, files: Sequence[str]
+        self, unit: str, files: Sequence[str], path: str
     ) -> tuple[list[Definition], list[tuple[str, str]]]:
-        """Variables of the unit with the definitions other files hold."""
+        """Variables of the unit with the definitions other files hold.
+
+        The definitions in *files* come with their functions.
+        """
         result: list[Definition] = []
         moved: list[tuple[str, str]] = []
         for section, variable in self.plan.placed[unit]:
             name = c_name_from_symbol(variable.name)
+            wanted = self._planned - self._from_library(variable.name)
             items: list[Item] = []
-            for file in self._origins(variable):
-                if file in files:
+            for file in dict.fromkeys((*self._origins(variable), *files)):
+                if file == path:
                     continue
                 found = [i for i in self._items(file) if (i.kind, i.name) == ("data", name)]
-                planned = [
-                    item.for_targets(on) for item in found if (on := item.targets & self._planned)
-                ]
+                planned = [item.for_targets(on) for item in found if (on := item.targets & wanted)]
                 if planned:
-                    items += planned
+                    if file not in files:
+                        items += planned
                     moved.append((name, file))
             value = functools.partial(self._values, variable)
             sections = {on: CLASSES[storage.place] for on, storage in variable.storage.items()}
             kind = next((s.type for s in variable.storage.values() if s.type), "")
-            sizes = {target: storage.size for target, storage in variable.storage.items()}
+            sizes = {on: storage.size for on, storage in variable.storage.items() if on in wanted}
             result.append(Definition(name, section, tuple(items), value, kind, sizes, sections))
         return result, moved
 
@@ -496,21 +578,26 @@ class Applier:
     def _without_anchors(self, path: str, names: set[str]) -> dict[str, str | None]:
         """The file without the address comments of definitions whose rows move away."""
         text = self.reader.read(path).decode(**_ENCODING)
+        kept = self._drop_anchors(text, names)
+        return {path: kept} if kept != text else {}
+
+    def _drop_anchors(self, text: str, names: set[str]) -> str:
+        """*text* without the address comments of the definitions *names*."""
         anchors = parse_address_anchors(text, syntax=self._first.address_comments)
         drop = {anchor.line for anchor in anchors if anchor.name in names}
         lines = enumerate(text.split("\n"), 1)
-        kept = "\n".join(line for number, line in lines if number not in drop)
-        return {path: kept} if drop else {}
+        return "\n".join(line for number, line in lines if number not in drop)
 
     def _rest(self, path: str, functions: set[str], variables: set[str]) -> str | None:
         """What stays of a file, or None when the unit has all of it."""
         known = self._functions.get(path, {}).keys()
         if known and known <= functions:
             return None
-        gone = {("func", name) for name in functions} | {("data", name) for name in variables}
-        left = {(item.kind, item.name) for item in self.reader.items(path)} - gone
+        gone = self._gone(functions, variables)
         if not self._staying(path, variables) and not any(
-            kind not in {"include", "proto", "extern"} for kind, _name in left
+            (item.kind, item.name) not in gone
+            for item in self.reader.items(path)
+            if not (item.kind in _INERT or _COMPILER_PRAGMA.match(item.text)) or is_code(item)
         ):
             return None
         return self._without(path, functions, variables)
@@ -528,6 +615,77 @@ class Applier:
                 result[place] = result.get(place, frozenset()) | here
         return result
 
+    @staticmethod
+    def _gone(functions: set[str], variables: set[str]) -> set[tuple[str, str]]:
+        """Kind and name of the definitions that move away."""
+        return {("func", name) for name in functions} | {("data", name) for name in variables}
+
+    def _words(self, path: str, gone: set[tuple[str, str]]) -> set[str]:
+        """Every word of a file outside the definitions *gone*."""
+        # Two targets can give one table different names.
+        places: dict[tuple[int, int], list[Item]] = defaultdict(list)
+        for item in self.reader.items(path):
+            places[item.start, item.end].append(item)
+        return set[str]().union(
+            *(
+                identifiers(item.text)
+                for items in places.values()
+                if not any((item.kind, item.name) in gone for item in items)
+                for item in items
+            )
+        )
+
+    def _inlined(
+        self,
+        change: Change,
+        file: str,
+        users: Sequence[str],
+        functions: set[str],
+        variables: set[str],
+    ) -> str | None:
+        """Text of the unit with *file* in place of its include line.
+
+        Without a row a file is no translation unit any more; build lists would still take it as
+        a helper of every target. None when another file includes it or it has other rows.
+        """
+        if any(user != change.path and change.files.get(user, "") is not None for user in users):
+            return None
+        rows = self._functions.get(file, {}).keys() - functions
+        data = {
+            (item.name, on)
+            for item in self.reader.items(file)
+            if item.kind == "data" and item.name not in variables
+            for on in item.targets
+        }
+        places = self._data.get(file, {}).items()
+        if rows or any((name, self._targets.get(module)) in data for (module, _), name in places):
+            return None
+        lines = (
+            line
+            if line.lstrip().startswith("#") or line.endswith("\\")
+            else _LINE.sub(
+                lambda match, here=str(number): here if match[0] == "__LINE__" else match[0], line
+            )
+            for number, line in enumerate(self.reader.read(file).decode(**_ENCODING).split("\n"), 1)
+        )
+        body = self._drop_anchors("\n".join(lines), functions | variables)
+        names = re.findall(r'^[ \t]*#[ \t]*include[ \t]*("[^"\n]+")', body, re.MULTILINE)
+        if re.search(r"\b__(?:LINE|FILE)__\b|^[ \t]*#[ \t]*line\b", body, re.MULTILINE) or any(
+            self.reader.resolve(name, file) != self.reader.resolve(name, change.path)
+            for name in names
+        ):
+            return None
+
+        def text(line: re.Match[bytes]) -> bytes:
+            name = f'"{line[1].decode(**_ENCODING)}"'
+            if self.reader.resolve(name, change.path) != file:
+                return line[0]
+            return body.strip().encode(**_ENCODING)
+
+        source = change.files[change.path]
+        assert source is not None
+        return _CODE_INCLUDE.sub(text, source.encode(**_ENCODING)).decode(**_ENCODING)
+
     @functools.cached_property
     def _conditions(self) -> Conditions:
         return Conditions(self.defines)
@@ -540,24 +698,13 @@ class Applier:
         places: dict[tuple[int, int], list[Item]] = defaultdict(list)
         for item in self.reader.items(path):
             places[item.start, item.end].append(item)
-        gone = {("func", name) for name in functions} | {("data", name) for name in variables}
-        words = set[str]().union(
-            *(
-                identifiers(item.text)
-                for items in places.values()
-                if not any((item.kind, item.name) in gone for item in items)
-                for item in items
-            )
-        )
+        gone = self._gone(functions, variables)
+        words = self._words(path, gone)
         for (start, end), items in reversed(places.items()):
             moved = [item for item in items if (item.kind, item.name) in gone]
             if not moved:
                 continue
-            replacement = "".join(
-                self._extern(path, item)
-                for item in moved
-                if item.kind == "data" and item.name in words
-            )
+            replacement = "".join(self._extern(path, item) for item in moved if item.name in words)
             top = min(item.top for item in items)
             if stay := staying.get((start, end)):
                 everyone = frozenset[str]().union(*(item.targets for item in items))
@@ -577,20 +724,15 @@ class Applier:
         return source.decode(**_ENCODING)
 
     def _extern(self, path: str, item: Item) -> str:
-        """Declaration of a variable for the file it leaves, unless the file has one."""
+        """Declaration of what leaves the file, unless the file has one."""
         if self._declared(path, item):
             return ""
-        head = re.sub(r"^(?:static|extern)\s+", "", item.text)
-        head = re.split(r"\s*=", head, maxsplit=1)[0].rstrip("; \n")
-        if head.startswith("#"):  # a condition splits the definition
-            base, bracket, rest = item.type.partition("[")
-            if "(" in item.type:
-                raise ValueError(f"{path}: a condition splits {item.name}")
-            head = f"{base} {item.name}{bracket}{rest}"
-        return f"extern {head};\n"
+        if item.kind == "func":
+            return f"{declaration(item).text}\n"
+        return f"{external(item).text}\n"
 
     def _declared(self, path: str, item: Item) -> bool:
-        """Whether the file or its headers declare the variable for all targets it leaves."""
+        """Whether the file or its headers declare the name for all targets it leaves."""
         wanted = item.targets & self._planned
         seen: dict[str, frozenset[str]] = {}
         self.reader.close(path, wanted, seen)
@@ -599,7 +741,7 @@ class Applier:
                 other.targets & on
                 for file, on in seen.items()
                 for other in self.reader.index(file).get((item.space, item.name), ())
-                if other.kind == "extern"
+                if other.kind == ("extern" if item.kind == "data" else "proto")
             )
         )
         return found >= wanted
@@ -624,6 +766,7 @@ class Applier:
             for merged, inputs in fork_map(self._merge_alone, units, jobs):
                 self._merged |= merged
                 self._inputs |= inputs
+        self._rejected.clear()
         while True:
             built: dict[Task, Future[Path | str]] = {}
             with step("compile"), context_thread_pool(jobs) as pool:
@@ -638,7 +781,10 @@ class Applier:
                     pool.shutdown(cancel_futures=True)
                     raise
             if not built:
-                return result
+                with step("symbols"):
+                    if not self._reject(result):
+                        return result
+                continue
             with step(f"compare {len(built)} objects"):
                 self._compare_all({task: future.result() for task, future in built.items()}, jobs)
             self._each_state |= {
@@ -655,7 +801,7 @@ class Applier:
         """Take the units in turn; start the compiles nobody has seen and note them in *built*."""
         self.reset()
         result = []
-        last: dict[str, list[Task]] = {}
+        self._last = last = dict[str, list[Task]]()
         for unit in units:
             try:
                 change = self.change(unit)
@@ -680,18 +826,87 @@ class Applier:
                 if task not in built:
                     built[task] = submit(task)
             outcome = Outcome(unit, change) if missing else self._judge(unit, change, tasks)
-            good = not outcome.failed and not change.bodies
+            outcome.symbols = self._rejected.get(unit, [])
+            good = not outcome.failed and not change.bodies and not outcome.symbols
             outcome.applied = good and (allow_lost or not outcome.lost)
             if outcome.applied:
                 self.accept(change)
                 for path in change.files:
-                    last[path] = [task for task in every if task.path == path and task not in tasks]
+                    last[path] = [task for task in every if task.path == path]
             result.append(outcome)
         if not built:
             for task in itertools.chain.from_iterable(last.values()):
                 if task not in self._checked:
                     built[task] = submit(task)
         return result
+
+    def _reject(self, result: Sequence[Outcome]) -> bool:
+        """Leave out the first unit that the link would refuse; False when there is none."""
+        blamed: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for row in self._new_symbol_errors():
+            for index in reversed(range(len(result))):
+                if result[index].applied and result[index].change.files.keys() & row["files"]:
+                    blamed[index].append(row)
+                    break
+        if not blamed:
+            return False
+        first = min(blamed)
+        self._rejected[result[first].unit] = blamed[first]
+        return True
+
+    def _new_symbol_errors(self) -> list[dict[str, Any]]:
+        """Names the accepted sources define twice or no more, which they did not before."""
+        texts = self.reader.texts
+        sources = {file for file, _name in (*self._disk_rows, *self.rows)}
+        folders = {PurePosixPath(file).parent for file in sources}
+        result = []
+        self.replaced.clear()
+        for target in self.configs:
+            before = self._linked(target)
+            after = [(file, names) for file, names in before if file not in texts]
+            for tasks in self._last.values():
+                after += [(t.path, self._checked[t].symbols) for t in tasks if t.target == target]
+            old, new = _definers(before), _definers(after)
+            for name in sorted(new.keys() - {name for name in old if len(old[name]) > 1}):
+                if len(new[name]) < 2:
+                    continue
+                files = [file for file in new[name] if PurePosixPath(file).parent in folders]
+                if len(files) > 1:
+                    row = {"target": target, "name": name, "problem": "doubled", "files": files}
+                    result.append(row)
+                for file in new[name].keys() - files:
+                    self.replaced[target][file] += 1
+            if not before:
+                continue
+            missing = _undefined(after) - _undefined(before)
+            for name in sorted(missing):
+                files = [file for file, names in after if name in names.needed]
+                files += [file for file, names in before if name in names.defined]
+                row = {"target": target, "name": name, "problem": "missing", "files": files}
+                result.append(row)
+        return result
+
+    def _linked(self, target: str) -> list[tuple[str, Externals]]:
+        """Source and names of every object the target links now; empty without a build."""
+        if target not in self._externals:
+            self._externals[target] = []
+            if target in self.plan.targets:
+                tables = self.plan.targets[target].native.evidence.model.tables
+            else:
+                image = getattr(self.configs[target], "raw_link", None)
+                if not image:
+                    return []
+                try:
+                    tables = load_objects(link_inputs(Path(image)).objects, self.root)
+                except OSError, ValueError:
+                    return []
+            files = [path.rpartition(".")[0] for path in tables.paths]
+            self._externals[target] = list(zip(files, externals(tables), strict=True))
+        return self._externals[target]
+
+    def unlinked(self) -> list[str]:
+        """Targets without a build, whose missing names stay unseen."""
+        return [target for target in self.configs if not self._linked(target)]
 
     def _merge_alone(self, unit: str) -> tuple[dict[Any, Any], dict[str, Any]]:
         """Merge one unit on the sources as they are; most results hold behind other units too."""
@@ -713,6 +928,9 @@ class Applier:
             for _file, (module, _va) in self._moving_rows(change)
             if module in self._targets
         }
+        data[change.path] |= frozenset[str]().union(
+            *(self._by_name.get(path, ()) for path, text in change.files.items() if text is None)
+        )
         result = []
         included = self.included
         for path, text in change.files.items():
@@ -754,8 +972,11 @@ class Applier:
     def _compare(self, task: Task, built: Path | str) -> Checked:
         if isinstance(built, str):
             return Checked(built)
+        tables = load_objects([built], self.root)
+        tables.paths = [f"{task.path}.obj"]
+        symbols = externals(tables)[0]
         if not task.functions:
-            return Checked()
+            return Checked(symbols=symbols)
         native = self._native(task.target)
         rows = [
             replace(row, file=task.path)
@@ -765,8 +986,6 @@ class Applier:
             else row
             for row in native.functions
         ]
-        tables = load_objects([built], self.root)
-        tables.paths = [f"{task.path}.obj"]
         evidence = Evidence(
             LinkModel(tables),
             native.image,
@@ -780,13 +999,13 @@ class Applier:
             if row.file == task.path
         }
         if not evidence.row:
-            return Checked(equal=equal)
+            return Checked(equal=equal, symbols=symbols)
         wrong = frozenset(evidence.wrong_operands(self._places[task.target]))
         if task.target not in self.plan.targets:
-            return Checked(equal=equal, wrong=wrong)
+            return Checked(equal=equal, wrong=wrong, symbols=symbols)
         comparison, _elsewhere = check_unit(evidence, native_opt_ref=native.opt_ref)
         findings = dict(sorted(comparison.by_kind.items()))
-        return Checked(equal=equal, wrong=wrong, findings=findings)
+        return Checked(equal=equal, wrong=wrong, findings=findings, symbols=symbols)
 
     def _before(self, target: str, va: int) -> Task:
         """The file on disk that has a function, to see which of its operands were wrong."""
@@ -871,7 +1090,10 @@ class Applier:
     def _compile(self, task: Task, folder: Path) -> Path | str:
         """The object, or the message of the compiler."""
         try:
-            return compile_text(self.configs[task.target], task.text, task.path, folder)
+            # The build list that names a file elsewhere gives it these folders too.
+            sources = any((self.root / task.path).is_relative_to(f) for f in self.reader.folders)
+            more = [] if sources else self.reader.folders
+            return compile_text(self.configs[task.target], task.text, task.path, folder, more)
         except ValueError as exc:
             return str(exc)
 
@@ -906,8 +1128,11 @@ class Applier:
             for target, va in places.items():
                 if old[target, va] != file:
                     moves[target].append(f"{va:#x}={self.configs[target].root / file}")
+        stored = load_metadata(self._first.metadata_dir, deepcopy=False, slim=True)
         plans = [
-            plan_rehoming(self.configs[target], found) for target, found in moves.items() if found
+            plan_rehoming(self.configs[target], found, stored=stored)
+            for target, found in moves.items()
+            if found
         ]
         updates = [
             {
@@ -929,16 +1154,47 @@ class Applier:
         removed = [path for path, text in texts.items() if text is None]
         if not removed:
             return []
-        endings = {
+        names = {PurePosixPath(path).name for path in removed}
+        homes = (self.root, *self.reader.folders)
+        gone = {
             os.path.relpath(self.root / path, folder)
             for path in removed
-            for folder in (self.root, *self.reader.folders)
+            for folder in homes
             if (self.root / path).is_relative_to(folder)
         }
-        pattern = "|".join(re.escape(ending) for ending in sorted(endings, key=len))
+        # One pattern for all: thousands of names do not fit into an argument.
         try:
-            found = git_text(self.root, "grep", "-lIE", "-e", rf"({pattern})\b")
-        except RuntimeError, ValueError, OSError:
-            return []
+            pattern = r'"[^"]+\.[cC]"|[[:alnum:]_./+-]+\.[cC]\b'
+            lines = git_text(self.root, "grep", "-oIE", "-e", pattern)
+        except ValueError as exc:
+            # Exit code 1 without a message: no tracked file names a source.
+            if "not a git repository" in str(exc) or str(exc) == "git grep failed":
+                return []
+            raise
         stores = {"rebrew-functions.toml", "rebrew-data.toml"}
-        return sorted(set(found.splitlines()) - stores - set(texts))
+        found = set()
+        for line in lines.splitlines():
+            file, _, text = line.partition(":")
+            text = text.strip('"')
+            for word in {text, *text.split()}:  # a path with spaces, or several paths
+                if word.rpartition("/")[2] in names and any(
+                    word == path or word.endswith(f"/{path}") for path in gone
+                ):
+                    found.add(file)
+        return sorted(found - stores - set(texts))
+
+
+def _definers(objects: Iterable[tuple[str, Externals]]) -> dict[str, dict[str, None]]:
+    """Files with a definition of each name that may have one only."""
+    result: dict[str, dict[str, None]] = defaultdict(dict)
+    for file, names in objects:
+        for name in names.single:
+            result[name][file] = None
+    return result
+
+
+def _undefined(objects: Iterable[tuple[str, Externals]]) -> set[str]:
+    """Names no object defines: those of libraries, or errors."""
+    objects = list(objects)
+    needed = set[str]().union(*(names.needed for _file, names in objects))
+    return needed.difference(*(names.defined for _file, names in objects))
