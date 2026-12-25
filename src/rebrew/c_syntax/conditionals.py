@@ -8,7 +8,9 @@ AST parsing, and supply each alternative so inventories retain source facts.
 import re
 import threading
 from dataclasses import dataclass, field
-lazy from collections.abc import Collection, Iterator, Mapping
+lazy from collections.abc import Collection, Iterable, Iterator, Mapping
+
+lazy from rebrew.config import ProjectConfig
 
 _DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*([A-Za-z_][A-Za-z_0-9]*)", re.MULTILINE)
 _COND_DIRECTIVE = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b", re.MULTILINE)
@@ -141,6 +143,8 @@ def _lexical_view(raw: bytes, caller: str) -> tuple[bytes, tuple[tuple[int, int,
     return result_lex, result_dirs
 
 
+#: A line comment that a backslash carries on: ``_lexical_view`` ends it too early.
+_CONTINUED_COMMENT = re.compile(rb"//[^\n]*\\\r?\n")
 _CONDITION_COMMENT = re.compile(rb"/\*.*?\*/|//[^\n]*", re.DOTALL)
 _CONDITION_TOKEN = re.compile(
     rb"\s*(?:(?P<name>[A-Za-z_]\w*)|(?P<number>(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*))[uUlL]*(?!\w)"
@@ -234,7 +238,10 @@ def inactive_spans(
 
     *undefined* names macros the compile lacks. A macro in neither, or one that
     *raw* defines or undefines itself, is unknown and keeps its branches.
+    Headers are not read. A source with a continued line comment has no spans.
     """
+    if _CONTINUED_COMMENT.search(raw) is not None:
+        return []
     return _evaluate(raw, defines, undefined)[0]
 
 
@@ -463,3 +470,48 @@ def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Ite
                     if alternative != 0:
                         result[start:end] = raw[start:end].translate(mask)
         yield bytes(result)
+
+
+_DEFINE_FLAG = re.compile(r"""(?:^|[\s"'])[-/][DU]\s*["']?([A-Za-z_]\w*)""")
+
+
+def compile_condition(
+    cfg: ProjectConfig | None, extra_cflags: Iterable[str] = ()
+) -> tuple[dict[str, str], set[str]]:
+    """Macros that *cfg*'s target defines and lacks, for :func:`inactive_spans`.
+
+    A macro that compiler flags define or undefine is in neither and so unknown.
+    *extra_cflags* adds flag strings of single functions.
+    """
+    flags = [
+        str(getattr(cfg, "base_cflags", "") or ""),
+        str(getattr(cfg, "cflags", "") or ""),
+        *(getattr(cfg, "cflags_presets", None) or {}).values(),
+        *extra_cflags,
+    ]
+    flagged = {name for text in flags for name in _DEFINE_FLAG.findall(text)}
+    defines = {
+        name: value if sep else "1"
+        for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
+    }
+    known: set[str] = set(getattr(cfg, "all_defines", None) or ())
+    undefined = known - set(defines) - flagged
+    return {name: value for name, value in defines.items() if name not in flagged}, undefined
+
+
+def mask_commented_macros(source: str) -> str:
+    """Same-length copy of *source* without its continued ``#define``s that hold comments.
+
+    The C grammar ends such a directive at the comment, so the next macro line
+    becomes code and can take the enclosing function with it.
+    """
+    if "#" not in source or "\\" not in source or ("/*" not in source and "//" not in source):
+        return source
+    raw = source.encode("utf-8", errors="surrogateescape")
+    out: bytearray | None = None
+    for start, end, kind in _lexical_view(raw, "macros")[1]:
+        text = raw[start:end]
+        if kind == b"define" and b"\\" in text and (b"/*" in text or b"//" in text):
+            out = out or bytearray(raw)
+            out[start:end] = text.translate(_MASK)
+    return source if out is None else out.decode("utf-8", errors="surrogateescape")

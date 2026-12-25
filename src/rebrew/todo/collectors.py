@@ -929,6 +929,8 @@ def collect_prover_candidates(
         reported = overlay_status(ann_status, cached.status if cached else None)
         if reported != "NEAR_MATCHING":
             continue
+        if any(marker in info.get("blocker", "") for marker in NON_TARGET_MARKERS):
+            continue  # A documented non-target stays audit-only.
         if cached and cached.delta == 0:
             continue  # Retest the contradictory verdict before offering proof.
         # Prefer measured metadata sizes for the prover cap; discovery can undercount.

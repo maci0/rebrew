@@ -1,5 +1,6 @@
 """Source-only assembly evidence stays definition-scoped and never earns a verdict."""
 
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 lazy from pathlib import Path
 
@@ -8,10 +9,11 @@ from cli_json import cli_payload
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
-from rebrew.config import ProjectConfig
+from rebrew.config import ProjectConfig, load_config
 from rebrew.lint import lint_file
 from rebrew.metadata.source_provenance import (
     SOURCE_PROVENANCE_FILENAME,
+    definition_versions,
     document_assembly,
     function_definition_hashes,
     load_source_provenance,
@@ -326,6 +328,157 @@ class TestAssemblyLint:
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, module="CLIENT")
         document_assembly(tmp_path, file, "fill0", "CLIENT", "Original macro")
         assert len([c for _, c, _ in lint_file(file, cfg).warnings if c == "W020"]) == 1
+
+    def test_twin_bodies_are_documented_per_target(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.lint.metadata_rules import check_W031_source_provenance
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            "".join(
+                f'[targets.{name}]\nbinary = "{name}.exe"\nmodule = "{name.upper()}"\n'
+                f'reversed_dir = "."\ndefines = ["REBREW_{name.upper()}"]\n'
+                for name in ("gold", "tl")
+            )
+        )
+        file = tmp_path / "twin.c"
+        twin = (
+            "#ifdef REBREW_GOLD\nvoid f(void)\n{\n\t__asm { mov eax, 1 }\n}\n"
+            "#else\nvoid f(void)\n{\n\t__asm { mov eax, 2 }\n}\n#endif\n"
+        )
+        file.write_text(twin)
+        monkeypatch.chdir(tmp_path)
+
+        def findings(name: str) -> list[str]:
+            cfg = load_config(tmp_path, target=name)
+            results = [lint_file(file, cfg), *check_W031_source_provenance(cfg)]
+            return [code for r in results for _, code, _ in r.warnings if code in {"W020", "W031"}]
+
+        for name in ("gold", "tl"):
+            assert findings(name) == ["W020"]
+            result = CliRunner().invoke(
+                app,
+                ["source", "document-assembly", "twin.c", "--symbol", "f"]
+                + ["--evidence", "Reviewed", "--target", name],
+            )
+            assert result.exit_code == 0, result.output
+            assert findings(name) == []
+        hashes = {r.module: r.source_hash for r in load_source_provenance(tmp_path)}
+        assert len(set(hashes.values())) == 2
+        file.write_text(twin.replace("eax, 2", "eax, 3"))
+        assert findings("gold") == []
+        assert sorted(findings("tl")) == ["W020", "W031"]
+
+    def test_rename_follows_each_twin_body(self, tmp_path: Path) -> None:
+        from rebrew.metadata.source_provenance import rename_source_provenance
+
+        twin = "#ifdef A\nint f(void) { return 1; }\n#else\nint f(void) { return 2; }\n#endif\n"
+        file = tmp_path / "twin.c"
+        file.write_text(twin)
+        for module, condition in (("A", ({"A": "1"}, set())), ("B", ({}, {"A"}))):
+            document_assembly(tmp_path, file, "f", module, "Reviewed", condition=condition)
+        renamed = twin.replace("int f(", "int g(")
+        rename_source_provenance(tmp_path, {file: (twin, renamed)}, symbol_rename=("f", "g"))
+        records = {r.module: (r.symbol, r.source_hash) for r in load_source_provenance(tmp_path)}
+        first, second = definition_versions(renamed)["g"]
+        assert records == {"A": ("g", first), "B": ("g", second)}
+
+    def test_macro_assembly_belongs_to_the_functions_that_use_it(self, tmp_path: Path) -> None:
+        file = tmp_path / "macro.c"
+        file.write_text(
+            "#define EMIT(a) \\\n\tdo { \\\n\t\t__asm { mov eax, a } /* one */ \\\n"
+            "\t\t__asm { mov ebx, a } \\\n\t} while (0)\n#define TWICE(a) EMIT(a); EMIT(a)\n"
+            "#define UNUSED __asm { nop }\n"
+            "void direct(void)\n{\n\tEMIT(1);\n}\nvoid nested(void)\n{\n\tTWICE(2);\n}\n"
+            "void plain(void)\n{\n}\n#undef EMIT\n"
+        )
+        cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, module="CLIENT")
+
+        def lines() -> list[int]:
+            return [line for line, code, _ in lint_file(file, cfg).warnings if code == "W020"]
+
+        assert lines() == [10, 14]
+        document_assembly(tmp_path, file, "direct", "CLIENT", "Original macro")
+        assert lines() == [14]
+
+    def test_macro_counts_only_where_it_expands(self, tmp_path: Path) -> None:
+        file = tmp_path / "macro.c"
+        file.write_text(
+            "void EMIT(int);\n#define STOP __asm { int 3 }\n#define EMIT(a) __asm { mov eax, a }\n"
+            "void used(void)\n{\n\tSTOP\n}\n#undef STOP\n"
+            "int after(void)\n{\n\tint STOP = 0;\n\treturn STOP;\n}\n"
+            "void *pointer(void)\n{\n\treturn EMIT;\n}\n"
+            "void next_line(void)\n{\n\tEMIT\n\t(1);\n}\n"
+        )
+        cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, module="CLIENT")
+        found = [line for line, code, _ in lint_file(file, cfg).warnings if code == "W020"]
+        assert found == [6, 20]
+
+    def test_naked_exemption_covers_only_the_documented_body(self, tmp_path: Path) -> None:
+        naked = "__declspec(naked) void f(void)\n{\n\t__asm { mov eax, 1 }\n\t__asm { ret }\n}\n"
+        file = tmp_path / "twin.c"
+        file.write_text(f"#ifdef A\n{naked}#else\n{naked}#endif\n")
+        cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, module="CLIENT")
+        condition = ({"A": "1"}, set())
+        document_assembly(tmp_path, file, "f", "CLIENT", "Reviewed", condition=condition)
+        assert not [code for _, code, _ in lint_file(file, cfg).errors if code == "E023"]
+        file.write_text(file.read_text().replace("eax, 1", "eax, 2", 1))
+        assert [line for line, code, _ in lint_file(file, cfg).errors if code == "E023"] == [2]
+
+    def test_flags_of_functions_do_not_move_evidence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.lint.metadata_rules import check_W031_source_provenance
+        from rebrew.metadata.functions import record_function_identity, update_field
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            "".join(
+                f'[targets.{name}]\nbinary = "{name}.exe"\nmodule = "{name.upper()}"\n'
+                f'reversed_dir = "."\ndefines = ["{name.upper()}"]\n'
+                for name in ("gold", "tl")
+            )
+        )
+        file = tmp_path / "twin.c"
+        file.write_text(
+            "#ifdef GOLD\nvoid f(void)\n{\n\t__asm { mov eax, 1 }\n}\n"
+            "#else\nvoid f(void)\n{\n}\n#endif\n"
+            "void g(void)\n{\n#ifdef TL\n\t__asm { nop }\n#endif\n}\n"
+        )
+        for module, name, va, flags in (
+            ("GOLD", "f", 0x401000, "/O2 /DGOLD"),
+            ("GOLD", "g", 0x402000, "/O2"),
+            ("TL", "g", 0x403000, "/O2 /DTL"),
+        ):
+            record_function_identity(
+                tmp_path,
+                module=module,
+                va=va,
+                file="twin.c",
+                name=name,
+                symbol=f"_{name}",
+                kind="FUNCTION",
+                size=8,
+            )
+            update_field(tmp_path, va, "cflags", flags, module)
+        monkeypatch.chdir(tmp_path)
+        cfg = load_config(tmp_path, target="gold")
+        args = ["source", "document-assembly", "twin.c", "--symbol", "f", "--target", "gold"]
+        result = CliRunner().invoke(app, [*args, "--evidence", "Reviewed"])
+        assert result.exit_code == 0, result.output
+        shared: dict[str, dict[str, str]] = {}
+        found = lint_file(file, cfg, provenance_hashes_cache=shared).warnings
+        assert [code for _, code, _ in found if code == "W020"] == []
+        assert check_W031_source_provenance(cfg, provenance_hashes_cache=shared) == []
+
+    def test_commented_macro_inside_a_function_keeps_the_function(self) -> None:
+        source = (
+            "void f(void)\n{\n#define M(a) \\\n\tdo { \\\n\t\t__asm { mov eax, a } /* u */ \\\n"
+            "\t\t__asm { mov ebx, a } \\\n\t} while (0)\n\tM(1);\n}\nvoid g(void) {}\n"
+        )
+        hashes = function_definition_hashes(source)
+        assert set(hashes) == {"f", "g"}
+        body = source[: source.index("void g")].rstrip("\n")
+        assert hashes["f"] == hashlib.sha256(body.encode()).hexdigest()
 
 
 class TestDocumentAssemblyCLI:

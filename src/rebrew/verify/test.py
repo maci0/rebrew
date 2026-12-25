@@ -2416,6 +2416,20 @@ def _test_multi(
         iat_region = build_iat_region(cfg)
         for ann, ann_overrides in zip(annotations, ann_overrides_list, strict=True):
             sym = ann.symbol
+            missing = no_object.get(ann_overrides)
+            if missing is not None:
+                status, message, error = missing
+                _record_issue(
+                    sym or "",
+                    ann,
+                    status,
+                    error,
+                    f"[red]{status}[/red] {untrusted_ident(sym or f'0x{ann.va:08X}')}: {untrusted_ident(message)}",
+                    mark_error=True,
+                    extra={"message": message},
+                )
+                continue
+
             if not sym:
                 _record_issue(
                     "",
@@ -2434,20 +2448,6 @@ def _test_multi(
                     "No SIZE annotation",
                     f"[yellow]SKIP[/yellow] {untrusted_ident(sym)} — no SIZE",
                     size_override=0,
-                )
-                continue
-
-            missing = no_object.get(ann_overrides)
-            if missing is not None:
-                status, message, error = missing
-                _record_issue(
-                    sym,
-                    ann,
-                    status,
-                    error,
-                    f"[red]{status}[/red] {untrusted_ident(sym)}: {untrusted_ident(message)}",
-                    mark_error=True,
-                    extra={"message": message},
                 )
                 continue
 

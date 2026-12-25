@@ -24,7 +24,7 @@ to exactly that heading.
     uv run --frozen --group fuzz --group dev python tests/fuzz_pascal_syntax.py <corpus_dir> [flags]
     uv run --frozen --group fuzz --group dev python tests/fuzz_pascal_syntax.py tests/fixtures/pascal_syntax -runs=1000
 
-Seed corpus: ``tests/fixtures/pascal_syntax/{unit.pas,hostile.pas}``
+Seed corpus: ``tests/fixtures/pascal_syntax/*.pas``
 (real committed shapes from ``test_address_comment_formats`` plus
 hostile truncated text, never production traffic).
 """
@@ -60,9 +60,9 @@ def run_one_input(data: bytes) -> None:
     prev_end = 0
     for start, end in spans:
         assert prev_end <= start < end <= len(data), "comment spans overlap or overrun"
-        # Compiler directives ({$...}) stay unmasked on purpose: they are
-        # barriers the binder must see, not hiding places for headings.
-        directive = data[start : start + 2] == b"{$"
+        # Compiler directives ({$...} and (*$...*)) stay unmasked on purpose:
+        # they are barriers the binder must see, not hiding places for headings.
+        directive = data.startswith((b"{$", b"(*$"), start)
         for at in range(start, end):
             covered[at] = 1
             if directive:
