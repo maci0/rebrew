@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
 lazy from collections.abc import Iterable, Mapping, Sequence
@@ -79,7 +80,22 @@ class Item:
 
     def for_targets(self, targets: frozenset[str]) -> Item:
         """The same item for other targets."""
-        return replace(self, targets=targets)
+        # Called for every item of every header: replace() takes ten times the cycles.
+        return Item(
+            self.kind,
+            self.name,
+            self.text,
+            targets,
+            self.lead,
+            self.sig,
+            self.top,
+            self.start,
+            self.end,
+            self.body,
+            self.path,
+            self.pack,
+            self.type,
+        )
 
 
 def strip_comments(text: str) -> str:
@@ -87,15 +103,17 @@ def strip_comments(text: str) -> str:
     return _TOKENS.sub(lambda match: " " if match[0][0] == "/" else match[0], text)
 
 
+@functools.cache
 def squeeze(text: str) -> str:
     """Text without comments and layout, for comparison."""
     text = re.sub(r"\s+", " ", strip_comments(text)).strip()
     return re.sub(r" ?([^\w\s\"']) ?", r"\1", text)
 
 
-def identifiers(text: str) -> set[str]:
+@functools.cache
+def identifiers(text: str) -> frozenset[str]:
     """Names in *text* outside comments and literals."""
-    return set(_WORD.findall(_TOKENS.sub(" ", text)))
+    return frozenset(_WORD.findall(_TOKENS.sub(" ", text)))
 
 
 def parse_tree(source: bytes) -> Any:
@@ -365,12 +383,39 @@ class SourceReader:
         names = {name for macros in defines.values() for name in macros} | _OTHER_COMPILERS
         self._undefined = {target: names - set(macros) for target, macros in defines.items()}
         self._items: dict[str, list[Item]] = {}
+        self._index: dict[str, dict[tuple[str, str], list[Item]]] = {}
+        self._includes: dict[str, list[tuple[str, frozenset[str]]]] = {}
+        self._resolved: dict[tuple[str, Path], str | None] = {}
 
     def items(self, path: str) -> list[Item]:
         """Items of the file *path* below the root, in source order."""
         if path not in self._items:
             self._items[path] = self.parse(path, (self.root / path).read_bytes())
         return self._items[path]
+
+    def index(self, path: str) -> dict[tuple[str, str], list[Item]]:
+        """Items of the file *path* by name space and name."""
+        if path not in self._index:
+            table = self._index[path] = {}
+            for item in self.items(path):
+                table.setdefault((item.space, item.name), []).append(item)
+        return self._index[path]
+
+    def close(self, path: str, targets: frozenset[str], seen: dict[str, frozenset[str]]) -> None:
+        """Add the file *path* and every project file it includes to *seen*, with its targets."""
+        old = seen.get(path, frozenset())
+        if targets <= old:
+            return
+        seen[path] = old | targets
+        if path not in self._includes:
+            self._includes[path] = [
+                (inner, item.targets)
+                for item in self.items(path)
+                if item.kind == "include" and (inner := self.resolve(item.name, path))
+            ]
+        for inner, on in self._includes[path]:
+            if here := on & targets - old:
+                self.close(inner, here, seen)
 
     def parse(self, path: str, source: bytes) -> list[Item]:
         """Items of *source* in order, each with the targets that compile it."""
@@ -393,8 +438,13 @@ class SourceReader:
         """Project file an include line of *origin* names; None for a header outside."""
         if include.startswith("<"):
             return None
-        name = include.strip('"').replace("\\", "/")
-        for folder in ((self.root / origin).parent, *self.folders):
+        key = (include, (self.root / origin).parent)
+        if key not in self._resolved:
+            self._resolved[key] = self._find(include.strip('"').replace("\\", "/"), key[1])
+        return self._resolved[key]
+
+    def _find(self, name: str, home: Path) -> str | None:
+        for folder in (home, *self.folders):
             path = Path(folder, name)
             if path.is_file():
                 path = path.resolve()

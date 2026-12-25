@@ -90,8 +90,8 @@ class _Local:
     variables: dict[str, tuple[str, str]] = field(default_factory=dict)
     #: The same for names that differ for some targets only.
     macros: list[Item] = field(default_factory=list)
-    #: Names the file itself declares; it calls every other function without a prototype.
-    declared: set[str] = field(default_factory=set)
+    #: What the file declares; it calls every other function without a prototype.
+    view: _FileView | None = None
 
 
 # types
@@ -232,7 +232,7 @@ class _Rewriter:
             return
         if name in self.local.calls:
             mine, other = self.local.calls[name]
-        elif name not in self.local.declared and (sig := self._signature(name)):
+        elif (sig := self._signature(name)) and not self._declared(name):
             mine, other = Signature(name, "int", ()), sig
         else:
             return
@@ -247,6 +247,10 @@ class _Rewriter:
         elif used and plain(mine.returns) != plain(other.returns) and not _neutral(node):
             self.edits.append((node.start_byte, node.start_byte, f"(({mine.returns}) "))
             self.edits.append((node.end_byte, node.end_byte, ")"))
+
+    def _declared(self, name: str) -> bool:
+        view = self.local.view
+        return name == self.item.name or view is None or view.declares(name, self.item.targets)
 
     def _signature(self, name: str) -> Signature | None:
         found = self.known.get("name", name, self.item.targets)
@@ -331,6 +335,48 @@ class _Known:
         return self.get(item.space, item.name, item.targets)
 
 
+class _FileView:
+    """Names one source file sees: its own items and those of the headers it includes."""
+
+    def __init__(self, reader: SourceReader, path: str, content: Iterable[Item]) -> None:
+        self.reader = reader
+        self.seen: dict[str, frozenset[str]] = {}
+        #: Macros the file itself takes back.
+        self.dropped: set[str] = set()
+        self.own: dict[str, list[Item]] = defaultdict(list)
+        for item in content:
+            if item.kind == "include" and (found := reader.resolve(item.name, path)):
+                reader.close(found, item.targets, self.seen)
+            elif item.space == "name":
+                self.own[item.name].append(item)
+
+    def macros(self, name: str) -> list[Item]:
+        """Definitions of a macro in the headers, for the targets that still have it."""
+        if name in self.dropped:
+            return []
+        found = [
+            item.for_targets(here)
+            for path, on in self.seen.items()
+            for item in self.reader.index(path).get(("define", name), ())
+            if (here := item.targets & on)
+        ]
+        # A header that takes the macro back ends it for all files behind.
+        gone = _targets(
+            item for path in self.seen for item in self.reader.index(path).get(("undef", name), ())
+        )
+        return [item for item in found if item.targets - gone] if gone else found
+
+    def declares(self, name: str, targets: frozenset[str]) -> bool:
+        """Whether every one of *targets* sees a declaration of the name."""
+        found = _targets(self.own.get(name, ()))
+        for path, on in self.seen.items():
+            if targets <= found:
+                return True
+            for item in self.reader.index(path).get(("name", name), ()):
+                found |= item.targets & on
+        return targets <= found
+
+
 def _targets(items: Iterable[Item]) -> frozenset[str]:
     return frozenset[str]().union(*(item.targets for item in items))
 
@@ -389,7 +435,10 @@ class UnitMerge:
         self._blocks: list[tuple[int, int, str, frozenset[str]]] = []
         #: Functions whose text waits until the declarations of all files are known.
         self._later: list[tuple[int, Item, list[Item], _Local, list[Item], list[str]]] = []
-        self._visible: dict[str, _Known] = {}
+        self._views: dict[str, _FileView] = {}
+        #: Macros the files define, and the files that use a word outside macros.
+        self._macros: dict[str, list[tuple[str, Item]]] = defaultdict(list)
+        self._users: dict[str, set[str]] = defaultdict(set)
 
     def _note(self, kind: str, name: str, text: str) -> None:
         self.notes.add(Note(kind, name, text))
@@ -419,6 +468,13 @@ class UnitMerge:
                 ):
                     self._define(item)
         self._collect_variables(items)
+        for path, content in items.items():
+            for item in content:
+                if item.kind == "define":
+                    self._macros[item.name].append((path, item))
+                else:
+                    for word in identifiers(item.text):
+                        self._users[word].add(path)
         for path, content in items.items():
             self._file(path, content, items)
         for variable in self.variables:
@@ -507,28 +563,23 @@ class UnitMerge:
         """Find macros of a header that would replace names of a file that did not include it."""
         macros = {name for space, name in self._known.table if space == "define"}
         for path, content in items.items():
-            own = self._visible[path] = _Known()
-            seen: dict[str, frozenset[str]] = {}
-            words: set[str] = set()
-            for item in content:
-                if item.kind != "include":
-                    words |= identifiers(item.text)
-                elif found := self.reader.resolve(item.name, path):
-                    self._scan(found, item.targets, own, seen)
+            view = self._views[path] = _FileView(self.reader, path, content)
+            words = frozenset[str]().union(
+                *(identifiers(item.text) for item in content if item.kind != "include")
+            )
             for name in sorted(words & macros):
                 mine = [i.kind for i in content if i.name == name]
                 origin = self._known.table["define", name]
-                seen_by = _targets(own.table.get(("define", name), ()))
-                same = seen_by >= _targets(origin) & self._compiled[path]
+                same = _targets(view.macros(name)) >= _targets(origin) & self._compiled[path]
                 if "define" in mine or ("undef" not in mine and same):
                     continue
                 if "undef" in mine:
-                    own.table.pop(("define", name), None)
+                    view.dropped.add(name)
                 self._removed[name] = _targets(origin)
                 self._note("header-macro", name, f"{path} uses the name without {origin[0].path}")
         for name in self._removed:
-            for path, own in self._visible.items():
-                self._wrapped[path] += own.table.get(("define", name), [])
+            for path, view in self._views.items():
+                self._wrapped[path] += view.macros(name)
             self._known.table.pop(("define", name))
 
     # -- declarations
@@ -751,8 +802,8 @@ class UnitMerge:
     def _file(self, path: str, content: list[Item], items: Mapping[str, list[Item]]) -> None:
         suffix = next(i.name for i in content if (path, i.name) in self._rank)
         others = [item for file, more in items.items() if file != path for item in more]
-        names, scoped = self._clashes(path, content, others, suffix)
-        local = _Local()
+        names, scoped = self._clashes(path, content, suffix)
+        local = _Local(view=self._views[path])
         optimize: list[str] = []
         pending: list[Item] = []
         last = 0
@@ -829,7 +880,7 @@ class UnitMerge:
             pending.append(item)
 
     def _clashes(
-        self, path: str, content: list[Item], others: list[Item], suffix: str
+        self, path: str, content: list[Item], suffix: str
     ) -> tuple[dict[str, str], list[Item]]:
         """New names for what differs from another file, and macros for its functions only."""
         names: dict[str, str] = {}
@@ -851,14 +902,9 @@ class UnitMerge:
                 if any(squeeze(o.text) == text for o in found):
                     continue
                 if not clash:
-                    same = {
-                        squeeze(o.text)
-                        for o in others
-                        if o.kind == "define" and o.name == item.name
-                    }
-                    used = any(
-                        o.kind != "define" and item.name in identifiers(o.text) for o in others
-                    )
+                    macros = self._macros[item.name]
+                    same = {squeeze(o.text) for file, o in macros if file != path}
+                    used = bool(self._users[item.name] - {path})
                     if not used or same == {text}:
                         continue
                 scoped.append(item)
@@ -896,6 +942,7 @@ class UnitMerge:
     ) -> None:
         """Write a function with everything that has to stand directly in front of it."""
         self._written[item.path, item.name] |= item.targets
+        scoped = [*scoped, *local.macros]
         for part in pending:
             body = part.text
             if part.kind == "func":
