@@ -114,7 +114,11 @@ source comments or rewrites obsolete blocks.
 W020 checks each selected-target definition using `__asm` or `_emit`. It skips
 assembly that `#if` removes for the target, judged by the targets' `defines`: a
 name only other targets define is undefined, and a condition on any other macro
-keeps its branches. It accepts
+keeps its branches, as does one on a macro the source or the compiler flags
+define. Headers are not read, so a header must not define another target's name.
+Assembly in a macro belongs to the definitions that use the macro; an unused
+macro is not reported.
+It accepts
 a blocker on that definition or current evidence from
 `rebrew source document-assembly`. A byte match alone does not document provenance.
 

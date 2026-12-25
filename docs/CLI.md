@@ -410,10 +410,11 @@ batch filters, watch/linked mode, and target-pinned VA/symbol/size/byte-slice
 overrides; explicit compiler flags/context still apply.
 
 When a target's compiler rejects the source, a JSON sweep (`--source-targets`
-or `--all-targets`) reports each bound function of that target with status
+or `--all-targets`) reports each function of the failed compile with status
 `COMPILE_ERROR` and the compiler text in `message`, under the target's
-`result`. It exits 2 and records nothing. A single-target run prints the error
-envelope instead.
+`result`, and exits 2. Nothing is recorded for these functions; functions with
+other flags or targets that compiled keep their verdicts. A single-target run
+prints the error envelope instead.
 
 Strict source/data proof callers can use the API mode (not a CLI flag) `rebrew.compare.coff_reloc.smart_reloc_compare(..., strict=True)`. It rejects mapped address mismatches even when the actual address is absent from the catalog and reports unbound, unsupported, out-of-extent, and symbol-free claims in `invalid_relocs`. Compiler-local labels must be bound from their COFF owner; explicit IAT-region policy still applies. Ordinary test/verify source agreement stays tolerant.
 
@@ -2191,7 +2192,7 @@ Sets a function row's `file` to PATH after a definition was moved by hand betwee
 
 `--from OLD --to NEW` follows a renamed or moved file (`git mv`): every function and data row, in every module, whose stored `file` equals OLD after slash and Unicode normalization moves to NEW. OLD may be gone; NEW must exist and define every moved function by name (data rows need only NEW to exist). Nothing is written unless every row passes. Each store takes one locked write, functions first; if the data write fails, the function rows stay moved and rerunning the command moves the rest. Once all rows have moved, a rerun is refused like a mistyped OLD (`no function or data row names OLD`, exit 2), since nothing records where rows at NEW came from. `--json` prints `rows` (function rows) and `data` (data rows), each with `module`, `va`, `name`, `old_file`, `file`, plus `changed`.
 
-Documented original-assembly evidence follows each move. If it cannot (the new path already holds evidence for that definition, or lies outside the metadata directory), the run is refused before any write, naming the path; `--dry-run` reports the same refusal.
+Documented original-assembly evidence follows each move. If it cannot (the new path already holds other evidence for that definition and module, or lies outside the metadata directory), the run is refused before any write, naming the path; `--dry-run` reports the same refusal.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -2397,8 +2398,10 @@ The CLI records evidence under `[source.definitions]` in format-3
 `rebrew-functions.toml` at `cfg.metadata_dir`, sharing its lock and atomic writer.
 Never hand-edit it; keep it in version control and ignore its `.lock`.
 Records bind the metadata-relative file, C identifier, target module and SHA-256 of the parsed
-definition's source text (signature and body, comments included). A duplicate
-or unparseable definition refuses before writing; a malformed existing store
+definition's source text (signature and body, comments included). When
+`#if` branches define the name several times, the record takes the definition
+that the target's `defines` select. A definition that stays ambiguous or
+unparseable refuses before writing; a malformed existing store
 is never overwritten. `--dry-run` creates neither store nor lock.
 
 W020 accepts evidence only for that exact definition and target while its hash

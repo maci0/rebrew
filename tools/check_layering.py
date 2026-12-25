@@ -632,6 +632,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "metadata": frozenset(
         {
+            "c_syntax.conditionals",
             "c_syntax.parser",
             "compiler.toolchain",
             "config",

@@ -222,6 +222,7 @@ def clear_parse_caches() -> None:
 
 #: Source values a command keeps between runs, with the type of each.
 _STORED_VALUES: dict[str, Any] = {
+    "definition_versions_memo": dict[str, tuple[tuple[int, int, bool], ...]],
     "extern_definition_memo": tuple[tuple[Any, ...], ...],
     "extern_function_names_memo": tuple[str, ...],
     "extern_variable_memo": tuple[tuple[Any, ...], ...],
@@ -231,7 +232,6 @@ _STORED_VALUES: dict[str, Any] = {
     "function_signatures_by_line_memo": dict[int, dict[str, str]],
     "function_signatures_memo": tuple[tuple[str, str], ...],
     "metadata_comment_memo": tuple[tuple[int, str], ...],
-    "provenance_hashes_memo": dict[str, str],
     "top_level_body_ranges_memo": tuple[tuple[int, int, bool], ...] | bool,
 }
 #: Values this process derived before it consults the stored ones: opening them

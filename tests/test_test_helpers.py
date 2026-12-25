@@ -2265,6 +2265,44 @@ class TestMultiRemoteRefusalIsNotRun:
         assert all(r["error"]["status_code"] == 403 for r in rows)
         assert writes == []
 
+    def test_a_failed_group_without_sizes_is_no_success(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """The missing SIZE read SKIPPED, so the rejected compile exited 0."""
+        import json
+        from types import SimpleNamespace as NS
+
+        import rebrew.verify.test as testmod
+        from rebrew.cli import run_for_each_target
+        from rebrew.metadata.bindings import SourceBinding
+
+        cfg = NS(
+            target_binary=str(tmp_path / "x.bin"),
+            metadata_dir=tmp_path,
+            reversed_dir=tmp_path,
+            module="X",
+            default_jobs=1,
+            compile_timeout=60,
+        )
+        monkeypatch.setattr(testmod, "compile_to_obj", lambda *_a, **_k: (None, "error C2065"))
+        anns = [
+            SourceBinding(kind="FUNCTION", module="X", va=va, size=0, symbol=sym, status="STUB")
+            for va, sym in ((0x1000, "_f"), (0x2000, ""))
+        ]
+        printed: list[str] = []
+        monkeypatch.setattr("rebrew.cli._emit_json_text", printed.append)
+        code = run_for_each_target(
+            ["x"],
+            lambda _: testmod._test_multi(cfg, str(tmp_path / "f.c"), anns, None, json_output=True),
+            json_mode=True,
+        )
+        assert code == 2
+        rows = json.loads(printed[0])["targets"]["x"]["result"]["results"]
+        assert [(r["symbol"], r["status"]) for r in rows] == [
+            ("_f", "COMPILE_ERROR"),
+            ("", "COMPILE_ERROR"),
+        ]
+
 
 class TestTargetSweepReportsRejectedEditions:
     """A target whose compiler rejects the shared source keeps its rows in the

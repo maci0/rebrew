@@ -1621,6 +1621,10 @@ def is_status_parked(current_status: str) -> bool:
     return canonical_status(current_status) == "SKIP"
 
 
+#: Verdicts of a body that is written; the comparator calls a placeholder STUB.
+_WRITTEN_BODY_STATUSES = frozenset({*EARNED_STATUSES, "NEAR_MATCHING", "SIZE_MISMATCH"})
+
+
 def should_promote_status(current_status: str, new_status: str) -> bool:
     """True when *new_status* should overwrite *current_status* in metadata.
 
@@ -1779,11 +1783,11 @@ def _apply_status_update(
     row_changed = bool(status_change) or identity_changed
     if (
         (status_change or current_status == new_status)
-        and new_status in EARNED_STATUSES
+        and new_status in _WRITTEN_BODY_STATUSES
         and entry.get("kind") == "STUB"
         and "kind" not in (u.get("identity") or {})
     ):
-        # An earned status ends a stub: STUB would trip lint E017 and read
+        # A written body ends a stub: STUB would trip lint E015 or E017 and read
         # as unreconstructed in status/todo. A kind named in the same update is kept.
         entry["kind"] = "FUNCTION"
         row_changed = True

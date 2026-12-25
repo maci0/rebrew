@@ -1,6 +1,12 @@
 ## [Unreleased]
 
-- **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s. Files of different folders of a project share a sandbox.
+- **Fix:** A row that intake marked with kind `STUB` becomes a `FUNCTION` with the first verdict of a written body, `SIZE_MISMATCH` and `NEAR_MATCHING` included. `todo` never offers a documented non-target to the prover. `test --all` reports a failed compile before a missing symbol or `SIZE`.
+- **Fix:** Assembly evidence works in a file with one body per target. `source document-assembly`, W020 and W031 take the definition that the target's `defines` select, and rename, merge and `source rehome` keep each target's record.
+- **Fix:** lint W020 reports assembly in a macro at the functions that use the macro, where `source document-assembly` can record it. It named `<unparsed definition>`.
+- **Breaking:** `rebrew.lint.source_rules.documented_assembly_symbols` is `rebrew.lint.source_rules.documented_assembly_spans` and returns byte spans, which `rebrew.lint.source_rules.check_E023_naked_asm` takes as `documented`. E023 exempted every body of a documented name. The re-export `rebrew.lint.source_rules.function_definition_spans` is gone; import it from `rebrew.c_syntax.parser`.
+- **Fix:** A comment inside a continued `#define` no longer hides the function around it from assembly evidence.
+- **Fix:** `source rehome --from OLD --to NEW` joins the evidence of both files per definition and module. It refused whenever NEW held any evidence.
+- **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s.
 
 ## [6.188.0] - 2026-12-25
 

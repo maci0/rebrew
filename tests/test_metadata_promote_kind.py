@@ -1,4 +1,4 @@
-"""A function an earned status describes stops being a stub in the registry (lint E017)."""
+"""A function whose body is written stops being a stub in the registry (lint E015, E017)."""
 
 from typing import Any
 lazy from pathlib import Path
@@ -24,17 +24,18 @@ def _row(kind: str, status: str = "STUB") -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("earned", ["EXACT", "RELOC", "PROVEN"])
-def test_an_earned_status_turns_a_stub_into_a_function(tmp_path: Path, earned: str) -> None:
+@pytest.mark.parametrize("measured", ["EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "SIZE_MISMATCH"])
+def test_a_written_body_turns_a_stub_into_a_function(tmp_path: Path, measured: str) -> None:
     save_metadata(tmp_path, {("SERVER", 0x1000): _row("STUB")})
-    assert update_source_status(tmp_path, earned, "SERVER", 0x1000, updated_by="test") is True
+    assert update_source_status(tmp_path, measured, "SERVER", 0x1000, updated_by="test") is True
     entry = get_entry(tmp_path, 0x1000, "SERVER")
-    assert (entry["status"], entry["kind"]) == (earned, "FUNCTION")
+    assert (entry["status"], entry["kind"]) == (measured, "FUNCTION")
 
 
-def test_a_status_that_is_not_earned_keeps_the_stub(tmp_path: Path) -> None:
+@pytest.mark.parametrize("status", ["STUB", "MISSING_SIZE", "COMPILE_ERROR"])
+def test_a_status_without_a_written_body_keeps_the_stub(tmp_path: Path, status: str) -> None:
     save_metadata(tmp_path, {("SERVER", 0x1000): _row("STUB")})
-    update_source_status(tmp_path, "NEAR_MATCHING", "SERVER", 0x1000, updated_by="test")
+    update_source_status(tmp_path, status, "SERVER", 0x1000, updated_by="test")
     assert get_entry(tmp_path, 0x1000, "SERVER")["kind"] == "STUB"
 
 
