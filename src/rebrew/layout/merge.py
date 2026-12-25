@@ -1316,21 +1316,24 @@ class UnitMerge:
         """Variables above those the plan places: the *declared* ones, and what an outside target
         has there. LINK orders COMMON itself."""
         ranks = {variable.name: rank for rank, variable in enumerate(self.variables, 1)}
-        front = set(declared)
-        for target in sorted(self._outside):
-            own = [
+        placed = {
+            target: [
                 item.name
                 for item in content
                 if item.kind == "data"
                 and target in item.targets
                 and ("=" in item.text or is_static(item))
             ]
+            for target in sorted(self._outside)
+        }
+        front = set(declared)
+        for own in placed.values():
             last = max((place for place, name in enumerate(own) if name in ranks), default=0)
-            above = front.union(own[:last])
-            order = [ranks.get(name, 0 if name in above else len(ranks) + 1) for name in own]
+            front.update(own[:last])
+        for target, own in placed.items():
+            order = [ranks.get(name, 0 if name in front else len(ranks) + 1) for name in own]
             if order != sorted(order):
                 raise ValueError(f"{path}: {target} would get another order of variables")
-            front = above
         return front
 
     def _define_declared(self, variable: Definition) -> None:

@@ -101,7 +101,11 @@ _EMPTY_CONDITION = re.compile(
     rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b[^\n]*\n\s*#[ \t]*endif\b[^\n]*\n", re.MULTILINE
 )
 #: Kinds of C items that put nothing into an object.
-_INERT = frozenset({"include", "proto", "extern", "type", "define", "undef", "comment", "pragma"})
+_INERT = frozenset({"include", "proto", "extern", "type", "define", "undef", "comment"})
+#: Pragmas that only change how the code behind them compiles.
+_COMPILER_PRAGMA = re.compile(r"#\s*pragma\s+(?:function|intrinsic|once|optimize|pack|warning)\b")
+#: ``__LINE__``, and the literals in which it is plain text.
+_LINE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b__LINE__\b""")
 #: Edits that need a new text of the unit.
 _REWRITES = frozenset({"merge", "move", "define", "class", "order"})
 
@@ -593,7 +597,7 @@ class Applier:
         if not self._staying(path, variables) and not any(
             (item.kind, item.name) not in gone
             for item in self.reader.items(path)
-            if item.kind not in _INERT or is_code(item)
+            if not (item.kind in _INERT or _COMPILER_PRAGMA.match(item.text)) or is_code(item)
         ):
             return None
         return self._without(path, functions, variables)
@@ -659,12 +663,14 @@ class Applier:
         lines = (
             line
             if line.lstrip().startswith("#") or line.endswith("\\")
-            else re.sub(r"\b__LINE__\b", str(number), line)
+            else _LINE.sub(
+                lambda match, here=str(number): here if match[0] == "__LINE__" else match[0], line
+            )
             for number, line in enumerate(self.reader.read(file).decode(**_ENCODING).split("\n"), 1)
         )
         body = self._drop_anchors("\n".join(lines), functions | variables)
         names = re.findall(r'^[ \t]*#[ \t]*include[ \t]*("[^"\n]+")', body, re.MULTILINE)
-        if re.search(r"\b__(?:LINE|FILE)__\b", body) or any(
+        if re.search(r"\b__(?:LINE|FILE)__\b|^[ \t]*#[ \t]*line\b", body, re.MULTILINE) or any(
             self.reader.resolve(name, file) != self.reader.resolve(name, change.path)
             for name in names
         ):

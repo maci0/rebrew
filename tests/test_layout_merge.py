@@ -354,6 +354,19 @@ class TestVariables:
         with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
             self.ordered(tmp_path, "last", "count", outside=outside)
 
+    def test_the_order_holds_for_every_target_outside_the_plan(self, tmp_path: Path) -> None:
+        # S has extra above count, B below it.
+        source = "#ifdef SERVER\nint extra = 1;\nint count = 7;\n#else\nint count = 7;\nint extra = 1;\n#endif\n"
+        files = {"src/a.c": source + "\nint one(void)\n{\n\treturn count;\n}\n"}
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
+            merge(
+                tmp_path,
+                files,
+                [("one", "src/a.c", "BS")],
+                variables=[Definition("count", ".data")],
+                outside=frozenset("BS"),
+            )
+
     def test_functions_outside_the_plan_keep_their_order(self, tmp_path: Path) -> None:
         body = "int {}(void)\n{{\n\treturn {};\n}}\n"
         two = f"#ifdef BETA\n{body.format('two', 2)}#endif\n"

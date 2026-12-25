@@ -186,7 +186,7 @@ class TestChange:
         note = next(note for note in change.notes if note.kind == "include")
         assert (note.name, "src/other.c" in note.text) == ("src/a.c", True)
 
-    def included(self, project: Project, body: str) -> str:
+    def included(self, project: Project, body: str, *, stays: bool = False) -> str:
         """Text of one.c after it takes a file it included for another target."""
         one = project.root / "src/one.c"
         code = f'#ifdef GOLD\n#include "a.c"\n#endif\n{one.read_text(encoding="utf-8")}'
@@ -198,7 +198,7 @@ class TestChange:
         gold += 'file = "src/one.c"\nkind = "FUNCTION"\n'
         write_store_fixture(rows, rows.read_text(encoding="utf-8") + gold)
         change = Applier(old.plan, self.with_gold(old), old.natives).change("one.c")
-        assert ("src/a.c" in change.files) == ("__FILE__" not in body)
+        assert ("src/a.c" not in change.files) == stays
         return change.files["src/one.c"] or ""
 
     def test_the_last_row_of_an_included_file(self, project: Project) -> None:
@@ -218,10 +218,16 @@ class TestChange:
         assert '#include "a.c"' not in merged
 
     @pytest.mark.parametrize(
-        "body", ["char* name = __FILE__;\n", "#define HERE __LINE__ __FILE__\n"]
+        "body",
+        [
+            "char* name = __FILE__;\n",
+            "#define HERE __LINE__ __FILE__\n",
+            "#line 400\nint line = __LINE__;\n",
+            'char* name = "__LINE__";\n',
+        ],
     )
     def test_an_included_file_that_knows_its_name_stays(self, project: Project, body: str) -> None:
-        assert '#include "a.c"' in self.included(project, body)
+        assert '#include "a.c"' in self.included(project, body, stays=True)
 
     def test_a_moved_function_leaves_its_prototype(self, project: Project) -> None:
         user = "\nint stays(void)\n{\n\treturn get_one_data0();\n}\n"
@@ -265,6 +271,16 @@ class TestChange:
         source = "typedef int NUMBER;\n#define ONE 1\nint f(NUMBER);\nint one_data0 = 5;\n"
         (pair.root / "src/values.c").write_text(source, encoding="utf-8")
         assert pair.applier.change("one.c").files["src/values.c"] is None
+
+    @pytest.mark.parametrize(
+        ("pragma", "stays"), [("intrinsic(abs)", False), ('comment(lib, "needed.lib")', True)]
+    )
+    def test_a_pragma_for_the_linker_keeps_its_file(
+        self, pair: Project, pragma: str, stays: bool
+    ) -> None:
+        source = f"#pragma {pragma}\nint one_data0 = 5;\n"
+        (pair.root / "src/values.c").write_text(source, encoding="utf-8")
+        assert (pair.applier.change("one.c").files["src/values.c"] is not None) == stays
 
     def test_a_variable_of_a_library_gets_no_definition(self, pair: Project) -> None:
         applier = pair.applier
