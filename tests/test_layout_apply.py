@@ -141,6 +141,8 @@ class TestChange:
         file.write_text(marked, encoding="utf-8")
         change = project.applier.change("one.c")
         assert change.files["src/a.c"] == marked.replace("/* ADDRESS: M 0x401000 */\n", "")
+        # Only its includers compile it: there is no object for it here.
+        assert project.compare()["failed"] == []
 
     def test_a_file_with_other_functions_keeps_them(self, project: Project) -> None:
         more = text([ALONE]) + "\nint stays(void)\n{\n\treturn 0;\n}\n"

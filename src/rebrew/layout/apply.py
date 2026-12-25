@@ -379,7 +379,12 @@ class Applier:
             for _name, _file, places in change.moved
             for target, address in places.items()
         }
-        texts = {path: text for path, text in change.files.items() if text is not None}
+        # A file that stays as an include has no functions of its own any more.
+        texts = {
+            path: text
+            for path, text in change.files.items()
+            if text is not None and (path == change.path or path not in self.included)
+        }
         users: dict[str, set[str]] = {path: set() for path in change.files}
         for (file, _name), places in self.rows.items():
             if file in users:
