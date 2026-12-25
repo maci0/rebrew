@@ -916,18 +916,27 @@ def derive_c_symbol(name: str, c_func_proto: str) -> str:
     are still counted in the decoration's N on MSVC), ``name + "@@N"`` for
     __vectorcall (the whole parameter list, including register arguments).
     """
-    symbol = "_" + name if name else ""
+    if not name:
+        return ""
+    if not c_func_proto or (
+        "__" not in c_func_proto
+        and "WINAPI" not in c_func_proto
+        and "CALLBACK" not in c_func_proto
+        and "APIENTRY" not in c_func_proto
+    ):
+        return "_" + name
+    symbol = "_" + name
     # Only conventions before the parameter list describe the function itself.
-    head = _convention_head(c_func_proto) if c_func_proto else ""
-    if name and head and _VECTORCALL_RE.search(head):
+    head = _convention_head(c_func_proto)
+    if head and "__vectorcall" in head and _VECTORCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"{name}@@{param_size}"
-    elif name and head and _FASTCALL_RE.search(head):
+    elif head and "__fastcall" in head and _FASTCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"@{name}@{param_size}"
-    elif name and head and _STDCALL_RE.search(head):
+    elif head and _STDCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"_{name}@{param_size}"

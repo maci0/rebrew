@@ -227,7 +227,7 @@ def _prepare_score_inputs(
     def _count_vec(sigs: list[dict[str, Any]], key: str) -> np.ndarray:
         return np.array(
             [
-                float(v) if type(v := s[key]) is int_type and 0 < v < max_safe else clean(v)
+                float(v) if type(v := s[key]) is int_type and 0 <= v < max_safe else clean(v)
                 for s in sigs
             ],
             dtype=float,

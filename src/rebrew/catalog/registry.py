@@ -248,51 +248,98 @@ def build_function_registry(
     has_thunks = bool(iat_thunks)
     has_exports = bool(exports)
     has_bogus = bool(r2_bogus)
-    for func in funcs:
-        raw_va = func["va"]
-        raw_size = func["size"]
-        raw_name = func["name"]
-        if (
-            type(raw_va) is int
-            and raw_va >= 0
-            and type(raw_size) is int
-            and raw_size >= 0
-            and type(raw_name) is str
-        ):
-            va = raw_va
-            list_size = raw_size
-            name_str = raw_name
-        else:
-            parsed = _inventory_row_fields(func)
-            if parsed is None:
-                raise ValueError(f"inventory row must carry non-negative integer va/size: {func!r}")
-            va, list_size, name_str = parsed
-        if has_iat and va in iat_vas:
-            continue
-        if name_str.startswith("case."):
-            # Ghidra jump-table case labels are data inside the parent
-            # function; clustering them breaks overlap checks.
-            continue
-        entry = reg_get(va)
-        if entry is None:
-            not_bogus = not has_bogus or va not in r2_bogus
-            registry[va] = {
-                "detected_by": ["list"],
-                "size_by_tool": {"list": list_size} if not_bogus else {},
-                "list_name": name_str,
-                "is_thunk": has_thunks and va in iat_thunks,
-                "is_export": has_exports and va in exports,
-                "canonical_size": list_size if not_bogus else 0,
-                "size_reason": ("list" if list_size else "none") if not_bogus else "none",
-            }
-        else:
-            if "list" not in entry["detected_by"]:
-                entry["detected_by"].append("list")
-            entry["list_name"] = name_str
-            if not has_bogus or va not in r2_bogus:
+    int_type = int
+    str_type = str
+    if not has_iat and not has_thunks and not has_exports and not has_bogus:
+        for func in funcs:
+            raw_va = func["va"]
+            raw_size = func["size"]
+            raw_name = func["name"]
+            if (
+                type(raw_va) is int_type
+                and raw_va >= 0
+                and type(raw_size) is int_type
+                and raw_size >= 0
+                and type(raw_name) is str_type
+            ):
+                va = raw_va
+                list_size = raw_size
+                name_str = raw_name
+            else:
+                parsed = _inventory_row_fields(func)
+                if parsed is None:
+                    raise ValueError(
+                        f"inventory row must carry non-negative integer va/size: {func!r}"
+                    )
+                va, list_size, name_str = parsed
+            if name_str[:5] == "case.":
+                continue
+            entry = reg_get(va)
+            if entry is None:
+                registry[va] = {
+                    "detected_by": ["list"],
+                    "size_by_tool": {"list": list_size},
+                    "list_name": name_str,
+                    "is_thunk": False,
+                    "is_export": False,
+                    "canonical_size": list_size,
+                    "size_reason": "list" if list_size else "none",
+                }
+            else:
+                if "list" not in entry["detected_by"]:
+                    entry["detected_by"].append("list")
+                entry["list_name"] = name_str
                 entry["size_by_tool"]["list"] = list_size
                 entry["canonical_size"] = list_size
                 entry["size_reason"] = "list" if list_size else "none"
+    else:
+        for func in funcs:
+            raw_va = func["va"]
+            raw_size = func["size"]
+            raw_name = func["name"]
+            if (
+                type(raw_va) is int_type
+                and raw_va >= 0
+                and type(raw_size) is int_type
+                and raw_size >= 0
+                and type(raw_name) is str_type
+            ):
+                va = raw_va
+                list_size = raw_size
+                name_str = raw_name
+            else:
+                parsed = _inventory_row_fields(func)
+                if parsed is None:
+                    raise ValueError(
+                        f"inventory row must carry non-negative integer va/size: {func!r}"
+                    )
+                va, list_size, name_str = parsed
+            if has_iat and va in iat_vas:
+                continue
+            if name_str[:5] == "case.":
+                # Ghidra jump-table case labels are data inside the parent
+                # function; clustering them breaks overlap checks.
+                continue
+            entry = reg_get(va)
+            if entry is None:
+                not_bogus = not has_bogus or va not in r2_bogus
+                registry[va] = {
+                    "detected_by": ["list"],
+                    "size_by_tool": {"list": list_size} if not_bogus else {},
+                    "list_name": name_str,
+                    "is_thunk": has_thunks and va in iat_thunks,
+                    "is_export": has_exports and va in exports,
+                    "canonical_size": list_size if not_bogus else 0,
+                    "size_reason": ("list" if list_size else "none") if not_bogus else "none",
+                }
+            else:
+                if "list" not in entry["detected_by"]:
+                    entry["detected_by"].append("list")
+                entry["list_name"] = name_str
+                if not has_bogus or va not in r2_bogus:
+                    entry["size_by_tool"]["list"] = list_size
+                    entry["canonical_size"] = list_size
+                    entry["size_reason"] = "list" if list_size else "none"
 
     # --- Exports ---
     for va in exports:

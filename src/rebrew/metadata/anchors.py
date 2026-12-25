@@ -1271,9 +1271,12 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                     close_brace = rfind("}", brace + 1, decl_line_end)
                     if close_brace >= 0:
                         if (
-                            find("{", brace + 1, decl_line_end) >= 0
+                            (
+                                close_brace + 1 < decl_line_end
+                                and source[close_brace + 1 : decl_line_end].strip()
+                            )
+                            or find("{", brace + 1, close_brace) >= 0
                             or find("}", brace + 1, close_brace) >= 0
-                            or source[close_brace + 1 : decl_line_end].strip()
                         ):
                             return None
                     elif find(";", brace + 1, decl_line_end) >= 0:

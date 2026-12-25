@@ -265,9 +265,7 @@ class CompileCache:
         # ``_store_lock``; readers treat it as "figures decide nothing".
         self._figures_unreliable: bool = False
         # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
-        # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
-        # is not atomic, so lock the increments to avoid undercounting.
-        self._counter_lock = threading.Lock()
+        # threads; ``hits``/``misses`` ``+= 1`` is guarded by ``_store_lock``.
         # diskcache is thread-safe except for ``close()``, which releases SQLite and clears
         # ``self._cache``, potentially during another target's ``get()``. At _CACHES_MAX project roots, LRU
         # eviction in ``get_compile_cache`` can close a store being read: each ``match batch
@@ -288,8 +286,14 @@ class CompileCache:
         # unwritable directory): the cache runs disabled instead of raising,
         # so callers keep compiling at full subprocess cost.
         self._cache: diskcache.Cache | None
+        self._fast_get_ok: bool = False
         try:
             self._cache = diskcache.Cache(str(cache_dir), size_limit=size_limit, disk=NoPickleDisk)
+            self._fast_get_ok = (
+                getattr(self._cache, "eviction_policy", None) == "least-recently-stored"
+                and not getattr(self._cache, "statistics", True)
+                and hasattr(self._cache, "_con")
+            )
             # Owner-only dir: even with NoPickleDisk, another local user should
             # not be able to replace value files or the SQLite DB.
             try:
@@ -324,22 +328,40 @@ class CompileCache:
         miss so compilation proceeds via the compiler subprocess.
         """
         result: Any = None
-        store = self._enter_store()
-        if store is not None:
-            try:
+        lock = self._store_lock
+        with lock:
+            if self._closing or self._cache is None:
+                self.misses += 1
+                return None
+            self._active_ops += 1
+            store = self._cache
+        try:
+            if self._fast_get_ok and "get" not in store.__dict__ and type(key) is str:
+                row = store._con.execute(
+                    "SELECT expire_time, mode, filename, value FROM Cache WHERE key = ? AND raw = 1",
+                    (key,),
+                ).fetchone()
+                if row is None:
+                    result = None
+                elif row[0] is None and row[2] is None and row[1] == 1 and type(row[3]) is bytes:
+                    result = row[3]
+                else:
+                    result = store.get(key, default=None)
+            else:
                 result = store.get(key, default=None)
-            except Exception as exc:  # degrade to miss, never break compiles
-                _warn_cache_failure("lookup", exc)
-                result = None
-            finally:
-                self._exit_store()
-        if isinstance(result, bytes):
-            with self._counter_lock:
+        except Exception as exc:  # degrade to miss, never break compiles
+            _warn_cache_failure("lookup", exc)
+            result = None
+        hit = type(result) is bytes or isinstance(result, bytes)
+        with lock:
+            self._active_ops -= 1
+            if self._active_ops == 0 and self._closing:
+                self._store_cond.notify_all()
+            if hit:
                 self.hits += 1
-            return result
-        with self._counter_lock:
-            self.misses += 1
-        return None
+            else:
+                self.misses += 1
+        return result if hit else None
 
     def put(self, key: str, obj_bytes: bytes) -> None:
         """Store .obj bytes under *key* (skipped when the store is unusable)."""
@@ -470,14 +492,9 @@ class CompileCache:
         ``figures_decide_nothing`` is ``1`` then so machine readers need
         not infer it from the zeros alone.
         """
-        with self._counter_lock:
+        with self._store_lock:
             hits = self.hits
             misses = self.misses
-        total_lookups = hits + misses
-        # Floored like every progress figure: round-to-nearest reads
-        # 2809/2810 lookups (one miss) as a perfect 100.0%.
-        hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
-        with self._store_lock:
             store = self._cache
             # Prefer the live store's cap when open; fall back to the
             # constructor argument when the store never opened or was closed,
@@ -488,6 +505,10 @@ class CompileCache:
             else:
                 size_limit = self._size_limit
                 figures_unreliable = True
+        total_lookups = hits + misses
+        # Floored like every progress figure: round-to-nearest reads
+        # 2809/2810 lookups (one miss) as a perfect 100.0%.
+        hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         volume = self.volume
         entries = self.count
         # ``volume`` / ``count`` may stick ``_figures_unreliable`` on a
