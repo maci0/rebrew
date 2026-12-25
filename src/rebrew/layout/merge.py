@@ -34,6 +34,7 @@ _ZERO = re.compile(r"\s*=\s*(?:\{[\s0,{}]*\}|0(?:\.0?f?)?|NULL)\s*;\s*$")
 _OPTIMIZE = re.compile(r"optimize\(\s*\"(\w*)\"\s*,\s*(\w+)")
 _ASSEMBLER = re.compile(r"\b__asm\s*(\{[^}]*\}|[^\n]*)")
 _TAGGED = re.compile(r"\s*typedef\s+(struct|union|enum)\s+(\w+)\s*\{")
+_VOLATILE = re.compile(r"\bvolatile\b")
 _BODY_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.MULTILINE)
 _ALIAS = re.compile(r"#\s*define\s+\w+\s+([A-Za-z_]\w*)\s*")
 _ALIKE = frozenset({"word", "pointer"})
@@ -202,6 +203,8 @@ class Seen:
     mine: str
     other: str
     text: str
+    #: Whether the declaration in force is volatile.
+    volatile: bool = False
 
 
 @dataclass(slots=True)
@@ -212,8 +215,8 @@ class _Local:
     variables: dict[str, Seen] = field(default_factory=dict)
     #: The same for names that differ for some targets only.
     macros: list[Item] = field(default_factory=list)
-    #: Macros of the file that stand for one other name.
-    aliases: dict[str, str] = field(default_factory=dict)
+    #: Macros of the file that stand for one other name, with the targets that have them.
+    aliases: dict[str, list[tuple[str, frozenset[str]]]] = field(default_factory=dict)
     #: What the file declares; it calls every other function without a prototype.
     view: _FileView | None = None
 
@@ -285,6 +288,27 @@ def _cast_variable(name: str, seen: Seen, *, lvalue: bool = False) -> str:
     inner, _, rest = mine.partition("[")
     rest = rest.partition("]")[2]
     return f"(({inner}{f'(*){rest}' if rest else '*'}) {source})"
+
+
+def _by_value(seen: Seen) -> bool:
+    """Whether a cast of the value reads the variable as its file does."""
+    return (
+        "(" not in seen.mine
+        and seen.volatile == bool(_VOLATILE.search(seen.text))
+        and {register_class(kind) for kind in (seen.mine, seen.other)} <= _ALIKE
+        and not seen.mine.endswith("]")
+        and not seen.other.endswith("]")
+    )
+
+
+def _assigned(node: Any) -> bool:
+    """Whether an expression writes to the variable."""
+    parent = node.parent
+    while parent.type == "parenthesized_expression":
+        node, parent = parent, parent.parent
+    return parent.type == "update_expression" or (
+        parent.type == "assignment_expression" and parent.children[0].id == node.id
+    )
 
 
 def _passes_differently(mine: Signature, other: Signature, given: int, *, used: bool) -> bool:
@@ -383,10 +407,11 @@ class _Rewriter:
         for declarator in declarators:
             name, mine = declared_name(declarator), variable_type(node, declarator)
             known = self.known.get("name", name, self.item.targets)
-            other = next((item.type for item in known if item.type), "")
-            if "(" in mine or not other or _same_variable(mine, other):
+            other = next((item for item in known if item.type), None)
+            if "(" in mine or not other or _same_variable(mine, other.type):
                 return False
-            found[name] = Seen(mine, other, node.text.decode("utf-8", "surrogateescape"))
+            text = node.text.decode("utf-8", "surrogateescape")
+            found[name] = Seen(mine, other.type, text, bool(_VOLATILE.search(other.text)))
         self.edits.append((node.start_byte, node.end_byte, ""))
         self.inner.update(found)
         return True
@@ -397,15 +422,15 @@ class _Rewriter:
         if function.type != "identifier" or name in self.shadow:
             return
         targets = self._targets(node)
-        called = self.known.alias(self.local.aliases.get(name, name), targets)
-        if called in self.local.calls:
-            mine, others = self.local.calls[called]
-        elif (sig := self._signature(called, targets)) and not self._declared(
-            name, called, targets
-        ):
-            mine, others = Signature(name, "int", ()), (sig,)
-        else:
+        clash = None
+        rest = targets
+        for real, on in self.local.aliases.get(name, ()):
+            clash = clash or self._clash(name, real, rest & on)
+            rest -= on
+        clash = clash or self._clash(name, name, rest)
+        if not clash:
             return
+        mine, others = clash
         used = node.parent.type != "expression_statement"
         arguments = node.child_by_field_name("arguments").named_children
         given = sum(child.type != "comment" for child in arguments)
@@ -419,6 +444,20 @@ class _Rewriter:
         elif used and returns and not _neutral(node):
             self.edits.append((node.start_byte, node.start_byte, f"(({mine.returns}) "))
             self.edits.append((node.end_byte, node.end_byte, ")"))
+
+    def _clash(
+        self, name: str, called: str, targets: frozenset[str]
+    ) -> tuple[Signature, tuple[Signature, ...]] | None:
+        """What the file says about a function it calls by *name*, where the unit disagrees."""
+        if not targets:
+            return None
+        called = self.known.alias(called, targets)
+        if called in self.local.calls:
+            return self.local.calls[called]
+        sig = self._signature(called, targets)
+        if sig is None or self._declared(name, called, targets):
+            return None
+        return Signature(name, "int", ()), (sig,)
 
     def _declared(self, name: str, called: str, targets: frozenset[str]) -> bool:
         view = self.local.view
@@ -441,7 +480,8 @@ class _Rewriter:
         if not pair or name in self.shadow or parent.type.endswith("declarator"):
             return
         if parent.type != "pointer_expression" or parent.children[0].type != "&":
-            text = _cast_variable(name, pair)
+            value = _by_value(pair) and not _assigned(node)
+            text = f"(({pair.mine}) {name})" if value else _cast_variable(name, pair)
             self.edits.append((node.start_byte, node.end_byte, text))
         elif not pair.mine.endswith("]") and parent.parent.type != "cast_expression":
             self.edits.append((parent.start_byte, parent.end_byte, f"(({pair.mine}*) &{name})"))
@@ -953,7 +993,7 @@ class UnitMerge:
         kept: list[Item] = []
         for old in self._known.table["name", item.name]:
             here = old.targets & item.targets
-            if old.kind not in {"proto", "extern"} or not here:
+            if old.kind not in {"proto", "extern"} or not here or old.path in self.files:
                 kept.append(old)
                 continue
             self._hidden[item.name] = self._hidden.get(item.name, frozenset()) | here
@@ -1022,10 +1062,11 @@ class UnitMerge:
                 text = f"variable in {item.path}, function in {other.path}"
             else:
                 text = f"{item.type} in {item.path}, {other.type} in {other.path}"
+                volatile = bool(_VOLATILE.search(other.text.partition("=")[0]))
+                seen = Seen(item.type, other.type, item.text, volatile)
                 if here == self._compiled[item.path]:
-                    local.variables[item.name] = Seen(item.type, other.type, item.text)
+                    local.variables[item.name] = seen
                 else:
-                    seen = Seen(item.type, other.type, item.text)
                     cast = _cast_variable(item.name, seen, lvalue=True)
                     self._local_macro(item, cast, here, local)
             self._note("variable", item.name, text)
@@ -1217,9 +1258,10 @@ class UnitMerge:
         local = _Local(view=self._views[path])
         for item in content:
             if item.kind == "define" and (match := _ALIAS.fullmatch(strip_comments(item.text))):
-                local.aliases[item.name] = match[1]
+                local.aliases.setdefault(item.name, []).append((match[1], item.targets))
         for name in sorted(self._hidden):
-            if path in self._users[name] or name in local.aliases.values():
+            meant = {real for found in local.aliases.values() for real, _on in found}
+            if path in self._users[name] or name in meant:
                 for item in self._views[path].names(name):
                     shown = replace(item, path=path)
                     if item.kind == "proto":
@@ -1505,7 +1547,8 @@ class UnitMerge:
             body = part.text
             if part.kind == "func":
                 body = _Rewriter(part, local, self._known, self.notes).run()
-            text = "\n".join([*part.lead, body])
+            head, tail = self._around(self._content(part), scoped)
+            text = head + "\n".join([*part.lead, body]) + tail
             self._blocks.append((rank, len(self._blocks), text, part.targets))
         text = _Rewriter(item, local, self._known, self.notes).run()
         head, tail = self._around(text, scoped)
@@ -1517,6 +1560,13 @@ class UnitMerge:
             tail += '\n#pragma optimize("", on)'
         text = head + "\n".join([*item.lead, text]) + tail
         self._blocks.append((rank, len(self._blocks), text, item.targets))
+
+    def _content(self, part: Item) -> str:
+        """Text of an item; for an include line the C code it stands for."""
+        found = self.reader.resolve(part.name, self.unit) if part.kind == "include" else None
+        if not found:
+            return part.text
+        return "\n".join(item.text for item in self.reader.items(found))
 
     def _around(self, text: str, scoped: list[Item]) -> tuple[str, str]:
         """Lines that set and restore the macros only this file has, as far as *text* uses them."""
