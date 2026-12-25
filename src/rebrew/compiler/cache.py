@@ -92,7 +92,7 @@ lazy from rebrew.fact_cache import command_facts
 logger = logging.getLogger(__name__)
 
 # Bump on key semantics changes to invalidate stale entries.
-CACHE_SCHEMA_VERSION = 23
+CACHE_SCHEMA_VERSION = 24
 
 # Warn once per process per operation: a corrupt/contended store degrades
 # every get/put, and per-lookup lines would flood a GA batch log. Keying on

@@ -121,6 +121,7 @@ class TestExtractAndCompare:
             name_to_va={"_array": 0x2200},
             section_va=0x1000,
             _precompiled_obj=str(object_path),
+            _accept_batch=False,
         )
         assert result.matched is not checked
         if checked:
