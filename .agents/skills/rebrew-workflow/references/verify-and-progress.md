@@ -10,6 +10,8 @@ rebrew verify --jobs 8 --output report.json       # parallel compile, save repor
 rebrew verify --compare --json          # regressions vs last baseline
 rebrew verify --watch                   # re-verify on file change; terminal only, rejects JSON output
 rebrew verify --no-cache --json         # recheck without saved verdicts; compiled objects may be reused
+rebrew verify --json --graded           # include graded_similarity, graded, and instruction counts (recompares every function)
+rebrew test --all --json --graded       # same graded fields from `rebrew test --all`
 rebrew lint src/bench/<file>.c       # lint one file (files are POSITIONAL)
 rebrew lint --json                      # annotation correctness
 rebrew lint --fix                       # drop W029-redundant cflags, backfill known SECTION metadata (W016)
