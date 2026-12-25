@@ -3,6 +3,7 @@
 - **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
 - **Breaking:** `DISPATCH_SCHEMA_SHA256` (`rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`) moved to `fa9b79893b8dc18cf3012e4f15d3ce4cef09a48193abf7cdf6c5eea9ddceb91b`: `VerifyRow` has the graded fields.
 - **Fix:** `verify --instructions` no longer writes its instruction listings into the saved baseline.
+- **Perf:** Build freshness, compiler host, and metadata restore: memoize cleared makefile depths in `_probe_expansion` (preventing exponential re-reads on diamond include DAGs) and switch to bounded `resolved_path`, precompile `_TREE_REMAP_PATTERNS` in `compiler.host.remap_image_path`, deduplicate post-compile `_staged_cache_key` lookups by `(name, own_cflags)` in batch publish, and hoist `sorted(verified)` plus an `O(1)` sibling set in `restore_metadata_database`.
 
 ## [6.187.0] - 2026-12-25
 
