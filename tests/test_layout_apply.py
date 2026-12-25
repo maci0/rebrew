@@ -84,6 +84,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
             module="M",
             target_name="T",
             defines=[],
+            all_defines=set(),
             address_comments=None,
         ),
     )

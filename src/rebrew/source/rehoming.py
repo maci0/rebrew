@@ -22,21 +22,33 @@ def _row_name(entry: dict[str, Any]) -> str:
     return str(entry.get("name") or str(entry.get("symbol") or "").lstrip("_"))
 
 
-def _defines(path: Path, defined: set[str], name: str, entry: dict[str, Any]) -> bool:
+def _defines(cfg: Any, path: Path, defined: set[str], name: str, entry: dict[str, Any]) -> bool:
     """Whether *path* can own the row: it defines *name*, or it is a library header.
 
     A ``library_*.h`` header declares no bodies (the linker supplies them), so a
-    LIBRARY row moves to one without a definition check.
+    LIBRARY row moves to one without a definition check. *defined* starts with
+    the names the whole text shows and gains those only *cfg* compiles.
     """
-    library_header = is_library_header_name(path.name)
-    return name in defined or (entry.get("kind") == "LIBRARY" and library_header)
+    if name in defined or (entry.get("kind") == "LIBRARY" and is_library_header_name(path.name)):
+        return True
+    defined |= _defined_names(path, cfg)
+    return name in defined
 
 
-def _defined_names(path: Path) -> set[str]:
+def _defined_names(path: Path, cfg: Any = None) -> set[str]:
+    """Functions the text of *path* defines, or those left when *cfg* compiles it.
+
+    A condition inside a function header hides the definition in the whole text.
+    """
+    from rebrew.c_syntax.conditionals import compiled_view
     from rebrew.c_syntax.parser import find_c_function_definitions
     from rebrew.utils import read_source_text
 
-    text, _encoding = read_source_text(path)
+    text, encoding = read_source_text(path)
+    if cfg is not None:
+        defines = {key: value or "1" for key, _, value in (d.partition("=") for d in cfg.defines)}
+        undefined = set(cfg.all_defines) - defines.keys()
+        text = compiled_view(text.encode(encoding), defines, undefined)[0].decode(encoding)
     return {fn for fn, _ in find_c_function_definitions(text)}
 
 
@@ -266,7 +278,7 @@ def plan_rehoming(cfg: Any, specs: list[str]) -> Rehoming:
         defined = defined_by_path.get(path)
         if defined is None:
             defined = defined_by_path[path] = _defined_names(path)
-        if not _defines(path, defined, name, entry):
+        if not _defines(cfg, path, defined, name, entry):
             raise ValueError(f"{value} does not define {name}")
         is_library = entry.get("kind") == "LIBRARY"
         owner_root = cfg.root if is_library else metadata_dir
@@ -385,7 +397,7 @@ def retarget_file(
         name = _row_name(entry)
         if not name:
             raise ValueError(f"function row {module}.0x{va:x} has no name to check in {new}")
-        if not _defines(new_path, defined, name, entry):
+        if not _defines(cfg, new_path, defined, name, entry):
             raise ValueError(f"{new} does not define {name} ({module}.0x{va:x})")
         if entry.get("kind") == "LIBRARY":
             if new_lib_rel is None:

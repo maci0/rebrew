@@ -742,6 +742,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "binary.gate",
             "blocker",
             "buildsys.link_order",
+            "c_syntax.conditionals",
             "c_syntax.operand_rewrite",
             "c_syntax.parser",
             "c_syntax.readability",

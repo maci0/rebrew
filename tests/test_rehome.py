@@ -25,7 +25,12 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
         encoding="utf-8",
     )
     return SimpleNamespace(
-        root=tmp_path, metadata_dir=tmp_path, module="SERVER", target_name="SERVER"
+        root=tmp_path,
+        metadata_dir=tmp_path,
+        module="SERVER",
+        target_name="SERVER",
+        defines=["SERVER"],
+        all_defines={"CLIENT", "SERVER"},
     )
 
 
@@ -40,6 +45,18 @@ def test_positional_rehome_rerun_is_a_noop(tmp_path: Path) -> None:
     after_first = meta.read_bytes()
     rehome_functions(cfg, ["0x1000=src/b.c"])
     assert meta.read_bytes() == after_first
+
+
+def test_a_condition_inside_the_header_hides_no_definition(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    (tmp_path / "src" / "b.c").write_text(
+        "int f(\n#if defined(CLIENT)\n\tshort a,\n#else\n\tint a,\n#endif\n\tint b\n)\n"
+        "{\n\treturn a + b;\n}\n",
+        encoding="utf-8",
+    )
+    assert rehome_functions(cfg, ["0x1000=src/b.c"])[0]["file"] == "src/b.c"
+    with pytest.raises(ValueError, match="does not define g"):
+        rehome_functions(cfg, ["0x1000=src/b.c:g"])
 
 
 def test_points_row_at_defining_file(tmp_path: Path) -> None:
