@@ -871,6 +871,7 @@ def local_sync_records(
     entries: Sequence[Any] | None = None,
     *,
     type_records: dict[str, dict[str, Any]] | None = None,
+    type_blocks_out: dict[Path, tuple[list[str], list[str], list[str]]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Project native field values from the same annotations all sync paths use."""
     from rebrew.config import target_module
@@ -963,7 +964,11 @@ def local_sync_records(
         records[f"{kind}.{mod_key}.0x{va:x}"] = fields
     # Callers that already hold a type scan (export/import pass their
     # before-scan) reuse it instead of re-extracting every definition file.
-    records.update(type_records if type_records is not None else type_sync_records(cfg))
+    records.update(
+        type_records
+        if type_records is not None
+        else type_sync_records(cfg, type_blocks_out=type_blocks_out)
+    )
     return records
 
 
@@ -1405,6 +1410,7 @@ def sync_health(
     peer: bool = False,
     indexed: dict[int, Any] | None = None,
     content_hash: str | None = None,
+    baseline: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Actionable freshness and field decisions shared by previews and sync commands.
 
@@ -1433,7 +1439,8 @@ def sync_health(
     if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
     baseline_path = sync_baseline_path(cfg, state_dir)
-    baseline = _load_sync_baseline_at(baseline_path, binary)
+    if baseline is None:
+        baseline = _load_sync_baseline_at(baseline_path, binary)
     counts = dict.fromkeys(("push", "pull", "conflict", "unbased", "deletion_required"), 0)
     items: list[dict[str, Any]] = []
     all_keys = sorted(remote.keys()) if peer else sorted(local.keys() | remote.keys())
@@ -1608,18 +1615,20 @@ def prepare_sync_import(
     accept_local: bool,
     peer: bool = False,
     health: dict[str, Any] | None = None,
+    baseline: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[
     dict[int, dict[str, Any]], dict[int, dict[str, Any]], set[tuple[int, str]], list[dict[str, str]]
 ]:
     """Filter incoming native fields with the same three-way decisions used by diff."""
     if accept_binsync and accept_local:
         raise ValueError("accept-binsync and accept-local are mutually exclusive")
+    if baseline is None:
+        baseline = load_sync_baseline(cfg, state_dir)
     if health is None:
-        health = sync_health(cfg, state_dir, local, remote, peer=peer)
+        health = sync_health(cfg, state_dir, local, remote, peer=peer, baseline=baseline)
     if health["blocked"]:
         raise ValueError(f"sync refused: {', '.join(health['issues'])}")
 
-    baseline = load_sync_baseline(cfg, state_dir)
     prepared = (
         {va: dict(row) for va, row in funcs.items()},
         {va: dict(row) for va, row in globals_.items()},
@@ -2537,7 +2546,11 @@ def _struct_names_in_spelling(spelling: str) -> set[str]:
     return {text} if text else set()
 
 
-def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
+def type_sync_records(
+    cfg: ProjectConfig,
+    *,
+    type_blocks_out: dict[Path, tuple[list[str], list[str], list[str]]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Native type projections shared by hashing, reconciliation and export."""
 
     records: dict[str, dict[str, Any]] = {}
@@ -2567,6 +2580,8 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
                 type_blocks[path] = (structs, typedefs, enums)
             except Exception:
                 log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
+    if type_blocks_out is not None:
+        type_blocks_out.update(type_blocks)
     unsafe_cache: dict[Path, set[str]] = {}
     with FactCache(root, "struct-sources", __file__) as struct_facts:
         definitions = collect_struct_definitions(

@@ -428,52 +428,76 @@ def extract_enums_from_file(filepath: Path) -> Iterator[str]:
     yield from _iter_definitions(filepath, keyword=b"enum")
 
 
+def _type_definition_name(node: Any, raw: bytes) -> str | None:
+    """Return the typedef declarator name or struct/enum tag name for *node*."""
+    from rebrew.c_syntax.parser import node_text
+
+    if node.type == "type_definition":
+        declarator = node.child_by_field_name("declarator")
+        if declarator is not None:
+            return node_text(declarator, raw)
+        return None
+    if node.type in {"struct_specifier", "enum_specifier"}:
+        identifier = node.child_by_field_name("name")
+        if identifier is not None:
+            return node_text(identifier, raw)
+        return None
+    return None
+
+
+def validate_type_replacement(name: str, definition: str) -> None:
+    """Validate that *definition* is a single complete type declaration for *name*.
+
+    Raises ValueError when *definition* fails to parse, contains multiple
+    declarations, or does not define *name*.
+    """
+    new_tree, new_raw = parse_c_source(definition)
+    declarations = [n for n in new_tree.root_node.named_children if n.type != "comment"]
+    if new_tree.root_node.has_error or len(declarations) != 1:
+        raise ValueError("replacement must be one complete type declaration")
+    candidate = declarations[0]
+    if candidate.type == "declaration":
+        candidate = candidate.child_by_field_name("type")
+    if candidate is None or _type_definition_name(candidate, new_raw) != name:
+        raise ValueError(f"replacement does not define {name!r}")
+
+
+def type_definition_spans(source: str) -> dict[str, list[tuple[int, int]]]:
+    """Map every named typedef/struct/enum definition in *source* to its byte spans.
+
+    Matches the outermost-first selection of :func:`replace_type_definition`
+    for each name independently, so a ``typedef struct Foo { ... } Bar;``
+    records both ``"Bar"`` (the full typedef span) and ``"Foo"`` (the inner
+    specifier span).
+    """
+    tree, raw = parse_c_source(source)
+    nodes = _sorted_type_def_nodes(tree.root_node)
+    spans: dict[str, list[tuple[int, int]]] = {}
+    prev_end_by_name: dict[str, int] = {}
+    for node in nodes:
+        name = _type_definition_name(node, raw)
+        if name is None:
+            continue
+        start = int(node.start_byte)
+        if start < prev_end_by_name.get(name, -1):
+            continue
+        end = int(node.end_byte)
+        prev_end_by_name[name] = end
+        if node.type != "type_definition" and node.next_sibling and node.next_sibling.type == ";":
+            end = int(node.next_sibling.end_byte)
+        spans.setdefault(name, []).append((start, end))
+    return spans
+
+
 def replace_type_definition(source: str, name: str, definition: str) -> str:
     """Replace a single named typedef or struct/enum definition through the C AST.
 
     Both the replacement and the selected definition must be unambiguous.
     Multiple declarations or malformed replacement text raise ValueError.
     """
-
-    from rebrew.c_syntax.parser import node_text
-
-    def named(node: Any, raw: bytes) -> bool:
-        declarator = node.child_by_field_name("declarator")
-        if node.type == "type_definition" and declarator is not None:
-            return node_text(declarator, raw) == name
-        if node.type in {"struct_specifier", "enum_specifier"}:
-            identifier = node.child_by_field_name("name")
-            return identifier is not None and node_text(identifier, raw) == name
-        return False
-
-    new_tree, new_raw = parse_c_source(definition)
-    declarations = [n for n in new_tree.root_node.named_children if n.type != "comment"]
-    if new_tree.root_node.has_error or len(declarations) != 1:
-        raise ValueError("replacement must be one complete type declaration")
-    declaration = declarations[0]
-    candidate = declaration
-    if candidate.type == "declaration":
-        candidate = candidate.child_by_field_name("type")
-    if candidate is None or not named(candidate, new_raw):
-        raise ValueError(f"replacement does not define {name!r}")
-    tree, raw = parse_c_source(source)
-
-    matches: list[tuple[int, int]] = []
-    nodes = _sorted_type_def_nodes(tree.root_node)
-    prev_end = -1
-    for node in nodes:
-        if node.start_byte < prev_end:
-            continue
-        if named(node, raw):
-            prev_end = node.end_byte
-            end = node.end_byte
-            if (
-                node.type != "type_definition"
-                and node.next_sibling
-                and node.next_sibling.type == ";"
-            ):
-                end = node.next_sibling.end_byte
-            matches.append((int(node.start_byte), int(end)))
+    validate_type_replacement(name, definition)
+    raw = source.encode("utf-8", errors="surrogateescape")
+    matches = type_definition_spans(source).get(name, ())
     if len(matches) != 1:
         raise ValueError(f"expected one definition of {name!r}, found {len(matches)}")
     start, end = matches[0]
