@@ -40,7 +40,12 @@ lazy from rebrew.formats.binary_loader import extract_bytes_at_va, section_at_va
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.object_evidence import ObjectFunction, native_span, object_function
+lazy from rebrew.object_evidence import (
+    ObjectFunction,
+    ParsedCoffObject,
+    native_span,
+    parse_coff_object,
+)
 
 _DIR32 = 6
 _ORDERED_JUMPS = frozenset({"ja", "jae", "jb", "jbe", "jg", "jge", "jl", "jle"})
@@ -162,7 +167,14 @@ def _masked(raw: bytes, function: ObjectFunction) -> bytes:
 
 
 def function_operands(
-    function: ObjectFunction, *, name: str, va: int, native: bytes, built: bytes, info: BinaryInfo
+    function: ObjectFunction,
+    *,
+    name: str,
+    va: int,
+    native: bytes,
+    built: bytes,
+    info: BinaryInfo,
+    code_sections: Sequence[Any] | None = None,
 ) -> list[Operand]:
     """Return the data operands of one function, with their addresses in both images."""
     selected = [
@@ -174,7 +186,11 @@ def function_operands(
     ]
     if not selected:
         return []
-    code = [s for s in info.sections.values() if s.is_code_section]
+    code = (
+        code_sections
+        if code_sections is not None
+        else [s for s in info.sections.values() if s.is_code_section]
+    )
     instructions = _instructions(native, va)
     operands: list[Operand] = []
     for reloc in selected:
@@ -236,6 +252,12 @@ def _loop_edges(
         and (owner := index.owner(operand.native)) is not None
         and owner.size
     ]
+    min_native: dict[tuple[str, int], int] = {}
+    for operand in operands:
+        key = (operand.symbol, operand.delta)
+        prev = min_native.get(key)
+        if prev is None or operand.native < prev:
+            min_native[key] = operand.native
     for operand in operands:
         if not operand.ordered:
             own = index.owner(operand.base)
@@ -243,12 +265,7 @@ def _loop_edges(
                 settled.add(id(operand))
             continue
         # Start and end written from one symbol keep their distance in any link.
-        if any(
-            other.symbol == operand.symbol
-            and other.delta == operand.delta
-            and other.native < operand.native
-            for other in operands
-        ):
+        if min_native[operand.symbol, operand.delta] < operand.native:
             settled.add(id(operand))
             continue
         tables = [
@@ -271,6 +288,8 @@ def compare_operands(
     variables: Iterable[Variable],
     placements: Mapping[str, int],
     equal_constant: Callable[[Variable, int], bool],
+    *,
+    index: VariableIndex | None = None,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Return ``(findings, variables compared, operands on a constant's copy)``.
 
@@ -279,7 +298,7 @@ def compare_operands(
     *equal_constant* tells whether a read-only variable has the target's value
     at the given distance; an operand may use any such copy.
     """
-    index = VariableIndex(variables)
+    var_index = index if index is not None else VariableIndex(variables)
     by_function: dict[int, list[Operand]] = defaultdict(list)
     for operand in operands:
         if not operand.literal:
@@ -287,11 +306,11 @@ def compare_operands(
     raw: list[tuple[str, Variable, Operand, int]] = []
     groups: dict[Variable, list[Operand]] = defaultdict(list)
     for siblings in by_function.values():
-        bounds, settled = _loop_edges(siblings, index)
+        bounds, settled = _loop_edges(siblings, var_index)
         raw += bounds
         for operand in siblings:
             if id(operand) not in settled:
-                variable = index.owner(operand.native) or Variable(
+                variable = var_index.owner(operand.native) or Variable(
                     operand.base, 0, operand.symbol, operand.symbol
                 )
                 groups[variable].append(operand)
@@ -321,6 +340,8 @@ def literal_findings(
     variables: Iterable[Variable],
     writable: Callable[[int], bool],
     reported: Container[tuple[int, int]] = (),
+    *,
+    index: VariableIndex | None = None,
 ) -> list[dict[str, Any]]:
     """Return addresses that some operands reach as a string literal and others by name.
 
@@ -328,7 +349,7 @@ def literal_findings(
     the same, so *writable* leaves out read-only addresses only. Literals in
     *reported* (function address, offset) already have a finding for their data.
     """
-    index = VariableIndex(variables)
+    var_index = index if index is not None else VariableIndex(variables)
     literals: dict[int, list[Operand]] = defaultdict(list)
     named: dict[int, list[Operand]] = defaultdict(list)
     for operand in operands:
@@ -342,7 +363,7 @@ def literal_findings(
             continue
         votes = Counter((operand.symbol, operand.built) for operand in named[native])
         symbol, place = min(votes, key=lambda vote: (-votes[vote], vote))
-        variable = index.owner(native) or Variable(native, 0, symbol, symbol)
+        variable = var_index.owner(native) or Variable(native, 0, symbol, symbol)
         raw += [("literal", variable, operand, place) for operand in members]
     return _grouped(raw)
 
@@ -478,7 +499,8 @@ def collect_operands(
     module = target_module(cfg)
     result = CollectedOperands()
     skipped = result.skipped
-    raw_objects: dict[Path, bytes] = {}
+    raw_objects: dict[Path, ParsedCoffObject] = {}
+    code_sections = [s for s in target.sections.values() if s.is_code_section]
     rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for (row_module, va), row in rows.items():
         source, symbol, size = row.get("file"), row.get("symbol"), row.get("size")
@@ -494,9 +516,11 @@ def collect_operands(
             continue
         claimed = row.get("status") in {"RELOC", "EXACT"}
         try:
-            if obj not in raw_objects:
-                raw_objects[obj] = obj.read_bytes()
-            function = object_function(raw_objects[obj], str(symbol), size)
+            parsed = raw_objects.get(obj)
+            if parsed is None:
+                parsed = parse_coff_object(obj.read_bytes())
+                raw_objects[obj] = parsed
+            function = parsed.function(str(symbol), size)
             native = native_span(target, va, size)
             linked = native_span(built, placed, size)
         except (OSError, ValueError) as exc:
@@ -521,6 +545,7 @@ def collect_operands(
             native=native,
             built=linked,
             info=target,
+            code_sections=code_sections,
         )
     return result
 

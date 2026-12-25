@@ -78,13 +78,20 @@ class Memory:
 
     def text(self, va: int) -> bytes:
         """Return the printable text that starts at *va*, or nothing."""
+        cache = self.__dict__.setdefault("_text_cache", {})
+        cached = cache.get(va)
+        if cached is not None:
+            return cached
         section = self._section(va)
         if section is None or section[3]:
-            return b""
-        start = va - section[0]
-        end = section[2].find(b"\0", start)
-        raw = section[2][start:end] if end >= 0 else b""
-        return raw if all(32 <= c < 127 or c in b"\t\n\r" or c >= 0xA0 for c in raw) else b""
+            result = b""
+        else:
+            start = va - section[0]
+            end = section[2].find(b"\0", start)
+            raw = section[2][start:end] if end >= 0 else b""
+            result = raw if all(32 <= c < 127 or c in b"\t\n\r" or c >= 0xA0 for c in raw) else b""
+        cache[va] = result
+        return result
 
 
 @dataclass
@@ -108,6 +115,8 @@ class ContentCheck:
     _shifts: dict[int, set[int]] = field(init=False)
     _stops: list[int] = field(init=False)
     _symbols: list[int] = field(init=False)
+    _stop_runs: dict[int, dict[int, int]] = field(init=False)
+    _pointer_eq: dict[tuple[int, int], bool] = field(init=False)
 
     def __post_init__(self) -> None:
         """Collect where the link moves each referenced address."""
@@ -116,40 +125,92 @@ class ContentCheck:
             self._shifts[operand.native].add(operand.delta)
         self._stops = sorted({*self.references, *self._shifts})
         self._symbols = sorted({va for places in self.placements.values() for va in places})
+        self._stop_runs = {}
+        self._pointer_eq = {}
+        # Backward pass: for each stop index, record the first later stop that
+        # does not share delta (so _window_end jumps in O(1) instead of scanning).
+        if self._stops:
+            next_break: dict[int, int] = {}
+            stops = self._stops
+            shifts = self._shifts
+            n_stops = len(stops)
+            for idx in range(n_stops - 1, -1, -1):
+                stop_va = stops[idx]
+                if idx + 1 < n_stops:
+                    next_shifts = shifts.get(stops[idx + 1])
+                    if next_shifts:
+                        row = {
+                            d: next_break.get(d, stops[idx + 1])
+                            for d in next_shifts
+                            if d in (shifts.get(stop_va) or ())
+                        }
+                        # For any delta not in next_shifts, the break is stops[idx + 1].
+                        next_break = row
+                        self._stop_runs[idx] = row
+                    else:
+                        next_break = {}
+                else:
+                    next_break = {}
 
     def _same_pointer(self, native: int, built: int) -> bool:
         """Whether two stored addresses lead to one function, variable or text."""
+        key = (native, built)
+        cached = self._pointer_eq.get(key)
+        if cached is not None:
+            return cached
         function = self.functions.get(native)
         if function is not None:
             symbol, size = function
-            code = self.target.read(native, size)
-            return built in self.placements.get(symbol, ()) or (
-                bool(code) and code == self.built.read(built, size)
-            )
-        if not self.target.is_data(native) or not self.built.is_data(built):
-            return False
-        if built - native in self._shifts.get(native, ()):
-            return True
-        owner = self.index.owner(native)
-        if owner is not None and any(
-            place + native - owner.va == built
-            for place in self.placements.get(owner.link_symbol, ())
-        ):
-            return True
-        text = self.target.text(native)
-        return bool(text) and text == self.built.text(built)
+            if built in self.placements.get(symbol, ()):
+                result = True
+            else:
+                code = self.target.read(native, size)
+                result = bool(code) and code == self.built.read(built, size)
+        elif not self.target.is_data(native) or not self.built.is_data(built):
+            result = False
+        elif built - native in self._shifts.get(native, ()):
+            result = True
+        else:
+            owner = self.index.owner(native)
+            if owner is not None and any(
+                place + native - owner.va == built
+                for place in self.placements.get(owner.link_symbol, ())
+            ):
+                result = True
+            else:
+                text = self.target.text(native)
+                result = bool(text) and text == self.built.text(built)
+        self._pointer_eq[key] = result
+        return result
 
     def _window_end(self, native: int, delta: int) -> int:
         """Return the native address where the data at *native* ends for one operand."""
         following = bisect.bisect_right(self._symbols, native + delta)
         symbol_end = self._symbols[following] if following < len(self._symbols) else None
         end = self.target.end(native)
-        for position in range(bisect.bisect_right(self._stops, native), len(self._stops)):
-            stop = self._stops[position]
-            inside = symbol_end is None or stop + delta < symbol_end
-            if not inside or delta not in self._shifts.get(stop, ()):
-                return min(end, stop)
-        return end
+        pos = bisect.bisect_right(self._stops, native)
+        if pos >= len(self._stops):
+            return end
+        first_stop = self._stops[pos]
+        if symbol_end is not None and first_stop + delta >= symbol_end:
+            return min(end, first_stop)
+        if delta not in self._shifts.get(first_stop, ()):
+            return min(end, first_stop)
+        # first_stop shares delta; jump to the precomputed first stop lacking delta.
+        stop_break = self._stop_runs.get(pos, {}).get(delta)
+        if symbol_end is None:
+            return end if stop_break is None else min(end, stop_break)
+        # Limit by the first stop where stop + delta >= symbol_end.
+        sym_limit_pos = bisect.bisect_left(self._stops, symbol_end - delta, lo=pos)
+        sym_stop = self._stops[sym_limit_pos] if sym_limit_pos < len(self._stops) else None
+        if stop_break is None and sym_stop is None:
+            return end
+        if stop_break is None:
+            assert sym_stop is not None
+            return min(end, sym_stop)
+        if sym_stop is None:
+            return min(end, stop_break)
+        return min(end, stop_break, sym_stop)
 
     def _difference(self, native: int, delta: int, size: int) -> int | None:
         """Return the first native address in the span whose data differs in the link."""
@@ -157,18 +218,23 @@ class ContentCheck:
         if old == new:
             return None
         size = min(len(old), len(new))
+        old_mv = memoryview(old)
+        new_mv = memoryview(new)
         place = resume = 0
         while place < size:
-            if place % _BLOCK == 0 and old[place : place + _BLOCK] == new[place : place + _BLOCK]:
+            if (
+                place % _BLOCK == 0
+                and old_mv[place : place + _BLOCK] == new_mv[place : place + _BLOCK]
+            ):
                 place += _BLOCK
                 continue
             if old[place] == new[place]:
                 place += 1
                 continue
             for start in range(max(resume, place - 3), place + 1):
-                pointers = old[start : start + 4], new[start : start + 4]
-                if len(pointers[0]) == len(pointers[1]) == 4 and self._same_pointer(
-                    int.from_bytes(pointers[0], "little"), int.from_bytes(pointers[1], "little")
+                if start + 4 <= size and self._same_pointer(
+                    int.from_bytes(old_mv[start : start + 4], "little"),
+                    int.from_bytes(new_mv[start : start + 4], "little"),
                 ):
                     place = resume = start + 4
                     break
@@ -196,8 +262,7 @@ class ContentCheck:
         place = self._difference(native, delta, end - native)
         if place is None:
             return None
-        rest = self.target.read(place, end - place)
-        if len(rest) <= MAX_PADDING and not any(rest):
+        if end - place <= MAX_PADDING and not any(self.target.read(place, end - place)):
             return None
         behind = (
             operand.immediate
