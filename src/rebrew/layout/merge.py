@@ -11,7 +11,7 @@ import bisect
 import functools
 import itertools
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1506,6 +1506,8 @@ class UnitMerge:
         optimize: list[str] = []
         pending: list[Item] = []
         last = behind = 0
+        defined = Counter(item.name for item in content if item.kind == "func")
+        highest = dict.fromkeys(self._outside, 0)
         for item in content:
             if any(item is macro for macro in scoped):
                 continue
@@ -1566,6 +1568,13 @@ class UnitMerge:
                     if rank is None:
                         self._helper(item, pending, local, behind, macros)
                         continue
+                    if defined[item.name] > 1 and item.targets <= self._outside:
+                        rank = last  # the name has its rank from another target
+                    for target in sorted(item.targets & self._outside):
+                        if rank < highest[target]:
+                            text = f"{target} would get another order of functions at {item.name}"
+                            raise ValueError(f"{path}: {text}")
+                        highest[target] = rank
                     last, behind = rank, rank + 1
                     self._later.append((rank, item, pending, local, macros, optimize.copy()))
                     pending = []

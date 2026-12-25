@@ -332,7 +332,9 @@ class TestVariables:
 
     def ordered(self, root: Path, *names: str, **options: Any) -> list[str]:
         """Variables of a unit in order; the plan places *names*."""
-        source = "#ifdef BETA\nint first = 1;\n#endif\nint count = 7;\nint total = 0;\nint last = 2;\n"
+        source = (
+            "#ifdef BETA\nint first = 1;\n#endif\nint count = 7;\nint total = 0;\nint last = 2;\n"
+        )
         source += "\nint one(void)\n{\n\treturn count;\n}\n"
         variables = [Definition(name, ".bss") for name in names]
         text, _ = merge(
@@ -351,6 +353,31 @@ class TestVariables:
         ]
         with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
             self.ordered(tmp_path, "last", "count", outside=outside)
+
+    def test_functions_outside_the_plan_keep_their_order(self, tmp_path: Path) -> None:
+        body = "int {}(void)\n{{\n\treturn {};\n}}\n"
+        two = f"#ifdef BETA\n{body.format('two', 2)}#endif\n"
+        rest = f"#ifndef BETA\n{body.format('two', 2)}#endif\n"
+        files = {"src/a.c": body.format("zero", 0) + two + body.format("one", 1) + rest}
+        order = [(name, "src/a.c") for name in ("zero", "one", "two")]
+        text, _ = merge(tmp_path, files, order, outside=frozenset("B"))
+        assert re.findall(r"^int (\w+)\(void\)$", seen_by(text, "B"), re.MULTILINE) == [
+            "zero",
+            "two",
+            "one",
+        ]
+        assert re.findall(r"^int (\w+)\(void\)$", seen_by(text, "A"), re.MULTILINE) == [
+            "zero",
+            "one",
+            "two",
+        ]
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of functions"):
+            merge(
+                tmp_path,
+                {"src/a.c": "".join(body.format(n, 1) for n in ("one", "two"))},
+                [("two", "src/a.c"), ("one", "src/a.c")],
+                outside=frozenset("B"),
+            )
 
     def moved(self, root: Path, source: str, name: str) -> str:
         """The unit with a definition that comes from another file."""
