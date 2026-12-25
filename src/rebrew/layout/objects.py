@@ -27,6 +27,7 @@ DISCARDABLE = 0x2000000
 EXTERNAL = 2
 STATIC = 3
 FUNCTION = 0x20
+NO_DUPLICATES = 1
 ASSOCIATIVE = 5
 
 DIR32 = 6
@@ -88,6 +89,42 @@ class ObjectTables:
         """Raw bytes of one section; empty for uninitialised data."""
         begin = int(self.sec_raw[section])
         return b"" if begin < 0 else self.raw[begin : begin + int(self.sec_size[section])]
+
+
+@dataclass(frozen=True, slots=True)
+class Externals:
+    """External names of one object, as the linker resolves them."""
+
+    #: Names a second object must not define too (LNK2005).
+    single: frozenset[str] = frozenset()
+    #: Every defined name, with COMMON variables and shared literals.
+    defined: frozenset[str] = frozenset()
+    #: Names another object or a library has to define.
+    needed: frozenset[str] = frozenset()
+
+
+def externals(tables: ObjectTables) -> list[Externals]:
+    """The external names of every object of *tables*."""
+    t = tables
+    external = t.sym_class == EXTERNAL
+    placed = t.sym_sec != NO_SECTION
+    inside = t.sym_sec >= 0
+    shared = np.zeros(len(t.sym_obj), bool)
+    section = t.sym_sec[inside]
+    shared[inside] = ((t.sec_flags[section] & COMDAT) != 0) & (
+        t.sec_select[section] != NO_DUPLICATES
+    )
+    defined = placed | (t.sym_value > 0)
+
+    def names(chosen: np.ndarray) -> list[set[str]]:
+        found: list[set[str]] = [set() for _ in t.paths]
+        rows = np.flatnonzero(external & chosen)
+        for owner, name in zip(t.sym_obj[rows].tolist(), t.sym_name[rows].tolist(), strict=True):
+            found[owner].add(t.names[name])
+        return found
+
+    columns = (names(placed & ~shared), names(defined), names(~defined))
+    return [Externals(*map(frozenset, row)) for row in zip(*columns, strict=True)]
 
 
 def spans(start: np.ndarray, count: np.ndarray) -> np.ndarray:

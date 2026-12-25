@@ -790,10 +790,37 @@ def _includes_windows(items: Iterable[Item]) -> frozenset[str]:
     )
 
 
-def _extern(item: Item) -> Item:
+def external(item: Item) -> Item:
     """Declaration of the variable *item* defines."""
     head = strip_comments(item.text).partition("=")[0].rstrip("; \n").lstrip()
+    head = re.sub(r"^(?:static|extern)\s+", "", head)
+    if "#" in head:  # a condition splits the definition
+        base, bracket, rest = item.type.partition("[")
+        if "(" in item.type:
+            raise ValueError(f"{item.path}: a condition splits {item.name}")
+        head = f"{base} {item.name}{bracket}{rest}"
     return replace(item, kind="extern", text=f"extern {head};", lead=[])
+
+
+def declaration(item: Item) -> Item:
+    """Declaration of the function *item* defines."""
+    code = item.text.encode("utf-8", "surrogateescape")
+    head = code[: item.body - item.start].decode("utf-8", "surrogateescape")
+    text = strip_comments(head).strip()
+    if "#" not in text:
+        text = re.sub(r"\s+", " ", text)
+    return replace(item, kind="proto", text=f"{text};", lead=[])
+
+
+def is_static(item: Item) -> bool:
+    """Whether the definition *item* is visible in its own file only."""
+    head = re.split(r"[=({]", strip_comments(item.text), maxsplit=1)[0]
+    return "static" in head.split()
+
+
+def _qualifiers(item: Item) -> set[str]:
+    """``const`` and ``volatile`` of a variable."""
+    return {*re.findall(r"\b(?:const|volatile)\b", item.text.partition("=")[0])}
 
 
 def _targets(items: Iterable[Item]) -> frozenset[str]:
@@ -853,11 +880,15 @@ class UnitMerge:
         defines: Mapping[str, Mapping[str, str]],
         variables: Sequence[Definition] = (),
         data: Mapping[str, frozenset[str]] | None = None,
+        staying: Mapping[str, frozenset[str]] | None = None,
+        shared: frozenset[str] = frozenset(),
     ) -> None:
         """Merge *functions*, which are in native order, into the project file *unit*.
 
         *rows* holds the targets of every function row by file and name, *data* the targets that
         have a variable in a file. A file is compiled for the targets that have either in it.
+        *staying* holds the files that remain beside the unit, with the targets that keep even the
+        variables of the unit there; *shared* are the variables such a file still uses.
         """
         self.reader = reader
         self.unit = unit
@@ -883,6 +914,8 @@ class UnitMerge:
         self.domain = frozenset[str]().union(*self._compiled.values())
         self._conditions = Conditions(defines)
         self._wanted = {variable.name for variable in variables}
+        self._staying = staying or {}
+        self._shared = shared
         self._definitions: dict[str, list[Item]] = defaultdict(list)
         self._known = _Known()
         self._headers: list[Item] = []
@@ -930,6 +963,10 @@ class UnitMerge:
             for path in self.files
         }
         for path in self.files:
+            if path in self._staying:
+                items[path] = [
+                    part for item in items[path] for part in self._left_behind(path, item)
+                ]
             items[path] = _unaliased(_without_guards(self._switched(path, items[path])))
             self._placed_headers(path, items[path])
         self._order_headers(items)
@@ -982,6 +1019,18 @@ class UnitMerge:
             if lost := function.targets - self._written[function.path, function.name]:
                 self.lost.append(replace(function, targets=lost))
         return self._write()
+
+    def _left_behind(self, path: str, item: Item) -> list[Item]:
+        """Declare an external function or variable that stays in its file."""
+        if item.kind not in {"data", "func"} or is_static(item):
+            return [item]
+        if item.kind == "func":
+            return [item if (path, item.name) in self.rows else declaration(item)]
+        if item.name not in self._wanted:
+            return [external(item)]
+        stays = item.targets & self._staying[path]
+        parts = [item.for_targets(item.targets - stays), external(item.for_targets(stays))]
+        return [part for part in parts if part.targets]
 
     # -- headers
 
@@ -1298,8 +1347,10 @@ class UnitMerge:
             size, _, inner = bounds.partition("]")
             if plain(same) == plain(base) and size and inner == rest[1:]:
                 rest = bounds
+            elif count := variable.sizes[target] // element_size(kind):
+                rest = f"{count}{rest}"
             else:
-                rest = f"{variable.sizes[target] // element_size(kind)}{rest}"
+                raise ValueError(f"no data row of {target} has its size")
             kind = f"{base}[{rest}"
         values = variable.value(kind)
         if target not in values:
@@ -1312,6 +1363,8 @@ class UnitMerge:
 
     def _add_definition(self, item: Item) -> None:
         """Take a definition; a header that contradicts it declares another name."""
+        if item.name in self._shared:
+            item = replace(item, text=re.sub(r"^static\s+", "", item.text))
         self._show(item)
         for old in self._definitions[item.name]:
             if squeeze(old.text) == squeeze(item.text):
@@ -1331,7 +1384,9 @@ class UnitMerge:
             if old.kind == "extern" and not _same_variable(old.type, item.type):
                 text = f"{item.type} in {item.path}, {old.type} in {old.path}"
                 self._note("variable", item.name, text)
-            elif old.kind != "extern" or not item.text.lstrip().startswith("static"):
+            elif old.kind != "extern" or (
+                not is_static(item) and _qualifiers(old) == _qualifiers(item)
+            ):
                 continue
             self._hide(item)
             return
@@ -1351,7 +1406,7 @@ class UnitMerge:
                 continue
             if other.kind == "data" and other.name in missing - self._wanted:
                 if not strip_comments(other.text).lstrip().startswith("static"):
-                    self._keep(_extern(other.for_targets(here)))
+                    self._keep(external(other.for_targets(here)))
                 continue
             if (
                 other.kind in {"type", "define", "proto", "extern"}
@@ -1831,12 +1886,7 @@ class UnitMerge:
             known = self._known.get("name", item.name, item.targets)
             if _targets(o for o in known if o.kind == "proto") >= item.targets:
                 continue
-            code = item.text.encode("utf-8", "surrogateescape")
-            head = code[: item.body - item.start].decode("utf-8", "surrogateescape")
-            text = strip_comments(head).strip()
-            if "#" not in text:
-                text = re.sub(r"\s+", " ", text)
-            self._keep(Item("proto", item.name, f"{text};", item.targets, sig=item.sig))
+            self._keep(declaration(item))
 
     # -- output
 

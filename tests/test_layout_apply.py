@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+lazy from collections.abc import Sequence
 
 import pytest
 from layout_util import DATA, Linked, Section, Symbol, coff, link
@@ -15,7 +17,7 @@ from source_util import write_store_fixture
 from test_layout_compare import TWO, UNITS, load, plan, source
 
 import rebrew.layout.apply as apply_module
-from rebrew.layout.apply import Applier, Outcome
+from rebrew.layout.apply import Applier, Change, Outcome
 from rebrew.layout.project import Native
 lazy from rebrew.config import ProjectConfig
 
@@ -83,11 +85,16 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
 
 
 def build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: dict[str, str], rows: dict[str, str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    split: dict[str, str],
+    rows: dict[str, str],
+    more: dict[str, bytes] | None = None,
 ) -> Project:
     """A project of two units.
 
-    *split* gives functions a file of their own, *rows* gives the data rows of variables a file.
+    *split* gives functions a file of their own, *rows* gives the data rows of variables a file,
+    *more* are other objects of the link.
     """
     one = source("one")
     native = link({"one.c.obj": one, "two.c.obj": TWO})
@@ -131,6 +138,7 @@ def build(
         },
         "src/one.c.obj": one,
         "src/two.c.obj": TWO,
+        **(more or {}),
     }
     solved = plan(Linked(native.image, functions, native.variables), parts, UNITS)
     monkeypatch.setattr(apply_module, "include_folders", lambda *_: [tmp_path / "src"])
@@ -139,7 +147,10 @@ def build(
     built = {"src/one.c": one, "src/two.c": TWO, "src/values.c": values}
     result = Project(tmp_path, Applier(solved, {"T": cfg}, {"T": image}), built)
 
-    def compile_text(_cfg: object, _text: str, path: str, folder: Path) -> Path:
+    def compile_text(
+        _cfg: object, _text: str, path: str, folder: Path, include: Sequence[Path] = ()
+    ) -> Path:
+        assert bool(include) != path.startswith("src/")
         if path not in result.built:
             raise ValueError(f"{path}: error C2065")
         built = folder / f"{Path(path).name}.obj"
@@ -174,6 +185,39 @@ class TestChange:
         assert "src/a.c" not in change.files
         note = next(note for note in change.notes if note.kind == "include")
         assert (note.name, "src/other.c" in note.text) == ("src/a.c", True)
+
+    def included(self, project: Project, body: str) -> str:
+        """Text of one.c after it takes a file it included for another target."""
+        one = project.root / "src/one.c"
+        code = f'#ifdef GOLD\n#include "a.c"\n#endif\n{one.read_text(encoding="utf-8")}'
+        one.write_text(code, encoding="utf-8")
+        (project.root / "src/a.c").write_text(f"{text([ALONE])}{body}", encoding="utf-8")
+        old = project.applier
+        rows = project.root / "rebrew-functions.toml"
+        gold = '\n["G.0x5000"]\nname = "get_one_data1"\nsymbol = "_get_one_data1"\n'
+        gold += 'file = "src/one.c"\nkind = "FUNCTION"\n'
+        write_store_fixture(rows, rows.read_text(encoding="utf-8") + gold)
+        change = Applier(old.plan, self.with_gold(old), old.natives).change("one.c")
+        assert ("src/a.c" in change.files) == ("__LINE__" not in body)
+        return change.files["src/one.c"] or ""
+
+    def test_the_last_row_of_an_included_file(self, project: Project) -> None:
+        # Without a row, build lists would take the file for a helper of every target.
+        merged = self.included(project, "/* the end */\n")
+        assert "#include" not in merged
+        assert merged.count("int get_one_data0(void)") == 2
+        assert re.search(r"/\* the end \*/\s+#endif", merged)
+
+    def test_an_included_file_that_knows_its_lines_stays(self, project: Project) -> None:
+        assert '#include "a.c"' in self.included(project, "int line = __LINE__;\n")
+
+    def test_a_moved_function_leaves_its_prototype(self, project: Project) -> None:
+        user = "\nint stays(void)\n{\n\treturn get_one_data0();\n}\n"
+        (project.root / "src/a.c").write_text(text([ALONE]) + user, encoding="utf-8")
+        project.applier._functions["src/a.c"]["stays"] = frozenset({"T"})
+        kept = project.applier.change("one.c").files["src/a.c"] or ""
+        assert "int get_one_data0(void);\n" in kept
+        assert "return one_data0;" not in kept
 
     def test_a_file_that_stays_loses_the_moved_addresses(self, project: Project) -> None:
         (project.root / "src/other.c").write_text('#include "a.c"\n', encoding="utf-8")
@@ -274,6 +318,7 @@ class TestChange:
             (symbol, "src/a.c") for symbol, _file in old.plan.functions["one.c"]
         ]
         pair.read_again()
+        pair.applier._by_name.clear()  # no build list names it either
         with pytest.raises(ValueError, match=r"src/one\.c is there, but no row names it"):
             pair.applier.change("one.c")
         store = pair.root / "rebrew-data.toml"
@@ -346,7 +391,7 @@ class TestRun:
         """Texts of values.c the compiler sees when it refuses the text *bad*."""
         compiled, seen = apply_module.compile_text, []
 
-        def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path) -> Path:
+        def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path, _: object) -> Path:
             if path == "src/values.c":
                 seen.append(text)
                 if text == bad:
@@ -420,6 +465,79 @@ class TestRun:
         project.applier.write()
         files = [row.get("file") for row in project.data_rows()]
         assert set(files) == {None, "src/two.c"}
+
+
+class TestSymbols:
+    """What the linker would say about the accepted units."""
+
+    def test_a_second_definition_rejects_the_later_unit(self, pair: Project) -> None:
+        for file in ("one", "two"):
+            pair.built[f"src/{file}.c"] = source(file, more=["_helper"])
+        first, second = pair.run("one.c", "two.c")
+        assert (first.applied, second.applied) == (True, False)
+        files = ["src/one.c", "src/two.c"]
+        assert second.symbols == [
+            {"target": "T", "name": "_helper", "problem": "doubled", "files": files}
+        ]
+        assert "src/b.c" not in pair.applier.reader.texts
+
+    def test_a_lost_definition_rejects_its_unit(self, pair: Project) -> None:
+        # one_data1 comes from one.c only.
+        pair.built["src/one.c"] = source("one", defines=False)
+        first, second = pair.run("one.c", "two.c")
+        assert (first.applied, second.applied) == (False, True)
+        assert {(row["problem"], row["name"]) for row in first.symbols} >= {
+            ("missing", "_one_data1")
+        }
+
+    def test_a_generated_file_may_repeat_a_definition(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stub = {"stubs/rest.c.obj": coff([Section(".data", bytes(4), DATA)], [Symbol("_rest", 1)])}
+        project = build(
+            tmp_path, monkeypatch, {ALONE: "src/a.c"}, {"one_data0": "src/a.c"}, more=stub
+        )
+        project.built["src/one.c"] = source("one", more=["_rest"])
+        [result] = project.run()
+        assert result.applied
+        assert project.applier.replaced == {"T": {"stubs/rest.c": 1}}
+
+    def test_a_generated_file_compiles_with_the_project_folders(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stub = coff([Section(".data", bytes(4), DATA)], [Symbol("_rest", 1)])
+        project = build(
+            tmp_path, monkeypatch, {ALONE: "src/a.c"}, {}, more={"stubs/rest.c.obj": stub}
+        )
+        (tmp_path / "stubs").mkdir()
+        (tmp_path / "stubs/rest.c").write_text("int rest;\n", encoding="utf-8")
+        project.built["stubs/rest.c"] = stub
+        project.read_again()
+        change = Change("src/one.c", {"stubs/rest.c": "int rest;\n"}, [], [])
+        [task] = project.applier._tasks(change)
+        assert (task.path, task.target) == ("stubs/rest.c", "T")
+        # The compiler of the test takes such a file with more folders only.
+        assert isinstance(project.applier._compile(task, tmp_path), Path)
+
+    def test_a_file_a_build_list_names_is_compiled_too(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The client links values.c, but only the server has a row in it.
+        values = coff([Section(".data", bytes(4), DATA)], [Symbol("_table", 1)])
+        project = build(
+            tmp_path, monkeypatch, {ALONE: "src/a.c"}, {}, more={"src/values.c.obj": values}
+        )
+        (tmp_path / "src/values.c").write_text("int table = 0;\n", encoding="utf-8")
+        store = tmp_path / "rebrew-data.toml"
+        row = '\n["G.0x5000"]\nname = "table"\nsize = 4\nfile = "src/values.c"\n'
+        write_store_fixture(store, store.read_text(encoding="utf-8") + row)
+        old = project.applier
+        applier = Applier(old.plan, TestChange.with_gold(old), old.natives)
+        assert applier._data_targets("src/values.c") == {"G", "T"}
+        gone = Change("src/one.c", {"src/values.c": None, "src/one.c": ""}, [], [])
+        assert ("src/one.c", "T") in {(task.path, task.target) for task in applier._tasks(gone)}
+        applier.accept(gone)
+        assert applier._data_targets("src/one.c") >= {"T"}
 
 
 class TestWrite:
@@ -505,3 +623,16 @@ class TestWrite:
         for command in (["init", "-q"], ["add", "CMakeLists.txt", "src"]):
             subprocess.run(["git", *command], cwd=project.root, check=True, timeout=30)
         assert project.applier.mentions() == ["CMakeLists.txt"]
+
+    def test_the_search_for_many_removed_files(self, project: Project) -> None:
+        # Their names together are longer than one argument may be.
+        for number in range(3000):
+            project.applier.reader.texts[f"src/{'x' * 60}{number}.c"] = None
+        (project.root / "list.cmake").write_text(f"set(A ../src/{'x' * 60}7.c)\n", encoding="utf-8")
+        (project.root / "other.cmake").write_text("set(A src/y.c)\n", encoding="utf-8")
+        for command in (["init", "-q"], ["add", "list.cmake", "other.cmake"]):
+            subprocess.run(["git", *command], cwd=project.root, check=True, timeout=30)
+        assert project.applier.mentions() == ["list.cmake"]
+        (project.root / "list.cmake").write_text("", encoding="utf-8")
+        (project.root / "other.cmake").write_text("", encoding="utf-8")
+        assert project.applier.mentions() == []

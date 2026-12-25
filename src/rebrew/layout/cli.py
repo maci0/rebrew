@@ -519,6 +519,7 @@ def apply_cmd(
             for path, text in applier.reader.texts.items()
         },
         **counts,
+        "replaced": {target: dict(files) for target, files in sorted(applier.replaced.items())},
         "mentions": applier.mentions(),
     }
     if json_output:
@@ -548,6 +549,7 @@ def _outcome(outcome: Outcome) -> dict[str, Any]:
         "gained": outcome.gained,
         "lost": outcome.lost,
         "failed": outcome.failed,
+        "symbols": outcome.symbols,
         "layout": outcome.layout,
     }
 
@@ -563,6 +565,9 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
             console.print(f"{row['target']}: {row['file']}: {row['error']}", markup=False)
         for row in unit["lost"]:
             console.print(f"{row['target']} {row['va']} {row['name']}: match lost", markup=False)
+        for row in unit["symbols"]:
+            files = ", ".join(row["files"])
+            console.print(f"{row['target']}: {row['problem']} {row['name']}: {files}", markup=False)
         for row in unit["layout"]:
             console.print(f"{row['target']}: {row['findings']} layout finding(s)", markup=False)
         state = unit["error"] or (
@@ -571,6 +576,12 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
         )
         out = "" if unit["applied"] else "; left out"
         console.print(f"{unit['unit']}: {state}{out}", markup=False)
+    for target, files in payload["replaced"].items():
+        for path, number in files.items():
+            text = (
+                f"{target}: {path} defines {number} name(s) the units have now; generate it again"
+            )
+            console.print(text, markup=False)
     for path in payload["mentions"]:
         console.print(f"{path} still names a removed file", markup=False)
     count = sum(unit["applied"] for unit in payload["units"])
