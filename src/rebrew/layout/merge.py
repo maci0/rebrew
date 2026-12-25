@@ -891,8 +891,8 @@ class UnitMerge:
         self._open: list[tuple[Item, Signature, _Local]] = []
         #: What follows the last function of each file.
         self._tails: list[tuple[list[Item], _Local, list[Item]]] = []
-        #: Helper functions with the file whose functions use them.
-        self._helped: list[tuple[str, Item, list[Item], _Local]] = []
+        #: Functions without a row: what stands in front of them, and their rank without a user.
+        self._helped: list[tuple[Item, list[Item], _Local, int]] = []
         #: Include lines that stay in their place, by file.
         self._placed: set[tuple[str, str]] = set()
         #: Text between the functions, with its place among their ranks.
@@ -1397,7 +1397,7 @@ class UnitMerge:
                         self._variable(shown, local)
         optimize: list[str] = []
         pending: list[Item] = []
-        last = 0
+        last = behind = 0
         for item in content:
             if any(item is macro for macro in scoped):
                 continue
@@ -1454,9 +1454,9 @@ class UnitMerge:
                         self.guests.append(item.name)
                         rank = last
                     if rank is None:
-                        self._helper(item, pending, local)
+                        self._helper(item, pending, local, behind)
                         continue
-                    last = rank
+                    last, behind = rank, rank + 1
                     macros = [*scoped, *in_force]
                     self._later.append((rank, item, pending, local, macros, optimize.copy()))
                     pending = []
@@ -1513,33 +1513,40 @@ class UnitMerge:
             return True
         return False
 
-    def _helper(self, item: Item, pending: list[Item], local: _Local) -> None:
-        """A function without a row stands once in front of its first user."""
+    def _helper(self, item: Item, pending: list[Item], local: _Local, rank: int) -> None:
+        """A function without a row stands once in front of its first user, else at *rank*."""
         text = squeeze(item.text)
         held = [on for known, on in self._helpers[item.name] if known == text]
         if missing := item.targets.difference(*held):
             self._helpers[item.name].append((text, missing))
-            self._helped.append((item.name, item.for_targets(missing), pending.copy(), local))
+            self._helped.append((item.for_targets(missing), pending.copy(), local, rank))
             pending.clear()
 
     def _place_helpers(self) -> None:
         """Put every helper in front of the first function that reaches it."""
-        first: dict[str, int] = {}
+        names = {part.name for item, pending, *_ in self._helped for part in (*pending, item)}
+        #: Rank of the first user of a name in each target.
+        first: dict[tuple[str, str], int] = {}
+
+        def rank_of(part: Item, rank: int) -> int:
+            return min((first.get((part.name, on), rank) for on in part.targets), default=rank)
+
+        def use(item: Item, rank: int) -> None:
+            for key in itertools.product(identifiers(item.text) & names, item.targets):
+                first[key] = min(rank, first.get(key, rank))
+
         for rank, item, *_ in self._later:
-            for word in identifiers(item.text):
-                first[word] = min(rank, first.get(word, rank))
+            use(item, rank)
         # A helper calls only helpers above it, so the last one settles its callees.
-        for name, item, _pending, _local in reversed(self._helped):
-            rank = first.get(name, 0)
-            for word in identifiers(item.text):
-                first[word] = min(rank, first.get(word, rank))
-        for name, item, pending, local in self._helped:
+        for item, _pending, _local, rank in reversed(self._helped):
+            use(item, rank_of(item, rank))
+        for item, pending, local, rank in self._helped:
             for part in (*pending, item):
                 body = part.text
                 if part.kind == "func":
                     body = _Rewriter(part, local, self._known, self.notes).run()
                 text = "\n".join([*part.lead, body])
-                place = first.get(name, 0) - 0.5
+                place = rank_of(part, rank_of(item, rank)) - 0.5
                 self._between.append((place, part))
                 self._blocks.append((place, len(self._blocks), text, part.targets))
 

@@ -132,6 +132,27 @@ def test_a_file_is_compiled_for_the_targets_of_its_variables(tmp_path: Path) -> 
         assert "int two(void)" in seen
 
 
+def test_functions_without_a_row_follow_their_variables(tmp_path: Path) -> None:
+    text = """int one(void)\n{\n\treturn 1;\n}
+
+#if defined(SERVER)
+int total = 0;
+int get(void)\n{\n\treturn total;\n}
+void clear(void)\n{\n\ttotal = 0;\n}
+#else
+int get(void);
+#endif
+
+int two(void)\n{\n\treturn get();\n}
+"""
+    files = {"src/unit.c": text}
+    order = [("one", "src/unit.c", "AB"), ("two", "src/unit.c", "AB")]
+    merged, _ = merge(tmp_path, files, order, data={"src/unit.c": frozenset("ABS")})
+    seen = seen_by(merged, "S")
+    places = [seen.index(part) for part in ("one(", "total = 0;", "get(void)", "clear(", "two(")]
+    assert places == sorted(places)
+
+
 class TestVariables:
     A = "extern int count;\n\nint one(void)\n{\n\treturn count;\n}\n"
 
