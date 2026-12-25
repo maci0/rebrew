@@ -2385,9 +2385,18 @@ class TestDockerfileSanity:
         """Every image-backed toolchain's Dockerfile is in the
         recompile-toolchains checkout so a fresh clone can rebuild it
         (borland-3.1/borland-2.0 were built from UNTRACKED Dockerfiles)."""
+        import hashlib
+
         from rebrew.compiler.toolchain import TOOLCHAINS
+        from rebrew.compiler.toolchain_data import TOOLCHAINS_MANIFEST_SHA256, TOOLCHAINS_RELEASE
 
         repo = self._repo()
+        generated = repo / "toolchains.json"
+        if (
+            not generated.is_file()
+            or hashlib.sha256(generated.read_bytes()).hexdigest() != TOOLCHAINS_MANIFEST_SHA256
+        ):
+            pytest.skip(f"checkout is not at the vendored release {TOOLCHAINS_RELEASE}")
         tracked = _git_tracked_files(repo)
         missing = []
         for name, spec in TOOLCHAINS.items():

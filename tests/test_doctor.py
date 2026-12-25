@@ -312,6 +312,9 @@ class TestConfiguredRunner:
         import rebrew.doctor as doctor
 
         monkeypatch.setattr("rebrew.compiler.toolchain.image_present", lambda image: False)
+        monkeypatch.setattr(
+            "rebrew.compiler.toolchain.unshare_image_id", lambda image, record=True: ""
+        )
         monkeypatch.setattr("rebrew.compiler.unshare.recorded_image_id", lambda tag: "")
 
         def unexpected_probe(spec) -> None:
