@@ -3671,8 +3671,7 @@ def precompile_batch(
                                 image_id=_admit_image(spec),
                             )
                             is_hit = key is not None and (
-                                cache.get(key) is not None
-                                or cache.get(_batch_key(key)) is not None
+                                cache.get(key) is not None or cache.get(_batch_key(key)) is not None
                             )
                             _cache_probe_by_key[probe_key] = is_hit
                         except Exception as exc:
