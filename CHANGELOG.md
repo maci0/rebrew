@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s. Files of different folders of a project share a sandbox.
+
 ## [6.188.0] - 2026-12-25
 
 - **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
