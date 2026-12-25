@@ -5790,7 +5790,7 @@ Predict where the linker places code and data, and list what differs from the ta
 
 The model follows CL and LINK of MSVC 6:
 
-- `.text` follows the order of the definitions. Referenced COMDATs stay; identical ones fold under `/OPT:ICF`.
+- `.text` follows the order of the definitions. Referenced COMDATs stay; identical ones fold under `/OPT:ICF`, which `/OPT:REF` implies without `/OPT:NOICF`.
 - `.data` holds initialized variables, then literals, per object. `.bss` holds uninitialized statics by the hash of their names, then variables defined with `= 0`.
 - COMMON variables lie behind `.bss`, in the reverse order of all symbol tables.
 - CL reads a variable of one or two bytes as 32 bits only when the same file defines it outside COMMON at an offset divisible by four. Such a native read proves which unit owns the variable.
@@ -5810,7 +5810,7 @@ rebrew layout predict --validate
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--objects` | path | the CMake link of `raw_link` | Object list in link order, one per line or a response file |
-| `--validate` | flag | `False` | Compare the model with the linked `raw_link` image instead: every relocated field must have the predicted value |
+| `--validate` | flag | `False` | Compare the model with the linked `raw_link` image instead: every relocated field that names an object of the link must have the predicted value; fields that name a library or an import are not checked |
 | `--section` | str | none | Only findings of `.text`, `.rdata`, `.data`, `.bss` or `COMMON` |
 | `--kind` | str | none | Only findings of this kind |
 | `--limit` | int | unlimited | Maximum findings to list (0 = none) |
@@ -5851,7 +5851,7 @@ rebrew layout check build/player.obj --json
 
 `rebrew layout solve [OPTIONS]`
 
-Plan the source edits that lead to the native layout, without a compile or a link. Exit 1 while edits remain. The same inputs always give the same plan.
+Plan the source edits that lead to the native layout, without a compile or a link. Exit 1 while edits remain that `--unit` and `--edit` select. The same inputs always give the same plan.
 
 ```bash
 rebrew layout solve --json

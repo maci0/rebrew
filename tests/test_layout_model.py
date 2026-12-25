@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+lazy from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,6 +23,7 @@ from layout_util import (
 
 from rebrew.layout.link import LinkModel
 from rebrew.layout.objects import ObjectError, ObjectTables, parse_objects
+from rebrew.layout.project import parse_link_flags
 from rebrew.layout.rules import (
     align_up,
     ascending,
@@ -150,6 +152,16 @@ class TestObjects:
         with pytest.raises(ObjectError, match="relocation outside its section"):
             read(bad)
 
+    @pytest.mark.parametrize(("kind", "width"), [(DIR32, 4), (10, 2)])
+    def test_a_field_fits_into_its_section(self, kind: int, width: int) -> None:
+        def data(size: int) -> bytes:
+            relocs = [(0, kind, "_v")]
+            return coff([Section(".data", bytes(size), DATA, relocs=relocs)], [])
+
+        assert len(read(data(width)).rel_sec) == 1
+        with pytest.raises(ObjectError, match="relocation outside its section"):
+            read(data(width - 1))
+
     def test_associative_section_needs_a_parent(self) -> None:
         bad = coff([Section(".rdata", b"\0" * 4, RDATA | COMDAT, select=5)], [])
         with pytest.raises(ObjectError, match="associative section without a parent"):
@@ -183,6 +195,22 @@ class TestObjects:
         bad[20 + 24 : 20 + 28] = struct.pack("<I", len(whole) - 4)
         with pytest.raises(ObjectError, match="relocations outside the file"):
             read(bytes(bad), whole)
+
+
+class TestFlags:
+    @pytest.mark.parametrize(
+        ("flags", "ref", "icf"),
+        [
+            ("", True, None),
+            ("/DEBUG", False, None),
+            ("/OPT:REF /OPT:NOICF", True, False),
+            ("/debug /opt:ref,icf=3", True, True),
+            ("/OPT:NOREF", False, None),
+        ],
+    )
+    def test_opt(self, tmp_path: Path, flags: str, ref: bool, icf: bool | None) -> None:
+        found = parse_link_flags(flags, [], tmp_path)
+        assert (found.opt_ref, found.opt_icf) == (ref, icf)
 
 
 class TestLink:
@@ -282,8 +310,19 @@ class TestLink:
         )
         found = placed(LinkModel(tables, opt_ref=True), tables, ".text", 0x401000)
         assert found["_a"] == found["_b"] == 0x401010
-        found = placed(LinkModel(tables), tables, ".text", 0x401000)
-        assert found["_b"] == 0x401020
+        for model in (LinkModel(tables), LinkModel(tables, opt_ref=True, opt_icf=False)):
+            assert placed(model, tables, ".text", 0x401000)["_b"] == 0x401020
+
+    def test_an_associative_section_stays_with_its_parent(self) -> None:
+        # Nothing names the children; the second function is dropped.
+        code = [function("_main", b"\xc3"), function("_unused", b"\xc3")]
+        children = [
+            Section(".rdata", bytes(4), RDATA | COMDAT, select=5, parent=parent)
+            for parent in (1, 2)
+        ]
+        symbols = [Symbol("_main", 1, function=True), Symbol("_unused", 2, function=True)]
+        model = LinkModel(read(coff([*code, *children], symbols)), opt_ref=True)
+        assert model.live.tolist() == [True, False, True, False]
 
     def test_a_function_that_folds_twice_has_an_address(self) -> None:
         call, plain = b"\xe8\0\0\0\0\xc3", b"\x33\xc0\xc3"

@@ -31,6 +31,7 @@ ASSOCIATIVE = 5
 
 DIR32 = 6
 REL32 = 20
+SECTION_INDEX = 10
 
 #: ``sym_sec`` of an undefined or COMMON symbol, and of an absolute or debug symbol.
 NO_SECTION = -1
@@ -258,8 +259,9 @@ def parse_objects(paths: list[str], contents: Sequence[bytes]) -> ObjectTables:
     rel_obj = sec_obj[rel_sec]
     _require(rels["symbol"] < nsym[rel_obj], rel_obj, paths, "relocation without a symbol")
     offset = rels["offset"].astype(np.int64) - secs["vaddr"][rel_sec]
+    width = np.where(rels["type"] == SECTION_INDEX, 2, 4)
     _require(
-        (offset >= 0) & (offset + 4 <= np.maximum(size[rel_sec], 4)),
+        (offset >= 0) & (offset + width <= size[rel_sec]),
         rel_obj,
         paths,
         "relocation outside its section",

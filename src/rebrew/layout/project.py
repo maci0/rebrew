@@ -43,6 +43,8 @@ class LinkInputs:
 
     objects: list[Path]
     opt_ref: bool = True
+    #: Whether LINK folds equal functions; None leaves it to *opt_ref*.
+    opt_icf: bool | None = None
     order: list[str] = field(default_factory=list)
     roots: tuple[str, ...] = ENTRY_POINTS
 
@@ -93,8 +95,13 @@ def parse_link_flags(command: str, objects: list[Path], folder: Path) -> LinkInp
     for name, raw in _FLAG.findall(command):
         value = raw.replace('"', "")
         match name.lower():
-            case "opt" if value.lower().split(",")[0] in {"ref", "noref"}:
-                explicit = value.lower().startswith("ref")
+            case "opt":
+                for part in value.lower().split(","):
+                    match part.partition("=")[0]:
+                        case "ref" | "noref":
+                            explicit = part == "ref"
+                        case "icf" | "noicf":
+                            result.opt_icf = part != "noicf"
             case "debug":
                 debug = True
             case "include" | "entry" if value:

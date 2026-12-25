@@ -3,7 +3,7 @@
 - **Feature:** `rebrew layout` rebuilds the native layout of an MSVC 6 image. `layout predict` models where CL and LINK place every function, variable and literal and lists each contradiction with the target; it never links. `layout check` does the same for single sources or objects. `layout solve` plans the edits (merge, move, define, order, rename) that lead to the native layout, for several targets together. `layout apply` merges the files of one unit, several or all, moves their variables, compiles the result for every target and leaves out every unit in which a function loses its match.
 - **Breaking:** `rebrew.app.builtins.BUILTIN_COMPONENTS` (and re-export `rebrew.app.main.BUILTIN_COMPONENTS`) adds `layout`.
 - **Breaking:** removed unused module-level re-exported imports `rebrew.source.rehome.is_library_header_name` and `rebrew.source.rehome.try_parse_int` (import them directly from `rebrew.utils`).
-- **Changed:** `source rehome SPEC…` writes the function rows and their assembly evidence in one transaction.
+- **Changed:** `source rehome SPEC…` writes the function rows and their assembly evidence under one lock. An error between the two leaves the rows moved.
 - **Fix:** `source rehome` finds a function whose header a condition splits. It reported that the file does not define it.
 - **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s. Files of different folders of a project share a sandbox.
 

@@ -192,6 +192,33 @@ class TestVariables:
         assert "int count = 7;" in text
         assert "rest" not in text
 
+    def moved(self, root: Path, source: str, name: str) -> str:
+        """The unit with a definition that comes from another file."""
+        (root / "src").mkdir()
+        (root / "src/data.c").write_text(source, encoding="utf-8")
+        items = SourceReader(root, DEFINES, []).items("src/data.c")
+        item = next(item for item in items if item.name == name)
+        variables = [Definition(name, ".data", (item,))]
+        return merge(root, {"src/a.c": self.A}, [("one", "src/a.c")], variables=variables)[0]
+
+    def test_a_definition_brings_its_structure(self, tmp_path: Path) -> None:
+        source = "struct Pair { int x; };\nstruct Pair value = {1};\n"
+        text = self.moved(tmp_path, source, "value")
+        assert text.index("struct Pair { int x; };") < text.index("struct Pair value = {1};")
+
+    def test_structures_that_name_each_other(self, tmp_path: Path) -> None:
+        source = "struct B { struct A* a; };\nstruct A { struct B* b; };\nstruct A value = {0};\n"
+        text = self.moved(tmp_path, source, "value")
+        assert text.count("struct A {") == text.count("struct B {") == 1
+
+    def test_each_target_has_its_section(self, tmp_path: Path) -> None:
+        sections = {"A": "COMMON", "B": ".bss"}
+        files = {"src/a.c": f"int count;\n\n{self.A.replace('extern int count;', '')}"}
+        variables = [Definition("count", "COMMON", sections=sections)]
+        text, _ = merge(tmp_path, files, [("one", "src/a.c")], variables=variables)
+        assert "int count;" in seen_by(text, "A")
+        assert "int count = 0;" in seen_by(text, "B")
+
 
 class TestCalls:
     def test_a_call_keeps_the_types_of_its_file(self, tmp_path: Path) -> None:
@@ -209,6 +236,26 @@ class TestCalls:
             tmp_path, {"src/a.c": one, "src/b.c": two}, [("one", "src/a.c"), ("two", "src/b.c")]
         )
         assert "((void(__stdcall*)(float, int)) Beep)(1.0f, 2);" in text
+
+    def test_two_conventions_of_one_function(self, tmp_path: Path) -> None:
+        body = "int {}(void)\n{{\n\treturn far(1);\n}}\n"
+        files = {
+            "src/a.c": "int __stdcall far(int);\n\n" + body.format("one"),
+            "src/b.c": "int far(int);\n\n" + body.format("two"),
+            "src/c.c": "int WINAPI far(int);\n\n" + body.format("three"),
+        }
+        order = [("one", "src/a.c"), ("two", "src/b.c"), ("three", "src/c.c")]
+        text, _ = merge(tmp_path, files, order)
+        assert text.count("return ((int(*)(int)) far)(1);") == 1
+        assert text.count("return far(1);") == 2
+
+    def test_a_field_of_an_unknown_structure(self, tmp_path: Path) -> None:
+        files = {
+            "src/a.c": "int run(int);\n\nint one(void)\n{\n\treturn run(1);\n}\n",
+            "src/b.c": "int run(POINT*);\n\nint two(POINT* p)\n{\n\treturn run(p->x);\n}\n",
+        }
+        text, _ = merge(tmp_path, files, [("one", "src/a.c"), ("two", "src/b.c")])
+        assert "run(p->x);" in text.replace("((int(*)(void*)) run)", "run")
 
     def test_a_renamed_type_keeps_the_calling_convention(self) -> None:
         sig = Signature("f", "Old*", ("Old",), "__stdcall")
@@ -317,6 +364,34 @@ class TestMacros:
             if found := re.match(r"int (\w+)\(void\)", line):
                 values[found[1]] = size
         assert values == {"one": "4", "two": "8"}
+
+    def test_a_function_without_a_row_keeps_its_macros(self, tmp_path: Path) -> None:
+        source = (
+            "#define SIZE {0}\n\nstatic int size(void)\n{{\n\treturn SIZE;\n}}\n\n"
+            "int {1}(void)\n{{\n\treturn size();\n}}\n"
+        )
+        files = {"src/a.c": source.format(4, "one"), "src/b.c": source.format(8, "two")}
+        text, _ = merge(tmp_path, files, [("one", "src/a.c"), ("two", "src/b.c")])
+        values = re.findall(
+            r"#define SIZE (\d)\nstatic int (\w+)\(void\)\n{\n\treturn SIZE;\n}\n#undef SIZE", text
+        )
+        assert values == [("4", "size"), ("8", "size_two")]
+        assert "return size_two();" in text
+
+    def test_a_macro_comes_back_for_each_target(self, tmp_path: Path) -> None:
+        header = (
+            "#ifdef ALPHA\n#define PICK v\n#else\n#define PICK w\n#endif\nextern int u, v, w;\n"
+        )
+        body = "int {}(void)\n{{\n\treturn PICK;\n}}\n"
+        files = {
+            "src/n.h": header,
+            "src/a.c": '#include "n.h"\n#undef PICK\n#define PICK u\n\n' + body.format("one"),
+            "src/b.c": '#include "n.h"\n\n' + body.format("two"),
+        }
+        text, _ = merge(tmp_path, files, [("one", "src/a.c"), ("two", "src/b.c")])
+        for target, name in (("A", "v"), ("B", "w")):
+            front = seen_by(text, target).partition("int two(void)")[0]
+            assert re.findall(r"#define PICK (\w)", front)[-1:] == [name]
 
     def test_macros_stand_around_included_code(self, tmp_path: Path) -> None:
         files = {

@@ -216,9 +216,10 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
 def write_rehomings(
     cfg: Any, plans: Sequence[Rehoming], data: Sequence[dict[str, Any]] = ()
 ) -> int:
-    """Write checked moves of several targets, and *data* row updates, in one transaction.
+    """Write checked moves of several targets, and *data* row updates, under one lock.
 
-    Returns the number of data rows written.
+    Returns the number of data rows written. An error leaves earlier writes; a caller that needs
+    all or nothing uses ``coordinated_transaction``.
     """
     from rebrew.metadata.data import set_data_fields_batch
     from rebrew.metadata.functions import METADATA_FILENAME, record_function_rows

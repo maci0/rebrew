@@ -15,6 +15,7 @@ from layout_util import (
     BSS,
     DATA,
     DIR32,
+    RDATA,
     Linked,
     Section,
     Symbol,
@@ -118,7 +119,7 @@ class TestEvidence:
 
     def test_a_part_of_a_function_is_not_equal(self, native: Linked) -> None:
         name = "_get_one_data0"
-        part = coff([function(name, b"\xa1", (0, 0, name))], [Symbol(name, 1, function=True)])
+        part = coff([function(name, b"\xa1")], [Symbol(name, 1, function=True)])
         found = evidence(native, {"one.c.obj": part})
         assert not found.equal[found.output == 0].any()
 
@@ -153,6 +154,18 @@ class TestEvidence:
         assert items["_p"] == places["_one_data1"]
         # The word at data1 is 2, at data0 it is 1.
         assert items["_q"] == 2
+
+    def test_a_table_placed_by_its_row_places_what_it_names(self) -> None:
+        # No code names the table.
+        table = Section(".data", bytes(4), DATA, relocs=[(0, DIR32, "_goal")])
+        goal = Section(".rdata", b"\7\0\0\0", RDATA)
+        contents = {"one.c.obj": coff([table, goal], [Symbol("_table", 1), Symbol("_goal", 2)])}
+        full = link(contents)
+        places = {row.symbol: row.va for row in full.variables}
+        rows = [row for row in full.variables if row.symbol == "_table"]
+        found = evidence(Linked(full.image, [], rows), contents)
+        assert {found.name(i): int(found.native[i]) for i in range(2)} == places
+        assert found.equal.all()
 
     def test_operands_that_name_another_variable(self, native: Linked) -> None:
         places = {row.symbol: row.va for row in (*native.functions, *native.variables)}
@@ -227,6 +240,19 @@ class TestComparison:
         places = {row.symbol: row.va for row in full.variables}
         items = {found.name(i): int(found.native[i]) for i in range(len(found.native))}
         assert {name: items[name] for name in names} == {name: places[name] for name in names}
+
+    def test_an_unknown_item_between_two_known_ones(self) -> None:
+        names = ["_a", "_b", "_c"]
+        data = Section(".data", bytes(range(1, 13)), DATA)
+        one = coff(
+            [load("_a"), load("_c"), data],
+            [Symbol("_get_a", 1, function=True), Symbol("_get_c", 2, function=True)]
+            + [Symbol(name, 3, 4 * i) for i, name in enumerate(names)],
+        )
+        full = link({"one.c.obj": one})
+        rows = [row for row in full.variables if row.symbol != "_b"]
+        found = evidence(Linked(full.image, full.functions, rows), {"one.c.obj": one})
+        assert not LayoutComparison(found, native_opt_ref=False).run().findings
 
     def test_findings_keep_their_json_fields(self, native: Linked) -> None:
         found = compare(native, {"two.c.obj": TWO, "one.c.obj": ONE}).findings[0].to_dict()

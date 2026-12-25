@@ -275,7 +275,7 @@ class LayoutComparison:
                     if same
                     else start(native[previous] + size[previous], item)
                 )
-                if between and not same and native[item] != expected:
+                if between and (same or native[item] != expected):
                     places = []
                     last, place = previous, native[previous]
                     for unknown in (*between, item):

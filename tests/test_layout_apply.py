@@ -261,6 +261,33 @@ class TestChange:
         places = {key: file for key, file in applier._data_files.items() if key[0] == "G"}
         assert set(places.values()) == {"src/values.c"}
 
+    def test_a_unit_whose_file_has_variables_only(self, pair: Project) -> None:
+        # one.c does not have a function yet, but a variable of the server.
+        rows = pair.root / "rebrew-functions.toml"
+        text = rows.read_text(encoding="utf-8").replace("src/one.c", "src/a.c")
+        write_store_fixture(rows, text)
+        files = {name: (pair.root / f"src/{name}.c") for name in ("a", "one")}
+        files["a"].write_text(files["one"].read_text(encoding="utf-8"), encoding="utf-8")
+        files["one"].write_text("int server_table = 3;\n", encoding="utf-8")
+        old = pair.applier
+        old.plan.functions["one.c"] = [
+            (symbol, "src/a.c") for symbol, _file in old.plan.functions["one.c"]
+        ]
+        pair.read_again()
+        with pytest.raises(ValueError, match=r"src/one\.c is there, but no row names it"):
+            pair.applier.change("one.c")
+        store = pair.root / "rebrew-data.toml"
+        data = store.read_text(encoding="utf-8")
+        data += '\n["G.0x5004"]\nname = "server_table"\nsize = 4\nfile = "src/one.c"\n'
+        write_store_fixture(store, data)
+        change = Applier(old.plan, self.with_gold(old), old.natives).change("one.c")
+        assert "int server_table = 3;" in (change.files["src/one.c"] or "")
+
+    @staticmethod
+    def with_gold(old: Applier) -> dict[str, ProjectConfig]:
+        gold = SimpleNamespace(**{**vars(old.configs["T"]), "module": "G", "defines": ["GOLD"]})
+        return {**old.configs, "G": cast("ProjectConfig", gold)}
+
     def test_one_table_with_two_names(self, pair: Project) -> None:
         table = "#ifdef GOLD\nint server_table[1] = {\n#else\nint one_data0 = {\n#endif\n\t5};\n"
         user = "int* two_data0 = &one_data0;\n"
@@ -287,6 +314,27 @@ class TestRun:
         project.built["src/one.c"] = source("one", swap=("_one_data0", "_one_data1"))
         [result] = project.run()
         assert [row["name"] for row in result.lost] == ["get_one_data0"]
+
+    @pytest.mark.parametrize("before", [False, True])
+    def test_another_variable_in_a_target_without_a_plan(
+        self, project: Project, before: bool
+    ) -> None:
+        for store in STORES:
+            rows = (project.root / store).read_text(encoding="utf-8")
+            head, _, rest = rows.partition("\n")
+            write_store_fixture(project.root / store, f"{rows}\n{rest.replace('"M.', '"G.')}")
+        old = project.applier
+        natives = {**old.natives, "G": old.natives["T"]}
+        project.applier = Applier(old.plan, TestChange.with_gold(old), natives)
+        swap = ("_one_data0", "_one_data1")
+        project.built["src/one.c"] = source("one", swap=swap)
+        wrong = coff([load(swap[1])], [Symbol(ALONE, 1, function=True)])
+        project.built["src/a.c"] = (
+            wrong if before else coff([load(swap[0])], [Symbol(ALONE, 1, function=True)])
+        )
+        [result] = project.run()
+        lost = [(row["target"], row["name"]) for row in result.lost]
+        assert lost == [("T", ALONE[1:])] + [("G", ALONE[1:])] * (not before)
 
     def test_a_data_file_must_still_compile(self, pair: Project) -> None:
         del pair.built["src/values.c"]

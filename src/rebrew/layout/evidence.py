@@ -371,6 +371,8 @@ class Evidence:
                 self.row[item] = found[0]
                 self.native[item] = found[0].va
         self._by_row = self.native.copy()
+        #: Address of variables that no operand of matched code places, from their data row.
+        self._by_data = np.full(len(self.native), UNKNOWN)
 
     def _follow_operands(self) -> None:
         """Read addresses from native fields until none changes."""
@@ -404,6 +406,8 @@ class Evidence:
             ready = known & self.equal[source]
             fresh = np.flatnonzero(ready & (read_at != self.native[source]))
             if not len(fresh) and np.array_equal(ready, voting):
+                if self._use_variable_rows():
+                    continue  # these variables hold operands too
                 break
             voting = ready
             read_at[fresh] = self.native[source[fresh]]
@@ -412,7 +416,6 @@ class Evidence:
             found += np.where(relative[fresh], at + 4, 0)
             address[fresh] = (found - within[fresh]) & 0xFFFFFFFF
             self._vote(goal[voting], address[voting], used[voting], keep=number >= _ROUNDS)
-        self._use_variable_rows()
 
     def _compare_bytes(self, masked: np.ndarray) -> None:
         """Mark the placed items whose bytes equal the image outside relocated fields."""
@@ -460,6 +463,7 @@ class Evidence:
         native[goal[chosen]] = address[chosen]
         fixed = self.native if keep else self._by_row
         native = np.where(fixed >= 0, fixed, native)
+        native = np.where(native >= 0, native, self._by_data)
         moved = native != self.native
         self.native = native
         self._compared &= ~moved
@@ -476,18 +480,21 @@ class Evidence:
             for index in np.flatnonzero(address != self.native[goal]).tolist()
         ]
 
-    def _use_variable_rows(self) -> None:
-        """Place variables no matched code names by their data row."""
+    def _use_variable_rows(self) -> bool:
+        """Place variables no matched code names by their data row; tell whether there are any."""
         t = self.model.tables
         rows: dict[str, list[int]] = defaultdict(list)
         names = frozenset(t.names)
         for row in self.variables:
             if row.symbol in names:
                 rows[row.symbol].append(row.va)
+        placed = False
         for item in np.flatnonzero((self.native < 0) & (self.symbol >= 0)).tolist():
             found = rows.get(t.symbol_name(int(self.symbol[item])), ())
             if len(found) == 1 and self.output[item] != 0:
-                self.native[item] = found[0]
+                self.native[item] = self._by_data[item] = found[0]
+                placed = True
+        return placed
 
 
 def is_object_of(path: str, source: str) -> bool:

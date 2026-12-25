@@ -20,6 +20,10 @@ from rebrew.source.layout import mask_for_parse
 TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*', re.DOTALL)
 _TOKENS_B = re.compile(TOKENS.pattern.encode(), re.DOTALL)
 _LEADING = re.compile(rb"(?:__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\)|\w+|\s+)+")
+#: A blank between two operators that would be another one without it: ``+ ++``, ``/ *``.
+_APART = re.compile(
+    r"(?<=([+\-&|<>])) (?=\1)|(?<=-) (?=>)|(?<=/) (?=\*)|(?<=[+\-*/%&|^!<>=]) (?==)"
+)
 _CONVENTION = re.compile(r"\b(?:__stdcall|__fastcall|WINAPI|CALLBACK)\b")
 _WORD = re.compile(r"\b[A-Za-z_]\w*")
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
@@ -117,7 +121,7 @@ def squeeze(text: str) -> str:
     text = strip_comments(text)
     literals = iter(TOKENS.findall(text))
     text = re.sub(r"\s+", " ", TOKENS.sub('""', text)).strip()
-    text = re.sub(r" ?([^\w\s\"']) ?", r"\1", text)
+    text = re.sub(r" ?([^\w\s\"'\0]) ?", r"\1", _APART.sub("\0", text)).replace("\0", " ")
     return re.sub(r'""', lambda _: next(literals), text)
 
 

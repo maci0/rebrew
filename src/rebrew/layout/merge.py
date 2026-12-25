@@ -191,6 +191,8 @@ class Definition:
     type: str = ""
     #: Bytes the variable takes in each target that has it.
     sizes: Mapping[str, int] = field(default_factory=dict)
+    #: Section by target, where it is not *section*.
+    sections: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -248,9 +250,14 @@ def _same_types(a: Signature, b: Signature) -> bool:
     ]
 
 
+def _convention(sig: Signature) -> str:
+    """Calling convention; <windows.h> has names of its own for ``__stdcall``."""
+    return "__stdcall" if sig.convention in {"WINAPI", "CALLBACK"} else sig.convention
+
+
 def compatible(a: Signature, b: Signature) -> bool:
     """Whether C89 accepts both; an empty parameter list goes with promoted parameters."""
-    if plain(a.returns) != plain(b.returns):
+    if plain(a.returns) != plain(b.returns) or _convention(a) != _convention(b):
         return False
     if a.params and b.params:
         return [*map(plain, a.params)] == [*map(plain, b.params)]
@@ -327,6 +334,8 @@ def _passes_differently(
 
     *floating* tells for each argument whether it can be a floating point value.
     """
+    if _convention(mine) != _convention(other):
+        return True
     given = len(floating)
     returned = {register_class(mine.returns), register_class(other.returns)}
     if used and plain(mine.returns) != plain(other.returns) and not returned <= _ALIKE:
@@ -667,8 +676,10 @@ class _Known:
                 if space == "type"
                 for item in items
             ]
-            arrays, values = (frozenset[str]().union(*side) for side in zip(*found, strict=True))
-            self._fields = arrays, values
+            self._fields = (
+                frozenset[str]().union(*(arrays for arrays, _values in found)),
+                frozenset[str]().union(*(values for _arrays, values in found)),
+            )
         return self._fields
 
     def add(self, item: Item) -> None:
@@ -854,7 +865,9 @@ class UnitMerge:
         self.rows = rows
         self.variables = variables
         self.files = list(dict.fromkeys(function.path for function in functions))
-        if unit not in self.files and any(path == unit for path, _name in rows):
+        if unit not in self.files and (
+            any(path == unit for path, _name in rows) or (data and data.get(unit))
+        ):
             self.files.append(unit)
         self.notes: set[Note] = set()
         #: Functions of the merged files that no longer have a body for some target.
@@ -889,10 +902,12 @@ class UnitMerge:
         self._hidden: dict[str, frozenset[str]] = {}
         #: Declarations without parameters: the calls of such a file pass what they like.
         self._open: list[tuple[Item, Signature, _Local]] = []
+        #: Types whose own types are being imported or are there: they can name each other.
+        self._importing: set[tuple[str, str]] = set()
         #: What follows the last function of each file.
         self._tails: list[tuple[list[Item], _Local, list[Item]]] = []
         #: Functions without a row: what stands in front of them, and their rank without a user.
-        self._helped: list[tuple[Item, list[Item], _Local, int]] = []
+        self._helped: list[tuple[Item, list[Item], _Local, int, list[Item]]] = []
         #: Include lines that stay in their place, by file.
         self._placed: set[tuple[str, str]] = set()
         #: Text between the functions, with its place among their ranks.
@@ -950,6 +965,7 @@ class UnitMerge:
                         self._users[word].add(path)
         for path, content in items.items():
             self._file(path, content, items)
+        self._expands.clear()  # the files brought macros along
         for variable in self.variables:
             self._define_declared(variable)
         for item, sig, local in self._open:
@@ -1320,9 +1336,10 @@ class UnitMerge:
 
     def _import_types(self, item: Item) -> None:
         """Bring what a definition from another file names along."""
+        self._importing.add((item.path, item.text))
         missing = {
             word
-            for word in identifiers(item.text) - {item.name}
+            for word in identifiers(item.text) - {item.name, *item.name.split()}
             if not self._known.has_type(word, item.targets)
             and not _targets(self._known.get("name", word, item.targets)) >= item.targets
         }
@@ -1342,7 +1359,8 @@ class UnitMerge:
                 # What the target already knows stays as it is.
                 here -= _targets(self._known.find(other))
                 if here:
-                    self._import_types(other.for_targets(here))
+                    if (other.path, other.text) not in self._importing:
+                        self._import_types(other.for_targets(here))
                     self._keep(other.for_targets(here))
             elif other.kind == "include" and (found := self.reader.resolve(other.name, item.path)):
                 seen: dict[str, frozenset[str]] = {}
@@ -1453,11 +1471,11 @@ class UnitMerge:
                         # The unit replaces this file, so its other functions stay in it.
                         self.guests.append(item.name)
                         rank = last
+                    macros = [*scoped, *in_force]
                     if rank is None:
-                        self._helper(item, pending, local, behind)
+                        self._helper(item, pending, local, behind, macros)
                         continue
                     last, behind = rank, rank + 1
-                    macros = [*scoped, *in_force]
                     self._later.append((rank, item, pending, local, macros, optimize.copy()))
                     pending = []
                 case "comment":
@@ -1513,13 +1531,22 @@ class UnitMerge:
             return True
         return False
 
-    def _helper(self, item: Item, pending: list[Item], local: _Local, rank: int) -> None:
+    def _meaning(self, item: Item, macros: Iterable[Item]) -> str:
+        """Text of a helper with the *macros* it reaches; equal ones are one function."""
+        words = self._reached(item.text)
+        used = {squeeze(macro.text) for macro in macros if macro.name in words}
+        return "\n".join([*sorted(used), squeeze(item.text)])
+
+    def _helper(
+        self, item: Item, pending: list[Item], local: _Local, rank: int, macros: list[Item]
+    ) -> None:
         """A function without a row stands once in front of its first user, else at *rank*."""
-        text = squeeze(item.text)
+        text = self._meaning(item, macros)
         held = [on for known, on in self._helpers[item.name] if known == text]
         if missing := item.targets.difference(*held):
             self._helpers[item.name].append((text, missing))
-            self._helped.append((item.for_targets(missing), pending.copy(), local, rank))
+            helper = item.for_targets(missing)
+            self._helped.append((helper, pending.copy(), local, rank, macros))
             pending.clear()
 
     def _place_helpers(self) -> None:
@@ -1538,14 +1565,17 @@ class UnitMerge:
         for rank, item, *_ in self._later:
             use(item, rank)
         # A helper calls only helpers above it, so the last one settles its callees.
-        for item, _pending, _local, rank in reversed(self._helped):
+        for item, _pending, _local, rank, _macros in reversed(self._helped):
             use(item, rank_of(item, rank))
-        for item, pending, local, rank in self._helped:
+        for item, pending, local, rank, macros in self._helped:
             for part in (*pending, item):
                 body = part.text
+                head = tail = ""
                 if part.kind == "func":
                     body = _Rewriter(part, local, self._known, self.notes).run()
-                text = "\n".join([*part.lead, body])
+                    casts = [macro for macro in local.macros if macro.name != part.name]
+                    head, tail = self._around(body, [*macros, *casts])
+                text = head + "\n".join([*part.lead, body]) + tail
                 place = rank_of(part, rank_of(item, rank)) - 0.5
                 self._between.append((place, part))
                 self._blocks.append((place, len(self._blocks), text, part.targets))
@@ -1557,13 +1587,6 @@ class UnitMerge:
         names: dict[str, str] = {}
         scoped = [macro for macro in self._wrapped[path] if macro.name not in positional]
         for item in content:
-            if item.kind == "func" and (path, item.name) not in self.rows:
-                held = self._helpers[item.name]
-                differs = any(on & item.targets and text != squeeze(item.text) for text, on in held)
-                if differs or any(file != path and name == item.name for file, name in self._rank):
-                    names[item.name] = f"{item.name}_{suffix}"
-                    text = f"{path} has another body; written as {names[item.name]}"
-                    self._note("helper", item.name, text)
             if item.kind not in {"type", "define"} or item.name in positional:
                 continue
             text = squeeze(item.text)
@@ -1601,6 +1624,15 @@ class UnitMerge:
                     continue
                 text = f"{path} differs from {clash[0].path}; written as {bare}_{suffix}"
                 self._note("type", item.name, text)
+        for item in content:
+            if item.kind == "func" and (path, item.name) not in self.rows:
+                mine = self._meaning(item, scoped)
+                held = self._helpers[item.name]
+                differs = any(on & item.targets and text != mine for text, on in held)
+                if differs or any(file != path and name == item.name for file, name in self._rank):
+                    names[item.name] = f"{item.name}_{suffix}"
+                    text = f"{path} has another body; written as {names[item.name]}"
+                    self._note("helper", item.name, text)
         # A type that names a renamed one is another type too.
         changed = bool(names)
         while changed:
@@ -1739,7 +1771,12 @@ class UnitMerge:
             hidden = self._known.get("define", macro.name, macro.targets)
             undo = [f"#undef {macro.name}"]
             lines = [*undo * bool(hidden), *macro.lead, macro.text]
-            back = [*undo, *(old.text for old in hidden[:1])]
+            back, left = undo.copy(), macro.targets
+            for old in hidden:
+                if here := old.targets & left:
+                    left -= here
+                    where = self._conditions.select(here, macro.targets)
+                    back += [f"#if {where}", old.text, "#endif"] if where else [old.text]
             if test:
                 lines, back = ([f"#if {test}", *block, "#endif"] for block in (lines, back))
             head += "\n".join(lines) + "\n"
@@ -1865,8 +1902,12 @@ class UnitMerge:
                 later[item.name] = item
         for variable in self.variables:
             for item in self._definitions[variable.name]:
-                text = "\n".join([*item.lead, in_section(item.text, item.type, variable.section)])
-                emit(text, item.targets, gap=False)
+                texts: dict[str, set[str]] = defaultdict(set)
+                for target in sorted(item.targets):
+                    section = variable.sections.get(target, variable.section)
+                    texts[in_section(item.text, item.type, section)].add(target)
+                for text, on in texts.items():
+                    emit("\n".join([*item.lead, text]), frozenset(on), gap=False)
         close()
         for _rank, _place, text, targets in sorted(self._blocks, key=lambda block: block[:2]):
             emit(text, targets, gap=True)

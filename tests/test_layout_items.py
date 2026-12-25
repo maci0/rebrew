@@ -122,6 +122,22 @@ def test_switches_of_a_header(tmp_path: Path) -> None:
     assert not [i for i in reader.items("a.h") if i.kind == "data"]
 
 
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("x + ++y;", "x++ + y;", False),
+        ("a - -b", "a-- b", False),
+        ("a & &b", "a && b", False),
+        ("a / *p", "a /b", False),
+        ("a = -b", "a=-b", True),
+        ("p -> x == 1", "p->x==1", True),
+        ('f( "a  b" )', 'f("a b")', False),
+    ],
+)
+def test_layout_does_not_matter(one: str, other: str, same: bool) -> None:
+    assert (squeeze(one) == squeeze(other)) == same
+
+
 def test_words_in_strings_and_comments_are_no_names() -> None:
     text = "call(one, \"two\"); /* three */ four = 'x'; // five"
     assert identifiers(text) == {"call", "one", "four"}

@@ -24,10 +24,11 @@ from rebrew.compiler.compile import effective_compile_flags, extract_include_dir
 from rebrew.compiler.overrides import resolve_compile_overrides_cached
 from rebrew.config import ProjectConfig, target_module
 from rebrew.layout.c_items import Item, SourceReader, identifiers
-from rebrew.layout.evidence import Evidence, native_regions
+from rebrew.layout.evidence import CLASSES, Evidence, native_regions
 from rebrew.layout.forks import fork_map
 from rebrew.layout.link import LinkModel
 from rebrew.layout.merge import Conditions, Definition, Function, Note, UnitMerge
+from rebrew.layout.native import BSS, COMMON
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
 from rebrew.layout.steps import step
 from rebrew.layout.unit import check_unit
@@ -121,6 +122,8 @@ class Checked:
     error: str = ""
     #: Whether each function has its native code.
     equal: Mapping[int, bool] = field(default_factory=dict)
+    #: Operands that name another symbol than the native code: function address and offset.
+    wrong: frozenset[tuple[int, int]] = frozenset()
     #: Number of layout findings by kind, for a target of the plan.
     findings: Mapping[str, int] | None = None
 
@@ -261,7 +264,9 @@ class Applier:
             raise ValueError(f"no function of {unit} has a source file")
         path = self.unit_path(unit)
         files = list(dict.fromkeys(function.path for function in functions))
-        if path not in files and path in self._functions:
+        if path not in files and self.reader.exists(path):
+            if not self._functions.get(path) and not self._data_targets(path):
+                raise ValueError(f"{path} is there, but no row names it")
             files.append(path)
         if files == [path] and not any(
             edit["unit"] == unit and edit["edit"] in _REWRITES for edit in self.plan.edits
@@ -424,18 +429,20 @@ class Applier:
                 if planned:
                     items += planned
                     moved.append((name, file))
-            value = functools.partial(self._values, variable, section)
+            value = functools.partial(self._values, variable)
+            sections = {on: CLASSES[storage.place] for on, storage in variable.storage.items()}
             kind = next((s.type for s in variable.storage.values() if s.type), "")
             sizes = {target: storage.size for target, storage in variable.storage.items()}
-            result.append(Definition(name, section, tuple(items), value, kind, sizes))
+            result.append(Definition(name, section, tuple(items), value, kind, sizes, sections))
         return result, moved
 
-    def _values(self, variable: Variable, section: str, kind: str) -> dict[str, str]:
+    def _values(self, variable: Variable, kind: str) -> dict[str, str]:
         """Initial value of a variable of type *kind* in every target that has it."""
-        if section in {".bss", "COMMON"}:
-            return dict.fromkeys(variable.storage, "")
         result: dict[str, str] = {}
         for target, storage in variable.storage.items():
+            if storage.place in {BSS, COMMON}:
+                result[target] = ""
+                continue
             data = self.natives[target].image.read(storage.va, storage.size)
             if not kind.partition("[")[0].rstrip().endswith("*"):
                 words = {word for (word,) in struct.iter_unpack("<I", data[: len(data) & -4])}
@@ -662,6 +669,13 @@ class Applier:
                 if task.functions or task.path == change.path or task.path in self._each_state
             ]
             missing = [task for task in tasks if task not in self._checked]
+            missing += {
+                before: None
+                for task in tasks
+                if task in self._checked and task.target not in self.plan.targets
+                for va, _offset in sorted(self._checked[task].wrong)
+                if (before := self._before(task.target, va)) not in self._checked
+            }
             for task in missing:
                 if task not in built:
                     built[task] = submit(task)
@@ -728,12 +742,12 @@ class Applier:
                 self._regions[target] = native_regions(
                     native.image, native.functions, native.variables
                 )
-            if target in self.plan.targets and target not in self._places:
                 rows = [(row.symbol, row.va) for row in (*native.functions, *native.variables)]
                 count = Counter(symbol for symbol, _va in rows)
                 self._places[target] = {symbol: va for symbol, va in rows if count[symbol] == 1}
-                evidence = self.plan.targets[target].native.evidence
-                self._wrong[target] = evidence.wrong_operands(self._places[target])
+                if target in self.plan.targets:
+                    evidence = self.plan.targets[target].native.evidence
+                    self._wrong[target] = evidence.wrong_operands(self._places[target])
         found = fork_map(lambda pair: self._compare(*pair), list(built.items()), jobs)
         self._checked |= zip(built, found, strict=True)
 
@@ -765,14 +779,39 @@ class Applier:
             for item, row in evidence.row.items()
             if row.file == task.path
         }
-        if task.target not in self.plan.targets or not evidence.row:
+        if not evidence.row:
             return Checked(equal=equal)
-        # A field that names another variable than before is a loss too.
-        wrong = evidence.wrong_operands(self._places[task.target])
-        for va, _offset in wrong - self._wrong[task.target]:
-            equal[va] = False
+        wrong = frozenset(evidence.wrong_operands(self._places[task.target]))
+        if task.target not in self.plan.targets:
+            return Checked(equal=equal, wrong=wrong)
         comparison, _elsewhere = check_unit(evidence, native_opt_ref=native.opt_ref)
-        return Checked(equal=equal, findings=dict(sorted(comparison.by_kind.items())))
+        findings = dict(sorted(comparison.by_kind.items()))
+        return Checked(equal=equal, wrong=wrong, findings=findings)
+
+    def _before(self, target: str, va: int) -> Task:
+        """The file on disk that has a function, to see which of its operands were wrong."""
+        file = next(
+            file for (file, _), places in self._disk_rows.items() if places.get(target) == va
+        )
+        functions = frozenset(
+            places[target]
+            for (path, _), places in self._disk_rows.items()
+            if path == file and target in places
+        )
+        text = (self.root / file).read_bytes().decode(**_ENCODING)
+        return Task(file, target, text, functions)
+
+    def _new_wrong(self, task: Task) -> set[int]:
+        """Functions with an operand that names another symbol than the native code and did not."""
+        wrong = self._checked[task].wrong
+        if task.target in self.plan.targets:
+            return {va for va, _offset in wrong - self._wrong[task.target]}
+        # The plan has no objects of this target.
+        return {
+            va
+            for va, offset in wrong
+            if (va, offset) not in self._checked[self._before(task.target, va)].wrong
+        }
 
     def _judge(self, unit: str, change: Change, tasks: Sequence[Task]) -> Outcome:
         """What the compiled texts say about a change.
@@ -795,9 +834,11 @@ class Applier:
                     {"file": task.path, "target": task.target, "error": checked.error}
                 )
             result.compared += len(checked.equal)
-            result.equal += sum(checked.equal.values())
+            # A field that names another variable than before is a loss too.
+            equal = {va for va, same in checked.equal.items() if same} - self._new_wrong(task)
+            result.equal += len(equal)
             for va in sorted(task.functions):
-                was, now = (task.target, va) in self._equal, checked.equal.get(va, False)
+                was, now = (task.target, va) in self._equal, va in equal
                 result.gained += now and not was
                 if was and not now:
                     name, file = names[task.target, va]

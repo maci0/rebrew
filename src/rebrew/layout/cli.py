@@ -81,6 +81,16 @@ def _find_inputs(cfg: ProjectConfig, objects: Path | None) -> LinkInputs:
     return link_inputs(Path(cfg.raw_link))
 
 
+def _link_model(tables: ObjectTables, inputs: LinkInputs) -> LinkModel:
+    return LinkModel(
+        tables,
+        opt_ref=inputs.opt_ref,
+        opt_icf=inputs.opt_icf,
+        roots=inputs.roots,
+        order=inputs.order,
+    )
+
+
 def _load_evidence(
     cfg: ProjectConfig, tables: ObjectTables, inputs: LinkInputs
 ) -> tuple[Native, Evidence]:
@@ -88,7 +98,7 @@ def _load_evidence(
     with step("target"):
         native = load_native(cfg)
     with step("model"):
-        model = LinkModel(tables, opt_ref=inputs.opt_ref, roots=inputs.roots, order=inputs.order)
+        model = _link_model(tables, inputs)
     with step("evidence"):
         return native, Evidence(model, native.image, native.functions, native.variables)
 
@@ -102,7 +112,7 @@ def _validate_model(cfg: ProjectConfig, tables: ObjectTables, inputs: LinkInputs
     image = Path(cfg.raw_link)
     built = NativeImage(load_binary(image))
     symbols = cached_parse_link_map(image.with_suffix(".map"), image=image)[0]
-    model = LinkModel(tables, opt_ref=inputs.opt_ref, roots=inputs.roots, order=inputs.order)
+    model = _link_model(tables, inputs)
     placed = {symbol.name: symbol.va for symbol in symbols}
     starts: dict[str, int] = {}
     for output in SECTIONS:
@@ -346,7 +356,9 @@ def _solve_targets(
             inputs = _find_inputs(entry, objects.get(entry.target_name))
             tables = load_objects(inputs.objects, entry.root)
         # A function the present link drops still belongs to a unit.
-        native, evidence = _load_evidence(entry, tables, replace(inputs, opt_ref=False))
+        native, evidence = _load_evidence(
+            entry, tables, replace(inputs, opt_ref=False, opt_icf=False)
+        )
         with step("units"):
             units = NativeUnits(evidence, opt_ref=native.opt_ref)
             ranges, problems = (

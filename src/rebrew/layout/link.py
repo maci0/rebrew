@@ -41,13 +41,15 @@ class LinkModel:
         tables: ObjectTables,
         *,
         opt_ref: bool = False,
+        opt_icf: bool | None = None,
         roots: Iterable[str] = ENTRY_POINTS,
         order: Sequence[str] = (),
     ) -> None:
         """Resolve *tables*.
 
         *roots* are the symbols that start the search of ``/OPT:REF``; *order* holds the linker
-        names of an ``/ORDER`` file, whose COMDATs come first.
+        names of an ``/ORDER`` file, whose COMDATs come first. *opt_icf* folds equal functions;
+        without it ``/OPT:REF`` decides, as in LINK.
         """
         self.tables = tables
         self.opt_ref = opt_ref
@@ -59,6 +61,7 @@ class LinkModel:
         self.fold = np.arange(len(tables.sec_obj))
         if opt_ref:
             self._mark(roots)
+        if opt_ref if opt_icf is None else opt_icf:
             self._fold_equal_functions()
         self.common = self._common_order()
 
@@ -115,10 +118,13 @@ class LinkModel:
         count = np.bincount(t.rel_sec, minlength=len(live))
         first = np.cumsum(count) - count
         target = self.target_section[t.rel_sym]
+        # An associative section stays with its parent; nothing has to name it.
+        child = np.flatnonzero(t.sec_parent >= 0)
         front = np.flatnonzero(live)
         while len(front):
             found = target[spans(first[front], count[front])]
-            found = np.unique(found[found >= 0])
+            follows = child[np.isin(t.sec_parent[child], front)]
+            found = np.unique(np.concatenate((found[found >= 0], follows)))
             front = found[~live[found] & self.kept[found]]
             live[front] = True
         self.live = live
