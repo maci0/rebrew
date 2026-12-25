@@ -79,7 +79,12 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
     cfg = cast(
         "ProjectConfig",
         SimpleNamespace(
-            root=tmp_path, metadata_dir=tmp_path, module="M", target_name="T", defines=[]
+            root=tmp_path,
+            metadata_dir=tmp_path,
+            module="M",
+            target_name="T",
+            defines=[],
+            address_comments=None,
         ),
     )
     parts = {
@@ -126,6 +131,16 @@ class TestChange:
         assert "src/a.c" not in change.files
         note = next(note for note in change.notes if note.kind == "include")
         assert (note.name, "src/other.c" in note.text) == ("src/a.c", True)
+
+    def test_a_file_that_stays_loses_the_moved_addresses(self, project: Project) -> None:
+        (project.root / "src/other.c").write_text('#include "a.c"\n', encoding="utf-8")
+        file = project.root / "src/a.c"
+        plain = text([ALONE]) + "\nint stays(void)\n{\n\treturn 0;\n}\n"
+        marked = plain.replace("int get_", "/* ADDRESS: M 0x401000 */\nint get_")
+        marked = marked.replace("int stays", "/* ADDRESS: M 0x402000 */\nint stays")
+        file.write_text(marked, encoding="utf-8")
+        change = project.applier.change("one.c")
+        assert change.files["src/a.c"] == marked.replace("/* ADDRESS: M 0x401000 */\n", "")
 
     def test_a_file_with_other_functions_keeps_them(self, project: Project) -> None:
         more = text([ALONE]) + "\nint stays(void)\n{\n\treturn 0;\n}\n"

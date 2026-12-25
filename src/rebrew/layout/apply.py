@@ -28,6 +28,7 @@ from rebrew.layout.merge import Definition, Function, Note, UnitMerge
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
+from rebrew.metadata.anchors import parse_address_anchors
 from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 from rebrew.metadata.data import data_file_index
 from rebrew.metadata.functions import load_metadata
@@ -214,8 +215,8 @@ class Applier:
             if file == path:
                 continue
             if users := self.included.get(file):
-                text = f"stays as it is, included by {', '.join(users)}"
-                result.notes.append(Note("include", file, text))
+                result.notes.append(Note("include", file, f"stays, included by {', '.join(users)}"))
+                result.files |= self._without_anchors(file, taken[file] | gone[file])
                 continue
             others = self._functions[file].keys() - taken[file]
             merged = file in taken and not others
@@ -311,6 +312,15 @@ class Applier:
             if source.lower().endswith(".c") and (self.root / source).is_file():
                 found.setdefault(source)
         return list(found)
+
+    def _without_anchors(self, path: str, names: set[str]) -> dict[str, str | None]:
+        """The file without the address comments of definitions whose rows move away."""
+        text = (self.root / path).read_bytes().decode(**_ENCODING)
+        anchors = parse_address_anchors(text, syntax=self._first.address_comments)
+        drop = {anchor.line for anchor in anchors if anchor.name in names}
+        lines = enumerate(text.split("\n"), 1)
+        kept = "\n".join(line for number, line in lines if number not in drop)
+        return {path: kept} if drop else {}
 
     def _without(self, path: str, functions: set[str], variables: set[str]) -> str:
         """Text of a file without the functions and variables that move away."""
