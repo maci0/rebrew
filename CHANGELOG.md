@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Perf:** Operand verification, lint, and relocation matching: index each COFF object once with `object_evidence.ParsedCoffObject` (avoiding repeated LIEF parses and table rescans per function), precompute `_window_end` stop run-ends and guard `MAX_PADDING` tail reads in `ContentCheck`, memoize pointer/text checks and compare via `memoryview`, eliminate the `O(M²)` sibling scan in `_loop_edges`, reuse one `VariableIndex` across `operand_report`, replace the quadratic `str.find` loop in `lint_file` `fast_defs` with a single regex pass and `bisect_right` line lookup, hoist `_OWN_EVIDENCE_FORMATS`/`_OWN_SMART_FORMATS` frozensets, and use a single `os.lstat` for non-symlinks in `load_cached_name_map`.
+
 ## [6.186.0] - 2026-12-25
 
 - **Changed:** `STUB` means a placeholder. An unmatched body of the target's length measures as `NEAR_MATCHING` however few byte positions agree; below 60 percent it was `STUB`, so one shifted instruction labelled a nearly finished body a stub, while one byte more or less gave `SIZE_MISMATCH`. The match percent and the aligned similarity still rank rows. Saved verify verdicts are measured again; stored `STUB` rows change with the next `test` or `verify`.

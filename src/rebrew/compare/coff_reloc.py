@@ -170,6 +170,8 @@ _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 _RELOC_TABLES["elf-armeb"] = _RELOC_TABLES["elf-arm"]
 
 _ARM_FORMATS = frozenset({"elf-arm", "elf-armeb"})
+_OWN_EVIDENCE_FORMATS = frozenset({"elf-i386", "elf-ppc"}) | _ARM_FORMATS
+_OWN_SMART_FORMATS = frozenset({"elf-i386", "omf-i386"}) | _ARM_FORMATS
 _ARM_MOV_FIELDS = {
     1: 0x00FFFFFF,  # R_ARM_PC24 (ARM b/bl imm24)
     3: 0xFFFFFFFF,  # R_ARM_REL32 (32-bit PC-relative data slot)
@@ -911,17 +913,27 @@ def load_cached_name_map(cfg: ProjectConfig) -> dict[str, int]:
         )
         identity = id_hasher.hexdigest()
         tokens: dict[str, list[int] | None] = {}
+        import stat as _stat
+
         for path in iter_sources_and_headers(Path(cfg.reversed_dir), cfg):
             try:
-                tkey = str(resolved_path(path))
+                lst = os.lstat(path)
             except OSError:
-                tkey = str(path)
-            try:
-                st = path.stat()
-            except OSError:
-                tokens[tkey] = None
+                tokens[str(path)] = None
+                continue
+            if _stat.S_ISLNK(lst.st_mode):
+                try:
+                    tkey = str(resolved_path(path))
+                except OSError:
+                    tkey = str(path)
+                try:
+                    st = path.stat()
+                except OSError:
+                    tokens[tkey] = None
+                else:
+                    tokens[tkey] = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
             else:
-                tokens[tkey] = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+                tokens[str(path)] = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
         key_hasher = hashlib.sha256()
         _feed_hash(key_hasher, identity)
         for path_str in sorted(tokens):
@@ -1495,9 +1507,7 @@ def relocation_binding_evidence(
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
-            own_format = record is not None and (
-                mips or record.format in {"elf-i386", "elf-ppc"} | _ARM_FORMATS
-            )
+            own_format = record is not None and (mips or record.format in _OWN_EVIDENCE_FORMATS)
             fmt = record.format if own_format and record is not None else reloc_table
             rec_struct = _reloc_struct(fmt)
             addend = rec_struct.unpack_from(obj_bytes, offset)[0]
@@ -2149,11 +2159,7 @@ def smart_reloc_compare(
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
-                    own = (
-                        rec.format
-                        if rec.format in {"elf-i386", "omf-i386"} | _ARM_FORMATS
-                        else reloc_table
-                    )
+                    own = rec.format if rec.format in _OWN_SMART_FORMATS else reloc_table
                     kind = (
                         "abs32"
                         if mips_elf or ppc or rec.format == "omf-inferred"
