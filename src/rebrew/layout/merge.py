@@ -387,7 +387,7 @@ class _Rewriter:
         code = self.item.text.encode("utf-8", "surrogateescape")
         if self.local.view:
             self.views = self.local.view.reader.views(code)
-        nodes = list(_walk(parse_tree(code)))
+        nodes = self._nodes(code)
         for node in nodes:
             local = node.type in {"parameter_declaration", "declaration"}
             if local and node.parent.type != "translation_unit" and not self._redeclared(node):
@@ -402,9 +402,21 @@ class _Rewriter:
                 self._variable(node)
             elif node.type == "preproc_arg":
                 self._macro(node)
-        for start, end, text in sorted(self.edits, key=lambda e: e[:2], reverse=True):
+        for start, end, text in sorted(
+            dict.fromkeys(self.edits), key=lambda e: e[:2], reverse=True
+        ):
             code = code[:start] + text.encode("utf-8", "surrogateescape") + code[end:]
         return code.decode("utf-8", "surrogateescape")
+
+    def _nodes(self, code: bytes) -> list[Any]:
+        """Nodes of the function; from each target's view where a condition splits a statement."""
+        tree = parse_tree(code)
+        if not (tree.has_error and self.views):
+            return list(_walk(tree))
+        nodes = [node for node in _walk(tree) if node.type == "preproc_arg"]
+        for view in sorted({self.views[target] for target in self.item.targets}):
+            nodes += (node for node in _walk(parse_tree(view)) if node.type != "preproc_arg")
+        return nodes
 
     def _targets(self, node: Any) -> frozenset[str]:
         """Targets that compile the piece of the function *node* stands for."""

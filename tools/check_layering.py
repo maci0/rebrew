@@ -497,6 +497,27 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "utils",
         }
     ),
+    "layout": frozenset(
+        {
+            "c_syntax.conditionals",
+            "c_syntax.parser",
+            "cli",
+            "compiler.compile",
+            "compiler.overrides",
+            "config",
+            "data.layout",
+            "data.ownership",
+            "formats.binary_loader",
+            "formats.binary_model",
+            "metadata.bindings",
+            "metadata.data",
+            "metadata.functions",
+            "source.c_rename",
+            "source.layout",
+            "source.rehoming",
+            "utils",
+        }
+    ),
     "library": frozenset(
         {
             "binary.analysis",

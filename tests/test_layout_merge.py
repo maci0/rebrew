@@ -220,6 +220,15 @@ void two(float* p, UNIT* u, int n)
         text, _ = merge(tmp_path, files, [("half", "src/a.c"), ("two", "src/b.c")])
         assert "return half(4.0f);" in text
 
+    def test_a_condition_between_the_arguments_keeps_the_cast(self, tmp_path: Path) -> None:
+        call = "load(\n#ifdef ALPHA\n\t\ta\n#else\n\t\ta + 1\n#endif\n\t)"
+        files = {
+            "src/a.c": "int load(int);\n\nint one(int a)\n{\n\treturn load(a);\n}\n",
+            "src/b.c": f"int load(short);\n\nint two(int a)\n{{\n\treturn {call};\n}}\n",
+        }
+        text, _ = merge(tmp_path, files, [("one", "src/a.c"), ("two", "src/b.c")])
+        assert text.count("return ((int(*)(short)) load)(") == 1
+
 
 class TestTypes:
     def test_two_structures_of_one_name(self, tmp_path: Path) -> None:
