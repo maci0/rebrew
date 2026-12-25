@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.186.0] - 2026-12-25
+
 - **Changed:** `STUB` means a placeholder. An unmatched body of the target's length measures as `NEAR_MATCHING` however few byte positions agree; below 60 percent it was `STUB`, so one shifted instruction labelled a nearly finished body a stub, while one byte more or less gave `SIZE_MISMATCH`. The match percent and the aligned similarity still rank rows. Saved verify verdicts are measured again; stored `STUB` rows change with the next `test` or `verify`.
 - **Changed:** A measured body replaces a stored `STUB`. `test`, `verify`, `status` and `todo` kept `STUB` over `SIZE_MISMATCH`, so a written body stayed a stub until its length matched. The comparator returns `STUB` for a placeholder itself, now also when the target is shorter than 12 bytes. `metadata checkpoint` reports a stored `STUB` whose body measures higher, not only one of the target's length. `todo` lists a row marked as a non-target as documented in every unmatched status.
 - **Fix:** `test FILE --source-targets --json` (and `--all-targets`) reports the functions of a target that rejects the source as `COMPILE_ERROR` rows with the compiler text, and still exits 2. The target had only an error and no rows, so a comparison of two runs read them as unchanged.
