@@ -2,7 +2,7 @@
 
 The views do not evaluate macros. They select structurally equivalent branches for
 AST parsing, and supply each alternative so inventories retain source facts.
-``inactive_spans`` alone evaluates conditions, over macros its caller names.
+``inactive_spans`` and ``compiled_view`` alone evaluate conditions, over macros their caller names.
 """
 
 import re
@@ -230,8 +230,48 @@ def inactive_spans(
     *undefined* names macros the compile lacks. A macro in neither, or one that
     *raw* defines or undefines itself, is unknown and keeps its branches.
     """
+    return _evaluate(raw, defines, undefined)[0]
+
+
+def compiled_view(
+    raw: bytes, defines: Mapping[str, str], undefined: Collection[str]
+) -> tuple[bytes, list[int]]:
+    """*raw* as a compile with *defines* sees it, at unchanged offsets.
+
+    Skipped branches and the conditional directives are blank, newlines stay. The second value
+    holds the start of every condition the names do not settle; its branches all stay.
+    """
+    spans, directives, open_ones = _evaluate(raw, defines, undefined)
+    if not directives:
+        return raw, open_ones
+    view = bytearray(raw)
+    for start, end in (*spans, *directives):
+        view[start:end] = raw[start:end].translate(_MASK)
+    return bytes(view), open_ones
+
+
+def conditional_regions(raw: bytes) -> list[list[tuple[int, int]]]:
+    """Directive spans of every closed conditional of *raw*, inner conditionals first."""
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return []
+    regions: list[list[tuple[int, int]]] = []
+    stack: list[list[tuple[int, int]]] = []
+    for start, end, kind in _lexical_view(raw, "conditional")[1]:
+        if kind in {b"if", b"ifdef", b"ifndef"}:
+            stack.append([(start, end)])
+        elif kind in {b"elif", b"else", b"endif"} and stack:
+            stack[-1].append((start, end))
+            if kind == b"endif":
+                regions.append(stack.pop())
+    return regions
+
+
+def _evaluate(
+    raw: bytes, defines: Mapping[str, str], undefined: Collection[str]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[int]]:
+    """Skipped spans, conditional directives and starts of unsettled conditions of *raw*."""
+    if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
+        return [], [], []
     _lexical, directives = _lexical_view(raw, "conditional")
     parts = [
         (
@@ -254,6 +294,8 @@ def inactive_spans(
     defines = {name: value for name, value in defines.items() if name not in changed}
     undefined = {name for name in undefined if name not in changed and name not in defines}
     spans: list[tuple[int, int]] = []
+    seen: list[tuple[int, int]] = []
+    unsettled: list[int] = []
     # Per open conditional: an enclosing branch is skipped, some earlier branch
     # is certainly taken, and where this branch starts if it is skipped.
     stack: list[tuple[bool, bool, int | None]] = []
@@ -266,9 +308,11 @@ def inactive_spans(
             if opened is not None and not skipped:
                 spans.append((opened, start))
             if kind == b"endif":
+                seen.append((start, end))
                 continue
         else:
             continue
+        seen.append((start, end))
         value = _YES
         if kind == b"ifdef":
             value = _condition_value(b"defined " + rest, defines, undefined)
@@ -276,8 +320,10 @@ def inactive_spans(
             value = _condition_value(b"!defined " + rest, defines, undefined)
         elif kind != b"else":
             value = _condition_value(rest, defines, undefined)
+        if value == _UNKNOWN and not skipped and not taken:
+            unsettled.append(start)
         stack.append((skipped, taken or value == _YES, end if taken or value == _NO else None))
-    return spans
+    return spans, seen, unsettled
 
 
 def top_level_blocks(raw: bytes) -> list[tuple[int, int]]:

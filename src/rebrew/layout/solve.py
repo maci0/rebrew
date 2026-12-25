@@ -57,8 +57,13 @@ class Plan:
         self.edits: list[dict[str, Any]] = []
         self.names = self._unit_order()
         self._home = {name: self._unit_objects(target) for name, target in self.targets.items()}
+        self._assign_functions()
         self._pair_variables()
         self._assign_owners()
+        #: Functions of each unit in native order, as ``(symbol, file)``.
+        self.functions: dict[str, list[tuple[str, str]]] = {}
+        #: Variables of each unit in the order of their sections, with the section.
+        self.placed: dict[str, list[tuple[str, Variable]]] = {}
         self.units = [self._unit(name) for name in self.names]
 
     # -- units
@@ -90,6 +95,35 @@ class Plan:
             for owner, units in found.items()
             if len(units) == 1
         }
+
+    def _assign_functions(self) -> None:
+        """Give every function one unit.
+
+        LINK folds equal functions with ``/OPT:REF``, so one of them can stand in the block of
+        another unit. A target linked without it decides, else most targets, else the first.
+        """
+        places: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+        for name, target in self.targets.items():
+            for unit in target.units:
+                for row in target.native.functions[unit.first : unit.last]:
+                    places[row.symbol, row.file][name] = unit.name
+        self.unit_of: dict[tuple[str, str], str] = {}
+        #: Functions that stand in the block of another unit, by their own unit.
+        self.folded: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row, found in places.items():
+            exact = [u for name, u in found.items() if not self.targets[name].native.opt_ref]
+            unit = exact[0] if exact else Counter(found.values()).most_common(1)[0][0]
+            self.unit_of[row] = unit
+            elsewhere: dict[str, list[str]] = defaultdict(list)
+            for name, other in found.items():
+                if other != unit:
+                    elsewhere[other].append(name)
+            for other, names in elsewhere.items():
+                self.folded[unit].append(
+                    {"name": c_name_from_symbol(row[0]), "stands_in": other, "targets": names}
+                )
+        #: Targets that have each function.
+        self.present = {row: frozenset(found) for row, found in places.items()}
 
     # -- variables
 
@@ -173,6 +207,7 @@ class Plan:
         """Describe one unit and collect the edits that lead to it."""
         ranges: dict[str, dict[str, Any]] = {}
         functions: list[tuple[str, str]] = []
+        astray: dict[tuple[str, str], list[str]] = {}
         for target_name, target in self.targets.items():
             unit = next((u for u in target.units if u.name == name), None)
             if unit is None:
@@ -183,27 +218,31 @@ class Plan:
                 "last": f"0x{rows[-1].va:08x}",
                 "functions": len(rows),
             }
-            functions = self._merge_functions(functions, [(row.symbol, row.file) for row in rows])
+            own = [(row.symbol, row.file) for row in rows]
+            own = [row for row in own if self.unit_of[row] == name]
+            functions = self._merge_functions(functions, own)
+            place = {row: index for index, row in enumerate(functions)}
+            good = set(ascending([place[row] for row in own]))
+            for index, row in enumerate(own):
+                if index not in good:
+                    astray.setdefault(row, []).append(target_name)
+        self.functions[name] = functions
+        for (symbol, _file), names in astray.items():
+            self._order_edit(name, symbol, ".text", names)
         files = list(dict.fromkeys(file for _symbol, file in functions if file))
         if len(files) > 1:
             self._edit("merge", name, name, FORCED, files=files)
         sections: dict[str, list[dict[str, Any]]] = {}
+        placed = self.placed[name] = []
         for place, section in _SECTIONS.items():
             chosen = [v for v in self.by_unit[name] if v.first.place == place]
             literals = [v for v in chosen if self._like_literal(v)]
             for variable in literals:
                 self._inline(name, variable)
-            order, astray = self._in_order([v for v in chosen if v not in literals])
-            for variable, names in astray:
-                self._edit(
-                    "order",
-                    name,
-                    c_name_from_symbol(variable.name),
-                    FREE,
-                    section=section,
-                    targets=names,
-                    reason="the targets disagree about its place",
-                )
+            order, elsewhere = self._in_order([v for v in chosen if v not in literals])
+            for variable, names in elsewhere:
+                self._order_edit(name, variable.name, section, names)
+            placed += [(section, variable) for variable in order]
             for variable in order:
                 self._variable_edits(name, variable, section)
             if place == COMMON:
@@ -218,8 +257,20 @@ class Plan:
             "targets": ranges,
             "files": files,
             "functions": [c_name_from_symbol(symbol) for symbol, _file in functions],
+            "folded": self.folded.get(name, []),
             "variables": sections,
         }
+
+    def _order_edit(self, unit: str, symbol: str, section: str, targets: list[str]) -> None:
+        self._edit(
+            "order",
+            unit,
+            c_name_from_symbol(symbol),
+            FREE,
+            section=section,
+            targets=targets,
+            reason="the targets disagree about its place",
+        )
 
     @staticmethod
     def _merge_functions(

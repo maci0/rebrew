@@ -145,24 +145,47 @@ def load_objects(objects: list[Path], root: Path) -> ObjectTables:
 
 def compile_source(cfg: ProjectConfig, source: Path, folder: Path) -> Path:
     """Compile one project source for the target, with its recorded flags."""
-    bindings = read_source_bindings(
-        source,
-        target_name=target_module(cfg),
-        metadata_dir=cfg.metadata_dir,
-        project_root=cfg.root,
+    return _compile(cfg, source, source, folder, [])
+
+
+def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path) -> Path:
+    """Compile *text* as if it were the project file *path*."""
+    home = cfg.root / path
+    copy = Path(tempfile.mkdtemp(dir=folder), home.name)
+    copy.write_bytes(text.encode("utf-8", "surrogateescape"))
+    return _compile(cfg, copy, home, folder, [str(home.parent)])
+
+
+def _compile(
+    cfg: ProjectConfig, source: Path, home: Path, folder: Path, include: list[str]
+) -> Path:
+    bindings = (
+        read_source_bindings(
+            home,
+            target_name=target_module(cfg),
+            metadata_dir=cfg.metadata_dir,
+            project_root=cfg.root,
+        )
+        if home.is_file()
+        else []
     )
     first = bindings[0] if bindings else None
     toolchain, cflags = resolve_compile_overrides(
         cfg,
-        source.parent,
+        home.parent,
         first.toolchain if first else "",
         first.cflags if first else "",
         first.module if first else "",
     )
     workdir = Path(tempfile.mkdtemp(dir=folder))
     built, error = compile_to_obj(
-        cfg, source, safe_shlex_split(cflags), workdir, toolchain=toolchain
+        cfg,
+        source,
+        safe_shlex_split(cflags),
+        workdir,
+        toolchain=toolchain,
+        extra_include_dirs=include or None,
     )
     if built is None:
-        raise ValueError(f"{source}: {error}")
+        raise ValueError(f"{rel_display_path(home, cfg.root)}: {error}")
     return Path(built)

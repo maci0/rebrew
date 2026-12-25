@@ -1,4 +1,4 @@
-"""Commands that predict and check the native layout of a link (``rebrew layout``)."""
+"""Commands that predict, check and rebuild the native layout of a link (``rebrew layout``)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 lazy from collections.abc import Generator, Mapping, Sequence
 lazy from typing import Any
@@ -15,6 +15,7 @@ import typer
 
 from rebrew.cli import (
     EXIT_MISMATCH,
+    JOBS_HELP,
     TargetOption,
     console,
     error_exit,
@@ -25,8 +26,10 @@ from rebrew.cli import (
     require_config,
     run_cli,
 )
+lazy from rebrew.compiler.overrides import batch_override_scope
 lazy from rebrew.config import ProjectConfig, load_config, target_module
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.layout.apply import Applier
 lazy from rebrew.layout.compare import KINDS, Comparison, Finding, LayoutComparison
 lazy from rebrew.layout.evidence import CLASSES, Evidence, NativeImage
 lazy from rebrew.layout.link import SECTIONS, LinkModel
@@ -52,12 +55,19 @@ app = typer.Typer(
         "  rebrew layout predict --json\n\n"
         "  rebrew layout check src/game/player.c\n\n"
         "  rebrew layout solve --units units.tsv --json\n\n"
+        "  rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run\n\n"
         "The commands read objects and never link. They need x86 COFF objects of MSVC and the "
         "function rows of the target."
     ),
 )
 
 _logger = logging.getLogger(__name__)
+_UNITS_HELP = (
+    "Tab-separated list with the columns unit, target, first and last; covers all its targets "
+    "(default: units derived from the selected target)"
+)
+_PINS_HELP = "Tab-separated list with the columns name and unit that settles tied variables"
+_OBJECTS_HELP = "TARGET=FILE object list of one target; repeatable"
 _FAILURES = (OSError, ValueError, KeyError, RuntimeError)
 
 
@@ -305,12 +315,27 @@ def check_cmd(
         raise typer.Exit(code=EXIT_MISMATCH)
 
 
+def _read_plan_inputs(
+    cfg: ProjectConfig, units: Path | None, pins: Path | None, objects: Sequence[str] | None
+) -> tuple[dict[str, TargetUnits], dict[str, Native]]:
+    """Read the files a plan starts from, then every target."""
+    lists: dict[str, Path] = {}
+    for value in objects or ():
+        name, mark, path = value.partition("=")
+        if not mark or not name or not path:
+            raise ValueError(f"--objects needs TARGET=FILE, not {value}")
+        lists[name] = Path(path)
+    listed = read_units(units.read_text(encoding="utf-8")) if units else {}
+    rows = read_table(pins.read_text(encoding="utf-8"), ("name", "unit")) if pins else []
+    return _solve_targets(cfg, lists, listed, {row["name"]: row["unit"] for row in rows})
+
+
 def _solve_targets(
     cfg: ProjectConfig,
     objects: Mapping[str, Path],
     listed: Mapping[str, list[tuple[str, int, int]]],
     pins: Mapping[str, str],
-) -> dict[str, TargetUnits]:
+) -> tuple[dict[str, TargetUnits], dict[str, Native]]:
     """Load every target of the unit list, or the selected target when there is none."""
     configs = {cfg.target_name: cfg}
     if listed:
@@ -322,6 +347,7 @@ def _solve_targets(
     if unknown := sorted(set(objects) - {entry.target_name for entry in configs.values()}):
         raise ValueError(f"--objects names a target that is not solved: {', '.join(unknown)}")
     result: dict[str, TargetUnits] = {}
+    natives: dict[str, Native] = {}
     for name, entry in configs.items():
         with _step(f"{entry.target_name} objects"):
             inputs = _find_inputs(entry, objects.get(entry.target_name))
@@ -335,7 +361,8 @@ def _solve_targets(
             )
             owners = Owners(units, ranges, pins)
         result[entry.target_name] = TargetUnits(units, ranges, owners, problems)
-    return result
+        natives[entry.target_name] = native
+    return result, natives
 
 
 def _print_plan(plan: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> None:
@@ -373,19 +400,9 @@ def _print_plan(plan: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> 
     ),
 )
 def solve_cmd(
-    units: Path | None = typer.Option(
-        None,
-        "--units",
-        help="Tab-separated list with the columns unit, target, first and last; solves all its targets (default: units derived from the selected target)",
-    ),
-    pins: Path | None = typer.Option(
-        None,
-        "--pins",
-        help="Tab-separated list with the columns name and unit that settles tied variables",
-    ),
-    objects: list[str] | None = typer.Option(
-        None, "--objects", help="TARGET=FILE object list of one target; repeatable"
-    ),
+    units: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
+    pins: Path | None = typer.Option(None, "--pins", help=_PINS_HELP),
+    objects: list[str] | None = typer.Option(None, "--objects", help=_OBJECTS_HELP),
     unit: str | None = typer.Option(None, "--unit", help="Only this unit"),
     edit: str | None = typer.Option(None, "--edit", help="Only edits of this kind"),
     limit: int | None = typer.Option(
@@ -399,17 +416,9 @@ def solve_cmd(
     if edit is not None and edit not in EDITS:
         error_exit(f"--edit must be one of {', '.join(EDITS)}", json_mode=json_output)
     offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
-    lists: dict[str, Path] = {}
-    for value in objects or []:
-        name, mark, path = value.partition("=")
-        if not mark or not name or not path:
-            error_exit(f"--objects needs TARGET=FILE, not {value}", json_mode=json_output)
-        lists[name] = Path(path)
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        listed = read_units(units.read_text(encoding="utf-8")) if units else {}
-        rows = read_table(pins.read_text(encoding="utf-8"), ("name", "unit")) if pins else []
-        targets = _solve_targets(cfg, lists, listed, {row["name"]: row["unit"] for row in rows})
+        targets, _natives = _read_plan_inputs(cfg, units, pins, objects)
         with _step("plan"):
             plan = Plan(targets).to_dict()
     except _FAILURES as exc:
@@ -440,6 +449,99 @@ def solve_cmd(
         _print_plan(plan, shown)
     if chosen:
         raise typer.Exit(code=EXIT_MISMATCH)
+
+
+@app.command(
+    "apply",
+    epilog=(
+        "[bold]Examples:[/bold]\n\n"
+        "  rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run\n\n"
+        "  rebrew layout apply Units/bio/bio.c --units units.tsv --json\n\n"
+        "Exit 1 and no change when a function that matched would not match any more. The build "
+        "lists under mentions still need the new file."
+    ),
+)
+def apply_cmd(
+    unit: str = typer.Argument(..., help="Unit of the plan"),
+    units: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
+    pins: Path | None = typer.Option(None, "--pins", help=_PINS_HELP),
+    objects: list[str] | None = typer.Option(None, "--objects", help=_OBJECTS_HELP),
+    allow_lost: bool = typer.Option(
+        False, "--allow-lost", help="Write the change although functions lose their match"
+    ),
+    jobs: int = typer.Option(0, "--jobs", "-j", min=0, help=JOBS_HELP),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+) -> None:
+    """Merge the files of one unit, move its variables there and compare every function."""
+    cfg = require_config(target=target, json_mode=json_output)
+    try:
+        targets, natives = _read_plan_inputs(cfg, units, pins, objects)
+        with _step("plan"):
+            plan = Plan(targets)
+        configs = {name: load_config(root=cfg.root, target=name) for name in cfg.all_targets}
+        applier = Applier(plan, configs, natives)
+        with _step("merge"):
+            change = applier.change(unit)
+        with (
+            _step("compare"),
+            tempfile.TemporaryDirectory(prefix="rebrew-layout-") as folder,
+            batch_override_scope(),
+        ):
+            result = applier.compare(change, Path(folder), jobs or cfg.default_jobs)
+        broken = result["failed"] or change.bodies
+        write = not dry_run and not broken and (allow_lost or not result["lost"])
+        counts = applier.write(change) if write else {}
+    except _FAILURES as exc:
+        error_exit(str(exc), json_mode=json_output)
+    payload = {
+        "unit": unit,
+        "file": change.path,
+        "written": write,
+        "files": {
+            path: "removed" if text is None else "changed" for path, text in change.files.items()
+        },
+        "functions": [name for name, _file, _places in change.moved],
+        "variables": [{"name": name, "from": file} for name, file in change.variables],
+        "notes": [asdict(note) for note in change.notes],
+        "without_body": [
+            {"name": function.name, "file": function.path, "targets": sorted(function.targets)}
+            for function in change.bodies
+        ],
+        **result,
+        **counts,
+        "mentions": applier.mentions(change),
+    }
+    if json_output:
+        json_print(payload)
+    else:
+        _print_change(payload)
+    if broken or result["lost"]:
+        raise typer.Exit(code=EXIT_MISMATCH)
+
+
+def _print_change(payload: Mapping[str, Any]) -> None:
+    for note in payload["notes"]:
+        console.print(f"{note['kind']} {note['name']}: {note['text']}", markup=False)
+    for row in payload["without_body"]:
+        names = ", ".join(row["targets"])
+        console.print(f"no body for {names}: {row['name']} of {row['file']}", markup=False)
+    for row in payload["failed"]:
+        console.print(f"{row['target']}: {row['file']}: {row['error']}", markup=False)
+    for row in payload["lost"]:
+        console.print(f"{row['target']} {row['va']} {row['name']}: match lost", markup=False)
+    for row in payload["layout"]:
+        console.print(f"{row['target']}: {row['findings']} layout finding(s)", markup=False)
+    for path in payload["mentions"]:
+        console.print(f"{path} still names a removed file", markup=False)
+    state = "written" if payload["written"] else "nothing written"
+    console.print(
+        f"{payload['file']}: {len(payload['functions'])} functions and "
+        f"{len(payload['variables'])} variables moved, {payload['equal']} of "
+        f"{payload['compared']} compared functions match; {state}",
+        markup=False,
+    )
 
 
 def main_entry() -> None:
