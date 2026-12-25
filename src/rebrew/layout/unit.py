@@ -27,12 +27,23 @@ def check_unit(evidence: Evidence, *, native_opt_ref: bool) -> tuple[Comparison,
     if native_opt_ref:
         dropped = _below_the_block(e, earlier)
     comparison = LayoutComparison(e, native_opt_ref=native_opt_ref, skip=earlier | dropped)
-    for finding in _foreign_owners(e, low, high):
+    for finding in (*_different_code(e), *_foreign_owners(e, low, high)):
         comparison.add(finding)
     return comparison.run(), {
         "named_earlier": int(earlier.sum()),
         "of_dropped_functions": int(dropped.sum()),
     }
+
+
+def _different_code(e: Evidence) -> list[Finding]:
+    """Functions whose bytes differ from the native code."""
+    path = e.model.tables.paths[0]
+    detail = "its code differs from the native code"
+    return [
+        Finding("code", ".text", row.va, path, [row.symbol], detail, size=row.size)
+        for item, row in sorted(e.row.items(), key=lambda pair: pair[1].va)
+        if not e.equal[item]
+    ]
 
 
 def _shared_literals(e: Evidence) -> np.ndarray:

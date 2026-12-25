@@ -14,6 +14,8 @@ lazy from pathlib import Path
 
 lazy import numpy as np
 
+from rebrew.errors import RebrewError
+
 CODE = 0x20
 UNINITIALIZED = 0x80
 LINK_INFO = 0x200
@@ -35,7 +37,7 @@ NO_SECTION = -1
 ABSOLUTE = -2
 
 
-class ObjectError(ValueError):
+class ObjectError(RebrewError, ValueError):
     """An object file that is not a readable x86 COFF object."""
 
 
@@ -185,6 +187,12 @@ def parse_objects(paths: list[str], contents: Sequence[bytes]) -> ObjectTables:
     keep = _primary(records["aux"])
     keep_index = np.flatnonzero(keep)
     syms, sym_obj, sym_pos = records[keep], raw_obj[keep], position[keep]
+    _require(
+        raw_index[keep] + syms["aux"] < nsym[sym_obj],
+        sym_obj,
+        paths,
+        "auxiliary record outside the symbol table",
+    )
     to_symbol = np.full(len(raw_obj) + 1, -1)
     to_symbol[keep_index] = np.arange(len(keep_index))
     number = syms["section"].astype(np.int64)
@@ -195,16 +203,11 @@ def parse_objects(paths: list[str], contents: Sequence[bytes]) -> ObjectTables:
 
     names: list[str] = []
     name_ids: dict[bytes, int] = {}
-    sec_name = _intern(raw, secs["name"], _slash_names(secs["name"]), strings[sec_obj], name_ids)
+    long_names = _LongNames(raw, paths, strings, strings + np.where(strings < ends, table_size, 0))
+    sec_name = _intern(secs["name"], _slash_names(secs["name"]), long_names, sec_obj, name_ids)
     long = _records(raw, sym_pos, np.dtype([("zero", "<u4"), ("offset", "<u4")]))
     offsets = np.where(long["zero"] == 0, long["offset"].astype(np.int64), -1)
-    _require(
-        (offsets < 0) | (strings[sym_obj] + offsets < start[sym_obj] + length[sym_obj]),
-        sym_obj,
-        paths,
-        "symbol name outside the string table",
-    )
-    sym_name = _intern(raw, syms["name"], offsets, strings[sym_obj], name_ids)
+    sym_name = _intern(syms["name"], offsets, long_names, sym_obj, name_ids)
     names.extend(name.decode("latin-1") for name in name_ids)
 
     # COMDAT selection stands in the auxiliary record of the section symbol.
@@ -234,11 +237,17 @@ def parse_objects(paths: list[str], contents: Sequence[bytes]) -> ObjectTables:
     nrel = secs["nreloc"].astype(np.int64)
     rel_start = start[sec_obj] + secs["relocs"]
     many = ((flags & RELOC_OVERFLOW) != 0) & (nrel == 0xFFFF)
+    _require(
+        ~many | (rel_start + relocation.itemsize <= ends[sec_obj]),
+        sec_obj,
+        paths,
+        "relocations outside the file",
+    )
     for index in np.flatnonzero(many):  # the first record holds the real count
         nrel[index] = int(_records(raw, rel_start[index : index + 1], relocation)["offset"][0]) - 1
         rel_start[index] += relocation.itemsize
     _require(
-        (nrel == 0) | (rel_start + nrel * relocation.itemsize <= start[sec_obj] + length[sec_obj]),
+        (nrel == 0) | ((nrel > 0) & (rel_start + nrel * relocation.itemsize <= ends[sec_obj])),
         sec_obj,
         paths,
         "relocations outside the file",
@@ -309,15 +318,34 @@ def _slash_names(short: np.ndarray) -> np.ndarray:
     return offsets
 
 
+@dataclass(frozen=True, slots=True)
+class _LongNames:
+    """String tables of all objects."""
+
+    raw: bytes
+    paths: list[str]
+    begin: np.ndarray
+    end: np.ndarray
+
+
 def _intern(
-    raw: bytes, short: np.ndarray, offsets: np.ndarray, strings: np.ndarray, ids: dict[bytes, int]
+    short: np.ndarray,
+    offsets: np.ndarray,
+    tables: _LongNames,
+    owner: np.ndarray,
+    ids: dict[bytes, int],
 ) -> np.ndarray:
-    """Return one id per name; long names are read from the string table."""
+    """Return one id per name; a name with an offset is read from the string table of its owner."""
     names: list[bytes] = short.tolist()
-    find = raw.index
+    raw, find = tables.raw, tables.raw.find
     long = np.flatnonzero(offsets >= 0)
-    for index, begin in zip(long.tolist(), (strings + offsets)[long].tolist(), strict=True):
-        names[index] = raw[begin : find(b"\0", begin)]
+    owners = owner[long]
+    columns = (long, tables.begin[owners] + offsets[long], tables.end[owners], owners)
+    for index, begin, limit, home in zip(*(c.tolist() for c in columns), strict=True):
+        end = find(b"\0", begin, limit)
+        if end < 0:
+            raise ObjectError(f"{tables.paths[home]}: name outside the string table")
+        names[index] = raw[begin:end]
     for name in dict.fromkeys(names):
         ids.setdefault(name, len(ids))
     return np.fromiter(map(ids.__getitem__, names), np.int64, len(names))

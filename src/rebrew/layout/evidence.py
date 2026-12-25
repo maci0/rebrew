@@ -8,6 +8,7 @@ content.
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 lazy from collections.abc import Iterable, Mapping, Sequence
@@ -19,6 +20,8 @@ from rebrew.layout.objects import DIR32, EXTERNAL, FUNCTION, NO_SECTION, REL32, 
 from rebrew.layout.rules import common_boundary
 lazy from rebrew.formats.binary_model import BinaryInfo
 
+#: Rounds of :meth:`Evidence._follow_operands` in which an address may still change.
+_ROUNDS = 64
 COMMON = "COMMON"
 #: Where C code and data can stand, in image order.
 CLASSES = (*SECTIONS, COMMON)
@@ -46,6 +49,7 @@ class NativeVariable:
     symbol: str
     name: str = ""
     type: str = ""
+    file: str = ""
 
 
 class NativeImage:
@@ -247,7 +251,7 @@ class Evidence:
         section = np.concatenate((t.sym_sec[inside], placed))
         offset = np.concatenate((t.sym_value[inside], np.zeros(len(placed), np.int64)))
         symbol = np.concatenate((inside, np.full(len(placed), UNKNOWN)))
-        hidden = t.sym_class[np.maximum(symbol, 0)] != EXTERNAL
+        hidden = np.append(t.sym_class, UNKNOWN)[symbol] != EXTERNAL
         by_place = np.lexsort((symbol == UNKNOWN, hidden, offset, rank[section]))
         section, offset, symbol = section[by_place], offset[by_place], symbol[by_place]
         fresh = np.ones(len(section), bool)
@@ -269,11 +273,11 @@ class Evidence:
         self._common_item = np.full(len(t.names), UNKNOWN)
         self._common_item[names] = np.arange(len(section), len(section) + len(names))
         self._keys = rank[section] * (1 << 32) + offset
-        self._rank = rank
+        self._rank = np.append(rank, UNKNOWN)  # the last one is for no section
 
     def items_at(self, section: np.ndarray, offset: np.ndarray) -> np.ndarray:
         """Item that covers each offset of a section; -1 when the section is not in the image."""
-        rank = np.where(section >= 0, self._rank[section], -1)
+        rank = self._rank[np.maximum(section, UNKNOWN)]
         found = np.searchsorted(self._keys, rank * (1 << 32) + offset, side="right") - 1
         return np.where(rank >= 0, found, UNKNOWN)
 
@@ -315,6 +319,27 @@ class Evidence:
             for name, count in votes.items()
         }
 
+    def wrong_operands(self, places: Mapping[str, int]) -> set[tuple[int, int]]:
+        """Operands of equal functions that name another symbol than the native code.
+
+        *places* gives the native address of every symbol with one row. Each operand is the
+        address of its function and its offset there.
+        """
+        t = self.model.tables
+        wanted = np.fromiter((places.get(name, UNKNOWN) for name in t.names), np.int64)
+        used = np.flatnonzero((t.rel_type == DIR32) | (t.rel_type == REL32))
+        used = used[wanted[t.sym_name[t.rel_sym[used]]] >= 0]
+        source = self.items_at(t.rel_sec[used], t.rel_offset[used])
+        ready = np.isin(source, np.fromiter(self.row, np.int64, len(self.row)))
+        ready &= self.equal[source]
+        used, source = used[ready], source[ready]
+        within = t.rel_offset[used] - self.offset[source]
+        at = self.native[source] + within
+        found = dwords(self.image.memory, at - self.image.base) - self._addends(used)
+        found += np.where(t.rel_type[used] == REL32, at + 4, 0)
+        wrong = found & 0xFFFFFFFF != wanted[t.sym_name[t.rel_sym[used]]]
+        return set(zip(self.native[source[wrong]].tolist(), within[wrong].tolist(), strict=True))
+
     # -- addresses
 
     def _addends(self, relocations: np.ndarray) -> np.ndarray:
@@ -338,9 +363,10 @@ class Evidence:
             if len(found) == 1:
                 self.row[item] = found[0]
                 self.native[item] = found[0].va
+        self._by_row = self.native.copy()
 
     def _follow_operands(self) -> None:
-        """Read addresses from native fields until no new item turns up."""
+        """Read addresses from native fields until none changes."""
         t, model = self.model.tables, self.model
         used = np.flatnonzero((t.rel_type == DIR32) | (t.rel_type == REL32))
         source = self.items_at(t.rel_sec[used], t.rel_offset[used])
@@ -362,20 +388,23 @@ class Evidence:
         self._compared = np.zeros(len(self.section), bool)
         masked = np.zeros(len(t.raw), bool)
         masked[(t.sec_raw[t.rel_sec] + t.rel_offset)[:, None] + np.arange(4)] = True
-        pairs: list[np.ndarray] = []
-        waiting = known.copy()
-        while True:
+        #: Address each operand gives its goal, and the place of its item when it was read.
+        address = np.full(len(used), UNKNOWN)
+        read_at = np.full(len(used), UNKNOWN)
+        voting = np.zeros(len(used), bool)
+        for number in itertools.count():
             self._compare_bytes(masked)
-            ready = np.flatnonzero(waiting & self.equal[source])
-            if not len(ready):
+            ready = known & self.equal[source]
+            fresh = np.flatnonzero(ready & (read_at != self.native[source]))
+            if not len(fresh) and np.array_equal(ready, voting):
                 break
-            waiting[ready] = False
-            at = self.native[source[ready]] + place[ready]
-            address = dwords(self.image.memory, at - self.image.base) - addend[ready]
-            address += np.where(relative[ready], at + 4, 0)
-            address = (address - within[ready]) & 0xFFFFFFFF
-            pairs.append(np.stack((goal[ready], address, used[ready])))
-            self._vote(np.concatenate(pairs, axis=1))
+            voting = ready
+            read_at[fresh] = self.native[source[fresh]]
+            at = read_at[fresh] + place[fresh]
+            found = dwords(self.image.memory, at - self.image.base) - addend[fresh]
+            found += np.where(relative[fresh], at + 4, 0)
+            address[fresh] = (found - within[fresh]) & 0xFFFFFFFF
+            self._vote(goal[voting], address[voting], used[voting], keep=number >= _ROUNDS)
         self._use_variable_rows()
 
     def _compare_bytes(self, masked: np.ndarray) -> None:
@@ -387,9 +416,9 @@ class Evidence:
         fresh = fresh[(stored >= 0) & (t.sec_raw[stored] >= 0)]
         size = self.size[fresh].copy()
         for index, item in enumerate(fresh.tolist()):
-            row = self.row.get(item)  # code behind the function is padding
-            if row is not None and row.size:
-                size[index] = min(size[index], row.size)
+            row = self.row.get(item)
+            if row is not None and row.size:  # code behind the function is padding
+                size[index] = row.size if size[index] >= row.size else 0
         keep = (size > 0) & (self.native[fresh] >= self.image.base)
         keep &= self.native[fresh] + size <= self.image.base + len(self.image.memory)
         fresh, size = fresh[keep], size[keep]
@@ -402,9 +431,13 @@ class Evidence:
         starts = np.cumsum(size) - size
         self.equal[fresh] = np.add.reduceat(differs, starts, dtype=np.int64) == 0
 
-    def _vote(self, pairs: np.ndarray) -> None:
-        """Give each item the address most operands agree on, the lowest of equally frequent ones."""
-        goal, address, relocation = pairs
+    def _vote(
+        self, goal: np.ndarray, address: np.ndarray, relocation: np.ndarray, *, keep: bool
+    ) -> None:
+        """Give each item the address most operands agree on, the lowest of equally frequent ones.
+
+        An item that moves is compared again. With *keep* an item that has an address stays there.
+        """
         order = np.lexsort((address, goal))
         goal, address, relocation = goal[order], address[order], relocation[order]
         fresh = np.ones(len(goal), bool)
@@ -416,8 +449,14 @@ class Evidence:
         winner = np.ones(len(best), bool)
         winner[1:] = goal[best][1:] != goal[best][:-1]
         chosen = best[winner]
-        free = np.array([item not in self.row for item in goal[chosen].tolist()], bool)
-        self.native[goal[chosen[free]]] = address[chosen[free]]
+        native = np.full(len(self.native), UNKNOWN)
+        native[goal[chosen]] = address[chosen]
+        fixed = self.native if keep else self._by_row
+        native = np.where(fixed >= 0, fixed, native)
+        moved = native != self.native
+        self.native = native
+        self._compared &= ~moved
+        self.equal &= ~moved
         t = self.model.tables
         self.conflicts = [
             Conflict(

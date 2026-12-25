@@ -313,14 +313,16 @@ def _evaluate(
     seen: list[tuple[int, int]] = []
     unsettled: list[int] = []
     # Per open conditional: an enclosing branch is skipped, some earlier branch
-    # is certainly taken, and where this branch starts if it is skipped.
-    stack: list[tuple[bool, bool, int | None]] = []
+    # is certainly taken, where this branch starts if it is skipped, and where
+    # the conditional starts.
+    stack: list[tuple[bool, bool, int | None, int]] = []
     for start, end, kind, rest in parts:
         if kind in {b"if", b"ifdef", b"ifndef"}:
             skipped = bool(stack) and (stack[-1][0] or stack[-1][2] is not None)
             taken = False
+            first = start
         elif kind in {b"elif", b"else", b"endif"} and stack:
-            skipped, taken, opened = stack.pop()
+            skipped, taken, opened, first = stack.pop()
             if opened is not None and not skipped:
                 spans.append((opened, start))
             if kind == b"endif":
@@ -337,8 +339,9 @@ def _evaluate(
         elif kind != b"else":
             value = _condition_value(rest, defines, undefined)
         if value == _UNKNOWN and not skipped and not taken:
-            unsettled.append(start)
-        stack.append((skipped, taken or value == _YES, end if taken or value == _NO else None))
+            unsettled.append(first)
+        opened = end if taken or value == _NO else None
+        stack.append((skipped, taken or value == _YES, opened, first))
     return spans, seen, unsettled
 
 

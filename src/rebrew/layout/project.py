@@ -61,6 +61,7 @@ def load_native(cfg: ProjectConfig) -> Native:
             str(row.get("link_symbol") or f"_{row.get('name') or ''}"),
             str(row.get("name") or ""),
             str(row.get("type") or ""),
+            str(row.get("file") or ""),
         )
         for row_module, va, row in iter_data_symbols(
             load_data_document(cfg.metadata_dir / DATA_METADATA_FILENAME), None, deepcopy=False

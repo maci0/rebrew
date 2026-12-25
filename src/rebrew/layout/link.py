@@ -153,6 +153,9 @@ class LinkModel:
                     if (same := seen.setdefault(key, section)) != section:
                         self.fold[section] = same
                         changed = True
+            # The survivor of one round can fold into an earlier function in the next.
+            while not np.array_equal(last := self.fold[self.fold], self.fold):
+                self.fold = last
 
     def _common_order(self) -> np.ndarray:
         """Names of the COMMON variables in image order."""

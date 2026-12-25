@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -115,6 +116,53 @@ class TestEvidence:
         found = evidence(native, {"one.c.obj": other})
         assert not found.equal[found.output == 0].any()
 
+    def test_a_part_of_a_function_is_not_equal(self, native: Linked) -> None:
+        name = "_get_one_data0"
+        part = coff([function(name, b"\xa1", (0, 0, name))], [Symbol(name, 1, function=True)])
+        found = evidence(native, {"one.c.obj": part})
+        assert not found.equal[found.output == 0].any()
+
+    def test_an_object_without_symbols(self, native: Linked) -> None:
+        bare = bytearray(coff([Section(".data", b"\1\0\0\0", DATA)], []))
+        bare[12:16] = bytes(4)
+        found = evidence(native, {"bare.obj": bytes(bare[:64])})
+        assert found.native.tolist() == [-1]
+        assert found.items_at(np.array([-1, 0]), np.array([0, 2])).tolist() == [-1, 0]
+
+    def test_a_variable_that_moves_takes_its_operands_along(self, native: Linked) -> None:
+        # A function names _p at data0. Both tables, which are read later, hold data1.
+        places = {row.symbol: row.va for row in (*native.functions, *native.variables)}
+        image = copy.copy(native.image)
+        image.memory = native.image.memory.copy()
+        for table in ("_one_zero0", "_one_zero1"):
+            at = places[table] - image.base
+            image.memory[at : at + 4] = np.array([places["_one_data1"]], "<u4").view(np.uint8)
+        readers = {"_get_one_data0": "_p", "_get_one_zero0": "_t", "_get_one_zero1": "_u"}
+        goals = {"_p": "_q", "_t": "_p", "_u": "_p"}
+        sections = [
+            function(name, b"\xa1\0\0\0\0\xc3", (1, DIR32, goal)) for name, goal in readers.items()
+        ]
+        sections += [
+            Section(".data", bytes(4), DATA, relocs=[(0, DIR32, goal)]) for goal in goals.values()
+        ]
+        symbols = [Symbol(name, i, function=True) for i, name in enumerate(readers, 1)]
+        symbols += [Symbol(name, i) for i, name in enumerate(goals, 4)]
+        part = coff(sections, [*symbols, Symbol("_q", 0, 4)])
+        found = evidence(Linked(image, native.functions, native.variables), {"one.c.obj": part})
+        items = {found.name(i): int(found.native[i]) for i in range(len(found.native))}
+        assert items["_p"] == places["_one_data1"]
+        # The word at data1 is 2, at data0 it is 1.
+        assert items["_q"] == 2
+
+    def test_operands_that_name_another_variable(self, native: Linked) -> None:
+        places = {row.symbol: row.va for row in (*native.functions, *native.variables)}
+        assert evidence(native, BOTH).wrong_operands(places) == set()
+        wrong = source("one", swap=("_one_data0", "_one_data1"))
+        found = evidence(native, {"one.c.obj": wrong}).wrong_operands(places)
+        assert found == {(places["_get_one_data0"], 1)}
+        places.pop("_one_data1")  # a name with several rows says nothing
+        assert not evidence(native, {"one.c.obj": wrong}).wrong_operands(places)
+
     def test_regions_of_the_native_data(self, native: Linked) -> None:
         regions = evidence(native, BOTH).regions
         places = {row.symbol: row.va for row in native.variables}
@@ -158,6 +206,28 @@ class TestComparison:
         found = compare(native, {"one.c.obj": wrong, "two.c.obj": TWO})
         assert "operand" in {kind for kind, _section in kinds(found)}
 
+    def test_unknown_items_of_one_section_keep_their_distance(self) -> None:
+        # Nothing names _b and _c: their neighbours place them.
+        data = Section(".data", bytes(range(1, 21)), DATA)
+        names = ["_a", "_b", "_c"]
+        one = coff(
+            [load("_a"), data],
+            [Symbol("_get_a", 1, function=True)]
+            + [Symbol(name, 2, 8 * i) for i, name in enumerate(names)],
+        )
+        two = coff(
+            [load("_z"), Section(".data", b"\7\0\0\0", DATA)],
+            [Symbol("_get_z", 1, function=True), Symbol("_z", 2)],
+        )
+        contents = {"one.c.obj": one, "two.c.obj": two}
+        full = link(contents)
+        rows = [row for row in full.variables if row.symbol not in {"_b", "_c"}]
+        found = evidence(Linked(full.image, full.functions, rows), contents)
+        assert not LayoutComparison(found, native_opt_ref=False).run().findings
+        places = {row.symbol: row.va for row in full.variables}
+        items = {found.name(i): int(found.native[i]) for i in range(len(found.native))}
+        assert {name: items[name] for name in names} == {name: places[name] for name in names}
+
     def test_findings_keep_their_json_fields(self, native: Linked) -> None:
         found = compare(native, {"two.c.obj": TWO, "one.c.obj": ONE}).findings[0].to_dict()
         assert set(found) >= {"kind", "section", "native", "object", "names", "count", "detail"}
@@ -167,6 +237,11 @@ class TestUnit:
     def test_a_unit_that_owns_everything_is_equal(self, native: Linked) -> None:
         found, _elsewhere = check_unit(evidence(native, {"one.c.obj": ONE}), native_opt_ref=False)
         assert kinds(found) == []
+
+    def test_a_function_with_other_code(self, native: Linked) -> None:
+        other = ONE.replace(b"\xa1", b"\xa3", 1)
+        found, _elsewhere = check_unit(evidence(native, {"one.c.obj": other}), native_opt_ref=False)
+        assert [f.names for f in found.findings if f.kind == "code"] == [["_get_one_data0"]]
 
     def test_an_extern_only_this_unit_names(self, native: Linked) -> None:
         extern = {"one.c.obj": source("one", defines=False)}
@@ -237,6 +312,45 @@ class TestPlan:
         names = {v.name for unit in found.placed.values() for _section, v in unit}
         assert "_two_data1" in names
         assert "__pctype" not in names
+
+    def test_a_variable_with_a_project_row_is_no_library_variable(self) -> None:
+        library = coff([Section(".data", b"\3\0\0\0", DATA)], [Symbol("_count", 1)])
+        user = coff([load("_count")], [Symbol("_get_count", 1, function=True)])
+        full = link({"one.c.obj": ONE, "two.c.obj": TWO, "three.c.obj": user, "x.obj": library})
+        rows = [
+            replace(row, file="three.c") if row.symbol == "_count" else row
+            for row in full.variables
+        ]
+        native = Linked(full.image, full.functions, rows)
+        found = plan(native, {**BOTH, "three.c.obj": user})
+        assert "_count" in {v.name for unit in found.placed.values() for _section, v in unit}
+
+    def test_static_variables_of_one_name_pair_by_their_object(self) -> None:
+        def part(tag: str, value: int) -> bytes:
+            names = [Symbol(f"_get_{tag}", 1, function=True), Symbol("_count", 2, external=False)]
+            data = Section(".data", bytes([value, 0, 0, 0]), DATA)
+            return coff(
+                [function(f"_get_{tag}", b"\xa1\0\0\0\0\xc3", (1, DIR32, "_count")), data], names
+            )
+
+        both = {"a.c.obj": part("a", 1), "b.c.obj": part("b", 2)}
+        # The second target has the objects in the other order.
+        targets = {}
+        for name, contents in {"T": both, "U": dict(reversed(both.items()))}.items():
+            units = NativeUnits(evidence(link(contents), contents), opt_ref=False)
+            ranges = units.derived_units()
+            targets[name] = TargetUnits(units, ranges, Owners(units, ranges, {}), [])
+        found = [v for v in Plan(targets).variables if v.name == "_count"]
+        assert len(found) == 2
+        for variable in found:
+            assert variable.storage.keys() == {"T", "U"}
+            owners = {
+                targets[name].native.evidence.model.tables.paths[
+                    targets[name].native.evidence.object_of(storage.item)
+                ]
+                for name, storage in variable.storage.items()
+            }
+            assert len(owners) == 1
 
     @pytest.mark.parametrize(
         ("text", "problem"),

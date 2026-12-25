@@ -277,12 +277,15 @@ class LayoutComparison:
                 )
                 if between and not same and native[item] != expected:
                     places = []
-                    cursor = native[previous] + size[previous]
-                    for unknown in between:
-                        cursor = start(cursor, unknown)
-                        places.append(cursor)
-                        cursor += size[unknown]
-                    if start(cursor, item) == native[item]:
+                    last, place = previous, native[previous]
+                    for unknown in (*between, item):
+                        if section[unknown] >= 0 and section[unknown] == section[last]:
+                            place += offset[unknown] - offset[last]
+                        else:
+                            place = start(place + size[last], unknown)
+                        places.append(place)
+                        last = unknown
+                    if places.pop() == native[item]:
                         by_order.update(between)
                         e.native[between] = places
                         expected = native[item]

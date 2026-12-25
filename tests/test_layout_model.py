@@ -155,6 +155,35 @@ class TestObjects:
         with pytest.raises(ObjectError, match="associative section without a parent"):
             read(bad)
 
+    def test_a_name_ends_in_its_string_table(self) -> None:
+        whole = coff([Section(".text", b"\xc3")], [Symbol("_a_long_name", 1)])
+        for bad in (whole[:-1] + b"x", whole.replace(b"\0\0\0\0\4\0\0\0", b"\0\0\0\0\x64\0\0\0")):
+            assert bad != whole
+            with pytest.raises(ObjectError, match=r"a\.obj: name outside the string table"):
+                # The next object must not lend its bytes.
+                read(bad, whole)
+
+    def test_auxiliary_records_stay_in_their_table(self) -> None:
+        last = coff([Section(".text", b"\xc3")], [Symbol("_f", 1)])
+        place = last.index(b"_f\0") + 17
+        bad = last[:place] + b"\1" + last[place + 1 :]
+        with pytest.raises(ObjectError, match=r"a\.obj: auxiliary record"):
+            read(bad, last)
+
+    @pytest.mark.parametrize("count", [0, 1 << 20])
+    def test_the_long_relocation_count_is_checked(self, count: int) -> None:
+        flags = TEXT | 0x1000000
+        whole = coff([Section(".text", bytes(8), flags, relocs=[(4, DIR32, "_v")])], [])
+        bad = bytearray(whole)
+        bad[20 + 32 : 20 + 34] = b"\xff\xff"
+        first = struct.unpack_from("<I", whole, 20 + 24)[0]
+        bad[first : first + 4] = struct.pack("<I", count)
+        with pytest.raises(ObjectError, match="relocations outside the file"):
+            read(bytes(bad))
+        bad[20 + 24 : 20 + 28] = struct.pack("<I", len(whole) - 4)
+        with pytest.raises(ObjectError, match="relocations outside the file"):
+            read(bytes(bad), whole)
+
 
 class TestLink:
     def test_functions_follow_the_objects_and_their_alignment(self) -> None:
@@ -255,6 +284,24 @@ class TestLink:
         assert found["_a"] == found["_b"] == 0x401010
         found = placed(LinkModel(tables), tables, ".text", 0x401000)
         assert found["_b"] == 0x401020
+
+    def test_a_function_that_folds_twice_has_an_address(self) -> None:
+        call, plain = b"\xe8\0\0\0\0\xc3", b"\x33\xc0\xc3"
+        # _d folds into _c at once; _c and _b are equal only when _y has folded into _x.
+        code = {
+            "_b": function("_b", call, (1, REL32, "_x")),
+            "_c": function("_c", call, (1, REL32, "_y")),
+            "_d": function("_d", call, (1, REL32, "_y")),
+            "_x": function("_x", plain),
+            "_y": function("_y", plain),
+        }
+        calls = [(5 * i + 1, REL32, name) for i, name in enumerate(code)]
+        main = function("_main", b"\xe8\0\0\0\0" * len(code), *calls)
+        names = ["_main", *code]
+        symbols = [Symbol(name, i, function=True) for i, name in enumerate(names, 1)]
+        tables = read(coff([main, *code.values()], symbols))
+        found = placed(LinkModel(tables, opt_ref=True), tables, ".text", 0x401000)
+        assert found["_b"] == found["_c"] == found["_d"]
 
     def test_functions_that_differ_in_an_operand_do_not_fold(self) -> None:
         load = b"\xa1\0\0\0\0\xc3"

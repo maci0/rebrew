@@ -128,16 +128,32 @@ class Plan:
     # -- variables
 
     def _pair_variables(self) -> None:
-        """Join the storages of all targets by name; a repeated static name counts up."""
-        by_name: dict[tuple[str, int], Variable] = {}
+        """Join the storages of all targets by name.
+
+        Static variables of one name are told apart by their object. Without an object nothing
+        says which ones belong together, so each target has its own.
+        """
+        repeated = {
+            name
+            for target in self.targets.values()
+            for name, count in Counter(s.name for s in target.native.storages).items()
+            if count > 1
+        }
+        by_name: dict[tuple[str, str, int], Variable] = {}
         for name, target in self.targets.items():
-            seen: Counter[str] = Counter()
+            evidence = target.native.evidence
+            seen: Counter[tuple[str, str]] = Counter()
             for storage in target.native.storages:
                 if storage.literal:
                     continue
-                key = (storage.name, seen[storage.name])
-                seen[storage.name] += 1
-                entry = by_name.setdefault(key, Variable(storage.name, {}))
+                place = ""
+                if storage.name in repeated:
+                    place = f"target {name}"
+                    if storage.item >= 0:
+                        place = evidence.model.tables.paths[evidence.object_of(storage.item)]
+                key = (storage.name, place)
+                entry = by_name.setdefault((*key, seen[key]), Variable(storage.name, {}))
+                seen[key] += 1
                 entry.storage[name] = storage
         self.variables = list(by_name.values())
 
@@ -145,15 +161,21 @@ class Plan:
         """Keep the units every target allows; take the one with the most users of several."""
         rank = {name: index for index, name in enumerate(self.names)}
         self.by_unit: dict[str, list[Variable]] = defaultdict(list)
+        #: Variables no unit suits in all targets, with the units of each target.
+        self.split: list[tuple[Variable, dict[str, set[str]]]] = []
         for variable in self.variables:
             allowed: set[str] | None = None
+            by_target: dict[str, set[str]] = {}
             votes: Counter[str] = Counter()
             for name, storage in variable.storage.items():
                 target = self.targets[name]
                 low, high = target.owners.range[storage.va]
                 here = {target.units[index].name for index in range(low, high + 1)} - {""}
+                by_target[name] = here
                 allowed = here if not allowed or not allowed & here else allowed & here
                 votes.update(target.units[target.owners.unit_of(u)].name for u in storage.users)
+            if not set.intersection(*by_target.values()) and all(by_target.values()):
+                self.split.append((variable, by_target))
             variable.units = allowed or set()
             if variable.units:
                 present = {
@@ -441,6 +463,16 @@ class Plan:
                     ],
                 }
                 for name, target in self.targets.items()
+            ],
+            "without_common_unit": [
+                {
+                    "name": c_name_from_symbol(variable.name),
+                    "unit": variable.unit,
+                    "units": {
+                        name: sorted(units, key=self.names.index) for name, units in places.items()
+                    },
+                }
+                for variable, places in self.split
             ],
             "counts": {kind: dict(sorted(count.items())) for kind, count in sorted(counts.items())},
             "units": self.units,

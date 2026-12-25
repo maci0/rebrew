@@ -144,11 +144,14 @@ class NativeUnits:
 
     def _from_libraries(self, storages: list[Storage]) -> set[int]:
         """Addresses of variables that library objects define; those stand behind the project's."""
-        outside = set(self.evidence.outside_symbols().values())
+        own = {row.va for row in self.evidence.variables if row.file.lower().endswith(".c")}
+        outside = set(self.evidence.outside_symbols().values()) - own
         found = {s.va for s in storages if s.item < 0 and s.va in outside}
         for place in range(RDATA, COMMON + 1):
             region = [s for s in reversed(storages) if s.place == place]
-            tail = {s.va for s in itertools.takewhile(lambda s: s.item < 0, region)}
+            tail = {
+                s.va for s in itertools.takewhile(lambda s: s.item < 0 and s.va not in own, region)
+            }
             if tail & outside:
                 found |= tail
         return found
