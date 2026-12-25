@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
+- **Breaking:** `DISPATCH_SCHEMA_SHA256` (`rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`) moved to `fa9b79893b8dc18cf3012e4f15d3ce4cef09a48193abf7cdf6c5eea9ddceb91b`: `VerifyRow` has the graded fields.
+- **Fix:** `verify --instructions` no longer writes its instruction listings into the saved baseline.
+
 ## [6.187.0] - 2026-12-25
 
 - **Breaking:** removed unused module-level re-exported import `rebrew.verify.operand_placement.object_function` (import it directly from `rebrew.object_evidence`).
@@ -27,9 +31,6 @@
 - **Fix:** `source binding rebind` refuses a caller's differing prototype only when the call layout differs: argument count, convention, or a floating, 64-bit, by-value or typedef type. It refused `int` or `short` where the definition takes a pointer and asked for a rename.
 - **Fix:** `source binding rebind` finds the target's definition in a file that has its own `#line` directives, also when every body is spelled the same. The preprocessor counted lines from these directives, so the mapped line was not a definition. `source check-symbol-rewrites` reads the same line numbers.
 - **Fix:** Verification evidence of a target with several `defines` stays current after a metadata write. The defines were joined with NUL, which the metadata writer strips, so the stored value never matched the recomputed one and valid verdicts (linked EXACT included) read as stale. They are now joined with a newline; such targets need one new measurement.
-- **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
-- **Breaking:** `DISPATCH_SCHEMA_SHA256` (`rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`) moved to `fa9b79893b8dc18cf3012e4f15d3ce4cef09a48193abf7cdf6c5eea9ddceb91b`: `VerifyRow` has the graded fields.
-- **Fix:** `verify --instructions` no longer writes its instruction listings into the saved baseline.
 - **Fix:** `verify` and `test --all` compile a file once alone when its object from a shared compiler run does not match, and take the verdict from that object. VC6 can emit other code for a file there than alone (`fild` and `fdivp` for `fidiv`). The cache keeps the two objects apart, and other commands read single-file objects only. Run `rebrew verify --no-cache` once to replace saved verdicts.
 - **Breaking:** `rebrew.compiler.cache.CACHE_SCHEMA_VERSION` is 24. The compile cache starts empty after the upgrade, since old entries do not say whether they come from a shared compiler run.
 - **Fix:** CI installs its compilers again: `libc6-dev` is pinned at 2.39-0ubuntu8.14. Ubuntu noble dropped 2.39-0ubuntu8.13 from its archive.
