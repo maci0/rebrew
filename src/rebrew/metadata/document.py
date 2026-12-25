@@ -1030,6 +1030,7 @@ def _load_metadata_doc_in_scope(
         pop_metadata_doc_cache(cache, path)
         raise
     if not current_fp:
+        metadata_format(path)
         pop_metadata_doc_cache(cache, path)
         return {}
     # Stat cannot tell a same-size, mtime-restoring rewrite of an aged file

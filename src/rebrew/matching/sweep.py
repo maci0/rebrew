@@ -1015,7 +1015,7 @@ def run_single_toolchain_flag_sweep(
     )
     # Catalog + IAT region are constant across toolchains: compute once instead
     # of letting flag_sweep rebuild them on every toolchain iteration.
-    if toolchains:
+    if toolchains and hasattr(p.cfg, "reversed_dir"):
         from rebrew.compare.coff_reloc import build_name_to_va
 
         name_to_va: dict[str, int] | None = build_name_to_va(p.cfg)

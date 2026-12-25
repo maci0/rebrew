@@ -3686,7 +3686,9 @@ def _fast_dispatch(argv: list[str]) -> bool:
     rest = argv[1:]
 
     if cmd == "schema" and not rest:
-        return _fast_schema_json()
+        if _fast_schema_json():
+            sys.exit(0)
+        return False
 
     if cmd == "status":
         json_output = False
