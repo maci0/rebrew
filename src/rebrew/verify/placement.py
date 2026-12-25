@@ -5,8 +5,12 @@ the image's objects in link order from its .data base. Compare addresses for
 symbols present in both the build and the selected module's data metadata. Differences can indicate changes in object order or
 in a translation unit's layout.
 
+``--operands`` checks the matched functions instead: whether each data operand
+reaches the target's variable in the link (:mod:`rebrew.verify.operand_placement`).
+
 Usage:
     rebrew build check-data-placement [--data-metadata rebrew-data.toml] [--json]
+    rebrew build check-data-placement --operands [--built IMAGE] [--json]
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ lazy from rebrew.data.layout import built_data_va, built_data_vas_from_map
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.utils import numpy_module
+lazy from rebrew.verify.operand_placement import operand_report
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -41,6 +46,8 @@ _EPILOG = (
     "  rebrew build check-data-placement --cut 0x100273e0\n\n"
     "  # Machine-readable result\n"
     "  rebrew build check-data-placement --target win16 --json\n\n"
+    "  # Find matched code that reads other data in the link than in the target\n"
+    "  rebrew build check-data-placement --operands --built build/game.exe\n\n"
     "  # JSON rows limited to symbol and delta\n"
     "  rebrew build check-data-placement --json --fields symbol,delta\n"
 )
@@ -130,9 +137,16 @@ def main(
         "--built",
         help=BUILT_IMAGE_HELP,
     ),
-    limit: int = typer.Option(15, "--limit", help="Max misplaced symbols to print (0 = none)"),
+    operands: bool = typer.Option(
+        False,
+        "--operands",
+        help="Check where matched functions reach data in the link. Excludes --cut and --fields.",
+    ),
+    limit: int = typer.Option(
+        15, "--limit", help="Max misplaced symbols or operand findings to print (0 = none)"
+    ),
     offset: int = typer.Option(
-        0, "--offset", help="Skip this many misplaced symbols before listing"
+        0, "--offset", help="Skip this many misplaced symbols or operand findings before listing"
     ),
     cut: str | None = typer.Option(
         None, "--cut", help="VA of a .data cut. Score size shifts of the bytes after it"
@@ -153,6 +167,8 @@ def main(
     )
     limit = require_non_negative(limit, "--limit", json_mode=json_output)
     offset = require_non_negative(offset, "--offset", json_mode=json_output)
+    if operands and (cut is not None or fields is not None):
+        error_exit("--operands cannot be combined with --cut or --fields", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
     root = Path(cfg.root)
     if data_metadata is None:
@@ -171,6 +187,9 @@ def main(
             f"{dll} not found — build the project first (or pass --built <path>)",
             json_mode=json_output,
         )
+    if operands:
+        _check_operands(cfg, dll, metadata, offset, limit, json_output)
+        return
     from rebrew.data.layout import data_symbols, link_objects, obj_data_symbol_offsets
 
     expected = data_symbols(metadata, module=getattr(cfg, "module", None))
@@ -317,6 +336,56 @@ def main(
                     f"mean delta {stats['mean_delta']:+.2f}B"
                 )
     if bad:
+        raise typer.Exit(code=EXIT_MISMATCH)
+
+
+def _check_operands(
+    cfg: Any, dll: Path, metadata: Path, offset: int, limit: int, json_output: bool
+) -> None:
+    """Print the operand findings of *dll*. Exit 1 when one is not accepted."""
+    try:
+        report = operand_report(cfg, dll, metadata)
+    except (RuntimeError, OSError, ValueError) as exc:
+        error_exit(f"cannot compare operands: {exc}", json_mode=json_output)
+    findings = report["findings"]
+    total = len(findings)
+    shown = findings[offset : offset + limit]
+    if json_output:
+        json_print(
+            {
+                **report,
+                "findings": shown,
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "truncated": total > offset + limit,
+            }
+        )
+    else:
+        console.print(
+            f"functions: {report['functions']}  operands: {report['operands']}  "
+            f"variables: {report['variables']}  findings: {total}  "
+            f"accepted: {len(report['accepted'])}"
+        )
+        for reason, count in report["skipped"].items():
+            console.print(f"  [dim]skipped {count}: {reason}[/dim]")
+        for finding in shown:
+            console.print(
+                f"  {finding['kind']:9} {untrusted_ident(finding['symbol'])} for "
+                f"{untrusted_ident(finding['variable'])} at {finding['variable_va']}"
+            )
+            for row in finding["operands"]:
+                console.print(
+                    f"    {untrusted_ident(row['function'])}+0x{row['offset']:x}  "
+                    f"{row['instruction']}  exp {row['expected']}  our {row['actual']}",
+                    markup=False,
+                )
+        for entry in report["unused_accepted"]:
+            console.print(
+                f"  accepted entry without a finding: {untrusted_ident(entry['symbol'])} for "
+                f"{untrusted_ident(entry['variable'])}"
+            )
+    if total:
         raise typer.Exit(code=EXIT_MISMATCH)
 
 

@@ -154,6 +154,12 @@ source_ext = ".c"
 # [targets.game.crt_sources]
 # MSVCRT = "references/vc98/crt/src"
 
+# Reviewed findings of `rebrew build check-data-placement --operands`.
+# [[targets.game.accepted_operands]]
+# symbol = "_kind_names"
+# variable = "str_status_format"
+# reason = "The original reads one entry past its table."
+
 # `rebrew build layout --layout-config` prints the standalone layout document
 # for layout/game/rebrew-layout.toml.
 
