@@ -1,9 +1,14 @@
 ## [Unreleased]
 
 - **Feature:** `rebrew layout` rebuilds the native layout of an MSVC 6 image. `layout predict` models where CL and LINK place every function, variable and literal and lists each contradiction with the target; it never links. `layout check` does the same for single sources or objects. `layout solve` plans the edits (merge, move, define, order, rename) that lead to the native layout, for several targets together. `layout apply` merges the files of one unit, moves its variables, compiles the result for every target and writes it only when no function loses its match.
+- **Changed:** `source rehome` writes the function rows and their assembly evidence in one transaction.
+
+## [6.188.0] - 2026-12-25
+
 - **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
 - **Breaking:** `DISPATCH_SCHEMA_SHA256` (`rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`) moved to `fa9b79893b8dc18cf3012e4f15d3ce4cef09a48193abf7cdf6c5eea9ddceb91b`: `VerifyRow` has the graded fields.
 - **Fix:** `verify --instructions` no longer writes its instruction listings into the saved baseline.
+- **Perf:** Build freshness, compiler host, and metadata restore: memoize cleared makefile depths in `_probe_expansion` (preventing exponential re-reads on diamond include DAGs) and switch to bounded `resolved_path`, precompile `_TREE_REMAP_PATTERNS` in `compiler.host.remap_image_path`, deduplicate post-compile `_staged_cache_key` lookups by `(name, own_cflags)` in batch publish, and hoist `sorted(verified)` plus an `O(1)` sibling set in `restore_metadata_database`.
 
 ## [6.187.0] - 2026-12-25
 
