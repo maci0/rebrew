@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+## [6.190.0] - 2026-12-25
+
+- **Docs:** Listed `layout/` in `docs/ARCHITECTURE.md` and documented `rebrew verify --json --graded` and `rebrew test --all --json --graded` in `rebrew-workflow`.
+- **Tests:** Mocked `unshare_image_id` in `test_missing_image_does_not_probe_unshare` and skipped `test_every_image_spec_has_dockerfile_in_checkout` when the sibling `recompile-toolchains` checkout does not match the vendored release hash.
+
 ## [6.189.0] - 2026-12-25
 
 - **Feature:** `rebrew layout` rebuilds the native layout of an MSVC 6 image. `layout predict` models where CL and LINK place every function, variable and literal and lists each contradiction with the target; it never links. `layout check` does the same for single sources or objects. `layout solve` plans the edits (merge, move, define, order, rename) that lead to the native layout, for several targets together. `layout apply` merges the files of one unit, several or all, moves their variables, compiles the result for every target and leaves out every unit in which a function loses its match or whose names would not link.
