@@ -6,6 +6,7 @@ lazy from collections.abc import Generator
 lazy from pathlib import Path
 
 import pytest
+from tree_snapshot import snapshot_with_stat
 
 from rebrew.metadata.data import (
     get_data_entry,
@@ -77,23 +78,22 @@ class TestDataPatch:
     def test_rejected_batch_preserves_all_store_bytes(  # type: ignore[misc]
         self, tmp_path: Path, updates: list[dict[str, Any]], dry_run: bool
     ) -> None:
-        path = _measured(tmp_path)
-        before = path.read_bytes(), path.stat()
+        _measured(tmp_path)
+        before = snapshot_with_stat(tmp_path)
         with pytest.raises(ValueError):
             patch_data_fields_batch(tmp_path, updates, dry_run=dry_run)
-        assert path.read_bytes() == before[0]
-        assert path.stat() == before[1]
+        assert snapshot_with_stat(tmp_path) == before
 
     def test_stale_digest_refuses_every_field(self, tmp_path: Path) -> None:
-        path = _measured(tmp_path)
+        _measured(tmp_path)
         preview = patch_data_fields_batch(tmp_path, [_update(type="int")], dry_run=True)
         patch_data_fields_batch(tmp_path, [_update(note="other writer")])
-        before = path.read_bytes(), path.stat()
+        before = snapshot_with_stat(tmp_path)
         with pytest.raises(ValueError, match="changed since preview"):
             patch_data_fields_batch(
                 tmp_path, [_update(type="int")], expected_digest=preview["input_digest"]
             )
-        assert (path.read_bytes(), path.stat()) == before
+        assert snapshot_with_stat(tmp_path) == before
 
     def test_rechecks_digest_under_lock(self, tmp_path: Path) -> None:
         from contextlib import contextmanager
@@ -143,13 +143,13 @@ class TestDataPatch:
         assert row["verification"] == evidence
 
     def test_note_and_noop_preserve_verdict(self, tmp_path: Path) -> None:
-        path = _measured(tmp_path)
+        _measured(tmp_path)
         patch_data_fields_batch(tmp_path, [_update(size=4, note="checked")])
         assert get_data_entry(tmp_path, 0x401000, "GAME")["status"] == "EXACT"
-        before = path.read_bytes(), path.stat()
+        before = snapshot_with_stat(tmp_path)
         report = patch_data_fields_batch(tmp_path, [_update(size=4, note="checked")])
         assert report["changed"] == 0
-        assert (path.read_bytes(), path.stat()) == before
+        assert snapshot_with_stat(tmp_path) == before
 
     def test_malformed_store_preview_creates_no_sidecar(self, tmp_path: Path) -> None:
         path = tmp_path / "rebrew-data.toml"
