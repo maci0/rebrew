@@ -9,6 +9,7 @@ import pytest
 from bin_util import make_coff_obj, make_lib_archive, make_pe
 from cli_json import cli_payload
 from source_util import write_source
+from tree_snapshot import snapshot_with_stat
 from typer.testing import CliRunner
 
 CODE = bytes(range(1, 41))  # 40 distinct bytes; same in lib and target
@@ -389,15 +390,14 @@ class TestLibMatch:
         (tmp_path / "reversed").mkdir()
         _mock_cfg(tmp_path, pe, monkeypatch)
         update_field(tmp_path, 0x401000, "size", len(body), module="SERVER")
-        metadata = tmp_path / "rebrew-functions.toml"
-        before = metadata.read_bytes(), metadata.stat()
+        before = snapshot_with_stat(tmp_path)
         result = CliRunner().invoke(app, ["--lib", str(lib), "--va", "0x401000", "--json"])
         assert result.exit_code == 1, result.output
         report = cli_payload(result)
         assert report["library"] is True
         assert report["symbol"] == (None if ambiguous else "_one")
         assert len(report["candidates"]) == (2 if ambiguous else 1)
-        assert (metadata.read_bytes(), metadata.stat()) == before
+        assert snapshot_with_stat(tmp_path) == before
 
     def test_va_short_library_function(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

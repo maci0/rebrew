@@ -5,6 +5,7 @@
 - **Breaking:** removed unused module-level re-exported imports `rebrew.source.rehome.is_library_header_name` and `rebrew.source.rehome.try_parse_int` (import them directly from `rebrew.utils`).
 - **Changed:** `source rehome SPEC…` writes the function rows and their assembly evidence in one transaction.
 - **Fix:** `source rehome` finds a function whose header a condition splits. It reported that the file does not define it.
+- **Perf:** Warm sandboxes of the `unshare` backend also serve a project below a folder named `work`, such as a GitHub Actions checkout. Every compile there started Wine anew: 2.3 s instead of 0.11 s. Files of different folders of a project share a sandbox.
 
 ## [6.188.0] - 2026-12-25
 

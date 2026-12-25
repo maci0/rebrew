@@ -2135,6 +2135,41 @@ def _run_on_pool(pool: _SessionPool, request: _SessionRequest) -> subprocess.Com
     return subprocess.CompletedProcess(["warm-session"], status, stdout, stderr)
 
 
+def _outer_mounts(mounts: list[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """The mounts without folders another one shows at the same path already.
+
+    Binds are recursive, so a source folder below the mounted project adds nothing; without it
+    the files of all folders share one sandbox.
+    """
+    resolved = dict.fromkeys((str(Path(source).resolve()), dest) for source, dest in mounts)
+    same = [Path(dest) for source, dest in resolved if source == dest]
+    moved = [Path(dest) for source, dest in resolved if source != dest]
+    outer = [
+        path
+        for path in same
+        if not any(path != other and path.is_relative_to(other) for other in same)
+        and not any(dest.is_relative_to(path) for dest in moved)
+    ]
+    return tuple(
+        (source, dest)
+        for source, dest in resolved
+        if source != dest
+        or not any(Path(dest) != path and Path(dest).is_relative_to(path) for path in outer)
+    )
+
+
+def _names_container_work(args: list[str], workdir: Path, mounts: list[tuple[str, str]]) -> bool:
+    """Whether an argument means the container's ``/work``, not a host folder of that name."""
+    known = {str(workdir), str(workdir.resolve()), *(dest for _source, dest in mounts)}
+    folders = sorted((p for p in known if not f"{p}/".startswith("/work/")), key=len, reverse=True)
+    for arg in args:
+        for folder in folders:
+            arg = arg.replace(folder, "")
+        if arg == "/work" or "/work/" in arg:
+            return True
+    return False
+
+
 def _try_run_in_warm_pool(
     pool: _SessionPool,
     image_id: str,
@@ -2153,7 +2188,7 @@ def _try_run_in_warm_pool(
         mount_root = str(workdir.resolve())
         req_cwd = str(project_cwd.resolve())
     else:
-        if any(a == "/work" or "/work/" in a for a in args):
+        if _names_container_work(args, workdir, mounts):
             return None
         pair = _pool_mount_root(workdir, mounts)
         if pair is None:
@@ -2166,7 +2201,7 @@ def _try_run_in_warm_pool(
         image_id,
         session_argv,
         mount_root,
-        tuple((str(Path(source).resolve()), target) for source, target in mounts),
+        _outer_mounts(mounts),
         tuple(sorted(env.items())),
     )
     request = _SessionRequest(key, entrypoint, tuple(args), req_cwd, timeout)
