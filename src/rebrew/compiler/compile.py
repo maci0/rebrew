@@ -2322,6 +2322,15 @@ def _cache_src_name(name: str) -> str:
     return "./" + name if name.startswith(("@", "-")) else name
 
 
+def _batch_key(key: str) -> str:
+    """Cache key of the object that a batch compile gave for the inputs of *key*.
+
+    VC6 can emit other code for a file in a batch than alone, so the two never
+    share an entry.
+    """
+    return hashlib.sha256(f"batch\0{key}".encode()).hexdigest()
+
+
 def _cache_key_for(
     cfg: ProjectConfig,
     spec: ToolchainSpec | None,
@@ -2334,15 +2343,14 @@ def _cache_key_for(
     *,
     image_id: str | None = None,
 ) -> str | None:
-    """Compile-cache key shared by single-file and batch compiles, or None.
+    """Compile-cache key of a single-file compile, or None.
 
     None means this compile has no immutable toolchain identity, so the
     caller must not read or write the cache.  That is a remote recompile
     (the service response carries no image id), an image whose admitted id
     is missing or malformed, a native binary that cannot be hashed, or no
     spec at all.  *image_id* is the id already admitted for this compile.
-    A batch-built object must hit on the next single-file lookup and vice
-    versa, so both paths pass the same admitted id.
+    A batch-built object goes under :func:`_batch_key` of this key.
     """
     backend = (
         getattr(cfg, "execution_backend", "")
@@ -2440,6 +2448,7 @@ def compile_to_obj(
     | None = None,
     cache_source_dir: Path | None = None,
     extra_ro_mounts: list[Path] | None = None,
+    batch_objects: list[str] | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2510,6 +2519,8 @@ def compile_to_obj(
         extra_ro_mounts: Optional trusted host directories to bind-mount
             read-only at their same host paths when not already under
             ``cfg.root`` (e.g. a search-only GA precompiled header directory).
+        batch_objects: Accept a cached object of a batch compile and append its
+            path here. ``None`` compiles the file alone instead.
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2716,6 +2727,10 @@ def compile_to_obj(
     if cc is not None:
         cache_key = cache_key_now()
         cached_obj = cc.get(cache_key) if cache_key is not None else None
+        from_batch = False
+        if cached_obj is None and cache_key is not None and batch_objects is not None:
+            cached_obj = cc.get(_batch_key(cache_key))
+            from_batch = cached_obj is not None
         if cached_obj is not None:
             obj_file = workdir / obj_name
             try:
@@ -2729,6 +2744,8 @@ def compile_to_obj(
                 )
             if image_receipts is not None and admitted_image_id and backend == "unshare":
                 image_receipts.append(admitted_image_id)
+            if from_batch and batch_objects is not None:
+                batch_objects.append(str(obj_file))
             return str(obj_file), ""
 
     if recompile_url(cfg) is not None:
@@ -3645,7 +3662,9 @@ def precompile_batch(
                             cfile.suffix or ".c",
                             image_id=_admit_image(spec),
                         )
-                        if key is not None and cache.get(key) is not None:
+                        if key is not None and (
+                            cache.get(key) is not None or cache.get(_batch_key(key)) is not None
+                        ):
                             continue
                     except Exception as exc:
                         log.warning(
@@ -3955,9 +3974,9 @@ def precompile_batch(
                                 obj_bytes = lasting.read_bytes()
                             publish_obj_cache(
                                 cache,
-                                pre_key,
+                                _batch_key(pre_key),
                                 obj_bytes,
-                                fresh_key=fresh_key,
+                                fresh_key=_batch_key(fresh_key),
                             )
                             published_keys.add(pre_key)
             return group_out
@@ -4277,6 +4296,10 @@ def _extract_and_compare(
     return result
 
 
+#: Held while a file is compiled alone after a batch object did not match.
+_ALONE_LOCKS = tuple(threading.Lock() for _ in range(64))
+
+
 def compile_and_compare(
     cfg: ProjectConfig,
     source_path: str | Path,
@@ -4294,6 +4317,7 @@ def compile_and_compare(
     _precompiled_obj: str | None = None,
     _precompiled_image: str = "",
     image_receipts: list[str] | None = None,
+    _accept_batch: bool = True,
 ) -> CompareResult:
     """Compile source, extract an object symbol, and compare against target bytes.
 
@@ -4302,6 +4326,10 @@ def compile_and_compare(
 
     Returns a :class:`CompareResult` dataclass.  Use :func:`classify_compare_result`
     if you already have raw ``(matched, msg, obj_bytes, reloc_offsets)`` values.
+
+    VC6 can emit other code for a file in a batch than alone. An object from a
+    batch, handed in or cached, therefore decides a match only. For anything
+    else the file is compiled alone, and that object gives the result.
 
     Args:
         cfg: ProjectConfig with compiler settings.
@@ -4331,6 +4359,8 @@ def compile_and_compare(
             the object (only when both are set); empty for untracked builds.
         image_receipts: Optional sink for the actual image ID of the compile
             producing the selected object.
+        _accept_batch: False ignores cached batch objects and takes
+            ``_precompiled_obj`` as an object of the file compiled alone.
 
     Returns:
         :class:`CompareResult` with status, metrics, and byte data.  A failed
@@ -4354,6 +4384,8 @@ def compile_and_compare(
     workdir: Path | None = None
     backend_errors: list[RebrewError] = []
     remote_compiles: list[dict[str, Any]] = []
+    batch_objects: list[str] = []
+    receipts_before = len(image_receipts) if image_receipts is not None else 0
     try:
         if is_delphi(cfg, toolchain):
             # DCC links the whole program; the verdict compares the function's NE span.
@@ -4416,6 +4448,8 @@ def compile_and_compare(
             # Batch precompile already produced the .obj; skip the
             # mkdir/rmtree tax that dominated verify after ADR-021 batching.
             obj_path, err = _precompiled_obj, ""
+            if _accept_batch:
+                batch_objects.append(obj_path)
             if image_receipts is not None and _precompiled_image:
                 image_receipts.append(_precompiled_image)
         else:
@@ -4441,6 +4475,7 @@ def compile_and_compare(
                 extra_include_dirs=extra_include_dirs,
                 backend_errors=backend_errors,
                 remote_compiles=remote_compiles,
+                batch_objects=batch_objects if _accept_batch else None,
                 **options,
             )
         if obj_path is None:
@@ -4456,27 +4491,56 @@ def compile_and_compare(
             )
 
         try:
-            return _pin(
-                _extract_and_compare(
-                    obj_path,
-                    symbol,
-                    target_bytes,
-                    name_to_va=name_to_va,
-                    section_va=section_va,
-                    check_known_bindings=getattr(cfg, "check_known_bindings", False),
-                    iat_region=build_iat_region(cfg),
-                    cfg=cfg,
-                    toolchain=toolchain,
-                )
+            result = _extract_and_compare(
+                obj_path,
+                symbol,
+                target_bytes,
+                name_to_va=name_to_va,
+                section_va=section_va,
+                check_known_bindings=getattr(cfg, "check_known_bindings", False),
+                iat_region=build_iat_region(cfg),
+                cfg=cfg,
+                toolchain=toolchain,
             )
         except (ValueError, OSError) as exc:
             # Post-compile object extraction/compare failure - the source
             # compiled fine, so this is NOT a COMPILE_ERROR.  Label the
             # stage so downstream (todo, verify, GA) does not blame the
             # .c file for a malformed .obj / toolchain issue.
-            return _pin(
-                classify_compare_result(False, f"EXTRACT_ERROR: {exc}", target_bytes, None, None)
+            result = classify_compare_result(
+                False, f"EXTRACT_ERROR: {exc}", target_bytes, None, None
             )
+        if result.matched or not batch_objects:
+            return _pin(result)
+        if image_receipts is not None:
+            del image_receipts[receipts_before:]
+        # Functions of one file wait here, so that one compile serves them all.
+        lock = _ALONE_LOCKS[hash((str(source_path), *cflags_list)) % len(_ALONE_LOCKS)]
+        with lock:
+            alone = compile_and_compare(
+                cfg,
+                source_path,
+                symbol,
+                target_bytes,
+                cflags_list,
+                cache=cache,
+                use_cache=use_cache,
+                name_to_va=name_to_va,
+                section_va=section_va,
+                toolchain=toolchain,
+                context=context,
+                extra_include_dirs=extra_include_dirs,
+                image_receipts=image_receipts,
+                _accept_batch=False,
+            )
+        if alone.obj_bytes and alone.obj_bytes != result.obj_bytes:
+            logging.getLogger(__name__).warning(
+                "%s in %s: a batch compile gave other code than a compile of the file alone; "
+                "using the latter",
+                symbol,
+                Path(source_path).name,
+            )
+        return alone
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
         # The compile could not run: no verdict on the source (see _not_run).
         not_run = ToolchainError(

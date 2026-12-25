@@ -1849,6 +1849,101 @@ class TestIncrementalVerify:
         assert full_run.exit_code == 0, full_run.output
         assert sorted(calls) == [0x10001000, 0x10002000]
 
+    @pytest.mark.parametrize("jobs", [1, 3])
+    def test_batch_mismatch_is_compiled_alone_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        jobs: int,
+    ) -> None:
+        """CL can emit other code for a file in a batch; the single compile decides."""
+        from bin_util import make_coff_obj, make_pe
+
+        from rebrew.compiler.cache import get_project_cache
+        from rebrew.compiler.compile import compile_to_obj
+        from rebrew.compiler.overrides import resolve_compile_overrides
+        from rebrew.verify.cli import run_verification
+
+        right = bytes.fromhex("b8010000004048c3")
+        wrong = bytes.fromhex("33c04040484048c3")
+
+        def built(code: bytes, name: str) -> bytes:
+            return make_coff_obj(
+                code + code, func_symbol=f"_{name}", extra_funcs=[(f"_{name}2", len(code))]
+            )
+
+        cfg = dataclasses.replace(
+            _make_cfg(tmp_path), compiler_profile="msvc-6.0-sp5-pp", module="SERVER"
+        )
+        cfg.target_binary.write_bytes(make_pe(right * 6))
+        names = ("odd", "good", "edited")
+        for name in names:
+            (cfg.reversed_dir / f"{name}.c").write_text(f"int {name}(void);\n", encoding="utf-8")
+        batches: list[list[str]] = []
+        alone: list[str] = []
+
+        def batch(_spec: Any, sources: list[str], _flags: Any, workdir: Path, *_a: Any, **_k: Any):
+            batches.append(sources)
+            out = {}
+            for source in sources:
+                name = Path(source).stem
+                path = workdir / f"{name}.obj"
+                path.write_bytes(built(right if name == "good" else wrong, name))
+                out[source] = str(path)
+            return out, ""
+
+        def single(_spec: Any, args: list[str], *, workdir: Path, **_k: Any) -> SimpleNamespace:
+            name = next(Path(arg).stem for arg in args if arg.endswith(".c"))
+            alone.append(name)
+            code = wrong if name == "edited" else right
+            (workdir / f"{name}.obj").write_bytes(built(code, name))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", batch)
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", single)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _IMAGE_ID
+        )
+        monkeypatch.setattr("rebrew.verify.hash.current_compiler_image", lambda *_: _IMAGE_ID)
+
+        def verdicts() -> dict[str, bool]:
+            entries = [
+                SourceBinding(
+                    va=0x401000 + 8 * i,
+                    name=name,
+                    symbol=f"_{name}",
+                    filepath=f"{name.removesuffix('2')}.c",
+                    size=8,
+                    cflags="",
+                    module="SERVER",
+                    kind="FUNCTION",
+                    status="RELOC",
+                )
+                for i, name in enumerate(n + suffix for n in names for suffix in ("", "2"))
+            ]
+            rows = run_verification(entries, cfg, jobs, 6, 0, json_output=True, name_to_va={})[3]
+            return {row["name"]: row["passed"] for row in rows}
+
+        expected = {n + suffix: n != "edited" for n in names for suffix in ("", "2")}
+        assert verdicts() == expected
+        assert [sorted(sources) for sources in batches] == [["edited.c", "good.c", "odd.c"]]
+        assert sorted(alone) == ["edited", "odd"]
+        warned = sorted(r.message.split(":")[0] for r in caplog.records if "batch" in r.message)
+        assert warned == ["_odd in odd.c", "_odd2 in odd.c"]
+        # Cached objects say where they come from, so nothing is compiled again.
+        assert get_project_cache(cfg).count == 5
+        assert verdicts() == expected
+        assert (len(batches), len(alone)) == (1, 2)
+        # Without a verdict nothing vouches for a batch object.
+        _, flags = resolve_compile_overrides(cfg, cfg.reversed_dir, "", "", "SERVER")
+        for name, compiled in (("odd", 2), ("good", 3), ("good", 3)):
+            obj, error = compile_to_obj(cfg, cfg.reversed_dir / f"{name}.c", flags, tmp_path)
+            assert obj is not None, error
+            assert Path(obj).read_bytes() == built(right, name)
+            assert len(alone) == compiled
+
     def test_banded_run_verifies_every_entry_once(self, tmp_path: Path, monkeypatch) -> None:
         """Banded ``run_verification`` must verify each entry exactly once.
 
