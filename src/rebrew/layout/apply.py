@@ -7,13 +7,13 @@ without a decision.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import struct
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from functools import partial
 from pathlib import Path, PurePosixPath
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from typing import Any
@@ -69,6 +69,9 @@ def include_folders(configs: Iterable[ProjectConfig], sources: Iterable[Path]) -
     return list(found)
 
 
+_CODE_INCLUDE = re.compile(
+    rb'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+\.c)"', re.MULTILINE | re.IGNORECASE
+)
 _DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*\n", re.MULTILINE)
 _EMPTY_CONDITION = re.compile(
     rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b[^\n]*\n\s*#[ \t]*endif\b[^\n]*\n", re.MULTILINE
@@ -192,7 +195,7 @@ class Applier:
             variables=definitions,
         )
         result = Change(path, {path: merge.run()}, [], variables)
-        result.notes = sorted(merge.notes)
+        result.notes = list(merge.notes)
         result.bodies = merge.lost
         taken: dict[str, set[str]] = defaultdict(set)
         for function in functions:
@@ -206,10 +209,28 @@ class Applier:
         for file in dict.fromkeys((*taken, *gone)):
             if file == path:
                 continue
+            if users := self.included.get(file):
+                text = f"stays as it is, included by {', '.join(users)}"
+                result.notes.append(Note("include", file, text))
+                continue
             others = self._functions[file].keys() - taken[file]
             merged = file in taken and not others
             result.files[file] = None if merged else self._without(file, taken[file], gone[file])
+        result.notes.sort()
         return result
+
+    @functools.cached_property
+    def included(self) -> dict[str, list[str]]:
+        """C files that other sources include as code, with those sources."""
+        folders = {(self.root / file).parent for file in self._functions}
+        found: dict[str, list[str]] = {}
+        for source in sorted(path for folder in folders for path in folder.glob("*.[ch]")):
+            path = source.relative_to(self.root).as_posix()
+            for name in _CODE_INCLUDE.findall(source.read_bytes()):
+                spelled = f'"{name.decode(**_ENCODING)}"'
+                if file := self.reader.resolve(spelled, path):
+                    found.setdefault(file, []).append(path)
+        return found
 
     def _definitions(
         self, unit: str, files: Sequence[str]
@@ -227,7 +248,7 @@ class Applier:
                 if found:
                     items += found
                     moved.append((name, file))
-            value = partial(self._values, variable, section)
+            value = functools.partial(self._values, variable, section)
             kind = next((s.type for s in variable.storage.values() if s.type), "")
             sizes = {target: storage.size for target, storage in variable.storage.items()}
             result.append(Definition(name, section, tuple(items), value, kind, sizes))
@@ -244,7 +265,7 @@ class Applier:
                 words = {word for (word,) in struct.iter_unpack("<I", data[: len(data) & -4])}
                 if words & self._known_names(target).keys():
                     raise ValueError(f"it holds addresses, but its type is {kind}")
-            result[target] = initial_value(kind, data, partial(self._pointer, target))
+            result[target] = initial_value(kind, data, functools.partial(self._pointer, target))
         return result
 
     def _known_names(self, target: str) -> dict[int, str]:
@@ -458,30 +479,38 @@ class Applier:
         return counts
 
     def _move_rows(self, change: Change) -> dict[str, Any]:
-        functions = 0
-        for target, cfg in self.configs.items():
-            specs = [
+        specs = {
+            target: [
                 f"{places[target]:#x}={cfg.root / change.path}"
                 for _name, _file, places in change.moved
                 if target in places
             ]
-            if specs:
-                functions += len(rehome_functions(cfg, specs))
-        cfg = next(iter(self.configs.values()))
+            for target, cfg in self.configs.items()
+        }
         names = {(file, name) for name, file in change.variables}
         removed = {path for path, text in change.files.items() if text is None}
+        folder = next(iter(self.configs.values())).metadata_dir
         updates = [
             {
                 "module": module,
                 "va": va,
                 "fields": {"file": change.path, "moved_from": file},
-                "updated_by": "layout apply",
+                "updated_by": "rehome",
             }
-            for file, rows in sorted(data_file_index(cfg.metadata_dir, copy=False).items())
+            for file, rows in sorted(data_file_index(folder, copy=False).items())
             for module, va, row in rows
             if file in removed or (file, str(row.get("name") or "")) in names
         ]
-        data = set_data_fields_batch(cfg.metadata_dir, updates) if updates else 0
+        # Every target is checked before the first row is written.
+        for target, moves in specs.items():
+            if moves:
+                rehome_functions(self.configs[target], moves, dry_run=True)
+        data = set_data_fields_batch(folder, updates) if updates else 0
+        functions = sum(
+            len(rehome_functions(self.configs[target], moves))
+            for target, moves in specs.items()
+            if moves
+        )
         return {"function_rows": functions, "data_rows": data}
 
     def mentions(self, change: Change) -> list[str]:

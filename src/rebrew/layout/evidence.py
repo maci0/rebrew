@@ -93,6 +93,16 @@ class NativeImage:
         order = np.lexsort((near[hit], found[hit]))
         return found[hit][order], near[hit][order] + start
 
+    def wide_reads(self, addresses: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Find ``mov r32, [address]`` for any of *addresses*: ``(address, position)``."""
+        found, position = self.references(addresses)
+        code = self.memory
+        at = position - self.base
+        first, second, third = (code[np.maximum(at - back, 0)] for back in (1, 2, 3))
+        short = (first == 0xA1) & (second != 0x66)
+        long = (second == 0x8B) & (first & 0xC7 == 0x05) & (third != 0x66)
+        return found[short | long], position[short | long]
+
     def used_by(
         self, addresses: np.ndarray, functions: Sequence[NativeFunction]
     ) -> tuple[np.ndarray, np.ndarray]:

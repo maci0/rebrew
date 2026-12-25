@@ -270,6 +270,29 @@ class TestPlan:
         assert outputs != {b""}
 
 
+def test_only_the_defining_unit_reads_a_narrow_variable_as_32_bits() -> None:
+    def narrow(code: bytes, at: int, name: str) -> Section:
+        return function(f"_{name}", code, (at, DIR32, "_flag"))
+
+    wide, word = b"\x8b\x0d\0\0\0\0\xc3", b"\x66\x8b\x0d\0\0\0\0\xc3"
+    here = [narrow(wide, 2, "wide"), Section(".data", b"\1\0", DATA)]
+    names = [Symbol("_wide", 1, function=True), Symbol("_flag", 2)]
+    parts = {
+        "a.c.obj": coff(here, names),
+        "b.c.obj": coff([narrow(word, 3, "word")], [Symbol("_word", 1, function=True)]),
+        "c.c.obj": coff([narrow(wide, 2, "other")], [Symbol("_other", 1, function=True)]),
+    }
+    full = link(parts)
+    found = NativeUnits(evidence(full, parts), opt_ref=False)
+    flag = next(s for s in found.storages if s.name == "_flag")
+    assert [found.functions[index].name for index in flag.wide] == ["wide", "other"]
+    starts = [row.va for row in full.functions]
+    rows = [(row.file, row.va, row.va) for row in full.functions]
+    assert len(starts) == 3
+    _units, problems = found.listed_units(rows)
+    assert ["a.c, c.c read it as 32 bits" in problem for problem in problems] == [True]
+
+
 def test_references_find_every_position(native: Linked) -> None:
     places = {row.symbol: row.va for row in native.variables}
     address, position = native.image.references(np.array([places["_one_data0"]]))

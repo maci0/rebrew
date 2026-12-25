@@ -8,6 +8,7 @@ one of them changes in a way that keeps its code; every such place is noted.
 from __future__ import annotations
 
 import bisect
+import functools
 import itertools
 import re
 from collections import defaultdict
@@ -40,6 +41,8 @@ _VOLATILE = re.compile(r"\bvolatile\b")
 _BODY_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.MULTILINE)
 _ALIAS = re.compile(r"#\s*define\s+\w+\s+([A-Za-z_]\w*)\s*")
 _ALIKE = frozenset({"word", "pointer"})
+_FLOAT = re.compile(r"\b(?:float|double)\b")
+_FLOATS = re.compile(r"\b(?:float|double)\b([^;(){}]*)")
 _WORDS = frozenset(
     [
         "int",
@@ -313,8 +316,14 @@ def _assigned(node: Any) -> bool:
     )
 
 
-def _passes_differently(mine: Signature, other: Signature, given: int, *, used: bool) -> bool:
-    """Whether the call passes or returns a value in a way no cast of a value expresses."""
+def _passes_differently(
+    mine: Signature, other: Signature, floating: Sequence[bool], *, used: bool
+) -> bool:
+    """Whether the call passes or returns a value in a way no cast of a value expresses.
+
+    *floating* tells for each argument whether it can be a floating point value.
+    """
+    given = len(floating)
     returned = {register_class(mine.returns), register_class(other.returns)}
     if used and plain(mine.returns) != plain(other.returns) and not returned <= _ALIKE:
         return True
@@ -323,8 +332,13 @@ def _passes_differently(mine: Signature, other: Signature, given: int, *, used: 
         return True
     named = list(itertools.takewhile(lambda p: p != "...", mine.params))
     for index in range(given):
+        # Behind the named parameters a floating point value stays one.
         passed = {
-            register_class(params[index]) if index < len(params) else "word"
+            register_class(params[index])
+            if index < len(params)
+            else "double"
+            if floating[index]
+            else "word"
             for params in (named, fixed)
         }
         if len(passed) > 1 and not passed <= _ALIKE:
@@ -435,8 +449,10 @@ class _Rewriter:
         mine, others = clash
         used = node.parent.type != "expression_statement"
         arguments = node.child_by_field_name("arguments").named_children
-        given = sum(child.type != "comment" for child in arguments)
-        differs = [o for o in others if _passes_differently(mine, o, given, used=used)]
+        floating = [self._may_float(child) for child in arguments if child.type != "comment"]
+        differs = [o for o in others if _passes_differently(mine, o, floating, used=used)]
+        if _targets(self.known.get("name", self.known.alias(name, targets), targets)) < targets:
+            differs = []  # a cast needs a declaration in every target
         returns = any(plain(mine.returns) != plain(other.returns) for other in others)
         if differs:
             cast = self.known.cast(mine, name, targets)
@@ -446,6 +462,63 @@ class _Rewriter:
         elif used and returns and not _neutral(node):
             self.edits.append((node.start_byte, node.start_byte, f"(({mine.returns}) "))
             self.edits.append((node.end_byte, node.end_byte, ")"))
+
+    def _may_float(self, node: Any) -> bool:
+        """Whether an argument can be a floating point value."""
+        text = node.text.decode("utf-8", "surrogateescape")
+        inner = [child for child in node.named_children if child.type != "comment"]
+        first = node.children[0] if node.children else node
+        match node.type:
+            case "number_literal":
+                return "." in text
+            case "identifier":
+                return self._is_float(node, value=True)
+            case "field_expression":
+                return self._is_float(node.child_by_field_name("field"), value=True)
+            case "call_expression":
+                return self._is_float(node.child_by_field_name("function"), value=True)
+            case "cast_expression":
+                return bool(_FLOAT.fullmatch(text.partition(")")[0].strip("( ")))
+            case "subscript_expression":
+                return self._points_to_float(inner[0])
+            case "pointer_expression":
+                return first.type == "*" and self._points_to_float(inner[0])
+            case "conditional_expression":
+                return any(map(self._may_float, inner[1:]))
+            case "binary_expression":
+                calculates = node.children[1].type in {"+", "-", "*", "/"}
+                return calculates and any(map(self._may_float, inner))
+            case "unary_expression":
+                return first.type == "-" and self._may_float(inner[0])
+            case "parenthesized_expression" | "assignment_expression":
+                return bool(inner) and self._may_float(inner[0])
+        return False
+
+    def _points_to_float(self, node: Any) -> bool:
+        while node.type in {
+            "parenthesized_expression",
+            "binary_expression",
+            "subscript_expression",
+        }:
+            node = node.named_children[0]
+        if node.type == "cast_expression":
+            return bool(_FLOAT.match(node.text.decode("utf-8", "replace").strip("( ")))
+        field_name = node.child_by_field_name("field")
+        return self._is_float(field_name or node, value=False)
+
+    def _is_float(self, node: Any, *, value: bool) -> bool:
+        """Whether a name is a floating point *value*, or else an array or pointer of them."""
+        name = node.text.decode("utf-8", "surrogateescape")
+        if node.type == "field_identifier":
+            return name in self.known.float_fields()[value]
+        own = _float_names(self.item.text)
+        if any(name in names for names in own):
+            return name in own[value]
+        kinds = [
+            known.sig.returns if known.sig else known.type
+            for known in self.known.get("name", name, self.item.targets)
+        ]
+        return any((_FLOAT.fullmatch if value else _FLOAT.match)(plain(kind)) for kind in kinds)
 
     def _clash(
         self, name: str, called: str, targets: frozenset[str]
@@ -547,6 +620,19 @@ class Conditions:
 # names in force
 
 
+@functools.lru_cache(maxsize=4096)
+def _float_names(text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Names *text* declares as arrays or pointers of floating point values, and as values."""
+    names: tuple[set[str], set[str]] = (set(), set())
+    for match in _FLOATS.finditer(strip_comments(text)):
+        for declarator in re.sub(r"=[^,;]*", "", match[1]).split(","):
+            words = re.findall(r"\b[A-Za-z_]\w*", declarator)
+            if not words or (len(words) > 1 and "[" not in declarator):
+                break  # the next parameter
+            names["*" not in declarator and "[" not in declarator].add(words[0])
+    return frozenset(names[0]), frozenset(names[1])
+
+
 class _Known:
     """Names in force, each with the targets that see it."""
 
@@ -554,6 +640,20 @@ class _Known:
         self.table: dict[tuple[str, str], list[Item]] = defaultdict(list)
         #: Functions of system libraries that a file declares by hand.
         self.imports: set[str] = set()
+        self._fields: tuple[frozenset[str], frozenset[str]] | None = None
+
+    def float_fields(self) -> tuple[frozenset[str], frozenset[str]]:
+        """Fields of all structures that are arrays or pointers of floats, and float values."""
+        if self._fields is None:
+            found = [
+                _float_names(item.text)
+                for (space, _name), items in self.table.items()
+                if space == "type"
+                for item in items
+            ]
+            arrays, values = (frozenset[str]().union(*side) for side in zip(*found, strict=True))
+            self._fields = arrays, values
+        return self._fields
 
     def add(self, item: Item) -> None:
         self.table[item.space, item.name].append(item)

@@ -372,6 +372,8 @@ class _Reader:
                     item.text = words.lstrip().decode(**_ENCODING) + item.text
                     item.start -= len(words.lstrip())
                     item.top = min(item.top, item.start)
+                    if item.kind == "data" and words.lstrip().startswith(b"extern"):
+                        item.kind = "data" if "=" in item.text else "extern"
                 if item.sig and (word := _CONVENTION.search(item.text.partition(item.sig.name)[0])):
                     item.sig = replace(item.sig, convention=word[0])
             previous = item.start

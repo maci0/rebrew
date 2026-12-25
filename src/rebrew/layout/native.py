@@ -38,6 +38,9 @@ class Storage:
     type: str = ""
     item: int = UNKNOWN
     users: list[int] = field(default_factory=list)
+    #: Users that read a variable of one or two bytes as 32 bits. CL does so only where it knows
+    #: that the offset in the section is a multiple of four: in the file that defines it.
+    wide: list[int] = field(default_factory=list)
     pointed: bool = False
 
     @property
@@ -173,6 +176,20 @@ class NativeUnits:
             users[address].add(index)
         for va, found in users.items():
             by_address[va].users = sorted(found)
+        narrow = np.array(
+            [
+                s.va
+                for s in self.storages
+                if s.place in {DATA, BSS} and s.size in {1, 2} and s.va % 4 == 0 and not s.literal
+            ],
+            np.int64,
+        )
+        for address, position in zip(
+            *(column.tolist() for column in e.image.wide_reads(narrow)), strict=True
+        ):
+            index = bisect.bisect_right(self.addresses, position) - 1
+            if index in users[address] and index not in by_address[address].wide:
+                by_address[address].wide.append(index)
         for address in e.image.pointers(places)[0].tolist():
             by_address[address].pointed = True
 
@@ -317,6 +334,14 @@ class NativeUnits:
             end = last
         if end < len(self.functions):
             units.append(UnitRange("", end, len(self.functions)))
+        firsts = [unit.first for unit in units]
+        for storage in self.storages:
+            homes = {units[bisect.bisect_right(firsts, index) - 1].name for index in storage.wide}
+            if len(homes) > 1:
+                problems.append(
+                    f"{storage.name}: {', '.join(sorted(homes))} read it as 32 bits, which only "
+                    "the unit that defines it does"
+                )
         return units, problems
 
     def contradicted_starts(self, units: Sequence[UnitRange]) -> list[Start]:
@@ -382,7 +407,7 @@ class Owners:
         if not items:
             return
         last = len(self.units) - 1
-        users = {s.va: {self.unit_of(user) for user in s.users} for s in items}
+        users = {s.va: {self.unit_of(user) for user in s.wide or s.users} for s in items}
         key: dict[int, tuple[int, int]] = {}
         for s in items:
             if self._is_literal(s) and s.users:
