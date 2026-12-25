@@ -1,5 +1,6 @@
 """Retarget function and data rows to the source file that defines them now."""
 
+from dataclasses import dataclass
 lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -170,6 +171,15 @@ def _check_definition_ownership(
             )
 
 
+@dataclass(slots=True)
+class Rehoming:
+    """Checked moves of function rows of one target, not yet written."""
+
+    rows: list[dict[str, Any]]
+    updates: list[dict[str, Any]]
+    evidence: list[tuple[Path, Path, str, str]]
+
+
 def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> list[dict[str, Any]]:
     """Set each ``0xVA=PATH`` function row's ``file`` to PATH after checking PATH defines it.
 
@@ -184,13 +194,41 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     the file the row already names keeps the earlier stamp and writes no
     stamp of its own, so the token still names the true origin.
     """
+    plan = plan_rehoming(cfg, specs)
+    _follow_assembly_evidence(cfg, definitions=plan.evidence, dry_run=True)
+    if not dry_run:
+        write_rehomings(cfg, [plan])
+    return plan.rows
+
+
+def write_rehomings(
+    cfg: Any, plans: Sequence[Rehoming], data: Sequence[dict[str, Any]] = ()
+) -> int:
+    """Write checked moves of several targets, and *data* row updates, in one transaction.
+
+    Returns the number of data rows written.
+    """
+    from rebrew.metadata.data import set_data_fields_batch
+    from rebrew.metadata.functions import METADATA_FILENAME, record_function_rows
+    from rebrew.metadata.storage import metadata_write_lock
+
+    updates = [update for plan in plans for update in plan.updates]
+    with metadata_write_lock(cfg.metadata_dir, METADATA_FILENAME):
+        if updates:
+            record_function_rows(
+                cfg.metadata_dir, updates, overwrite_name=True, updated_by="rehome"
+            )
+        _follow_assembly_evidence(cfg, definitions=[m for plan in plans for m in plan.evidence])
+        return set_data_fields_batch(cfg.metadata_dir, list(data)) if data else 0
+
+
+def plan_rehoming(cfg: Any, specs: list[str]) -> Rehoming:
+    """Check the moves :func:`rehome_functions` describes without writing them.
+
+    Whether the assembly evidence can follow shows in the write.
+    """
     from rebrew.config import target_module
-    from rebrew.metadata.functions import (
-        identity_file,
-        load_metadata,
-        record_function_rows,
-        validate_identity_file,
-    )
+    from rebrew.metadata.functions import identity_file, load_metadata, validate_identity_file
     from rebrew.source.c_rename import redecorated_symbol
 
     module = target_module(cfg) or ""
@@ -268,11 +306,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
             }
         )
     _check_definition_ownership(cfg, updates, stored=stored)
-    _follow_assembly_evidence(cfg, definitions=evidence_moves, dry_run=True)
-    if not dry_run:
-        record_function_rows(metadata_dir, updates, overwrite_name=True, updated_by="rehome")
-        _follow_assembly_evidence(cfg, definitions=evidence_moves)
-    return rows
+    return Rehoming(rows, updates, evidence_moves)
 
 
 def retarget_file(

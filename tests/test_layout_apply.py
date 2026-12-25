@@ -17,6 +17,7 @@ from test_layout_compare import TWO, UNITS, load, plan, source
 import rebrew.layout.apply as apply_module
 from rebrew.layout.apply import Applier
 from rebrew.layout.project import Native
+from rebrew.metadata.coordinated import coordinated_inputs
 lazy from rebrew.config import ProjectConfig
 
 NAMES = [
@@ -24,6 +25,7 @@ NAMES = [
 ]
 #: The unit one.c has two files: the first reader stands alone.
 ALONE = NAMES[0]
+STORES = ("rebrew-functions.toml", "rebrew-data.toml")
 
 
 def text(names: list[str]) -> str:
@@ -60,6 +62,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
         replace(row, file="src/a.c" if row.symbol == ALONE else f"src/{row.file}")
         for row in native.functions
     ]
+    (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src/a.c").write_text(text([ALONE]), encoding="utf-8")
     (tmp_path / "src/one.c").write_text(text(NAMES[1:]), encoding="utf-8")
@@ -184,10 +187,30 @@ class TestWrite:
         def refuse(*_args: object, **_options: object) -> None:
             raise ValueError("no row")
 
-        monkeypatch.setattr(apply_module, "rehome_functions", refuse)
+        monkeypatch.setattr(apply_module, "plan_rehoming", refuse)
         with pytest.raises(ValueError, match="no row"):
             project.applier.write(change)
         assert {name: (project.root / name).read_bytes() for name in names} == before
+
+    def test_a_source_edited_in_the_meantime_stays(self, project: Project) -> None:
+        change = project.applier.change("one.c")
+        (project.root / "src/a.c").write_text("/* edited */\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="inputs changed"):
+            project.applier.write(change)
+        assert (project.root / "src/a.c").read_text(encoding="utf-8") == "/* edited */\n"
+
+    def test_no_row_moves_when_the_last_store_refuses(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_args: object, **_kwargs: object) -> int:
+            raise ValueError("no")
+
+        before = {store: project.rows(store) for store in STORES}
+        monkeypatch.setattr("rebrew.metadata.data.set_data_fields_batch", refuse)
+        with pytest.raises(ValueError, match="no"):
+            project.applier.write(project.applier.change("one.c"))
+        assert {store: project.rows(store) for store in STORES} == before
+        assert (project.root / "src/a.c").is_file()
 
     def test_a_new_file_goes_away_again(
         self, project: Project, monkeypatch: pytest.MonkeyPatch
@@ -195,6 +218,7 @@ class TestWrite:
         change = project.applier.change("one.c")
         change.path = "src/new/unit.c"
         change.files = {"src/new/unit.c": "int x;\n"}
+        change.inputs = coordinated_inputs(project.root, [project.root / change.path])
         with pytest.raises(ValueError, match="does not define"):
             project.applier.write(change)
         assert not (project.root / "src/new/unit.c").exists()

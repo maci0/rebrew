@@ -28,11 +28,12 @@ from rebrew.layout.merge import Definition, Function, Note, UnitMerge
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
-from rebrew.metadata.data import data_file_index, set_data_fields_batch
+from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
+from rebrew.metadata.data import data_file_index
 from rebrew.metadata.functions import load_metadata
 from rebrew.source.c_rename import c_name_from_symbol
-from rebrew.source.rehoming import rehome_functions
-from rebrew.utils import atomic_write_bytes, git_text
+from rebrew.source.rehoming import plan_rehoming, write_rehomings
+from rebrew.utils import git_text
 lazy from rebrew.layout.solve import Plan, Variable
 
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
@@ -94,6 +95,8 @@ class Change:
     notes: list[Note] = field(default_factory=list)
     #: Functions without a body for a target that has them.
     bodies: list[Function] = field(default_factory=list)
+    #: State of the files and the metadata the change was worked out from.
+    inputs: dict[str, str | None] = field(default_factory=dict)
 
 
 class Applier:
@@ -106,7 +109,8 @@ class Applier:
         self.plan = plan
         self.configs = dict(configs)
         self.natives = dict(natives)
-        self.root = next(iter(self.configs.values())).root.resolve()
+        self._first = next(iter(self.configs.values()))
+        self.root = self._first.root.resolve()
         self.defines = target_defines(self.configs)
         self.rows = self._load_rows()
         #: Targets of every function by file and name.
@@ -217,7 +221,11 @@ class Applier:
             merged = file in taken and not others
             result.files[file] = None if merged else self._without(file, taken[file], gone[file])
         result.notes.sort()
+        result.inputs = coordinated_inputs(self._first.metadata_dir, self._paths(result))
         return result
+
+    def _paths(self, change: Change) -> list[Path]:
+        return [self.root / path for path in change.files]
 
     @functools.cached_property
     def included(self) -> dict[str, list[str]]:
@@ -455,41 +463,27 @@ class Applier:
     # -- the write
 
     def write(self, change: Change) -> dict[str, Any]:
-        """Write the files, then move the rows; restore the files when a row does not follow."""
-        before = {
-            path: (self.root / path).read_bytes() if (self.root / path).is_file() else None
-            for path in change.files
-        }
-        try:
+        """Write the files and move the rows in one transaction; an error restores everything."""
+        paths = self._paths(change)
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        with coordinated_transaction(
+            self._first.metadata_dir, paths, expected_inputs=change.inputs
+        ) as staged:
             for path, text in change.files.items():
                 if text is not None:
-                    (self.root / path).parent.mkdir(parents=True, exist_ok=True)
-                    atomic_write_bytes(self.root / path, text.encode(**_ENCODING))
-            counts = self._move_rows(change)
-        except Exception:
-            for path, old in before.items():
-                if old is not None:
-                    atomic_write_bytes(self.root / path, old)
-                else:
-                    (self.root / path).unlink(missing_ok=True)
-            raise
-        for path, text in change.files.items():
-            if text is None:
-                (self.root / path).unlink()
-        return counts
+                    staged.publish(self.root / path, text.encode(**_ENCODING))
+            return self._move_rows(change)
 
     def _move_rows(self, change: Change) -> dict[str, Any]:
-        specs = {
-            target: [
-                f"{places[target]:#x}={cfg.root / change.path}"
-                for _name, _file, places in change.moved
-                if target in places
-            ]
-            for target, cfg in self.configs.items()
-        }
+        plans = []
+        for target, cfg in self.configs.items():
+            path = cfg.root / change.path
+            moves = [f"{at[target]:#x}={path}" for _name, _file, at in change.moved if target in at]
+            if moves:
+                plans.append(plan_rehoming(cfg, moves))
         names = {(file, name) for name, file in change.variables}
         removed = {path for path, text in change.files.items() if text is None}
-        folder = next(iter(self.configs.values())).metadata_dir
         updates = [
             {
                 "module": module,
@@ -497,20 +491,12 @@ class Applier:
                 "fields": {"file": change.path, "moved_from": file},
                 "updated_by": "rehome",
             }
-            for file, rows in sorted(data_file_index(folder, copy=False).items())
+            for file, rows in sorted(data_file_index(self._first.metadata_dir, copy=False).items())
             for module, va, row in rows
             if file in removed or (file, str(row.get("name") or "")) in names
         ]
-        # Every target is checked before the first row is written.
-        for target, moves in specs.items():
-            if moves:
-                rehome_functions(self.configs[target], moves, dry_run=True)
-        data = set_data_fields_batch(folder, updates) if updates else 0
-        functions = sum(
-            len(rehome_functions(self.configs[target], moves))
-            for target, moves in specs.items()
-            if moves
-        )
+        data = write_rehomings(self._first, plans, updates) if plans or updates else 0
+        functions = sum(len(plan.rows) for plan in plans)
         return {"function_rows": functions, "data_rows": data}
 
     def mentions(self, change: Change) -> list[str]:
