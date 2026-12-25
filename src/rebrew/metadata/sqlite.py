@@ -5123,22 +5123,29 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     # Stray on-disk TOML stores carried by the bundle (see
     # ``_stray_toml_stores``): ``extra_durable_sources`` does not walk them,
     # so plan them here or a restore would silently leave them behind.
+    seen_siblings: set[tuple[Path, Path]] = set(_siblings)
     for stray in _stray_toml_stores(_backup_root):
         rel = stray.relative_to(_backup_root)
         if rel not in verified:
             continue
         pair = (stray, root / rel)
-        if pair not in _siblings:
+        if pair not in seen_siblings:
             _validate_extra(stray)
             _siblings.append(pair)
+            seen_siblings.add(pair)
     for rel in target_binary_relpaths(_backup_root, required=True) if config is not None else ():
-        if rel in verified and (_backup_root / rel, root / rel) not in _siblings:
-            _siblings.append((_backup_root / rel, root / rel))
-    for rel in binsync_state_relpaths(_backup_root, required=True) if config is not None else ():
-        for entry in sorted(verified):
-            pair = (_backup_root / entry, root / entry)
-            if entry.is_relative_to(rel) and pair not in _siblings:
-                _siblings.append(pair)
+        pair = (_backup_root / rel, root / rel)
+        if rel in verified and pair not in seen_siblings:
+            _siblings.append(pair)
+            seen_siblings.add(pair)
+    if config is not None:
+        sorted_verified = sorted(verified)
+        for rel in binsync_state_relpaths(_backup_root, required=True):
+            for entry in sorted_verified:
+                pair = (_backup_root / entry, root / entry)
+                if entry.is_relative_to(rel) and pair not in seen_siblings:
+                    _siblings.append(pair)
+                    seen_siblings.add(pair)
     location = root / DATABASE_FILENAME
     location.parent.mkdir(parents=True, exist_ok=True)
     with (

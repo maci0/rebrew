@@ -3978,6 +3978,7 @@ def precompile_batch(
                         with _BATCH_RECEIPTS_LOCK:
                             image_receipts[lasting_path] = group_receipts[0]
                     published_keys: set[str] = set()
+                    fresh_key_by_file_flags: dict[tuple[str, str], str | None] = {}
                     for e in staged[name]:
                         group_out[id(e)] = lasting_path
                         if cache is None or (group_receipts and group_receipts[0] != admitted):
@@ -4001,7 +4002,12 @@ def precompile_batch(
                             # source rewritten since staging).  Publish only
                             # when that key still matches the pre-compile one.
                             # The admitted image id is the one the batch ran.
-                            fresh_key = _staged_cache_key(e, name)
+                            fk = (name, own_cflags)
+                            if fk in fresh_key_by_file_flags:
+                                fresh_key = fresh_key_by_file_flags[fk]
+                            else:
+                                fresh_key = _staged_cache_key(e, name)
+                                fresh_key_by_file_flags[fk] = fresh_key
                             if fresh_key is None:
                                 continue
                             if obj_bytes is None:

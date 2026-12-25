@@ -1167,6 +1167,8 @@ def _makefile_objects_stale(
 
     # Host make can execute expansions and recursive recipes even with -q.
     # Refuse known executing forms; this preflight is not a sandbox.
+    cleared_depth: dict[Path, int] = {}
+
     def _probe_expansion(
         text: str, where: Path, depth: int = 0, seen: frozenset[Path] = frozenset()
     ) -> str | None:
@@ -1185,10 +1187,13 @@ def _makefile_objects_stale(
                 inc_path = Path(name)
                 inc_path = inc_path if inc_path.is_absolute() else (build_dir / inc_path)
                 try:
-                    resolved = inc_path.resolve()
+                    resolved = resolved_path(inc_path)
                 except OSError:
                     continue
                 if resolved in seen:
+                    continue
+                prev_depth = cleared_depth.get(resolved)
+                if prev_depth is not None and depth + 1 >= prev_depth:
                     continue
                 try:
                     if inc_path.is_file():
@@ -1200,6 +1205,8 @@ def _makefile_objects_stale(
                         )
                         if hit:
                             return hit
+                        if prev_depth is None or depth + 1 < prev_depth:
+                            cleared_depth[resolved] = depth + 1
                 except OSError:
                     continue
         return None

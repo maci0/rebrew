@@ -64,6 +64,10 @@ __all__ = [
 HOST_CACHE_ABI = "1"
 #: Image top-level directories unpacked for host runners.
 _TREE_PREFIXES = ("opt",)
+_TREE_REMAP_PATTERNS = tuple(
+    (prefix, f"/{prefix}/", re.compile(r"(?i)Z:\\" + prefix + r"(?=\\|;|$)"))
+    for prefix in _TREE_PREFIXES
+)
 _TAGS_FILE = "image-tags.json"
 _READY = ".rebrew-ready"
 _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -435,13 +439,9 @@ def backend_identity(environ: Mapping[str, str] | None = None) -> str:
 def remap_image_path(value: str, rootfs: Path) -> str:
     """Point image ``/opt/...`` and ``Z:\\opt\\...`` spellings at *rootfs*."""
     host_w = "Z:" + str(rootfs).replace("/", "\\")
-    for prefix in _TREE_PREFIXES:
-        value = re.sub(
-            r"(?i)Z:\\" + prefix + r"(?=\\|;|$)",
-            lambda _m, p=prefix: host_w + "\\" + p,
-            value,
-        )
-        if value.startswith(f"/{prefix}/"):
+    for prefix, slash_prefix, pattern in _TREE_REMAP_PATTERNS:
+        value = pattern.sub(lambda _m, p=prefix: host_w + "\\" + p, value)
+        if value.startswith(slash_prefix):
             value = str(rootfs) + value
     return value
 
