@@ -75,10 +75,145 @@ def literal_size(name: str) -> int:
     raise ValueError("unknown complete compiler-literal extent")
 
 
-def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
-    """Read a complete COFF function without trimming code or masking fixups."""
-    if not symbol or size <= 0:
-        raise ValueError("a native symbol and positive complete extent are required")
+@dataclass
+class ParsedCoffObject:
+    """Validated i386 COFF object indexed for repeated function lookups."""
+
+    _owner: Any
+    raw_len: int
+    sections: list[Any]
+    indexed: dict[int, tuple[Any, str]]
+    by_name: dict[str, list[Any]]
+    _func_starts: dict[int, list[int]]
+    _section_bytes: dict[int, bytes]
+    _section_relocs: dict[int, list[Any]]
+    _reloc_addrs: dict[int, list[int]]
+    _symbols_by_section: dict[int, list[tuple[int, str]]]
+
+    def _bytes_for(self, section_idx: int) -> bytes:
+        cached = self._section_bytes.get(section_idx)
+        if cached is not None:
+            return cached
+        section = self.sections[section_idx - 1]
+        zero_filled = bool(int(section.characteristics) & 0x80)
+        cached = bytes(section.sizeof_raw_data) if zero_filled else bytes(section.content)
+        self._section_bytes[section_idx] = cached
+        return cached
+
+    def _relocs_for(self, section_idx: int) -> list[Any]:
+        cached = self._section_relocs.get(section_idx)
+        if cached is not None:
+            return cached
+        cached = sorted(self.sections[section_idx - 1].relocations, key=lambda r: int(r.address))
+        self._section_relocs[section_idx] = cached
+        return cached
+
+    def _reloc_addrs_for(self, section_idx: int) -> list[int]:
+        cached = self._reloc_addrs.get(section_idx)
+        if cached is not None:
+            return cached
+        cached = [int(r.address) for r in self._relocs_for(section_idx)]
+        self._reloc_addrs[section_idx] = cached
+        return cached
+
+    def function(self, symbol: str, size: int) -> ObjectFunction:
+        """Read a complete COFF function without trimming code or masking fixups."""
+        if not symbol or size <= 0:
+            raise ValueError("a native symbol and positive complete extent are required")
+        matches = [s for s in self.by_name.get(symbol, ()) if s.section_idx > 0 and s.is_function]
+        if len(matches) != 1:
+            raise ValueError("select exactly one defined function symbol")
+        function = matches[0]
+        section_index, start = function.section_idx, function.value
+        if not 1 <= section_index <= len(self.sections):
+            raise ValueError("object function section is incomplete")
+        section = self.sections[section_index - 1]
+        if not (int(section.characteristics) & 0x20 and int(section.characteristics) & 0x20000000):
+            raise ValueError("object function must occupy an executable code section")
+        starts = self._func_starts.get(section_index, ())
+        pos = bisect.bisect_right(starts, start)
+        boundary = starts[pos] if pos < len(starts) else section.sizeof_raw_data
+        end = start + size
+        if end > boundary or start < 0 or section.offset + boundary > self.raw_len:
+            raise ValueError("native extent exceeds the complete object function span")
+        content = self._bytes_for(section_index)
+        tail = content[end:boundary]
+        if len(tail) > 15 or any(byte not in {0x90, 0xCC} for byte in tail):
+            raise ValueError("object function extends beyond the selected native extent")
+        code = content[start:end]
+        if len(code) != size:
+            raise ValueError("truncated object function bytes")
+        sec_syms = self._symbols_by_section.get(section_index, ())
+        local_symbols: dict[str, int] = {}
+        for sym_val, sym_name in sec_syms:
+            if start <= sym_val < end:
+                local_symbols[sym_name] = sym_val - start
+        for name, local_off in local_symbols.items():
+            expected = local_off + start
+            for s in self.by_name.get(name, ()):
+                if s.section_idx > 0 and s.value != expected:
+                    raise ValueError("ambiguous object-local symbol")
+        relocs: list[CoffRelocRecord] = []
+        literals: list[ObjectLiteral] = []
+        sec_relocs = self._relocs_for(section_index)
+        sec_addrs = self._reloc_addrs_for(section_index)
+        first_reloc = bisect.bisect_left(sec_addrs, start - 3)
+        for idx in range(first_reloc, len(sec_relocs)):
+            reloc = sec_relocs[idx]
+            addr = int(reloc.address)
+            if addr >= end:
+                break
+            kind = int(reloc.type) & 0xFFFF
+            if addr < start:
+                if addr + 4 > start and kind:
+                    raise ValueError("relocation crosses the selected native start")
+                continue
+            offset = addr - start
+            if offset + 4 > size and kind:
+                raise ValueError("relocation crosses the selected native extent")
+            target, name = self.indexed.get(reloc.symbol_idx, (None, ""))
+            if target is None or not name:
+                raise ValueError("relocation has no valid symbol")
+            relocs.append(CoffRelocRecord(offset, kind, name))
+            if not is_compiler_literal(name) and not name.startswith("$SG"):
+                continue
+            error, value = "", b""
+            try:
+                if kind != 6:
+                    raise ValueError("literal reference requires IMAGE_REL_I386_DIR32")
+                extent = literal_size(name)
+                definitions = [s for s in self.by_name.get(name, ()) if s.section_idx > 0]
+                if len(definitions) != 1:
+                    raise ValueError("literal definition is absent or ambiguous")
+                definition = definitions[0]
+                pool_idx = definition.section_idx
+                if not 1 <= pool_idx <= len(self.sections):
+                    raise ValueError("literal section is incomplete")
+                pool = self.sections[pool_idx - 1]
+                a, b = definition.value, definition.value + extent
+                zero_filled = bool(int(pool.characteristics) & 0x80)
+                if (
+                    extent <= 0
+                    or b > pool.sizeof_raw_data
+                    or (not zero_filled and pool.offset + b > self.raw_len)
+                ):
+                    raise ValueError("literal extent is not completely file-backed in the object")
+                addrs = self._reloc_addrs_for(pool_idx)
+                i = bisect.bisect_left(addrs, a - 3)
+                if i < len(addrs) and addrs[i] < b:
+                    raise ValueError("literal payload contains unresolved relocations")
+                pool_content = self._bytes_for(pool_idx)
+                value = pool_content[a:b]
+                if len(value) != extent:
+                    raise ValueError("truncated literal payload")
+            except ValueError as exc:
+                error = str(exc)
+            literals.append(ObjectLiteral(offset, name, kind, value, error))
+        return ObjectFunction(code, tuple(relocs), tuple(literals), local_symbols, len(tail))
+
+
+def parse_coff_object(raw: bytes) -> ParsedCoffObject:
+    """Parse and validate an i386 COFF object once for repeated function lookups."""
     loaded = load_coff(raw)
     if loaded is None:
         raise ValueError("not a supported COFF object")
@@ -108,123 +243,41 @@ def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
             or len(candidate.relocations) != candidate.numberof_relocations
         ):
             raise ValueError("object relocation table is incomplete")
-    matches = [
-        s
-        for s, n in zip(symbols, names, strict=True)
-        if n == symbol and s.section_idx > 0 and s.is_function
-    ]
-    if len(matches) != 1:
-        raise ValueError("select exactly one defined function symbol")
-    function = matches[0]
-    section_index, start = function.section_idx, function.value
-    if not 1 <= section_index <= len(sections):
-        raise ValueError("object function section is incomplete")
-    section = sections[section_index - 1]
-    if not (int(section.characteristics) & 0x20 and int(section.characteristics) & 0x20000000):
-        raise ValueError("object function must occupy an executable code section")
-    boundary = min(
-        (
-            s.value
-            for s in symbols
-            if s.section_idx == section_index and s.is_function and s.value > start
-        ),
-        default=section.sizeof_raw_data,
-    )
-    end = start + size
-    if end > boundary or start < 0 or section.offset + boundary > len(raw):
-        raise ValueError("native extent exceeds the complete object function span")
-    # LIEF section.content is materialized once; the code and padding slices
-    # share that buffer instead of converting the section twice.
-    content = bytes(section.content)
-    tail = content[end:boundary]
-    if len(tail) > 15 or any(byte not in {0x90, 0xCC} for byte in tail):
-        raise ValueError("object function extends beyond the selected native extent")
-    code = content[start:end]
-    if len(code) != size:
-        raise ValueError("truncated object function bytes")
     indexed: dict[int, tuple[Any, str]] = {}
-    index = 0
-    # Name -> defined symbols once: each literal reloc used to rescan the
-    # whole symbol table for the same name. Local spans are filled in the
-    # same pass; ambiguity then walks only those local names' definitions
-    # instead of a second full table scan.
     by_name: dict[str, list[Any]] = {}
-    local_symbols: dict[str, int] = {}
+    func_starts: dict[int, list[int]] = {}
+    symbols_by_section: dict[int, list[tuple[int, str]]] = {}
+    index = 0
     for s, name in zip(symbols, names, strict=True):
         indexed[index] = (s, name)
         index += 1 + len(s.auxiliary_symbols)
         by_name.setdefault(name, []).append(s)
-        if s.section_idx == section_index and start <= s.value < end:
-            local_symbols[name] = s.value - start
-    for name, local_off in local_symbols.items():
-        expected = local_off + start
-        for s in by_name.get(name, ()):
-            if s.section_idx > 0 and s.value != expected:
-                raise ValueError("ambiguous object-local symbol")
-    relocs: list[CoffRelocRecord] = []
-    literals: list[ObjectLiteral] = []
-    # Pool reloc addresses sorted on first use; literal extents probe with
-    # bisect instead of scanning every reloc in the pool section. Sections
-    # that never host a literal pay nothing.
-    reloc_addrs: dict[int, list[int]] = {}
-    # Pool section bytes by index: many literals share one .rdata/.data, and
-    # converting LIEF content per literal was N+1 work on the same buffer.
-    pool_bytes: dict[int, bytes] = {}
-    for reloc in section.relocations:
-        if reloc.address < start and reloc.address + 4 > start and int(reloc.type) & 0xFFFF:
-            raise ValueError("relocation crosses the selected native start")
-        if not start <= reloc.address < end:
-            continue
-        offset, kind = reloc.address - start, int(reloc.type) & 0xFFFF
-        if offset + 4 > size and kind:
-            raise ValueError("relocation crosses the selected native extent")
-        target, name = indexed.get(reloc.symbol_idx, (None, ""))
-        if target is None or not name:
-            raise ValueError("relocation has no valid symbol")
-        relocs.append(CoffRelocRecord(offset, kind, name))
-        if not is_compiler_literal(name) and not name.startswith("$SG"):
-            continue
-        error, value = "", b""
-        try:
-            if kind != 6:
-                raise ValueError("literal reference requires IMAGE_REL_I386_DIR32")
-            extent = literal_size(name)
-            definitions = [s for s in by_name.get(name, ()) if s.section_idx > 0]
-            if len(definitions) != 1:
-                raise ValueError("literal definition is absent or ambiguous")
-            definition = definitions[0]
-            pool_idx = definition.section_idx
-            if not 1 <= pool_idx <= len(sections):
-                raise ValueError("literal section is incomplete")
-            pool = sections[pool_idx - 1]
-            a, b = definition.value, definition.value + extent
-            zero_filled = bool(int(pool.characteristics) & 0x80)
-            if (
-                extent <= 0
-                or b > pool.sizeof_raw_data
-                or (not zero_filled and pool.offset + b > len(raw))
-            ):
-                raise ValueError("literal extent is not completely file-backed in the object")
-            addrs = reloc_addrs.get(pool_idx)
-            if addrs is None:
-                addrs = sorted(int(r.address) for r in pool.relocations)
-                reloc_addrs[pool_idx] = addrs
-            # A DIR32 covers [address, address+4); overlap with [a, b).
-            i = bisect.bisect_left(addrs, a - 3)
-            if i < len(addrs) and addrs[i] < b:
-                raise ValueError("literal payload contains unresolved relocations")
-            pool_content = pool_bytes.get(pool_idx)
-            if pool_content is None:
-                # An uninitialized section has file offset 0, the COFF header.
-                pool_content = bytes(pool.sizeof_raw_data) if zero_filled else bytes(pool.content)
-                pool_bytes[pool_idx] = pool_content
-            value = pool_content[a:b]
-            if len(value) != extent:
-                raise ValueError("truncated literal payload")
-        except ValueError as exc:
-            error = str(exc)
-        literals.append(ObjectLiteral(offset, name, kind, value, error))
-    return ObjectFunction(code, tuple(relocs), tuple(literals), local_symbols, len(tail))
+        sec_idx = s.section_idx
+        if sec_idx > 0:
+            symbols_by_section.setdefault(sec_idx, []).append((s.value, name))
+            if s.is_function:
+                func_starts.setdefault(sec_idx, []).append(s.value)
+    for starts in func_starts.values():
+        starts.sort()
+    return ParsedCoffObject(
+        _owner=coff,
+        raw_len=len(raw),
+        sections=sections,
+        indexed=indexed,
+        by_name=by_name,
+        _func_starts=func_starts,
+        _section_bytes={},
+        _section_relocs={},
+        _reloc_addrs={},
+        _symbols_by_section=symbols_by_section,
+    )
+
+
+def object_function(raw: bytes, symbol: str, size: int) -> ObjectFunction:
+    """Read a complete COFF function without trimming code or masking fixups."""
+    if not symbol or size <= 0:
+        raise ValueError("a native symbol and positive complete extent are required")
+    return parse_coff_object(raw).function(symbol, size)
 
 
 def _native_span_from(sections: list[Any], data: bytes, va: int, size: int) -> bytes:
