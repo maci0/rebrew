@@ -1102,6 +1102,8 @@ class UnitMerge:
                 *(identifiers(item.text) for item in content if item.kind != "include")
             )
             for name in sorted(words & macros):
+                if _QUALIFIER.fullmatch(name):
+                    continue  # for compilers without this keyword
                 mine = [i.kind for i in content if i.name == name]
                 origin = self._known.table["define", name]
                 same = _targets(view.macros(name)) >= _targets(origin) & self._compiled[path]

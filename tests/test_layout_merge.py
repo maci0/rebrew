@@ -378,6 +378,17 @@ class TestMacros:
         assert values == [("4", "size"), ("8", "size_two")]
         assert "return size_two();" in text
 
+    def test_a_keyword_is_no_macro(self, tmp_path: Path) -> None:
+        # Nothing in the project tells whether MODERN is defined.
+        files = {
+            "src/n.h": "#ifndef MODERN\n#define const\n#endif\n",
+            "src/a.c": '#include "n.h"\n\nint one(const int* p)\n{\n\treturn *p;\n}\n',
+            "src/b.c": "int two(const int* p)\n{\n\treturn *p;\n}\n",
+        }
+        text, _ = merge(tmp_path, files, [("one", "src/a.c"), ("two", "src/b.c")])
+        assert "define const" not in text
+        assert "undef const" not in text
+
     def test_a_macro_comes_back_for_each_target(self, tmp_path: Path) -> None:
         header = (
             "#ifdef ALPHA\n#define PICK v\n#else\n#define PICK w\n#endif\nextern int u, v, w;\n"
