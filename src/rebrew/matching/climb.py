@@ -442,6 +442,7 @@ def _climb(
     passes: int,
     symbol: str,
     on_move: Callable[[dict[str, int | float]], None] | None = None,
+    baseline_score: float | None = None,
 ) -> tuple[list[str], float, list[dict[str, int | float]]]:
     """Sweep adjacent statement swaps, keeping every move that scores higher.
 
@@ -449,6 +450,8 @@ def _climb(
     is called with a candidate and must return a higher-is-better number, which
     keeps the search testable without a compiler.  *on_move*, when given, is
     called with each accepted move so a long search can report progress.
+    *baseline_score*, when given, seeds the starting best score so callers that
+    already compiled the unchanged source do not rewrite and recompile it.
 
     Non-finite scores are unusable: ``nan > x`` is always false, so a NaN
     baseline would refuse every improvement, and a NaN candidate must not
@@ -467,7 +470,8 @@ def _climb(
             return None
         return float(value)
 
-    best = _usable(score_fn(lines))
+    initial = score_fn(lines) if baseline_score is None else baseline_score
+    best = _usable(initial)
     if best is None:
         best = float("-inf")
     moves: list[dict[str, int | float]] = []
@@ -694,7 +698,9 @@ def main(
                 )
             size_budget = abs(baseline_obj - len(target_bytes))
             console.print(f"baseline {untrusted_ident(sym)}: {_shown(baseline):.0f} {metric}")
-            lines, best, moves = _climb(lines, chunks, score_fn, passes, sym, on_move=report)
+            lines, best, moves = _climb(
+                lines, chunks, score_fn, passes, sym, on_move=report, baseline_score=baseline
+            )
             applied = best > baseline and not dry_run
             if not dry_run:
                 atomic_write_text(path, "".join(lines) if applied else original, encoding=encoding)

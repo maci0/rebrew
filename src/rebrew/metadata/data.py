@@ -39,6 +39,7 @@ lazy from rebrew.metadata.document import (
     qualified_key,
     resolve_metadata_dir,
     resolve_metadata_key,
+    resolved_store_path,
     stamp_format,
 )
 lazy from rebrew.metadata.functions import (
@@ -198,6 +199,7 @@ def data_rows_for_path(
     filepath: Path,
     *,
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
+    relative_path: str | None = None,
 ) -> list[tuple[str, int, dict[str, Any]]]:
     """Return data rows whose ``file`` matches *filepath*.
 
@@ -205,21 +207,26 @@ def data_rows_for_path(
     the same basename never inherit one another's rows.  *index* is a
     :func:`data_file_index` a whole-tree caller took once; without it each
     call resolves and fingerprints the store again, then copies only this
-    file's rows.
+    file's rows.  When *relative_path* is supplied, it is used directly as the
+    metadata-root-relative POSIX lookup key without re-resolving both paths.
     """
-    dir_path = resolve_metadata_dir(directory)
-    resolved_file = resolved_path(filepath)
-    resolved = os.fspath(resolved_file)
-    resolved_dir = resolved_path(dir_path)
-    # A whole-tree scan calls this once per source; the slice skips two Path walks.
-    child = None if "\\" in resolved else posix_child(resolved, os.fspath(resolved_dir))
-    if child is not None:
-        rel = child or "."
+    if relative_path is not None:
+        rel = relative_path
+        resolved_dir: Path | str | Any = directory
     else:
-        try:
-            rel = resolved_file.relative_to(resolved_dir).as_posix()
-        except ValueError:
-            rel = Path(os.path.relpath(filepath, dir_path)).as_posix()
+        dir_path = resolve_metadata_dir(directory)
+        resolved_file = resolved_path(filepath)
+        resolved = os.fspath(resolved_file)
+        resolved_dir = resolved_path(dir_path)
+        # A whole-tree scan calls this once per source; the slice skips two Path walks.
+        child = None if "\\" in resolved else posix_child(resolved, os.fspath(resolved_dir))
+        if child is not None:
+            rel = child or "."
+        else:
+            try:
+                rel = resolved_file.relative_to(resolved_dir).as_posix()
+            except ValueError:
+                rel = Path(os.path.relpath(filepath, dir_path)).as_posix()
     if index is None:
         return _data_index_rows(resolved_dir, rel)
     seen: set[tuple[str, int]] = set()
@@ -699,7 +706,7 @@ def _load_data_doc(
     directory: Path | str | Any, *, deepcopy: bool
 ) -> dict[tuple[str, int], dict[str, Any]]:
     dir_path = resolve_metadata_dir(directory)
-    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
+    path = resolved_store_path(dir_path, DATA_METADATA_FILENAME)
     return load_metadata_doc(
         path,
         _data_metadata_cache,

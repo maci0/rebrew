@@ -53,6 +53,7 @@ lazy from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
+    add_global_options,
     argv_format_choice,
     attached_output_value,
     bundled_short,
@@ -499,11 +500,42 @@ def _umbrella_registrations(typer_app: Any) -> tuple[Any, ...]:
     )
 
 
+_CLONE_DICT_ONLY_CACHE: dict[type, bool] = {}
+
+
+def _is_dict_only_type(cls: type) -> bool:
+    """True when *cls* has no non-empty ``__slots__`` or custom copy/state hooks."""
+    ok = _CLONE_DICT_ONLY_CACHE.get(cls)
+    if ok is not None:
+        return ok
+    ok = all(
+        base is object
+        or (
+            not base.__dict__.get("__slots__")
+            and "__copy__" not in base.__dict__
+            and "__getstate__" not in base.__dict__
+            and "__setstate__" not in base.__dict__
+        )
+        for base in cls.__mro__
+    )
+    _CLONE_DICT_ONLY_CACHE[cls] = ok
+    return ok
+
+
+def _fast_shallow_copy(obj: Any) -> Any:
+    """Shallow-copy a plain ``__dict__`` Click object without ``copy._reconstruct``."""
+    cls = type(obj)
+    if _is_dict_only_type(cls):
+        cloned = object.__new__(cls)
+        cloned.__dict__ = obj.__dict__.copy()
+        return cloned
+    return copy.copy(obj)
+
+
 def _clone_click_command(command: Any) -> Any:
     """Shallow-copy a Click command/group tree so in-place mutations stay isolated."""
-    cloned = copy.copy(command)
-    cloned.__dict__ = dict(command.__dict__)
-    cloned.params = [copy.copy(p) for p in command.params]
+    cloned = _fast_shallow_copy(command)
+    cloned.params = list(command.params)
     children = getattr(command, "commands", None)
     if children:
         cloned.commands = {name: _clone_click_command(child) for name, child in children.items()}
@@ -530,6 +562,7 @@ def _install_umbrella_click_cache() -> None:
                 if hit is not None and hit[0] == key:
                     return _clone_click_command(hit[1])
             built = orig_get_group(typer_instance)
+            add_global_options(built)
             with _UMBRELLA_CLICK_CACHE_LOCK:
                 hit = _UMBRELLA_CLICK_CACHE
                 if hit is not None and hit[0] == key:
@@ -1691,7 +1724,15 @@ def _extract_static_subcommand_help(
         if not default_node.args:
             return None
         first_arg = default_node.args[0]
-        if not (isinstance(first_arg, ast.Constant) and first_arg.value in (None, False)):
+        default_int: int | None = None
+        if isinstance(first_arg, ast.Constant):
+            if first_arg.value is None or first_arg.value is False:
+                pass
+            elif isinstance(first_arg.value, int) and not isinstance(first_arg.value, bool):
+                default_int = first_arg.value
+            else:
+                return None
+        else:
             return None
         decls: list[str] = []
         for decl_node in default_node.args[1:]:
@@ -1721,6 +1762,9 @@ def _extract_static_subcommand_help(
         meta = _FAST_SCALAR_METAVARS.get(ann_key)
         if meta is None or "[" in opt_help:
             return None
+        if default_int is not None:
+            suffix = f"[default: {default_int}]"
+            opt_help = f"{opt_help} {suffix}" if opt_help else suffix
         long_opt = ""
         short_opt = ""
         for decl in decls:
@@ -1774,9 +1818,7 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
             return False
 
     static = _extract_static_subcommand_help(component.module, component.help or "")
-    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {
-        "Options": [("--help", "-h", "", "Show this message and exit.")]
-    }
+    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {"Options": []}
     declared_flags: set[str] = {"--help", "-h"}
 
     if static is not None:
@@ -1883,6 +1925,8 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
                 else:
                     panel = "Options"
             panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+
+    panel_rows.setdefault("Options", []).append(("--help", "-h", "", "Show this message and exit."))
 
     global_specs = [
         ("--version", "-V", "", "Show version and exit."),
@@ -3356,6 +3400,271 @@ def _fast_target_value(rest: list[str], i: int) -> tuple[str, int] | None:
     return None
 
 
+def _clispec_cache_key() -> str | None:
+    """Return a content-addressed cache key for the full compact clispec document.
+
+    Hashes the Python version, every ``*.py`` file's ``(path, size, mtime_ns)``
+    under the ``rebrew`` package root, and any ``entry_points.txt`` on
+    ``sys.path`` mentioning ``[rebrew.``.
+    """
+    import hashlib
+    from pathlib import Path
+
+    pkg_root = Path(__file__).resolve().parent.parent
+    h = hashlib.blake2b(digest_size=16)
+    h.update(f"py:{sys.version}\nroot:{pkg_root}\n".encode())
+    py_entries: list[str] = []
+    stack = [str(pkg_root)]
+    try:
+        while stack:
+            cur = stack.pop()
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name != "__pycache__":
+                            stack.append(entry.path)
+                    elif entry.name.endswith(".py"):
+                        st = entry.stat(follow_symlinks=False)
+                        py_entries.append(f"{entry.path}:{st.st_size}:{st.st_mtime_ns}\n")
+    except OSError:
+        return None
+    py_entries.sort()
+    for item in py_entries:
+        h.update(item.encode())
+
+    ep_entries: list[bytes] = []
+    for p in sys.path:
+        if not p or not Path(p).is_dir():
+            continue
+        try:
+            with os.scandir(p) as it:
+                for entry in it:
+                    if entry.name.endswith((".dist-info", ".egg-info")):
+                        ep_path = Path(entry.path) / "entry_points.txt"
+                        if ep_path.is_file():
+                            raw = ep_path.read_bytes()
+                            if b"[rebrew." in raw:
+                                ep_entries.append(str(ep_path).encode() + b"\n" + raw + b"\n")
+        except OSError:
+            continue
+    ep_entries.sort()
+    for blob in ep_entries:
+        h.update(blob)
+    return h.hexdigest()
+
+
+def _fast_schema_json() -> bool:
+    """Serve bare ``rebrew schema`` from a keyed XDG cache when stdout is not a TTY."""
+    try:
+        if sys.stdout.isatty():
+            return False
+    except OSError, ValueError:
+        return False
+    if not PERSISTENT_CACHES.get():
+        return False
+    from pathlib import Path
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and not Path(xdg).is_absolute():
+        return False
+
+    cache_base = Path(xdg) if xdg else Path.home() / ".cache"
+    cache_path = cache_base / "rebrew" / "clispec-schema.cache"
+    key = _clispec_cache_key()
+    if key is None:
+        return False
+    key_header = key.encode("ascii") + b"\n"
+    try:
+        cached = cache_path.read_bytes()
+    except OSError:
+        cached = b""
+    if cached.startswith(key_header):
+        payload = cached[len(key_header) :]
+        try:
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            sys.exit(141)
+        return True
+
+    import json
+
+    build_schema = _import_mod("rebrew.clispec").build_schema
+
+    document = build_schema(sys.modules[__name__].app)
+    try:
+        payload = (
+            json.dumps(document, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode(
+                "ascii"
+            )
+            + b"\n"
+        )
+    except ValueError, TypeError:
+        return False
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+        tmp_path.write_bytes(key_header + payload)
+        tmp_path.replace(cache_path)
+    except OSError:
+        pass
+    try:
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        sys.exit(141)
+    return True
+
+
+_HELP_CACHE_ENV_KEYS = (
+    "COLUMNS",
+    "LINES",
+    "NO_COLOR",
+    "TERM",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "FORCE_COLOR",
+    "PY_COLORS",
+    "REBREW_SKILLS_DIR",
+)
+
+
+def _help_cache_target(argv: list[str]) -> tuple[Any, bytes] | None:
+    """Return ``(cache_path, key_header)`` for a cacheable ``--help`` invocation.
+
+    Mirrors :func:`_fast_schema_json`'s safety rules: skips when stdout is a
+    TTY or lacks a binary buffer, tracing or shell completion is active,
+    ``XDG_CACHE_HOME`` is relative, or ``sys.argv[0]`` is not ``rebrew``.
+    """
+    if len(argv) < 2 or argv[-1] not in ("--help", "-h"):
+        return None
+    prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
+    if prog != "rebrew":
+        return None
+    if os.environ.get("TRACEPARENT") or os.environ.get("_REBREW_COMPLETE"):
+        return None
+    if not hasattr(sys.stdout, "buffer"):
+        return None
+    try:
+        if sys.stdout.isatty():
+            return None
+    except OSError, ValueError:
+        return None
+    cmd_idx = _root_command_index(argv)
+    if cmd_idx is None:
+        return None
+    if not PERSISTENT_CACHES.get() and argv[cmd_idx] not in _UNBOUNDED_IMAGE_COMMANDS:
+        return None
+    prefix = argv[:cmd_idx]
+    if prefix and (
+        any(tok in ("--version", "-V") for tok in prefix) or not _only_root_options(prefix)
+    ):
+        return None
+    tail = argv[cmd_idx + 1 : -1]
+    if any(tok.startswith("-") for tok in tail):
+        return None
+
+    import hashlib
+    from pathlib import Path
+
+    xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg and not Path(xdg).is_absolute():
+        return None
+    base_key = _clispec_cache_key()
+    if base_key is None:
+        return None
+
+    env_h = hashlib.blake2b(digest_size=16)
+    for token in argv:
+        env_h.update(token.encode("utf-8", errors="surrogateescape"))
+        env_h.update(b"\0")
+    env_h.update(b"\1")
+    for env_name in _HELP_CACHE_ENV_KEYS:
+        val = os.environ.get(env_name)
+        env_h.update(env_name.encode("ascii"))
+        env_h.update(
+            b"=\0" if val is None else b"=\1" + val.encode("utf-8", errors="surrogateescape")
+        )
+        env_h.update(b"\0")
+
+    argv_h = hashlib.blake2b(
+        b"\0".join(tok.encode("utf-8", errors="surrogateescape") for tok in argv),
+        digest_size=8,
+    ).hexdigest()
+    slug = (
+        "-".join(
+            "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in tok)
+            for tok in argv[cmd_idx:-1]
+        )[:48]
+        or "cmd"
+    )
+    cache_base = Path(xdg) if xdg else Path.home() / ".cache"
+    cache_path = cache_base / "rebrew" / "help" / f"{slug}-{argv_h}.cache"
+    key_header = f"{base_key}:{env_h.hexdigest()}\n".encode("ascii")
+    return cache_path, key_header
+
+
+def _help_cache_hit(cache_path: Any, key_header: bytes) -> bool:
+    """Write cached ``--help`` bytes to stdout when *cache_path* matches *key_header*."""
+    try:
+        cached = cache_path.read_bytes()
+    except OSError:
+        return False
+    if not cached.startswith(key_header):
+        return False
+    payload = cached[len(key_header) :]
+    try:
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        sys.exit(141)
+    return True
+
+
+@contextlib.contextmanager
+def _capture_and_cache_help(target: tuple[Any, bytes] | None) -> Generator[None]:
+    """Capture rendered ``--help`` stdout and persist it to cache on clean exit."""
+    if target is None:
+        yield
+        return
+    import io
+
+    cache_path, key_header = target
+    real_stdout = sys.stdout
+    buf = io.BytesIO()
+    encoding = getattr(real_stdout, "encoding", None) or "utf-8"
+    capture = io.TextIOWrapper(buf, encoding=encoding, errors="replace", newline="")
+    sys.stdout = capture
+    exit_code: int | str | None = 0
+    try:
+        yield
+    except SystemExit as exc:
+        exit_code = exc.code
+        raise
+    except BaseException:
+        exit_code = 1
+        raise
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            capture.flush()
+        sys.stdout = real_stdout
+        payload = buf.getvalue()
+        if payload:
+            if exit_code in (None, 0):
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+                    tmp_path.write_bytes(key_header + payload)
+                    tmp_path.replace(cache_path)
+                except OSError:
+                    pass
+            try:
+                real_stdout.buffer.write(payload)
+                real_stdout.buffer.flush()
+            except BrokenPipeError:
+                sys.exit(141)
+
+
 def _fast_dispatch(argv: list[str]) -> bool:
     """Direct dispatch for hot built-in commands, avoiding ``typer._adapters`` / ``pydantic``.
 
@@ -3375,6 +3684,11 @@ def _fast_dispatch(argv: list[str]) -> bool:
         return False
     cmd = argv[0]
     rest = argv[1:]
+
+    if cmd == "schema" and not rest:
+        if _fast_schema_json():
+            sys.exit(0)
+        return False
 
     if cmd == "status":
         json_output = False
@@ -3818,7 +4132,16 @@ def _fast_dispatch(argv: list[str]) -> bool:
                 return False
             i += 1
         if not json_output:
-            return False
+
+            def _run_doctor_text() -> None:
+                doctor_int = _import_mod("rebrew.doctor.integrations")
+                report = doctor_int.run_doctor(target=target)
+                doctor_int.render_doctor(report)
+                if not report.passed:
+                    sys.exit(2)
+
+            _run_fast_callable(_run_doctor_text, json_mode=False)
+            return True
 
         def _run_doctor_json() -> None:
             run_doctor = _load_cmd_main("rebrew.doctor.integrations", "run_doctor")
@@ -4159,6 +4482,159 @@ def _fast_dispatch(argv: list[str]) -> bool:
             _fast_json_print(payload)
 
         _run_fast_callable(_run_toolchain_list_json, json_mode=True)
+        return True
+
+    if cmd == "toolchain" and len(rest) == 1 and rest[0] == "list":
+        is_tty = False
+        try:
+            is_tty = sys.stderr.isatty()
+        except AttributeError, ValueError, OSError:
+            is_tty = False
+        if not is_tty and not os.environ.get("FORCE_COLOR") and not os.environ.get("COLUMNS"):
+
+            def _run_toolchain_list_text() -> None:
+                tc_mod = _import_mod("rebrew.compiler.toolchain")
+                rows = tc_mod.list_toolchains()
+                show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
+                headers = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
+                if show_origin:
+                    headers.append("Origin")
+                headers.append("Withdrawn")
+                width = 80
+                label_width = max(len(h) for h in headers)
+                value_width = width - label_width - 2
+                records: list[list[str]] = []
+                plain = value_width > 0
+                for r in rows:
+                    vals = [
+                        r["name"],
+                        r["image"] or "host-only",
+                        r["binary"],
+                        r["runtime"],
+                        r["flags_style"],
+                        r["obj_ext"],
+                    ]
+                    if show_origin:
+                        vals.append(r.get("origin", "packaged"))
+                    vals.append(r["withdrawn"] or "")
+                    for v in vals:
+                        if (
+                            not isinstance(v, str)
+                            or not v.isascii()
+                            or "[" in v
+                            or "\n" in v
+                            or "\r" in v
+                            or "\t" in v
+                        ):
+                            plain = False
+                            break
+                    if not plain:
+                        break
+                    records.append(vals)
+                if not plain:
+                    tc_cli = _import_mod("rebrew.toolchain_cli")
+                    tc_cli.list_cmd(json_output=False, offset=0, limit=None, fields=None)
+                    return
+                labels = [f"{h:<{label_width}}  " for h in headers]
+                cont_prefix = " " * (label_width + 2)
+                blank = " " * width
+                out: list[str] = ["Toolchains".center(width)]
+                if not records:
+                    for lbl in labels:
+                        out.append(f"{lbl}{'':<{value_width}}")
+                else:
+                    for idx, vals in enumerate(records):
+                        if idx:
+                            out.append(blank)
+                        for lbl, val in zip(labels, vals, strict=True):
+                            if len(val) <= value_width:
+                                out.append(f"{lbl}{val:<{value_width}}")
+                            else:
+                                import textwrap
+
+                                chunks = textwrap.wrap(
+                                    val,
+                                    width=value_width,
+                                    break_long_words=True,
+                                    break_on_hyphens=False,
+                                )
+                                for chunk_idx, chunk in enumerate(chunks):
+                                    prefix = lbl if chunk_idx == 0 else cont_prefix
+                                    out.append(f"{prefix}{chunk:<{value_width}}")
+                status = "available" if tc_mod.docker_available() else "NOT available"
+                out.append(f"container runtime: {status}")
+                sys.stderr.write("\n".join(out) + "\n")
+                sys.stderr.flush()
+
+            _run_fast_callable(_run_toolchain_list_text, json_mode=False)
+            return True
+
+    if cmd == "cfg" and len(rest) == 1 and rest[0] == "path":
+
+        def _run_cfg_path_text() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            print(str(root / "rebrew-project.toml"))
+
+        _run_fast_callable(_run_cfg_path_text, json_mode=False)
+        return True
+
+    if cmd == "cfg" and len(rest) == 2 and rest[0] == "path" and rest[1] == "--json":
+
+        def _run_cfg_path_json() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            _fast_json_print({"path": str(root / "rebrew-project.toml")})
+
+        _run_fast_callable(_run_cfg_path_json, json_mode=True)
+        return True
+
+    if cmd == "cfg" and len(rest) == 1 and rest[0] == "show":
+
+        def _run_cfg_show_text() -> None:
+            from pathlib import Path
+
+            ws_cfg = _import_mod("rebrew.workspace.config")
+            cfg_mod = _import_mod("rebrew.config")
+            redact_mod = _import_mod("rebrew.binary.cfg_redact")
+            tomlkit_mod = _import_mod("tomlkit")
+            start = Path.cwd().resolve()
+            root = ws_cfg.walk_up_to_root(start)
+            if root is None:
+                _fast_write_error(
+                    "error", "No rebrew-project.toml found in current or parent directories."
+                )
+                sys.exit(2)
+            toml_path = root / "rebrew-project.toml"
+            if not toml_path.exists():
+                _fast_write_error("error", f"{toml_path} not found.")
+                sys.exit(2)
+            try:
+                doc = cfg_mod.load_project_toml(toml_path)
+            except Exception as exc:
+                if type(exc).__name__ == "ConfigError":
+                    _fast_write_error("error", f"Config error: {exc}")
+                    sys.exit(2)
+                raise
+            print(tomlkit_mod.dumps(redact_mod.plain_redacted(doc)))
+
+        _run_fast_callable(_run_cfg_show_text, json_mode=False)
         return True
 
     if cmd == "cfg" and len(rest) == 2 and rest[0] == "show" and rest[1] == "--json":
@@ -4596,6 +5072,13 @@ def main() -> None:
         root_help_only = (
             not component and not version_only and not completing and _asks_only_root_help(argv)
         )
+        help_cache_target = (
+            _help_cache_target(argv)
+            if component and not completing and not os.environ.get("TRACEPARENT")
+            else None
+        )
+        if help_cache_target is not None and _help_cache_hit(*help_cache_target):
+            return
         if (
             component
             and not domain_sub
@@ -4631,7 +5114,7 @@ def main() -> None:
         # Freeze the startup graph before commands allocate their working data.
         _freeze_startup_objects()
         gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
-        with _traced_command():
+        with _traced_command(), _capture_and_cache_help(help_cache_target):
             run_cli(entry, skip_metadata=version_only or root_help_only)
 
 

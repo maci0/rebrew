@@ -82,26 +82,53 @@ def compare_name_sets(expected: list[str], actual: list[str]) -> dict[str, Any]:
     return {"match": not missing and not added, "missing": missing, "added": added}
 
 
+#: Above this size, scan in chunks instead of running a full ``==`` pass
+#: followed by a second full prefix binary search on late mismatches.
+_COMPARE_CHUNK = 512 * 1024
+
+
 def compare_bytes(expected: bytes, actual: bytes) -> dict[str, Any]:
     """Compare raw bytes and report the first differing offset or length drift."""
-    if expected == actual:
-        return {"match": True, "first_diff": None}
-    # The first difference lies in [lo, hi]. Only unequal lengths admit
-    # an offset just past the shorter image. Each test halves the candidates
-    # without copying the prefix or comparing bytes below lo again.
-    lo = 0
     n, m = len(expected), len(actual)
-    hi = n - 1 if n == m else min(n, m)
-    if not hi:
-        return {"match": False, "first_diff": 0}
+    limit = min(m, n)
+    if limit <= _COMPARE_CHUNK:
+        if expected == actual:
+            return {"match": True, "first_diff": None}
+        # The first difference lies in [lo, hi]. Only unequal lengths admit
+        # an offset just past the shorter image. Each test halves the candidates
+        # without copying the prefix or comparing bytes below lo again.
+        lo = 0
+        hi = n - 1 if n == m else limit
+        if not hi:
+            return {"match": False, "first_diff": 0}
+        view = memoryview(expected)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if actual.startswith(view[lo:mid], lo):
+                lo = mid
+            else:
+                hi = mid - 1
+        return {"match": False, "first_diff": lo}
+    if expected is actual:
+        return {"match": True, "first_diff": None}
     view = memoryview(expected)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if actual.startswith(view[lo:mid], lo):
-            lo = mid
-        else:
-            hi = mid - 1
-    return {"match": False, "first_diff": lo}
+    startswith = actual.startswith
+    chunk = _COMPARE_CHUNK
+    for pos in range(0, limit, chunk):
+        end = min(pos + chunk, limit)
+        if not startswith(view[pos:end], pos):
+            lo = pos
+            hi = end - 1
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if startswith(view[lo:mid], lo):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            return {"match": False, "first_diff": lo}
+    if n != m:
+        return {"match": False, "first_diff": limit}
+    return {"match": True, "first_diff": None}
 
 
 def snapshot_binary(binary_path: Path) -> dict[str, Any]:

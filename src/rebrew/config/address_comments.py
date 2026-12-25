@@ -39,6 +39,7 @@ lazy from rebrew.utils import (
     sha256_file_or_none,
     within_char_limit,
 )
+lazy from rebrew.workspace.config import walk_up_to_root
 
 ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
 WORKER_ADDRESS_COMMENTS_ENV = "REBREW_WORKER_ADDRESS_COMMENTS"
@@ -356,8 +357,6 @@ def address_comments_for_file(
     Conflicting formats raise ``ConfigError``. Use the project format when no
     target matches and the built-in format when no project config is available.
     """
-    from rebrew.workspace.config import walk_up_to_root
-
     root = project_root or walk_up_to_root(filepath.parent)
     if root is None:
         return DEFAULT_ADDRESS_COMMENTS

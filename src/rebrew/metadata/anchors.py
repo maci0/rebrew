@@ -6,7 +6,7 @@ import functools
 import re
 import threading
 from collections import Counter, OrderedDict
-from dataclasses import astuple, dataclass
+from dataclasses import dataclass
 lazy from string import Template
 lazy from typing import Any
 
@@ -31,6 +31,8 @@ lazy from rebrew.config import (
     AddressCommentFormat,
     check_address_comment_pattern,
 )
+lazy from rebrew.fact_cache import command_facts
+lazy from rebrew.metadata import pascal
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.pascal import pascal_syntax
 lazy from rebrew.utils import split_source_lines, within_char_limit
@@ -305,8 +307,11 @@ def parse_address_anchors(
     and entries so repeated scans do not retain unbounded source or AST state.
     """
     global _ANCHOR_CACHE_CHARS
-    syntax = syntax or DEFAULT_ADDRESS_COMMENTS
-    if syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX:
+    if syntax is None:
+        syntax = DEFAULT_ADDRESS_COMMENTS
+        if "ADDRESS:" not in source:
+            return []
+    elif syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX:
         if "ADDRESS:" not in source:
             return []
     else:
@@ -330,7 +335,7 @@ def parse_address_anchors(
                 ):
                     evicted, _ = _ANCHOR_CACHE.popitem(last=False)
                     _ANCHOR_CACHE_CHARS -= len(evicted[0])
-    return list(result)
+    return result
 
 
 def _persisted_anchors(source: str, syntax: AddressCommentFormat) -> list[AddressAnchor]:
@@ -339,14 +344,19 @@ def _persisted_anchors(source: str, syntax: AddressCommentFormat) -> list[Addres
     if _ANCHOR_PARSES < _ANCHOR_FACTS_MIN_PARSES:
         _ANCHOR_PARSES += 1
         return _parse_address_anchors(source, syntax)
-    from rebrew.fact_cache import command_facts
-    from rebrew.metadata import pascal
-
     key = f"{syntax.style}\0{syntax.regex}\0{source}".encode("utf-8", errors="surrogateescape")
-    rows = command_facts("anchors", __file__, pascal.__file__).get(
-        key, lambda: [astuple(anchor) for anchor in _parse_address_anchors(source, syntax)]
-    )
-    return [AddressAnchor(*row) for row in rows]
+    computed: list[AddressAnchor] | None = None
+
+    def _compute() -> list[tuple[str, int, int, int, str, str, str, str]]:
+        nonlocal computed
+        computed = _parse_address_anchors(source, syntax)
+        return [
+            (a.module, a.va, a.line, a.definition_line, a.name, a.kind, a.prototype, a.symbol)
+            for a in computed
+        ]
+
+    rows = command_facts("anchors", __file__, pascal.__file__).get(key, _compute)
+    return computed if computed is not None else [AddressAnchor(*row) for row in rows]
 
 
 def _refuse_same_module_stack(anchors: list[AddressAnchor]) -> None:
@@ -486,11 +496,15 @@ _C_HEADER_KEYWORDS = frozenset(
 
 _TRAILING_IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*\Z")
 _TRAILING_IDENT_SEARCH = _TRAILING_IDENT_RE.search
-_BAD_RET_PART_SEARCH = re.compile(r"__declspec|__attribute|[\[\]]").search
 _BAD_DATA_DECL_SEARCH = re.compile(r"/[*/]|[(){},\[\]\"'#:]").search
 _BAD_DATA_TYPE_SEARCH = re.compile(r"typedef|struct|union|enum|__declspec|__attribute").search
 _OPERATOR_SEARCH = re.compile(r"\boperator\b").search
 _WS_OR_SLASH = frozenset(" \t\r\v\f\n/")
+
+
+_FAST_C_HEADER_MATCH = re.compile(
+    r"([A-Za-z_][^()=:\[\]\n\r\t/\"'#}]*?[\s*])([A-Za-z_][A-Za-z0-9_]*)[ \t]*\([^()=:/\"'#}]*\)[ \t]*"
+).match
 
 
 def _simple_c_function_header(header: str) -> tuple[str, str] | None:
@@ -501,6 +515,17 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     qualifiers, macros with parens, or non-identifier tokens before ``(``) so
     the caller falls back to tree-sitter.
     """
+    m = _FAST_C_HEADER_MATCH(header)
+    if m is not None and m.end() == len(header):
+        name = m.group(2)
+        if name in _C_HEADER_KEYWORDS:
+            return None
+        ret_part = m.group(1)
+        if "__declspec" in ret_part or "__attribute" in ret_part:
+            return None
+        if "  " not in header and "\n" not in header and "\t" not in header and "\r" not in header:
+            return name, header.strip()
+        return name, " ".join(header.split())
     lp = header.find("(")
     if lp <= 0 or header.find("(", lp + 1) >= 0:
         return None
@@ -522,14 +547,23 @@ def _simple_c_function_header(header: str) -> tuple[str, str] | None:
     if name in _C_HEADER_KEYWORDS:
         return None
     ret_part = before[: ident_match.start()].strip()
-    if not ret_part or _BAD_RET_PART_SEARCH(ret_part) is not None:
+    if (
+        not ret_part
+        or "[" in ret_part
+        or "]" in ret_part
+        or "__declspec" in ret_part
+        or "__attribute" in ret_part
+    ):
         return None
     return name, " ".join(header.split())
 
 
 _FAST_ANCHOR_BODY_MATCH = re.compile(r"ADDRESS:\s+([\x21-\x7e]+)\s+0x0*([0-9a-fA-F]{1,16})\Z").match
+_FAST_ANCHOR_LINE_MATCH = re.compile(
+    r"[ \t]*(?:/\*[ \t]*ADDRESS:[ \t]+([\x21-\x7e]+)[ \t]+0x0*([0-9a-fA-F]{1,16})[ \t]*\*/"
+    r"|//[ \t]*ADDRESS:[ \t]+([\x21-\x7e]+)[ \t]+0x0*([0-9a-fA-F]{1,16}))[ \t\r]*"
+).match
 _WS_COMMENT_MATCH = re.compile(r"(?:[ \t\r\v\f\n]+|//[^\n]*(?:\n|\Z)|/\*[\s\S]*?\*/)*").match
-_BAD_HEADER_SEARCH = re.compile(r"/[*/]|[\"'#}]").search
 _CPP_NON_FUNC_KEYWORDS = _C_HEADER_KEYWORDS | frozenset(
     {
         "catch",
@@ -1070,7 +1104,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     find = source.find
     rfind = source.rfind
     count = source.count
-    has_block_comment = "/*" in source
+    has_block_comment: bool | None = None
     anchors_raw: list[tuple[str, int, int, int]] = []
     pos = find("ADDRESS:")
     line_cursor = 0
@@ -1078,39 +1112,59 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     brace_cursor = 0
     brace_balance = 0
     fast_body_match = _FAST_ANCHOR_BODY_MATCH
+    fast_line_match = _FAST_ANCHOR_LINE_MATCH
     max_body = ADDRESS_COMMENT_BODY_MAX_CHARS
     while pos >= 0:
         line_start = rfind("\n", 0, pos) + 1
         line_end = find("\n", pos)
         if line_end < 0:
             line_end = n
-        raw_line = source[line_start:line_end].strip()
-        if (
-            raw_line.startswith("/*")
-            and raw_line.endswith("*/")
-            and raw_line.find("*/") == len(raw_line) - 2
-        ):
-            body = raw_line[2:-2].strip()
-        elif raw_line.startswith("//"):
-            body = raw_line[2:].strip()
-        else:
-            return None
-        if not ((body.isascii() and len(body) <= max_body) or within_char_limit(body, max_body)):
-            return None
-        fast_m = fast_body_match(body)
-        if fast_m is not None:
-            module, hex_digits = fast_m.group(1, 2)
+        fast_lm = (
+            fast_line_match(source, line_start, line_end)
+            if line_end - line_start <= max_body
+            else None
+        )
+        if fast_lm is not None and fast_lm.end() == line_end:
+            g1, g2, g3, g4 = fast_lm.groups()
+            if g1 is not None:
+                if "*/" in g1:
+                    return None
+                module = g1
+                hex_digits = g2
+            else:
+                module = g3
+                hex_digits = g4
             va_val = int(hex_digits, 16)
         else:
-            match = pattern.fullmatch(body)
-            if match is None:
+            raw_line = source[line_start:line_end].strip()
+            if (
+                raw_line.startswith("/*")
+                and raw_line.endswith("*/")
+                and raw_line.find("*/") == len(raw_line) - 2
+            ):
+                body = raw_line[2:-2].strip()
+            elif raw_line.startswith("//"):
+                body = raw_line[2:].strip()
+            else:
                 return None
-            raw_module, address = match["module"], match["va"]
-            parsed_va = _anchor_va(address) if address else None
-            if not raw_module or any(c.isspace() for c in raw_module) or parsed_va is None:
+            if not (
+                (body.isascii() and len(body) <= max_body) or within_char_limit(body, max_body)
+            ):
                 return None
-            module = nfc_module(raw_module)
-            va_val = parsed_va
+            fast_m = fast_body_match(body)
+            if fast_m is not None:
+                module, hex_digits = fast_m.group(1, 2)
+                va_val = int(hex_digits, 16)
+            else:
+                match = pattern.fullmatch(body)
+                if match is None:
+                    return None
+                raw_module, address = match["module"], match["va"]
+                parsed_va = _anchor_va(address) if address else None
+                if not raw_module or any(c.isspace() for c in raw_module) or parsed_va is None:
+                    return None
+                module = nfc_module(raw_module)
+                va_val = parsed_va
         # Check the immediately preceding line for a backslash line continuation
         # (a multiline string literal cannot reach this line without one).
         if line_start >= 2:
@@ -1119,16 +1173,22 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 line_start >= 3 and prev_ch == "\r" and source[line_start - 3] == "\\"
             ):
                 return None
-        if has_block_comment:
-            last_open = rfind("/*", 0, line_start)
-            if last_open >= 0 and find("*/", last_open + 2, line_start) < 0:
+            if has_block_comment is None:
+                has_block_comment = "/*" in source
+            if has_block_comment:
+                last_open = rfind("/*", 0, line_start)
+                if last_open >= 0 and find("*/", last_open + 2, line_start) < 0:
+                    return None
+        if line_start > brace_cursor:
+            brace_balance += count("{", brace_cursor, line_start) - count(
+                "}", brace_cursor, line_start
+            )
+            brace_cursor = line_start
+            if brace_balance != 0:
                 return None
-        brace_balance += count("{", brace_cursor, line_start) - count("}", brace_cursor, line_start)
-        brace_cursor = line_start
-        if brace_balance != 0:
-            return None
-        line_num += count("\n", line_cursor, line_start)
-        line_cursor = line_start
+        if line_start > line_cursor:
+            line_num += count("\n", line_cursor, line_start)
+            line_cursor = line_start
         anchors_raw.append((module, va_val, line_num, line_end))
         pos = find("ADDRESS:", line_end)
 
@@ -1137,15 +1197,16 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
 
     out: list[AddressAnchor] = []
     out_append = out.append
-    decl_cache: dict[int, tuple[str, str, str]] = {}
+    decl_cache: dict[int, tuple[str, str, str]] | None = {} if len(anchors_raw) > 1 else None
     fn_defs: dict[str, int] = {}
     ws_comment_match = _WS_COMMENT_MATCH
     ws_or_slash = _WS_OR_SLASH
-    bad_header_search = _BAD_HEADER_SEARCH
     bad_data_decl_search = _BAD_DATA_DECL_SEARCH
     bad_data_type_search = _BAD_DATA_TYPE_SEARCH
     trailing_ident_search = _TRAILING_IDENT_SEARCH
     operator_search = _OPERATOR_SEARCH
+    fast_hdr_match = _FAST_C_HEADER_MATCH
+    c_header_keywords = _C_HEADER_KEYWORDS
     for module, va, line, line_end in anchors_raw:
         if line_end >= n:
             return None
@@ -1159,7 +1220,7 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 p = end_p
         if p >= n or (source[p] == "/" and p + 1 < n and source[p + 1] == "*"):
             return None
-        cached_decl = decl_cache.get(target_line)
+        cached_decl = decl_cache.get(target_line) if decl_cache is not None else None
         if cached_decl is not None:
             name, kind, sig = cached_decl
         else:
@@ -1168,8 +1229,8 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             decl_line_end = find("\n", p)
             if decl_line_end < 0:
                 decl_line_end = n
-            brace = find("{", p)
             semi_on_line = find(";", p, decl_line_end)
+            brace = find("{", p, decl_line_end)
             if semi_on_line >= 0 and (brace < 0 or semi_on_line < brace):
                 # Trivial single-declarator file-scope data declaration on one line
                 # (e.g. ``int g0;`` or ``int g0 = 0;``): handle without tree-sitter.
@@ -1189,80 +1250,109 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
                 if ident_match is None:
                     return None
                 name = ident_match.group(0)
-                if name in _C_HEADER_KEYWORDS:
+                if name in c_header_keywords:
                     return None
                 type_part = lhs[: ident_match.start()].strip()
                 if not type_part or bad_data_type_search(type_part) is not None:
                     return None
                 kind, sig = "DATA", ""
             else:
-                if brace < 0 or find(";", p, brace) >= 0:
-                    return None
+                if brace < 0:
+                    if semi_on_line >= 0 or find("}", p, decl_line_end) >= 0:
+                        return None
+                    brace = find("{", decl_line_end)
+                    if brace < 0 or find(";", decl_line_end, brace) >= 0:
+                        return None
                 # Allow a single-line function body (`int f(void) { ...; }`) when the
                 # line contains exactly one '{' and one '}' with nothing trailing after '}'.
                 # Any other ';' or '}' on the anchored line (e.g. `int f() {} int g_x;`)
                 # falls back to tree-sitter.
-                if brace < decl_line_end:
+                elif not (decl_line_end - brace == 2 and source[brace + 1] == "}"):
                     close_brace = rfind("}", brace + 1, decl_line_end)
                     if close_brace >= 0:
                         if (
-                            find("{", brace + 1, decl_line_end) >= 0
+                            (
+                                close_brace + 1 < decl_line_end
+                                and source[close_brace + 1 : decl_line_end].strip()
+                            )
+                            or find("{", brace + 1, close_brace) >= 0
                             or find("}", brace + 1, close_brace) >= 0
-                            or source[close_brace + 1 : decl_line_end].strip()
                         ):
                             return None
                     elif find(";", brace + 1, decl_line_end) >= 0:
                         return None
-                elif find(";", p, decl_line_end) >= 0 or find("}", p, decl_line_end) >= 0:
-                    return None
-                header = source[p:brace]
-                if bad_header_search(header) is not None:
-                    return None
-                simple = _simple_c_function_header(header)
-                if simple is not None:
-                    name, sig = simple
-                elif "::" in header or operator_search(header) is not None:
-                    cpp = _extract_cpp_header_at(
-                        source[p:].encode("utf-8", errors="surrogateescape"), 0
-                    )
-                    if cpp is None:
+                hdr_m = fast_hdr_match(source, p, brace)
+                if hdr_m is not None and hdr_m.end() == brace:
+                    ret_part, name = hdr_m.groups()
+                    if name in c_header_keywords:
                         return None
-                    name, sig = cpp
+                    if "__declspec" in ret_part or "__attribute" in ret_part:
+                        return None
+                    if find("  ", p, brace) < 0:
+                        if source[brace - 1] == " " and source[brace - 2] != " ":
+                            sig = source[p : brace - 1]
+                        else:
+                            sig = source[p:brace].rstrip()
+                    else:
+                        sig = " ".join(source[p:brace].split())
+                    kind = "FUNCTION"
                 else:
-                    masked_header = mask_msvc_syntax(header)
-                    tree, parsed_bytes = parse_c_source(masked_header + "{}")
-                    root = tree.root_node
-                    if root.has_error or root.named_child_count != 1:
-                        cpp = _cpp_function_header(header)
+                    header = source[p:brace]
+                    if (
+                        "/*" in header
+                        or "//" in header
+                        or '"' in header
+                        or "'" in header
+                        or "#" in header
+                        or "}" in header
+                    ):
+                        return None
+                    simple = _simple_c_function_header(header)
+                    if simple is not None:
+                        name, sig = simple
+                    elif "::" in header or operator_search(header) is not None:
+                        cpp = _extract_cpp_header_at(
+                            source[p:].encode("utf-8", errors="surrogateescape"), 0
+                        )
                         if cpp is None:
                             return None
                         name, sig = cpp
                     else:
-                        fn = root.named_children[0]
-                        if fn.type != "function_definition":
+                        masked_header = mask_msvc_syntax(header)
+                        tree, parsed_bytes = parse_c_source(masked_header + "{}")
+                        root = tree.root_node
+                        if root.has_error or root.named_child_count != 1:
                             cpp = _cpp_function_header(header)
                             if cpp is None:
                                 return None
                             name, sig = cpp
                         else:
-                            declarator = fn.child_by_field_name("declarator")
-                            body_node = fn.child_by_field_name("body")
-                            if declarator is None or body_node is None:
-                                return None
-                            raw_header = (
-                                parsed_bytes
-                                if masked_header is header
-                                else header.encode("utf-8", errors="surrogateescape")
-                            )
-                            name = _find_function_name_in_node(declarator, raw_header)
-                            if not name:
-                                return None
-                            sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
-                                "utf-8", errors="surrogateescape"
-                            )
-                            sig = " ".join(sig_text.split())
-                kind = "FUNCTION"
-            decl_cache[target_line] = (name, kind, sig)
+                            fn = root.named_children[0]
+                            if fn.type != "function_definition":
+                                cpp = _cpp_function_header(header)
+                                if cpp is None:
+                                    return None
+                                name, sig = cpp
+                            else:
+                                declarator = fn.child_by_field_name("declarator")
+                                body_node = fn.child_by_field_name("body")
+                                if declarator is None or body_node is None:
+                                    return None
+                                raw_header = (
+                                    parsed_bytes
+                                    if masked_header is header
+                                    else header.encode("utf-8", errors="surrogateescape")
+                                )
+                                name = _find_function_name_in_node(declarator, raw_header)
+                                if not name:
+                                    return None
+                                sig_text = raw_header[fn.start_byte : body_node.start_byte].decode(
+                                    "utf-8", errors="surrogateescape"
+                                )
+                                sig = " ".join(sig_text.split())
+                    kind = "FUNCTION"
+            if decl_cache is not None:
+                decl_cache[target_line] = (name, kind, sig)
         if kind == "FUNCTION":
             fn_defs[name] = target_line
         out_append(AddressAnchor(module, va, line, target_line, name, kind, sig))

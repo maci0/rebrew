@@ -254,12 +254,20 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
     """
     from rebrew.data.layout import estimate_type_size
 
-    # Typed per-section accumulators: counts = [globals, annotated, declared_bytes]
-    sec_counts: dict[str, list[int]] = {}
-    sec_ranges: dict[str, list[tuple[int, int]]] = {}
-    sec_counts_get = sec_counts.get
+    # Fast-path local counters and range lists for the three primary sections
+    # so the hot loop avoids dict lookups and counts[i] list indexing.
+    data_n = data_a = data_b = 0
+    data_r: list[tuple[int, int]] = []
+    data_app = data_r.append
+    rdata_n = rdata_a = rdata_b = 0
+    rdata_r: list[tuple[int, int]] = []
+    rdata_app = rdata_r.append
+    bss_n = bss_a = bss_b = 0
+    bss_r: list[tuple[int, int]] = []
+    bss_app = bss_r.append
+    sec_buckets: dict[str, tuple[list[int], list[tuple[int, int]], Any]] = {}
+    sec_buckets_get = sec_buckets.get
     type_sizes: dict[str, int] = {}
-    type_sizes_get = type_sizes.get
     unpatched_est = (
         getattr(getattr(estimate_type_size, "__wrapped__", estimate_type_size), "__module__", "")
         == "rebrew.data.layout"
@@ -269,91 +277,135 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # "unknown" invented a fourth section for link stand-ins whose bytes
         # already belong to a named global. A VA that misses every section
         # still lands in unknown.
-        has_addr = entry.has_address
+        annotated = entry.annotated
+        va = entry.va
         sec_name = entry.section
-        if not has_addr and not sec_name:
+        if not annotated and va == 0 and not sec_name:
             continue
-        if not sec_name:
-            sec_name = "unknown"
-        counts = sec_counts_get(sec_name)
-        if counts is None:
-            counts = [0, 0, 0]
-            sec_counts[sec_name] = counts
-            sec_ranges[sec_name] = []
-        counts[0] += 1
-        if entry.annotated:
+        if sec_name == ".data":
+            data_n += 1
+            if not annotated:
+                continue
+            data_a += 1
+        elif sec_name == ".bss":
+            bss_n += 1
+            if not annotated:
+                continue
+            bss_a += 1
+        elif sec_name == ".rdata":
+            rdata_n += 1
+            if not annotated:
+                continue
+            rdata_a += 1
+        else:
+            if not sec_name:
+                sec_name = "unknown"
+            bucket = sec_buckets_get(sec_name)
+            if bucket is None:
+                counts = [0, 0, 0]
+                ranges: list[tuple[int, int]] = []
+                bucket = (counts, ranges, ranges.append)
+                sec_buckets[sec_name] = bucket
+            counts = bucket[0]
+            counts[0] += 1
+            if not annotated:
+                continue
             counts[1] += 1
-            tstr = entry.type_str
-            if tstr:
-                size_hint = type_sizes_get(tstr)
+
+        tstr = entry.type_str
+        if tstr:
+            try:
+                size_hint = type_sizes[tstr]
+            except KeyError:
+                size_hint = None
+                if (
+                    unpatched_est
+                    and "[" in tstr
+                    and tstr[-1] == "]"
+                    and "(" not in tstr
+                    and ")" not in tstr
+                ):
+                    b_idx = tstr.find("[")
+                    base = tstr[:b_idx].strip()
+                    pos = b_idx
+                    n_tstr = len(tstr)
+                    count = 1
+                    ok = bool(base)
+                    while ok and pos < n_tstr:
+                        ch = tstr[pos]
+                        if ch in (" ", "\t"):
+                            pos += 1
+                            continue
+                        if ch != "[":
+                            ok = False
+                            break
+                        close = tstr.find("]", pos + 1)
+                        if close < 0:
+                            ok = False
+                            break
+                        dim_s = tstr[pos + 1 : close].strip()
+                        if (
+                            not dim_s
+                            or dim_s[0] == "0"
+                            or len(dim_s) > 9
+                            or not (dim_s.isascii() and dim_s.isdigit())
+                        ):
+                            ok = False
+                            break
+                        count *= int(dim_s)
+                        if count > 0x7FFFFFFF:
+                            ok = False
+                            break
+                        pos = close + 1
+                    if ok:
+                        try:
+                            elem = type_sizes[base]
+                        except KeyError:
+                            elem = estimate_type_size(base)
+                            type_sizes[base] = elem
+                        prod = elem * count
+                        if prod <= 0x7FFFFFFF:
+                            size_hint = prod
                 if size_hint is None:
-                    if (
-                        unpatched_est
-                        and "[" in tstr
-                        and tstr[-1] == "]"
-                        and "(" not in tstr
-                        and ")" not in tstr
-                    ):
-                        b_idx = tstr.find("[")
-                        base = tstr[:b_idx].strip()
-                        pos = b_idx
-                        n_tstr = len(tstr)
-                        count = 1
-                        ok = bool(base)
-                        while ok and pos < n_tstr:
-                            ch = tstr[pos]
-                            if ch in (" ", "\t"):
-                                pos += 1
-                                continue
-                            if ch != "[":
-                                ok = False
-                                break
-                            close = tstr.find("]", pos + 1)
-                            if close < 0:
-                                ok = False
-                                break
-                            dim_s = tstr[pos + 1 : close].strip()
-                            if (
-                                not dim_s
-                                or dim_s[0] == "0"
-                                or len(dim_s) > 9
-                                or not (dim_s.isascii() and dim_s.isdigit())
-                            ):
-                                ok = False
-                                break
-                            count *= int(dim_s)
-                            if count > 0x7FFFFFFF:
-                                ok = False
-                                break
-                            pos = close + 1
-                        if ok:
-                            elem = type_sizes_get(base)
-                            if elem is None:
-                                elem = estimate_type_size(base)
-                                type_sizes[base] = elem
-                            prod = elem * count
-                            if prod <= 0x7FFFFFFF:
-                                size_hint = prod
-                    if size_hint is None:
-                        size_hint = estimate_type_size(tstr)
-                    type_sizes[tstr] = size_hint
-            else:
-                size_hint = 4
-            counts[2] += size_hint
-            if has_addr and size_hint > 0:
-                va = entry.va
-                sec_ranges[sec_name].append((va, va + size_hint))
+                    size_hint = estimate_type_size(tstr)
+                type_sizes[tstr] = size_hint
+        else:
+            size_hint = 4
+        if sec_name == ".data":
+            data_b += size_hint
+            if size_hint > 0:
+                data_app((va, va + size_hint))
+        elif sec_name == ".bss":
+            bss_b += size_hint
+            if size_hint > 0:
+                bss_app((va, va + size_hint))
+        elif sec_name == ".rdata":
+            rdata_b += size_hint
+            if size_hint > 0:
+                rdata_app((va, va + size_hint))
+        else:
+            bucket[0][2] += size_hint
+            if size_hint > 0:
+                bucket[2]((va, va + size_hint))
+
+    if data_n:
+        sec_buckets[".data"] = ([data_n, data_a, data_b], data_r, data_app)
+    if rdata_n:
+        sec_buckets[".rdata"] = ([rdata_n, rdata_a, rdata_b], rdata_r, rdata_app)
+    if bss_n:
+        sec_buckets[".bss"] = ([bss_n, bss_a, bss_b], bss_r, bss_app)
 
     out: list[dict[str, Any]] = []
     # The four canonical names lead, in a fixed order; any other section the
     # loader reported (an NE target's SEG0/SEG3, say) follows sorted, so a
     # global in it still reaches the table instead of only the `total`.
     known = (".data", ".rdata", ".bss", "unknown")
-    extra = sorted(sec for sec in sec_counts if sec not in known)
+    extra = sorted(sec for sec in sec_buckets if sec not in known)
     for sec_name in (*known, *extra):
-        counts = sec_counts_get(sec_name)
-        if counts is None:
+        bucket = sec_buckets_get(sec_name)
+        if bucket is None:
             continue
+        counts, ranges, _ = bucket
         sec = sections.get(sec_name)
         # clamped_nonneg_int, not bare int(): int(100.9) truncates a
         # corrupt float size to 100 and int(inf/nan) raises out of the
@@ -368,7 +420,36 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # keeps the raw sum of the declared type sizes.
         parsed_va = try_parse_int(sec.get("va", 0)) if sec else None
         sec_va = parsed_va if parsed_va is not None else 0
-        covered = merged_span_bytes(sec_ranges[sec_name], (sec_va, size) if size else None)
+        n_ranges = len(ranges)
+        if n_ranges == 0:
+            covered = 0
+        elif n_ranges >= 65_536:
+            covered = merged_span_bytes(ranges, (sec_va, size) if size else None)
+        else:
+            if size:
+                limit = sec_va + size
+                spans: list[tuple[int, int]] = []
+                spans_append = spans.append
+                for start, end in ranges:
+                    cs = max(sec_va, start)
+                    ce = min(limit, end)
+                    if ce > cs:
+                        spans_append((cs, ce))
+            else:
+                spans = [r for r in ranges if r[1] > r[0]]
+            if not spans:
+                covered = 0
+            else:
+                spans.sort()
+                current_start, current_end = spans[0]
+                total = 0
+                for start, end in spans[1:]:
+                    if start <= current_end:
+                        current_end = max(current_end, end)
+                    else:
+                        total += current_end - current_start
+                        current_start, current_end = start, end
+                covered = total + (current_end - current_start)
         out.append(
             {
                 "name": sec_name,

@@ -33,15 +33,20 @@ from rebrew.binary.analysis import (
     DEFAULT_CS_ARCH,
     DEFAULT_CS_MODE,
     Insn,
+    capstone_handle,
     disasm_insns,
     instruction_text,
     normalized_operands,
     resolve_capstone,
 )
+lazy from rebrew.binary.cfg_ged import cfg_similarity
 lazy from rebrew.compare.pinned_diff import SequenceMatcherWithPins
 lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames
 lazy from rebrew.matching.semantics import is_effective_match
 lazy from rebrew.utils import floor_pct, truncate_text
+
+_EMPTY_RELOCS: set[int] = set()
+_DEFAULT_ARCH_MODE: tuple[int, int] | None = None
 
 # Jump-equivalence checks — adapted from reccmp (isledecomp/reccmp, MIT
 # License) ``compare/asm/fixes.py``: a flipped ``cmp`` operand order paired
@@ -219,12 +224,7 @@ def align_and_classify(
     base = target_insns[0].va if target_insns else (compiled_insns[0].va if compiled_insns else 0)
     # ``_auto_pins`` yields (target index, compiled index). The matcher reads
     # the first component as an index into ``a``, which is the compiled stream.
-    pinned_lines = [(ci, ti) for ti, ci in _auto_pins(target_insns, compiled_insns)]
-    matcher = SequenceMatcherWithPins(
-        a=[i.mnemonic for i in compiled_insns],
-        b=[i.mnemonic for i in target_insns],
-        pinned_lines=pinned_lines,
-    )
+    raw_pins = _auto_pins(target_insns, compiled_insns)
     byte_counts: dict[str, int] = {
         "match": 0,
         "register": 0,
@@ -256,6 +256,43 @@ def align_and_classify(
     sorted_reloc_offsets = sorted(reloc_offsets) if has_relocs else []
     n_relocs = len(sorted_reloc_offsets)
     bisect_left = bisect.bisect_left
+    n_t = len(target_insns)
+    # Identity fast path: when both streams have equal length, identical
+    # mnemonics, and every unique-raw pin sits at the same index on both sides,
+    # SequenceMatcherWithPins always yields the single identity block.
+    if (
+        n_t == len(compiled_insns)
+        and all(ti == ci for ti, ci in raw_pins)
+        and all(t.mnemonic == c.mnemonic for t, c in zip(target_insns, compiled_insns, strict=True))
+    ):
+        for step in range(n_t):
+            t = target_insns[step]
+            c = compiled_insns[step]
+            if has_relocs:
+                off = c.va - base
+                r_idx = bisect_left(sorted_reloc_offsets, off)
+                is_reloc = r_idx < n_relocs and sorted_reloc_offsets[r_idx] < off + c.size
+            else:
+                is_reloc = False
+            if is_reloc:
+                byte_counts["reloc"] += t.size
+            elif t.raw == c.raw:
+                byte_counts["match"] += t.size
+            else:
+                cat = classify_pair(t, c)
+                byte_counts[cat] += t.size
+                if cat != "match":
+                    _note(cat, t, c)
+            if t.raw == c.raw and t.op_str != c.op_str:
+                _note("register", t, c)
+        return byte_counts, first_mismatch
+
+    pinned_lines = [(ci, ti) for ti, ci in raw_pins]
+    matcher = SequenceMatcherWithPins(
+        a=[i.mnemonic for i in compiled_insns],
+        b=[i.mnemonic for i in target_insns],
+        pinned_lines=pinned_lines,
+    )
     for op in matcher.get_opcodes():
         a0, a1, b0, b1 = op.a_start, op.a_end, op.b_start, op.b_end
         c_len = a1 - a0
@@ -531,9 +568,50 @@ def analyze(
     *reloc_offsets* is the set of VALIDATED relocation sites (offsets that
     survived the same DIR32/REL32 address check as ``rebrew test``).
     """
-    target_insns = disasm_insns(target_bytes, va, cs_arch, cs_mode)
-    compiled_insns = disasm_insns(compiled_bytes, va, cs_arch, cs_mode)
-    reloc_set = set(reloc_offsets or {})
+    global _DEFAULT_ARCH_MODE
+    if cs_arch == DEFAULT_CS_ARCH and cs_mode == DEFAULT_CS_MODE:
+        dm = _DEFAULT_ARCH_MODE
+        if dm is None:
+            dm = (resolve_capstone(DEFAULT_CS_ARCH), resolve_capstone(DEFAULT_CS_MODE))
+            _DEFAULT_ARCH_MODE = dm
+        arch_int: str | int = dm[0]
+        mode_int: str | int = dm[1]
+        is_x86_16_32 = True
+        md = capstone_handle(dm[0], dm[1])
+        target_insns = [
+            Insn(a, s, m, o, target_bytes[a - va : a - va + s])
+            for a, s, m, o in md.disasm_lite(target_bytes, va)
+        ]
+        compiled_insns = [
+            Insn(a, s, m, o, compiled_bytes[a - va : a - va + s])
+            for a, s, m, o in md.disasm_lite(compiled_bytes, va)
+        ]
+    else:
+        try:
+            arch_int = resolve_capstone(cs_arch)
+            mode_int = resolve_capstone(cs_mode)
+        except AttributeError, TypeError, ValueError:
+            arch_int = cs_arch
+            mode_int = cs_mode
+        if isinstance(arch_int, int) and isinstance(mode_int, int):
+            md = capstone_handle(arch_int, mode_int)
+            target_insns = [
+                Insn(a, s, m, o, target_bytes[a - va : a - va + s])
+                for a, s, m, o in md.disasm_lite(target_bytes, va)
+            ]
+            compiled_insns = [
+                Insn(a, s, m, o, compiled_bytes[a - va : a - va + s])
+                for a, s, m, o in md.disasm_lite(compiled_bytes, va)
+            ]
+            is_x86_16_32 = arch_int == capstone.CS_ARCH_X86 and mode_int in (
+                capstone.CS_MODE_16,
+                capstone.CS_MODE_32,
+            )
+        else:
+            target_insns = disasm_insns(target_bytes, va, arch_int, mode_int)
+            compiled_insns = disasm_insns(compiled_bytes, va, arch_int, mode_int)
+            is_x86_16_32 = False
+    reloc_set = set(reloc_offsets) if reloc_offsets else _EMPTY_RELOCS
     sites: dict[str, int] | None = {} if explain_defs else None
     counts, first_mismatch = align_and_classify(
         target_insns, compiled_insns, reloc_set, mismatch_sites=sites
@@ -574,19 +652,49 @@ def analyze(
         "target_insns": len(target_insns),
         "compiled_insns": len(compiled_insns),
         "bytes": raw_total,
-        "categories": {k: {"bytes": v, "percent": floor_pct(v, denom)} for k, v in counts.items()},
+        "categories": {
+            k: {
+                "bytes": v,
+                "percent": (
+                    0.0
+                    if v <= 0
+                    else ((1000 * v) // denom) / 10.0
+                    if type(v) is int and type(denom) is int and denom > 0
+                    else floor_pct(v, denom)
+                ),
+            }
+            for k, v in counts.items()
+        },
         "verdict": label,
         "suggestion": suggestion,
         "mutations": mutations,
         "first_mismatch": first_mismatch,
-        "frame": _frame_comparison(target_bytes, compiled_bytes, va, cs_arch, cs_mode),
-        "cfg": _cfg_score(target_bytes, compiled_bytes, va, cs_mode, cs_arch),
+        "frame": _frame_comparison(
+            target_bytes,
+            compiled_bytes,
+            va,
+            arch_int,
+            mode_int,
+            target_insns=target_insns,
+            compiled_insns=compiled_insns,
+            is_x86=is_x86_16_32,
+        ),
+        "cfg": _cfg_score(
+            target_bytes,
+            compiled_bytes,
+            va,
+            mode_int,
+            arch_int,
+            target_insns=target_insns,
+            compiled_insns=compiled_insns,
+            is_x86=is_x86_16_32,
+        ),
     }
     if sites is not None:
         from rebrew.compare.reaching_defs import explain_mismatch
 
         result["reaching_definitions"] = explain_mismatch(
-            target_bytes, compiled_bytes, va, cs_arch, cs_mode, sites
+            target_bytes, compiled_bytes, va, arch_int, mode_int, sites
         )
     return result
 
@@ -597,6 +705,10 @@ def _cfg_score(
     va: int,
     cs_mode: str | int,
     cs_arch: str | int = DEFAULT_CS_ARCH,
+    *,
+    target_insns: list[Insn] | None = None,
+    compiled_insns: list[Insn] | None = None,
+    is_x86: bool | None = None,
 ) -> dict[str, Any] | None:
     """CFG structural similarity (cfg_ged) for the pair — best-effort.
 
@@ -606,19 +718,34 @@ def _cfg_score(
     fails — never raises.
     """
     try:
-        if not _is_x86_16_or_32(cs_arch, cs_mode):
+        if is_x86 is None:
+            is_x86 = _is_x86_16_or_32(cs_arch, cs_mode)
+        if not is_x86:
             return None
-        mode = resolve_capstone(cs_mode)
-        from rebrew.binary.cfg_ged import cfg_similarity
-
-        return cfg_similarity(target_bytes, compiled_bytes, va, mode)
+        mode = cs_mode if isinstance(cs_mode, int) else resolve_capstone(cs_mode)
+        return cfg_similarity(
+            target_bytes,
+            compiled_bytes,
+            va,
+            mode,
+            target_insns=target_insns,
+            candidate_insns=compiled_insns,
+        )
     except Exception:  # cfg info is best-effort
         logger.debug("CFG similarity failed at 0x%08x", va, exc_info=True)
         return None
 
 
 def _frame_comparison(
-    target_bytes: bytes, compiled_bytes: bytes, va: int, cs_arch: str | int, cs_mode: str | int
+    target_bytes: bytes,
+    compiled_bytes: bytes,
+    va: int,
+    cs_arch: str | int,
+    cs_mode: str | int,
+    *,
+    target_insns: list[Insn] | None = None,
+    compiled_insns: list[Insn] | None = None,
+    is_x86: bool | None = None,
 ) -> dict[str, Any] | None:
     """Stack-frame comparison (``rebrew diagnose stack``) for the pair — best-effort.
 
@@ -628,12 +755,14 @@ def _frame_comparison(
     non-x86 modes or when disassembly fails — never raises.
     """
     try:
-        if not _is_x86_16_or_32(cs_arch, cs_mode):
+        if is_x86 is None:
+            is_x86 = _is_x86_16_or_32(cs_arch, cs_mode)
+        if not is_x86:
             return None
-        mode = resolve_capstone(cs_mode)
-
+        mode = cs_mode if isinstance(cs_mode, int) else resolve_capstone(cs_mode)
         return compare_frames(
-            analyze_frame(target_bytes, va, mode), analyze_frame(compiled_bytes, va, mode)
+            analyze_frame(target_bytes, va, mode, insns=target_insns),
+            analyze_frame(compiled_bytes, va, mode, insns=compiled_insns),
         )
     except Exception:  # frame info is best-effort
         logger.debug("frame comparison failed at 0x%08x", va, exc_info=True)

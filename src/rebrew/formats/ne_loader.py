@@ -23,10 +23,10 @@ from __future__ import annotations
 
 import logging
 import re
+import struct
 from dataclasses import dataclass, field
 from typing import Any, override
 lazy import itertools
-lazy import struct
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -39,6 +39,7 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, read_binar
 logger = logging.getLogger(__name__)
 _NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
 _DEEP_PROLOG_RE = re.compile(rb"\x55\x8b\xec|\xc8")
+_UNPACK_U16 = struct.Struct("<H").unpack_from
 
 NE_MAGIC = b"NE"
 
@@ -521,7 +522,7 @@ class NeParseError(RebrewError, ValueError):
 
 def u16(data: bytes, off: int) -> int:
     """Little-endian unsigned 16-bit word at *off*; raises on truncation."""
-    return int(struct.unpack_from("<H", data, off)[0])
+    return _UNPACK_U16(data, off)[0]
 
 
 @dataclass(slots=True)

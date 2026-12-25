@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 lazy import re
 
+lazy import httpx
 lazy import tenacity
 
 lazy from rebrew.compiler.toolchain import ToolchainError
@@ -174,7 +175,13 @@ def github_auth_headers() -> dict[str, str]:
     return base
 
 
-def live_commit_sha(owner: str, repo: str, branch: str) -> str:
+def live_commit_sha(
+    owner: str,
+    repo: str,
+    branch: str,
+    *,
+    client: httpx.Client | None = None,
+) -> str:
     """Head commit SHA of the requested GitHub ref, without downloading the archive.
 
     A transport failure or a retryable status is retried on the module's
@@ -220,14 +227,26 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
         # optional GH_TOKEN Authorization header before httpx's strip runs.
         # The stream closes on every exit path: check-updates loops this once
         # per source, and an unclosed response pins the connection until GC.
-        with httpx.stream(
-            "GET",
-            url,
-            headers={**github_auth_headers(), "Accept": GITHUB_SHA_MEDIA_TYPE},
-            timeout=20,
-            follow_redirects=False,
-            trust_env=False,
-        ) as resp:
+        headers = {**github_auth_headers(), "Accept": GITHUB_SHA_MEDIA_TYPE}
+        stream_ctx = (
+            client.stream(
+                "GET",
+                url,
+                headers=headers,
+                timeout=20,
+                follow_redirects=False,
+            )
+            if client is not None
+            else httpx.stream(
+                "GET",
+                url,
+                headers=headers,
+                timeout=20,
+                follow_redirects=False,
+                trust_env=False,
+            )
+        )
+        with stream_ctx as resp:
             resp.raise_for_status()
             raw = read_capped_body(resp, MAX_LIVE_SHA_BYTES)
         if raw is None:

@@ -95,6 +95,10 @@ def annotate_globals(
             r"\b(?:" + "|".join(re.escape(n) for n in unclaimed) + r")\b"
         ).search
 
+    use_ident_prefilter = len(unclaimed) > 64 and all(
+        _IDENT_RE.fullmatch(n) is not None for n in unclaimed
+    )
+
     meta_dir = metadata.parent
     rows: list[dict[str, Any]] = []
     per_file: dict[str, int] = {}
@@ -103,6 +107,10 @@ def annotate_globals(
             break
         text, _encoding = read_source_text(f)
         if quick_search is not None and quick_search(text) is None:
+            continue
+        if use_ident_prefilter and not any(
+            m.group(0) in unclaimed for m in _IDENT_RE.finditer(text)
+        ):
             continue
         bound_here = 0
         for declaration in find_extern_variables(text, include_definitions=True, file_scope=True):

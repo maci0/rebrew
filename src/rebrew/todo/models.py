@@ -76,6 +76,9 @@ DATA_CATEGORIES = frozenset({CAT_DATA_DRIFT, CAT_START_DATA})
 # ---------------------------------------------------------------------------
 
 
+_OBJECT_NEW = object.__new__
+
+
 @dataclass(slots=True)
 class TodoItem:
     """A single prioritized action item."""
@@ -99,7 +102,7 @@ class TodoItem:
 
     def __copy__(self) -> TodoItem:
         """Fast shallow copy bypassing ``__reduce_ex__`` + ``setattr``."""
-        obj = object.__new__(type(self))
+        obj = _OBJECT_NEW(type(self))
         obj.category = self.category
         obj.roi_score = self.roi_score
         obj.va = self.va
@@ -418,10 +421,10 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
 
 def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
     """Rank unfinished scope first and collapse shared translation-unit errors."""
-    from rebrew.utils import merged_span_bytes
-
     data_cats = DATA_CATEGORIES
     definitions = _DEFINITION_CATS
+    cat_compile_error = CAT_COMPILE_ERROR
+    cat_setup = CAT_SETUP
     files: dict[str, list[TodoItem]] = {}
     errors: dict[str, list[TodoItem]] = {}
     files_get = files.get
@@ -434,9 +437,8 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         size = item.size
         item.impact_bytes = size if type(size) is int and size > 0 else 0
         cat = item.category
-        is_code = cat not in data_cats
-        item.affected_functions = 1 if (is_code and cat != CAT_SETUP) else 0
-        if is_code and cat in definitions:
+        if cat in definitions:
+            item.affected_functions = 1
             fn = item.filename
             if fn:
                 bucket = files_get(fn)
@@ -444,47 +446,130 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
                     files[fn] = [item]
                 else:
                     bucket.append(item)
-                if cat == CAT_COMPILE_ERROR:
+                if cat == cat_compile_error:
                     ebucket = errors_get(fn)
                     if ebucket is None:
                         errors[fn] = [item]
                     else:
                         ebucket.append(item)
+        else:
+            item.affected_functions = 1 if (cat not in data_cats and cat != cat_setup) else 0
     suppressed: set[int] = set()
+    suppressed_add = suppressed.add
     for filename, failures in errors.items():
         affected = files[filename]
-        first = min(failures, key=lambda item: item.va)
-        first.impact_bytes = merged_span_bytes(
-            [
-                (item.va, item.va + item.size)
-                for item in affected
-                if type(item.size) is int and item.size > 0
-            ]
-        )
+        if len(failures) == 1:
+            first = failures[0]
+        else:
+            first = failures[0]
+            first_va = first.va
+            for cand in failures[1:]:
+                cva = cand.va
+                if cva < first_va:
+                    first = cand
+                    first_va = cva
+            for item in failures:
+                if item is not first:
+                    suppressed_add(id(item))
         n_affected = len(affected)
+        if n_affected == 1:
+            s = affected[0].size
+            first.impact_bytes = s if type(s) is int and s > 0 else 0
+        else:
+            spans: list[tuple[int, int]] = []
+            spans_append = spans.append
+            prev_va = 0
+            is_sorted = True
+            for a in affected:
+                s = a.size
+                if type(s) is int and s > 0:
+                    va = a.va
+                    if spans and va < prev_va:
+                        is_sorted = False
+                    prev_va = va
+                    spans_append((va, va + s))
+            n_spans = len(spans)
+            if n_spans == 0:
+                first.impact_bytes = 0
+            elif n_spans == 1:
+                lo, hi = spans[0]
+                first.impact_bytes = hi - lo
+            elif n_spans == 2:
+                a_lo, a_hi = spans[0]
+                b_lo, b_hi = spans[1]
+                if a_lo > b_lo:
+                    a_lo, a_hi, b_lo, b_hi = b_lo, b_hi, a_lo, a_hi
+                if b_lo <= a_hi:
+                    first.impact_bytes = max(a_hi, b_hi) - a_lo
+                else:
+                    first.impact_bytes = (a_hi - a_lo) + (b_hi - b_lo)
+            elif n_spans >= 512:
+                from rebrew.utils import merged_span_bytes
+
+                first.impact_bytes = merged_span_bytes(spans)
+            else:
+                if not is_sorted:
+                    spans.sort()
+                current_start, current_end = spans[0]
+                total = 0
+                for start, end in spans[1:]:
+                    if start <= current_end:
+                        current_end = max(current_end, end)
+                    else:
+                        total += current_end - current_start
+                        current_start, current_end = start, end
+                first.impact_bytes = total + (current_end - current_start)
         first.affected_functions = n_affected
         if n_affected > 1:
-            first.description += f" — {n_affected} unfinished functions in {filename}"
-        for item in failures:
-            if item is not first:
-                suppressed.add(id(item))
+            first.description = (
+                f"{first.description} — {n_affected} unfinished functions in {filename}"
+            )
 
     tier_get = _TIER_BY_CAT.get
     comp_roi = comparable_roi
 
-    def order(item: TodoItem) -> tuple[int, int, float, int]:
+    def order_in_tier(item: TodoItem) -> tuple[int, float, int]:
         roi = item.roi_score
         # comparable_roi: NaN/-inf/huge must not make -roi_score order-dependent.
         return (
-            tier_get(item.category, 1),
             -item.impact_bytes,
             -(roi if (type(roi) is float and -1e308 <= roi <= 1e308) else comp_roi(roi)),
             item.va,
         )
 
-    kept = [item for item in items if id(item) not in suppressed] if suppressed else list(items)
-    kept.sort(key=order)
-    return kept
+    t0: list[TodoItem] = []
+    t1: list[TodoItem] = []
+    t2: list[TodoItem] = []
+    t3: list[TodoItem] = []
+    t0_add = t0.append
+    t1_add = t1.append
+    t2_add = t2.append
+    t3_add = t3.append
+    for item in items:
+        cat = item.category
+        if suppressed and cat == cat_compile_error and id(item) in suppressed:
+            continue
+        tier = tier_get(cat, 1)
+        if tier == 1:
+            t1_add(item)
+        elif tier == 2:
+            t2_add(item)
+        elif tier == 3:
+            t3_add(item)
+        else:
+            t0_add(item)
+    if len(t0) > 1:
+        t0.sort(key=order_in_tier)
+    if len(t1) > 1:
+        t1.sort(key=order_in_tier)
+    if len(t2) > 1:
+        t2.sort(key=order_in_tier)
+    if len(t3) > 1:
+        t3.sort(key=order_in_tier)
+    t0.extend(t1)
+    t0.extend(t2)
+    t0.extend(t3)
+    return t0
 
 
 # ---------------------------------------------------------------------------

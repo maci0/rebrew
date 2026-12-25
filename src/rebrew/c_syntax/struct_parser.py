@@ -175,16 +175,26 @@ def _top_level_type_def_nodes(root: Any, code_bytes: bytes) -> list[Any]:
             if type_node is not None and type_node.type in ("struct_specifier", "enum_specifier"):
                 append(type_node)
             else:
-                chunk = code_bytes[child.start_byte : child.end_byte]
-                if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+                sb = child.start_byte
+                eb = child.end_byte
+                if (
+                    code_bytes.find(b"struct", sb, eb) >= 0
+                    or code_bytes.find(b"enum", sb, eb) >= 0
+                    or code_bytes.find(b"typedef", sb, eb) >= 0
+                ):
                     extend(_sorted_type_def_nodes(child))
         elif ctype == "comment":
             continue
         elif ctype in ("struct_specifier", "enum_specifier"):
             append(child)
         else:
-            chunk = code_bytes[child.start_byte : child.end_byte]
-            if b"struct" in chunk or b"enum" in chunk or b"typedef" in chunk:
+            sb = child.start_byte
+            eb = child.end_byte
+            if (
+                code_bytes.find(b"struct", sb, eb) >= 0
+                or code_bytes.find(b"enum", sb, eb) >= 0
+                or code_bytes.find(b"typedef", sb, eb) >= 0
+            ):
                 extend(_sorted_type_def_nodes(child))
     return out
 
@@ -216,6 +226,7 @@ def _iter_definition_nodes(
         tree, _ = parse_c_source(code_bytes)
     nodes = _top_level_type_def_nodes(tree.root_node, code_bytes)
 
+    wanted_str = wanted.decode("ascii") if wanted is not None else None
     prev_end = -1
     for node in nodes:
         start_b = node.start_byte
@@ -227,6 +238,12 @@ def _iter_definition_nodes(
             continue
         ntype = node.type
         if ntype == "type_definition":
+            if (
+                wanted_str is not None
+                and wanted is not None
+                and code_bytes.find(wanted, start_b, end_b) < 0
+            ):
+                continue
             span = code_bytes[start_b:end_b]
             has_body = b"{" in span
             if b"\x00" in span or (has_body and span.count(b"{") != span.count(b"}")):
@@ -244,11 +261,16 @@ def _iter_definition_nodes(
                     kinds = _K_TYPEDEF
             else:
                 kinds = _K_TYPEDEF
+            if wanted_str is not None and wanted_str not in kinds:
+                continue
         else:
+            kinds = _K_TYPEDEF_STRUCT if ntype == "struct_specifier" else _K_ENUM
+            if wanted_str is not None and wanted_str not in kinds:
+                continue
             parent = node.parent
             if parent is None or parent.type == "type_definition":
                 continue
-            if b"{" not in code_bytes[start_b:end_b]:
+            if code_bytes.find(b"{", start_b, end_b) < 0:
                 continue
             end_byte = end_b
             next_sibling = node.next_sibling
@@ -257,7 +279,6 @@ def _iter_definition_nodes(
             span = code_bytes[start_b:end_byte]
             if b"\x00" in span or span.count(b"{") != span.count(b"}"):
                 continue
-            kinds = _K_TYPEDEF_STRUCT if ntype == "struct_specifier" else _K_ENUM
         # Like read_source_text: undefined CP1252 bytes → U+FFFD, not a
         # UnicodeDecodeError skipping the rest of the file.
         yield kinds, span.decode(encoding, errors="replace"), node, code_bytes
@@ -407,52 +428,76 @@ def extract_enums_from_file(filepath: Path) -> Iterator[str]:
     yield from _iter_definitions(filepath, keyword=b"enum")
 
 
+def _type_definition_name(node: Any, raw: bytes) -> str | None:
+    """Return the typedef declarator name or struct/enum tag name for *node*."""
+    from rebrew.c_syntax.parser import node_text
+
+    if node.type == "type_definition":
+        declarator = node.child_by_field_name("declarator")
+        if declarator is not None:
+            return node_text(declarator, raw)
+        return None
+    if node.type in {"struct_specifier", "enum_specifier"}:
+        identifier = node.child_by_field_name("name")
+        if identifier is not None:
+            return node_text(identifier, raw)
+        return None
+    return None
+
+
+def validate_type_replacement(name: str, definition: str) -> None:
+    """Validate that *definition* is a single complete type declaration for *name*.
+
+    Raises ValueError when *definition* fails to parse, contains multiple
+    declarations, or does not define *name*.
+    """
+    new_tree, new_raw = parse_c_source(definition)
+    declarations = [n for n in new_tree.root_node.named_children if n.type != "comment"]
+    if new_tree.root_node.has_error or len(declarations) != 1:
+        raise ValueError("replacement must be one complete type declaration")
+    candidate = declarations[0]
+    if candidate.type == "declaration":
+        candidate = candidate.child_by_field_name("type")
+    if candidate is None or _type_definition_name(candidate, new_raw) != name:
+        raise ValueError(f"replacement does not define {name!r}")
+
+
+def type_definition_spans(source: str) -> dict[str, list[tuple[int, int]]]:
+    """Map every named typedef/struct/enum definition in *source* to its byte spans.
+
+    Matches the outermost-first selection of :func:`replace_type_definition`
+    for each name independently, so a ``typedef struct Foo { ... } Bar;``
+    records both ``"Bar"`` (the full typedef span) and ``"Foo"`` (the inner
+    specifier span).
+    """
+    tree, raw = parse_c_source(source)
+    nodes = _sorted_type_def_nodes(tree.root_node)
+    spans: dict[str, list[tuple[int, int]]] = {}
+    prev_end_by_name: dict[str, int] = {}
+    for node in nodes:
+        name = _type_definition_name(node, raw)
+        if name is None:
+            continue
+        start = int(node.start_byte)
+        if start < prev_end_by_name.get(name, -1):
+            continue
+        end = int(node.end_byte)
+        prev_end_by_name[name] = end
+        if node.type != "type_definition" and node.next_sibling and node.next_sibling.type == ";":
+            end = int(node.next_sibling.end_byte)
+        spans.setdefault(name, []).append((start, end))
+    return spans
+
+
 def replace_type_definition(source: str, name: str, definition: str) -> str:
     """Replace a single named typedef or struct/enum definition through the C AST.
 
     Both the replacement and the selected definition must be unambiguous.
     Multiple declarations or malformed replacement text raise ValueError.
     """
-
-    from rebrew.c_syntax.parser import node_text
-
-    def named(node: Any, raw: bytes) -> bool:
-        declarator = node.child_by_field_name("declarator")
-        if node.type == "type_definition" and declarator is not None:
-            return node_text(declarator, raw) == name
-        if node.type in {"struct_specifier", "enum_specifier"}:
-            identifier = node.child_by_field_name("name")
-            return identifier is not None and node_text(identifier, raw) == name
-        return False
-
-    new_tree, new_raw = parse_c_source(definition)
-    declarations = [n for n in new_tree.root_node.named_children if n.type != "comment"]
-    if new_tree.root_node.has_error or len(declarations) != 1:
-        raise ValueError("replacement must be one complete type declaration")
-    declaration = declarations[0]
-    candidate = declaration
-    if candidate.type == "declaration":
-        candidate = candidate.child_by_field_name("type")
-    if candidate is None or not named(candidate, new_raw):
-        raise ValueError(f"replacement does not define {name!r}")
-    tree, raw = parse_c_source(source)
-
-    matches: list[tuple[int, int]] = []
-    nodes = _sorted_type_def_nodes(tree.root_node)
-    prev_end = -1
-    for node in nodes:
-        if node.start_byte < prev_end:
-            continue
-        if named(node, raw):
-            prev_end = node.end_byte
-            end = node.end_byte
-            if (
-                node.type != "type_definition"
-                and node.next_sibling
-                and node.next_sibling.type == ";"
-            ):
-                end = node.next_sibling.end_byte
-            matches.append((int(node.start_byte), int(end)))
+    validate_type_replacement(name, definition)
+    raw = source.encode("utf-8", errors="surrogateescape")
+    matches = type_definition_spans(source).get(name, ())
     if len(matches) != 1:
         raise ValueError(f"expected one definition of {name!r}, found {len(matches)}")
     start, end = matches[0]

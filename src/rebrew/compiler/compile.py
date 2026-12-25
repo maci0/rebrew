@@ -3616,6 +3616,8 @@ def precompile_batch(
     # Multi-function .c files share one source body: read once per path for
     # the cache-key probe instead of once per annotation.
     _text_by_path: dict[Path, str] = {}
+    _cache_probe_by_key: dict[tuple[Path, str, str], bool] = {}
+    _resolved_by_entry: dict[int, tuple[Path, str | None, str]] = {}
     roots = source_roots(cfg)
     with batch_override_scope(), include_cache_scope():
         for e in entries:
@@ -3641,39 +3643,48 @@ def precompile_batch(
                         continue
                 if context is not None:
                     continue  # merged units differ per file; not batchable
+                tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
                 if cache is not None:
                     # Skip cache hits: the individual path serves them without
                     # compiling.  Key inputs mirror compile_to_obj exactly.
-                    spec = toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
-                    try:
-                        text = _text_by_path.get(cfile)
-                        if text is None:
-                            text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
-                            _text_by_path[cfile] = text
-                        flags = effective_compile_flags(cfg, spec, cflags, src_parent)
-                        key = _cache_key_for(
-                            cfg,
-                            spec,
-                            text,
-                            _cache_src_name(cfile.name),
-                            flags,
-                            src_parent,
-                            None,
-                            cfile.suffix or ".c",
-                            image_id=_admit_image(spec),
+                    probe_key = (cfile, tc_key, flags_key)
+                    is_hit = _cache_probe_by_key.get(probe_key)
+                    if is_hit is None:
+                        spec = (
+                            toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
                         )
-                        if key is not None and (
-                            cache.get(key) is not None or cache.get(_batch_key(key)) is not None
-                        ):
-                            continue
-                    except Exception as exc:
-                        log.warning(
-                            "batch cache check failed for %s (%s); compiling live",
-                            getattr(e, "name", "?"),
-                            exc,
-                            exc_info=True,
-                        )
-                tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
+                        try:
+                            text = _text_by_path.get(cfile)
+                            if text is None:
+                                text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
+                                _text_by_path[cfile] = text
+                            flags = effective_compile_flags(cfg, spec, cflags, src_parent)
+                            key = _cache_key_for(
+                                cfg,
+                                spec,
+                                text,
+                                _cache_src_name(cfile.name),
+                                flags,
+                                src_parent,
+                                None,
+                                cfile.suffix or ".c",
+                                image_id=_admit_image(spec),
+                            )
+                            is_hit = key is not None and (
+                                cache.get(key) is not None or cache.get(_batch_key(key)) is not None
+                            )
+                            _cache_probe_by_key[probe_key] = is_hit
+                        except Exception as exc:
+                            log.warning(
+                                "batch cache check failed for %s (%s); compiling live",
+                                getattr(e, "name", "?"),
+                                exc,
+                                exc_info=True,
+                            )
+                            is_hit = False
+                    if is_hit:
+                        continue
+                _resolved_by_entry[id(e)] = (cfile, toolchain, cflags)
                 groups.setdefault((tc_key, flags_key, src_parent), []).append(e)
             except Exception as exc:
                 log.warning(
@@ -3684,6 +3695,14 @@ def precompile_batch(
                 )
 
     _skip_stage_exts = frozenset({".c", ".cc", ".cpp", ".cxx", ".s", ".asm", ".o", ".obj", ".pdb"})
+    rev_resolved = Path(cfg.reversed_dir).resolve()
+    root_dir = getattr(cfg, "root", None)
+    root_p: Path | None = None
+    if root_dir is not None:
+        _cand_root = Path(root_dir).resolve()
+        if _cand_root.exists():
+            root_p = _cand_root
+    header_children_by_dir: dict[Path, list[Path] | OSError] = {}
 
     def _compile_group(
         toolchain: str, group_flags: str, src_dir: Path, members: list[Any]
@@ -3700,7 +3719,6 @@ def precompile_batch(
             staged: dict[str, list[Any]] = {}
             member_includes: list[str] = []
             member_cflags: dict[int, str] = {}
-            rev_resolved = Path(cfg.reversed_dir).resolve()
 
             def _paths_snapshot(paths: list[Path]) -> dict[str, tuple[int, int, int, int]]:
                 # Change time catches an in-place rewrite that restores the
@@ -3718,18 +3736,26 @@ def precompile_batch(
             # spelling, and MSVC6 then emits different code for the same tokens.
             # The headers in ``src_dir`` are still watched for edits.
             watched_paths: list[Path] = []
+            cached_headers = header_children_by_dir.get(src_dir)
+            if isinstance(cached_headers, OSError):
+                raise CompareResultError(
+                    f"failed to snapshot headers in {src_dir}: {cached_headers}"
+                ) from cached_headers
             try:
-                header_children: list[Path] = []
-                with os.scandir(src_dir) as it:
-                    for dirent in it:
-                        if dirent.is_symlink() or dirent.is_dir():
-                            continue
-                        p = Path(dirent.path)
-                        if p.suffix.lower() in _skip_stage_exts:
-                            continue
-                        header_children.append(p)
-                header_children.sort(key=str)
-                watched_paths.extend(header_children)
+                if cached_headers is not None:
+                    watched_paths.extend(cached_headers)
+                else:
+                    header_children: list[Path] = []
+                    with os.scandir(src_dir) as it:
+                        for dirent in it:
+                            if dirent.is_symlink() or dirent.is_dir():
+                                continue
+                            p = Path(dirent.path)
+                            if p.suffix.lower() in _skip_stage_exts:
+                                continue
+                            header_children.append(p)
+                    header_children.sort(key=str)
+                    watched_paths.extend(header_children)
                 staged_snapshot = _paths_snapshot(watched_paths)
             except OSError as exc:
                 # A hole in the staged headers is worse than no compile: a
@@ -3742,12 +3768,23 @@ def precompile_batch(
                 # preserves basename ``__FILE__`` (VC6 register allocation) with
                 # no collisions.  Several functions can share one file: stage
                 # once and fan out the built object to every entry.
-                contained = contained_path(roots, e.filepath)
-                if contained is None:
-                    # ``file`` comes from the metadata TOML: a value escaping
-                    # the source trees would stage outside the workdir (and
-                    # outside the container mount) instead of compiling.
-                    continue
+                resolved_info = _resolved_by_entry.get(id(e))
+                if resolved_info is not None:
+                    contained, _, own_cflags = resolved_info
+                else:
+                    contained = contained_path(roots, e.filepath)
+                    if contained is None:
+                        # ``file`` comes from the metadata TOML: a value escaping
+                        # the source trees would stage outside the workdir (and
+                        # outside the container mount) instead of compiling.
+                        continue
+                    _, own_cflags = resolve_compile_overrides_cached(
+                        cfg,
+                        contained.parent,
+                        getattr(e, "toolchain", ""),
+                        getattr(e, "cflags", ""),
+                        getattr(e, "module", ""),
+                    )
                 source = contained
                 if not source.is_relative_to(rev_resolved):
                     continue
@@ -3775,13 +3812,6 @@ def precompile_batch(
                         continue
                     staged[staged_name] = [e]
                 # Collect this member's own /I flags for the union below.
-                _, own_cflags = resolve_compile_overrides_cached(
-                    cfg,
-                    source.parent,
-                    getattr(e, "toolchain", ""),
-                    getattr(e, "cflags", ""),
-                    getattr(e, "module", ""),
-                )
                 member_cflags[id(e)] = own_cflags
                 member_includes.extend(
                     f
@@ -3814,12 +3844,9 @@ def precompile_batch(
             # include dirs rewritten for the container.
             batch_mounts: list[tuple[str, str]] = []
             allowed: list[Path] = [workdir]
-            root_dir = getattr(cfg, "root", None)
-            if root_dir is not None:
-                root_p = Path(root_dir).resolve()
-                if root_p.exists():
-                    batch_mounts.append((str(root_p), str(root_p)))
-                    allowed.append(root_p)
+            if root_p is not None:
+                batch_mounts.append((str(root_p), str(root_p)))
+                allowed.append(root_p)
             flags, extra_mounts = _docker_include_rewrite(flags, workdir, allowed_roots=allowed)
             batch_mounts += extra_mounts
 
@@ -3865,12 +3892,19 @@ def precompile_batch(
             # pin the object to a fingerprint it was not built against.
             pre_keys: dict[int, str] = {}
             if cache is not None:
+                pre_key_by_file_flags: dict[tuple[str, str], str | None] = {}
                 for staged_name, group_entries in staged.items():
                     for entry in group_entries:
-                        with contextlib.suppress(OSError, ValueError):
-                            staged_key = _staged_cache_key(entry, staged_name)
-                            if staged_key is not None:
-                                pre_keys[id(entry)] = staged_key
+                        pair = (staged_name, member_cflags[id(entry)])
+                        if pair in pre_key_by_file_flags:
+                            staged_key = pre_key_by_file_flags[pair]
+                        else:
+                            staged_key = None
+                            with contextlib.suppress(OSError, ValueError):
+                                staged_key = _staged_cache_key(entry, staged_name)
+                            pre_key_by_file_flags[pair] = staged_key
+                        if staged_key is not None:
+                            pre_keys[id(entry)] = staged_key
             if _paths_snapshot(watched_paths) != staged_snapshot:
                 return group_out
             # Faulty TUs may emit no object. Discard copies of old outputs
@@ -4032,6 +4066,21 @@ def precompile_batch(
     max_workers = max(1, getattr(cfg, "default_jobs", 4) or 4)
     batch_chunks: list[tuple[str, str, Path, list[Any]]] = []
     for (tc, gf, sd), ms in batchable.items():
+        if sd not in header_children_by_dir:
+            try:
+                children: list[Path] = []
+                with os.scandir(sd) as it:
+                    for dirent in it:
+                        if dirent.is_symlink() or dirent.is_dir():
+                            continue
+                        p = Path(dirent.path)
+                        if p.suffix.lower() in _skip_stage_exts:
+                            continue
+                        children.append(p)
+                children.sort(key=str)
+                header_children_by_dir[sd] = children
+            except OSError as exc:
+                header_children_by_dir[sd] = exc
         for chunk in _chunk_batch_members(ms, max_workers=max_workers):
             batch_chunks.append((tc, gf, sd, chunk))
     batch_jobs = max(1, min(max_workers, len(batch_chunks)))
@@ -4131,6 +4180,7 @@ def _extract_and_compare(
     section_va: int | None = None,
     iat_region: frozenset[int] | None = None,
     check_known_bindings: bool = False,
+    compute_referents: bool = True,
     cfg: ProjectConfig | None = None,
     toolchain: str | None = None,
 ) -> CompareResult:
@@ -4215,21 +4265,22 @@ def _extract_and_compare(
         if check_known_bindings or getattr(cfg, "arch", "") in {"mips32", "mips64"}
         else None
     )
-    referents = relocation_referents(
-        bindings
-        if bindings is not None
-        else relocation_binding_evidence(
-            obj_bytes,
-            target_bytes,
-            coff_relocs,
-            name_to_va,
-            section_va=section_va,
-            iat_region=iat_region,
+    if bindings is not None:
+        referents = relocation_referents(bindings, section_va)
+    elif compute_referents and name_to_va:
+        referents = relocation_referents(
+            relocation_binding_evidence(
+                obj_bytes,
+                target_bytes,
+                coff_relocs,
+                name_to_va,
+                section_va=section_va,
+                iat_region=iat_region,
+            ),
+            section_va,
         )
-        if name_to_va
-        else [],
-        section_va,
-    )
+    else:
+        referents = {}
 
     size_mismatch = len(obj_bytes) != len(target_bytes)
     orig_obj_len = len(obj_bytes)

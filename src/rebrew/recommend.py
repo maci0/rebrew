@@ -831,13 +831,14 @@ def load_layout(
     dict[int, int],
     dict[tuple[str, int], dict[str, Any]],
     dict[tuple[str, int], dict[str, Any]],
+    list[tuple[Path, Sequence[Any]]],
 ]:
-    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size, data, functions)``.
+    """Return ``(va_to_file, va_to_name, va_to_flags, va_to_flagsets, va_to_size, data, functions, source_bindings)``.
 
     *sources* is the target's already-discovered source list; the walk runs
-    only when a caller has none.  *data* and *functions* are the read-only
-    metadata snapshots the walk already loaded, so hygiene lanes can reuse
-    them without a second store parse.
+    only when a caller has none.  *data*, *functions*, and *source_bindings*
+    are the read-only snapshots the walk already loaded, so hygiene lanes can
+    reuse them without a second store parse or binding walk.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import iter_source_bindings
@@ -849,6 +850,7 @@ def load_layout(
     flags: dict[int, str] = {}
     flagsets: dict[int, tuple[str, str]] = {}
     sizes: dict[int, int] = {}
+    source_bindings: list[tuple[Path, Sequence[Any]]] = []
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
@@ -866,6 +868,7 @@ def load_layout(
         function_entries=function_entries,
         include_evidence=False,
     ):
+        source_bindings.append((cfile, bindings))
         rel = rel_display_path(cfile, cfg.reversed_dir)
         stem = cfile.stem
         for entry in bindings:
@@ -879,7 +882,16 @@ def load_layout(
             if entry.cflags or entry.toolchain:
                 flagsets[va] = (entry.toolchain, entry.cflags)
             sizes[va] = entry.size
-    return va_to_file, names, flags, flagsets, sizes, data_entries, function_entries
+    return (
+        va_to_file,
+        names,
+        flags,
+        flagsets,
+        sizes,
+        data_entries,
+        function_entries,
+        source_bindings,
+    )
 
 
 @contextmanager
@@ -904,14 +916,16 @@ def _collect_hygiene(
     scanned: Sequence[Path] | None = None,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    source_bindings: Sequence[tuple[Path, Sequence[Any]]] | None = None,
 ) -> list[Recommendation]:
     """Run the cheap hygiene lanes; a failing lane logs a warning and adds nothing.
 
     *sources* is the target's already-discovered source list and *scanned* the
     unfiltered walk it came from. Every lane reads the same tree, so the walk
-    runs once instead of once per lane.  *data_entries* and *function_entries*
-    are optional read-only metadata snapshots (from :func:`load_layout`) so
-    lint and data-status do not re-parse the stores.
+    runs once instead of once per lane.  *data_entries*, *function_entries*,
+    and *source_bindings* are optional read-only snapshots (from
+    :func:`load_layout`) so lint, data-status, and todo do not re-parse the
+    stores or re-walk bindings.
     """
 
     if sources is None:
@@ -1193,7 +1207,12 @@ def _collect_hygiene(
         from rebrew.naming import load_data
         from rebrew.todo import collect_all
 
-        ghidra_funcs, existing, covered_vas = load_data(cfg, tree=scanned)
+        ghidra_funcs, existing, covered_vas = load_data(
+            cfg,
+            tree=scanned,
+            metadata=shared_function_metadata,
+            source_bindings=source_bindings,
+        )
         if covered is None:
             covered = set(covered_vas)
         from rebrew.catalog import cached_function_list
@@ -1355,9 +1374,16 @@ def main(
 
     tree = scan_files(cfg.reversed_dir)
     sources = iter_sources(cfg.reversed_dir, cfg, scanned=tree)
-    va_to_file, names, va_flags, va_flagsets, va_sizes, data_doc, function_doc = load_layout(
-        cfg, sources
-    )
+    (
+        va_to_file,
+        names,
+        va_flags,
+        va_flagsets,
+        va_sizes,
+        data_doc,
+        function_doc,
+        source_bindings,
+    ) = load_layout(cfg, sources)
     recs = flag_conflicts(
         recommend_layout(clusters, va_to_file, min_confidence=min_confidence), va_flags
     )
@@ -1377,6 +1403,7 @@ def main(
             scanned=tree,
             data_entries=data_doc,
             function_entries=function_doc,
+            source_bindings=source_bindings,
         )
     )
     unmatched = sum(

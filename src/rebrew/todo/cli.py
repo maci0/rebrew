@@ -73,6 +73,13 @@ _EPILOG = (
 )
 
 
+_CATEGORY_HELP = (
+    "Filter by category (setup, compile-error, extract-error, fix-delta, "
+    "improve-match, start-function, missing-annotation, identify-library, "
+    "run-prover, documented, naked-reconstruction, data-drift, start-data, "
+    "exact-only, postlink-mangled)"
+)
+
 app = typer.Typer(
     help="Prioritized actions by overall impact, then estimated effort.",
     rich_markup_mode="rich",
@@ -89,9 +96,7 @@ def main(
         "--fields",
         help="Comma-separated JSON item fields (envelope fields are always included)",
     ),
-    category: str | None = typer.Option(
-        None, "--category", "-c", help=f"Filter by category ({', '.join(CATEGORY_COLORS)})"
-    ),
+    category: str | None = typer.Option(None, "--category", "-c", help=_CATEGORY_HELP),
     stats: bool = typer.Option(False, "--stats", "-s", help="Show coverage stats header"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

@@ -162,6 +162,13 @@ class FactCache:
             logging.getLogger(__name__).debug("cannot write %s: %s", self._path, exc)
 
 
+_DISABLED_FACTS = FactCache.__new__(FactCache)
+_DISABLED_FACTS._facts = {}
+_DISABLED_FACTS._used = {}
+_DISABLED_FACTS._changed = False
+_DISABLED_FACTS._identity = None
+
+
 def image_key(info: BinaryInfo, *parts: Any) -> bytes:
     """:meth:`FactCache.get` key of a fact about a loaded image, its layout and *parts*."""
     return msgspec.json.encode(
@@ -181,13 +188,14 @@ def command_facts(name: str, *modules: str) -> FactCache:
     For a reader called once per source with no batch to scope a
     :class:`FactCache` to. The working directory names the project.
     """
+    if not PERSISTENT_CACHES.get():
+        return _DISABLED_FACTS
     with _COMMAND_FACTS_LOCK:
         facts = _COMMAND_FACTS.get(name)
         if facts is None:
             facts = FactCache(Path.cwd(), name, *modules)
-            if PERSISTENT_CACHES.get():
-                _COMMAND_FACTS[name] = facts
-                AT_COMMAND_END.append(partial(_close_command_facts, name))
+            _COMMAND_FACTS[name] = facts
+            AT_COMMAND_END.append(partial(_close_command_facts, name))
         return facts
 
 
