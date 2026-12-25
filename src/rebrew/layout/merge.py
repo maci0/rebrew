@@ -12,7 +12,9 @@ import itertools
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Set as AbstractSet
 lazy from typing import Any
 
 from rebrew.layout.c_items import (
@@ -596,7 +598,8 @@ class _Known:
             known = all(word in _BASIC or self.has_type(word, targets) for word in words)
             return "void*" if pointer and ("(" in kind or not known) else kind
 
-        return f"(({written(sig.returns)}(*)({', '.join(map(written, sig.params))})) {name})"
+        params = ", ".join(map(written, sig.params))
+        return f"(({written(sig.returns)}({sig.convention}*)({params})) {name})"
 
 
 class _FileView:
@@ -734,6 +737,8 @@ class UnitMerge:
         self.rows = rows
         self.variables = variables
         self.files = list(dict.fromkeys(function.path for function in functions))
+        if unit not in self.files and any(path == unit for path, _name in rows):
+            self.files.append(unit)
         self.notes: set[Note] = set()
         #: Functions of the merged files that no longer have a body for some target.
         self.lost: list[Function] = []
@@ -767,6 +772,8 @@ class UnitMerge:
         self._hidden: dict[str, frozenset[str]] = {}
         #: Declarations without parameters: the calls of such a file pass what they like.
         self._open: list[tuple[Item, Signature, _Local]] = []
+        #: What follows the last function of each file.
+        self._tails: list[tuple[list[Item], _Local, list[Item]]] = []
         #: Helper functions with the file whose functions use them.
         self._helped: list[tuple[str, Item, list[Item], _Local]] = []
         #: Include lines that stay in their place, by file.
@@ -835,6 +842,8 @@ class UnitMerge:
         self._place_helpers()
         for waiting in self._later:
             self._place(*waiting)
+        for pending, local, scoped in self._tails:
+            self._place_pending(len(self.functions), pending, local, scoped)
         self._forward()
         for function in self.functions:
             if lost := function.targets - self._written[function.path, function.name]:
@@ -1246,7 +1255,8 @@ class UnitMerge:
     # -- one file
 
     def _file(self, path: str, content: list[Item], items: Mapping[str, list[Item]]) -> None:
-        suffix = next(i.name for i in content if (path, i.name) in self._rank)
+        ranked = (item.name for item in content if (path, item.name) in self._rank)
+        suffix = next(ranked, PurePosixPath(path).stem)
         others = [item for file, more in items.items() if file != path for item in more]
         positional = self._redefined(content)
         names, scoped = self._clashes(path, content, suffix, positional)
@@ -1349,9 +1359,8 @@ class UnitMerge:
                     pending.append(item)
         for part in pending:
             self._note("rest", part.name, f"{path}: nothing follows it: {part.text[:60]!r}")
-            text = "\n".join([*part.lead, part.text])
             self._between.append((len(self.functions), part))
-            self._blocks.append((len(self.functions), len(self._blocks), text, part.targets))
+        self._tails.append((pending, local, [*scoped, *in_force]))
 
     @staticmethod
     def _redefined(content: list[Item]) -> set[str]:
@@ -1524,32 +1533,9 @@ class UnitMerge:
         self._written[item.path, item.name] |= item.targets
         # The definition of a function is what its own name means.
         scoped = [*scoped, *(macro for macro in local.macros if macro.name != item.name)]
+        self._place_pending(rank, pending, local, scoped)
         hidden = self._behind_macros(item.text) | {macro.name for macro in scoped}
-        inner = _Local(aliases=local.aliases, view=local.view)
-
-        def by_macro(name: str, cast: str) -> None:
-            taken = _targets(macro for macro in scoped if macro.name == name)
-            if rest := item.targets - taken:
-                scoped.append(Item("define", name, f"#define {name} {cast}", rest))
-
-        for name, pair in local.calls.items():
-            if name in hidden and name != item.name:
-                by_macro(name, self._known.cast(pair[0], name, item.targets))
-            else:
-                inner.calls[name] = pair
-        for name, seen in local.variables.items():
-            if name in hidden:
-                by_macro(name, _cast_variable(name, seen, lvalue=True))
-            else:
-                inner.variables[name] = seen
-        local = inner
-        for part in pending:
-            body = part.text
-            if part.kind == "func":
-                body = _Rewriter(part, local, self._known, self.notes).run()
-            head, tail = self._around(self._content(part), scoped)
-            text = head + "\n".join([*part.lead, body]) + tail
-            self._blocks.append((rank, len(self._blocks), text, part.targets))
+        scoped, local = self._by_macro(item.targets, hidden - {item.name}, local, scoped)
         text = _Rewriter(item, local, self._known, self.notes).run()
         head, tail = self._around(text, scoped)
         for name in dict.fromkeys(_BODY_MACRO.findall(text)):
@@ -1560,6 +1546,51 @@ class UnitMerge:
             tail += '\n#pragma optimize("", on)'
         text = head + "\n".join([*item.lead, text]) + tail
         self._blocks.append((rank, len(self._blocks), text, item.targets))
+
+    def _place_pending(
+        self, rank: int, pending: list[Item], local: _Local, scoped: list[Item]
+    ) -> None:
+        """Write what stands between two functions of a file."""
+        for part in pending:
+            body = content = self._content(part)
+            if part.kind == "func":
+                body = _Rewriter(part, local, self._known, self.notes).run()
+            around = scoped
+            if part.kind == "include":
+                # The included text stays as it is, so macros carry its casts.
+                body = part.text
+                found = str(self.reader.resolve(part.name, self.unit))
+                own = {item.name for item in self.reader.items(found)}
+                around, _ = self._by_macro(
+                    part.targets, self._reached(content) - own, local, scoped
+                )
+            head, tail = self._around(content, around)
+            text = head + "\n".join([*part.lead, body]) + tail
+            self._blocks.append((rank, len(self._blocks), text, part.targets))
+
+    def _by_macro(
+        self, targets: frozenset[str], names: AbstractSet[str], local: _Local, scoped: list[Item]
+    ) -> tuple[list[Item], _Local]:
+        """Cast *names* by macros and leave the other names of the file to the text."""
+        scoped = scoped.copy()
+        inner = _Local(aliases=local.aliases, view=local.view)
+
+        def cast(name: str, text: str) -> None:
+            taken = _targets(macro for macro in scoped if macro.name == name)
+            if rest := targets - taken:
+                scoped.append(Item("define", name, f"#define {name} {text}", rest))
+
+        for name, pair in local.calls.items():
+            if name in names:
+                cast(name, self._known.cast(pair[0], name, targets))
+            else:
+                inner.calls[name] = pair
+        for name, seen in local.variables.items():
+            if name in names:
+                cast(name, _cast_variable(name, seen, lvalue=True))
+            else:
+                inner.variables[name] = seen
+        return scoped, inner
 
     def _content(self, part: Item) -> str:
         """Text of an item; for an include line the C code it stands for."""

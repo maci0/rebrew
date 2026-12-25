@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import override
 lazy from collections.abc import Iterable, Mapping, Sequence
@@ -18,6 +18,7 @@ from rebrew.source.layout import mask_for_parse
 _TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*', re.DOTALL)
 _TOKENS_B = re.compile(_TOKENS.pattern.encode(), re.DOTALL)
 _LEADING = re.compile(rb"(?:__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\)|\w+|\s+)+")
+_CONVENTION = re.compile(r"\b(?:__stdcall|__fastcall|WINAPI|CALLBACK)\b")
 _WORD = re.compile(r"\b[A-Za-z_]\w*")
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
 #: Macros of compilers that build no target of the layout model.
@@ -36,6 +37,8 @@ class Signature:
     name: str
     returns: str
     params: tuple[str, ...]
+    #: ``__stdcall`` or another word in front of the name; empty for ``__cdecl``.
+    convention: str = ""
 
     @override
     def __str__(self) -> str:
@@ -369,6 +372,8 @@ class _Reader:
                     item.text = words.lstrip().decode(**_ENCODING) + item.text
                     item.start -= len(words.lstrip())
                     item.top = min(item.top, item.start)
+                if item.sig and (word := _CONVENTION.search(item.text.partition(item.sig.name)[0])):
+                    item.sig = replace(item.sig, convention=word[0])
             previous = item.start
 
 

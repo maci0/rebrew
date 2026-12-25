@@ -12,7 +12,7 @@ from source_util import write_store_fixture
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
-from rebrew.source.rehome import rehome_functions
+from rebrew.source.rehoming import rehome_functions
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

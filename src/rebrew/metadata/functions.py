@@ -428,7 +428,7 @@ METADATA_FIELD_TYPES: dict[str, type | tuple[type, ...]] = {
     # (``library adopt --section``): offset, size, object, section, name.
     "library_sections": list,
     # Dedup token a replayed ``source rehome`` checks: the file the row named
-    # before its last rehome (see ``rebrew.source.rehome.retarget_file``).
+    # before its last rehome (see ``rebrew.source.rehoming.retarget_file``).
     "moved_from": str,
 }
 """Lower-case TOML key → accepted value type(s) for :func:`update_field`.

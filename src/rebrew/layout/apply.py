@@ -31,7 +31,7 @@ from rebrew.layout.values import c_string, initial_value
 from rebrew.metadata.data import data_file_index, set_data_fields_batch
 from rebrew.metadata.functions import load_metadata
 from rebrew.source.c_rename import c_name_from_symbol
-from rebrew.source.rehome import rehome_functions
+from rebrew.source.rehoming import rehome_functions
 from rebrew.utils import atomic_write_bytes, git_text
 lazy from rebrew.layout.solve import Plan, Variable
 
@@ -172,6 +172,8 @@ class Applier:
             raise ValueError(f"no function of {unit} has a source file")
         path = self.unit_path(unit)
         files = list(dict.fromkeys(function.path for function in functions))
+        if path not in files and path in self._functions:
+            files.append(path)
         if files == [path] and not any(
             edit["unit"] == unit and edit["edit"] in _REWRITES for edit in self.plan.edits
         ):
