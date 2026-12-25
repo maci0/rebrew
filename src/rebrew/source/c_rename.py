@@ -591,88 +591,349 @@ def _has_parameter(declarator: Any, src: ParsedSource, name: str) -> bool:
     return False
 
 
-def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]]:
-    """Spans where *name* is the external function, not a local or parameter.
+_NON_REF_LEAF_TYPES = frozenset(
+    {"identifier", "type_identifier", "field_identifier", "statement_identifier"}
+)
 
-    File-scope and block-scope variables and parameters hide the function.
-    Static and external function declarators stay visible: a call in the same
-    file still names that function. The walk matches ``find_variable_roles``.
+
+def _iter_function_ref_matches(
+    src: ParsedSource,
+    name: str,
+    name_bytes: bytes,
+    matches: list[tuple[int, int]],
+) -> list[tuple[int, int, str]]:
+    """Classify and filter *matches* in one match-indexed pass over *src*'s AST.
+
+    Every node that can emit a match or shadow *name* contains at least one
+    byte match in *matches*, so subtrees without matches are skipped entirely.
+    Iterative (never recursive) so deep expression chains cannot hit Python's
+    recursion limit.
     """
-    spans: set[tuple[int, int]] = set()
-    name_bytes = name.encode("utf-8", errors="surrogateescape") if name else b""
-    if not name_bytes or name_bytes not in src.data:
-        return spans
-    name_len = len(name_bytes)
+    n_matches = len(matches)
     data = src.data
-    # Entries run in source order: a node with its scope's shadow flag ([bool]),
-    # or None to mark the current scope shadowed after a local/file-scope binding.
-    # A stack, not a recursion: an expression chain is one tree level per operator.
-    stack: list[tuple[Any, list[bool]]] = [(src.tree.root_node, [False])]
-    while stack:
-        node, shadowed = stack.pop()
-        if node is None:
-            shadowed[0] = True
-            continue
-        ntype = node.type
-        if ntype.startswith("preproc_"):
-            if ntype in PREPROC_BRANCH_TYPES:
-                blocked = {
-                    node.child_by_field_name("condition"),
-                    node.child_by_field_name("name"),
-                }
-                if node.named_child_count:
-                    stack.extend(
-                        (child, shadowed)
-                        for child in reversed(node.named_children)
-                        if child not in blocked
-                    )
-            continue
-        if ntype == "function_definition":
-            local = [shadowed[0]]
-            declarator = node.child_by_field_name("declarator")
-            if _has_parameter(declarator, src, name):
-                local[0] = True
-            if declarator_name(declarator, src) == name:
-                span = _declarator_name_span(declarator, src, name)
-                if span is not None:
-                    spans.add(span)
-            body = node.child_by_field_name("body")
-            if body is not None:
-                stack.append((body, local))
-            continue
-        if ntype in {"compound_statement", "for_statement"}:
-            if node.named_child_count:
-                local = [shadowed[0]]
-                stack.extend((child, local) for child in reversed(node.named_children))
-            continue
-        if ntype == "declaration":
-            storage = _storage_classes(node, src)
-            steps: list[tuple[Any, list[bool]]] = []
-            for declarator in node.children_by_field_name("declarator"):
+    name_len = len(name_bytes)
+    out: list[tuple[int, int, str]] = []
+    out_append = out.append
+    scopes: list[bool] = [False]
+    root = src.tree.root_node
+    cursor = root.walk()
+    reset_cursor = cursor.reset
+    goto_byte = cursor.goto_first_child_for_byte
+    goto_parent = cursor.goto_parent
+    literal_types = _LITERAL_TYPES
+    non_ref_leaves = _NON_REF_LEAF_TYPES
+    preproc_branch_types = PREPROC_BRANCH_TYPES
+    bisect_left = bisect.bisect_left
+    stack: list[tuple[Any, int, int, int, bool]] = [(root, 0, n_matches, 0, True)]
+
+    def _consume_non_binding(node: Any, lo: int, hi: int) -> None:
+        """Emit only ROLE_MACRO / ROLE_CODE matches inside *node* (no binding spans)."""
+        sub: list[tuple[Any, int, int]] = [(node, lo, hi)]
+        while sub:
+            cur_node, cur_lo, cur_hi = sub.pop()
+            if cur_lo >= cur_hi:
+                continue
+            ctype = cur_node.type
+            if ctype == "comment" or ctype in literal_types:
+                continue
+            if ctype == "preproc_arg":
+                for idx in range(cur_lo, cur_hi):
+                    ms, me = matches[idx]
+                    if _macro_role(src, cur_node, ms, me, name) == ROLE_MACRO:
+                        out_append((ms, me, ROLE_MACRO))
+                continue
+            if cur_node.child_count == 0:
+                cs = cur_node.start_byte
+                ce = cur_node.end_byte
+                for idx in range(cur_lo, cur_hi):
+                    ms, me = matches[idx]
+                    if cs != ms or ce != me or ctype not in non_ref_leaves:
+                        out_append((ms, me, ROLE_CODE))
+                continue
+            reset_cursor(cur_node)
+            idx = cur_lo
+            pending: list[tuple[Any, int, int]] = []
+            while idx < cur_hi:
+                ms, me = matches[idx]
+                c_idx = goto_byte(ms)
+                if c_idx is None:
+                    out_append((ms, me, ROLE_CODE))
+                    idx += 1
+                    continue
+                child = cursor.node
+                c_end = child.end_byte
+                if ms < child.start_byte or c_end < me:
+                    out_append((ms, me, ROLE_CODE))
+                    idx += 1
+                else:
+                    end_i = idx + 1
+                    while end_i < cur_hi and matches[end_i][1] <= c_end:
+                        end_i += 1
+                    pending.append((child, idx, end_i))
+                    idx = end_i
+                goto_parent()
+            if pending:
+                sub.extend(reversed(pending))
+
+    def _collect_children(
+        node: Any, lo: int, hi: int, scope_idx: int
+    ) -> list[tuple[Any, int, int, int, bool]]:
+        """Map matches[lo:hi] to overlapping children of *node* using TreeCursor binary search."""
+        reset_cursor(node)
+        pending: list[tuple[Any, int, int, int, bool]] = []
+        idx = lo
+        while idx < hi:
+            ms, me = matches[idx]
+            c_idx = goto_byte(ms)
+            if c_idx is None:
+                out_append((ms, me, ROLE_CODE))
+                idx += 1
+                continue
+            child = cursor.node
+            c_end = child.end_byte
+            if ms < child.start_byte or c_end < me:
+                out_append((ms, me, ROLE_CODE))
+                idx += 1
+            else:
+                end_i = idx + 1
+                while end_i < hi and matches[end_i][1] <= c_end:
+                    end_i += 1
+                pending.append((child, idx, end_i, scope_idx, True))
+                idx = end_i
+            goto_parent()
+        return pending
+
+    def _slice_matches(start: int, end: int, lo: int, hi: int) -> tuple[int, int]:
+        """Return the sub-range of matches[lo:hi] contained in [start, end)."""
+        if hi - lo == 1:
+            ms, me = matches[lo]
+            return (lo, hi) if start <= ms and me <= end else (lo, lo)
+        a = bisect_left(matches, (start, 0), lo, hi)
+        b = a
+        while b < hi and matches[b][1] <= end:
+            b += 1
+        return a, b
+
+    def _handle_declaration(node: Any, lo: int, hi: int, scope_idx: int) -> None:
+        """Handle a declaration node containing at least one match in [lo, hi)."""
+        storage = _storage_classes(node, src)
+        is_static = "static" in storage
+        is_extern = "extern" in storage
+        shadowed = scopes[scope_idx]
+        declarators = node.children_by_field_name("declarator")
+        decl_ranges: list[tuple[int, int]] = []
+        for declarator in declarators:
+            d_start = declarator.start_byte
+            d_end = declarator.end_byte
+            decl_ranges.append((d_start, d_end))
+            d_lo, d_hi = _slice_matches(d_start, d_end, lo, hi)
+            value = declarator.child_by_field_name("value")
+            v_lo = v_hi = 0
+            if value is not None:
+                v_lo, v_hi = _slice_matches(value.start_byte, value.end_byte, d_lo, d_hi)
+            if d_lo < d_hi:
                 declared = declarator_name(declarator, src)
                 if _declares_function(declarator):
-                    if declared == name and "static" not in storage:
+                    if declared == name and not is_static:
                         span = _declarator_name_span(declarator, src, name)
                         if span is not None:
-                            spans.add(span)
-                elif declared == name and "extern" not in storage:
-                    steps.append((None, shadowed))
-                value = declarator.child_by_field_name("value")
+                            s_a, s_b = span
+                            s_lo, s_hi = _slice_matches(s_a, s_b, d_lo, d_hi)
+                            for m_idx in range(s_lo, s_hi):
+                                if matches[m_idx] == span:
+                                    out_append((s_a, s_b, ROLE_IDENT))
+                elif declared == name and not is_extern:
+                    shadowed = True
                 if value is not None:
-                    steps.append((value, shadowed))
-            stack.extend(reversed(steps))
+                    if d_lo < v_lo:
+                        _consume_non_binding(declarator, d_lo, v_lo)
+                    if v_hi < d_hi:
+                        _consume_non_binding(declarator, v_hi, d_hi)
+                else:
+                    _consume_non_binding(declarator, d_lo, d_hi)
+            if value is not None and v_lo < v_hi:
+                v_idx = len(scopes)
+                scopes.append(shadowed)
+                stack.append((value, v_lo, v_hi, v_idx, True))
+        scopes[scope_idx] = shadowed
+        cur = lo
+        for d_start, d_end in decl_ranges:
+            d_lo, d_hi = _slice_matches(d_start, d_end, cur, hi)
+            if cur < d_lo:
+                _consume_non_binding(node, cur, d_lo)
+            cur = max(cur, d_hi)
+        if cur < hi:
+            _consume_non_binding(node, cur, hi)
+
+    def _descend_single(node: Any, lo: int, scope_idx: int) -> None:
+        """Fast allocation-free descent when exactly one match lies inside *node*."""
+        ms, me = matches[lo]
+        shadowed = scopes[scope_idx]
+        reset_cursor(node)
+        while True:
+            cur_node = cursor.node
+            ntype = cur_node.type
+            if ntype == "identifier":
+                cs = cur_node.start_byte
+                ce = cur_node.end_byte
+                if cs == ms and ce == me and me - ms == name_len and data[ms:me] == name_bytes:
+                    if not shadowed:
+                        out_append((ms, me, ROLE_IDENT))
+                elif cs != ms or ce != me:
+                    out_append((ms, me, ROLE_CODE))
+                return
+            if ntype == "comment" or ntype in literal_types:
+                return
+            if ntype == "preproc_arg":
+                if _macro_role(src, cur_node, ms, me, name) == ROLE_MACRO:
+                    out_append((ms, me, ROLE_MACRO))
+                return
+            if ntype == "declaration":
+                _handle_declaration(cur_node, lo, lo + 1, scope_idx)
+                return
+            if ntype == "function_definition":
+                c_idx = goto_byte(ms)
+                if c_idx is None:
+                    return
+                if cursor.field_name == "body":
+                    child = cursor.node
+                    if ms < child.start_byte or child.end_byte < me:
+                        out_append((ms, me, ROLE_CODE))
+                        return
+                    continue
+                declarator = cur_node.child_by_field_name("declarator")
+                if (
+                    declarator is not None
+                    and declarator.start_byte <= ms
+                    and me <= declarator.end_byte
+                ):
+                    if _has_parameter(declarator, src, name):
+                        shadowed = True
+                    if declarator_name(declarator, src) == name:
+                        span = _declarator_name_span(declarator, src, name)
+                        if span is not None and span == (ms, me):
+                            out_append((ms, me, ROLE_IDENT))
+                            return
+                    _consume_non_binding(declarator, lo, lo + 1)
+                    return
+                body = cur_node.child_by_field_name("body")
+                if body is not None and body.start_byte <= ms and me <= body.end_byte:
+                    reset_cursor(body)
+                    continue
+                return
+            if ntype[0] == "p" and ntype.startswith("preproc_"):
+                if ntype in preproc_branch_types:
+                    cond = cur_node.child_by_field_name("condition")
+                    pname = cur_node.child_by_field_name("name")
+                    if (cond is not None and cond.start_byte <= ms and me <= cond.end_byte) or (
+                        pname is not None and pname.start_byte <= ms and me <= pname.end_byte
+                    ):
+                        _consume_non_binding(cur_node, lo, lo + 1)
+                        return
+                else:
+                    _consume_non_binding(cur_node, lo, lo + 1)
+                    return
+            c_idx = goto_byte(ms)
+            if c_idx is None:
+                cs = cur_node.start_byte
+                ce = cur_node.end_byte
+                if cs != ms or ce != me or ntype not in non_ref_leaves:
+                    out_append((ms, me, ROLE_CODE))
+                return
+            child = cursor.node
+            if ms < child.start_byte or child.end_byte < me:
+                out_append((ms, me, ROLE_CODE))
+                return
+
+    while stack:
+        node, lo, hi, scope_idx, allow_binding = stack.pop()
+        if lo >= hi:
+            continue
+        if not allow_binding:
+            _consume_non_binding(node, lo, hi)
+            continue
+        if hi - lo == 1:
+            _descend_single(node, lo, scope_idx)
+            continue
+        ntype = node.type
+        if ntype == "comment" or ntype in literal_types:
+            continue
+        if ntype == "preproc_arg":
+            for idx in range(lo, hi):
+                ms, me = matches[idx]
+                if _macro_role(src, node, ms, me, name) == ROLE_MACRO:
+                    out_append((ms, me, ROLE_MACRO))
+            continue
+        if ntype == "function_definition":
+            local_idx = len(scopes)
+            scopes.append(scopes[scope_idx])
+            declarator = node.child_by_field_name("declarator")
+            body = node.child_by_field_name("body")
+            if declarator is not None:
+                d_lo, d_hi = _slice_matches(declarator.start_byte, declarator.end_byte, lo, hi)
+                if d_lo < d_hi:
+                    if _has_parameter(declarator, src, name):
+                        scopes[local_idx] = True
+                    if declarator_name(declarator, src) == name:
+                        span = _declarator_name_span(declarator, src, name)
+                        if span is not None:
+                            s_a, s_b = span
+                            s_lo, s_hi = _slice_matches(s_a, s_b, d_lo, d_hi)
+                            for m_idx in range(s_lo, s_hi):
+                                if matches[m_idx] == span:
+                                    out_append((s_a, s_b, ROLE_IDENT))
+                    _consume_non_binding(declarator, d_lo, d_hi)
+            if body is not None:
+                b_lo, b_hi = _slice_matches(body.start_byte, body.end_byte, lo, hi)
+                if b_lo < b_hi:
+                    stack.append((body, b_lo, b_hi, local_idx, True))
+            continue
+        if ntype in {"compound_statement", "for_statement"}:
+            local_idx = len(scopes)
+            scopes.append(scopes[scope_idx])
+            pending = _collect_children(node, lo, hi, local_idx)
+            if pending:
+                stack.extend(reversed(pending))
+            continue
+        if ntype == "declaration":
+            _handle_declaration(node, lo, hi, scope_idx)
+            continue
+        if ntype[0] == "p" and ntype.startswith("preproc_"):
+            if ntype in preproc_branch_types:
+                cond = node.child_by_field_name("condition")
+                pname = node.child_by_field_name("name")
+                blocked_ids: set[tuple[int, int]] = set()
+                if cond is not None:
+                    blocked_ids.add((cond.start_byte, cond.end_byte))
+                if pname is not None:
+                    blocked_ids.add((pname.start_byte, pname.end_byte))
+                children = _collect_children(node, lo, hi, scope_idx)
+                for child, c_lo, c_hi, c_scope, _ in reversed(children):
+                    is_blocked = (child.start_byte, child.end_byte) in blocked_ids
+                    stack.append((child, c_lo, c_hi, c_scope, not is_blocked))
+            else:
+                _consume_non_binding(node, lo, hi)
             continue
         if ntype == "identifier":
-            if (
-                not shadowed[0]
-                and node.end_byte - node.start_byte == name_len
-                and data[node.start_byte : node.end_byte] == name_bytes
-            ):
-                spans.add((node.start_byte, node.end_byte))
+            cs = node.start_byte
+            ce = node.end_byte
+            for idx in range(lo, hi):
+                ms, me = matches[idx]
+                if cs != ms or ce != me:
+                    out_append((ms, me, ROLE_CODE))
             continue
-        if node.named_child_count:
-            stack.extend((child, shadowed) for child in reversed(node.named_children))
-    return spans
+        if node.child_count == 0:
+            cs = node.start_byte
+            ce = node.end_byte
+            for idx in range(lo, hi):
+                ms, me = matches[idx]
+                if cs != ms or ce != me or ntype not in non_ref_leaves:
+                    out_append((ms, me, ROLE_CODE))
+            continue
+        pending = _collect_children(node, lo, hi, scope_idx)
+        if pending:
+            stack.extend(reversed(pending))
+    return out
 
 
 def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
@@ -683,13 +944,43 @@ def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurre
     including MSVC assembly operands preserved at their original offsets, stay
     references because their target is unknown.
     """
-    bound = _function_binding_spans(src, name)
-    found: dict[tuple[int, int], Occurrence] = {}
-    for occurrence in occurrences(src, name):
-        key = (occurrence.start, occurrence.end)
-        if occurrence.role in {ROLE_MACRO, ROLE_CODE} or key in bound:
-            found[key] = occurrence
-    return [found[key] for key in sorted(found)]
+    name_bytes = name.encode("utf-8", errors="surrogateescape") if name else b""
+    data = src.data
+    if not name_bytes or name_bytes not in data:
+        return []
+    matches = [m.span() for m in name_regex(name).finditer(data)]
+    if not matches:
+        return []
+    hits = _iter_function_ref_matches(src, name, name_bytes, matches)
+    if not hits:
+        return []
+    hits.sort()
+    out: list[Occurrence] = []
+    out_append = out.append
+    count_nl = data.count
+    rfind_nl = data.rfind
+    is_ascii = data.isascii()
+    prev_pos = 0
+    line_no = 1
+    line_start = 0
+    last_key: tuple[int, int] | None = None
+    for start, end, role in hits:
+        key = (start, end)
+        if key == last_key:
+            continue
+        last_key = key
+        nl_count = count_nl(b"\n", prev_pos, start)
+        if nl_count:
+            line_no += nl_count
+            line_start = rfind_nl(b"\n", prev_pos, start) + 1
+        prev_pos = start
+        if is_ascii:
+            col = start - line_start + 1
+        else:
+            seg = data[line_start:start]
+            col = (len(seg) if seg.isascii() else len(seg.decode("utf-8", errors="replace"))) + 1
+        out_append(Occurrence(start, end, line_no, col, role))
+    return out
 
 
 # ---------------------------------------------------------------------------

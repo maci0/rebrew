@@ -652,6 +652,77 @@ def generate_test_command(filepath: str, symbol: str, va: int, size: int) -> str
     return f"rebrew test {filepath} --symbol {symbol} --va 0x{va:08x} --size {size}"
 
 
+_X86_EXTENT_RETS: frozenset[str] = frozenset(("ret", "retf", "iret", "iretd"))
+
+
+def _walk_x86_extent_tail(
+    md: Any,
+    tail: bytes,
+    base_va: int,
+    start_va: int,
+    forward_target: int,
+) -> int | None:
+    """Continue an x86-32 extent walk over *tail* starting at *start_va*."""
+    from rebrew.formats.binary_loader import (
+        X86_COND_JUMPS,
+        X86_MAX_INSN_BYTES,
+        parse_branch_immediate,
+    )
+
+    total_tail = len(tail)
+    if total_tail == 0:
+        return None
+    end_va = start_va + total_tail
+    x86_cond = X86_COND_JUMPS
+    rets = _X86_EXTENT_RETS
+    pos = 0
+    mv: memoryview | None = None
+    for chunk_limit in (512, 4096, total_tail):
+        chunk_end = min(total_tail, chunk_limit)
+        if pos >= chunk_end:
+            continue
+        is_final = chunk_end >= total_tail
+        next_pos = pos
+        stopped_at_boundary = False
+        if pos == 0 and is_final:
+            buf: bytes | memoryview = tail
+        else:
+            if mv is None:
+                mv = memoryview(tail)
+            buf = mv[pos:chunk_end]
+        for insn_addr, insn_size, mnem, op_str in md.disasm_lite(buf, start_va + pos):
+            rel = insn_addr - start_va
+            if not is_final and rel + X86_MAX_INSN_BYTES > chunk_end:
+                next_pos = rel
+                stopped_at_boundary = True
+                break
+            if mnem in rets:
+                if insn_addr >= forward_target:
+                    return (insn_addr + insn_size) - base_va
+            elif mnem == "jmp":
+                return (insn_addr + insn_size) - base_va
+            elif mnem == "int3":
+                if insn_addr >= forward_target:
+                    return (insn_addr + insn_size) - base_va
+            elif mnem in ("ud2", "hlt"):
+                return (insn_addr + insn_size) - base_va
+            else:
+                base_mnem = mnem.rsplit(" ", 1)[-1] if " " in mnem else mnem
+                if base_mnem in x86_cond:
+                    target = parse_branch_immediate(op_str)
+                    if target is not None:
+                        if target >= end_va:
+                            return None
+                        forward_target = max(forward_target, target)
+            next_pos = rel + insn_size
+        if is_final:
+            return None
+        if not stopped_at_boundary and next_pos + X86_MAX_INSN_BYTES <= chunk_end:
+            return None
+        pos = next_pos
+    return None
+
+
 def _stale_size_note(
     cfg: ProjectConfig, va: int, size: int, *, binary_info: Any = None
 ) -> str | None:
@@ -673,9 +744,16 @@ def _stale_size_note(
     from rebrew.formats.binary_loader import function_extent_from_disasm
 
     raw: bytes = b""
+    md: Any = None
+    inline_extent: int | None = None
+    inline_extent_unknown = False
+    forward_target = va
+    next_pos = 0
     # Merged-region check: an entry spanning several functions (a bad
     # inventory boundary) has multiple ret-terminated epilogues within
     # its declared size: the user should split it, not treat it as one.
+    # Reuse the same single disasm_lite pass to compute the x86-32 extent
+    # when the terminator falls within this window.
     try:
         if binary_info is not None:
             from rebrew.formats.binary_loader import extract_bytes_at_va
@@ -687,6 +765,10 @@ def _stale_size_note(
             raw = extract_raw_bytes(cfg.target_binary, va, min(size, 512))
         if raw:
             from rebrew.binary.analysis import capstone_handle
+            from rebrew.formats.binary_loader import (
+                X86_COND_JUMPS,
+                parse_branch_immediate,
+            )
 
             md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
             # Exclude returns reached by conditional jumps from the epilogue count.
@@ -694,7 +776,10 @@ def _stale_size_note(
             # Every x86-32 conditional jump takes a relative immediate target.
             jcc_targets: set[int] = set()
             ret_addrs: set[int] = set()
-            for addr, _insn_size, mnemonic, op_str in md.disasm_lite(raw, va):
+            raw_end_va = va + len(raw)
+            x86_cond = X86_COND_JUMPS
+            rets = _X86_EXTENT_RETS
+            for addr, insn_size, mnemonic, op_str in md.disasm_lite(raw, va):
                 if mnemonic.startswith("ret"):
                     ret_addrs.add(addr)
                 elif (
@@ -704,6 +789,24 @@ def _stale_size_note(
                 ):
                     with contextlib.suppress(ValueError):
                         jcc_targets.add(int(op_str, 16))
+                next_pos = (addr - va) + insn_size
+                if inline_extent is None and not inline_extent_unknown:
+                    if mnemonic in rets:
+                        if addr >= forward_target:
+                            inline_extent = next_pos
+                    elif mnemonic == "jmp" or mnemonic in ("ud2", "hlt"):
+                        inline_extent = next_pos
+                    elif mnemonic == "int3":
+                        if addr >= forward_target:
+                            inline_extent = next_pos
+                    else:
+                        base_mnem = mnemonic.rsplit(" ", 1)[-1] if " " in mnemonic else mnemonic
+                        if base_mnem in x86_cond:
+                            target = parse_branch_immediate(op_str)
+                            if target is not None:
+                                if target >= raw_end_va:
+                                    inline_extent_unknown = True
+                                forward_target = max(forward_target, target)
             epilogues = ret_addrs - jcc_targets
             if len(epilogues) >= 2:
                 return (
@@ -715,24 +818,58 @@ def _stale_size_note(
         logger.debug("merged-region check failed at 0x%08x", va, exc_info=True)
 
     try:
-        # Reuse the merged-region window for the extent walk when it covers
-        # the declared size; otherwise the walker needs its wider window.
+        # Reuse the merged-region pass for the extent walk when it resolved
+        # a terminator; otherwise stream only the tail beyond next_pos instead
+        # of re-reading and re-disassembling from byte 0.
         # Patched ``function_extent_from_disasm`` stubs in tests bypass this.
         extent: int | None = None
+        handled = False
         if raw and len(raw) >= min(size, 512):
+            from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
+            from rebrew.formats.binary_loader import extract_bytes_at_va as _extract_bytes
             from rebrew.formats.binary_loader import (
                 function_extent_from_bytes as _extent_from_bytes,
             )
             from rebrew.formats.binary_loader import load_binary as _load_binary
 
-            if getattr(_extent_from_bytes, "__module__", "") == "rebrew.formats.binary_loader":
-                result = _extent_from_bytes(
-                    binary_info if binary_info is not None else _load_binary(cfg.target_binary),
-                    raw,
-                    va,
-                )
-                extent = int(result) if isinstance(result, int) else None
-        if extent is None:
+            extent_unpatched = (
+                getattr(_extent_from_bytes, "__module__", "") == "rebrew.formats.binary_loader"
+            )
+            fn_unpatched = (
+                getattr(function_extent_from_disasm, "__module__", "")
+                == "rebrew.formats.binary_loader"
+            )
+            if extent_unpatched and fn_unpatched:
+                if inline_extent is not None:
+                    extent = inline_extent
+                    handled = True
+                elif (
+                    md is not None
+                    and getattr(_extract_bytes, "__module__", "") == "rebrew.formats.binary_loader"
+                ):
+                    raw_len = len(raw)
+                    if raw_len - next_pos >= X86_MAX_INSN_BYTES:
+                        # Decoder stopped mid-window with >=15 bytes left;
+                        # matches function_extent_from_bytes returning None.
+                        handled = True
+                    elif raw_len < 65536 and next_pos > 0:
+                        info = (
+                            binary_info
+                            if binary_info is not None
+                            else _load_binary(cfg.target_binary)
+                        )
+                        tail = (
+                            _extract_bytes(
+                                info, va + next_pos, 65536 - next_pos, trim_padding=False
+                            )
+                            or b""
+                        )
+                        if tail:
+                            extent = _walk_x86_extent_tail(
+                                md, tail, va, va + next_pos, forward_target
+                            )
+                        handled = True
+        if not handled and extent is None:
             extent = function_extent_from_disasm(cfg.target_binary, va)
     except Exception:  # best-effort advisory
         logger.debug("extent disassembly failed at 0x%08x", va, exc_info=True)
@@ -906,10 +1043,48 @@ _THUNK_START_BYTES: frozenset[int] = frozenset(
 )
 
 
-def _is_thunk_bytes(raw: bytes, va: int, md: Any) -> bool:
+def _is_thunk_bytes(
+    raw: bytes,
+    va: int,
+    md: Any,
+    *,
+    iter_state: tuple[Any, ...] | None = None,
+) -> bool:
     """True when *raw* starts with a single ``jmp`` or ``call X; jmp Y`` thunk."""
     if len(raw) < 2 or raw[0] not in _THUNK_START_BYTES:
         return False
+    csh = getattr(md, "csh", None)
+    if csh is not None:
+        if iter_state is None:
+            from rebrew.binary.analysis import cs_iter_state
+
+            iter_state = cs_iter_state()
+        if iter_state is not None:
+            (
+                disasm_iter,
+                c_code,
+                c_size,
+                c_addr,
+                c_code_ref,
+                c_size_ref,
+                c_addr_ref,
+                insn,
+                insn_ref,
+            ) = iter_state
+            chunk = raw[:30]
+            c_code.value = chunk
+            c_size.value = len(chunk)
+            c_addr.value = va
+            if not disasm_iter(csh, c_code_ref, c_size_ref, c_addr_ref, insn_ref):
+                return False
+            mn0 = insn.mnemonic
+            if mn0 == b"jmp":
+                return True  # import thunk / jump thunk
+            if mn0 != b"call":
+                return False
+            if not disasm_iter(csh, c_code_ref, c_size_ref, c_addr_ref, insn_ref):
+                return False
+            return bool(insn.mnemonic == b"jmp")
     insns = list(md.disasm_lite(raw, va, count=2))
     if not insns:
         return False
@@ -972,15 +1147,17 @@ def list_uncovered(
     target_binary = getattr(cfg, "target_binary", None) if is_x86_32 else None
     binary_exists = bool(target_binary is not None and target_binary.exists())
     md: Any = None
+    iter_state: tuple[Any, ...] | None = None
     binary_info: Any = None
     extract_bytes_at_va_fn: Any = None
     extract_raw_bytes_fn: Any = None
     if is_x86_32:
         try:
             import rebrew.formats.binary_loader as bl
-            from rebrew.binary.analysis import capstone_handle
+            from rebrew.binary.analysis import capstone_handle, cs_iter_state
 
             md = capstone_handle(CS_ARCH_X86, CS_MODE_32)
+            iter_state = cs_iter_state() if getattr(md, "csh", None) is not None else None
             extract_raw_bytes_fn = bl.extract_raw_bytes
             is_unpatched = (
                 getattr(extract_raw_bytes_fn, "__module__", "") == "rebrew.formats.binary_loader"
@@ -1011,7 +1188,7 @@ def list_uncovered(
             except Exception:  # best-effort filter
                 logger.debug("byte probe failed at 0x%08x", va, exc_info=True)
                 raw = b""
-            if _is_thunk_bytes(raw, va, md):
+            if _is_thunk_bytes(raw, va, md, iter_state=iter_state):
                 continue  # no decompilable body — don't waste a skeleton slot
             if (
                 skip_fragments

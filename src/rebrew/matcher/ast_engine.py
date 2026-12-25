@@ -28,15 +28,17 @@ _tls = threading.local()
 _PARSE_TREE_MAX_BYTES = 16 * BYTES_PER_MIB
 _PARSE_TREE_MEMO: OrderedDict[bytes, tuple[ts.Tree, int]] = OrderedDict()
 _PARSE_TREE_MEMO_BYTES = 0
+_PARSE_TREE_GEN = 0
 _PARSE_TREE_LOCK = threading.Lock()
 
 
 def clear_parse_tree_memo() -> None:
     """Drop every retained parse tree."""
-    global _PARSE_TREE_MEMO_BYTES
+    global _PARSE_TREE_MEMO_BYTES, _PARSE_TREE_GEN
     with _PARSE_TREE_LOCK:
         _PARSE_TREE_MEMO.clear()
         _PARSE_TREE_MEMO_BYTES = 0
+        _PARSE_TREE_GEN += 1
 
 
 def _parse_c_ast_cached(source: bytes) -> ts.Tree:
@@ -49,11 +51,17 @@ def _parse_c_ast_cached(source: bytes) -> ts.Tree:
     cache naturally.  ``tree-sitter`` trees are read-only after creation, so
     sharing a cached tree is safe.
     """
+    gen = _PARSE_TREE_GEN
+    last = getattr(_tls, "last_tree", None)
+    if last is not None and last[0] == gen and last[1] == source:
+        return last[2]
     with _PARSE_TREE_LOCK:
         hit = _PARSE_TREE_MEMO.get(source)
         if hit is not None:
             _PARSE_TREE_MEMO.move_to_end(source)
-            return hit[0]
+            tree = hit[0]
+            _tls.last_tree = (gen, source, tree)
+            return tree
     parser = getattr(_tls, "parser", None)
     if parser is None:
         parser = ts.Parser(C_LANGUAGE)
@@ -71,6 +79,8 @@ def _parse_c_ast_cached(source: bytes) -> ts.Tree:
         while len(_PARSE_TREE_MEMO) > 1 and _PARSE_TREE_MEMO_BYTES > _PARSE_TREE_MAX_BYTES:
             _, evicted = _PARSE_TREE_MEMO.popitem(last=False)
             _PARSE_TREE_MEMO_BYTES -= evicted[1]
+        gen = _PARSE_TREE_GEN
+    _tls.last_tree = (gen, source, tree)
     return tree
 
 

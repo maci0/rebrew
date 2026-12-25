@@ -2958,7 +2958,15 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
 
 
 def _recompile_keeps_verdict(
-    cfg: ProjectConfig, entry: SourceBinding, status: str, context: CompileContext | None
+    cfg: ProjectConfig,
+    entry: SourceBinding,
+    status: str,
+    context: CompileContext | None,
+    *,
+    fp: Any = None,
+    compiler_hash: str | None = None,
+    context_hash: str | None = None,
+    roots: Any = None,
 ) -> bool:
     """Whether recompiling *entry* would report its cached non-EXACT *status* again.
 
@@ -2972,9 +2980,48 @@ def _recompile_keeps_verdict(
         return True
     from rebrew.buildsys.linked_exact import linked_exact_holds
     from rebrew.formats.binary_loader import extract_raw_bytes
-    from rebrew.verify.hash import comparison_inputs
+    from rebrew.verify.hash import (
+        DEFAULT_TOOLCHAIN,
+        comparison_inputs,
+        compiler_config_hash,
+    )
 
-    source = contained_path(source_roots(cfg), entry.filepath)
+    ctx_hash = (
+        context_hash
+        if context_hash is not None
+        else (context.sha256 if context is not None else "")
+    )
+    if fp is not None:
+        import hashlib
+
+        target_bytes = extract_raw_bytes(cfg.target_binary, entry.va, entry.size)
+        if not target_bytes or len(target_bytes) != entry.size:
+            return False
+        try:
+            comp_hash = compiler_hash if compiler_hash is not None else compiler_config_hash(cfg)
+            measured: dict[str, str] | None = {
+                "source_hash": fp.source_hash,
+                "reference_hash": hashlib.sha256(target_bytes).hexdigest(),
+                "reference_size": str(len(target_bytes)),
+                "headers_hash": fp.headers_fp,
+                "compiler_hash": comp_hash,
+                "toolchain": fp.toolchain or DEFAULT_TOOLCHAIN,
+                "cflags": fp.cflags,
+                "module": entry.module,
+                "va": f"0x{entry.va:x}",
+                "context_hash": ctx_hash,
+                "defines": fp.defines,
+            }
+            measured["input_hash"] = hashlib.sha256(
+                json.dumps(measured, sort_keys=True, ensure_ascii=True).encode()
+            ).hexdigest()
+        except OSError, AttributeError, TypeError, ValueError:
+            measured = None
+        return (
+            measured is not None and linked_exact_holds(cfg, entry.verification, measured) is None
+        )
+
+    source = contained_path(roots if roots is not None else source_roots(cfg), entry.filepath)
     if source is None:
         return False
     toolchain, cflags = resolve_compile_overrides_cached(
@@ -2991,7 +3038,7 @@ def _recompile_keeps_verdict(
         cflags=cflags,
         module=entry.module,
         va=entry.va,
-        context_hash=context.sha256 if context is not None else "",
+        context_hash=ctx_hash,
     )
     return measured is not None and linked_exact_holds(cfg, entry.verification, measured) is None
 
@@ -3341,7 +3388,16 @@ def _prepare_entries(
             if verification.get("linked_image_hash") and not (
                 linked_image_current(cfg, verification)
                 if cached_entry.status == "EXACT"
-                else _recompile_keeps_verdict(cfg, entry, cached_entry.status, context)
+                else _recompile_keeps_verdict(
+                    cfg,
+                    entry,
+                    cached_entry.status,
+                    context,
+                    fp=fp,
+                    compiler_hash=snapshot_compiler_hash,
+                    context_hash=expected_context_hash or "",
+                    roots=roots,
+                )
             ):
                 continue
 
@@ -3549,6 +3605,8 @@ def run_verification(
 
             with batch_override_scope():
                 roots = source_roots(cfg)
+                inputs_by_tu: dict[tuple[Path, str, str], dict[str, str] | None] = {}
+                ctx_hash = context.sha256 if context is not None else ""
                 for entry in entries_to_verify:
                     source = contained_path(roots, entry.filepath)
                     if source is None:
@@ -3556,16 +3614,27 @@ def run_verification(
                     toolchain, flags = resolve_compile_overrides_cached(
                         cfg, source.parent, entry.toolchain, entry.cflags, entry.module
                     )
-                    entry.comparison_inputs = comparison_inputs(
-                        cfg,
-                        source,
-                        b"",
-                        toolchain=toolchain,
-                        cflags=flags,
-                        module=entry.module,
-                        va=entry.va,
-                        context_hash=context.sha256 if context is not None else "",
-                    )
+                    tu_key = (source, toolchain or "", flags)
+                    if tu_key not in inputs_by_tu:
+                        inputs_by_tu[tu_key] = comparison_inputs(
+                            cfg,
+                            source,
+                            b"",
+                            toolchain=toolchain,
+                            cflags=flags,
+                            module=entry.module,
+                            va=entry.va,
+                            context_hash=ctx_hash,
+                        )
+                    base_inputs = inputs_by_tu[tu_key]
+                    if base_inputs is not None:
+                        entry.comparison_inputs = {
+                            **base_inputs,
+                            "module": entry.module,
+                            "va": f"0x{entry.va:x}",
+                        }
+                    else:
+                        entry.comparison_inputs = None
 
             # The batch run is the long silent stretch before the Verifying
             # bar opens below; name the phase so a TTY user is not staring at

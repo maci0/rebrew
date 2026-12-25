@@ -86,6 +86,7 @@ for supported combinations, migrations, and backups.
 | `capstone_arch` / `capstone_mode` | Derived from `arch` and the target image header | Capstone disassembly constants. MIPS, PPC, and SH2 set `CS_MODE_BIG_ENDIAN` unless the image header is little-endian; ARM sets it only when the image is big-endian |
 | `padding_bytes` | Derived from `arch` | List of padding bytes, for example `[0xCC, 0x90]` for x86_32/x86_64. See [Architecture Presets](#architecture-presets). |
 | `external_libs` | `[targets.<name>].external_libs` | External `.lib` code: `module = "link-spec"` table (for example `LIBCMT = "LIBCMT.lib"`, `D3DX8 = "references/dxsdk8/lib/d3dx8.lib"`, `MSVCRT = ""` for identified-only). The one flag for "not our work": rows attributed to these modules leave the progress accounting, `rebrew library match` ingests the archives by default, and `rebrew build cmake-sources` emits the non-empty specs as `REBREW_EXTERNAL_LIBS` for `target_link_libraries`; config order is link order (static archives last) |
+| `accepted_operands` | `[[targets.<name>.accepted_operands]]` | Reviewed findings of `rebrew build check-data-placement --operands`. See [Accepted operands](#accepted-operands). |
 | `crt_sources` | `[targets.<name>].crt_sources` | Maps module names to reference source directories for CRT cross-matching |
 | `external_ranges` | `[targets.<name>].external_ranges` | Inclusive address bands (`["0x5e0000-0x64ffff"]`) the binary fills from a statically linked library rather than project sources; tools that enumerate work left skip them |
 | `defines` | `[targets.<name>].defines` | Per-target compile-time defines (`["CLIENT"]`, `["CLIENT=1"]`) for shared multi-version sources (ADR-010). Each entry is `NAME` or `NAME=value` with no whitespace; anything else fails at load instead of compiling the wrong `#ifdef` side. `NAME=value` is emitted as `/DNAME=value` (or `-DNAME=value`) |
@@ -109,7 +110,8 @@ A malformed entry fails the config load with `ConfigError` (exit 2 for every
 command), where 6.116.0 warned and dropped the entry: an `external_ranges`
 band that is not `"0xLO-0xHI"` or ends before it starts, an `iat_thunks` or
 `r2_bogus_vas` entry that is not an integer (a boolean, a float, unparseable
-text), a `dll_exports` key that is not hex or a value that is not a string,
+text), an `accepted_operands` table without a non-empty `symbol`, `variable` and
+`reason`, with another key, or naming a finding twice, a `dll_exports` key that is not hex or a value that is not a string,
 a `size_limit_mib` under `[cache]` that is not an integer (see
 [Compile Cache Backend](#compile-cache-backend)), a non-string entry in
 `ignored_symbols` / `library_modules` / `defines`, a non-string entry in
@@ -187,6 +189,22 @@ stay unresolved: compare them with
 [`rebrew data audit-literals`](CLI.md#rebrew-data-audit-literals). Checked
 verification reuses compiled objects but rechecks current bindings instead of
 trusting a stored comparison. The policy is part of the compiler-config digest.
+
+## Accepted operands
+
+`rebrew build check-data-placement --operands` exits 1 for every finding that no
+entry names. Record a reviewed one per target, with the `symbol` and `variable`
+of the finding and the reason why it stays:
+
+```toml
+[[targets."game.exe".accepted_operands]]
+symbol = "_kind_names"
+variable = "str_status_format"
+reason = "The original reads one entry past its table."
+```
+
+An entry covers all operands of that symbol and variable. The command lists
+entries that match no finding and still exits 0 for them.
 
 ## Target Module (`module`)
 

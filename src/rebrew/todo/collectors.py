@@ -163,31 +163,46 @@ def collect_active_functions(
     verify_only_add = verify_only.add
     _hex_lower = "0123456789abcdef"
     for va_str, entry in verify_entries.items():
-        if (
-            type(va_str) is str
-            and len(va_str) == 10
-            and va_str.startswith("0x")
-            and not va_str[2:].strip(_hex_lower)
-        ):
-            va = int(va_str, 16)
-            padded[va] = entry
-            if va not in existing:
-                verify_only_add(va)
-        else:
-            va = canonical_va_key(va_str)
-            # type() rejects bool: isinstance(True, int) would join VA 1.
-            if type(va) is int:
+        if type(va_str) is str:
+            n = len(va_str)
+            if n == 10:
+                if va_str[0] == "0" and va_str[1] == "x":
+                    try:
+                        va = int(va_str, 16)
+                    except ValueError:
+                        va = -1
+                    if va >= 0 and f"0x{va:08x}" == va_str:
+                        padded[va] = entry
+                        if va not in existing:
+                            verify_only_add(va)
+                        continue
+            elif (
+                2 < n < 10
+                and va_str[0] == "0"
+                and va_str[1] == "x"
+                and not va_str[2:].strip(_hex_lower)
+            ):
+                va = int(va_str, 16)
                 if va not in existing:
                     verify_only_add(va)
-                if va_str == f"0x{va:08x}":
-                    padded[va] = entry
+                continue
+        va = canonical_va_key(va_str)
+        # type() rejects bool: isinstance(True, int) would join VA 1.
+        if type(va) is int:
+            if va not in existing:
+                verify_only_add(va)
+            if va_str == f"0x{va:08x}":
+                padded[va] = entry
 
     use_default_overlay = overlay_status is effective_status
     matched_statuses = MATCHED_STATUSES
     fuzzy_statuses = FUZZY_STATUSES
+    partial_statuses = PARTIAL_COMPARISON_STATUSES
     infra_or_missing = INFRASTRUCTURE_OR_MISSING_SIZE
     ga_prefix = GA_CEILING_PREFIX
+    ga_first = ga_prefix[0]
     non_target_markers = NON_TARGET_MARKERS
+    single_non_target = non_target_markers[0] if len(non_target_markers) == 1 else None
     fast_statuses = frozenset(
         {
             "EXACT",
@@ -205,11 +220,31 @@ def collect_active_functions(
     name_by_va_get = name_by_va.get
     items_append = items.append
     has_padded = bool(padded)
-    # Inline the common caller-boost path: ``caller_count`` +
-    # ``caller_boost_for_count`` were two function calls per item on the
-    # 19k-item todo pass. Only a plain positive int count hits the fast
-    # path; every other shape keeps the full helpers' semantics.
+
+    # Pre-fold caller counts into a single name -> (boost, suffix) map when
+    # every entry is a plain int, avoiding per-item ``"_" + name`` allocation
+    # and a second dict lookup on the hot loop.
+    caller_by_name: dict[str, tuple[float, str]] | None = None
     caller_get = caller_counts_map.get if caller_counts_map else None
+    if caller_counts_map:
+        _totals: dict[str, int] = {}
+        _all_plain = True
+        for _k, _v in caller_counts_map.items():
+            if type(_k) is not str or type(_v) is not int:
+                _all_plain = False
+                break
+            _totals[_k] = _totals.get(_k, 0) + _v
+            if _k.startswith("_"):
+                _bare = _k[1:]
+                _totals[_bare] = _totals.get(_bare, 0) + _v
+        if _all_plain:
+            _caller_by_name: dict[str, tuple[float, str]] = {}
+            for _k, _c in _totals.items():
+                if _c > 0:
+                    _b = 15.0 if _c >= 3 else 5.0 * _c
+                    _caller_by_name[_k] = (_b, f" — declared by {_c} unfinished source file(s)")
+            caller_by_name = _caller_by_name
+
     reloc_desc = (
         "RELOC — identical only with relocations masked; the toolchain output itself still differs"
     )
@@ -218,66 +253,79 @@ def collect_active_functions(
         "real C body and drop the REBREW_ALLOW_NAKED fence"
     )
     _todo_item = TodoItem
+    _obj_new = object.__new__
     _calc_roi = calculate_roi
     _try_parse_int = try_parse_int
-    _empty_str_list_factory = list
+    _parse_bd = parse_byte_delta
+    _truncate = truncate_text
 
-    if verify_only:
-        from itertools import chain, repeat
+    int_str_cache: dict[str, int] = {}
+    bd_cache: dict[str, int | None] = {}
+    trunc_cache: dict[tuple[str, int], str] = {}
+    trunc_cache_get = trunc_cache.get
+    improve_desc_cache: dict[str, tuple[str, tuple[str, ...]]] = {}
 
-        va_iter: Any = chain(existing.items(), zip(verify_only, repeat(None)))
-    else:
-        va_iter = existing.items()
-
-    for va, info in va_iter:
+    for va, info in existing.items():
         v_entry = padded_get(va) if has_padded else None
         v_status = v_entry.status if v_entry is not None else None
-        if info is not None:
-            info_get = info.get
-            raw_status = info_get("status", "STUB")
-        else:
-            info_get = None
+        try:
+            raw_status = info["status"]
+        except KeyError:
             raw_status = "STUB"
         if use_default_overlay and v_status is None:
             if raw_status == "SKIP":
                 continue
             if raw_status == "EXACT":
-                if info_get is None or info_get("source") != "naked":
+                if "source" not in info or info["source"] != "naked":
                     continue
                 status = "EXACT"
-            elif raw_status == "RELOC" and info_get is not None and info_get("source") != "naked":
-                raw_size = info_get("size")
-                if type(raw_size) is int:
+            elif raw_status == "RELOC" and ("source" not in info or info["source"] != "naked"):
+                raw_size: Any = info.get("size")
+                if raw_size is None:
+                    size = None
+                elif type(raw_size) is int:
                     size = raw_size
-                elif (
-                    type(raw_size) is str
-                    and raw_size.isascii()
-                    and raw_size.isdigit()
-                    and len(raw_size) <= 4000
-                ):
-                    size = int(raw_size)
+                elif type(raw_size) is str:
+                    try:
+                        size = int_str_cache[raw_size]
+                    except KeyError:
+                        if raw_size.isascii() and raw_size.isdigit() and len(raw_size) <= 4000:
+                            size = int(raw_size)
+                            int_str_cache[raw_size] = size
+                        else:
+                            size = _try_parse_int(raw_size)
                 else:
                     size = _try_parse_int(raw_size)
                 if not size:
                     size = size_by_va_get(va) or 0
                 size = max(size, 0)
-                items_append(
-                    _todo_item(
-                        CAT_EXACT_ONLY,
-                        0.0,
-                        va,
-                        info_get("symbol") or name_by_va_get(va) or f"FUN_{va:08x}",
-                        size,
-                        info_get("filename", ""),
-                        reloc_desc,
-                        f"rebrew test 0x{va:08x} --linked",
-                        None,
-                        0,
-                        "RELOC",
-                        None,
-                        _empty_str_list_factory(),
-                    )
-                )
+                try:
+                    sym = info["symbol"]
+                except KeyError:
+                    sym = ""
+                va_hex = f"0x{va:08x}"
+                try:
+                    filename = info["filename"]
+                except KeyError:
+                    filename = ""
+                obj = _obj_new(_todo_item)
+                obj.category = CAT_EXACT_ONLY
+                obj.roi_score = 0.0
+                obj.va = va
+                obj.name = sym or name_by_va_get(va) or ("FUN_" + va_hex[2:])
+                obj.size = size
+                obj.filename = filename
+                obj.description = reloc_desc
+                obj.command = "rebrew test " + va_hex + " --linked"
+                obj.byte_delta = None
+                obj.difficulty = 0
+                obj.status = "RELOC"
+                obj.match_percent = None
+                obj.mutations = []
+                obj.blocker = ""
+                obj.impact_bytes = 0
+                obj.affected_functions = 0
+                items_append(obj)
                 continue
             elif raw_status in fast_statuses:
                 status = raw_status
@@ -293,7 +341,7 @@ def collect_active_functions(
 
         # Byte-exact assembly still needs a C reconstruction, so keep it queued.
         matched = status in matched_statuses
-        naked = matched and info_get is not None and info_get("source") == "naked"
+        naked = matched and "source" in info and info["source"] == "naked"
         if matched and not naked and status != "RELOC":
             continue
 
@@ -301,18 +349,20 @@ def collect_active_functions(
         # can carry alignment padding or run into a missed neighbour.
         # try_parse_int rejects non-integral/non-finite floats instead of
         # truncating them (int(12.9)) or raising OverflowError (int(inf)).
-        raw_size = info_get("size") if info_get is not None else None
-        # ``try_parse_int`` only: a >4300-digit string ``int()`` raises
-        # ``ValueError`` out of the collector; it returns ``None`` there.
-        if type(raw_size) is int:
+        raw_size = info.get("size")
+        if raw_size is None:
+            size = None
+        elif type(raw_size) is int:
             size = raw_size
-        elif (
-            type(raw_size) is str
-            and raw_size.isascii()
-            and raw_size.isdigit()
-            and len(raw_size) <= 4000
-        ):
-            size = int(raw_size)
+        elif type(raw_size) is str:
+            try:
+                size = int_str_cache[raw_size]
+            except KeyError:
+                if raw_size.isascii() and raw_size.isdigit() and len(raw_size) <= 4000:
+                    size = int(raw_size)
+                    int_str_cache[raw_size] = size
+                else:
+                    size = _try_parse_int(raw_size)
         else:
             size = _try_parse_int(raw_size)
         if not size:
@@ -320,63 +370,83 @@ def collect_active_functions(
         # Negative SIZE is truthy through the ``or`` chain; clamp to
         # unknown (0) like the prove lane and status/coverage collectors.
         size = max(size, 0)
-        name = (
-            (info_get("symbol") if info_get is not None else None)
-            or name_by_va_get(va)
-            or f"FUN_{va:08x}"
-        )
-        filename = info_get("filename", "") if info_get is not None else ""
+        try:
+            sym = info["symbol"]
+        except KeyError:
+            sym = ""
+        va_hex = f"0x{va:08x}"
+        name = sym or name_by_va_get(va) or ("FUN_" + va_hex[2:])
+        try:
+            filename = info["filename"]
+        except KeyError:
+            filename = ""
 
         if matched:
-            items_append(
-                _todo_item(
-                    CAT_NAKED if naked else CAT_EXACT_ONLY,
-                    0.0,
-                    va,
-                    name,
-                    size,
-                    filename,
-                    naked_desc if naked else reloc_desc,
-                    f"rebrew test 0x{va:08x}" if naked else f"rebrew test 0x{va:08x} --linked",
-                    None,
-                    0,
-                    status,
-                    None,
-                    _empty_str_list_factory(),
-                )
+            obj = _obj_new(_todo_item)
+            obj.category = CAT_NAKED if naked else CAT_EXACT_ONLY
+            obj.roi_score = 0.0
+            obj.va = va
+            obj.name = name
+            obj.size = size
+            obj.filename = filename
+            obj.description = naked_desc if naked else reloc_desc
+            obj.command = (
+                "rebrew test " + va_hex if naked else "rebrew test " + va_hex + " --linked"
             )
+            obj.byte_delta = None
+            obj.difficulty = 0
+            obj.status = status
+            obj.match_percent = None
+            obj.mutations = []
+            obj.blocker = ""
+            obj.impact_bytes = 0
+            obj.affected_functions = 0
+            items_append(obj)
             continue
 
         # Documented non-targets (IAT import thunks):
         # not decomp work, so never a "5B diff, try flag sweep" quick-win.
         # Listed under their own category so the decision stays auditable.
-        blocker = info_get("blocker", "") if info_get is not None else ""
-        if blocker and status in PARTIAL_COMPARISON_STATUSES:
-            is_non_target = False
-            for m in non_target_markers:
-                if m in blocker:
-                    is_non_target = True
-                    break
+        try:
+            blocker = info["blocker"]
+        except KeyError:
+            blocker = ""
+        if blocker and status in partial_statuses:
+            if single_non_target is not None:
+                is_non_target = single_non_target in blocker
+            else:
+                is_non_target = False
+                for m in non_target_markers:
+                    if m in blocker:
+                        is_non_target = True
+                        break
             if is_non_target:
-                b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
-                items_append(
-                    _todo_item(
-                        CAT_DOCUMENTED,
-                        -1.0,  # never outranks actionable work
-                        va,
-                        name,
-                        size,
-                        filename,
-                        f"Documented non-target — {b_short}",
-                        "",
-                        None,
-                        0,
-                        status,
-                        None,
-                        _empty_str_list_factory(),
-                        blocker,
-                    )
-                )
+                if len(blocker) <= 60:
+                    b_short = blocker
+                else:
+                    tk = (blocker, 60)
+                    b_short = trunc_cache_get(tk)
+                    if b_short is None:
+                        b_short = _truncate(blocker, 60)
+                        trunc_cache[tk] = b_short
+                obj = _obj_new(_todo_item)
+                obj.category = CAT_DOCUMENTED
+                obj.roi_score = -1.0  # never outranks actionable work
+                obj.va = va
+                obj.name = name
+                obj.size = size
+                obj.filename = filename
+                obj.description = "Documented non-target — " + b_short
+                obj.command = ""
+                obj.byte_delta = None
+                obj.difficulty = 0
+                obj.status = status
+                obj.match_percent = None
+                obj.mutations = []
+                obj.blocker = blocker
+                obj.impact_bytes = 0
+                obj.affected_functions = 0
+                items_append(obj)
                 continue
 
         if v_entry is not None:
@@ -395,26 +465,33 @@ def collect_active_functions(
 
         calc_delta = v_delta
         if calc_delta is None and status in fuzzy_statuses and not unmeasured:
-            raw_bd = info_get("blocker_delta", "") if info_get is not None else ""
+            raw_bd = info.get("blocker_delta", "")
             if raw_bd:
                 if type(raw_bd) is int:
                     parsed_bd: int | None = raw_bd
-                elif (
-                    type(raw_bd) is str
-                    and raw_bd.isascii()
-                    and raw_bd.isdigit()
-                    and len(raw_bd) <= 4000
-                ):
-                    parsed_bd = int(raw_bd)
+                elif type(raw_bd) is str:
+                    try:
+                        parsed_bd = int_str_cache[raw_bd]
+                    except KeyError:
+                        if raw_bd.isascii() and raw_bd.isdigit() and len(raw_bd) <= 4000:
+                            parsed_bd = int(raw_bd)
+                            int_str_cache[raw_bd] = parsed_bd
+                        else:
+                            parsed_bd = _try_parse_int(raw_bd)
                 else:
                     parsed_bd = _try_parse_int(raw_bd)
             else:
                 parsed_bd = None
-            calc_delta = (
-                parsed_bd
-                if parsed_bd is not None
-                else (parse_byte_delta(blocker) if blocker else None)
-            )
+            if parsed_bd is not None:
+                calc_delta = parsed_bd
+            elif blocker:
+                try:
+                    calc_delta = bd_cache[blocker]
+                except KeyError:
+                    calc_delta = _parse_bd(blocker)
+                    bd_cache[blocker] = calc_delta
+            else:
+                calc_delta = None
 
         zero_delta = calc_delta == 0
         if zero_delta:
@@ -429,7 +506,7 @@ def collect_active_functions(
             category = CAT_COMPILE_ERROR
             desc = "Compile error — fix syntax/includes"
             score = 200.0
-            cmd = f"rebrew test 0x{va:08x}"
+            cmd = "rebrew test " + va_hex
         elif status == "EXTRACT_ERROR":
             # Symbol absent from the .obj (wrong symbol, optimized away, or a
             # STUB whose decorated name differs). delta is 0, so it would read
@@ -437,7 +514,7 @@ def collect_active_functions(
             category = CAT_EXTRACT_ERROR
             desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
             score = 150.0  # High priority: nothing else can proceed until resolved
-            cmd = f"rebrew test 0x{va:08x}"
+            cmd = "rebrew test " + va_hex
         else:
             if (
                 (v_match is None or (type(v_match) is float and -1e308 <= v_match <= 1e308))
@@ -489,7 +566,7 @@ def collect_active_functions(
                 # diff became a flag-sweep quick-win and MISSING_SIZE went to `skeleton`.
                 category = CAT_MISSING_ANNOTATION
                 desc = "Missing C function definition (needs skeleton)"
-                cmd = f"rebrew skeleton 0x{va:08x}"
+                cmd = "rebrew skeleton " + va_hex
             elif v_status == "MISSING_SIZE":
                 # No SIZE in binding or metadata: rebrew test refuses the entry and
                 # byte extraction is vacuous. verify --fix-sizes backfills the binary-derived size.
@@ -499,19 +576,26 @@ def collect_active_functions(
             elif zero_delta:
                 category = CAT_IMPROVE_MATCH
                 desc = "Zero delta without a byte-match verdict — rerun rebrew test"
-                cmd = f"rebrew test 0x{va:08x}"
+                cmd = "rebrew test " + va_hex
             elif status == "PROVEN":
                 # Semantic equivalence is established but the bytes still differ:
                 # the prover has nothing left to add and the GA/flag sweep that
                 # led here already ran, so this is improve-match work.
                 category = CAT_IMPROVE_MATCH
                 if blocker:
-                    b_short = blocker if len(blocker) <= 50 else truncate_text(blocker, 50)
-                    desc = f"PROVEN, bytes still differ — Blocked: {b_short}"
+                    if len(blocker) <= 50:
+                        b_short = blocker
+                    else:
+                        tk = (blocker, 50)
+                        b_short = trunc_cache_get(tk)
+                        if b_short is None:
+                            b_short = _truncate(blocker, 50)
+                            trunc_cache[tk] = b_short
+                    desc = "PROVEN, bytes still differ — Blocked: " + b_short
                 else:
                     desc = "PROVEN, bytes still differ"
-                cmd = f"rebrew diff 0x{va:08x}"
-            elif blocker and blocker[0] == ga_prefix[0] and blocker.startswith(ga_prefix):
+                cmd = "rebrew diff " + va_hex
+            elif blocker and blocker[0] == ga_first and blocker.startswith(ga_prefix):
                 # A register-only result is a candidate for symbolic verification.
                 # Without angr, keep the item in the matching queue.
                 if prover_available is None:
@@ -522,14 +606,14 @@ def collect_active_functions(
                         "GA ceiling (register-only delta) — prove semantic equivalence for PROVEN"
                     )
                     score += 10.0
-                    cmd = f"rebrew prove 0x{va:08x}"
+                    cmd = "rebrew prove " + va_hex
                 else:
                     category = CAT_IMPROVE_MATCH
                     desc = (
                         "GA ceiling (register-only delta) — angr unavailable, "
                         "no prover to run; try match variants or diagnose near"
                     )
-                    cmd = f"rebrew diagnose near 0x{va:08x}"
+                    cmd = "rebrew diagnose near " + va_hex
             elif calc_delta is not None and calc_delta <= 20:
                 # A near-diag STRUCTURAL verdict means the diff is control-flow
                 # layout, not a flag/padding quick-win, so demote it rather than
@@ -537,46 +621,80 @@ def collect_active_functions(
                 structural = bool(blocker) and "STRUCTURAL" in blocker
                 if structural:
                     category = CAT_IMPROVE_MATCH
-                    b_short = blocker if len(blocker) <= 70 else truncate_text(blocker, 70)
-                    desc = f"Needs implementation/fixing — Blocked: {b_short}"
-                    cmd = f"rebrew diff 0x{va:08x}"
+                    if len(blocker) <= 70:
+                        b_short = blocker
+                    else:
+                        tk = (blocker, 70)
+                        b_short = trunc_cache_get(tk)
+                        if b_short is None:
+                            b_short = _truncate(blocker, 70)
+                            trunc_cache[tk] = b_short
+                    desc = "Needs implementation/fixing — Blocked: " + b_short
+                    cmd = "rebrew diff " + va_hex
                 else:
                     category = CAT_FIX_DELTA
                     desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
                     if blocker:
-                        b_short = blocker if len(blocker) <= 60 else truncate_text(blocker, 60)
-                        desc += f" — Blocked: {b_short}"
+                        if len(blocker) <= 60:
+                            b_short = blocker
+                        else:
+                            tk = (blocker, 60)
+                            b_short = trunc_cache_get(tk)
+                            if b_short is None:
+                                b_short = _truncate(blocker, 60)
+                                trunc_cache[tk] = b_short
+                        desc += " — Blocked: " + b_short
                     cmd = (
-                        f"rebrew diff 0x{va:08x}"
+                        "rebrew diff " + va_hex
                         if calc_delta <= 4
-                        else f"rebrew match flags 0x{va:08x}"
+                        else "rebrew match flags " + va_hex
                     )
             else:
                 category = CAT_IMPROVE_MATCH
                 if blocker:
-                    b_short = blocker if len(blocker) <= 50 else truncate_text(blocker, 50)
-                    desc = f"Needs implementation/fixing — Blocked: {b_short}"
-                    # rebrew diagnose near --fix-blocker writes the suggested GA operators
-                    # after "— try: "; expose them as structured data (and a
-                    # short terminal hint) so todo consumers can act without
-                    # re-running diagnose near.
-                    if "— try: " in blocker:
-                        mutations = [
-                            m.strip()
-                            for m in blocker.split("— try: ", 1)[1].split(",")
-                            if m.strip()
-                        ]
-                        if mutations:
-                            desc += f" [try: {', '.join(mutations[:3])}]"
+                    try:
+                        desc, mut_tuple = improve_desc_cache[blocker]
+                        if mut_tuple:
+                            mutations = list(mut_tuple)
+                    except KeyError:
+                        if len(blocker) <= 50:
+                            b_short = blocker
+                        else:
+                            tk = (blocker, 50)
+                            b_short = trunc_cache_get(tk)
+                            if b_short is None:
+                                b_short = _truncate(blocker, 50)
+                                trunc_cache[tk] = b_short
+                        desc = "Needs implementation/fixing — Blocked: " + b_short
+                        # rebrew diagnose near --fix-blocker writes the suggested GA operators
+                        # after "— try: "; expose them as structured data (and a
+                        # short terminal hint) so todo consumers can act without
+                        # re-running diagnose near.
+                        if "— try: " in blocker:
+                            mut_tuple = tuple(
+                                m.strip()
+                                for m in blocker.split("— try: ", 1)[1].split(",")
+                                if m.strip()
+                            )
+                            if mut_tuple:
+                                mutations = list(mut_tuple)
+                                desc += f" [try: {', '.join(mut_tuple[:3])}]"
+                        else:
+                            mut_tuple = ()
+                        improve_desc_cache[blocker] = (desc, mut_tuple)
                 else:
                     desc = "Needs implementation/fixing"
                 # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
                 # resolve_source_arg from the project root.
-                cmd = f"rebrew diff 0x{va:08x}"
+                cmd = "rebrew diff " + va_hex
 
-        # Fast path only for plain int counts (the ``caller_counts`` census
-        # shape); bool/float/str counts keep the full helpers' coercion.
-        if caller_get is not None:
+        if caller_by_name is not None:
+            if name in caller_by_name:
+                boost, caller_sfx = caller_by_name[name]
+                desc += caller_sfx
+            else:
+                boost = 0.0
+        elif caller_get is not None:
             _c1 = caller_get(name, 0)
             _c2 = caller_get("_" + name, 0)
             if type(_c1) is int and type(_c2) is int:
@@ -589,24 +707,194 @@ def collect_active_functions(
                 desc = f"{desc} — declared by {callers} unfinished source file(s)"
         else:
             boost = 0.0
-        items_append(
-            _todo_item(
-                category,
-                score + boost,
-                va,
-                name,
-                size,
-                filename,
-                desc,
-                cmd,
-                calc_delta,
-                0,
-                status,
-                v_match,
-                mutations,
-                blocker or "",
-            )
-        )
+        obj = _obj_new(_todo_item)
+        obj.category = category
+        obj.roi_score = score + boost
+        obj.va = va
+        obj.name = name
+        obj.size = size
+        obj.filename = filename
+        obj.description = desc
+        obj.command = cmd
+        obj.byte_delta = calc_delta
+        obj.difficulty = 0
+        obj.status = status
+        obj.match_percent = v_match
+        obj.mutations = mutations
+        obj.blocker = blocker or ""
+        obj.impact_bytes = 0
+        obj.affected_functions = 0
+        items_append(obj)
+
+    if verify_only:
+        for va in verify_only:
+            v_entry = padded_get(va) if has_padded else None
+            v_status = v_entry.status if v_entry is not None else None
+            status = overlay_status("STUB", v_status)
+            if status == "SKIP":
+                continue
+            matched = status in matched_statuses
+            if matched and status != "RELOC":
+                continue
+            size = size_by_va_get(va) or 0
+            size = max(size, 0)
+            va_hex = f"0x{va:08x}"
+            name = name_by_va_get(va) or ("FUN_" + va_hex[2:])
+            if matched:
+                obj = _obj_new(_todo_item)
+                obj.category = CAT_EXACT_ONLY
+                obj.roi_score = 0.0
+                obj.va = va
+                obj.name = name
+                obj.size = size
+                obj.filename = ""
+                obj.description = reloc_desc
+                obj.command = "rebrew test " + va_hex + " --linked"
+                obj.byte_delta = None
+                obj.difficulty = 0
+                obj.status = status
+                obj.match_percent = None
+                obj.mutations = []
+                obj.blocker = ""
+                obj.impact_bytes = 0
+                obj.affected_functions = 0
+                items_append(obj)
+                continue
+            if v_entry is not None:
+                unmeasured = v_status in infra_or_missing
+                if unmeasured:
+                    v_delta = None
+                    v_match = None
+                else:
+                    v_match = v_entry.match_percent
+                    v_delta = v_entry.delta
+            else:
+                v_match = None
+                v_delta = None
+            calc_delta = v_delta
+            zero_delta = calc_delta == 0
+            if zero_delta:
+                calc_delta = None
+                v_match = None
+            if status == "COMPILE_ERROR":
+                category = CAT_COMPILE_ERROR
+                desc = "Compile error — fix syntax/includes"
+                score = 200.0
+                cmd = "rebrew test " + va_hex
+            elif status == "EXTRACT_ERROR":
+                category = CAT_EXTRACT_ERROR
+                desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
+                score = 150.0
+                cmd = "rebrew test " + va_hex
+            else:
+                if (
+                    (v_match is None or (type(v_match) is float and -1e308 <= v_match <= 1e308))
+                    and (calc_delta is None or type(calc_delta) is int)
+                    and type(size) is int
+                    and size >= 0
+                ):
+                    if v_match is None or v_match <= 0.0:
+                        mp = 0.0
+                    elif v_match >= 100.0:
+                        mp = 100.0
+                    else:
+                        mp = v_match
+                    base_score = 65.0 - (mp * 0.4)
+                    modifier = 0.0
+                    if calc_delta is not None and calc_delta >= 0:
+                        if calc_delta <= 4:
+                            modifier += 25.0
+                        elif calc_delta <= 20:
+                            modifier += 15.0
+                        elif mp >= 90.0:
+                            modifier -= 15.0
+                    elif mp >= 90.0:
+                        modifier -= 15.0
+                    if size < 50:
+                        modifier += 15.0
+                    elif size < 150:
+                        modifier += 10.0
+                    elif size < 300:
+                        modifier += 5.0
+                    elif size > 1000:
+                        modifier -= 15.0
+                    elif size > 500:
+                        modifier -= 5.0
+                    score = base_score + modifier
+                    if score > 89.0:
+                        score = 89.0
+                    elif score < 1.0:
+                        score = 1.0
+                else:
+                    score = _calc_roi(size, v_match, calc_delta)
+                if (not name or (name[0] == "F" and name.startswith("FUN_"))) and v_status not in (
+                    "NEAR_MATCHING",
+                    "MISSING_SIZE",
+                ):
+                    category = CAT_MISSING_ANNOTATION
+                    desc = "Missing C function definition (needs skeleton)"
+                    cmd = "rebrew skeleton " + va_hex
+                elif v_status == "MISSING_SIZE":
+                    category = CAT_MISSING_ANNOTATION
+                    desc = "Missing SIZE annotation — backfill with rebrew verify --fix-sizes"
+                    cmd = "rebrew verify --fix-sizes"
+                elif zero_delta:
+                    category = CAT_IMPROVE_MATCH
+                    desc = "Zero delta without a byte-match verdict — rerun rebrew test"
+                    cmd = "rebrew test " + va_hex
+                elif status == "PROVEN":
+                    category = CAT_IMPROVE_MATCH
+                    desc = "PROVEN, bytes still differ"
+                    cmd = "rebrew diff " + va_hex
+                elif calc_delta is not None and calc_delta <= 20:
+                    category = CAT_FIX_DELTA
+                    desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
+                    cmd = (
+                        "rebrew diff " + va_hex
+                        if calc_delta <= 4
+                        else "rebrew match flags " + va_hex
+                    )
+                else:
+                    category = CAT_IMPROVE_MATCH
+                    desc = "Needs implementation/fixing"
+                    cmd = "rebrew diff " + va_hex
+            if caller_by_name is not None:
+                if name in caller_by_name:
+                    boost, caller_sfx = caller_by_name[name]
+                    desc += caller_sfx
+                else:
+                    boost = 0.0
+            elif caller_get is not None:
+                _c1 = caller_get(name, 0)
+                _c2 = caller_get("_" + name, 0)
+                if type(_c1) is int and type(_c2) is int:
+                    callers = _c1 + _c2
+                    boost = 15.0 if callers >= 3 else 5.0 * callers if callers > 0 else 0.0
+                else:
+                    callers = caller_count(name, caller_counts_map)
+                    boost = caller_boost_for_count(callers)
+                if callers > 0:
+                    desc = f"{desc} — declared by {callers} unfinished source file(s)"
+            else:
+                boost = 0.0
+            obj = _obj_new(_todo_item)
+            obj.category = category
+            obj.roi_score = score + boost
+            obj.va = va
+            obj.name = name
+            obj.size = size
+            obj.filename = ""
+            obj.description = desc
+            obj.command = cmd
+            obj.byte_delta = calc_delta
+            obj.difficulty = 0
+            obj.status = status
+            obj.match_percent = v_match
+            obj.mutations = []
+            obj.blocker = ""
+            obj.impact_bytes = 0
+            obj.affected_functions = 0
+            items_append(obj)
 
     return items
 

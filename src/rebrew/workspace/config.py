@@ -8,6 +8,7 @@ export directories are explicit caller inputs, not workspace configuration.
 from __future__ import annotations
 
 from _thread import allocate_lock
+from functools import lru_cache
 lazy import os
 lazy import tomllib
 lazy import unicodedata
@@ -63,9 +64,14 @@ _WALK_UP_CACHE: dict[
 ] = {}
 
 
+@lru_cache(maxsize=_WALK_UP_MAX)
+def _config_path_str(candidate: Path) -> str:
+    return str(candidate / CONFIG_NAME)
+
+
 def _walk_up_stamp(candidate: Path) -> tuple[int, int, int, int] | None:
     try:
-        st = (candidate / CONFIG_NAME).stat()
+        st = os.stat(_config_path_str(candidate))  # ruff: ignore[os-stat] -- walk-up hot path, no Path per stat
     except OSError:
         return None
     if not S_ISREG(st.st_mode):

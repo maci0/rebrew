@@ -385,8 +385,9 @@ def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
     """Parse one metadata TOML file through :func:`rendered_toml.loads`."""
     if raw is None:
         return rendered_toml.loads(read_toml_text(path))
-    # utf-8-sig strips a BOM, matching read_toml_text.
-    return rendered_toml.loads(raw.decode("utf-8-sig"))
+    # utf-8-sig strips a BOM, matching read_toml_text, without the codec wrapper overhead.
+    text = raw[3:].decode("utf-8") if raw.startswith(b"\xef\xbb\xbf") else raw.decode("utf-8")
+    return rendered_toml.loads(text)
 
 
 def _parsed_member(
@@ -516,10 +517,11 @@ def load_metadata_collection(
     # ``clone_plain`` passes.
     merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
-    top_owners: dict[str, Path] = {}
     has_format = False
     first_format: Any = None
     first_doc: dict[str, Any] | None = None
+    first_member: Path | None = None
+    extra_members: list[tuple[Path, dict[str, Any]]] = []
     path_name = path.name
     is_flat_store = path_name in ("rebrew-functions.toml", "rebrew-data.toml")
     is_functions = path_name == "rebrew-functions.toml"
@@ -542,33 +544,67 @@ def load_metadata_collection(
             merged["format"] = member_format
         elif validate is not None:
             validate(doc)
-        for container in ("definitions", "files", "types"):
-            if container in doc and container not in merged:
-                merged[container] = {}
-        if "source" in doc:
-            if not isinstance(doc["source"], dict) and validate is not None:
-                validate(doc)
-            merged.setdefault("source", {"definitions": {}, "files": {}})
         if is_flat_store:
-            for key, value in doc.items():
-                if key == "format":
-                    continue
-                if is_functions and key == "source":
-                    for keys, subvalue in metadata_records({"source": value}, path):
+            member_has_source = "source" in doc
+            if member_has_source and not isinstance(doc["source"], dict) and validate is not None:
+                validate(doc)
+            if first_member is None:
+                first_member = member
+                fmt_val = merged.get("format")
+                has_fmt_in_merged = "format" in merged
+                merged = doc
+                if has_fmt_in_merged:
+                    merged["format"] = fmt_val
+                else:
+                    merged.pop("format", None)
+                if is_functions and member_has_source:
+                    src_val = merged.pop("source")
+                    merged["source"] = {"definitions": {}, "files": {}}
+                    for keys, subvalue in metadata_records({"source": src_val}, path):
                         if keys in owners:
                             raise ValueError(
                                 f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
                             )
                         owners[keys] = member
                         _set_record(merged, keys, subvalue, clone=False)
-                else:
-                    if key in top_owners:
+                continue
+            doc.pop("format", None)
+            if is_functions and member_has_source:
+                src_val = doc.pop("source")
+                merged.setdefault("source", {"definitions": {}, "files": {}})
+                for keys, subvalue in metadata_records({"source": src_val}, path):
+                    if keys in owners:
                         raise ValueError(
-                            f"duplicate metadata record {(key,)!r} in {top_owners[key]} and {member}"
+                            f"duplicate metadata record {keys!r} in {owners[keys]} and {member}"
                         )
-                    top_owners[key] = member
-                    merged[key] = value
+                    owners[keys] = member
+                    _set_record(merged, keys, subvalue, clone=False)
+            elif member_has_source:
+                merged.setdefault("source", {"definitions": {}, "files": {}})
+            for container in ("definitions", "files", "types"):
+                if container in doc and container not in merged:
+                    merged[container] = {}
+            if not merged.keys().isdisjoint(doc):
+                for key in doc:
+                    if key in merged:
+                        owner = first_member
+                        for prev_member, prev_doc in extra_members:
+                            if key in prev_doc:
+                                owner = prev_member
+                                break
+                        raise ValueError(
+                            f"duplicate metadata record {(key,)!r} in {owner} and {member}"
+                        )
+            merged.update(doc)
+            extra_members.append((member, doc))
         else:
+            for container in ("definitions", "files", "types"):
+                if container in doc and container not in merged:
+                    merged[container] = {}
+            if "source" in doc:
+                if not isinstance(doc["source"], dict) and validate is not None:
+                    validate(doc)
+                merged.setdefault("source", {"definitions": {}, "files": {}})
             for keys, value in metadata_records(doc, path):
                 if keys in owners:
                     raise ValueError(

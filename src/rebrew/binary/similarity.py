@@ -38,6 +38,7 @@ from __future__ import annotations
 import logging
 lazy import math
 lazy from functools import partial
+lazy from itertools import chain
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING, Any
 
@@ -116,6 +117,11 @@ _CountSpec = tuple[
 ]
 
 
+_INT_ONLY = frozenset((int,))
+_INT_FLOAT_TYPES = frozenset((int, float))
+_F32_EPS = 2.0**-24
+
+
 def _prepare_score_inputs(
     sigs_a: list[dict[str, Any]],
     sigs_b: list[dict[str, Any]],
@@ -123,12 +129,14 @@ def _prepare_score_inputs(
     """Encode signature lists into unit-norm histogram matrices and count specs."""
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
+    hists_a = [s["histogram"] for s in sigs_a]
+    hists_b = [s["histogram"] for s in sigs_b]
     vocab_set: set[str] = set()
     vocab_update = vocab_set.update
-    for s in sigs_a:
-        vocab_update(s["histogram"])
-    for s in sigs_b:
-        vocab_update(s["histogram"])
+    for h in hists_a:
+        vocab_update(h)
+    for h in hists_b:
+        vocab_update(h)
     vocab = sorted(vocab_set)
     vmap = {m: i for i, m in enumerate(vocab)}
 
@@ -136,17 +144,72 @@ def _prepare_score_inputs(
     max_safe = MAX_SAFE_INT
     clean = clean_count
     int_type = int
+    chain_from_iterable = chain.from_iterable
+    dict_values = dict.values
+    int_only = _INT_ONLY
+    int_float_types = _INT_FLOAT_TYPES
 
-    def _hist_rows(sigs: list[dict[str, Any]]) -> np.ndarray:
-        n_sigs = len(sigs)
+    def _dense_normalize(rows: np.ndarray, scale_factor: float) -> np.ndarray:
+        if rows.size:
+            scale = rows.max(axis=1, keepdims=True)
+            np.divide(rows, scale, out=rows, where=scale > 0)
+            norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))[:, None]
+            np.divide(rows, norms, out=rows, where=norms > 0)
+            if scale_factor > 1.0:
+                rows *= scale_factor
+        return rows
+
+    def _hist_rows_norm(hists: list[dict[str, Any]], scale_factor: float) -> np.ndarray:
+        n_sigs = len(hists)
         rows = np.zeros((n_sigs, dim), dtype=float)
         if not n_sigs or not dim:
             return rows
-        mv = memoryview(rows.ravel())
+        sizes = np.fromiter(map(len, hists), dtype=np.intp, count=n_sigs)
+        nnz = int(sizes.sum())
+        if not nnz:
+            return rows
         vmap_get = vmap.__getitem__
+        try:
+            vals = list(chain_from_iterable(map(dict_values, hists)))
+            val_types = set(map(type, vals))
+            if val_types <= int_float_types:
+                v_arr = np.fromiter(vals, dtype=np.float64, count=nnz)
+                if val_types == int_only:
+                    if np.any(v_arr < 0.0):
+                        np.maximum(v_arr, 0.0, out=v_arr)
+                else:
+                    bad = ~(np.isfinite(v_arr) & (v_arr > 0.0))
+                    if np.any(bad):
+                        v_arr[bad] = 0.0
+                c_arr = np.fromiter(
+                    map(vmap_get, chain_from_iterable(hists)),
+                    dtype=np.intp,
+                    count=nnz,
+                )
+                r_arr = np.repeat(np.arange(0, n_sigs * dim, dim, dtype=np.intp), sizes)
+                c_arr += r_arr
+                # Normalize on the sparse nonzeros when no row is empty and
+                # squared values cannot overflow float64 (< 1e150), avoiding
+                # 4 dense passes over (n_sigs * dim) floats.
+                if np.all(sizes > 0) and float(v_arr.max()) < 1e150:
+                    starts = np.empty(n_sigs, dtype=np.intp)
+                    starts[0] = 0
+                    np.cumsum(sizes[:-1], out=starts[1:])
+                    norms = np.sqrt(np.add.reduceat(v_arr * v_arr, starts))
+                    inv = np.zeros_like(norms)
+                    np.divide(scale_factor, norms, out=inv, where=norms > 0.0)
+                    v_arr *= np.repeat(inv, sizes)
+                    rows.ravel()[c_arr] = v_arr
+                    return rows
+                rows.ravel()[c_arr] = v_arr
+                return _dense_normalize(rows, scale_factor)
+        except OverflowError, TypeError, ValueError:
+            pass
+        # Fallback for bools, huge ints (> float max), or non-int/float counts.
+        mv = memoryview(rows.ravel())
         base = 0
-        for s in sigs:
-            for m, c in s["histogram"].items():
+        for h in hists:
+            for m, c in h.items():
                 if type(c) is int_type:
                     if 0 < c < max_safe:
                         mv[base + vmap_get(m)] = c
@@ -157,26 +220,14 @@ def _prepare_score_inputs(
                     if cleaned > 0.0:
                         mv[base + vmap_get(m)] = cleaned
             base += dim
-        return rows
+        return _dense_normalize(rows, scale_factor)
 
-    ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
-    # Scale rows by their max (prevents 1e308 overflow in squared norm), then
-    # L2-normalize once per row so ``ha @ hb.T`` is already the scaled cosine
-    # term without allocating an N*M outer-product norm matrix, doing N*M
-    # divides, or scaling every cell of the N*M matrix by 0.6 * 100.0.
-    for hist in (ha, hb):
-        if hist.size:
-            scale = hist.max(axis=1, keepdims=True)
-            np.divide(hist, scale, out=hist, where=scale > 0)
-            norms = np.sqrt(np.einsum("ij,ij->i", hist, hist))[:, None]
-            np.divide(hist, norms, out=hist, where=norms > 0)
-    if ha.size:
-        ha *= 60.0
+    ha, hb = _hist_rows_norm(hists_a, 60.0), _hist_rows_norm(hists_b, 1.0)
 
     def _count_vec(sigs: list[dict[str, Any]], key: str) -> np.ndarray:
         return np.array(
             [
-                float(v) if type(v := s[key]) is int_type and 0 < v < max_safe else clean(v)
+                float(v) if type(v := s[key]) is int_type and 0 <= v < max_safe else clean(v)
                 for s in sigs
             ],
             dtype=float,
@@ -268,6 +319,7 @@ def _best_matches(
     sigs_b: list[dict[str, Any]],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Stream row blocks to find each A function's best B match in O(N + M + block) RAM."""
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     n_a, n_b = len(sigs_a), len(sigs_b)
     if n_b == 0:
@@ -275,10 +327,150 @@ def _best_matches(
         # by n_b. aggregate_similarity guards earlier; tests call this directly.
         return np.full(n_a, -1, dtype=np.intp), np.zeros(n_a, dtype=float)
     ha, hb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
-    hb_t = np.ascontiguousarray(hb.T)
     scale_f = float(10**_SCORE_NOISE_DECIMALS)
     best_idx = np.empty(n_a, dtype=np.intp)
     best_scores = np.empty(n_a, dtype=float)
+
+    # Screen with float32 sgemm (~2x faster than dgemm) when precomputed count
+    # tables exist and the conservative IEEE-754 inner-product error bound for
+    # non-negative vectors (||a||_2 <= 60, ||b||_2 <= 1) stays below 1.0.
+    # Every winner and every row with another column inside ``margin`` is
+    # scored in exact float64, preserving exact argmax, tie-breaks, and scores.
+    dim = ha.shape[1]
+    margin = (dim + 4) * _F32_EPS * 60.0 * 2.0 + 1e-4
+    specs32: list[tuple[np.ndarray, np.ndarray]] | None = None
+    if dim and margin < 1.0 and count_specs:
+        candidate_specs: list[tuple[np.ndarray, np.ndarray]] = []
+        for _left, _right, _ub, _ib, pre_table, ia_opt in count_specs:
+            if pre_table is not None and ia_opt is not None:
+                candidate_specs.append((pre_table.astype(np.float32), ia_opt))
+            else:
+                break
+        else:
+            specs32 = candidate_specs
+
+    hb_t = hb.T
+    if specs32 is not None:
+        ha32 = ha.astype(np.float32)
+        hb32_t = hb.astype(np.float32).T
+
+        # When both count tables (calls, branches) are precomputed and the
+        # pair table stays compact (<= 512K cells), combine them directly into
+        # one float32 table and group A rows by pair id so the count term is
+        # added via zero-allocation L1-resident slice broadcasts instead of
+        # allocating (n_rows, n_b) gather temporaries twice per block.
+        combined_spec: (
+            tuple[
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                list[int],
+                list[int],
+                list[int],
+            ]
+            | None
+        ) = None
+        if len(count_specs) == 2:
+            p0, ia0 = count_specs[0][4], count_specs[0][5]
+            p1, ia1 = count_specs[1][4], count_specs[1][5]
+            if p0 is not None and ia0 is not None and p1 is not None and ia1 is not None:
+                u0, u1 = p0.shape[0], p1.shape[0]
+                if u0 * u1 * n_b <= 512 * 1024:
+                    p0_32 = specs32[0][0]
+                    p1_32 = specs32[1][0]
+                    comb32 = (p0_32[:, None, :] + p1_32[None, :, :]).reshape(u0 * u1, n_b)
+                    ik = ia0 * u1 + ia1
+                    order = np.argsort(ik)
+                    ik_sorted = ik[order]
+                    bounds = np.flatnonzero(np.diff(ik_sorted)) + 1
+                    g_starts = [0, *bounds.tolist()]
+                    g_ends = [*bounds.tolist(), n_a]
+                    g_ids = ik_sorted[g_starts].tolist()
+                    combined_spec = (p0, ia0, p1, ia1, comb32, order, g_ids, g_starts, g_ends)
+
+        if combined_spec is not None:
+            p0, ia0, p1, ia1, comb32, order, g_ids, g_starts, g_ends = combined_spec
+            ha32_s = ha32[order]
+            rows_per_block = max(1, (4 * _SCORE_BLOCK_CELLS) // n_b)
+            block_cap = min(rows_per_block, n_a)
+            block32_full = np.empty((block_cap, n_b), dtype=np.float32)
+            row_ar_full = np.arange(block_cap)
+            n_groups = len(g_ids)
+            gi = 0
+            for start in range(0, n_a, rows_per_block):
+                stop = min(n_a, start + rows_per_block)
+                n_rows = stop - start
+                block32 = block32_full[:n_rows]
+                np.matmul(ha32_s[start:stop], hb32_t, out=block32)
+                while gi < n_groups and g_starts[gi] < stop:
+                    lo = max(start, g_starts[gi])
+                    hi = min(stop, g_ends[gi])
+                    block32[lo - start : hi - start] += comb32[g_ids[gi]]
+                    if g_ends[gi] <= stop:
+                        gi += 1
+                    else:
+                        break
+                idx_s = np.argmax(block32, axis=1)
+                row_ar = row_ar_full[:n_rows]
+                s32_max = block32[row_ar, idx_s]
+                block32[row_ar, idx_s] = -1.0
+                tie_rows = np.flatnonzero(block32.max(axis=1) >= (s32_max - margin))
+                if tie_rows.size:
+                    for r_off in tie_rows:
+                        abs_r = int(order[start + int(r_off)])
+                        r_slice = slice(abs_r, abs_r + 1)
+                        row64: np.ndarray = ha[r_slice] @ hb_t
+                        _score_block(row64, None, None, r_slice, count_specs, round_floor=True)
+                        idx_s[r_off] = int(np.argmax(row64[0]))
+                best_idx[order[start:stop]] = idx_s
+            cos64 = np.einsum("ij,ij->i", ha, hb[best_idx])
+            cos64[cos64 > 60.0 * (1.0 - _COSINE_ONE_EPS)] = 60.0
+            cos64 += p0[ia0, best_idx]
+            cos64 += p1[ia1, best_idx]
+            cos64 *= scale_f
+            np.floor(cos64, out=cos64)
+            cos64 /= scale_f
+            return best_idx, cos64
+
+        rows_per_block = max(1, (2 * _SCORE_BLOCK_CELLS) // n_b)
+        block_cap = min(rows_per_block, n_a)
+        block32_full = np.empty((block_cap, n_b), dtype=np.float32)
+        row_ar_full = np.arange(block_cap)
+        for start in range(0, n_a, rows_per_block):
+            stop = min(n_a, start + rows_per_block)
+            n_rows = stop - start
+            rows = slice(start, stop)
+            block32 = block32_full[:n_rows]
+            np.matmul(ha32[rows], hb32_t, out=block32)
+            for pre32, ia_opt in specs32:
+                block32 += pre32[ia_opt[rows]]
+            idx = np.argmax(block32, axis=1)
+            row_ar = row_ar_full[:n_rows]
+            s32_max = block32[row_ar, idx]
+            block32[row_ar, idx] = -1.0
+            tie_rows = np.flatnonzero(block32.max(axis=1) >= (s32_max - margin))
+            if tie_rows.size:
+                for r_off in tie_rows:
+                    abs_r = start + int(r_off)
+                    r_slice = slice(abs_r, abs_r + 1)
+                    row64 = ha[r_slice] @ hb_t
+                    _score_block(row64, None, None, r_slice, count_specs, round_floor=True)
+                    idx[r_off] = int(np.argmax(row64[0]))
+            cos64 = np.sum(ha[rows] * hb[idx], axis=1)
+            cos64[cos64 > 60.0 * (1.0 - _COSINE_ONE_EPS)] = 60.0
+            for _left, _right, _ub, _ib, pre_table, ia_opt in count_specs:
+                if pre_table is not None and ia_opt is not None:
+                    cos64 += pre_table[ia_opt[rows], idx]
+            cos64 *= scale_f
+            np.floor(cos64, out=cos64)
+            cos64 /= scale_f
+            best_idx[rows] = idx
+            best_scores[rows] = cos64
+        return best_idx, best_scores
+
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // n_b)
     block_cap = min(rows_per_block, n_a)
     block_full = np.empty((block_cap, n_b), dtype=float)

@@ -237,21 +237,32 @@ def _parse_structure_rows(
     max_chars = 4096
 
     if typed_rows is not None:
+        int_type = int
+        str_type = str
         for item in typed_rows:
             gen_by = item.generated_by
             if gen_by is not None and gen_by == "rebrew coverage catalog":
                 continue
             va = item.va
             size = item.size
-            r_name = item.name
-            r_ghidra = item.ghidra_name
-            r_tool = item.tool_name
-            if type(va) is int and type(size) is int and va >= 0 and size >= 0:
-                raw_name = r_name or r_ghidra or r_tool or ""
-                name = raw_name if type(raw_name) is str else ""
-                raw_tool = r_tool or r_ghidra or ""
-                tool_name = raw_tool if type(raw_tool) is str else ""
+            if type(va) is int_type and type(size) is int_type and va >= 0 and size >= 0:
+                r_name = item.name
+                r_ghidra = item.ghidra_name
+                r_tool = item.tool_name
+                if type(r_name) is str_type and r_name:
+                    name = r_name
+                else:
+                    raw_name = r_name or r_ghidra or r_tool or ""
+                    name = raw_name if type(raw_name) is str_type else ""
+                if r_tool is None and r_ghidra is None:
+                    tool_name = ""
+                else:
+                    raw_tool = r_tool or r_ghidra or ""
+                    tool_name = raw_tool if type(raw_tool) is str_type else ""
             else:
+                r_name = item.name
+                r_ghidra = item.ghidra_name
+                r_tool = item.tool_name
                 d_fallback: dict[str, Any] = {}
                 if va is not None:
                     d_fallback["va"] = va

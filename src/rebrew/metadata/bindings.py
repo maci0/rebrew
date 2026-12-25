@@ -916,18 +916,27 @@ def derive_c_symbol(name: str, c_func_proto: str) -> str:
     are still counted in the decoration's N on MSVC), ``name + "@@N"`` for
     __vectorcall (the whole parameter list, including register arguments).
     """
-    symbol = "_" + name if name else ""
+    if not name:
+        return ""
+    if not c_func_proto or (
+        "__" not in c_func_proto
+        and "WINAPI" not in c_func_proto
+        and "CALLBACK" not in c_func_proto
+        and "APIENTRY" not in c_func_proto
+    ):
+        return "_" + name
+    symbol = "_" + name
     # Only conventions before the parameter list describe the function itself.
-    head = _convention_head(c_func_proto) if c_func_proto else ""
-    if name and head and _VECTORCALL_RE.search(head):
+    head = _convention_head(c_func_proto)
+    if head and "__vectorcall" in head and _VECTORCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"{name}@@{param_size}"
-    elif name and head and _FASTCALL_RE.search(head):
+    elif head and "__fastcall" in head and _FASTCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"@{name}@{param_size}"
-    elif name and head and _STDCALL_RE.search(head):
+    elif head and _STDCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
         if param_size is not None:
             symbol = f"_{name}@{param_size}"
@@ -1264,7 +1273,12 @@ def _annotations_from_metadata(
     if preloaded_data_rows is None or preloaded_data_rows:
         results.extend(
             _data_annotations_from_metadata(
-                filepath, target_name, base_dir, metadata_dir, rows=preloaded_data_rows
+                filepath,
+                target_name,
+                base_dir,
+                metadata_dir,
+                rows=preloaded_data_rows,
+                relative_path=relative_path,
             )
         )
     if len(results) > 1:
@@ -1297,6 +1311,8 @@ def _function_annotations_from_metadata(
     display_path: str | None = None,
     apply_fn: Any = None,
     target_key: str | None = None,
+    default_apply: Any = None,
+    known_statuses: Any = None,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     if apply_fn is None:
@@ -1352,6 +1368,141 @@ def _function_annotations_from_metadata(
         )
     sb_cls = SourceBinding
     results_append = results.append
+    if not prototypes_needed:
+        if default_apply is None or known_statuses is None:
+            from rebrew.metadata.functions import KNOWN_STATUSES, apply_metadata_entry
+
+            if default_apply is None:
+                default_apply = apply_metadata_entry
+            if known_statuses is None:
+                known_statuses = KNOWN_STATUSES
+        use_fast_path = apply_fn is default_apply
+        for module, va, entry in rows:
+            if (
+                target_key
+                and module
+                and module != target_name
+                and preset_module_key(module) != target_key
+            ):
+                continue
+            if use_fast_path and type(entry) is dict:
+                kind = "FUNCTION"
+                symbol = ""
+                name = ""
+                size = 0
+                status = ""
+                cflags = ""
+                note = ""
+                globals_list: list[str] | None = None
+                updated_by = ""
+                updated_at = ""
+                origins: dict[str, Any] | None = None
+                verification: dict[str, Any] | None = None
+                fallback = False
+                for k, v in entry.items():
+                    if k == "name":
+                        name = v if type(v) is str else str(v)
+                    elif k == "symbol":
+                        symbol = v if type(v) is str else str(v)
+                    elif k == "kind":
+                        kind = v if type(v) is str else str(v)
+                    elif k == "size":
+                        if type(v) is int and v >= 0:
+                            size = v
+                        else:
+                            fallback = True
+                    elif k == "status":
+                        if type(v) is str and v in known_statuses:
+                            status = v
+                        else:
+                            fallback = True
+                    elif k == "cflags":
+                        cflags = v if type(v) is str else str(v)
+                    elif k == "note":
+                        note = v if type(v) is str else str(v)
+                    elif k == "globals":
+                        if v is not None:
+                            if type(v) is list:
+                                for g in v:
+                                    if type(g) is not str:
+                                        fallback = True
+                                        break
+                                else:
+                                    globals_list = v.copy()
+                            else:
+                                fallback = True
+                    elif k == "updated_by":
+                        updated_by = v if type(v) is str else str(v)
+                    elif k == "updated_at":
+                        updated_at = v if type(v) is str else str(v)
+                    elif k == "origins":
+                        if include_evidence and v is not None:
+                            if type(v) is dict:
+                                if v:
+                                    for sv in v.values():
+                                        if type(sv) is not str:
+                                            fallback = True
+                                            break
+                                    else:
+                                        origins = v.copy()
+                                else:
+                                    origins = {}
+                            else:
+                                fallback = True
+                    elif k == "verification":
+                        if include_evidence and v is not None:
+                            if type(v) is dict:
+                                if v:
+                                    for sk, sv in v.items():
+                                        if type(sk) is not str or type(sv) is not str:
+                                            fallback = True
+                                            break
+                                    else:
+                                        verification = v.copy()
+                                else:
+                                    verification = {}
+                            else:
+                                fallback = True
+                    elif k == "file":
+                        continue
+                    else:
+                        fallback = True
+                if not fallback:
+                    ann = sb_cls(va, size, name, symbol, module, kind=kind, filepath=rel)
+                    if status:
+                        ann.status = status
+                    if cflags:
+                        ann.cflags = cflags
+                    if note:
+                        ann.note = note
+                    if globals_list is not None:
+                        ann.globals_list = globals_list
+                    if updated_by:
+                        ann.updated_by = updated_by
+                    if updated_at:
+                        ann.updated_at = updated_at
+                    if origins is not None:
+                        ann.origins = origins
+                    if verification is not None:
+                        ann.verification = verification
+                    results_append(ann)
+                    continue
+            get = entry.get
+            kind = get("kind", "FUNCTION")
+            symbol = get("symbol", "")
+            name = get("name", "")
+            ann = sb_cls(
+                va,
+                0,
+                name if type(name) is str else str(name),
+                symbol if type(symbol) is str else str(symbol),
+                module,
+                kind=kind if type(kind) is str else str(kind),
+                filepath=rel,
+            )
+            apply_fn(ann, entry, include_evidence=include_evidence)
+            results_append(ann)
+        return results
     for module, va, entry in rows:
         if (
             target_key
@@ -1360,9 +1511,10 @@ def _function_annotations_from_metadata(
             and preset_module_key(module) != target_key
         ):
             continue
-        kind = entry.get("kind", "FUNCTION")
-        symbol = entry.get("symbol", "")
-        name = entry.get("name", "")
+        get = entry.get
+        kind = get("kind", "FUNCTION")
+        symbol = get("symbol", "")
+        name = get("name", "")
         ann = sb_cls(
             va,
             0,
@@ -1373,13 +1525,12 @@ def _function_annotations_from_metadata(
             filepath=rel,
         )
         apply_fn(ann, entry, include_evidence=include_evidence)
-        if prototypes_needed:
-            if anchored_prototypes is not None and ann.name in anchored_prototypes:
-                ann.prototype = anchored_prototypes[ann.name]
-            else:
-                if prototypes is None:
-                    prototypes = _DefinitionPrototypes(filepath, text)
-                ann.prototype = prototypes.get(ann.name)
+        if anchored_prototypes is not None and ann.name in anchored_prototypes:
+            ann.prototype = anchored_prototypes[ann.name]
+        else:
+            if prototypes is None:
+                prototypes = _DefinitionPrototypes(filepath, text)
+            ann.prototype = prototypes.get(ann.name)
         results_append(ann)
     return results
 
@@ -1388,23 +1539,92 @@ class _DefinitionPrototypes:
     """Read function prototypes from C definitions, independently of anchors."""
 
     def __init__(self, filepath: Path, text: str | None = None) -> None:
-        from rebrew.c_syntax.parser import function_signatures
-
         try:
             if text is None:
                 text, _ = read_source_text(filepath)
         except OSError as exc:
             logger.warning("cannot read %s for its function prototypes: %s", filepath, exc)
             text = ""
+        self._text = text
         self._lines = split_source_lines(text)
-        self._found = function_signatures(text) if text else {}
+        self._found: dict[str, str] = {}
+        self._parsed = not text
+        self._simple_source = bool(
+            text
+            and "/*" not in text
+            and "//" not in text
+            and "#" not in text
+            and '"' not in text
+            and "'" not in text
+        )
         self._first_probe = True
         self._by_name: dict[str, list[int]] | None = None
+
+    def _ensure_parsed(self) -> None:
+        if self._parsed:
+            return
+        from rebrew.c_syntax.parser import function_signatures
+
+        self._found.update(function_signatures(self._text))
+        self._parsed = True
+
+    def _trivial_signature(self, name: str) -> str | None:
+        """Extract a unique simple C definition header without invoking tree-sitter.
+
+        Only runs on plain C sources free of comments, preprocessor directives,
+        and literals. Returns ``None`` on any ambiguity so the caller falls back
+        to tree-sitter ``function_signatures``.
+        """
+        needle = f"{name}("
+        needle_sp = f"{name} ("
+        matched: str | None = None
+        lines = self._lines
+        n_lines = len(lines)
+        for index, raw_line in enumerate(lines):
+            if needle not in raw_line and needle_sp not in raw_line:
+                continue
+            stripped = raw_line.strip()
+            if stripped.endswith(";") or "(" not in stripped or ")" not in stripped:
+                continue
+            if "{" in stripped:
+                header = stripped.split("{", 1)[0].strip()
+            else:
+                following = next(
+                    (lines[i].strip() for i in range(index + 1, n_lines) if lines[i].strip()), ""
+                )
+                if not following.startswith("{"):
+                    continue
+                header = stripped
+            if not header.endswith(")"):
+                return None
+            paren_idx = header.find("(")
+            if paren_idx <= 0 or header.count("(") != header.count(")"):
+                return None
+            before = header[:paren_idx].strip()
+            if not before or not all(ch.isalnum() or ch in "_ *" for ch in before):
+                return None
+            last_tok = before.replace("*", " ").split()[-1]
+            if last_tok != name:
+                return None
+            sig = " ".join(header.split())
+            if matched is not None:
+                return None
+            matched = sig
+        return matched if matched is not None else ""
 
     def get(self, name: str) -> str:
         """The signature of *name*'s definition, or ``""``."""
         if not name:
             return ""
+        found = self._found.get(name)
+        if found is not None:
+            return found
+        if not self._parsed and self._simple_source:
+            sig = self._trivial_signature(name)
+            if sig is not None:
+                self._found[name] = sig
+                return sig
+        self._ensure_parsed()
         if name not in self._found:
             self._found[name] = self._line_signature(name)
         return self._found[name]
@@ -1444,6 +1664,9 @@ class _DefinitionPrototypes:
         return ""
 
 
+_DATA_MISSING = object()
+
+
 def _data_annotations_from_metadata(
     filepath: Path,
     target_name: str | None,
@@ -1452,6 +1675,7 @@ def _data_annotations_from_metadata(
     *,
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
     display_path: str | None = None,
+    relative_path: str | None = None,
 ) -> list[SourceBinding]:
     """Data rows from ``rebrew-data.toml`` whose ``file`` matches.
 
@@ -1460,13 +1684,19 @@ def _data_annotations_from_metadata(
     The target filter matches function synthesis: another target's module
     is omitted when *target_name* is set.
     """
-    from rebrew.metadata.data import data_rows_for_path
-    from rebrew.metadata.functions import as_metadata_int
-
     if rows is None:
-        rows = data_rows_for_path(metadata_dir, filepath)
+        from rebrew.metadata.data import data_rows_for_path
+
+        rows = data_rows_for_path(metadata_dir, filepath, relative_path=relative_path)
+    if not rows:
+        return []
     rel = display_path if display_path is not None else rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
+    results_append = results.append
+    sb_cls = SourceBinding
+    data_kinds = DATA_KINDS
+    missing = _DATA_MISSING
+    parse_int: Any = None
     # Match the function synthesis filter: skip the fold when the raw
     # spelling already equals the target name.
     target_key = (
@@ -1482,50 +1712,66 @@ def _data_annotations_from_metadata(
             and preset_module_key(module) != target_key
         ):
             continue
-        raw_kind = entry.get("kind")
+        get = entry.get
+        raw_kind = get("kind")
         if raw_kind:
-            kind = str(raw_kind)
-            if kind not in DATA_KINDS:
+            kind = raw_kind if type(raw_kind) is str else str(raw_kind)
+            if kind not in data_kinds:
                 continue
         else:
             kind = "DATA"
-        ann = SourceBinding(
-            va=va,
-            module=module,
-            kind=kind,
-            name=str(entry.get("name") or ""),
-            filepath=rel,
-        )
-        if "size" in entry:
-            try:
-                parsed_size = as_metadata_int(entry["size"])
-            except (TypeError, ValueError) as exc:
-                logger.warning(
-                    "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
-                    "leaving the synthesized annotation's size at 0",
-                    module or "?",
-                    va,
-                    entry["size"],
-                    exc,
-                )
-            else:
-                # Writers refuse negatives; a hand-edited row must not become
-                # a back-facing extent in placement / pair / BSS consumers.
-                if parsed_size < 0:
+        raw_name = get("name")
+        name = raw_name if type(raw_name) is str else (str(raw_name) if raw_name else "")
+        ann = sb_cls(va, 0, name, "", module, kind=kind, filepath=rel)
+        raw_size = get("size", missing)
+        if raw_size is not missing:
+            if type(raw_size) is int:
+                if raw_size >= 0:
+                    ann.size = raw_size
+                else:
                     logger.warning(
                         "rebrew-data.toml size for %s[0x%x] is negative (%r); "
                         "leaving the synthesized annotation's size at 0",
                         module or "?",
                         va,
-                        entry["size"],
+                        raw_size,
+                    )
+            else:
+                if parse_int is None:
+                    from rebrew.metadata.functions import as_metadata_int
+
+                    parse_int = as_metadata_int
+                try:
+                    parsed_size = parse_int(raw_size)
+                except (TypeError, ValueError) as exc:
+                    logger.warning(
+                        "rebrew-data.toml size for %s[0x%x] is not an integer (%r: %s); "
+                        "leaving the synthesized annotation's size at 0",
+                        module or "?",
+                        va,
+                        raw_size,
+                        exc,
                     )
                 else:
-                    ann.size = parsed_size
-        if section := entry.get("section"):
-            ann.section = str(section)
-        if note := entry.get("note"):
-            ann.note = str(note)
-        results.append(ann)
+                    # Writers refuse negatives; a hand-edited row must not become
+                    # a back-facing extent in placement / pair / BSS consumers.
+                    if parsed_size < 0:
+                        logger.warning(
+                            "rebrew-data.toml size for %s[0x%x] is negative (%r); "
+                            "leaving the synthesized annotation's size at 0",
+                            module or "?",
+                            va,
+                            raw_size,
+                        )
+                    else:
+                        ann.size = parsed_size
+        section = get("section")
+        if section:
+            ann.section = section if type(section) is str else str(section)
+        note = get("note")
+        if note:
+            ann.note = note if type(note) is str else str(note)
+        results_append(ann)
     return results
 
 
@@ -1796,6 +2042,7 @@ def iter_source_bindings(
             base_prefix_len = len(base_prefix)
     metadata_ready = False
     apply_fn: Any = None
+    known_statuses: Any = None
     target_key = (
         target
         if target and target.isascii() and target.isupper()
@@ -1811,9 +2058,14 @@ def iter_source_bindings(
     for src in sources:
         # Reuse store indexes across files.
         if metadata_dir is not None and not metadata_ready:
-            from rebrew.metadata.functions import apply_metadata_entry, load_metadata
+            from rebrew.metadata.functions import (
+                KNOWN_STATUSES,
+                apply_metadata_entry,
+                load_metadata,
+            )
 
             apply_fn = apply_metadata_entry
+            known_statuses = KNOWN_STATUSES
             metadata_dir = resolve_metadata_dir(metadata_dir)
             project_root = project_root or _binding_project_root(metadata_dir)
             same_roots = (
@@ -1915,6 +2167,8 @@ def iter_source_bindings(
                     display_path=display_rel,
                     apply_fn=apply_fn,
                     target_key=target_key,
+                    default_apply=apply_fn,
+                    known_statuses=known_statuses,
                 )
                 if data_rows:
                     annos.extend(
@@ -2739,6 +2993,14 @@ def source_bindings(
             anchors = parse_address_anchors(text, syntax=syntax)
         except ValueError as exc:
             raise SourceRefusal(f"{filepath}: {exc}", path=str(filepath), line=None) from exc
+    if (
+        relative_path is None
+        and metadata_dir is not None
+        and filepath.parent == metadata_dir
+        and not filepath.is_symlink()
+    ):
+        fname = filepath.name
+        relative_path = fname if fname.isascii() else unicodedata.normalize("NFC", fname)
     if preloaded_data_rows is None and data_entries is not None and metadata_dir is not None:
         from rebrew.metadata.data import data_file_index, data_rows_for_path
 
@@ -2746,6 +3008,7 @@ def source_bindings(
             metadata_dir,
             filepath,
             index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
+            relative_path=relative_path,
         )
     if function_entries is None and metadata_dir is not None:
         function_entries = load_metadata(metadata_dir, deepcopy=False, slim=not include_evidence)

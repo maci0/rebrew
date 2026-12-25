@@ -632,6 +632,8 @@ _DS_TO_FOUND: tuple[tuple[str, str], ...] = (
 
 def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | None) -> list[str]:
     """*code_lines* with the lines blank that ``#if`` removes for *cfg*'s target."""
+    if "#" not in source:
+        return code_lines
     defines = {
         name: value if sep else "1"
         for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
@@ -640,11 +642,20 @@ def _compiled_lines(code_lines: list[str], source: str, cfg: ProjectConfig | Non
     if not defines and not undefined:
         return code_lines
     raw = source.encode("utf-8", errors="surrogateescape")
+    spans = inactive_spans(raw, defines, undefined)
+    if not spans:
+        return code_lines
     compiled = list(code_lines)
-    for start, end in inactive_spans(raw, defines, undefined):
-        first = raw.count(b"\n", 0, start)
-        last = min(first + raw.count(b"\n", start, end), len(compiled))
+    cursor = 0
+    line_no = 0
+    total = len(compiled)
+    for start, end in spans:
+        first = line_no + raw.count(b"\n", cursor, start)
+        raw_last = first + raw.count(b"\n", start, end)
+        last = min(raw_last, total)
         compiled[first:last] = [""] * (last - first)
+        cursor = end
+        line_no = raw_last
     return compiled
 
 
@@ -1569,40 +1580,44 @@ def lint_file(
                         closes += text.count("}", cursor, ls)
                         cursor = ls
                         brace_prefix.append((opens, closes))
-                    line_of_start = {ls: i + 1 for i, ls in enumerate(line_starts)}
+                    target_names = set(fn_names)
+                    first_pos: dict[str, int] = {}
+                    dupes: set[str] = set()
+                    for m in _IDENT_CALL_RE.finditer(text):
+                        name = m.group(0)[:-1]
+                        if name in target_names:
+                            if name in first_pos:
+                                dupes.add(name)
+                            else:
+                                first_pos[name] = m.start()
                     resolved_defs: dict[str, int] = {}
-                    for fname in fn_names:
-                        needle = f"{fname}("
-                        pos = text.find(needle)
-                        if pos < 0 or text.find(needle, pos + 1) >= 0:
-                            resolved_defs = {}
-                            break
-                        if pos > 0 and (text[pos - 1].isalnum() or text[pos - 1] == "_"):
-                            resolved_defs = {}
-                            break
-                        ls = text.rfind("\n", 0, pos) + 1
-                        prefix = text[ls:pos].strip()
-                        if not prefix or prefix.startswith(("//", "/*", "*", "#")):
-                            resolved_defs = {}
-                            break
-                        rp = text.find(")", pos + len(needle))
-                        if rp < 0 or text.find("(", pos + len(needle), rp) >= 0:
-                            resolved_defs = {}
-                            break
-                        brace = text.find("{", rp + 1)
-                        semi = text.find(";", rp + 1)
-                        if brace < 0 or (0 <= semi < brace):
-                            resolved_defs = {}
-                            break
-                        if text[rp + 1 : brace].strip():
-                            resolved_defs = {}
-                            break
-                        line_no = line_of_start[ls]
-                        prefix_opens, prefix_closes = brace_prefix[line_no - 1]
-                        if prefix_opens != prefix_closes:
-                            resolved_defs = {}
-                            break
-                        resolved_defs[fname] = line_no
+                    if not dupes and len(first_pos) == len(target_names):
+                        for fname in fn_names:
+                            pos = first_pos[fname]
+                            line_idx = bisect.bisect_right(line_starts, pos) - 1
+                            ls = line_starts[line_idx]
+                            prefix = text[ls:pos].strip()
+                            if not prefix or prefix.startswith(("//", "/*", "*", "#")):
+                                resolved_defs = {}
+                                break
+                            after_name = pos + len(fname) + 1
+                            rp = text.find(")", after_name)
+                            if rp < 0 or text.find("(", after_name, rp) >= 0:
+                                resolved_defs = {}
+                                break
+                            brace = text.find("{", rp + 1)
+                            semi = text.find(";", rp + 1)
+                            if brace < 0 or (0 <= semi < brace):
+                                resolved_defs = {}
+                                break
+                            if text[rp + 1 : brace].strip():
+                                resolved_defs = {}
+                                break
+                            prefix_opens, prefix_closes = brace_prefix[line_idx]
+                            if prefix_opens != prefix_closes:
+                                resolved_defs = {}
+                                break
+                            resolved_defs[fname] = line_idx + 1
                     if len(resolved_defs) == len(fn_names):
                         fast_defs = resolved_defs
                 definition_lines = (

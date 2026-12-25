@@ -367,7 +367,10 @@ def classify_all(
         {
             ann["va"]
             for _, annotations in iter_source_bindings(
-                iter_sources(src_dir), target=target_module_name, metadata_dir=meta_base
+                iter_sources(src_dir),
+                target=target_module_name,
+                metadata_dir=meta_base,
+                function_entries=existing,
             )
             for ann in annotations
         }

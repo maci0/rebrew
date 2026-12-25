@@ -42,8 +42,10 @@ from rebrew.doctor.checks import (
     check_target_binary,
     check_toolchain_alignment,
     check_toolchain_backed,
+    detect_toolchain_cached,
     image_availability_cache,
     resolve_pkg_hook,
+    toolchain_detection_cache,
 )
 lazy import rebrew.doctor.checks as checks_mod
 lazy from rebrew.cli import console as console
@@ -540,10 +542,8 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
     if not profile.startswith("msvc"):
         return CheckResult(name="CRT linkage", status=SKIP, message="non-msvc profile")
 
-    from rebrew.toolchain_detect import detect_toolchain
-
     try:
-        info = detect_toolchain(binary)
+        info = detect_toolchain_cached(binary)
     except Exception as exc:  # doctor must survive detector failure
         return CheckResult(name="CRT linkage", status=SKIP, message=f"detection failed: {exc}")
     base_cflags = getattr(cfg, "base_cflags", "") or ""
@@ -738,11 +738,11 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
     if not profile.startswith("msvc"):
         return CheckResult(name="Optimization level", status=SKIP, message="non-msvc profile")
 
-    from rebrew.toolchain_detect import detect_toolchain, opt_level_without_library
+    from rebrew.toolchain_detect import opt_level_without_library
 
     try:
         excluded = exclude_ranges_fn(cfg) if exclude_ranges_fn is not None else []
-        info = detect_toolchain(binary, exclude_ranges=excluded)
+        info = detect_toolchain_cached(binary, exclude_ranges=excluded)
     except Exception as exc:  # doctor must survive detector failure
         return CheckResult(
             name="Optimization level", status=SKIP, message=f"detection failed: {exc}"
@@ -771,9 +771,9 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
                 len(info.o2_wrapper_sites), len(info.o1_wrapper_sites), counts[0], counts[1]
             )
             if refined is not None and not refined.startswith("mixed"):
-                info.opt_level = refined or None
+                opt_level = refined or None
                 crt_note = " (static LIBCMT carries the other wrapper style)"
-    if not info.opt_level:
+    if not opt_level:
         message = "codegen fingerprint inconclusive (no wrapper-style evidence)"
         if crt_note:
             message = f"no program wrapper sites{crt_note}"
@@ -783,7 +783,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             message=message,
         )
 
-    if info.opt_level.startswith("mixed"):
+    if opt_level.startswith("mixed"):
         # Mixed build: no single project flag is right.  Only flag when the
         # project pins one level (a hint, not an error: the user may be
         # mid-sweep).
@@ -791,7 +791,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             return CheckResult(
                 name="Optimization level",
                 status=WARN,
-                message=f"binary shows {info.opt_level} wrapper styles — project cflags "
+                message=f"binary shows {opt_level} wrapper styles — project cflags "
                 f"'{cflags}' can only match one half; use per-function flag sweeps",
                 fix="rebrew match flags <file>",
             )
@@ -803,11 +803,11 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         return CheckResult(
             name="Optimization level",
             status=SKIP,
-            message=f"{info.opt_level} detected — no pinned project flag, "
+            message=f"{opt_level} detected — no pinned project flag, "
             "and no per-function flag evidence checked",
         )
 
-    detected = info.opt_level  # "/O1" or "/O2"
+    detected = opt_level  # "/O1" or "/O2"
     if detected in cflags:
         return CheckResult(
             name="Optimization level",
@@ -888,7 +888,11 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     optional_tools_check = _resolve_check("check_optional_tools")
     decompilers_check = _resolve_check("check_decompilers")
 
-    with image_availability_cache(), ThreadPoolExecutor(max_workers=4) as pool:
+    with (
+        image_availability_cache(),
+        toolchain_detection_cache(),
+        ThreadPoolExecutor(max_workers=4) as pool,
+    ):
         # Overlap the three slowest independent checks (angr/claripy import,
         # full source binding scan, and decompiler/MCP probes) with the rest
         # of the checks while preserving exact report.checks ordering.

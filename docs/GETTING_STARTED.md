@@ -18,7 +18,7 @@ Windows AMD64 needs CPython 3.15+. Install a release wheel (README) or a
 pinned source install in PowerShell:
 
 ```powershell
-uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.185.0
+uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.187.0
 rebrew --version
 ```
 
@@ -127,8 +127,7 @@ rebrew test src/game/fcn_00401000.c
 | --- | --- |
 | `EXACT` or `RELOC` | Move to the next function. Both count as matched. |
 | `NEAR_MATCHING` | Use `rebrew diff <file>` and `rebrew diagnose near <file>` to find byte and instruction differences. |
-| `STUB` | Write the function body. |
-| `SIZE_MISMATCH` | Recheck the control flow and compare the compiled and original lengths. |
+| `STUB` or `SIZE_MISMATCH` | Recheck the control flow and compare the compiled and original lengths. |
 | `COMPILE_ERROR` or `NOT_RUN` | Read the diagnostics. Use `rebrew doctor` to check the configured compiler and runtime. |
 | `EXTRACT_ERROR`, `MISSING_SIZE`, `MISSING_FILE`, `INVALID_VA`, or `INTERNAL_ERROR` | Use the diagnostic to check the VA, size, and bound symbol. |
 
