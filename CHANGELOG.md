@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.188.0] - 2026-12-25
+
 - **Feature:** `verify --json --graded` and `test --all --json --graded` add `graded_similarity`, `graded`, `target_instructions` and `candidate_instructions` to each compared row, so one run shows whether a change moved any function of a target.
 - **Breaking:** `DISPATCH_SCHEMA_SHA256` (`rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`) moved to `fa9b79893b8dc18cf3012e4f15d3ce4cef09a48193abf7cdf6c5eea9ddceb91b`: `VerifyRow` has the graded fields.
 - **Fix:** `verify --instructions` no longer writes its instruction listings into the saved baseline.
