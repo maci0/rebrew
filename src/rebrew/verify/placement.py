@@ -6,7 +6,7 @@ symbols present in both the build and the selected module's data metadata. Diffe
 in a translation unit's layout.
 
 ``--operands`` checks the matched functions instead: whether each data operand
-reaches the target's variable in the link (:mod:`rebrew.verify.operand_placement`).
+reaches the target's variable in the link (:mod:`rebrew.verify.operand_report`).
 
 Usage:
     rebrew build check-data-placement [--data-metadata rebrew-data.toml] [--json]
@@ -36,7 +36,7 @@ lazy from rebrew.data.layout import built_data_va, built_data_vas_from_map
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.utils import numpy_module
-lazy from rebrew.verify.operand_placement import operand_report
+lazy from rebrew.verify.operand_report import operand_report
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -374,10 +374,19 @@ def _check_operands(
                 f"  {finding['kind']:9} {untrusted_ident(finding['symbol'])} for "
                 f"{untrusted_ident(finding['variable'])} at {finding['variable_va']}"
             )
+            if finding["kind"] == "code":
+                console.print(f"    stored {finding['status']}: {finding['reason']}", markup=False)
+            if finding["kind"] == "content":
+                console.print(
+                    f"    from {finding['difference']}  exp {finding['native_bytes']}  "
+                    f"our {finding['built_bytes']}",
+                    markup=False,
+                )
             for row in finding["operands"]:
+                expected = f"exp {row['expected']}  " if "expected" in row else ""
                 console.print(
                     f"    {untrusted_ident(row['function'])}+0x{row['offset']:x}  "
-                    f"{row['instruction']}  exp {row['expected']}  our {row['actual']}",
+                    f"{row['instruction']}  {expected}our {row['actual']}",
                     markup=False,
                 )
         for entry in report["unused_accepted"]:

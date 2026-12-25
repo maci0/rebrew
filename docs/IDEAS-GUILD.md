@@ -5124,6 +5124,14 @@ Proposed capability: take the verify limit from a project setting or a flag, or 
 
 Evidence/replay: in guild-rebrew with `.rebrew/compile_cache` removed and `REBREW_RUNNER` unset, run `uv run --frozen rebrew metadata checkpoint --base HEAD --exceptions docs/checkpoint-exceptions.txt --json`. With `REBREW_RUNNER=wibo` and `SOURCE_DATE_EPOCH` unset (`Makefile`, `scripts/gate.sh`), one `rebrew test` returned the same SIZE_MISMATCH verdict (76.419965) in 3.7 s.
 
+## 2026-12-25: Ship a wibo with the NT heap model in the VC6 images
+
+Problem: VC6 `c2.dll` emits code that depends on the address order of freed 4 KiB pool chunks. The wibo 1.2.0 in the images returns them in another order than NT and Wine, so it can give other code, also for a file compiled alone. `gm_AmountToUnits` in guild-rebrew gets `fild` and `fdivp` under wibo, and `fidiv` like the original under Wine. Path, environment and working directory do not matter: `rebrew test` reports RELOC because it runs Wine by default, and SIZE_MISMATCH with `REBREW_RUNNER=wibo`. `build driver` has nothing to correct.
+
+Proposed capability: the toolchain images need two changes in recompile-toolchains. `base/Dockerfile` pins a wibo with decompals/wibo#153 and decompals/wibo#176 (both open on 2026-12-25) instead of 1.2.0, and the VC6 images set `ENV WIBO_HEAP_MODEL=nt`. The model is off without the variable. Then update the vendored manifest. Until then, `REBREW_RUNNER=wine` gives the right code.
+
+Evidence/replay: guild-rebrew ffb5e6e6e, `REBREW_RUNNER=wibo rebrew test 0x004f6780 -t GildeGold_TL.exe --no-promote --json`, then with `wine`. A wibo built from maci0/wibo branch `nt-heap-size-index` gives the code of Wine for that function with `WIBO_HEAP_MODEL=nt`, and the wrong code without it. Under Wine the fault was seen only in runs of many files.
+
 ## Allow a mapped user for Wibo compile containers
 
 On macOS with Colima and a 9p mount, Rebrew's private compile directory belongs

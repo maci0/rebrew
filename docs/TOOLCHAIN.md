@@ -702,7 +702,9 @@ Set `REBREW_RUNNER=wine|wibo|zine` to choose the loader inside the toolchain
 image, including under unshare. MSVC and GameCube/Wii `mwcc-*` default to
 Wine; `mwccarm-*`, `mwccpsp-*`, `mwccps1-*`, `mwccdc-*`, most `mwcps2-*`, and `gcc-*-sn*` to Wibo.
 Wine is most compatible. Wibo starts faster but some tools fail, including
-MSVC 6.0 debug builds that write a PDB.
+MSVC 6.0 debug builds that write a PDB. VC6 can also emit other code under
+wibo 1.2.0 than under Wine, because its heap reuses memory in another order.
+Use one loader for the build and for `test` and `verify`.
 
 After changing loaders, use a fresh CMake build tree or rebuild. Object and
 verdict caches distinguish the loader. CMake warm sessions apply to Wine.
