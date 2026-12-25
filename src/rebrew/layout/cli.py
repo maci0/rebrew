@@ -520,6 +520,7 @@ def apply_cmd(
         },
         **counts,
         "replaced": {target: dict(files) for target, files in sorted(applier.replaced.items())},
+        "unlinked": applier.unlinked(),
         "mentions": applier.mentions(),
     }
     if json_output:
@@ -582,6 +583,8 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
                 f"{target}: {path} defines {number} name(s) the units have now; generate it again"
             )
             console.print(text, markup=False)
+    for target in payload["unlinked"]:
+        console.print(f"{target}: no build, so missing names stay unseen", markup=False)
     for path in payload["mentions"]:
         console.print(f"{path} still names a removed file", markup=False)
     count = sum(unit["applied"] for unit in payload["units"])

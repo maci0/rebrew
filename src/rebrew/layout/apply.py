@@ -38,7 +38,13 @@ from rebrew.layout.merge import (
 )
 from rebrew.layout.native import BSS, COMMON
 from rebrew.layout.objects import Externals, externals
-from rebrew.layout.project import Native, compile_text, load_native, load_objects
+from rebrew.layout.project import (
+    Native,
+    compile_text,
+    link_inputs,
+    load_native,
+    load_objects,
+)
 from rebrew.layout.steps import step
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
@@ -198,6 +204,8 @@ class Applier:
         self._places: dict[str, dict[str, int]] = {}
         self._wrong: dict[str, set[tuple[int, int]]] = {}
         self._externals: dict[str, list[tuple[str, Externals]]] = {}
+        #: Names every target takes from libraries.
+        self._libraries: dict[str, set[str]] = {}
         #: Last accepted text of every file of a pass, as compiled for each target.
         self._last: dict[str, list[Task]] = {}
         #: Units a link would refuse, with the names.
@@ -431,6 +439,13 @@ class Applier:
         found = frozenset(self._targets[module] for module in modules & self._targets.keys())
         return found | self._by_name.get(path, frozenset())
 
+    def _from_library(self, symbol: str) -> frozenset[str]:
+        """Targets whose link takes *symbol* from a library: none of their objects defines it."""
+        for target in self.plan.targets:
+            if target not in self._libraries:
+                self._libraries[target] = _undefined(self._linked(target))
+        return frozenset(target for target, names in self._libraries.items() if symbol in names)
+
     def _find_by_name(self) -> dict[str, frozenset[str]]:
         """Targets that link a C file although they have no row in it: a build list names it."""
         rows = {(file, on) for (file, _), places in self._disk_rows.items() for on in places}
@@ -438,7 +453,7 @@ class Applier:
             if module in self._targets:
                 rows.add((file, self._targets[module]))
         found: dict[str, set[str]] = defaultdict(set)
-        for target in self.plan.targets:
+        for target in self.configs:
             for file, _names in self._linked(target):
                 if (file, target) not in rows and file.endswith(".c") and self.reader.exists(file):
                     found[file].add(target)
@@ -477,14 +492,13 @@ class Applier:
         moved: list[tuple[str, str]] = []
         for section, variable in self.plan.placed[unit]:
             name = c_name_from_symbol(variable.name)
+            wanted = self._planned - self._from_library(variable.name)
             items: list[Item] = []
             for file in dict.fromkeys((*self._origins(variable), *files)):
                 if file == path:
                     continue
                 found = [i for i in self._items(file) if (i.kind, i.name) == ("data", name)]
-                planned = [
-                    item.for_targets(on) for item in found if (on := item.targets & self._planned)
-                ]
+                planned = [item.for_targets(on) for item in found if (on := item.targets & wanted)]
                 if planned:
                     if file not in files:
                         items += planned
@@ -492,7 +506,7 @@ class Applier:
             value = functools.partial(self._values, variable)
             sections = {on: CLASSES[storage.place] for on, storage in variable.storage.items()}
             kind = next((s.type for s in variable.storage.values() if s.type), "")
-            sizes = {target: storage.size for target, storage in variable.storage.items()}
+            sizes = {on: storage.size for on, storage in variable.storage.items() if on in wanted}
             result.append(Definition(name, section, tuple(items), value, kind, sizes, sections))
         return result, moved
 
@@ -556,11 +570,15 @@ class Applier:
     def _without_anchors(self, path: str, names: set[str]) -> dict[str, str | None]:
         """The file without the address comments of definitions whose rows move away."""
         text = self.reader.read(path).decode(**_ENCODING)
+        kept = self._drop_anchors(text, names)
+        return {path: kept} if kept != text else {}
+
+    def _drop_anchors(self, text: str, names: set[str]) -> str:
+        """*text* without the address comments of the definitions *names*."""
         anchors = parse_address_anchors(text, syntax=self._first.address_comments)
         drop = {anchor.line for anchor in anchors if anchor.name in names}
         lines = enumerate(text.split("\n"), 1)
-        kept = "\n".join(line for number, line in lines if number not in drop)
-        return {path: kept} if drop else {}
+        return "\n".join(line for number, line in lines if number not in drop)
 
     def _rest(self, path: str, functions: set[str], variables: set[str]) -> str | None:
         """What stays of a file, or None when the unit has all of it."""
@@ -624,11 +642,22 @@ class Applier:
         if any(user != change.path and change.files.get(user, "") is not None for user in users):
             return None
         rows = self._functions.get(file, {}).keys() - functions
-        data = {item.name for item in self.reader.items(file) if item.kind == "data"} - variables
-        if rows or data.intersection(self._data.get(file, {}).values()):
+        data = {
+            (item.name, on)
+            for item in self.reader.items(file)
+            if item.kind == "data" and item.name not in variables
+            for on in item.targets
+        }
+        places = self._data.get(file, {}).items()
+        if rows or any((name, self._targets.get(module)) in data for (module, _), name in places):
             return None
-        body = self._without_anchors(file, functions | variables).get(file)
-        body = self.reader.read(file).decode(**_ENCODING) if body is None else body
+        lines = (
+            line
+            if line.lstrip().startswith("#") or line.endswith("\\")
+            else re.sub(r"\b__LINE__\b", str(number), line)
+            for number, line in enumerate(self.reader.read(file).decode(**_ENCODING).split("\n"), 1)
+        )
+        body = self._drop_anchors("\n".join(lines), functions | variables)
         names = re.findall(r'^[ \t]*#[ \t]*include[ \t]*("[^"\n]+")', body, re.MULTILINE)
         if re.search(r"\b__(?:LINE|FILE)__\b", body) or any(
             self.reader.resolve(name, file) != self.reader.resolve(name, change.path)
@@ -847,14 +876,26 @@ class Applier:
         return result
 
     def _linked(self, target: str) -> list[tuple[str, Externals]]:
-        """Source and names of every object the target links now; empty outside the plan."""
-        if target not in self.plan.targets:
-            return []
+        """Source and names of every object the target links now; empty without a build."""
         if target not in self._externals:
-            tables = self.plan.targets[target].native.evidence.model.tables
+            self._externals[target] = []
+            if target in self.plan.targets:
+                tables = self.plan.targets[target].native.evidence.model.tables
+            else:
+                image = getattr(self.configs[target], "raw_link", None)
+                if not image:
+                    return []
+                try:
+                    tables = load_objects(link_inputs(Path(image)).objects, self.root)
+                except OSError, ValueError:
+                    return []
             files = [path.rpartition(".")[0] for path in tables.paths]
             self._externals[target] = list(zip(files, externals(tables), strict=True))
         return self._externals[target]
+
+    def unlinked(self) -> list[str]:
+        """Targets without a build, whose missing names stay unseen."""
+        return [target for target in self.configs if not self._linked(target)]
 
     def _merge_alone(self, unit: str) -> tuple[dict[Any, Any], dict[str, Any]]:
         """Merge one unit on the sources as they are; most results hold behind other units too."""
@@ -1109,7 +1150,8 @@ class Applier:
         }
         # One pattern for all: thousands of names do not fit into an argument.
         try:
-            lines = git_text(self.root, "grep", "-oIE", "-e", r"[[:alnum:]_./+-]+\.[cC]\b")
+            pattern = r'"[^"]+\.[cC]"|[[:alnum:]_./+-]+\.[cC]\b'
+            lines = git_text(self.root, "grep", "-oIE", "-e", pattern)
         except ValueError as exc:
             # Exit code 1 without a message: no tracked file names a source.
             if "not a git repository" in str(exc) or str(exc) == "git grep failed":
@@ -1118,11 +1160,13 @@ class Applier:
         stores = {"rebrew-functions.toml", "rebrew-data.toml"}
         found = set()
         for line in lines.splitlines():
-            file, _, word = line.partition(":")
-            if word.rpartition("/")[2] in names and any(
-                word == path or word.endswith(f"/{path}") for path in gone
-            ):
-                found.add(file)
+            file, _, text = line.partition(":")
+            text = text.strip('"')
+            for word in {text, *text.split()}:  # a path with spaces, or several paths
+                if word.rpartition("/")[2] in names and any(
+                    word == path or word.endswith(f"/{path}") for path in gone
+                ):
+                    found.add(file)
         return sorted(found - stores - set(texts))
 
 

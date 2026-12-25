@@ -5909,7 +5909,7 @@ Every changed source is compiled for the targets that have a function or variabl
 
 The accepted objects then replace the old ones in the link of every target. A unit is left out when a name would have two definitions or none, unless it had before. `replaced` counts the names that a file outside the source folders, such as a generated stub, defines beside a unit: generate that file again.
 
-A function or variable that stays in its file is declared in the unit, and a `static` variable that the old file still uses becomes external. When the last row leaves a file that the unit includes as code, its text takes the place of the include line.
+A function or variable that stays in its file is declared in the unit, and a `static` variable that the old file still uses becomes external. A variable that a target takes from a library gets no definition for that target. When the last row leaves a file that the unit includes as code, its text takes the place of the include line.
 
 Several units give the same result as one command for each, in the order given; `--all-units` takes the order of the plan. One command is much faster: units merge and compile in parallel, and the rows are written once.
 
@@ -5931,7 +5931,7 @@ rebrew layout apply --all-units --units units.tsv --json
 | `--jobs` / `-j` | int | `project.jobs`, or 4 | Parallel jobs |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
-JSON: `written`, `units` (`unit`, `file`, `applied`, `error`, `functions`, `variables`, `notes` (`kind`, `name`, `text`), `without_body`, `compared`, `equal`, `gained`, `lost` (`file`, `target`, `va`, `name`, `was`), `failed`, `symbols` (`target`, `name`, `problem`: `doubled` or `missing`, `files`), `layout`), `files`, `function_rows`, `data_rows`, `replaced`, `mentions`. `mentions` lists project files, such as build lists, that still name a removed source.
+JSON: `written`, `units` (`unit`, `file`, `applied`, `error`, `functions`, `variables`, `notes` (`kind`, `name`, `text`), `without_body`, `compared`, `equal`, `gained`, `lost` (`file`, `target`, `va`, `name`, `was`), `failed`, `symbols` (`target`, `name`, `problem`: `doubled` or `missing`, `files`), `layout`), `files`, `function_rows`, `data_rows`, `replaced`, `unlinked`, `mentions`. `unlinked` lists targets without a build at `raw_link`: a missing name stays unseen there. `mentions` lists project files, such as build lists, that still name a removed source.
 
 Register allocation can depend on unrelated text of the file, so a merge can lose a few functions whose own text is right. `lost` is the list to work on.
 

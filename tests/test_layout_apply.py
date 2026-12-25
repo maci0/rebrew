@@ -18,7 +18,7 @@ from test_layout_compare import TWO, UNITS, load, plan, source
 
 import rebrew.layout.apply as apply_module
 from rebrew.layout.apply import Applier, Change, Outcome
-from rebrew.layout.project import Native
+from rebrew.layout.project import LinkInputs, Native
 lazy from rebrew.config import ProjectConfig
 
 NAMES = [
@@ -198,7 +198,7 @@ class TestChange:
         gold += 'file = "src/one.c"\nkind = "FUNCTION"\n'
         write_store_fixture(rows, rows.read_text(encoding="utf-8") + gold)
         change = Applier(old.plan, self.with_gold(old), old.natives).change("one.c")
-        assert ("src/a.c" in change.files) == ("__LINE__" not in body)
+        assert ("src/a.c" in change.files) == ("__FILE__" not in body)
         return change.files["src/one.c"] or ""
 
     def test_the_last_row_of_an_included_file(self, project: Project) -> None:
@@ -208,8 +208,20 @@ class TestChange:
         assert merged.count("int get_one_data0(void)") == 2
         assert re.search(r"/\* the end \*/\s+#endif", merged)
 
-    def test_an_included_file_that_knows_its_lines_stays(self, project: Project) -> None:
-        assert '#include "a.c"' in self.included(project, "int line = __LINE__;\n")
+    def test_an_inlined_file_keeps_its_line_numbers(self, project: Project) -> None:
+        merged = self.included(project, "int line = __LINE__;\n")
+        assert f"int line = {len(text([ALONE]).splitlines()) + 1};" in merged
+
+    def test_a_row_without_a_definition_for_its_target_goes_along(self, project: Project) -> None:
+        # The row of one_data0 names the file, which defines it for another target only.
+        merged = self.included(project, "#ifdef GOLD\nint one_data0 = 5;\n#endif\n")
+        assert '#include "a.c"' not in merged
+
+    @pytest.mark.parametrize(
+        "body", ["char* name = __FILE__;\n", "#define HERE __LINE__ __FILE__\n"]
+    )
+    def test_an_included_file_that_knows_its_name_stays(self, project: Project, body: str) -> None:
+        assert '#include "a.c"' in self.included(project, body)
 
     def test_a_moved_function_leaves_its_prototype(self, project: Project) -> None:
         user = "\nint stays(void)\n{\n\treturn get_one_data0();\n}\n"
@@ -248,6 +260,18 @@ class TestChange:
         change = pair.applier.change("one.c")
         assert "int one_data0 = 5;" in (change.files["src/one.c"] or "")
         assert change.files["src/values.c"] == (other or None)
+
+    def test_a_variable_of_a_library_gets_no_definition(self, pair: Project) -> None:
+        applier = pair.applier
+        assert applier._from_library("_one_data0") == set()
+        applier._libraries.clear()
+        applier._externals["T"] = [
+            (file, replace(names, defined=names.defined - {"_one_data0"}))
+            for file, names in applier._linked("T")
+        ]
+        change = applier.change("one.c")
+        assert "int one_data0 = 5;" not in (change.files["src/one.c"] or "")
+        assert "src/values.c" not in change.files
 
     def test_a_declaration_of_several_variables_is_refused(self, pair: Project) -> None:
         source = "int one_data0 = 5, two_data0 = 7;\n"
@@ -490,6 +514,30 @@ class TestSymbols:
             ("missing", "_one_data1")
         }
 
+    def test_a_target_without_a_plan_is_linked_too(
+        self, pair: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        old = pair.applier
+        configs = TestChange.with_gold(old)
+        configs["G"].raw_link = pair.root / "build/g.exe"
+        assert Applier(old.plan, configs, old.natives).unlinked() == ["G"]
+        folder = pair.root / "build/CMakeFiles/g.dir"
+        objects = {
+            "src/values.c.obj": source("one"),
+            "src/user.c.obj": source("one", defines=False),
+        }
+        for name, code in objects.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(code)
+        paths = [folder / name for name in objects]
+        monkeypatch.setattr(apply_module, "link_inputs", lambda _image: LinkInputs(paths))
+        applier = Applier(old.plan, configs, old.natives)
+        assert applier.unlinked() == []
+        assert applier._data_targets("src/values.c") >= {"G"}
+        applier.accept(Change("src/one.c", {"src/values.c": None}, [], []))
+        rows = [row for row in applier._new_symbol_errors() if row["target"] == "G"]
+        assert ("_one_data0", "missing") in {(row["name"], row["problem"]) for row in rows}
+
     def test_a_generated_file_may_repeat_a_definition(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -623,6 +671,10 @@ class TestWrite:
         for command in (["init", "-q"], ["add", "CMakeLists.txt", "src"]):
             subprocess.run(["git", *command], cwd=project.root, check=True, timeout=30)
         assert project.applier.mentions() == ["CMakeLists.txt"]
+        project.applier.reader.texts["src/my file.c"] = None
+        for text, found in (("src/b.c src/my file.c", []), ('"src/my file.c"', ["CMakeLists.txt"])):
+            (project.root / "CMakeLists.txt").write_text(f"add_library(x {text})\n", "utf-8")
+            assert project.applier.mentions() == found
 
     def test_the_search_for_many_removed_files(self, project: Project) -> None:
         # Their names together are longer than one argument may be.

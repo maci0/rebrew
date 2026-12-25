@@ -11,7 +11,14 @@ lazy from typing import Any
 import pytest
 
 from rebrew.layout.c_items import Item, Signature, SourceReader
-from rebrew.layout.merge import Conditions, Definition, Function, UnitMerge, _renamed
+from rebrew.layout.merge import (
+    Conditions,
+    Definition,
+    Function,
+    UnitMerge,
+    _renamed,
+    declaration,
+)
 
 DEFINES = {"A": {"ALPHA": "1"}, "B": {"BETA": "1"}, "S": {"SERVER": "1"}}
 ALL = frozenset(DEFINES)
@@ -117,6 +124,17 @@ def test_text_of_one_target_stays_behind_its_condition(tmp_path: Path) -> None:
     assert "int two(void)" in seen_by(text, "B")
 
 
+@pytest.mark.parametrize(
+    ("head", "end"),
+    [("int f(int x)", ";"), ("#ifdef A\nint f(int x)\n#else\nint f(char x)\n#endif", "\n;")],
+)
+def test_a_declaration_ends_behind_a_condition(tmp_path: Path, head: str, end: str) -> None:
+    (tmp_path / "a.c").write_text(f"{head}\n{{\n\treturn x;\n}}\n", encoding="utf-8")
+    reader = SourceReader(tmp_path, {"A": {"A": "1"}, "B": {}})
+    item = next(item for item in reader.items("a.c") if item.kind == "func")
+    assert declaration(item).text == head + end
+
+
 def test_a_missing_body_is_reported(tmp_path: Path) -> None:
     files = {"src/a.c": "#if defined(ALPHA)\nint one(void)\n{\n\treturn 1;\n}\n#endif\n"}
     _, result = merge(tmp_path, files, [("one", "src/a.c")])
@@ -216,6 +234,26 @@ int other(void)
         assert "int count = 2;" in seen_by(text, "A")
         assert "int count = 2;" not in seen_by(text, "S")
         assert "extern int count;" in seen_by(text, "S")
+
+    def test_included_code_keeps_the_macros_in_front_of_it(self, tmp_path: Path) -> None:
+        (tmp_path / "src").mkdir()
+        body = "int used(void)\n{\n\treturn table + other;\n}\n"
+        (tmp_path / "src/body.c").write_text(body, encoding="utf-8")
+        blocks = "".join(
+            f"#if defined({name})\n#define table {value}\n#define other {value}0\n"
+            f'#include "body.c"\n{undo}#endif\n'
+            for name, value, undo in (
+                ("ALPHA", "first", "#undef table\n#undef other\n"),
+                ("BETA", "second", ""),
+            )
+        )
+        files = {"src/a.c": "int one(void)\n{\n\treturn 1;\n}\n" + blocks}
+        text, _ = merge(tmp_path, files, [("one", "src/a.c")])
+        for target, value in (("A", "first"), ("B", "second")):
+            seen = seen_by(text, target)
+            front = seen[: seen.index("body.c")]
+            assert f"#define table {value}" in front
+            assert f"#define other {value}0" in front
 
     def test_a_shared_variable_is_external(self, tmp_path: Path) -> None:
         (tmp_path / "src").mkdir()

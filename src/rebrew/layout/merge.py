@@ -809,7 +809,8 @@ def declaration(item: Item) -> Item:
     text = strip_comments(head).strip()
     if "#" not in text:
         text = re.sub(r"\s+", " ", text)
-    return replace(item, kind="proto", text=f"{text};", lead=[])
+    end = "\n;" if text.rpartition("\n")[2].lstrip().startswith("#") else ";"
+    return replace(item, kind="proto", text=text + end, lead=[])
 
 
 def is_static(item: Item) -> bool:
@@ -835,7 +836,7 @@ def _without_guards(content: list[Item]) -> list[Item]:
             for behind in content[index + 1 :]:
                 if (behind.kind, behind.name) == ("undef", item.name):
                     drop |= {id(item), id(behind)}
-                if behind.kind not in {"define", "undef", "include"}:
+                if behind.kind not in {"define", "undef", "include"} or _is_code(behind):
                     break
     return [item for item in content if id(item) not in drop]
 
@@ -860,6 +861,11 @@ def _unaliased(content: list[Item]) -> list[Item]:
         if rest:
             result.append(item if rest == item.targets else item.for_targets(rest))
     return result
+
+
+def _is_code(item: Item) -> bool:
+    """Whether the item includes a C file."""
+    return item.kind == "include" and item.name.lower().endswith('.c"')
 
 
 def _by_hand(item: Item) -> bool:
@@ -941,6 +947,8 @@ class UnitMerge:
         self._tails: list[tuple[list[Item], _Local, list[Item]]] = []
         #: Functions without a row: what stands in front of them, and their rank without a user.
         self._helped: list[tuple[Item, list[Item], _Local, int, list[Item]]] = []
+        #: Macros with several meanings and those in force where a file includes C code.
+        self._macros_at: dict[tuple[str, int], tuple[set[str], list[Item]]] = {}
         #: Include lines that stay in their place, by file.
         self._placed: set[tuple[str, str]] = set()
         #: Text between the functions, with its place among their ranks.
@@ -1483,6 +1491,7 @@ class UnitMerge:
                 if self._is_body(item, path):
                     line = f"#include {self._spell(str(self.reader.resolve(item.name, path)))}"
                     pending.append(replace(item, text=line))
+                    self._macros_at[path, item.start] = (positional, in_force)
                 continue
             if item.kind == "undef" and (
                 any(macro.name == item.name for macro in scoped) or self._idle(item, content)
@@ -1556,15 +1565,21 @@ class UnitMerge:
 
     @staticmethod
     def _redefined(content: list[Item]) -> set[str]:
-        """Macros the file gives more than one meaning for one target."""
+        """Macros the file gives more than one meaning for one target, or for C code it includes."""
         seen: dict[str, list[Item]] = defaultdict(list)
         result: set[str] = set()
+        code = 0
+        start: dict[str, int] = {}
         for item in content:
+            code += _is_code(item)
+            if item.kind == "undef" and start.get(item.name, code) < code:
+                result.add(item.name)
             if item.kind == "define":
                 for old in seen[item.name]:
                     if old.targets & item.targets and squeeze(old.text) != squeeze(item.text):
                         result.add(item.name)
                 seen[item.name].append(item)
+                start[item.name] = code
         return result
 
     @staticmethod
@@ -1777,8 +1792,10 @@ class UnitMerge:
                 body = part.text
                 found = str(self.reader.resolve(part.name, self.unit))
                 own = {item.name for item in self.reader.items(found)}
+                positional, in_force = self._macros_at[part.path, part.start]
+                there = [macro for macro in scoped if macro.name not in positional]
                 around, _ = self._by_macro(
-                    part.targets, self._reached(content) - own, local, scoped
+                    part.targets, self._reached(content) - own, local, [*there, *in_force]
                 )
             head, tail = self._around(content, around)
             text = head + "\n".join([*part.lead, body]) + tail
