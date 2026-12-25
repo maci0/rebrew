@@ -4515,13 +4515,26 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     return published
 
 
+_BACKUP_STREAM_THRESHOLD = 1 << 20
+
+
 def _stage_backup_file(
     root: Path, bundle: Path, source: Path, mode: int, written: list[tuple[str, int, str]]
 ) -> None:
-    import tempfile
-
     rel = source.relative_to(root)
     dest = bundle / rel
+    if source.stat().st_size <= _BACKUP_STREAM_THRESHOLD:
+        from rebrew.utils import atomic_write_bytes
+
+        payload = source.read_bytes()
+        atomic_write_bytes(dest, payload, mode=mode)
+        if not file_bytes_equal(dest, payload):
+            raise MetadataStorageError(f"{dest}: backup verification failed")
+        written.append((str(rel), len(payload), hashlib.sha256(payload).hexdigest()))
+        return
+
+    import tempfile
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     src_hash = hashlib.sha256()
     src_size = 0
@@ -4530,7 +4543,7 @@ def _stage_backup_file(
     try:
         with source.open("rb") as src, os.fdopen(fd, "wb") as dst:
             fd = -1
-            while chunk := src.read(1 << 20):
+            while chunk := src.read(_BACKUP_STREAM_THRESHOLD):
                 src_size += len(chunk)
                 src_hash.update(chunk)
                 dst.write(chunk)
