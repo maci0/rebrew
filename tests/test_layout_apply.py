@@ -153,6 +153,19 @@ class TestChange:
         assert "int stays(void)" in kept
         assert ALONE[1:] not in kept
 
+    @pytest.mark.parametrize("other", ["", "int two_data0 = 7;\n"])
+    def test_a_data_file_keeps_the_variables_of_other_units(
+        self, project: Project, other: str
+    ) -> None:
+        file = project.root / "src/values.c"
+        file.write_text(f"int one_data0 = 5;\n{other}", encoding="utf-8")
+        store = project.root / "rebrew-data.toml"
+        rows = store.read_text(encoding="utf-8").replace("src/a.c", "src/values.c")
+        write_store_fixture(store, rows)
+        change = project.applier.change("one.c")
+        assert "int one_data0 = 5;" in (change.files["src/one.c"] or "")
+        assert change.files["src/values.c"] == (other or None)
+
 
 class TestCompare:
     def test_equal_code_loses_nothing(self, project: Project) -> None:

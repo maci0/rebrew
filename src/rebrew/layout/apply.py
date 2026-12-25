@@ -218,9 +218,7 @@ class Applier:
                 result.notes.append(Note("include", file, f"stays, included by {', '.join(users)}"))
                 result.files |= self._without_anchors(file, taken[file] | gone[file])
                 continue
-            others = self._functions[file].keys() - taken[file]
-            merged = file in taken and not others
-            result.files[file] = None if merged else self._without(file, taken[file], gone[file])
+            result.files[file] = self._rest(file, taken[file], gone[file])
         result.notes.sort()
         result.inputs = coordinated_inputs(self._first.metadata_dir, self._paths(result))
         return result
@@ -301,9 +299,15 @@ class Applier:
         raise ValueError(f"nothing is known at 0x{address:08x}, which its initial value holds")
 
     def _origins(self, variable: Variable) -> list[str]:
-        """Source files whose objects define a variable."""
+        """Source files whose objects or data rows hold a variable.
+
+        The rows are newer than the objects when an earlier unit moved the definition.
+        """
         found: dict[str, None] = {}
         for target, storage in variable.storage.items():
+            row = self._data_files.get((target, storage.va), "")
+            if row.lower().endswith(".c") and (self.root / row).is_file():
+                found.setdefault(row)
             if storage.item < 0:
                 continue
             evidence = self.plan.targets[target].native.evidence
@@ -313,6 +317,17 @@ class Applier:
                 found.setdefault(source)
         return list(found)
 
+    @functools.cached_property
+    def _data_files(self) -> dict[tuple[str, int], str]:
+        """File of every data row by target and address."""
+        modules = {target_module(cfg): name for name, cfg in self.configs.items()}
+        return {
+            (modules[module], va): file
+            for file, rows in data_file_index(self._first.metadata_dir, copy=False).items()
+            for module, va, _row in rows
+            if module in modules
+        }
+
     def _without_anchors(self, path: str, names: set[str]) -> dict[str, str | None]:
         """The file without the address comments of definitions whose rows move away."""
         text = (self.root / path).read_bytes().decode(**_ENCODING)
@@ -321,6 +336,17 @@ class Applier:
         lines = enumerate(text.split("\n"), 1)
         kept = "\n".join(line for number, line in lines if number not in drop)
         return {path: kept} if drop else {}
+
+    def _rest(self, path: str, functions: set[str], variables: set[str]) -> str | None:
+        """What stays of a file, or None when the unit has all of it."""
+        known = self._functions.get(path, {}).keys()
+        if known and known <= functions:
+            return None
+        gone = {("func", name) for name in functions} | {("data", name) for name in variables}
+        left = {(item.kind, item.name) for item in self.reader.items(path)} - gone
+        if not any(kind not in {"include", "proto", "extern"} for kind, _name in left):
+            return None
+        return self._without(path, functions, variables)
 
     def _without(self, path: str, functions: set[str], variables: set[str]) -> str:
         """Text of a file without the functions and variables that move away."""
