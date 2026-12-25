@@ -9,7 +9,7 @@ from rebrew.cli import EXIT_MISMATCH, TargetOption, error_exit, json_print, requ
 lazy from rebrew.c_syntax.parser import find_variable_roles
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
-lazy from rebrew.source.c_rename import ParsedSource, definitions
+lazy from rebrew.source.c_rename import ParsedSource, all_definitions_by_name
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import atomic_write_text, preset_module_key
 
@@ -57,13 +57,17 @@ def anchor_symbols(
     for path in data_sources:
         path = path if path.is_absolute() else cfg.root / path
         source = path.read_text(encoding="utf-8", errors="surrogateescape")
-        owners, _, _ = find_variable_roles(source)
         parsed = ParsedSource.parse(source)
-        data.update(
-            data_prefix + name
-            for name in owners
-            if any(d.kind == "variable" and not d.static for d in definitions(parsed, name))
-        )
+        defs_by_name = all_definitions_by_name(parsed)
+        external_vars = {
+            name
+            for name, defns in defs_by_name.items()
+            if any(d.kind == "variable" and not d.static for d in defns)
+        }
+        if "dllimport" in source:
+            owners, _, _ = find_variable_roles(source)
+            external_vars &= owners
+        data.update(data_prefix + name for name in external_vars)
     ordered = list(dict.fromkeys([*(rows[va] for va in sorted(rows)), *sorted(data), *symbols]))
     for symbol in ordered:
         if not symbol or any(ch.isspace() or ch in '";\x00' for ch in symbol):

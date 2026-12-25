@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 lazy import sys
 
 logger = logging.getLogger(__name__)
@@ -246,7 +246,12 @@ def merged_msvc_version_tables() -> tuple[
     return rich, eras
 
 
-RICH_BUILD_PROFILES_ALL, LINKER_ERA_PROFILES_ALL = merged_msvc_version_tables()
+if TYPE_CHECKING:
+    RICH_BUILD_PROFILES_ALL: dict[int, tuple[str, ...]]
+    LINKER_ERA_PROFILES_ALL: dict[tuple[int, int], tuple[str, ...]]
+    PLUGIN_DETECTORS: list[tuple[str, Any]]
+    PROFILE_COMPAT_ALL: dict[str, set[str] | None]
+    DETECTION_TABLES: DetectionTables
 
 
 @dataclass
@@ -352,9 +357,6 @@ def discover_binary_detectors() -> list[tuple[str, Any]]:
     ]
 
 
-PLUGIN_DETECTORS: list[tuple[str, Any]] = discover_binary_detectors()
-
-
 #: Compiler profiles that can byte-match each detected family.
 #: ``None`` means no supported rebrew compiler can match that family.
 PROFILE_COMPAT: dict[str, set[str] | None] = {
@@ -457,9 +459,6 @@ def merged_profile_compat() -> dict[str, set[str] | None]:
     return compat
 
 
-PROFILE_COMPAT_ALL: dict[str, set[str] | None] = merged_profile_compat()
-
-
 @dataclass(frozen=True)
 class DetectionTables:
     """One generation of the detection registries, published as a unit.
@@ -477,17 +476,60 @@ class DetectionTables:
     detectors: list[tuple[str, Any]]
 
 
-DETECTION_TABLES = DetectionTables(
-    profile_compat=PROFILE_COMPAT_ALL,
-    rich_build_profiles=RICH_BUILD_PROFILES_ALL,
-    linker_era_profiles=LINKER_ERA_PROFILES_ALL,
-    detectors=PLUGIN_DETECTORS,
-)
-
 #: One lock for the whole detection publication.  A refresh republishes four
 #: tables, so two concurrent refreshes would otherwise interleave and leave a
 #: reader with the tables of one discovery beside the tables of the other.
-_DETECTION_REFRESH_LOCK = threading.Lock()
+_DETECTION_REFRESH_LOCK = threading.RLock()
+
+_LAZY_DETECTION_ATTRS = frozenset(
+    {
+        "PROFILE_COMPAT_ALL",
+        "RICH_BUILD_PROFILES_ALL",
+        "LINKER_ERA_PROFILES_ALL",
+        "PLUGIN_DETECTORS",
+        "DETECTION_TABLES",
+    }
+)
+
+
+def _ensure_detection_tables_locked() -> DetectionTables:
+    """Populate the lazy detection globals; caller must hold ``_DETECTION_REFRESH_LOCK``."""
+    mod_globals = globals()
+    existing = mod_globals.get("DETECTION_TABLES")
+    if existing is not None:
+        return cast("DetectionTables", existing)
+    compat = merged_profile_compat()
+    rich, eras = merged_msvc_version_tables()
+    detectors = discover_binary_detectors()
+    new_tables = DetectionTables(
+        profile_compat=compat,
+        rich_build_profiles=rich,
+        linker_era_profiles=eras,
+        detectors=detectors,
+    )
+    mod_globals["PROFILE_COMPAT_ALL"] = compat
+    mod_globals["RICH_BUILD_PROFILES_ALL"] = rich
+    mod_globals["LINKER_ERA_PROFILES_ALL"] = eras
+    mod_globals["PLUGIN_DETECTORS"] = detectors
+    mod_globals["DETECTION_TABLES"] = new_tables
+    return new_tables
+
+
+def _ensure_detection_tables() -> DetectionTables:
+    """Lazily compute and cache the merged detection tables as one generation."""
+    existing = globals().get("DETECTION_TABLES")
+    if existing is not None:
+        return cast("DetectionTables", existing)
+    with _DETECTION_REFRESH_LOCK:
+        return _ensure_detection_tables_locked()
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily discover and publish entry-point-backed detection tables on first access."""
+    if name in _LAZY_DETECTION_ATTRS:
+        _ensure_detection_tables()
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def detection_tables() -> DetectionTables:
@@ -497,11 +539,8 @@ def detection_tables() -> DetectionTables:
     consistent set; :func:`refresh_detection_tables` replaces it whole."""
     with _DETECTION_REFRESH_LOCK:
         pkg = sys.modules.get(__package__ or "")
-        tables = (
-            getattr(pkg, "DETECTION_TABLES", DETECTION_TABLES)
-            if pkg is not None
-            else DETECTION_TABLES
-        )
+        pkg_tables = getattr(pkg, "DETECTION_TABLES", None) if pkg is not None else None
+        tables = pkg_tables if pkg_tables is not None else _ensure_detection_tables_locked()
         return DetectionTables(
             profile_compat={
                 key: set(value) if value is not None else None
