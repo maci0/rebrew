@@ -2273,20 +2273,24 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
 
 
 def generate_decomp_dev_report(
-    cfg: ProjectConfig, out_path: Path, *, trusted: Any = None
+    cfg: ProjectConfig,
+    out_path: Path,
+    *,
+    trusted: Any = None,
+    binary_info: Any | None = None,
 ) -> dict[str, Any]:
     """Write the objdiff-format ``report.json`` of :func:`decomp_dev_report` to *out_path*.
 
     Returns its summary with ``out``, the path written.
     """
-    report_doc, summary = decomp_dev_report(cfg, trusted=trusted)
+    report_doc, summary = decomp_dev_report(cfg, trusted=trusted, binary_info=binary_info)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(out_path, json.dumps(report_doc, indent=2, allow_nan=False), encoding="utf-8")
     return {"out": str(out_path), **summary}
 
 
 def decomp_dev_report(
-    cfg: ProjectConfig, *, trusted: Any = None
+    cfg: ProjectConfig, *, trusted: Any = None, binary_info: Any | None = None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The objdiff-format report document for decomp.dev ingestion, and its summary.
 
@@ -2556,9 +2560,12 @@ def decomp_dev_report(
     # Rebrew places data, not "matches" it: report totals, matched/complete 0.
     data_size = 0
     try:
-        from rebrew.formats.binary_loader import load_binary
+        if binary_info is not None:
+            info = binary_info
+        else:
+            from rebrew.formats.binary_loader import load_binary
 
-        info = load_binary(cfg.target_binary)
+            info = load_binary(cfg.target_binary)
         for name in (".data", ".rdata", ".bss"):
             sec = info.sections.get(name)
             if sec is not None:

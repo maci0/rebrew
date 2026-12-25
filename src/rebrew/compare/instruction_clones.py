@@ -66,6 +66,7 @@ from rebrew.binary.analysis import (
     DEFAULT_CS_ARCH,
     DEFAULT_CS_MODE,
     capstone_handle,
+    cs_iter_state,
     normalized_operands,
     resolve_capstone,
 )
@@ -259,6 +260,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     unpack_u32 = _UNPACK_U32
     unpack_u16 = _UNPACK_U16
     norm_ops = normalize_operands
+    iter_state: Any = False
+    csh: Any = None
     pos = 0
     while pos < code_len:
         op0 = code[pos]
@@ -619,10 +622,38 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                 pos += 6
                 continue
 
-        decoded = next(md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], cur_va, count=1), None)
-        if decoded is None:
-            break
-        address, size, mnemonic, op_str = decoded
+        if iter_state is False:
+            csh = getattr(md, "csh", None)
+            iter_state = cs_iter_state() if csh is not None else None
+        if iter_state is not None:
+            (
+                disasm_iter,
+                c_code,
+                c_size,
+                c_addr,
+                c_code_ref,
+                c_size_ref,
+                c_addr_ref,
+                insn,
+                insn_ref,
+            ) = iter_state
+            insn_slice = code[pos : pos + X86_MAX_INSN_BYTES]
+            c_code.value = insn_slice
+            c_size.value = len(insn_slice)
+            c_addr.value = cur_va
+            if not disasm_iter(csh, c_code_ref, c_size_ref, c_addr_ref, insn_ref):
+                break
+            address = insn.address
+            size = insn.size
+            mnemonic = insn.mnemonic.decode("ascii")
+            op_str = insn.op_str.decode("ascii")
+        else:
+            decoded = next(
+                md.disasm_lite(code[pos : pos + X86_MAX_INSN_BYTES], cur_va, count=1), None
+            )
+            if decoded is None:
+                break
+            address, size, mnemonic, op_str = decoded
         if op_str:
             append(
                 insn_cls(address, size, f"{mnemonic} {op_str}", f"{mnemonic} {norm_ops(op_str)}")

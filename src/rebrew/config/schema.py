@@ -207,6 +207,43 @@ def parse_va_ranges(values: list[Any] | None, field_name: str) -> list[tuple[int
     return parsed
 
 
+def parse_accepted_operands(values: Any, field_name: str) -> list[dict[str, str]]:
+    """Parse reviewed operand findings: tables of ``symbol``, ``variable`` and ``reason``.
+
+    Each names one finding of ``build check-data-placement --operands``. A
+    missing reason, an unknown key or a second entry for the same finding
+    raises :class:`ConfigError`.
+    """
+    keys = {"symbol", "variable", "reason"}
+    if not isinstance(values, list):
+        raise ConfigError(
+            f"rebrew-project.toml {field_name} must be an array of tables, "
+            f"got {type(values).__name__}"
+        )
+    parsed: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for value in values:
+        if (
+            not isinstance(value, Mapping)
+            or set(value) != keys
+            or not all(isinstance(item, str) and item.strip() for item in value.values())
+        ):
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: expected non-empty strings "
+                f"symbol, variable and reason, got {value!r}"
+            )
+        entry = {key: str(value[key]) for key in ("symbol", "variable", "reason")}
+        finding = (entry["symbol"], entry["variable"])
+        if finding in seen:
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: duplicate entry for "
+                f"{entry['symbol']} and {entry['variable']}"
+            )
+        seen.add(finding)
+        parsed.append(entry)
+    return parsed
+
+
 def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
     """Parse a list of integers from a toml array, allowing hex strings.
 

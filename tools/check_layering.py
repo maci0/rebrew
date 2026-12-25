@@ -875,6 +875,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.functions",
             "metadata.storage",
             "naming",
+            "object_evidence",
             "orphans",
             "present",
             "source.c_rename",

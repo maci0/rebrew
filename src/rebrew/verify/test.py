@@ -40,6 +40,7 @@ from rebrew.cli import (
     DIR_HELP,
     EXIT_ERROR,
     EXIT_MISMATCH,
+    GRADED_HELP,
     JOBS_HELP,
     MODULE_HELP,
     SIZE_HELP,
@@ -386,6 +387,11 @@ def main(
             "EXACT: both listings, their alignment rows and operand spans (single function only)"
         ),
     ),
+    graded: bool = typer.Option(
+        False,
+        "--graded",
+        help=GRADED_HELP,
+    ),
     object_evidence: bool = typer.Option(
         False, "--object-evidence", help="Include compiled function and relocation digests in JSON"
     ),
@@ -433,6 +439,9 @@ def main(
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR, kind="usage")
+    graded = option_default(graded, False)
+    if graded and not option_default(json_output, False):
+        error_exit("--graded requires --json", json_mode=False, code=EXIT_ERROR, kind="usage")
     object_evidence = option_default(object_evidence, False)
     if object_evidence and (
         not option_default(json_output, False) or option_default(all_sources, False)
@@ -504,7 +513,12 @@ def main(
                     kind="usage",
                 )
     else:
-        for unused, flag in ((batch_dir, "--dir"), (origin, "--module"), (jobs, "--jobs")):
+        for unused, flag in (
+            (batch_dir, "--dir"),
+            (origin, "--module"),
+            (jobs, "--jobs"),
+            (graded or None, "--graded"),
+        ):
             if option_default(unused, None) is not None:
                 error_exit(
                     f"{flag} requires --all",
@@ -538,6 +552,7 @@ def main(
             watch=False,
             context=context,
             instructions=instructions,
+            graded=graded,
             object_evidence=object_evidence,
             json_output=json_output,
             target=n,
@@ -687,6 +702,7 @@ def main(
             json_output=json_output,
             jobs=jobs,
             context=compile_context,
+            graded=graded,
         )
         return
 
@@ -2889,6 +2905,7 @@ def emit_test_batch(
     json_output: bool,
     jobs: int | None = None,
     context: CompileContext | None = None,
+    graded: bool = False,
 ) -> None:
     """Run the shared batch pipeline, emitted in ``test --all`` shape.
 
@@ -2961,6 +2978,7 @@ def emit_test_batch(
         origin_filter=origin_filter,
         no_promote=no_promote,
         context=context,
+        graded=graded,
     )
     if not batch.entries:
         if json_output:

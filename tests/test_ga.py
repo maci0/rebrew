@@ -2036,6 +2036,7 @@ class TestSweepThenGa:
             deadline: float | None = None,
             *,
             clock: Any = None,
+            **_kw: Any,
         ) -> Any:
             seen["sweep_deadline"] = deadline
             # A replayed batch must reach the sweep on the injected clock,
@@ -2121,7 +2122,9 @@ class TestSweepThenGa:
 
         seen: dict[str, Any] = {}
 
-        def _fake_sweep(stub, cfg, tier="targeted", jobs=4, deadline=None, *, clock=None):
+        def _fake_sweep(
+            stub, cfg, tier="targeted", jobs=4, deadline=None, *, clock=None, **_kw: Any
+        ):
             seen["deadline"] = deadline
             return (float("inf"), "", [])
 

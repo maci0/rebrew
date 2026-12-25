@@ -1024,15 +1024,23 @@ def check_updates_cmd(
     JSON payload is unchanged.
     """
     import tempfile
+    from concurrent.futures import ThreadPoolExecutor
 
     from rebrew.compiler.toolchain_data import manifest_sources
 
+    items = sorted(manifest_sources().items())
     rows: dict[str, str] = {}
     drifted: list[str] = []
     # Several profiles share one pin (msvc-7.0/-rtm, the watcom pair): check
     # each distinct (url, sha256, commit) once, then fan the verdict out.
     verdicts: dict[tuple[str, str, str], str] = {}
-    for name, src in sorted(manifest_sources().items()):
+    pending_keys: list[tuple[str, tuple[str, str, str]]] = []
+    codeload_work: list[tuple[tuple[str, str, str], str, str, str, str, str]] = []
+    moving_work: list[tuple[tuple[str, str, str], str, str, str]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    log = logging.getLogger(__name__)
+
+    for name, src in items:
         # Re-pinning such a profile would falsify its name: a later commit is
         # a new profile, not drift of this one.
         if updates.names_pinned_commit(name, src.commit):
@@ -1040,51 +1048,93 @@ def check_updates_cmd(
             continue
         url = src.url or ""
         key = (url, src.sha256, src.commit)
-        status = verdicts.get(key)
-        if status is None:
-            m = updates.codeload_pattern().match(url)
-            # A refs/tags/ codeload pin (cc65-2.19-c64) names no commit, so
-            # the live-head compare below can only ever read unpinned and
-            # fail the nightly gate. Re-hash its bytes like a moving
-            # release instead: current/drifted, never permanently unpinned.
-            if m and updates.is_moving_release_url(url) and not src.commit:
-                m = None
-            if m:
-                owner, repo, branch = m.group(1), m.group(2), updates.codeload_ref(m)
-                try:
-                    live = updates.live_commit_sha(owner, repo, branch)
-                except Exception as exc:
-                    logging.getLogger(__name__).warning(
-                        "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
-                    )
-                    status = f"check failed ({exc.__class__.__name__})"
-                else:
-                    if not src.commit:
-                        status = f"unpinned (live {live[:12]})"
-                    elif live == src.commit:
-                        status = STATUS_CURRENT
-                    else:
-                        status = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
-            elif updates.is_moving_release_url(url):
-                try:
-                    with tempfile.TemporaryDirectory() as td:
-                        path = Path(td) / "src.bin"
-                        vendor.download_pinned_url(url, path, timeout=60)
-                        actual = sha256_file(path)
-                    status = (
-                        STATUS_CURRENT
-                        if actual == src.sha256
-                        else f"DRIFTED sha256 {src.sha256[:12]} -> {actual[:12]}"
-                    )
-                except Exception as exc:
-                    logging.getLogger(__name__).warning("cannot check %s (%s): %s", name, url, exc)
-                    status = f"check failed ({exc.__class__.__name__})"
-            else:
-                status = STATUS_STATIC_ASSET
-            verdicts[key] = status
+        pending_keys.append((name, key))
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        m = updates.codeload_pattern().match(url)
+        # A refs/tags/ codeload pin (cc65-2.19-c64) names no commit, so
+        # the live-head compare below can only ever read unpinned and
+        # fail the nightly gate. Re-hash its bytes like a moving
+        # release instead: current/drifted, never permanently unpinned.
+        if m and updates.is_moving_release_url(url) and not src.commit:
+            m = None
+        if m:
+            owner, repo, branch = m.group(1), m.group(2), updates.codeload_ref(m)
+            codeload_work.append((key, name, owner, repo, branch, src.commit))
+        elif updates.is_moving_release_url(url):
+            moving_work.append((key, name, url, src.sha256))
+        else:
+            verdicts[key] = STATUS_STATIC_ASSET
+
+    def _check_codeload(
+        client: Any,
+        name: str,
+        owner: str,
+        repo: str,
+        branch: str,
+        commit: str,
+    ) -> str:
+        try:
+            live = updates.live_commit_sha(owner, repo, branch, client=client)
+        except Exception as exc:
+            log.warning("cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc)
+            return f"check failed ({exc.__class__.__name__})"
+        if not commit:
+            return f"unpinned (live {live[:12]})"
+        if live == commit:
+            return STATUS_CURRENT
+        return f"DRIFTED {commit[:12]} -> {live[:12]}"
+
+    def _check_moving(name: str, url: str, expected_sha256: str) -> str:
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "src.bin"
+                vendor.download_pinned_url(url, path, timeout=60)
+                actual = sha256_file(path)
+            return (
+                STATUS_CURRENT
+                if actual == expected_sha256
+                else f"DRIFTED sha256 {expected_sha256[:12]} -> {actual[:12]}"
+            )
+        except Exception as exc:
+            log.warning("cannot check %s (%s): %s", name, url, exc)
+            return f"check failed ({exc.__class__.__name__})"
+
+    total_work = len(codeload_work) + len(moving_work)
+    if total_work:
+        workers = min(8, total_work)
+        if codeload_work:
+            import httpx
+
+            with (
+                httpx.Client(trust_env=False, follow_redirects=False, timeout=20) as client,
+                ThreadPoolExecutor(max_workers=workers) as pool,
+            ):
+                futures = {
+                    key: pool.submit(_check_codeload, client, name, owner, repo, branch, commit)
+                    for key, name, owner, repo, branch, commit in codeload_work
+                }
+                for key, name, url, expected_sha256 in moving_work:
+                    futures[key] = pool.submit(_check_moving, name, url, expected_sha256)
+                for key, fut in futures.items():
+                    verdicts[key] = fut.result()
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {
+                    key: pool.submit(_check_moving, name, url, expected_sha256)
+                    for key, name, url, expected_sha256 in moving_work
+                }
+                for key, fut in futures.items():
+                    verdicts[key] = fut.result()
+
+    for name, key in pending_keys:
+        status = verdicts[key]
         rows[name] = status
         if status.startswith("DRIFTED"):
             drifted.append(name)
+    # Preserve sorted profile order in output dicts regardless of snapshot rows.
+    rows = {name: rows[name] for name, _src in items}
     # Any non-current/non-static row (drift, check failure, unpinned) is an
     # actionable finding for a shell caller: exit 1 after the report so
     # `rebrew toolchain check-updates` alone gates, without parsing JSON.

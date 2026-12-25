@@ -1368,6 +1368,12 @@ class RemoteCompiles:
 #: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.
 _BEGIN_LINE = re.compile(r"\+ ([0-9a-f]{16})")
 _END_LINE = re.compile(r"([1b?0]) ([0-9]+) ([0-9a-f]{16})")
+#: A ``#line`` directive (group 1), or a comment or literal that can hold its spelling.
+_LINE_DIRECTIVE = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+    r"""|(^[ \t]*\#[ \t]*line\b(?:\\\r?\n|[^\n])*)""",
+    re.DOTALL | re.MULTILINE,
+)
 #: A preprocessor line marker in :func:`preprocess_source` output.
 _LINE_MARKER = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?([0-9]+)[ \t]+"([^"]+)"')
 
@@ -2316,6 +2322,15 @@ def _cache_src_name(name: str) -> str:
     return "./" + name if name.startswith(("@", "-")) else name
 
 
+def _batch_key(key: str) -> str:
+    """Cache key of the object that a batch compile gave for the inputs of *key*.
+
+    VC6 can emit other code for a file in a batch than alone, so the two never
+    share an entry.
+    """
+    return hashlib.sha256(f"batch\0{key}".encode()).hexdigest()
+
+
 def _cache_key_for(
     cfg: ProjectConfig,
     spec: ToolchainSpec | None,
@@ -2328,15 +2343,14 @@ def _cache_key_for(
     *,
     image_id: str | None = None,
 ) -> str | None:
-    """Compile-cache key shared by single-file and batch compiles, or None.
+    """Compile-cache key of a single-file compile, or None.
 
     None means this compile has no immutable toolchain identity, so the
     caller must not read or write the cache.  That is a remote recompile
     (the service response carries no image id), an image whose admitted id
     is missing or malformed, a native binary that cannot be hashed, or no
     spec at all.  *image_id* is the id already admitted for this compile.
-    A batch-built object must hit on the next single-file lookup and vice
-    versa, so both paths pass the same admitted id.
+    A batch-built object goes under :func:`_batch_key` of this key.
     """
     backend = (
         getattr(cfg, "execution_backend", "")
@@ -2434,6 +2448,7 @@ def compile_to_obj(
     | None = None,
     cache_source_dir: Path | None = None,
     extra_ro_mounts: list[Path] | None = None,
+    batch_objects: list[str] | None = None,
 ) -> tuple[str | None, str]:
     """Compile a source file to an object through the configured backend.
 
@@ -2504,6 +2519,8 @@ def compile_to_obj(
         extra_ro_mounts: Optional trusted host directories to bind-mount
             read-only at their same host paths when not already under
             ``cfg.root`` (e.g. a search-only GA precompiled header directory).
+        batch_objects: Accept a cached object of a batch compile and append its
+            path here. ``None`` compiles the file alone instead.
 
     Returns:
         (obj_path, error_msg) - obj_path is ``None`` on failure;
@@ -2710,6 +2727,10 @@ def compile_to_obj(
     if cc is not None:
         cache_key = cache_key_now()
         cached_obj = cc.get(cache_key) if cache_key is not None else None
+        from_batch = False
+        if cached_obj is None and cache_key is not None and batch_objects is not None:
+            cached_obj = cc.get(_batch_key(cache_key))
+            from_batch = cached_obj is not None
         if cached_obj is not None:
             obj_file = workdir / obj_name
             try:
@@ -2723,6 +2744,8 @@ def compile_to_obj(
                 )
             if image_receipts is not None and admitted_image_id and backend == "unshare":
                 image_receipts.append(admitted_image_id)
+            if from_batch and batch_objects is not None:
+                batch_objects.append(str(obj_file))
             return str(obj_file), ""
 
     if recompile_url(cfg) is not None:
@@ -3024,6 +3047,9 @@ def preprocess_source(
 ) -> str:
     """Expand one C file, optionally appending original line numbers to *source_lines*.
 
+    The numbers are lines of the file on disk: the ``#line`` directives of
+    *source* itself are blanked first, since they renumber the output.
+
     With *include_headers*, return the compiler's complete output. Source
     line mappings refer to the filtered source-only output.
     """
@@ -3037,14 +3063,25 @@ def preprocess_source(
     flag = "/P" if spec.effective_arg_style == "msvc" else "-E"
     with TemporaryDirectory(prefix="rebrew-bind-source-") as directory:
         workdir = Path(directory)
+        unit = source
+        if source_lines is not None:
+            text = source.read_text(encoding="utf-8", errors="surrogateescape", newline="")
+            masked = _LINE_DIRECTIVE.sub(
+                lambda match: match[0] if match[1] is None else "\n" * match[1].count("\n"), text
+            )
+            if masked != text:
+                unit = workdir / "source" / source.name
+                unit.parent.mkdir()
+                unit.write_text(masked, encoding="utf-8", errors="surrogateescape", newline="")
         artifact, error = compile_to_obj(
             cfg,
-            source,
+            unit,
             [*safe_shlex_split(cflags), flag],
             workdir,
             obj_name=source.with_suffix(".i").name,
             toolchain=toolchain,
             use_cache=False,
+            cache_source_dir=resolved_path(source).parent,
         )
         if artifact is None:
             raise ValueError(error)
@@ -3579,6 +3616,8 @@ def precompile_batch(
     # Multi-function .c files share one source body: read once per path for
     # the cache-key probe instead of once per annotation.
     _text_by_path: dict[Path, str] = {}
+    _cache_probe_by_key: dict[tuple[Path, str, str], bool] = {}
+    _resolved_by_entry: dict[int, tuple[Path, str | None, str]] = {}
     roots = source_roots(cfg)
     with batch_override_scope(), include_cache_scope():
         for e in entries:
@@ -3604,37 +3643,48 @@ def precompile_batch(
                         continue
                 if context is not None:
                     continue  # merged units differ per file; not batchable
+                tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
                 if cache is not None:
                     # Skip cache hits: the individual path serves them without
                     # compiling.  Key inputs mirror compile_to_obj exactly.
-                    spec = toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
-                    try:
-                        text = _text_by_path.get(cfile)
-                        if text is None:
-                            text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
-                            _text_by_path[cfile] = text
-                        flags = effective_compile_flags(cfg, spec, cflags, src_parent)
-                        key = _cache_key_for(
-                            cfg,
-                            spec,
-                            text,
-                            _cache_src_name(cfile.name),
-                            flags,
-                            src_parent,
-                            None,
-                            cfile.suffix or ".c",
-                            image_id=_admit_image(spec),
+                    probe_key = (cfile, tc_key, flags_key)
+                    is_hit = _cache_probe_by_key.get(probe_key)
+                    if is_hit is None:
+                        spec = (
+                            toolchain_registry.TOOLCHAINS.get(toolchain) if toolchain else base_spec
                         )
-                        if key is not None and cache.get(key) is not None:
-                            continue
-                    except Exception as exc:
-                        log.warning(
-                            "batch cache check failed for %s (%s); compiling live",
-                            getattr(e, "name", "?"),
-                            exc,
-                            exc_info=True,
-                        )
-                tc_key, flags_key = _batch_group_key(toolchain or "", cflags)
+                        try:
+                            text = _text_by_path.get(cfile)
+                            if text is None:
+                                text = cfile.read_bytes().decode("utf-8", errors="surrogateescape")
+                                _text_by_path[cfile] = text
+                            flags = effective_compile_flags(cfg, spec, cflags, src_parent)
+                            key = _cache_key_for(
+                                cfg,
+                                spec,
+                                text,
+                                _cache_src_name(cfile.name),
+                                flags,
+                                src_parent,
+                                None,
+                                cfile.suffix or ".c",
+                                image_id=_admit_image(spec),
+                            )
+                            is_hit = key is not None and (
+                                cache.get(key) is not None or cache.get(_batch_key(key)) is not None
+                            )
+                            _cache_probe_by_key[probe_key] = is_hit
+                        except Exception as exc:
+                            log.warning(
+                                "batch cache check failed for %s (%s); compiling live",
+                                getattr(e, "name", "?"),
+                                exc,
+                                exc_info=True,
+                            )
+                            is_hit = False
+                    if is_hit:
+                        continue
+                _resolved_by_entry[id(e)] = (cfile, toolchain, cflags)
                 groups.setdefault((tc_key, flags_key, src_parent), []).append(e)
             except Exception as exc:
                 log.warning(
@@ -3645,6 +3695,14 @@ def precompile_batch(
                 )
 
     _skip_stage_exts = frozenset({".c", ".cc", ".cpp", ".cxx", ".s", ".asm", ".o", ".obj", ".pdb"})
+    rev_resolved = Path(cfg.reversed_dir).resolve()
+    root_dir = getattr(cfg, "root", None)
+    root_p: Path | None = None
+    if root_dir is not None:
+        _cand_root = Path(root_dir).resolve()
+        if _cand_root.exists():
+            root_p = _cand_root
+    header_children_by_dir: dict[Path, list[Path] | OSError] = {}
 
     def _compile_group(
         toolchain: str, group_flags: str, src_dir: Path, members: list[Any]
@@ -3661,7 +3719,6 @@ def precompile_batch(
             staged: dict[str, list[Any]] = {}
             member_includes: list[str] = []
             member_cflags: dict[int, str] = {}
-            rev_resolved = Path(cfg.reversed_dir).resolve()
 
             def _paths_snapshot(paths: list[Path]) -> dict[str, tuple[int, int, int, int]]:
                 # Change time catches an in-place rewrite that restores the
@@ -3679,18 +3736,26 @@ def precompile_batch(
             # spelling, and MSVC6 then emits different code for the same tokens.
             # The headers in ``src_dir`` are still watched for edits.
             watched_paths: list[Path] = []
+            cached_headers = header_children_by_dir.get(src_dir)
+            if isinstance(cached_headers, OSError):
+                raise CompareResultError(
+                    f"failed to snapshot headers in {src_dir}: {cached_headers}"
+                ) from cached_headers
             try:
-                header_children: list[Path] = []
-                with os.scandir(src_dir) as it:
-                    for dirent in it:
-                        if dirent.is_symlink() or dirent.is_dir():
-                            continue
-                        p = Path(dirent.path)
-                        if p.suffix.lower() in _skip_stage_exts:
-                            continue
-                        header_children.append(p)
-                header_children.sort(key=str)
-                watched_paths.extend(header_children)
+                if cached_headers is not None:
+                    watched_paths.extend(cached_headers)
+                else:
+                    header_children: list[Path] = []
+                    with os.scandir(src_dir) as it:
+                        for dirent in it:
+                            if dirent.is_symlink() or dirent.is_dir():
+                                continue
+                            p = Path(dirent.path)
+                            if p.suffix.lower() in _skip_stage_exts:
+                                continue
+                            header_children.append(p)
+                    header_children.sort(key=str)
+                    watched_paths.extend(header_children)
                 staged_snapshot = _paths_snapshot(watched_paths)
             except OSError as exc:
                 # A hole in the staged headers is worse than no compile: a
@@ -3703,12 +3768,23 @@ def precompile_batch(
                 # preserves basename ``__FILE__`` (VC6 register allocation) with
                 # no collisions.  Several functions can share one file: stage
                 # once and fan out the built object to every entry.
-                contained = contained_path(roots, e.filepath)
-                if contained is None:
-                    # ``file`` comes from the metadata TOML: a value escaping
-                    # the source trees would stage outside the workdir (and
-                    # outside the container mount) instead of compiling.
-                    continue
+                resolved_info = _resolved_by_entry.get(id(e))
+                if resolved_info is not None:
+                    contained, _, own_cflags = resolved_info
+                else:
+                    contained = contained_path(roots, e.filepath)
+                    if contained is None:
+                        # ``file`` comes from the metadata TOML: a value escaping
+                        # the source trees would stage outside the workdir (and
+                        # outside the container mount) instead of compiling.
+                        continue
+                    _, own_cflags = resolve_compile_overrides_cached(
+                        cfg,
+                        contained.parent,
+                        getattr(e, "toolchain", ""),
+                        getattr(e, "cflags", ""),
+                        getattr(e, "module", ""),
+                    )
                 source = contained
                 if not source.is_relative_to(rev_resolved):
                     continue
@@ -3736,13 +3812,6 @@ def precompile_batch(
                         continue
                     staged[staged_name] = [e]
                 # Collect this member's own /I flags for the union below.
-                _, own_cflags = resolve_compile_overrides_cached(
-                    cfg,
-                    source.parent,
-                    getattr(e, "toolchain", ""),
-                    getattr(e, "cflags", ""),
-                    getattr(e, "module", ""),
-                )
                 member_cflags[id(e)] = own_cflags
                 member_includes.extend(
                     f
@@ -3775,12 +3844,9 @@ def precompile_batch(
             # include dirs rewritten for the container.
             batch_mounts: list[tuple[str, str]] = []
             allowed: list[Path] = [workdir]
-            root_dir = getattr(cfg, "root", None)
-            if root_dir is not None:
-                root_p = Path(root_dir).resolve()
-                if root_p.exists():
-                    batch_mounts.append((str(root_p), str(root_p)))
-                    allowed.append(root_p)
+            if root_p is not None:
+                batch_mounts.append((str(root_p), str(root_p)))
+                allowed.append(root_p)
             flags, extra_mounts = _docker_include_rewrite(flags, workdir, allowed_roots=allowed)
             batch_mounts += extra_mounts
 
@@ -3826,12 +3892,19 @@ def precompile_batch(
             # pin the object to a fingerprint it was not built against.
             pre_keys: dict[int, str] = {}
             if cache is not None:
+                pre_key_by_file_flags: dict[tuple[str, str], str | None] = {}
                 for staged_name, group_entries in staged.items():
                     for entry in group_entries:
-                        with contextlib.suppress(OSError, ValueError):
-                            staged_key = _staged_cache_key(entry, staged_name)
-                            if staged_key is not None:
-                                pre_keys[id(entry)] = staged_key
+                        pair = (staged_name, member_cflags[id(entry)])
+                        if pair in pre_key_by_file_flags:
+                            staged_key = pre_key_by_file_flags[pair]
+                        else:
+                            staged_key = None
+                            with contextlib.suppress(OSError, ValueError):
+                                staged_key = _staged_cache_key(entry, staged_name)
+                            pre_key_by_file_flags[pair] = staged_key
+                        if staged_key is not None:
+                            pre_keys[id(entry)] = staged_key
             if _paths_snapshot(watched_paths) != staged_snapshot:
                 return group_out
             # Faulty TUs may emit no object. Discard copies of old outputs
@@ -3905,6 +3978,7 @@ def precompile_batch(
                         with _BATCH_RECEIPTS_LOCK:
                             image_receipts[lasting_path] = group_receipts[0]
                     published_keys: set[str] = set()
+                    fresh_key_by_file_flags: dict[tuple[str, str], str | None] = {}
                     for e in staged[name]:
                         group_out[id(e)] = lasting_path
                         if cache is None or (group_receipts and group_receipts[0] != admitted):
@@ -3928,16 +4002,21 @@ def precompile_batch(
                             # source rewritten since staging).  Publish only
                             # when that key still matches the pre-compile one.
                             # The admitted image id is the one the batch ran.
-                            fresh_key = _staged_cache_key(e, name)
+                            fk = (name, own_cflags)
+                            if fk in fresh_key_by_file_flags:
+                                fresh_key = fresh_key_by_file_flags[fk]
+                            else:
+                                fresh_key = _staged_cache_key(e, name)
+                                fresh_key_by_file_flags[fk] = fresh_key
                             if fresh_key is None:
                                 continue
                             if obj_bytes is None:
                                 obj_bytes = lasting.read_bytes()
                             publish_obj_cache(
                                 cache,
-                                pre_key,
+                                _batch_key(pre_key),
                                 obj_bytes,
-                                fresh_key=fresh_key,
+                                fresh_key=_batch_key(fresh_key),
                             )
                             published_keys.add(pre_key)
             return group_out
@@ -3993,6 +4072,21 @@ def precompile_batch(
     max_workers = max(1, getattr(cfg, "default_jobs", 4) or 4)
     batch_chunks: list[tuple[str, str, Path, list[Any]]] = []
     for (tc, gf, sd), ms in batchable.items():
+        if sd not in header_children_by_dir:
+            try:
+                children: list[Path] = []
+                with os.scandir(sd) as it:
+                    for dirent in it:
+                        if dirent.is_symlink() or dirent.is_dir():
+                            continue
+                        p = Path(dirent.path)
+                        if p.suffix.lower() in _skip_stage_exts:
+                            continue
+                        children.append(p)
+                children.sort(key=str)
+                header_children_by_dir[sd] = children
+            except OSError as exc:
+                header_children_by_dir[sd] = exc
         for chunk in _chunk_batch_members(ms, max_workers=max_workers):
             batch_chunks.append((tc, gf, sd, chunk))
     batch_jobs = max(1, min(max_workers, len(batch_chunks)))
@@ -4092,6 +4186,7 @@ def _extract_and_compare(
     section_va: int | None = None,
     iat_region: frozenset[int] | None = None,
     check_known_bindings: bool = False,
+    compute_referents: bool = True,
     cfg: ProjectConfig | None = None,
     toolchain: str | None = None,
 ) -> CompareResult:
@@ -4176,21 +4271,22 @@ def _extract_and_compare(
         if check_known_bindings or getattr(cfg, "arch", "") in {"mips32", "mips64"}
         else None
     )
-    referents = relocation_referents(
-        bindings
-        if bindings is not None
-        else relocation_binding_evidence(
-            obj_bytes,
-            target_bytes,
-            coff_relocs,
-            name_to_va,
-            section_va=section_va,
-            iat_region=iat_region,
+    if bindings is not None:
+        referents = relocation_referents(bindings, section_va)
+    elif compute_referents and name_to_va:
+        referents = relocation_referents(
+            relocation_binding_evidence(
+                obj_bytes,
+                target_bytes,
+                coff_relocs,
+                name_to_va,
+                section_va=section_va,
+                iat_region=iat_region,
+            ),
+            section_va,
         )
-        if name_to_va
-        else [],
-        section_va,
-    )
+    else:
+        referents = {}
 
     size_mismatch = len(obj_bytes) != len(target_bytes)
     orig_obj_len = len(obj_bytes)
@@ -4257,6 +4353,10 @@ def _extract_and_compare(
     return result
 
 
+#: Held while a file is compiled alone after a batch object did not match.
+_ALONE_LOCKS = tuple(threading.Lock() for _ in range(64))
+
+
 def compile_and_compare(
     cfg: ProjectConfig,
     source_path: str | Path,
@@ -4274,6 +4374,7 @@ def compile_and_compare(
     _precompiled_obj: str | None = None,
     _precompiled_image: str = "",
     image_receipts: list[str] | None = None,
+    _accept_batch: bool = True,
 ) -> CompareResult:
     """Compile source, extract an object symbol, and compare against target bytes.
 
@@ -4282,6 +4383,10 @@ def compile_and_compare(
 
     Returns a :class:`CompareResult` dataclass.  Use :func:`classify_compare_result`
     if you already have raw ``(matched, msg, obj_bytes, reloc_offsets)`` values.
+
+    VC6 can emit other code for a file in a batch than alone. An object from a
+    batch, handed in or cached, therefore decides a match only. For anything
+    else the file is compiled alone, and that object gives the result.
 
     Args:
         cfg: ProjectConfig with compiler settings.
@@ -4311,6 +4416,8 @@ def compile_and_compare(
             the object (only when both are set); empty for untracked builds.
         image_receipts: Optional sink for the actual image ID of the compile
             producing the selected object.
+        _accept_batch: False ignores cached batch objects and takes
+            ``_precompiled_obj`` as an object of the file compiled alone.
 
     Returns:
         :class:`CompareResult` with status, metrics, and byte data.  A failed
@@ -4334,6 +4441,8 @@ def compile_and_compare(
     workdir: Path | None = None
     backend_errors: list[RebrewError] = []
     remote_compiles: list[dict[str, Any]] = []
+    batch_objects: list[str] = []
+    receipts_before = len(image_receipts) if image_receipts is not None else 0
     try:
         if is_delphi(cfg, toolchain):
             # DCC links the whole program; the verdict compares the function's NE span.
@@ -4396,6 +4505,8 @@ def compile_and_compare(
             # Batch precompile already produced the .obj; skip the
             # mkdir/rmtree tax that dominated verify after ADR-021 batching.
             obj_path, err = _precompiled_obj, ""
+            if _accept_batch:
+                batch_objects.append(obj_path)
             if image_receipts is not None and _precompiled_image:
                 image_receipts.append(_precompiled_image)
         else:
@@ -4421,6 +4532,7 @@ def compile_and_compare(
                 extra_include_dirs=extra_include_dirs,
                 backend_errors=backend_errors,
                 remote_compiles=remote_compiles,
+                batch_objects=batch_objects if _accept_batch else None,
                 **options,
             )
         if obj_path is None:
@@ -4436,27 +4548,56 @@ def compile_and_compare(
             )
 
         try:
-            return _pin(
-                _extract_and_compare(
-                    obj_path,
-                    symbol,
-                    target_bytes,
-                    name_to_va=name_to_va,
-                    section_va=section_va,
-                    check_known_bindings=getattr(cfg, "check_known_bindings", False),
-                    iat_region=build_iat_region(cfg),
-                    cfg=cfg,
-                    toolchain=toolchain,
-                )
+            result = _extract_and_compare(
+                obj_path,
+                symbol,
+                target_bytes,
+                name_to_va=name_to_va,
+                section_va=section_va,
+                check_known_bindings=getattr(cfg, "check_known_bindings", False),
+                iat_region=build_iat_region(cfg),
+                cfg=cfg,
+                toolchain=toolchain,
             )
         except (ValueError, OSError) as exc:
             # Post-compile object extraction/compare failure - the source
             # compiled fine, so this is NOT a COMPILE_ERROR.  Label the
             # stage so downstream (todo, verify, GA) does not blame the
             # .c file for a malformed .obj / toolchain issue.
-            return _pin(
-                classify_compare_result(False, f"EXTRACT_ERROR: {exc}", target_bytes, None, None)
+            result = classify_compare_result(
+                False, f"EXTRACT_ERROR: {exc}", target_bytes, None, None
             )
+        if result.matched or not batch_objects:
+            return _pin(result)
+        if image_receipts is not None:
+            del image_receipts[receipts_before:]
+        # Functions of one file wait here, so that one compile serves them all.
+        lock = _ALONE_LOCKS[hash((str(source_path), *cflags_list)) % len(_ALONE_LOCKS)]
+        with lock:
+            alone = compile_and_compare(
+                cfg,
+                source_path,
+                symbol,
+                target_bytes,
+                cflags_list,
+                cache=cache,
+                use_cache=use_cache,
+                name_to_va=name_to_va,
+                section_va=section_va,
+                toolchain=toolchain,
+                context=context,
+                extra_include_dirs=extra_include_dirs,
+                image_receipts=image_receipts,
+                _accept_batch=False,
+            )
+        if alone.obj_bytes and alone.obj_bytes != result.obj_bytes:
+            logging.getLogger(__name__).warning(
+                "%s in %s: a batch compile gave other code than a compile of the file alone; "
+                "using the latter",
+                symbol,
+                Path(source_path).name,
+            )
+        return alone
     except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
         # The compile could not run: no verdict on the source (see _not_run).
         not_run = ToolchainError(

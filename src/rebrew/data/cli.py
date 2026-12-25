@@ -72,7 +72,7 @@ app = typer.Typer(
         "  rebrew data dispatch\n\n"
         "  rebrew data header --dry-run\n\n"
         "  rebrew data layout audit --json\n\n"
-        "[dim]Inventory combines dedicated data metadata, C declarations, and binary sections. Use set/move for metadata edits, annotate for discovered rows, and fix-bss/header/layout for generated source. Preview writes with the command's --dry-run option. Declaration sites and storage owners are reported separately.[/dim]\n\n"
+        "[dim]Inventory combines dedicated data metadata, C declarations, and binary sections. Use set/move for metadata edits, rebrew orphans drop to delete a row, annotate for discovered rows, and fix-bss/header/layout for generated source. Preview writes with the command's --dry-run option. Declaration sites and storage owners are reported separately.[/dim]\n\n"
     ),
 )
 

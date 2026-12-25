@@ -10,9 +10,9 @@ renames the stub (and the segment's own offsets) in the decompiled text.
 from __future__ import annotations
 
 import re
+import struct
 from dataclasses import dataclass, field
 from typing import override
-lazy import struct
 lazy import zlib
 lazy from collections.abc import Iterator
 
@@ -57,6 +57,7 @@ _DEFAULT_WIDTH = 2
 _SUB_NAME = re.compile(r"\bsub_([0-9a-fA-F]+)\b")
 _NON_IDENTIFIER = re.compile(r"\W")
 _NAME_MIN_DIGITS = 4
+_ITER_UNPACK_FIXUP = struct.Struct("<BBHHH").iter_unpack
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,12 +144,14 @@ def read_segment_fixups(
     if table + 2 > bound:
         raise NeParseError(f"segment {segment.index} has a truncated fixup count")
     count = u16(data, table)
-    if table + 2 + count * RELOCATION_RECORD_SIZE > bound:
+    table_start = table + 2
+    table_end = table_start + count * RELOCATION_RECORD_SIZE
+    if table_end > bound:
         raise NeParseError(f"segment {segment.index} has a truncated fixup block")
     fixups: dict[int, NeFixup] = {}
-    for index in range(count):
-        record = table + 2 + index * RELOCATION_RECORD_SIZE
-        source, flags, location, target1, target2 = struct.unpack_from("<BBHHH", data, record)
+    for source, flags, location, target1, target2 in _ITER_UNPACK_FIXUP(
+        memoryview(data)[table_start:table_end]
+    ):
         fixup = NeFixup(source & 0x0F, flags, target1, target2, bool(flags & ADDITIVE_FLAG))
         if fixup.additive:
             # Byte addends need no two-byte chain link.

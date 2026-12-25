@@ -246,6 +246,7 @@ def contract_contexts(
     include_shadows: list[tuple[str, str, tuple[str, ...]]] | None = None,
     include_probes: list[tuple[str, tuple[str, ...]]] | None = None,
     image_headers: Any = None,
+    raw_cache: dict[Path, bytes] | None = None,
 ) -> tuple[dict[Path, set[Path]], list[dict[str, Any]]]:
     """Read target providers and include closure; optionally capture bytes and lookup evidence."""
     module_name = target_module(cfg)
@@ -291,10 +292,11 @@ def contract_contexts(
     }
     from rebrew.compiler.overrides import batch_override_scope
 
-    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple, unknown_profile)
+    # Memoize per-(parent, toolchain, cflags) -> (msvc_include_parents, includes_tuple,
+    # unknown_profile, text of the headers that /FI forces in)
     # so thousands of TUs sharing one directory/flag set avoid repeated toolchain & flag parsing.
     include_cfg_cache: dict[
-        tuple[str, str | None, str], tuple[bool, tuple[str, ...], str | None]
+        tuple[str, str | None, str], tuple[bool, tuple[str, ...], str | None, str]
     ] = {}
     resolved_cache: dict[str, Path] = {}
     units_by_spelling: dict[str, set[Path]] = {}
@@ -319,6 +321,15 @@ def contract_contexts(
                 previous = observed_contents.setdefault(cached_source, source_bytes)
                 if previous != source_bytes:
                     raise ValueError(f"{source}: source changed while scanning includes")
+                if raw_cache is not None:
+                    raw_cache.setdefault(cached_source, source_bytes)
+            elif raw_cache is not None:
+                source_bytes, text, _encoding = read_source_bytes_text(source)
+                cached_source = resolved_cache.get(source_str)
+                if cached_source is None:
+                    cached_source = resolved_path(source)
+                    resolved_cache[source_str] = cached_source
+                raw_cache.setdefault(cached_source, source_bytes)
             else:
                 text, _encoding = read_source_text(source)
             annotations = bindings_by_source.get(source_str, [])
@@ -349,6 +360,13 @@ def contract_contexts(
                     includes = extract_include_dirs(effective)
                     if cfg.compiler_includes != Path():
                         includes.append(str(cfg.compiler_includes))
+                    # CL reads ``/FIname`` as ``#include "name"`` on the first line.
+                    forced = [
+                        flag
+                        for flag in effective
+                        if msvc_include_parents and flag.startswith(("/FI", "-FI")) and flag[3:]
+                    ]
+                    forced_text = "".join(f'#include "{flag[3:]}"\n' for flag in forced)
                     if image_headers is not None:
                         if any(
                             flag.lower() in {"/x", "-x"}
@@ -356,15 +374,21 @@ def contract_contexts(
                             or flag.startswith("@")
                             or flag.lower().startswith(("-include", "-imacros", "-isystem"))
                             for flag in effective
+                            if flag not in forced
                         ):
                             raise ValueError(
                                 f"{source}: unsupported include-affecting compiler flag"
                             )
-                        runtime = backend if backend not in ("unshare", "host") else None
+                        runtime = backend if backend != "host" else None
                         includes.append(str(image_headers.get(profile, runtime=runtime)))
-                    cached_inc = (msvc_include_parents, tuple(includes), unknown_profile)
+                    cached_inc = (
+                        msvc_include_parents,
+                        tuple(includes),
+                        unknown_profile,
+                        forced_text,
+                    )
                     include_cfg_cache[cfg_key] = cached_inc
-                msvc_include_parents, includes_tuple, unknown_profile = cached_inc
+                msvc_include_parents, includes_tuple, unknown_profile, forced_text = cached_inc
                 if unknown_profile is not None:
                     unknown.append(
                         {
@@ -376,7 +400,7 @@ def contract_contexts(
                 misses: list[tuple[str, tuple[str, ...]]] = []
                 contents: dict[str, bytes] = {}
                 paths, fallback, _stats, consistent = scan_include_closure(
-                    text,
+                    forced_text + text,
                     str(source.parent),
                     includes_tuple,
                     unresolved=misses,
@@ -413,6 +437,13 @@ def contract_contexts(
                     resolved_cache[path_str] = hit
                     units = units_by_spelling[path_str] = contexts.setdefault(hit, set())
                 units.add(source)
+    if raw_cache is not None:
+        for path_str, (_before, _after, raw) in include_read_cache.items():
+            hit = resolved_cache.get(path_str)
+            if hit is None:
+                hit = resolved_path(Path(path_str))
+                resolved_cache[path_str] = hit
+            raw_cache.setdefault(hit, raw)
     return contexts, unknown
 
 
@@ -975,8 +1006,12 @@ def _audit_contracts(
     if (cfg.root / "rebrew-project.toml").is_file():
         selection_inputs.append(cfg.root / "rebrew-project.toml")
     input_hashes = {str(p): input_digest(p) for p in selection_inputs}
+    raw_cache: dict[Path, bytes] = {}
     contexts, unknown = contract_contexts(
-        cfg, selected_sources=selected_sources, image_headers=image_headers
+        cfg,
+        selected_sources=selected_sources,
+        image_headers=image_headers,
+        raw_cache=raw_cache,
     )
     source_units = sorted({str(unit) for units in contexts.values() for unit in units})
     sites: list[dict[str, Any]] = []
@@ -987,22 +1022,41 @@ def _audit_contracts(
     modules = (__file__, ParsedSource.parse.__func__.__code__.co_filename)
     with FactCache(cfg.root, "contracts", *modules) as facts:
         for path, units in contexts.items():
-            before, text, _encoding = read_source_bytes_text(path)
+            cached_raw = raw_cache.get(path)
+            decoded_text: str | None = None
+            if cached_raw is not None:
+                before = cached_raw
+            else:
+                before, decoded_text, _encoding = read_source_bytes_text(path)
             path_str = str(path)
             digest = hashlib.sha256(before).hexdigest()
             input_hashes[path_str] = digest
             file_parsed: ParsedSource | None = None
 
-            def _get_parsed(t: str = text) -> ParsedSource:
+            def _get_text(raw: bytes = before) -> str:
+                nonlocal decoded_text
+                if decoded_text is None:
+                    if raw.isascii():
+                        decoded_text = raw.decode("utf-8")
+                    else:
+                        encoding = detect_source_encoding(raw)
+                        decoded_text = (
+                            raw.decode(encoding, errors="replace")
+                            if encoding != "utf-8"
+                            else raw.decode(encoding)
+                        )
+                return decoded_text
+
+            def _get_parsed() -> ParsedSource:
                 nonlocal file_parsed
                 if file_parsed is None:
-                    file_parsed = ParsedSource.parse(t)
+                    file_parsed = ParsedSource.parse(_get_text())
                 return file_parsed
 
             fact_key = f"{digest}:{is_folded_suffix(path, '.h'):d}:"
             syntax = facts.get(
                 fact_key.encode(),
-                lambda t=text, p=path, gp=_get_parsed: _syntax_facts(t, p, parsed=gp()),
+                lambda p=path, gt=_get_text, gp=_get_parsed: _syntax_facts(gt(), p, parsed=gp()),
             )
             if syntax["typedefs"]:
                 typedefs[path] = syntax["typedefs"]
@@ -1017,7 +1071,7 @@ def _audit_contracts(
                     for unit_str in unit_strs
                 )
             # Absence skips extraction only: closure, parse, typedef and snapshot checks stay.
-            if name is not None and name not in text:
+            if name is not None and name not in _get_text():
                 continue
             if path in units:
                 for spelling, line in syntax["includes"]:
@@ -1026,7 +1080,9 @@ def _audit_contracts(
                         direct_includes.setdefault((path_str, str(included)), line)
             found = facts.get(
                 f"{fact_key}{'*' if name is None else '=' + name}".encode(errors="surrogateescape"),
-                lambda t=text, p=path, gp=_get_parsed: _declaration_facts(t, p, name, parsed=gp()),
+                lambda p=path, gt=_get_text, gp=_get_parsed: _declaration_facts(
+                    gt(), p, name, parsed=gp()
+                ),
             )
             for row in (*found["functions"], *found["variables"], *found["calls"]):
                 row["file"] = path_str

@@ -163,6 +163,7 @@ def execute_search(
     link: str | None = None,
     ldflags: str | None = None,
     flag_sweep_only: bool = False,
+    define_matrix: str = "",
     tier: str = "targeted",
     ignore_lint: bool = False,
     seed: int | None = None,
@@ -466,14 +467,18 @@ def execute_search(
             error_exit(str(refusal), json_mode=json_output, kind=COMPILER_NOT_OFFERED_KIND)
     if count_only:
         if flag_sweep_only or toolchain_sweep:
-            candidates = sweep_candidate_count(
-                params,
-                tier,
-                toolchains=toolchain_sweep,
-                flags=flag_sweep_only,
-                only=sweep_toolchains,
-                exclude=sweep_exclude_toolchains,
-            )
+            try:
+                candidates = sweep_candidate_count(
+                    params,
+                    tier,
+                    toolchains=toolchain_sweep,
+                    flags=flag_sweep_only,
+                    only=sweep_toolchains,
+                    exclude=sweep_exclude_toolchains,
+                    define_matrix=define_matrix,
+                )
+            except ValueError as exc:
+                error_exit(str(exc), json_mode=json_output)
         elif (extra_seed and not no_seed) or llm_seed or kuna_seed:
             # Extra seeds can make the first generation larger than --pop-size.
             error_exit("--count cannot bound a search with extra seeds", json_mode=json_output)
@@ -564,7 +569,15 @@ def execute_search(
         return
 
     if flag_sweep_only:
-        run_single_flag_sweep(params, tier, jobs, json_output, timeout_min=timeout_min, clock=clock)
+        run_single_flag_sweep(
+            params,
+            tier,
+            jobs,
+            json_output,
+            timeout_min=timeout_min,
+            clock=clock,
+            define_matrix=define_matrix,
+        )
         return
 
     # Either profile filter selects a toolchain sweep on its own.
@@ -889,6 +902,12 @@ def flags(
     target_size: int | None = SizeOption,
     jobs: int | None = JobsOption,
     tier: Literal["quick", "targeted", "normal", "thorough", "full"] = TierOption,
+    define_matrix: str = typer.Option(
+        "",
+        "--define-matrix",
+        help="Comma-separated macros to sweep all 2^N -D subsets (max 6 defines)",
+        rich_help_panel="Search",
+    ),
     ignore_lint: bool = IgnoreLintOption,
     count: bool = CountOption,
     json_output: bool = JsonOption,
@@ -909,6 +928,7 @@ def flags(
         json_output=json_output,
         target=target,
         flag_sweep_only=True,
+        define_matrix=define_matrix,
         count_only=count,
     )
 

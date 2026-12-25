@@ -568,6 +568,7 @@ KNOWN_TARGET_KEYS = {
     "library_modules",
     "external_libs",
     "external_ranges",  # address bands filled by a statically linked library
+    "accepted_operands",  # reviewed findings of `build check-data-placement --operands`
     "crt_sources",
     "source_ext",
     "ghidra_program_path",

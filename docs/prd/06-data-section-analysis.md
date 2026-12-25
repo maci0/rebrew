@@ -53,7 +53,7 @@ does not decide whether data belongs to the game or runtime.
 | `rebrew data layout own` | Materialize placeholder globals in their owning source files. `--stub-file` selects the placeholder source. |
 | `rebrew data layout fix-ownership` | Move global definitions between source files so each owns a contiguous address run. |
 | `rebrew data layout converge` | Insert or adjust leading data pads from measured linked placement. `--rounds` repeats measurement of the same artifact without invoking the build. Rebuild between invocations to measure changed placement. |
-| `rebrew build check-data-placement` | Compare `.data` symbol VAs of the current build against the data metadata (`--fields` selects JSON fields). |
+| `rebrew build check-data-placement` | Compare `.data` symbol VAs of the current build against the data metadata (`--fields` selects JSON fields). `--operands` checks that matched functions reach the target's variables in the link. |
 | `rebrew build check-text-placement` | Compare `.text` function VAs of the current build against metadata addresses (`--fields` selects JSON fields). |
 
 Operations take `--json` for structured output and `--target` for target

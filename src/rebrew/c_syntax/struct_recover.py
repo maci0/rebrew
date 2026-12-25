@@ -52,6 +52,7 @@ Usage:
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 lazy from collections.abc import Sequence
@@ -493,10 +494,28 @@ def _evidence_query(language: Language) -> Query:
     )
 
 
+_tls = threading.local()
+_SKIP_OFFSETS: dict[int, dict[int, int]] = {}
+_OFFSET_BYTES_CACHE_MAX = 4096
+_OFFSET_BYTES_CACHE: dict[bytes, int | None] = {}
+
+
+def _evidence_cursor(language: Language) -> QueryCursor:
+    cursors: dict[Any, QueryCursor] | None = getattr(_tls, "evidence_cursors", None)
+    if cursors is None:
+        cursors = {}
+        _tls.evidence_cursors = cursors
+    cursor = cursors.get(language)
+    if cursor is None:
+        cursor = QueryCursor(_evidence_query(language))
+        cursors[language] = cursor
+    return cursor
+
+
 def _evidence_nodes(tree: Tree) -> dict[str, list[Node]]:
     root = tree.root_node
     if not root.has_error:
-        return QueryCursor(_evidence_query(tree.language)).captures(root)
+        return _evidence_cursor(tree.language).captures(root)
 
     # Recovery nodes can occur inside broken literals. Preserve the subtree exclusions.
     pass1: list[Node] = []
@@ -614,14 +633,15 @@ def parse_decomp_for_structs(
                     declared_widths[var] = elem
 
     bases_with_pointers = sorted({t for t in var_types.values() if not _is_primitive_type(t)})
-    # Cache per-var offset dict directly (or None for skipped temporaries).
+    # Cache per-var offset dict directly (or _SKIP_OFFSETS for skipped temporaries).
     # _record returns early for out-of-range offsets, so a cache miss always
     # has a valid offset and can materialize StructEvidence immediately.
-    var_offsets_cache: dict[str, dict[int, dict[int, int]] | None] = {}
-    raw_offsets_cache: dict[bytes, dict[int, dict[int, int]] | None] = {}
+    var_offsets_cache: dict[str, dict[int, dict[int, int]]] = {}
+    raw_offsets_cache: dict[bytes, dict[int, dict[int, int]]] = {}
     var_elem_width: dict[str, int | None] = {}
     ident_cache: dict[bytes, str] = {}
-    num_cache: dict[bytes, int | None] = {}
+    num_cache = _OFFSET_BYTES_CACHE
+    skip_offsets = _SKIP_OFFSETS
 
     def _ident(node: Any) -> str:
         raw = data[node.start_byte : node.end_byte]
@@ -632,12 +652,12 @@ def parse_decomp_for_structs(
         return cached
 
     def _parse_num_bytes(raw: bytes, max_len: int) -> int | None:
-        cached = num_cache.get(raw)
-        if cached is not None:
-            return cached
         n = len(raw)
         if n == 0 or n > max_len:
             return None
+        cached = num_cache.get(raw)
+        if cached is not None:
+            return cached
         val: int | None
         if n > 2 and raw[0] == 48 and (raw[1] == 120 or raw[1] == 88):
             try:
@@ -648,7 +668,8 @@ def parse_decomp_for_structs(
             val = int(raw)
         else:
             val = _parse_offset_literal(raw.decode("utf-8", errors="surrogateescape"))
-        num_cache[raw] = val
+        if len(num_cache) < _OFFSET_BYTES_CACHE_MAX:
+            num_cache[raw] = val
         return val
 
     def _bump(container: dict[str, StructEvidence], base: str, offset: int, width: int) -> None:
@@ -670,8 +691,6 @@ def parse_decomp_for_structs(
         if var:
             offsets_map = var_offsets_cache.get(var)
             if offsets_map is None:
-                if var in var_offsets_cache:
-                    return
                 base = var_types.get(var)
                 if base is not None and not _is_primitive_type(base):
                     ent = named.get(base)
@@ -683,9 +702,11 @@ def parse_decomp_for_structs(
                     if ent is None:
                         ent = anonymous[var] = StructEvidence()
                     offsets_map = ent.offsets
+                else:
+                    offsets_map = skip_offsets
                 var_offsets_cache[var] = offsets_map
-                if offsets_map is None:
-                    return
+            if offsets_map is skip_offsets:
+                return
             slots = offsets_map.get(offset)
             if slots is None:
                 offsets_map[offset] = {width: 1}
@@ -703,14 +724,12 @@ def parse_decomp_for_structs(
             return
         offsets_map = raw_offsets_cache.get(raw_var)
         if offsets_map is None:
-            if raw_var in raw_offsets_cache:
-                return
             var = ident_cache.get(raw_var)
             if var is None:
                 var = raw_var.decode("utf-8", errors="surrogateescape")
                 ident_cache[raw_var] = var
             offsets_map = var_offsets_cache.get(var)
-            if offsets_map is None and var not in var_offsets_cache:
+            if offsets_map is None:
                 base = var_types.get(var)
                 if base is not None and not _is_primitive_type(base):
                     ent = named.get(base)
@@ -722,10 +741,12 @@ def parse_decomp_for_structs(
                     if ent is None:
                         ent = anonymous[var] = StructEvidence()
                     offsets_map = ent.offsets
+                else:
+                    offsets_map = skip_offsets
                 var_offsets_cache[var] = offsets_map
             raw_offsets_cache[raw_var] = offsets_map
-            if offsets_map is None:
-                return
+        if offsets_map is skip_offsets:
+            return
         slots = offsets_map.get(offset)
         if slots is None:
             offsets_map[offset] = {width: 1}
@@ -825,11 +846,11 @@ def parse_decomp_for_structs(
                 if val.named_child_count == 2:
                     left = val.named_child(0)
                     right = val.named_child(1)
-                    is_plus = (
-                        left is not None
-                        and right is not None
-                        and data[left.end_byte : right.start_byte].strip() == b"+"
-                    )
+                    if left is not None and right is not None:
+                        sep = data[left.end_byte : right.start_byte]
+                        is_plus = sep == b" + " or sep.strip() == b"+"
+                    else:
+                        is_plus = False
                 else:
                     is_plus = _op_is(val, data, b"+")
                     left = val.child_by_field_name("left") if is_plus else None
@@ -1068,7 +1089,8 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
     f_append = fields.append
     prev_end = 0
     field_type_for = _FIELD_TYPE_FOR
-    for offset, slots in sorted(coerced.items()):
+    for offset in sorted(coerced):
+        slots = coerced[offset]
         if len(slots) == 1:
             raw_w = next(iter(slots))
             raw_c = slots[raw_w]

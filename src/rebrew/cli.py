@@ -139,6 +139,10 @@ ALL_TARGETS_HELP = (
     "Does not change which items each target selects. Excludes --target."
 )
 ALL_ITEMS_HELP_SUFFIX = " in the selected target. Does not select other targets."
+GRADED_HELP = (
+    "With --json, add graded_similarity, graded and the instruction counts to each compared row. "
+    "Saved verdicts are not used"
+)
 NO_CACHE_HELP = (
     "Ignore the verification-result cache for selected functions. "
     "The compiler-object cache may still be reused."
@@ -216,8 +220,11 @@ def run_for_each_target(
             else:
                 console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
                 run_one(name)
-        except typer.Exit as exc:
-            code = int(getattr(exc, "exit_code", 0) or 0)
+        except (typer.Exit, SystemExit) as exc:
+            raw_code = exc.code if isinstance(exc, SystemExit) else exc.exit_code
+            code = raw_code if type(raw_code) is int else EXIT_ERROR if raw_code else 0
+            if code == EXIT_INTERRUPTED:
+                raise
             worst = max(worst, code)
             if code:
                 failure = f"target command exited with code {code}"
@@ -2008,6 +2015,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
                 and _only_global_tokens(list(args))
                 and not _json_requested(list(args), ctx=ctx)
                 and VersionedGroup._root_format(ctx) != "json"
+                and (ctx.parent is not None or argv_format_choice(list(args), ctx=ctx) != "json")
             ):
                 args = [*args, "--help"]
         try:
@@ -3211,6 +3219,7 @@ __all__ = [
     "EXIT_SIGPIPE",
     "EXPECTED_DIGEST_HELP",
     "GLOBAL_SHORT_FLAGS",
+    "GRADED_HELP",
     "JOBS_HELP",
     "LINK_MAP_HELP",
     "MIN_STRING_LEN_HELP",

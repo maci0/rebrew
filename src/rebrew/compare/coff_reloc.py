@@ -170,6 +170,8 @@ _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 _RELOC_TABLES["elf-armeb"] = _RELOC_TABLES["elf-arm"]
 
 _ARM_FORMATS = frozenset({"elf-arm", "elf-armeb"})
+_OWN_EVIDENCE_FORMATS = frozenset({"elf-i386", "elf-ppc"}) | _ARM_FORMATS
+_OWN_SMART_FORMATS = frozenset({"elf-i386", "omf-i386"}) | _ARM_FORMATS
 _ARM_MOV_FIELDS = {
     1: 0x00FFFFFF,  # R_ARM_PC24 (ARM b/bl imm24)
     3: 0xFFFFFFFF,  # R_ARM_REL32 (32-bit PC-relative data slot)
@@ -911,17 +913,27 @@ def load_cached_name_map(cfg: ProjectConfig) -> dict[str, int]:
         )
         identity = id_hasher.hexdigest()
         tokens: dict[str, list[int] | None] = {}
+        import stat as _stat
+
         for path in iter_sources_and_headers(Path(cfg.reversed_dir), cfg):
             try:
-                tkey = str(resolved_path(path))
+                lst = os.lstat(path)
             except OSError:
-                tkey = str(path)
-            try:
-                st = path.stat()
-            except OSError:
-                tokens[tkey] = None
+                tokens[str(path)] = None
+                continue
+            if _stat.S_ISLNK(lst.st_mode):
+                try:
+                    tkey = str(resolved_path(path))
+                except OSError:
+                    tkey = str(path)
+                try:
+                    st = path.stat()
+                except OSError:
+                    tokens[tkey] = None
+                else:
+                    tokens[tkey] = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
             else:
-                tokens[tkey] = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
+                tokens[str(path)] = [lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns]
         key_hasher = hashlib.sha256()
         _feed_hash(key_hasher, identity)
         for path_str in sorted(tokens):
@@ -1102,6 +1114,24 @@ def _abs32_expected(bound: int, addend: int, record: CoffRelocRecord | None) -> 
     return (bound + addend) & 0xFFFFFFFF
 
 
+def _compiler_label_va(record: CoffRelocRecord | None, section_va: int | None) -> int | None:
+    """VA of a compiler label (``$L123``) in the function's own section.
+
+    The object fixes its distance from the function start, so a switch table
+    entry has one right value although no catalog names the label.
+    """
+    if (
+        record is None
+        or section_va is None
+        or record.format != "coff-i386"
+        or record.local_offset is None
+        or record.local_offset < 0
+        or not record.symbol.startswith("$")
+    ):
+        return None
+    return section_va + record.local_offset
+
+
 def _validate_dir32(
     obj_bytes: bytes,
     target_bytes: bytes,
@@ -1115,9 +1145,15 @@ def _validate_dir32(
     strict: bool = False,
     check_known_bindings: bool = False,
     record: CoffRelocRecord | None = None,
+    label_va: int | None = None,
 ) -> bool:
-    """Return True if the DIR32 slot is valid (or uncatalogued)."""
+    """Return True if the DIR32 slot is valid (or uncatalogued).
+
+    *label_va* binds a compiler label under *strict* or *check_known_bindings*.
+    """
     target_va = _resolve_exact_then_stripped(name_to_va, symbol)
+    if target_va is None and (strict or check_known_bindings):
+        target_va = label_va
     unpack = _reloc_struct(reloc_table).unpack_from
     try:
         addend = unpack(obj_bytes, offset)[0]
@@ -1471,15 +1507,17 @@ def relocation_binding_evidence(
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
-            own_format = record is not None and (
-                mips or record.format in {"elf-i386", "elf-ppc"} | _ARM_FORMATS
-            )
+            own_format = record is not None and (mips or record.format in _OWN_EVIDENCE_FORMATS)
             fmt = record.format if own_format and record is not None else reloc_table
             rec_struct = _reloc_struct(fmt)
             addend = rec_struct.unpack_from(obj_bytes, offset)[0]
             if record is not None and record.format in _ARM_FORMATS and record.addend_explicit:
                 addend = record.addend
             bound = _resolve_exact_then_stripped(name_to_va or {}, symbol)
+            if bound is None and kind == "abs32" and record is not None:
+                bound = _compiler_label_va(record, section_va)
+                if bound is not None:
+                    row["local_offset"] = record.local_offset
             if mips and record is not None and record.local_offset is not None:
                 row["local_offset"] = record.local_offset
                 bound = None if section_va is None else section_va + record.local_offset
@@ -1548,7 +1586,8 @@ def binding_evidence_current(evidence: object, name_to_va: dict[str, int]) -> bo
     ``check_known_bindings`` serves a verify-cache row only with this proof.
     The list must be present; an empty list means the verdict had no operands.
     Each row needs a symbol, except a MIPS operand against its own section
-    (``local_offset``), whose VA follows the function's. The stored VA is compared with
+    (``local_offset``). The VA of such an operand and of a compiler label with
+    a ``local_offset`` follows the function's. Any other stored VA is compared with
     ``_resolve_exact_then_stripped``, the lookup that recorded it. A missing
     ``bound_va`` is a recorded unresolved binding when ``status`` is
     ``UNRESOLVED`` or ``IAT_POLICY``, because the cache TOML drops nulls.
@@ -1563,7 +1602,11 @@ def binding_evidence_current(evidence: object, name_to_va: dict[str, int]) -> bo
         if not isinstance(row, dict):
             return False
         symbol = row.get("symbol")
-        if type(row.get("local_offset")) is int and symbol == "":
+        if (
+            type(row.get("local_offset")) is int
+            and isinstance(symbol, str)
+            and (not symbol or symbol.startswith("$"))
+        ):
             continue
         if not isinstance(symbol, str) or not symbol:
             return False
@@ -1589,7 +1632,7 @@ def relocation_referents(
     references its ``expected_value``; a ``rel32`` field references the
     address after the field plus that displacement, which needs *section_va*.
     Rows without an ``expected_value`` (unresolved, ambiguous, unsupported)
-    are omitted.
+    are omitted, and so are compiler labels, which :func:`self_relocations` lists.
     """
     referents: dict[int, tuple[str, int]] = {}
     for row in evidence:
@@ -1597,6 +1640,8 @@ def relocation_referents(
         offset = row.get("offset")
         value = row.get("expected_value")
         if type(offset) is not int or type(value) is not int:
+            continue
+        if str(row.get("symbol") or "").startswith("$") and "local_offset" in row:
             continue
         if kind == "abs32":
             referents[offset] = (kind, value & 0xFFFFFFFF)
@@ -1856,11 +1901,13 @@ def smart_reloc_compare(
             competing native address is uncatalogued. Unbound symbols,
             unsupported types, REL32 without section_va, and plain offset
             masks fail the proof and appear in invalid_relocs. Implicit zero
-            masking is disabled. Explicit IAT-region policy still applies;
-            bind compiler-local table labels to their actual VAs. The default
-            retains tolerant source agreement.
+            masking is disabled. Explicit IAT-region policy still applies.
+            A compiler label (``$L123``) in the function's section binds to
+            its offset when *section_va* is given. The default retains
+            tolerant source agreement.
         check_known_bindings: Reject conflicting mapped DIR32 operands even
-            when the competing native address is not catalogued. Unbound
+            when the competing native address is not catalogued, and switch
+            table entries that name another compiler label. Unbound
             operands retain tolerant agreement; this is not a complete proof.
 
     Returns:
@@ -1970,6 +2017,7 @@ def smart_reloc_compare(
                                 reloc_table,
                                 strict=strict,
                                 check_known_bindings=check_known_bindings,
+                                label_va=_compiler_label_va(rec, section_va),
                             )
                         elif kind == "rel32" and section_va is not None:
                             valid = _validate_rel32(
@@ -2111,11 +2159,7 @@ def smart_reloc_compare(
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
-                    own = (
-                        rec.format
-                        if rec.format in {"elf-i386", "omf-i386"} | _ARM_FORMATS
-                        else reloc_table
-                    )
+                    own = rec.format if rec.format in _OWN_SMART_FORMATS else reloc_table
                     kind = (
                         "abs32"
                         if mips_elf or ppc or rec.format == "omf-inferred"

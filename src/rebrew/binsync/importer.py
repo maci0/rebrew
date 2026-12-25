@@ -75,7 +75,6 @@ lazy from rebrew.binsync.state import (
     type_aliases,
 )
 lazy from rebrew.c_syntax.parser import parse_c_source
-lazy from rebrew.c_syntax.types import parse_structs
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.naming import avoid_windows_reserved
 lazy from rebrew.source.rename_ops import RenameError
@@ -676,7 +675,8 @@ def import_state(
         error_exit(f"No BinSync data found in {state_dir}", json_mode=json_output)
 
     local_by_va, catalog_sizes = index_local_and_catalog(cfg)
-    before_sync = local_sync_records(cfg, list(local_by_va.values()))
+    type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] = {}
+    before_sync = local_sync_records(cfg, list(local_by_va.values()), type_blocks_out=type_blocks)
     incoming_sync = remote_sync_records(
         cfg,
         state_dir,
@@ -688,7 +688,16 @@ def import_state(
         enums=enums_by_name,
         typedefs=typedefs_by_name,
     )
-    health = sync_health(cfg, state_dir, before_sync, incoming_sync, peer=peer, indexed=local_by_va)
+    baseline = load_sync_baseline(cfg, state_dir)
+    health = sync_health(
+        cfg,
+        state_dir,
+        before_sync,
+        incoming_sync,
+        peer=peer,
+        indexed=local_by_va,
+        baseline=baseline,
+    )
     funcs_by_va, globals_by_va, remote_changes, sync_conflicts = prepare_sync_import(
         cfg,
         state_dir,
@@ -700,6 +709,7 @@ def import_state(
         accept_local=accept_local,
         peer=peer,
         health=health,
+        baseline=baseline,
     )
     function_fields: dict[tuple[str, int], dict[str, Any]] = {}
     global_updates: list[dict[str, Any]] = []
@@ -742,6 +752,8 @@ def import_state(
 
     def _stored_entry(module: str, va: int) -> dict[str, Any]:
         return function_entries.get((nfc_module(module), va), {})
+
+    default_stub_mod = target_module(cfg) if create_missing and not dry_run else ""
 
     def _record_stub(
         path: Path, mod: str, va: int, bs_name: str, bs_proto: str, size_hint: int
@@ -829,14 +841,14 @@ def import_state(
 
         # A prior --create-missing wrote this exact stub but died before STATUS;
         # the create path will not rerun, so finish the metadata here.
-        if create_missing and not dry_run:
+        if create_missing and not dry_run and not _stored_entry(default_stub_mod, va).get("status"):
             out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
             try:
                 unfinished = out_path.is_file() and file_bytes_equal(out_path, stub.encode("utf-8"))
             except OSError as exc:
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False
-            if unfinished and not _stored_entry(mod, va).get("status"):
+            if unfinished:
                 parsed_hint = try_parse_int(getattr(local, "size", 0) or 0)
                 size_hint = parsed_hint if parsed_hint is not None and parsed_hint > 0 else 0
                 if size_hint <= 0:
@@ -1138,7 +1150,6 @@ def import_state(
 
     # Type definitions use the same baseline and conflict decisions as symbols.
     type_updates: dict[str, set[str]] = {"struct": set(), "enum": set(), "typedef": set()}
-    baseline = load_sync_baseline(cfg, state_dir)
     for kind, definitions in (
         ("struct", structs_by_name),
         ("enum", enums_by_name),
@@ -1215,8 +1226,13 @@ def import_state(
             structs_by_name.pop(name, None)
 
     # --- Structs / enums / typedefs: unknown definitions into a local header ---
-    # One tree walk + type-block parse for all three kinds (not once per kind).
-    type_files, type_names = type_definition_scan(cfg)
+    # Reuse the before-scan type blocks when no rename rewrote headers/sources.
+    type_files, type_names = type_definition_scan(
+        cfg,
+        type_blocks=type_blocks
+        if (dry_run or (not applied_members and not applied_globals))
+        else None,
+    )
     type_applied = {"struct": applied_members, "enum": 0, "typedef": 0}
     for kind, definitions in (
         ("struct", structs_by_name),
@@ -1631,37 +1647,113 @@ def _declared_type_names(definition: str) -> frozenset[str]:
     return frozenset(found)
 
 
-def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) -> set[str]:
+@lru_cache(maxsize=4096)
+def _struct_block_names(definition: str) -> frozenset[str]:
+    """Return struct names matching :func:`parse_structs` keys without layout work."""
+    if "struct" not in definition:
+        return frozenset()
+    tree, raw = parse_c_source(definition)
+    found: set[str] = set()
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "struct_specifier":
+            body = next((c for c in node.children if c.type == "field_declaration_list"), None)
+            if body is not None:
+                parent = node.parent
+                name = ""
+                if parent is not None and parent.type == "type_definition":
+                    name = next(
+                        (
+                            raw[c.start_byte : c.end_byte].decode("utf-8", errors="surrogateescape")
+                            for c in parent.children
+                            if c.type == "type_identifier"
+                        ),
+                        "",
+                    )
+                if not name:
+                    name = next(
+                        (
+                            raw[c.start_byte : c.end_byte].decode("utf-8", errors="surrogateescape")
+                            for c in node.children
+                            if c.type == "type_identifier"
+                        ),
+                        "",
+                    )
+                if name and "\x00" not in name:
+                    found.add(name)
+        stack.extend(node.children)
+    return frozenset(found)
+
+
+def _local_type_names(
+    cfg: ProjectConfig,
+    *,
+    files: list[Path] | None = None,
+    type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] | None = None,
+) -> set[str]:
     """Names of type definitions already present in the local tree.
 
-    *files* is an already-built :func:`_definition_files` list.
+    *files* is an already-built :func:`_definition_files` list. When
+    *type_blocks* is given (from :func:`type_sync_records`), extracted blocks
+    are reused directly without re-reading or re-parsing files.
     """
-    from rebrew.c_syntax.struct_parser import extract_type_blocks
-
     names: set[str] = set()
-    for path in files if files is not None else _definition_files(cfg):
-        try:
-            structs, typedefs, enums = extract_type_blocks(path)
+    target_files = files if files is not None else _definition_files(cfg)
+    if type_blocks is not None:
+        for path in target_files:
+            blocks = type_blocks.get(path)
+            if blocks is None:
+                continue
+            structs, typedefs, enums = blocks
             for text in structs:
-                names.update(parse_structs(text))
+                names.update(_struct_block_names(text))
             for text in enums:
                 names.update(_declared_type_names(text))
             for text in typedefs:
                 names.update(_declared_type_names(text))
-        except OSError as exc:
-            log.warning("binsync: skipping unreadable local definition file %s: %s", path, exc)
-            continue
+        return names
+
+    from functools import partial
+
+    from rebrew.c_syntax.struct_parser import extract_type_blocks
+    from rebrew.fact_cache import FactCache
+    from rebrew.utils import read_source_bytes_text
+
+    root = getattr(cfg, "root", None) or Path(
+        getattr(cfg, "metadata_dir", None) or getattr(cfg, "reversed_dir", ".")
+    )
+    with FactCache(root, "type-blocks") as block_facts:
+        for path in target_files:
+            try:
+                code_bytes, _text, _enc = read_source_bytes_text(path)
+                structs, typedefs, enums = block_facts.get(
+                    code_bytes, partial(extract_type_blocks, path, code_bytes=code_bytes)
+                )
+            except OSError as exc:
+                log.warning("binsync: skipping unreadable local definition file %s: %s", path, exc)
+                continue
+            for text in structs:
+                names.update(_struct_block_names(text))
+            for text in enums:
+                names.update(_declared_type_names(text))
+            for text in typedefs:
+                names.update(_declared_type_names(text))
     return names
 
 
-def type_definition_scan(cfg: ProjectConfig) -> tuple[list[Path], set[str]]:
+def type_definition_scan(
+    cfg: ProjectConfig,
+    *,
+    type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] | None = None,
+) -> tuple[list[Path], set[str]]:
     """Local definition files and type names for a multi-kind type import.
 
     Callers that import structs, enums, and typedefs in one run share this
     scan so the tree is walked and parsed once.
     """
-    files = _definition_files(cfg)
-    return files, _local_type_names(cfg, files=files)
+    files = list(type_blocks) if type_blocks is not None else _definition_files(cfg)
+    return files, _local_type_names(cfg, files=files, type_blocks=type_blocks)
 
 
 def _definition_kind(entry: dict[str, object]) -> str:
@@ -1782,10 +1874,10 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if len(nodes) != 1:
         return False
     node = nodes[0]
-    if name in parse_structs(definition):
-        # parse_structs also reports nested tags: `struct A { struct B ... }`
-        # must not pass as B's definition and land A's layout.
-        return _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
+    if _declares_body(node, "struct_specifier"):
+        # Reject nested tags: `struct A { struct B ... }` must not pass as B's
+        # definition and land A's layout.
+        return name in _top_level_names(node, raw)
     kind = _definition_kind(entry)
     if kind == "enum":
         return _declares_body(node, "enum_specifier")
@@ -1821,38 +1913,69 @@ def import_type_definitions(
     names = local_names if local_names is not None else _local_type_names(cfg, files=scan_files)
     rewritten = 0
     if update_names:
-        from rebrew.c_syntax.struct_parser import replace_type_definition
+        from rebrew.c_syntax.struct_parser import type_definition_spans, validate_type_replacement
 
         files_with_key = [(path, str(path)) for path in scan_files]
         edits: dict[str, tuple[Path, str, str]] = {}
         file_texts: dict[str, tuple[str, str]] = {}
+        file_spans: dict[str, dict[str, list[tuple[int, int]]]] = {}
+        dirty_keys: set[str] = set()
+        type_index: dict[str, list[tuple[Path, str, str]]] = {}
+
+        for path, key in files_with_key:
+            try:
+                text, encoding = _utils.read_source_text(path)
+            except OSError:
+                continue
+            file_texts[key] = (text, encoding)
+            if "typedef" not in text and "struct" not in text and "enum" not in text:
+                continue
+            spans_map = type_definition_spans(text)
+            if spans_map:
+                file_spans[key] = spans_map
+                for tname in spans_map:
+                    type_index.setdefault(tname, []).append((path, key, encoding))
+
         for name in sorted(update_names):
             definition = _definition_text(name, definitions[name])
             if not _definition_is_valid(definition, name, definitions[name]):
                 log.warning("refusing invalid replacement type %s", name)
                 continue
+            try:
+                validate_type_replacement(name, definition)
+            except ValueError:
+                reason = (
+                    f"cannot replace type {name} unambiguously (0 definitions "
+                    "in the scanned headers and sources)"
+                )
+                log.warning("%s", reason)
+                if skipped_details is not None:
+                    skipped_details.append({"type": name, "field": "definition", "reason": reason})
+                continue
+            def_bytes = definition.encode("utf-8", errors="surrogateescape")
             candidates: list[tuple[Path, str, str, str]] = []
-            for path, key in files_with_key:
-                edited = edits.get(key)
-                if edited is not None:
-                    text, encoding = edited[1], edited[2]
+            for path, key, encoding in type_index.get(name, ()):
+                if key in dirty_keys:
+                    edited = edits[key]
+                    text = edited[1]
+                    spans_map = type_definition_spans(text)
+                    file_spans[key] = spans_map
+                    dirty_keys.discard(key)
                 else:
-                    cached_entry = file_texts.get(key)
-                    if cached_entry is None:
-                        try:
-                            cached_entry = _utils.read_source_text(path)
-                        except OSError:
-                            continue
-                        file_texts[key] = cached_entry
-                    text, encoding = cached_entry
-                if name not in text:
+                    edited = edits.get(key)
+                    text = edited[1] if edited is not None else file_texts[key][0]
+                    spans_map = file_spans.get(key, {})
+                matches = spans_map.get(name, ())
+                if len(matches) != 1:
                     continue
-                try:
-                    replacement = replace_type_definition(text, name, definition)
-                except ValueError:
+                start, end = matches[0]
+                raw = text.encode("utf-8", errors="surrogateescape")
+                if raw[start:end] == def_bytes:
                     continue
-                if replacement != text:
-                    candidates.append((path, key, replacement, encoding))
+                replacement = (raw[:start] + def_bytes + raw[end:]).decode(
+                    "utf-8", errors="surrogateescape"
+                )
+                candidates.append((path, key, replacement, encoding))
             if len(candidates) != 1:
                 reason = (
                     f"cannot replace type {name} unambiguously ({len(candidates)} definitions "
@@ -1875,6 +1998,7 @@ def import_type_definitions(
                 )
             else:
                 edits[key] = (path, replacement, encoding)
+                dirty_keys.add(key)
             rewritten += 1
         if not dry_run:
             for path, text, encoding in edits.values():

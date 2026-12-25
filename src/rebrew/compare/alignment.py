@@ -541,7 +541,6 @@ def grade_instructions(
     c_total = sum(int(i.size) for i in candidate_insns)
     levels = [0, 0, 0, 0]
     unresolved_offsets = set(unresolved)
-    fields = sorted(referents)
     resolved_operands = conflicts = unresolved_operands = 0
     weighted = 0
     for ti, ci, _ in pairs:
@@ -559,7 +558,7 @@ def grade_instructions(
             if off in unresolved_offsets:
                 unresolved_operands += 1
                 continue
-            ref = referents.get(off) if fields else None
+            ref = referents.get(off) if referents else None
             if ref is None:
                 continue
             kind, va = ref

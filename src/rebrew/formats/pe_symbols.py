@@ -34,10 +34,10 @@ by address, then name).  Nothing here reads the clock or the environment.
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 lazy import bisect
 lazy import itertools
-lazy import struct
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
@@ -74,6 +74,7 @@ _SLOT_SIZE = 4
 #: ``Attributes`` word says whether its fields are RVAs or VAs.
 _DELAY_DESCRIPTOR_SIZE = 32
 _DELAY_ATTR_RVA = 0x1
+_DELAY_DESCRIPTOR = struct.Struct("<II4xII").unpack_from
 
 #: Cap on entries read from one directory (large system ``/guard:cf`` tables
 #: reach tens of thousands), so a corrupt count cannot force an unbounded read.
@@ -308,10 +309,7 @@ def _read_delay_imports(image: _Image, directory_rva: int) -> tuple[list[PeImpor
         descriptor = image.read(base_va + index * _DELAY_DESCRIPTOR_SIZE, _DELAY_DESCRIPTOR_SIZE)
         if len(descriptor) < _DELAY_DESCRIPTOR_SIZE:
             break
-        attributes = struct.unpack_from("<I", descriptor, 0x00)[0]
-        name_field = struct.unpack_from("<I", descriptor, 0x04)[0]
-        iat_field = struct.unpack_from("<I", descriptor, 0x0C)[0]
-        int_field = struct.unpack_from("<I", descriptor, 0x10)[0]
+        attributes, name_field, iat_field, int_field = _DELAY_DESCRIPTOR(descriptor)
         if not any((attributes, name_field, iat_field, int_field)):
             break
         rva_based = bool(attributes & _DELAY_ATTR_RVA)

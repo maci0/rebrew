@@ -54,6 +54,7 @@ __all__ = [
     "UnshareError",
     "admit_image_in_session",
     "backend_identity",
+    "exported_rootfs",
     "forget_image_tag",
     "import_registry_image",
     "in_warm_session_scope",
@@ -763,6 +764,11 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
         if staging.exists():
             shutil.rmtree(staging)
     return directory / "rootfs", info
+
+
+def exported_rootfs(image_id: str) -> Path:
+    """Root filesystem the runner compiles from for *image_id*, exported on first use."""
+    return _image(_cache_root(), image_id)[0]
 
 
 def _make_removable(tree: Path) -> None:

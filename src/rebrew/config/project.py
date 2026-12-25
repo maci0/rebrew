@@ -68,6 +68,7 @@ from rebrew.config.schema import (
     merge_cflags_presets,
     non_negative_int,
     normalized_targets,
+    parse_accepted_operands,
     parse_defines,
     parse_hex_dict,
     parse_int_list,
@@ -567,6 +568,9 @@ class ProjectConfig:
     #: Inclusive ``(lo, hi)`` bands filled from a linked library, not project
     #: sources (``targets.<name>.external_ranges``); "work left" tools skip them.
     external_ranges: list[tuple[int, int]] = field(default_factory=list)
+    #: Reviewed ``build check-data-placement --operands`` findings: tables with
+    #: ``symbol``, ``variable`` and ``reason``.
+    accepted_operands: list[dict[str, str]] = field(default_factory=list)
     crt_sources: dict[str, str] = field(default_factory=dict)
     source_ext: str = ".c"  # Source file extension (e.g. ".c", ".cpp")
     ghidra_program_path: str = ""
@@ -920,6 +924,7 @@ class ProjectConfig:
             "library_modules": sorted(self.library_modules),
             "external_libs": dict(self.external_libs),
             "external_ranges": [[lo, hi] for lo, hi in self.external_ranges],
+            "accepted_operands": [dict(entry) for entry in self.accepted_operands],
             "crt_sources": dict(self.crt_sources),
             "r2_bogus_vas": list(self.r2_bogus_vas),
             "target_modules": sorted(self.target_modules),
@@ -1824,6 +1829,11 @@ def load_config(
         external_ranges=(
             _fast_parse_va_ranges(tgt["external_ranges"], f"targets.{target}.external_ranges")
             if "external_ranges" in tgt
+            else []
+        ),
+        accepted_operands=(
+            parse_accepted_operands(tgt["accepted_operands"], f"targets.{target}.accepted_operands")
+            if "accepted_operands" in tgt
             else []
         ),
         crt_sources=(

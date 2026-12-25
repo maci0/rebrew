@@ -92,7 +92,7 @@ lazy from rebrew.fact_cache import command_facts
 logger = logging.getLogger(__name__)
 
 # Bump on key semantics changes to invalidate stale entries.
-CACHE_SCHEMA_VERSION = 23
+CACHE_SCHEMA_VERSION = 24
 
 # Warn once per process per operation: a corrupt/contended store degrades
 # every get/put, and per-lookup lines would flood a GA batch log. Keying on
@@ -265,9 +265,7 @@ class CompileCache:
         # ``_store_lock``; readers treat it as "figures decide nothing".
         self._figures_unreliable: bool = False
         # ``flag_sweep`` and ``BinaryMatchingGA`` share instances across
-        # threads; diskcache is thread-safe but ``hits``/``misses`` ``+= 1``
-        # is not atomic, so lock the increments to avoid undercounting.
-        self._counter_lock = threading.Lock()
+        # threads; ``hits``/``misses`` ``+= 1`` is guarded by ``_store_lock``.
         # diskcache is thread-safe except for ``close()``, which releases SQLite and clears
         # ``self._cache``, potentially during another target's ``get()``. At _CACHES_MAX project roots, LRU
         # eviction in ``get_compile_cache`` can close a store being read: each ``match batch
@@ -288,8 +286,14 @@ class CompileCache:
         # unwritable directory): the cache runs disabled instead of raising,
         # so callers keep compiling at full subprocess cost.
         self._cache: diskcache.Cache | None
+        self._fast_get_ok: bool = False
         try:
             self._cache = diskcache.Cache(str(cache_dir), size_limit=size_limit, disk=NoPickleDisk)
+            self._fast_get_ok = (
+                getattr(self._cache, "eviction_policy", None) == "least-recently-stored"
+                and not getattr(self._cache, "statistics", True)
+                and hasattr(self._cache, "_con")
+            )
             # Owner-only dir: even with NoPickleDisk, another local user should
             # not be able to replace value files or the SQLite DB.
             try:
@@ -324,22 +328,40 @@ class CompileCache:
         miss so compilation proceeds via the compiler subprocess.
         """
         result: Any = None
-        store = self._enter_store()
-        if store is not None:
-            try:
+        lock = self._store_lock
+        with lock:
+            if self._closing or self._cache is None:
+                self.misses += 1
+                return None
+            self._active_ops += 1
+            store = self._cache
+        try:
+            if self._fast_get_ok and "get" not in store.__dict__ and type(key) is str:
+                row = store._con.execute(
+                    "SELECT expire_time, mode, filename, value FROM Cache WHERE key = ? AND raw = 1",
+                    (key,),
+                ).fetchone()
+                if row is None:
+                    result = None
+                elif row[0] is None and row[2] is None and row[1] == 1 and type(row[3]) is bytes:
+                    result = row[3]
+                else:
+                    result = store.get(key, default=None)
+            else:
                 result = store.get(key, default=None)
-            except Exception as exc:  # degrade to miss, never break compiles
-                _warn_cache_failure("lookup", exc)
-                result = None
-            finally:
-                self._exit_store()
-        if isinstance(result, bytes):
-            with self._counter_lock:
+        except Exception as exc:  # degrade to miss, never break compiles
+            _warn_cache_failure("lookup", exc)
+            result = None
+        hit = type(result) is bytes or isinstance(result, bytes)
+        with lock:
+            self._active_ops -= 1
+            if self._active_ops == 0 and self._closing:
+                self._store_cond.notify_all()
+            if hit:
                 self.hits += 1
-            return result
-        with self._counter_lock:
-            self.misses += 1
-        return None
+            else:
+                self.misses += 1
+        return result if hit else None
 
     def put(self, key: str, obj_bytes: bytes) -> None:
         """Store .obj bytes under *key* (skipped when the store is unusable)."""
@@ -470,14 +492,9 @@ class CompileCache:
         ``figures_decide_nothing`` is ``1`` then so machine readers need
         not infer it from the zeros alone.
         """
-        with self._counter_lock:
+        with self._store_lock:
             hits = self.hits
             misses = self.misses
-        total_lookups = hits + misses
-        # Floored like every progress figure: round-to-nearest reads
-        # 2809/2810 lookups (one miss) as a perfect 100.0%.
-        hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
-        with self._store_lock:
             store = self._cache
             # Prefer the live store's cap when open; fall back to the
             # constructor argument when the store never opened or was closed,
@@ -488,6 +505,10 @@ class CompileCache:
             else:
                 size_limit = self._size_limit
                 figures_unreliable = True
+        total_lookups = hits + misses
+        # Floored like every progress figure: round-to-nearest reads
+        # 2809/2810 lookups (one miss) as a perfect 100.0%.
+        hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         volume = self.volume
         entries = self.count
         # ``volume`` / ``count`` may stick ``_figures_unreliable`` on a
@@ -1264,6 +1285,7 @@ def _find_in_dirs(
 
 
 _REAL_FIND_IN_DIRS = _find_in_dirs
+_REAL_PATH_READ_BYTES = Path.read_bytes
 
 
 def _walk_include_path(
@@ -1394,6 +1416,9 @@ _CALL_WALK_CACHE_LOCK = threading.Lock()
 _CALL_DIR_WATCH: ContextVar[dict[str, tuple[int, int, int, int, int]] | None] = ContextVar(
     "_CALL_DIR_WATCH", default=None
 )
+_CALL_DIR_LSTATS: ContextVar[dict[str, tuple[os.stat_result, bool]] | None] = ContextVar(
+    "_CALL_DIR_LSTATS", default=None
+)
 
 
 @contextlib.contextmanager
@@ -1467,6 +1492,7 @@ def fresh_include_scope() -> Generator[None]:
         _CALL_WALK_RESULT_CACHE,
         _CALL_DIR_MTIME_CACHE,
         _CALL_CLOSURE_SPECS_CACHE,
+        _CALL_DIR_LSTATS,
     )
     tokens = [(memo, memo.set(None)) for memo in memos]
     in_scope = _IN_INCLUDE_CACHE_SCOPE.set(False)
@@ -1510,6 +1536,7 @@ def _folded_children(
     st: os.stat_result | None = None,
     *,
     _skip_call_cache: bool = False,
+    _racy: bool | None = None,
 ) -> dict[str, tuple[tuple[str, int], ...]]:
     """Child ``(path, kind)`` pairs of *directory*, grouped by :func:`fold_name` of their names.
 
@@ -1543,9 +1570,10 @@ def _folded_children(
     # the window a child created in the same tick leaves the identity unchanged.
     # ``st_ctime_ns`` is part of *identity*, so a utime-restore misses on
     # identity mismatch even when mtime is backdated.
-    racy: bool | None = None
+    racy: bool | None = _racy
     if not fresh and cached is not None and cached[0] == identity:
-        racy = is_racy_stat(st.st_mtime_ns)
+        if racy is None:
+            racy = is_racy_stat(st.st_mtime_ns)
         if not racy:
             if call_cache is not None or (watch_pending and watch is not None):
                 with _CALL_WALK_CACHE_LOCK:
@@ -1638,31 +1666,48 @@ def _walk_include_path_checked(
             if rp_cache is not None:
                 real_base = rp_cache.get(candidate)
     can_cache_walk = walk_cache is not None
+    st_racy: bool | None = None
     if first_listing is not None:
         st = None
     else:
-        try:
-            directory_st = os.stat(candidate)  # ruff: ignore[os-stat] -- include-walk hot path
-        except FileNotFoundError, NotADirectoryError:
-            if can_cache_walk and walk_cache is not None:
+        dir_lstats = _CALL_DIR_LSTATS.get()
+        lstat_hit: tuple[os.stat_result, bool] | None = None
+        if dir_lstats is not None:
+            with _CALL_WALK_CACHE_LOCK:
+                lstat_hit = dir_lstats.get(candidate)
+        if lstat_hit is not None:
+            directory_st, st_racy = lstat_hit
+            st = directory_st
+            if can_cache_walk and st_racy:
                 in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
-                if not in_scope:
-                    with _CALL_WALK_CACHE_LOCK:
-                        walk_cache[walk_key] = None
-            return None
-        if (directory_st.st_mode & 0o170000) != 0o040000:
-            return None
-        st = directory_st
-        if can_cache_walk:
-            in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
-            if in_scope and is_racy_stat(st.st_mtime_ns):
-                can_cache_walk = False
+                if in_scope:
+                    can_cache_walk = False
+        else:
+            try:
+                directory_st = os.stat(candidate)  # ruff: ignore[os-stat] -- include-walk hot path
+            except FileNotFoundError, NotADirectoryError:
+                if can_cache_walk and walk_cache is not None:
+                    in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+                    if not in_scope:
+                        with _CALL_WALK_CACHE_LOCK:
+                            walk_cache[walk_key] = None
+                return None
+            if (directory_st.st_mode & 0o170000) != 0o040000:
+                return None
+            st = directory_st
+            if can_cache_walk:
+                in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
+                if in_scope:
+                    st_racy = is_racy_stat(st.st_mtime_ns)
+                    if st_racy:
+                        can_cache_walk = False
     all_canonical = rp_cache is not None
     last = len(parts) - 1
     for index, part in enumerate(parts):
         if part == "..":
             candidate = os.path.join(candidate, part)  # ruff: ignore[os-path-join] -- include-walk hot path
             st = None
+            st_racy = None
             all_canonical = False
             can_cache_walk = False
             continue
@@ -1675,9 +1720,11 @@ def _walk_include_path_checked(
             if sub_listing is not None:
                 matches = sub_listing.get(folded, ())
             else:
-                matches = _folded_children(candidate, st, _skip_call_cache=True).get(folded, ())
+                matches = _folded_children(candidate, st, _skip_call_cache=True, _racy=st_racy).get(
+                    folded, ()
+                )
         else:
-            matches = _folded_children(candidate, st).get(folded, ())
+            matches = _folded_children(candidate, st, _racy=st_racy).get(folded, ())
         if len(matches) > 1:
             raise ValueError("ambiguous case-insensitive include component")
         if not matches:
@@ -1694,6 +1741,7 @@ def _walk_include_path_checked(
                 return None
             candidate = child
             st = None
+            st_racy = None
             continue
         if kind == _CHILD_DIR and index == last:
             if can_cache_walk and walk_cache is not None:
@@ -1705,6 +1753,7 @@ def _walk_include_path_checked(
             can_cache_walk = False
         try:
             st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
+            st_racy = None
         except FileNotFoundError, NotADirectoryError:
             # The folded-children index is stale (a rename since it was
             # built): drop it and retry this component against a fresh
@@ -1719,6 +1768,7 @@ def _walk_include_path_checked(
                 all_canonical = False
             try:
                 st = os.stat(child)  # ruff: ignore[os-stat] -- include-walk hot path
+                st_racy = None
             except FileNotFoundError, NotADirectoryError:
                 return None
         fmt = st.st_mode & 0o170000
@@ -1727,8 +1777,10 @@ def _walk_include_path_checked(
         if can_cache_walk:
             if in_scope is None:
                 in_scope = _IN_INCLUDE_CACHE_SCOPE.get()
-            if in_scope and is_racy_stat(st.st_mtime_ns):
-                can_cache_walk = False
+            if in_scope:
+                st_racy = is_racy_stat(st.st_mtime_ns)
+                if st_racy:
+                    can_cache_walk = False
         candidate = child
     if all_canonical and rp_cache is not None:
         if real_base is None:
@@ -1740,7 +1792,7 @@ def _walk_include_path_checked(
         resolved = _realpath_cached(rp_cache, candidate)
     else:
         resolved = os.path.realpath(candidate, strict=True)
-    if not os.path.isabs(candidate):  # ruff: ignore[os-path-isabs] -- include-walk hot path
+    if not (os.name == "posix" and candidate.startswith("/")) and not os.path.isabs(candidate):  # ruff: ignore[os-path-isabs] -- include-walk hot path
         candidate = str(Path(candidate).absolute())
     if can_cache_walk and walk_cache is not None:
         with _CALL_WALK_CACHE_LOCK:
@@ -1748,6 +1800,10 @@ def _walk_include_path_checked(
     if lexical is not None:
         lexical.append((candidate, resolved))
     return _include_path(resolved)
+
+
+_PROCESS_REALPATH_CACHE_MAX = 4096
+_PROCESS_REALPATH_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
 
 
 def _realpath_cached(rp_cache: dict[str, str], candidate: str) -> str:
@@ -1760,6 +1816,48 @@ def _realpath_cached(rp_cache: dict[str, str], candidate: str) -> str:
         hit = rp_cache.get(candidate)
     if hit is not None:
         return hit
+    if os.name == "posix" and not _CALL_FRESH_LISTING.get():
+        dir_lstats = _CALL_DIR_LSTATS.get()
+        st: os.stat_result | None = None
+        st_racy: bool | None = None
+        if dir_lstats is not None:
+            with _CALL_WALK_CACHE_LOCK:
+                lstat_hit = dir_lstats.get(candidate)
+            if lstat_hit is not None:
+                st, st_racy = lstat_hit
+        if st is None:
+            try:
+                st = os.lstat(candidate)
+            except OSError:
+                st = None
+        if st is not None:
+            if st_racy is None:
+                st_racy = is_racy_stat(st.st_mtime_ns)
+            if not st_racy:
+                p_key = (
+                    candidate,
+                    st.st_dev,
+                    st.st_ino,
+                    st.st_mtime_ns,
+                    st.st_size,
+                    st.st_ctime_ns,
+                )
+                with _CALL_WALK_CACHE_LOCK:
+                    p_hit = _PROCESS_REALPATH_CACHE.get(p_key)
+                if p_hit is not None:
+                    with _CALL_WALK_CACHE_LOCK:
+                        rp_cache[candidate] = p_hit
+                    return p_hit
+                resolved = os.path.realpath(candidate, strict=True)
+                with _CALL_WALK_CACHE_LOCK:
+                    if len(_PROCESS_REALPATH_CACHE) >= _PROCESS_REALPATH_CACHE_MAX:
+                        _PROCESS_REALPATH_CACHE.clear()
+                    _PROCESS_REALPATH_CACHE[p_key] = resolved
+                    raced = rp_cache.get(candidate)
+                    if raced is not None:
+                        return raced
+                    rp_cache[candidate] = resolved
+                return resolved
     resolved = os.path.realpath(candidate, strict=True)
     with _CALL_WALK_CACHE_LOCK:
         raced = rp_cache.get(candidate)
@@ -1887,8 +1985,11 @@ def clear_include_closure_memo() -> None:
         _INCLUDE_CLOSURE_DECODED.clear()
     with _HEADER_TIME_MACRO_LOCK:
         _HEADER_TIME_MACRO_CACHE.clear()
+    with _CALL_WALK_CACHE_LOCK:
+        _PROCESS_REALPATH_CACHE.clear()
 
 
+@lru_cache(maxsize=1)
 def _include_closure_disk_version() -> bytes:
     """Release, platform and the source of the modules that resolve and prove closures.
 
@@ -2085,6 +2186,9 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
     """
     dirs: tuple[str, ...] = ((source_dir,) if source_dir else ()) + include_dirs
     scope_mtimes = _CALL_DIR_MTIME_CACHE.get()
+    dir_lstats = (
+        _CALL_DIR_LSTATS.get() if os.name == "posix" and not _CALL_FRESH_LISTING.get() else None
+    )
     mtimes: list[int] = []
     seen: dict[str, int] = {}
     to_publish: dict[str, int] | None = None
@@ -2095,11 +2199,24 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
                 with _CALL_WALK_CACHE_LOCK:
                     hit = scope_mtimes.get(d)
             if hit is None:
+                st_obj: os.stat_result | None = None
                 try:
-                    st_mtime = os.stat(d).st_mtime_ns  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
+                    if dir_lstats is not None:
+                        lst = os.lstat(d)
+                        if (lst.st_mode & 0o170000) == 0o040000:
+                            st_obj = lst
+                            st_mtime = lst.st_mtime_ns
+                        else:
+                            st_mtime = os.stat(d).st_mtime_ns  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
+                    else:
+                        st_mtime = os.stat(d).st_mtime_ns  # ruff: ignore[os-stat] -- include-walk hot path, no Path per stat
                 except OSError:
                     st_mtime = 0
-                if st_mtime and is_racy_stat(st_mtime):
+                racy = bool(st_mtime) and is_racy_stat(st_mtime)
+                if st_obj is not None and dir_lstats is not None:
+                    with _CALL_WALK_CACHE_LOCK:
+                        dir_lstats[d] = (st_obj, racy)
+                if racy:
                     # Per-call unique marker (negative, so it cannot alias a
                     # real mtime): this key is never memoized, this call
                     # re-resolves.
@@ -2437,7 +2554,11 @@ def _resolve_include_paths_with_stats(
     if cached is not None and _include_closure_valid(cached[:5]):
         return cached[0], cached[1], cached[2]
     specs = pre_specs if pre_specs is not None else tuple(_iter_include_specs(source_content))
-    has_nonliteral = any(kind == "nonliteral" for kind, _ in specs)
+    has_nonliteral = False
+    for kind, _ in specs:
+        if kind == "nonliteral":
+            has_nonliteral = True
+            break
     scope_closure_cache = _CALL_CLOSURE_SPECS_CACHE.get()
     scope_specs_key = (specs, source_dir, include_dirs, check_msvc)
     if scope_closure_cache is not None and not has_nonliteral and not racy_key:
@@ -2568,8 +2689,8 @@ def _resolve_include_paths_with_stats(
         paths,
         fallback,
         observed,
-        tuple(dict.fromkeys(misses)),
-        tuple(dict.fromkeys(shadows)),
+        () if not misses else tuple(dict.fromkeys(misses)),
+        () if not shadows else tuple(dict.fromkeys(shadows)),
     )
     if not consistent:
         return paths, True, None
@@ -2586,27 +2707,7 @@ def _resolve_include_paths_with_stats(
     # ``_SimilarityChecker`` lock that then waited here.
     with _INCLUDE_CLOSURE_LOCK:
         existing = _include_closure_memo_get(key, prefix, racy_key)
-    if existing is not None and _include_closure_valid(existing[:5]):
-        return existing[0], existing[1], existing[2]
-    # No _include_closure_valid(closure) re-probe: the scan just proved the
-    # misses/shadows inline and bracketed every reached read
-    # (consistent=False on a move), and the search-dir identities above
-    # bracket membership changes during the scan(s). Re-running the proof
-    # here re-listed every search dir per TU (measured 82% of cold
-    # verify_cached). A race landing after the bracket is caught on the
-    # next lookup, which validates the memo entry before trusting it;
-    # this call returns the scan result either way.
-    with _INCLUDE_CLOSURE_LOCK:
-        peer = _include_closure_memo_get(key, prefix, racy_key)
-    if peer is not None and peer is not existing and _include_closure_valid(peer[:5]):
-        # A different peer published a still-valid entry while we scanned.
-        return peer[0], peer[1], peer[2]
-    with _INCLUDE_CLOSURE_LOCK:
-        current = _include_closure_memo_get(key, prefix, racy_key)
-        # Store when empty, or when the memo still holds the stale entry we
-        # already rejected (or the peer we just rejected). Leave a third
-        # peer's entry alone for the next lookup to validate.
-        if current is None or current is existing or current is peer:
+        if existing is None:
             _store_include_closure_locked(key, *closure)
             if not has_nonliteral and not racy_key:
                 if (
@@ -2615,6 +2716,28 @@ def _resolve_include_paths_with_stats(
                 ):
                     _INCLUDE_CLOSURE_BY_SPECS.pop(next(iter(_INCLUDE_CLOSURE_BY_SPECS)))
                 _INCLUDE_CLOSURE_BY_SPECS[specs_key] = key
+    if existing is not None:
+        if _include_closure_valid(existing[:5]):
+            return existing[0], existing[1], existing[2]
+        with _INCLUDE_CLOSURE_LOCK:
+            peer = _include_closure_memo_get(key, prefix, racy_key)
+        if peer is not None and peer is not existing and _include_closure_valid(peer[:5]):
+            # A different peer published a still-valid entry while we scanned.
+            return peer[0], peer[1], peer[2]
+        with _INCLUDE_CLOSURE_LOCK:
+            current = _include_closure_memo_get(key, prefix, racy_key)
+            # Store when empty, or when the memo still holds the stale entry we
+            # already rejected (or the peer we just rejected). Leave a third
+            # peer's entry alone for the next lookup to validate.
+            if current is None or current is existing or current is peer:
+                _store_include_closure_locked(key, *closure)
+                if not has_nonliteral and not racy_key:
+                    if (
+                        specs_key not in _INCLUDE_CLOSURE_BY_SPECS
+                        and len(_INCLUDE_CLOSURE_BY_SPECS) >= _INCLUDE_CLOSURE_BY_SPECS_MAX
+                    ):
+                        _INCLUDE_CLOSURE_BY_SPECS.pop(next(iter(_INCLUDE_CLOSURE_BY_SPECS)))
+                    _INCLUDE_CLOSURE_BY_SPECS[specs_key] = key
     if disk is not None and disk_key:
         with _INCLUDE_CLOSURE_DISK_LOCK:
             disk[1][disk_key] = closure
@@ -2662,13 +2785,16 @@ def _include_closure_cost(
     shadows: tuple[_ShadowProbe, ...],
 ) -> int:
     """Retained characters one closure entry costs: its source key, paths, probes."""
-    return (
-        len(key[0])
-        + (len(key[1]) if key[1] else 0)
-        + sum(len(d) for d in key[2])
-        + sum(len(p) for p in paths)
-        + sum(len(name) + sum(len(d) for d in dirs) for _mode, name, dirs in shadows)
-    )
+    total = len(key[0]) + (len(key[1]) if key[1] else 0)
+    for d in key[2]:
+        total += len(d)
+    for p in paths:
+        total += len(p)
+    for _mode, name, dirs in shadows:
+        total += len(name)
+        for d in dirs:
+            total += len(d)
+    return total
 
 
 def _store_include_closure_locked(
@@ -3029,13 +3155,37 @@ def _scan_include_closure_impl(
                     if current.is_relative_to(resolved):
                         current_root = i
                         break
-            path = _include_path(name)
+            is_simple_name = (
+                kind != "next"
+                and _find_in_dirs is _REAL_FIND_IN_DIRS
+                and lexical is None
+                and identities is None
+                and "/" not in name
+                and "\\" not in name
+                and name not in {".", ".."}
+            )
+            path: Path | None = None if is_simple_name else _include_path(name)
             for index, dirs in enumerate(searches):
                 escaped = False
                 spelling: list[tuple[str, str]] = []
                 earlier: list[Path] | None = [] if shadow is not None and kind != "next" else None
-                found = _find_in_dirs(path, dirs, lexical=spelling, earlier=earlier)
-                if found is None and (path.is_absolute() or ".." in path.parts):
+                if is_simple_name:
+                    parts_single = (name,)
+                    found = None
+                    for directory in dirs:
+                        found = _walk_include_path(directory, parts_single, lexical=spelling)
+                        if found is not None:
+                            break
+                        if earlier is not None:
+                            earlier.append(directory)
+                else:
+                    assert path is not None
+                    found = _find_in_dirs(path, dirs, lexical=spelling, earlier=earlier)
+                if (
+                    found is None
+                    and path is not None
+                    and (path.is_absolute() or ".." in path.parts)
+                ):
                     # `#include "../../game_types.h"`: _find_in_dirs refuses the
                     # traversal, so resolve it here or the header joins nothing
                     # and its edit never invalidates the entry.
@@ -3163,11 +3313,47 @@ def _scan_include_closure_impl(
                                 after.st_ino,
                                 after.st_ctime_ns,
                             ) != after_stat:
-                                raw = found.read_bytes()
+                                if os.name == "posix" and Path.read_bytes is _REAL_PATH_READ_BYTES:
+                                    fd = os.open(found_str, os.O_RDONLY)
+                                    try:
+                                        read_sz = before.st_size + 1
+                                        chunk = os.read(fd, read_sz)
+                                        if len(chunk) < read_sz:
+                                            raw = chunk
+                                        else:
+                                            chunks = [chunk]
+                                            while True:
+                                                more = os.read(fd, 65536)
+                                                if not more:
+                                                    break
+                                                chunks.append(more)
+                                            raw = b"".join(chunks)
+                                    finally:
+                                        os.close(fd)
+                                else:
+                                    raw = found.read_bytes()
                                 after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
                         else:
-                            raw = found.read_bytes()
-                            after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-scan hot path
+                            if os.name == "posix" and Path.read_bytes is _REAL_PATH_READ_BYTES:
+                                fd = os.open(found_str, os.O_RDONLY)
+                                try:
+                                    read_sz = before.st_size + 1
+                                    chunk = os.read(fd, read_sz)
+                                    if len(chunk) < read_sz:
+                                        raw = chunk
+                                    else:
+                                        chunks = [chunk]
+                                        while True:
+                                            more = os.read(fd, 65536)
+                                            if not more:
+                                                break
+                                            chunks.append(more)
+                                        raw = b"".join(chunks)
+                                finally:
+                                    os.close(fd)
+                            else:
+                                raw = found.read_bytes()
+                            after = os.stat(found_str)  # ruff: ignore[os-stat] -- include-walk hot path
                             if read_cache is not None:
                                 read_cache[found_str] = (
                                     before_stat_key,
@@ -3779,33 +3965,89 @@ def _header_dependency_hash_with_closure(
             if hit is not None:
                 return hit
     check_msvc = flags_style != "posix"
-    paths, fallback, observed = _resolve_include_paths_with_stats(
-        source_content, source_dir, inc_tuple, check_msvc=check_msvc, pre_specs=specs
-    )
-    if fallback:
-        return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
-    if not paths:
-        res_empty: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
-            _NO_DEPS_HASH,
-            (False, observed),
+    rp_token = _CALL_REALPATH_CACHE.set({}) if _CALL_REALPATH_CACHE.get() is None else None
+    dl_local: dict[str, tuple[os.stat_result, bool]] | None = _CALL_DIR_LSTATS.get()
+    dl_token = None
+    if dl_local is None:
+        dl_local = {}
+        dl_token = _CALL_DIR_LSTATS.set(dl_local)
+    try:
+        paths, fallback, observed = _resolve_include_paths_with_stats(
+            source_content, source_dir, inc_tuple, check_msvc=check_msvc, pre_specs=specs
         )
-        if dep_cache is not None and dep_key is not None:
-            with _CALL_WALK_CACHE_LOCK:
-                dep_cache[dep_key] = res_empty
-        return res_empty
-    stats = observed if observed is not None else _header_stats(paths)
-    ident = (
-        paths,
-        source_dir,
-        inc_tuple,
-        None if source_dir is None else _path_stat_id(source_dir),
-        tuple(_path_stat_id(directory) for directory in inc_tuple),
-        stats,
-    )
-    cached = _HEADER_DIGESTS.get(ident)
-    if cached is not None:
-        res_hit: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
-            cached,
+        if fallback:
+            return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
+        if not paths:
+            res_empty: tuple[
+                str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]
+            ] = (
+                _NO_DEPS_HASH,
+                (False, observed),
+            )
+            if dep_cache is not None and dep_key is not None:
+                with _CALL_WALK_CACHE_LOCK:
+                    dep_cache[dep_key] = res_empty
+            return res_empty
+        stats = observed if observed is not None else _header_stats(paths)
+        dir_stat_ids: dict[str, tuple[int, int, int, int]] = {}
+        src_stat_id: tuple[int, int, int, int] | None = None
+        if source_dir is not None:
+            lstat_entry = dl_local.get(source_dir)
+            if lstat_entry is not None:
+                lst = lstat_entry[0]
+                src_stat_id = (lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns)
+            else:
+                src_stat_id = _path_stat_id(source_dir)
+            dir_stat_ids[source_dir] = src_stat_id
+        inc_stat_ids_list: list[tuple[int, int, int, int]] = []
+        for directory in inc_tuple:
+            d_stat = dir_stat_ids.get(directory)
+            if d_stat is None:
+                lstat_entry = dl_local.get(directory)
+                if lstat_entry is not None:
+                    lst = lstat_entry[0]
+                    d_stat = (lst.st_mtime_ns, lst.st_size, lst.st_ino, lst.st_ctime_ns)
+                else:
+                    d_stat = _path_stat_id(directory)
+                dir_stat_ids[directory] = d_stat
+            inc_stat_ids_list.append(d_stat)
+        ident = (
+            paths,
+            source_dir,
+            inc_tuple,
+            src_stat_id,
+            tuple(inc_stat_ids_list),
+            stats,
+        )
+        cached = _HEADER_DIGESTS.get(ident)
+        if cached is not None:
+            res_hit: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
+                cached,
+                (False, stats),
+            )
+            if (
+                dep_cache is not None
+                and dep_key is not None
+                and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in stats)
+            ):
+                with _CALL_WALK_CACHE_LOCK:
+                    dep_cache[dep_key] = res_hit
+            return res_hit
+        # Reuse the digests just read for the identity: re-reading each header in
+        # _header_key_entries hashed the same bytes twice on every cache miss.
+        # The trailing-stat guard below still confirms nothing moved.
+        digest = _hash_header_entries(paths, stats, source_dir, include_dirs)
+        # A stat that moved while the digest was built belongs to the new file.
+        # Storing it under the old identity would replay the new digest after a
+        # restore of the old bytes. Skipped when the stats came from a closure
+        # validated moments earlier: re-hashing every header to confirm nothing
+        # moved costs a full read pass per digest miss for a window the
+        # validation already bracketed.
+        if observed is None and _header_digest_ident(paths, source_dir, inc_tuple) != ident:
+            return digest, (False, stats)
+        _HEADER_DIGESTS.put(ident, digest)
+        res_new: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
+            digest,
             (False, stats),
         )
         if (
@@ -3814,33 +4056,13 @@ def _header_dependency_hash_with_closure(
             and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in stats)
         ):
             with _CALL_WALK_CACHE_LOCK:
-                dep_cache[dep_key] = res_hit
-        return res_hit
-    # Reuse the digests just read for the identity: re-reading each header in
-    # _header_key_entries hashed the same bytes twice on every cache miss.
-    # The trailing-stat guard below still confirms nothing moved.
-    digest = _hash_header_entries(paths, stats, source_dir, include_dirs)
-    # A stat that moved while the digest was built belongs to the new file.
-    # Storing it under the old identity would replay the new digest after a
-    # restore of the old bytes. Skipped when the stats came from a closure
-    # validated moments earlier: re-hashing every header to confirm nothing
-    # moved costs a full read pass per digest miss for a window the
-    # validation already bracketed.
-    if observed is None and _header_digest_ident(paths, source_dir, inc_tuple) != ident:
-        return digest, (False, stats)
-    _HEADER_DIGESTS.put(ident, digest)
-    res_new: tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]] = (
-        digest,
-        (False, stats),
-    )
-    if (
-        dep_cache is not None
-        and dep_key is not None
-        and all(obs[0] >= 0 and not is_racy_stat(max(obs[0], obs[3])) for obs in stats)
-    ):
-        with _CALL_WALK_CACHE_LOCK:
-            dep_cache[dep_key] = res_new
-    return res_new
+                dep_cache[dep_key] = res_new
+        return res_new
+    finally:
+        if dl_token is not None:
+            _CALL_DIR_LSTATS.reset(dl_token)
+        if rp_token is not None:
+            _CALL_REALPATH_CACHE.reset(rp_token)
 
 
 def _forced_include_fingerprint_with_closure(

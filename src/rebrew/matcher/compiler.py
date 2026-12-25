@@ -22,7 +22,7 @@ lazy import subprocess
 lazy import tempfile
 lazy import time
 lazy import warnings
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from typing import Any, cast
 
@@ -109,6 +109,52 @@ _DEFAULT_SYMBOL_SIZE = 1000
 
 # Warn when flag sweep produces more than this many combinations
 _MAX_SWEEP_COMBOS = 100_000
+MAX_DEFINE_MATRIX_SIZE = 6
+
+
+def parse_define_matrix(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """Parse and validate macro names for ``--define-matrix`` (max 6 unique defines).
+
+    Accepts a comma-separated string or a sequence of macro names (with or
+    without a leading ``-D``/``/D`` prefix) and preserves input order.
+    """
+    if not raw:
+        return []
+    parts = raw.split(",") if isinstance(raw, str) else list(raw)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for part in parts:
+        token = str(part).strip()
+        if not token:
+            continue
+        cleaned = token[2:] if token.startswith(("-D", "/D")) else token
+        if not cleaned or any(ch.isspace() for ch in cleaned):
+            raise ValueError(f"Invalid macro name in --define-matrix: {token!r}")
+        if cleaned not in seen:
+            seen.add(cleaned)
+            unique.append(cleaned)
+    if len(unique) > MAX_DEFINE_MATRIX_SIZE:
+        raise ValueError(
+            f"--define-matrix supports at most {MAX_DEFINE_MATRIX_SIZE} defines "
+            f"({1 << MAX_DEFINE_MATRIX_SIZE} subsets), got {len(unique)}"
+        )
+    return unique
+
+
+def expand_define_matrix(
+    defines: str | list[str] | tuple[str, ...] | None, *, posix_style: bool = True
+) -> list[str]:
+    """Return all ``2^N`` ``-D`` (or ``/D``) subset flag strings for *defines*."""
+    names = parse_define_matrix(defines)
+    if not names:
+        return [""]
+    prefix = "-D" if posix_style else "/D"
+    prefixed = [f"{prefix}{name}" for name in names]
+    subsets: list[str] = []
+    for r in range(len(prefixed) + 1):
+        subsets.extend(" ".join(combo) for combo in itertools.combinations(prefixed, r))
+    return subsets
+
 
 # Pre-compiled regex for MAP file symbol parsing
 _MAP_SYM_RE = re.compile(r"^\s*\d+:[0-9a-fA-F]+\s+\S+\s+([0-9a-fA-F]+)", re.MULTILINE)
@@ -470,7 +516,7 @@ def _flags_to_axes(flags: Flags, tier_ids: list[str] | None = None) -> list[list
 
 def _flag_combo_string(combo: tuple[str, ...] | list[str]) -> str:
     """Join non-empty axis choices the way a compiler command line expects."""
-    return " ".join(flag for flag in combo if flag)
+    return " ".join([flag for flag in combo if flag])
 
 
 def _product_combo_at(axes: list[list[str]], index: int) -> list[str]:
@@ -492,9 +538,20 @@ def _product_combo_at(axes: list[list[str]], index: int) -> list[str]:
 
 def _sample_flag_product_strings(axes: list[list[str]], step: int, total: int) -> set[str]:
     """Every *step*-th product combo via mixed-radix indexing (no odometer walk)."""
+    rev_axes = tuple((axis, len(axis)) for axis in reversed(axes))
     combos: set[str] = set()
+    add = combos.add
     for index in range(0, total, step):
-        combos.add(_flag_combo_string(_product_combo_at(axes, index)))
+        remaining = index
+        parts: list[str] = []
+        append = parts.append
+        for axis, axis_len in rev_axes:
+            remaining, choice = divmod(remaining, axis_len)
+            flag = axis[choice]
+            if flag:
+                append(flag)
+        parts.reverse()
+        add(" ".join(parts))
     return combos
 
 
@@ -695,6 +752,34 @@ def generate_flag_combinations(
         combos = {_flag_combo_string(combo) for combo in itertools.product(*axes)}
 
     return sorted(combos)
+
+
+def count_flag_combinations(
+    tier: str = "targeted",
+    *,
+    profile: str = "",
+) -> int:
+    """Return the exact ceiling count of :func:`generate_flag_combinations` without materializing strings."""
+    flags_map, tiers_map = _flag_set_snapshot()
+    flags = flags_map.get(profile)
+    if flags is None:
+        flags, default_tiers = _default_flag_set(profile)
+    else:
+        default_tiers = MSVC_SWEEP_TIERS
+    tiers = tiers_map.get(profile, default_tiers)
+    if tier not in tiers:
+        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {list(tiers)}")
+    axes = _flags_to_axes(flags, tiers[tier])
+    total = math.prod(len(a) for a in axes)
+    if total <= _MAX_SWEEP_COMBOS:
+        return total
+    step = max(1, -(-total // _MAX_SWEEP_COMBOS))
+    axis_lcm = 1
+    for _axis in axes:
+        axis_lcm = axis_lcm * len(_axis) // math.gcd(axis_lcm, len(_axis))
+    while math.gcd(step, axis_lcm) != 1:
+        step += 1
+    return ((total - 1) // step) + 1
 
 
 # ---------------------------------------------------------------------------
@@ -1579,6 +1664,7 @@ def flag_sweep(
     section_va: int | None = None,
     name_to_va: dict[str, int] | None = None,
     iat_region: frozenset[int] | None = None,
+    define_matrix: str | list[str] | tuple[str, ...] | None = None,
 ) -> list[tuple[float, str]]:
     """Sweep compiler flags to find the best match.
 
@@ -1616,6 +1702,8 @@ def flag_sweep(
         name_to_va: Optional prebuilt symbol catalog mapping symbol names to VAs
             (avoids rebuilding the reversed-tree catalog per stub in batch sweeps).
         iat_region: Optional prebuilt IAT VA set paired with *name_to_va*.
+        define_matrix: Optional comma-separated macro names (or sequence) to
+            expand into all ``2^N`` ``-D``/``/D`` subsets combined with *tier*.
 
     """
     from concurrent.futures import FIRST_COMPLETED, wait
@@ -1623,22 +1711,34 @@ def flag_sweep(
     from .scoring import precompute_target, score_candidate
 
     now = clock if clock is not None else time.monotonic
+    use_posix = bool(posix_style or profile_flags_style(profile) == "posix")
 
-    if (
-        posix_style or profile_flags_style(profile) == "posix"
-    ) and profile not in _flag_set_snapshot()[1]:
-        # The sweep needs a flag database for the profile.  A posix profile
-        # WITHOUT one (a plugin toolchain that declared no flag sets) would
-        # sweep the generic GCC fallback: likely invalid for the compiler, so
-        # refuse loudly instead of silently wasting compiles.
-        raise ValueError(
-            f"flag sweep: profile {profile!r} uses posix-style flags but has no "
-            "registered flag set (rebrew.flag_sets). Use rebrew match run for GA; "
-            "rebrew match flags requires a registered flag set for this profile"
-        )
+    if use_posix and profile not in _flag_set_snapshot()[1]:
+        from rebrew.compiler.toolchain import TOOLCHAINS
 
-    combos = generate_flag_combinations(tier=tier, profile=profile)
-    log.info("Sweeping %d flag combinations (tier=%s)...", len(combos), tier)
+        spec = TOOLCHAINS.get(profile)
+        binary_base = Path(getattr(spec, "binary", "") or "").name.lower() if spec else ""
+        is_gcc_family = binary_base.endswith(("gcc", "g++", "clang", "clang++"))
+        if not is_gcc_family:
+            # The sweep needs a flag database for the profile.  A posix profile
+            # WITHOUT one (a plugin toolchain that declared no flag sets) would
+            # sweep the generic GCC fallback: likely invalid for the compiler, so
+            # refuse loudly instead of silently wasting compiles.
+            raise ValueError(
+                f"flag sweep: profile {profile!r} uses posix-style flags but has no "
+                "registered flag set (rebrew.flag_sets). Use rebrew match run for GA; "
+                "rebrew match flags requires a registered flag set for this profile"
+            )
+
+    base_combos = generate_flag_combinations(tier=tier, profile=profile)
+    define_subsets = expand_define_matrix(define_matrix, posix_style=use_posix)
+    total_combos = len(base_combos) * len(define_subsets)
+    combos: list[str] | Generator[str]
+    if len(define_subsets) > 1:
+        combos = (f"{df} {fl}".strip() for df in define_subsets for fl in base_combos)
+    else:
+        combos = base_combos
+    log.info("Sweeping %d flag combinations (tier=%s)...", total_combos, tier)
 
     # CLI -j bypasses config's positive_int validation (`match flags -j 0`), and
     # ThreadPoolExecutor(max_workers=0) raises ValueError: clamp to 1 (same
@@ -1758,7 +1858,7 @@ def flag_sweep(
         # different prefix at every -j. Per-submission checks make the
         # admitted prefix a pure function of the readings in submission
         # order, identical at any n_jobs.
-        for _ in range(min(n_jobs, len(combos))):
+        for _ in range(min(n_jobs, total_combos)):
             if deadline is not None and now() >= deadline:
                 break
             flags = next(combo_iter)
@@ -1803,12 +1903,12 @@ def flag_sweep(
     # best score is the best of what ran, not of the tier. Say so at WARNING
     # with both counts, so the verdict cannot be read as a whole-tier
     # "no exact flags" (the empty case already refuses downstream).
-    if submitted < len(combos):
+    if submitted < total_combos:
         log.warning(
             "Flag sweep truncated by deadline: scored %d of %d combinations (tier=%s); "
             "best score covers the submitted prefix only",
             submitted,
-            len(combos),
+            total_combos,
             tier,
         )
 

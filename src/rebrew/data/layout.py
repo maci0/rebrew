@@ -613,6 +613,7 @@ def owner_of(
     names: list[str],
     files: list[Path],
     references: list[tuple[Path, dict[str, int]]] | None = None,
+    texts: Sequence[tuple[Path, str]] | None = None,
 ) -> Path | None:
     """The most-referencing file over *names* (None when nothing references them).
 
@@ -620,7 +621,8 @@ def owner_of(
     when every name is one word (``\\w+``): that count matches ``\\bname\\b``,
     including a name that is a prefix of another.  A repeated name is counted
     once, as in the alternation.  Any other name (a ``$`` in the symbol) falls
-    back to a fresh scan so the match is unchanged.
+    back to a fresh scan so the match is unchanged.  *texts* reuses already-read
+    ``(path, text)`` pairs on that fallback path.
     """
     if not names:
         return None
@@ -629,7 +631,7 @@ def owner_of(
     # One alternation instead of N separate compiles × findall passes.
     pat = _owner_pat(tuple(names))
     counts: dict[Path, int] = defaultdict(int)
-    for f, t in _read_sources_or_fail(files):
+    for f, t in texts if texts is not None else _read_sources_or_fail(files):
         n = len(pat.findall(t))
         if n:
             counts[f] = n
@@ -1269,7 +1271,7 @@ def fill_data(
     for addr, name, size in [*by_addr, (section_end, "", 0)]:
         if addr > start and (addr - start > 0x40 if previous else addr < raw_end):
             neighbors = [item for item in (previous, name) if item]
-            owner = owner_of(neighbors, files, references)
+            owner = owner_of(neighbors, files, references, texts=texts)
             if owner is not None:
                 raw_stop = min(addr, raw_end)
                 if not bss_only and raw_stop > start:
@@ -1898,7 +1900,8 @@ def own_data_globals(
     # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
     # per scanned file (scan_files already resolved the shared-tree subset).
     files = [f for f in scan_files(src_dir, shared_dir) if resolved_path(f) != stub_resolved]
-    references = reference_counts(files, root=src_dir)
+    texts = _read_sources_or_fail(files)
+    references = reference_counts(files, texts, root=src_dir)
     by_addr = sorted(toml.items(), key=lambda kv: kv[1])
     toml_next: dict[str, int] = {
         by_addr[i][0]: (by_addr[i + 1][1] if i + 1 < len(by_addr) else raw_end)
@@ -1974,7 +1977,7 @@ def own_data_globals(
                 skipped.append(name)  # non-finite float bytes; no C89 literal exists
                 continue
             is_array = True
-        owner = owner_of([name], files, references)
+        owner = owner_of([name], files, references, texts=texts)
         if owner is None:
             skipped.append(name)
             continue
@@ -2513,6 +2516,28 @@ def built_data_va(dll: Path) -> int:
     if section is None:
         raise ValueError("no .data section in the built binary")
     return section.va
+
+
+def built_data_vas_from_map(built: Path, link_map: Path) -> list[tuple[str, str, int]]:
+    """``(object, C name, VA)`` of each data symbol the map places in *built*'s .data.
+
+    A name that the map gives several addresses (a static in more than one
+    object) is left out: the metadata does not say which one a row means.
+    """
+    from rebrew.data.ownership import cached_parse_link_map
+
+    section = load_binary(built).initialized_data_section()
+    if section is None:
+        raise ValueError("no .data section in the built binary")
+    rows = [
+        (row.object or row.member, c_name_from_symbol(row.name), row.va)
+        for row in cached_parse_link_map(link_map, image=built)[0]
+        if not row.is_function and section.va <= row.va < section.va + section.size
+    ]
+    addresses: dict[str, set[int]] = {}
+    for _obj, name, va in rows:
+        addresses.setdefault(name, set()).add(va)
+    return [row for row in rows if len(addresses[row[1]]) == 1]
 
 
 def built_text_va(dll: Path) -> int:

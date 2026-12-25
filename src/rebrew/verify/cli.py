@@ -59,6 +59,7 @@ from rebrew.cli import (
     DIR_HELP,
     EXIT_ERROR,
     EXIT_MISMATCH,
+    GRADED_HELP,
     JOBS_HELP,
     MODULE_HELP,
     NO_CACHE_HELP,
@@ -1006,6 +1007,11 @@ def main(
             "its instruction-level comparison (as rebrew test --instructions)"
         ),
     ),
+    graded: bool = typer.Option(
+        False,
+        "--graded",
+        help=GRADED_HELP,
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
@@ -1017,6 +1023,9 @@ def main(
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)
+    graded = option_default(graded, False)
+    if graded and not option_default(json_output, False):
+        error_exit("--graded requires --json", json_mode=False, code=EXIT_ERROR)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
     all_targets = option_default(all_targets, False)
@@ -1102,6 +1111,7 @@ def main(
             "context": context,
             "experimental_unshare": experimental_unshare,
             "instructions": instructions,
+            "graded": graded,
             "json_output": json_output,
             "target": target,
             "all_targets": False,
@@ -1447,7 +1457,8 @@ def main(
             for row in data_report["results"]:
                 module, va, status = row["module"], int(row["va"], 16), row["status"]
                 entry = entries.get((module, va))
-                if entry is not None and status != DATA_STATUS_UNCHECKED:
+                # A row with a reason was measured: it replaces a verdict from before.
+                if entry is not None and (status != DATA_STATUS_UNCHECKED or "reason" in row):
                     status_updates.append(
                         {
                             "module": module,
@@ -1513,8 +1524,8 @@ def main(
             if data_report["not_comparable"]:
                 console.print(
                     f"  [dim]{data_report['not_comparable']} symbol(s) not comparable: no file bytes "
-                    f"(zero-fill tail) or outside {'.data/.rdata'} — a zero above bounds only what "
-                    f"was compared[/dim]"
+                    f"(zero-fill tail), outside {'.data/.rdata'}, or not in the link map of an image with "
+                    f"displaced data. A zero above bounds only what was compared[/dim]"
                 )
             for m in data_report["mismatched"][:_DISPLAY_ROWS_MAX]:
                 console.print(
@@ -1703,6 +1714,7 @@ def main(
                 no_promote=no_promote,
                 context=compile_context,
                 instructions=instructions,
+                graded=graded,
                 defer_status=linked_write,
             )
     else:
@@ -1859,6 +1871,7 @@ def run_batch(
     no_promote: bool = False,
     context: CompileContext | None = None,
     instructions: bool = False,
+    graded: bool = False,
     defer_status: bool = False,
 ) -> BatchResult:
     """Prepare, scope and verify a batch, then synchronize STATUS.
@@ -1868,9 +1881,11 @@ def run_batch(
     report + baseline + gate).  *full* ignores saved verification verdicts
     (``--no-cache``); the compile-object cache may still be reused.
     *no_promote* (test's measure-only mode) previews STATUS writes while the
-    results still compute. *defer_status* leaves the STATUS sync to the caller
+    results still compute. *graded* adds the graded scores to each row, which
+    saved verdicts do not hold, so it implies *full*. *defer_status* leaves the STATUS sync to the caller
     (``BatchResult.deferred``), so a later linked promotion writes one verdict.
     """
+    full = full or graded
     single_only_files: set[str] | None = None
     if batch_file and not origin_filter and not batch_dir:
         bf_path = Path(batch_file)
@@ -1947,6 +1962,7 @@ def run_batch(
             context,
             name_to_va=name_to_va,
             instructions=instructions,
+            graded=graded,
         )
     else:
         v_passed, v_failed, v_fail_details, v_results, deferred = 0, 0, [], [], []
@@ -2957,7 +2973,15 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
 
 
 def _recompile_keeps_verdict(
-    cfg: ProjectConfig, entry: SourceBinding, status: str, context: CompileContext | None
+    cfg: ProjectConfig,
+    entry: SourceBinding,
+    status: str,
+    context: CompileContext | None,
+    *,
+    fp: Any = None,
+    compiler_hash: str | None = None,
+    context_hash: str | None = None,
+    roots: Any = None,
 ) -> bool:
     """Whether recompiling *entry* would report its cached non-EXACT *status* again.
 
@@ -2971,9 +2995,48 @@ def _recompile_keeps_verdict(
         return True
     from rebrew.buildsys.linked_exact import linked_exact_holds
     from rebrew.formats.binary_loader import extract_raw_bytes
-    from rebrew.verify.hash import comparison_inputs
+    from rebrew.verify.hash import (
+        DEFAULT_TOOLCHAIN,
+        comparison_inputs,
+        compiler_config_hash,
+    )
 
-    source = contained_path(source_roots(cfg), entry.filepath)
+    ctx_hash = (
+        context_hash
+        if context_hash is not None
+        else (context.sha256 if context is not None else "")
+    )
+    if fp is not None:
+        import hashlib
+
+        target_bytes = extract_raw_bytes(cfg.target_binary, entry.va, entry.size)
+        if not target_bytes or len(target_bytes) != entry.size:
+            return False
+        try:
+            comp_hash = compiler_hash if compiler_hash is not None else compiler_config_hash(cfg)
+            measured: dict[str, str] | None = {
+                "source_hash": fp.source_hash,
+                "reference_hash": hashlib.sha256(target_bytes).hexdigest(),
+                "reference_size": str(len(target_bytes)),
+                "headers_hash": fp.headers_fp,
+                "compiler_hash": comp_hash,
+                "toolchain": fp.toolchain or DEFAULT_TOOLCHAIN,
+                "cflags": fp.cflags,
+                "module": entry.module,
+                "va": f"0x{entry.va:x}",
+                "context_hash": ctx_hash,
+                "defines": fp.defines,
+            }
+            measured["input_hash"] = hashlib.sha256(
+                json.dumps(measured, sort_keys=True, ensure_ascii=True).encode()
+            ).hexdigest()
+        except OSError, AttributeError, TypeError, ValueError:
+            measured = None
+        return (
+            measured is not None and linked_exact_holds(cfg, entry.verification, measured) is None
+        )
+
+    source = contained_path(roots if roots is not None else source_roots(cfg), entry.filepath)
     if source is None:
         return False
     toolchain, cflags = resolve_compile_overrides_cached(
@@ -2990,7 +3053,7 @@ def _recompile_keeps_verdict(
         cflags=cflags,
         module=entry.module,
         va=entry.va,
-        context_hash=context.sha256 if context is not None else "",
+        context_hash=ctx_hash,
     )
     return measured is not None and linked_exact_holds(cfg, entry.verification, measured) is None
 
@@ -3340,7 +3403,16 @@ def _prepare_entries(
             if verification.get("linked_image_hash") and not (
                 linked_image_current(cfg, verification)
                 if cached_entry.status == "EXACT"
-                else _recompile_keeps_verdict(cfg, entry, cached_entry.status, context)
+                else _recompile_keeps_verdict(
+                    cfg,
+                    entry,
+                    cached_entry.status,
+                    context,
+                    fp=fp,
+                    compiler_hash=snapshot_compiler_hash,
+                    context_hash=expected_context_hash or "",
+                    roots=roots,
+                )
             ):
                 continue
 
@@ -3452,6 +3524,7 @@ def run_verification(
     context: CompileContext | None = None,
     name_to_va: dict[str, int] | None = None,
     instructions: bool = False,
+    graded: bool = False,
 ) -> tuple[
     int,
     int,
@@ -3548,6 +3621,8 @@ def run_verification(
 
             with batch_override_scope():
                 roots = source_roots(cfg)
+                inputs_by_tu: dict[tuple[Path, str, str], dict[str, str] | None] = {}
+                ctx_hash = context.sha256 if context is not None else ""
                 for entry in entries_to_verify:
                     source = contained_path(roots, entry.filepath)
                     if source is None:
@@ -3555,16 +3630,27 @@ def run_verification(
                     toolchain, flags = resolve_compile_overrides_cached(
                         cfg, source.parent, entry.toolchain, entry.cflags, entry.module
                     )
-                    entry.comparison_inputs = comparison_inputs(
-                        cfg,
-                        source,
-                        b"",
-                        toolchain=toolchain,
-                        cflags=flags,
-                        module=entry.module,
-                        va=entry.va,
-                        context_hash=context.sha256 if context is not None else "",
-                    )
+                    tu_key = (source, toolchain or "", flags)
+                    if tu_key not in inputs_by_tu:
+                        inputs_by_tu[tu_key] = comparison_inputs(
+                            cfg,
+                            source,
+                            b"",
+                            toolchain=toolchain,
+                            cflags=flags,
+                            module=entry.module,
+                            va=entry.va,
+                            context_hash=ctx_hash,
+                        )
+                    base_inputs = inputs_by_tu[tu_key]
+                    if base_inputs is not None:
+                        entry.comparison_inputs = {
+                            **base_inputs,
+                            "module": entry.module,
+                            "va": f"0x{entry.va:x}",
+                        }
+                    else:
+                        entry.comparison_inputs = None
 
             # The batch run is the long silent stretch before the Verifying
             # bar opens below; name the phase so a TTY user is not staring at
@@ -3716,6 +3802,13 @@ def run_verification(
                             if result.instructions is not None:
                                 # --instructions' comparison; never cached either.
                                 row["instructions"] = result.instructions
+                            if graded and result.graded_similarity is not None:
+                                # Never cached: the cache writers keep RESULT_FIELDS only.
+                                alignment = result.alignment or {}
+                                row["graded_similarity"] = result.graded_similarity
+                                row["graded"] = result.graded
+                                for key in ("target_instructions", "candidate_instructions"):
+                                    row[key] = alignment.get(key)
                             if result.error is not None:
                                 # The structured backend failure; the cache writers
                                 # skip a row that carries one.

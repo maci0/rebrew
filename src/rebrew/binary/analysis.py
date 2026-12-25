@@ -274,6 +274,50 @@ def capstone_for(info: BinaryInfo | None = None, *, detail: bool = True) -> Any:
     return md
 
 
+def cs_iter_state() -> tuple[Any, ...] | None:
+    """Return per-thread reusable ``cs_disasm_iter`` buffers, or ``None``.
+
+    Callers pass any Capstone handle's ``csh`` (from ``capstone_for`` or
+    ``capstone_handle``) into ``disasm_iter(csh, c_code_ref, c_size_ref,
+    c_addr_ref, insn_ref)`` for single-instruction decode loops without paying
+    ``disasm_lite``'s per-call ``cs_malloc``/``cs_free``, ``ctypes.POINTER``
+    factory, ``memoryview`` wrapper, and generator frame overhead.
+    """
+    state: Any = getattr(_capstone_tls, "iter_state", False)
+    if state is not False:
+        return state
+    try:
+        import ctypes
+
+        cs_lib = getattr(capstone, "_cs", None)
+        cs_insn_cls = getattr(capstone, "_cs_insn", None)
+        disasm_iter = getattr(cs_lib, "cs_disasm_iter", None) if cs_lib is not None else None
+    except ImportError:
+        disasm_iter = None
+        cs_insn_cls = None
+    if disasm_iter is None or cs_insn_cls is None:
+        _capstone_tls.iter_state = None
+        return None
+    insn = cs_insn_cls()
+    insn_ref = ctypes.byref(insn)
+    c_code = ctypes.c_char_p()
+    c_size = ctypes.c_size_t()
+    c_addr = ctypes.c_uint64()
+    state = (
+        disasm_iter,
+        c_code,
+        c_size,
+        c_addr,
+        ctypes.byref(c_code),
+        ctypes.byref(c_size),
+        ctypes.byref(c_addr),
+        insn,
+        insn_ref,
+    )
+    _capstone_tls.iter_state = state
+    return state
+
+
 # ``capstone_handle`` is re-exported from ``rebrew.formats.binary_loader``:
 # one per-thread table serves every layer, so each distinct handle is
 # constructed once per thread instead of once per layer (see the owner).
@@ -449,6 +493,11 @@ class _OperandCarrier(Protocol):
     op_str: str
 
 
+@lru_cache(maxsize=2048)
+def _normalize_op_str(op_str: str) -> str:
+    return _REGISTER_RE.sub("R", op_str)
+
+
 def normalized_operands(insn: _OperandCarrier) -> str:
     """Operand string with register names stripped — detects register-alloc churn.
 
@@ -460,7 +509,7 @@ def normalized_operands(insn: _OperandCarrier) -> str:
     instruction-level matcher should normalise registers the same way rather
     than growing a second rule.
     """
-    return _REGISTER_RE.sub("R", insn.op_str)
+    return _normalize_op_str(insn.op_str)
 
 
 #: Direct calls whose target operand is an immediate address.  x86 uses
@@ -1613,7 +1662,7 @@ class _RegisterImportCalls:
         ends: list[int],
     ) -> None:
         self._md = md
-        self._raw = raw
+        self._raw_view = memoryview(raw)
         self._base = base_va
         self._end = base_va + len(raw)
         self._slots = slots
@@ -1780,7 +1829,7 @@ class _RegisterImportCalls:
             return cached
         va = self._vas[index]
         offset = va - self._base
-        code = self._raw[offset : offset + X86_MAX_INSN_BYTES]
+        code = self._raw_view[offset : offset + X86_MAX_INSN_BYTES]
         insn = next(self._md.disasm(code, va, count=1), None)
         effect = (0, 0, _ALL_GPRS)
         if insn is not None and insn.mnemonic != "db" and not insn.group(capstone.CS_GRP_INT):

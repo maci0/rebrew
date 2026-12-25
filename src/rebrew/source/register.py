@@ -31,7 +31,8 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew source register\n\n"
         "  rebrew source register src/shared/net.c src/shared/ui.c --dry-run\n\n"
-        '  rebrew source register src/link_shims.c --support "native link layout"'
+        '  rebrew source register src/link_shims.c --support "native link layout"\n\n'
+        "  rebrew orphans drop src/link_shims.c --support  # Delete the reason again"
     ),
 )
 

@@ -755,14 +755,6 @@ def _change(
                 )
             anchor_line = source_lines[active[0] - 1]
             if anchor_line not in replacement_lines:
-                # CL 6 can write a #line number that goes backwards, so the mapped line may
-                # not be a definition. The definition's own text then has to single one out.
-                original = text.split("\n")
-                wanted = expanded.split("\n")[active[0] - 1].split()
-                same = [n for n in replacement_lines if original[n - 1].split() == wanted]
-                if len(same) == 1:
-                    anchor_line = same[0]
-            if anchor_line not in replacement_lines:
                 raise ValueError(f"cannot locate the target's definition of {name!r} in {source}")
             selection_digest = hashlib.sha256(
                 expanded.encode("utf-8", errors="surrogateescape")
@@ -784,23 +776,41 @@ def _change(
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
-            mod_key_cache: dict[str, str] = {}
+            symbol_index: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] | None = (
+                _batch_cache.get("symbol_index") if _batch_cache is not None else None
+            )
+            if symbol_index is None:
+                symbol_index = {}
+                mod_key_cache: dict[str, str] = {}
+                for (other_module, other_va), other in load_metadata(
+                    metadata_dir, deepcopy=False, slim=True
+                ).items():
+                    if not other.get("file"):
+                        continue
+                    other_sym = other.get("symbol")
+                    if not isinstance(other_sym, str):
+                        continue
+                    if other_module == module:
+                        other_key = module_key
+                    else:
+                        other_key = mod_key_cache.get(other_module)
+                        if other_key is None:
+                            other_key = mod_key_cache[other_module] = preset_module_key(
+                                other_module
+                            )
+                    symbol_index.setdefault((other_key, other_sym), []).append(
+                        (other_module, other_va, other)
+                    )
+                if _batch_cache is not None:
+                    _batch_cache["symbol_index"] = symbol_index
             # Several rows often share one TU; read and parse each conflicting
             # path once instead of once per matching metadata row.
             other_texts: dict[Path, str] = {}
             other_parsed: dict[Path, ParsedSource] = {}
-            for (other_module, other_va), other in load_metadata(
-                metadata_dir, deepcopy=False, slim=True
-            ).items():
+            for other_module, other_va, other in symbol_index.get(
+                (module_key, identity["symbol"]), ()
+            ):
                 if other_va == va:
-                    continue
-                if other_module != module:
-                    other_key = mod_key_cache.get(other_module)
-                    if other_key is None:
-                        other_key = mod_key_cache[other_module] = preset_module_key(other_module)
-                    if other_key != module_key:
-                        continue
-                if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue
                 other_root = cfg.root if other.get("kind") == "LIBRARY" else metadata_dir
                 other_path = _resolve_cached(other_root / other["file"])
@@ -1041,6 +1051,24 @@ def _change(
                 )
     else:
         result = _apply_binding(exp_digest=preview["input_digest"], exp_inputs=inputs)
+    if not dry_run and _batch_cache is not None and "symbol_index" in _batch_cache:
+        if counterpart_va is not None:
+            _batch_cache.pop("symbol_index", None)
+        else:
+            sym_index = _batch_cache["symbol_index"]
+            old_sym = current.get("symbol")
+            if isinstance(old_sym, str):
+                bucket = sym_index.get((module_key, old_sym))
+                if bucket is not None:
+                    sym_index[module_key, old_sym] = [
+                        entry for entry in bucket if not (entry[0] == module and entry[1] == va)
+                    ]
+            if identity is not None and identity.get("file"):
+                new_sym = identity.get("symbol")
+                if isinstance(new_sym, str):
+                    sym_index.setdefault((module_key, new_sym), []).append(
+                        (module, va, dict(identity))
+                    )
     return {
         **result,
         "input_digest": digest,
@@ -1228,6 +1256,7 @@ def rebind_batch(
         )
 
         preview_cache: dict[str, Any] = {}
+        apply_cache: dict[str, Any] = {}
 
         def _run_op(op: _Operation, *, preview_only: bool) -> dict[str, Any]:
             return _change(
@@ -1237,7 +1266,7 @@ def rebind_batch(
                 counterpart_va=None,
                 dry_run=preview_only,
                 expected_digest=None,
-                _batch_cache=preview_cache if preview_only else None,
+                _batch_cache=preview_cache if preview_only else apply_cache,
             )
 
         with lock:
@@ -1257,6 +1286,14 @@ def rebind_batch(
                 raise ValueError("binding review inputs changed; review a new preview")
             items = previews
             if apply:
+                # Rebind holds metadata_write_lock and does not touch the binary
+                # or rename/remove files; reuse safe caches from the preview pass.
+                if "binary_pin" in preview_cache:
+                    apply_cache["binary_pin"] = preview_cache["binary_pin"]
+                if "resolved_by_path" in preview_cache:
+                    apply_cache["resolved_by_path"] = preview_cache["resolved_by_path"]
+                if "symbol_index" in preview_cache:
+                    apply_cache["symbol_index"] = preview_cache["symbol_index"]
                 items = []
                 for operation in operations:
                     try:
