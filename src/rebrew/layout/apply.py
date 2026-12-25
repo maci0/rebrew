@@ -35,6 +35,7 @@ from rebrew.layout.merge import (
     UnitMerge,
     declaration,
     external,
+    is_code,
 )
 from rebrew.layout.native import BSS, COMMON
 from rebrew.layout.objects import Externals, externals
@@ -99,6 +100,8 @@ _DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*\n", re.MULTILINE)
 _EMPTY_CONDITION = re.compile(
     rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b[^\n]*\n\s*#[ \t]*endif\b[^\n]*\n", re.MULTILINE
 )
+#: Kinds of C items that put nothing into an object.
+_INERT = frozenset({"include", "proto", "extern", "type", "define", "undef", "comment", "pragma"})
 #: Edits that need a new text of the unit.
 _REWRITES = frozenset({"merge", "move", "define", "class", "order"})
 
@@ -396,6 +399,7 @@ class Applier:
                 data=data,
                 staying=dict.fromkeys(staying, frozenset(self.configs) - self._planned),
                 shared=frozenset(shared),
+                outside=frozenset(self.configs) - self._planned,
             )
             self._merged[key] = (merge.run(), list(merge.notes), merge.lost)
         return self._merged[key]
@@ -586,9 +590,10 @@ class Applier:
         if known and known <= functions:
             return None
         gone = self._gone(functions, variables)
-        left = {(item.kind, item.name) for item in self.reader.items(path)} - gone
         if not self._staying(path, variables) and not any(
-            kind not in {"include", "proto", "extern"} for kind, _name in left
+            (item.kind, item.name) not in gone
+            for item in self.reader.items(path)
+            if item.kind not in _INERT or is_code(item)
         ):
             return None
         return self._without(path, functions, variables)

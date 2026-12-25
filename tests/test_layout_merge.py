@@ -36,6 +36,7 @@ def merge(
     data: Mapping[str, frozenset[str]] | None = None,
     staying: Mapping[str, frozenset[str]] | None = None,
     shared: frozenset[str] = frozenset(),
+    outside: frozenset[str] = frozenset(),
 ) -> tuple[str, UnitMerge]:
     """Merge *files*; *order* names ``(function, file)`` or ``(function, file, targets)``.
 
@@ -62,6 +63,7 @@ def merge(
         data=data,
         staying=staying,
         shared=shared,
+        outside=outside,
     )
     return result.run(), result
 
@@ -327,6 +329,28 @@ class TestVariables:
         text, _ = merge(tmp_path, files, [("one", "src/a.c")], variables=[moved])
         assert "int count = 7;" in text
         assert "rest" not in text
+
+    def ordered(self, root: Path, *names: str, **options: Any) -> list[str]:
+        """Variables of a unit in order; the plan places *names*."""
+        source = "#ifdef BETA\nint first = 1;\n#endif\nint count = 7;\nint total = 0;\nint last = 2;\n"
+        source += "\nint one(void)\n{\n\treturn count;\n}\n"
+        variables = [Definition(name, ".bss") for name in names]
+        text, _ = merge(
+            root, {"src/a.c": source}, [("one", "src/a.c")], variables=variables, **options
+        )
+        return re.findall(r"^int (\w+)[ ;]", text, re.MULTILINE)
+
+    def test_a_target_outside_the_plan_keeps_its_order(self, tmp_path: Path) -> None:
+        assert self.ordered(tmp_path, "count")[:2] == ["count", "first"]
+        outside = frozenset("B")
+        assert self.ordered(tmp_path, "count", outside=outside) == [
+            "first",
+            "count",
+            "total",
+            "last",
+        ]
+        with pytest.raises(ValueError, match=r"src/a\.c: B would get another order of variables"):
+            self.ordered(tmp_path, "last", "count", outside=outside)
 
     def moved(self, root: Path, source: str, name: str) -> str:
         """The unit with a definition that comes from another file."""

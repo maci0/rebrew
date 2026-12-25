@@ -261,6 +261,11 @@ class TestChange:
         assert "int one_data0 = 5;" in (change.files["src/one.c"] or "")
         assert change.files["src/values.c"] == (other or None)
 
+    def test_a_data_file_without_a_definition_goes(self, pair: Project) -> None:
+        source = "typedef int NUMBER;\n#define ONE 1\nint f(NUMBER);\nint one_data0 = 5;\n"
+        (pair.root / "src/values.c").write_text(source, encoding="utf-8")
+        assert pair.applier.change("one.c").files["src/values.c"] is None
+
     def test_a_variable_of_a_library_gets_no_definition(self, pair: Project) -> None:
         applier = pair.applier
         assert applier._from_library("_one_data0") == set()

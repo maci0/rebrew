@@ -836,7 +836,7 @@ def _without_guards(content: list[Item]) -> list[Item]:
             for behind in content[index + 1 :]:
                 if (behind.kind, behind.name) == ("undef", item.name):
                     drop |= {id(item), id(behind)}
-                if behind.kind not in {"define", "undef", "include"} or _is_code(behind):
+                if behind.kind not in {"define", "undef", "include"} or is_code(behind):
                     break
     return [item for item in content if id(item) not in drop]
 
@@ -863,7 +863,7 @@ def _unaliased(content: list[Item]) -> list[Item]:
     return result
 
 
-def _is_code(item: Item) -> bool:
+def is_code(item: Item) -> bool:
     """Whether the item includes a C file."""
     return item.kind == "include" and item.name.lower().endswith('.c"')
 
@@ -888,13 +888,15 @@ class UnitMerge:
         data: Mapping[str, frozenset[str]] | None = None,
         staying: Mapping[str, frozenset[str]] | None = None,
         shared: frozenset[str] = frozenset(),
+        outside: frozenset[str] = frozenset(),
     ) -> None:
         """Merge *functions*, which are in native order, into the project file *unit*.
 
         *rows* holds the targets of every function row by file and name, *data* the targets that
         have a variable in a file. A file is compiled for the targets that have either in it.
         *staying* holds the files that remain beside the unit, with the targets that keep even the
-        variables of the unit there; *shared* are the variables such a file still uses.
+        variables of the unit there; *shared* are the variables such a file still uses. Targets
+        *outside* the plan keep the order of their variables.
         """
         self.reader = reader
         self.unit = unit
@@ -922,6 +924,7 @@ class UnitMerge:
         self._wanted = {variable.name for variable in variables}
         self._staying = staying or {}
         self._shared = shared
+        self._outside = outside
         self._definitions: dict[str, list[Item]] = defaultdict(list)
         self._known = _Known()
         self._headers: list[Item] = []
@@ -1296,17 +1299,39 @@ class UnitMerge:
                     self._import_types(here)
         # A definition in one file is the declaration of all others.
         for path, content in items.items():
+            declared = {
+                item.name
+                for file, others in items.items()
+                if file != path
+                for item in others
+                if item.kind in {"extern", "data"}
+            }
+            front = self._in_front(path, content, declared)
             for item in content:
-                if item.kind != "data" or item.name in self._wanted:
-                    continue
-                if any(
-                    other.name == item.name and other.kind in {"extern", "data"}
-                    for file, others in items.items()
-                    if file != path
-                    for other in others
-                ):
+                if item.kind == "data" and item.name in front - self._wanted:
                     self._show(item)
                     self._keep(item)
+
+    def _in_front(self, path: str, content: Sequence[Item], declared: set[str]) -> set[str]:
+        """Variables above those the plan places: the *declared* ones, and what an outside target
+        has there. LINK orders COMMON itself."""
+        ranks = {variable.name: rank for rank, variable in enumerate(self.variables, 1)}
+        front = set(declared)
+        for target in sorted(self._outside):
+            own = [
+                item.name
+                for item in content
+                if item.kind == "data"
+                and target in item.targets
+                and ("=" in item.text or is_static(item))
+            ]
+            last = max((place for place, name in enumerate(own) if name in ranks), default=0)
+            above = front.union(own[:last])
+            order = [ranks.get(name, 0 if name in above else len(ranks) + 1) for name in own]
+            if order != sorted(order):
+                raise ValueError(f"{path}: {target} would get another order of variables")
+            front = above
+        return front
 
     def _define_declared(self, variable: Definition) -> None:
         """Define a variable by its declaration for every target that has no definition yet."""
@@ -1571,7 +1596,7 @@ class UnitMerge:
         code = 0
         start: dict[str, int] = {}
         for item in content:
-            code += _is_code(item)
+            code += is_code(item)
             if item.kind == "undef" and start.get(item.name, code) < code:
                 result.add(item.name)
             if item.kind == "define":
@@ -1973,7 +1998,9 @@ class UnitMerge:
             for item in self._definitions[variable.name]:
                 texts: dict[str, set[str]] = defaultdict(set)
                 for target in sorted(item.targets):
-                    section = variable.sections.get(target, variable.section)
+                    section = variable.sections.get(
+                        target, "" if target in self._outside else variable.section
+                    )
                     texts[in_section(item.text, item.type, section)].add(target)
                 for text, on in texts.items():
                     emit("\n".join([*item.lead, text]), frozenset(on), gap=False)
