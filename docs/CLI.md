@@ -5906,6 +5906,8 @@ Every changed source is compiled for the targets that have a function or variabl
 
 Several units give the same result as one command for each, in the order given; `--all-units` takes the order of the plan. One command is much faster: units merge and compile in parallel, and the rows are written once.
 
+A file without functions compiles only as the last unit leaves it. When that text has an error, every state of the file compiles, so the unit that broke it is left out. `--verbose` logs the CPU and wall time of every step.
+
 ```bash
 rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run
 rebrew layout apply --all-units --units units.tsv --json

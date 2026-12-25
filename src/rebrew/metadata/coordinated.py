@@ -118,15 +118,10 @@ def path_identity_digest(path: Path) -> str:
     return json.dumps(path_identity(path), sort_keys=True)
 
 
-def coordinated_inputs(
-    directory: Path,
-    sources: list[Path],
-    *,
-    watched: list[Path] | None = None,
-    discovery_roots: list[Path] | None = None,
+def source_inputs(
+    sources: list[Path], *, watched: list[Path] | None = None
 ) -> dict[str, str | None]:
-    """Hash selected and read-only inputs, source discovery sets, and metadata."""
-    directory = directory.resolve()
+    """Hash selected and read-only inputs alone."""
     result: dict[str, str | None] = {}
     for path in sorted({p.absolute() for p in [*sources, *(watched or [])]}):
         result["path-identity:" + str(path)] = path_identity_digest(path)
@@ -162,6 +157,19 @@ def coordinated_inputs(
         result["source-mode:" + str(path)] = (
             oct(stat.st_mode & 0o777) if stat is not None and S_ISREG(stat.st_mode) else None
         )
+    return result
+
+
+def coordinated_inputs(
+    directory: Path,
+    sources: list[Path],
+    *,
+    watched: list[Path] | None = None,
+    discovery_roots: list[Path] | None = None,
+) -> dict[str, str | None]:
+    """Hash selected and read-only inputs, source discovery sets, and metadata."""
+    directory = directory.resolve()
+    result = source_inputs(sources, watched=watched)
     for root in sorted({resolved_path(p) for p in discovery_roots or []}):
         if not root.is_dir():
             raise ValueError(f"source discovery root is missing: {root}")
@@ -170,7 +178,7 @@ def coordinated_inputs(
             json.dumps(names).encode("utf-8")
         ).hexdigest()
     project_root: Path | None = None
-    for name in sorted(managed_names):
+    for name in sorted(managed_metadata_filenames()):
         doc_path = directory / name
         store = metadata_store(doc_path)
         if name == "rebrew-functions.toml":

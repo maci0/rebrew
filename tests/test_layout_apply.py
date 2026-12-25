@@ -294,6 +294,39 @@ class TestRun:
         assert [row["file"] for row in result.failed] == ["src/values.c"]
         assert not result.applied
 
+    def states(self, pair: Project, monkeypatch: pytest.MonkeyPatch, bad: str) -> list[str]:
+        """Texts of values.c the compiler sees when it refuses the text *bad*."""
+        compiled, seen = apply_module.compile_text, []
+
+        def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path) -> Path:
+            if path == "src/values.c":
+                seen.append(text)
+                if text == bad:
+                    raise ValueError("error C2065")
+            return compiled(cfg, text, path, folder)
+
+        monkeypatch.setattr(apply_module, "compile_text", compile_text)
+        more = "int one_data0 = 5;\nint two_data0 = 7;\nint more;\n"
+        (pair.root / "src/values.c").write_text(more, encoding="utf-8")
+        return seen
+
+    def test_a_data_file_compiles_in_its_last_state(
+        self, pair: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = self.states(pair, monkeypatch, "")
+        assert [outcome.applied for outcome in pair.run("one.c", "two.c")] == [True, True]
+        assert seen == ["int more;\n"]
+
+    def test_a_bad_last_state_names_its_unit(
+        self, pair: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = self.states(pair, monkeypatch, "int more;\n")
+        one, two = pair.run("one.c", "two.c")
+        assert (one.applied, two.applied) == (True, False)
+        assert [row["file"] for row in two.failed] == ["src/values.c"]
+        assert seen == ["int more;\n", "int two_data0 = 7;\nint more;\n"]
+        assert pair.applier.reader.texts["src/values.c"] == seen[1].encode()
+
     def test_a_compile_error_is_reported(self, project: Project) -> None:
         project.built.clear()
         [result] = project.run()

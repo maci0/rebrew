@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import os
 import re
 import struct
@@ -23,20 +24,22 @@ from rebrew.compiler.compile import effective_compile_flags, extract_include_dir
 from rebrew.compiler.overrides import resolve_compile_overrides_cached
 from rebrew.config import ProjectConfig, target_module
 from rebrew.layout.c_items import Item, SourceReader, identifiers
-from rebrew.layout.evidence import Evidence
+from rebrew.layout.evidence import Evidence, native_regions
 from rebrew.layout.forks import fork_map
 from rebrew.layout.link import LinkModel
 from rebrew.layout.merge import Conditions, Definition, Function, Note, UnitMerge
 from rebrew.layout.project import Native, compile_text, load_native, load_objects
+from rebrew.layout.steps import step
 from rebrew.layout.unit import check_unit
 from rebrew.layout.values import c_string, initial_value
 from rebrew.metadata.anchors import parse_address_anchors
-from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
+from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction, source_inputs
 from rebrew.metadata.data import data_file_index
 from rebrew.metadata.functions import load_metadata
 from rebrew.source.c_rename import c_name_from_symbol
 from rebrew.source.rehoming import plan_rehoming, write_rehomings
 from rebrew.utils import context_thread_pool, git_text
+lazy from rebrew.layout.evidence import Regions
 lazy from rebrew.layout.solve import Plan, Variable
 
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
@@ -167,12 +170,15 @@ class Applier:
         folders = include_folders(self.configs.values(), sources)
         self.reader = SourceReader(self.root, self.defines, folders)
         self._disk_includes = self._find_includes(sources)
-        #: State of the files and the metadata before the first change that touches them.
+        #: State of every file before the first change that touches it.
         self._inputs: dict[str, dict[str, str | None]] = {}
         self._names: dict[str, dict[int, str]] = {}
         self._equal = self._matching_rows()
         self._merged: dict[tuple[Any, ...], tuple[str, list[Note], list[Function]]] = {}
         self._checked: dict[Task, Checked] = {}
+        #: Files without functions whose last state does not compile.
+        self._each_state: set[str] = set()
+        self._regions: dict[str, Regions] = {}
         #: Address of every symbol with one row, and the operands that already name another one.
         self._places: dict[str, dict[str, int]] = {}
         self._wrong: dict[str, set[tuple[int, int]]] = {}
@@ -285,7 +291,7 @@ class Applier:
             result.files[file] = self._rest(file, taken[file], gone[file])
         result.notes.sort()
         for file in sorted(result.files.keys() - self._inputs.keys()):
-            inputs = coordinated_inputs(self._first.metadata_dir, [self.root / file])
+            inputs = source_inputs([self.root / file])
             digest = self.reader.digests.get(file)
             if digest is not None and digest not in inputs.values():
                 raise ValueError(f"{file} changed after it was read")
@@ -599,18 +605,21 @@ class Applier:
         """Accept every unit of *units* that keeps all matches, one behind the other.
 
         A unit that is not compiled yet counts as good until all texts are known; then the
-        units go through again. So the result is that of one unit at a time.
+        units go through again. So the result is that of one unit at a time. Many units change a
+        file that only has variables; the compiler sees its last state, and all states only when
+        that one has an error.
         """
         self.reset()
         for unit in units:
             if unit not in self.plan.functions:
                 raise ValueError(f"the plan has no unit {unit}")
-        for merged, inputs in fork_map(self._merge_alone, units, jobs):
-            self._merged |= merged
-            self._inputs |= inputs
+        with step("merge"):
+            for merged, inputs in fork_map(self._merge_alone, units, jobs):
+                self._merged |= merged
+                self._inputs |= inputs
         while True:
             built: dict[Task, Future[Path | str]] = {}
-            with context_thread_pool(jobs) as pool:
+            with step("compile"), context_thread_pool(jobs) as pool:
                 try:
                     result = self._pass(
                         units,
@@ -623,7 +632,11 @@ class Applier:
                     raise
             if not built:
                 return result
-            self._compare_all({task: future.result() for task, future in built.items()}, jobs)
+            with step(f"compare {len(built)} objects"):
+                self._compare_all({task: future.result() for task, future in built.items()}, jobs)
+            self._each_state |= {
+                task.path for task in built if not task.functions and self._checked[task].error
+            }
 
     def _pass(
         self,
@@ -635,13 +648,19 @@ class Applier:
         """Take the units in turn; start the compiles nobody has seen and note them in *built*."""
         self.reset()
         result = []
+        last: dict[str, list[Task]] = {}
         for unit in units:
             try:
                 change = self.change(unit)
             except ValueError as exc:
                 result.append(Outcome(unit, Change("", {}, [], []), error=str(exc)))
                 continue
-            tasks = self._tasks(change)
+            every = self._tasks(change)
+            tasks = [
+                task
+                for task in every
+                if task.functions or task.path == change.path or task.path in self._each_state
+            ]
             missing = [task for task in tasks if task not in self._checked]
             for task in missing:
                 if task not in built:
@@ -651,7 +670,13 @@ class Applier:
             outcome.applied = good and (allow_lost or not outcome.lost)
             if outcome.applied:
                 self.accept(change)
+                for path in change.files:
+                    last[path] = [task for task in every if task.path == path and task not in tasks]
             result.append(outcome)
+        if not built:
+            for task in itertools.chain.from_iterable(last.values()):
+                if task not in self._checked:
+                    built[task] = submit(task)
         return result
 
     def _merge_alone(self, unit: str) -> tuple[dict[Any, Any], dict[str, Any]]:
@@ -699,6 +724,10 @@ class Applier:
     def _compare_all(self, built: Mapping[Task, Path | str], jobs: int) -> None:
         for target in dict.fromkeys(task.target for task in built):
             native = self._native(target)
+            if target not in self._regions:
+                self._regions[target] = native_regions(
+                    native.image, native.functions, native.variables
+                )
             if target in self.plan.targets and target not in self._places:
                 rows = [(row.symbol, row.va) for row in (*native.functions, *native.variables)]
                 count = Counter(symbol for symbol, _va in rows)
@@ -711,6 +740,8 @@ class Applier:
     def _compare(self, task: Task, built: Path | str) -> Checked:
         if isinstance(built, str):
             return Checked(built)
+        if not task.functions:
+            return Checked()
         native = self._native(task.target)
         rows = [
             replace(row, file=task.path)
@@ -722,7 +753,13 @@ class Applier:
         ]
         tables = load_objects([built], self.root)
         tables.paths = [f"{task.path}.obj"]
-        evidence = Evidence(LinkModel(tables), native.image, rows, native.variables)
+        evidence = Evidence(
+            LinkModel(tables),
+            native.image,
+            rows,
+            native.variables,
+            regions=self._regions[task.target],
+        )
         equal = {
             row.va: bool(evidence.equal[item])
             for item, row in evidence.row.items()

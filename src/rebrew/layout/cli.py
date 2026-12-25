@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import logging
-import os
 import tempfile
-from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
-lazy from collections.abc import Generator, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from typing import Any
 
 import typer
@@ -51,6 +48,7 @@ lazy from rebrew.layout.project import (
     load_objects,
 )
 lazy from rebrew.layout.solve import EDITS, Plan, TargetUnits, read_table, read_units
+lazy from rebrew.layout.steps import step
 lazy from rebrew.layout.unit import check_unit
 
 app = typer.Typer(
@@ -66,7 +64,6 @@ app = typer.Typer(
     ),
 )
 
-_logger = logging.getLogger(__name__)
 _UNITS_HELP = (
     "Tab-separated list with the columns unit, target, first and last; covers all its targets "
     "(default: units derived from the selected target)"
@@ -74,18 +71,6 @@ _UNITS_HELP = (
 _PINS_HELP = "Tab-separated list with the columns name and unit that settles tied variables"
 _OBJECTS_HELP = "TARGET=FILE object list of one target; repeatable"
 _FAILURES = (OSError, ValueError, KeyError, RuntimeError)
-
-
-@contextmanager
-def _step(name: str) -> Generator[None]:
-    """Log the time of one step with ``--verbose``; the CPU time includes child processes."""
-    start = os.times()
-    try:
-        yield
-    finally:
-        end = os.times()
-        cpu = sum(end[:4]) - sum(start[:4])
-        _logger.info("%s: %.2f s CPU, %.2f s", name, cpu, end.elapsed - start.elapsed)
 
 
 def _find_inputs(cfg: ProjectConfig, objects: Path | None) -> LinkInputs:
@@ -100,11 +85,11 @@ def _load_evidence(
     cfg: ProjectConfig, tables: ObjectTables, inputs: LinkInputs
 ) -> tuple[Native, Evidence]:
     """Read the target and look up the native address of everything the link keeps."""
-    with _step("target"):
+    with step("target"):
         native = load_native(cfg)
-    with _step("model"):
+    with step("model"):
         model = LinkModel(tables, opt_ref=inputs.opt_ref, roots=inputs.roots, order=inputs.order)
-    with _step("evidence"):
+    with step("evidence"):
         return native, Evidence(model, native.image, native.functions, native.variables)
 
 
@@ -209,16 +194,16 @@ def predict_cmd(
     offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        with _step("objects"):
+        with step("objects"):
             inputs = _find_inputs(cfg, objects)
             tables = load_objects(inputs.objects, cfg.root)
         if validate:
-            with _step("validate"):
+            with step("validate"):
                 result = _validate_model(cfg, tables, inputs)
             _report_validation(cfg, result, json_output=json_output)
             return
         native, evidence = _load_evidence(cfg, tables, inputs)
-        with _step("compare"):
+        with step("compare"):
             comparison = LayoutComparison(evidence, native_opt_ref=native.opt_ref).run()
     except _FAILURES as exc:
         error_exit(str(exc), json_mode=json_output)
@@ -301,7 +286,7 @@ def check_cmd(
     """Compare single objects with the blocks they have in the native image."""
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        with _step("target"):
+        with step("target"):
             native = load_native(cfg)
         with tempfile.TemporaryDirectory(prefix="rebrew-layout-") as folder:
             units = [_check_one(cfg, native, path, Path(folder)) for path in files]
@@ -357,12 +342,12 @@ def _solve_targets(
     result: dict[str, TargetUnits] = {}
     natives: dict[str, Native] = {}
     for name, entry in configs.items():
-        with _step(f"{entry.target_name} objects"):
+        with step(f"{entry.target_name} objects"):
             inputs = _find_inputs(entry, objects.get(entry.target_name))
             tables = load_objects(inputs.objects, entry.root)
         # A function the present link drops still belongs to a unit.
         native, evidence = _load_evidence(entry, tables, replace(inputs, opt_ref=False))
-        with _step("units"):
+        with step("units"):
             units = NativeUnits(evidence, opt_ref=native.opt_ref)
             ranges, problems = (
                 units.listed_units(listed[name]) if listed else (units.derived_units(), [])
@@ -433,7 +418,7 @@ def solve_cmd(
     cfg = require_config(target=target, json_mode=json_output)
     try:
         targets, _natives = _read_plan_inputs(cfg, units, pins, objects)
-        with _step("plan"):
+        with step("plan"):
             plan = Plan(targets).to_dict()
     except _FAILURES as exc:
         error_exit(str(exc), json_mode=json_output)
@@ -495,14 +480,13 @@ def apply_cmd(
         error_exit("name the units or pass --all-units", json_mode=json_output)
     try:
         targets, natives = _read_plan_inputs(cfg, table, pins, objects)
-        with _step("plan"):
+        with step("plan"):
             plan = Plan(targets)
         configs = {name: load_config(root=cfg.root, target=name) for name in cfg.all_targets}
         applier = Applier(plan, configs, natives)
         chosen = list(dict.fromkeys(units or applier.units()))
         workers = jobs or cfg.default_jobs
         with (
-            _step("merge and compare"),
             tempfile.TemporaryDirectory(prefix="rebrew-layout-") as folder,
             batch_override_scope(),
             batch_image_admission(),
@@ -511,7 +495,7 @@ def apply_cmd(
         ):
             result = applier.run(chosen, Path(folder), workers, allow_lost=allow_lost)
         write = not dry_run and any(outcome.applied for outcome in result)
-        with _step("write"):
+        with step("write"):
             counts = applier.write() if write else {}
     except _FAILURES as exc:
         error_exit(str(exc), json_mode=json_output)

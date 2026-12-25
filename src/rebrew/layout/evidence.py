@@ -215,8 +215,13 @@ class Evidence:
         image: NativeImage,
         functions: Iterable[NativeFunction],
         variables: Iterable[NativeVariable] = (),
+        *,
+        regions: Regions | None = None,
     ) -> None:
-        """Split the sections of *model* at their symbols and look up every address."""
+        """Split the sections of *model* at their symbols and look up every address.
+
+        *regions* are those of the target when the caller has them already.
+        """
         self.model = model
         self.image = image
         self.functions = sorted(functions, key=lambda row: row.va)
@@ -224,7 +229,7 @@ class Evidence:
         self._split()
         self.native = np.full(len(self.section), UNKNOWN)
         self.conflicts: list[Conflict] = []
-        self.regions = native_regions(image, self.functions, self.variables)
+        self.regions = regions or native_regions(image, self.functions, self.variables)
         self._place_functions()
         self._follow_operands()
 
@@ -352,8 +357,10 @@ class Evidence:
         """Take the address of each function from its row."""
         t = self.model.tables
         rows: dict[str, list[NativeFunction]] = defaultdict(list)
+        names = frozenset(t.names)
         for row in self.functions:
-            rows[row.symbol].append(row)
+            if row.symbol in names:
+                rows[row.symbol].append(row)
         self.row: dict[int, NativeFunction] = {}
         for item in np.flatnonzero((self.output == 0) & (self.symbol >= 0)).tolist():
             found = rows.get(t.symbol_name(int(self.symbol[item])), [])
@@ -473,8 +480,10 @@ class Evidence:
         """Place variables no matched code names by their data row."""
         t = self.model.tables
         rows: dict[str, list[int]] = defaultdict(list)
+        names = frozenset(t.names)
         for row in self.variables:
-            rows[row.symbol].append(row.va)
+            if row.symbol in names:
+                rows[row.symbol].append(row.va)
         for item in np.flatnonzero((self.native < 0) & (self.symbol >= 0)).tolist():
             found = rows.get(t.symbol_name(int(self.symbol[item])), ())
             if len(found) == 1 and self.output[item] != 0:

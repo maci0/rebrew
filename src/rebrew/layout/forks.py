@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import gc
 import multiprocessing
 import sys
 import warnings
@@ -30,7 +31,7 @@ def fork_map[T, R](work: Callable[[T], R], items: Sequence[T], jobs: int) -> lis
             # The threads belong to NumPy's libraries, which are ready for a fork.
             warnings.filterwarnings("ignore", "This process .* is multi-threaded")
             context = multiprocessing.get_context("fork")
-            with ProcessPoolExecutor(jobs, mp_context=context) as pool:
+            with ProcessPoolExecutor(jobs, mp_context=context, initializer=gc.freeze) as pool:
                 return list(pool.map(_run, range(len(items))))
     finally:
         _work = None
