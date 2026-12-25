@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import re
-from collections import defaultdict
+import struct
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -68,6 +69,14 @@ def include_folders(configs: Iterable[ProjectConfig], sources: Iterable[Path]) -
     return list(found)
 
 
+_DIRECTIVE = re.compile(rb"^[ \t]*#[^\n]*\n", re.MULTILINE)
+_EMPTY_CONDITION = re.compile(
+    rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b[^\n]*\n\s*#[ \t]*endif\b[^\n]*\n", re.MULTILINE
+)
+#: Edits that need a new text of the unit.
+_REWRITES = frozenset({"merge", "move", "define", "class", "order"})
+
+
 @dataclass(slots=True)
 class Change:
     """New state of the sources of one unit."""
@@ -97,6 +106,10 @@ class Applier:
         self.root = next(iter(self.configs.values())).root.resolve()
         self.defines = target_defines(self.configs)
         self.rows = self._load_rows()
+        #: Targets of every function by file and name.
+        self._functions: dict[str, dict[str, frozenset[str]]] = defaultdict(dict)
+        for (file, name), places in self.rows.items():
+            self._functions[file][name] = frozenset(places)
         sources = sorted({(self.root / file).parent for file, _name in self.rows})
         folders = include_folders(self.configs.values(), sources)
         self.reader = SourceReader(self.root, self.defines, folders)
@@ -124,7 +137,19 @@ class Applier:
     # -- the new sources
 
     def unit_path(self, unit: str) -> str:
-        """Project path of a unit: below the include folder that has most of its folders."""
+        """Project path of a unit.
+
+        A source that has the name of the unit stays where it is. Another unit goes below the
+        include folder that has most of its folders.
+        """
+        name = PurePosixPath(unit).name.lower()
+        same = Counter(
+            file
+            for _symbol, file in self.plan.functions[unit]
+            if PurePosixPath(file).name.lower() == name
+        )
+        if same:
+            return max(same, key=lambda file: (same[file], file))
         parents = PurePosixPath(unit).parents[::-1]
 
         def known(folder: Path) -> int:
@@ -138,7 +163,6 @@ class Applier:
         """Work out the new sources of *unit* without writing them."""
         if unit not in self.plan.functions:
             raise ValueError(f"the plan has no unit {unit}")
-        path = self.unit_path(unit)
         functions = [
             Function(name, file, frozenset(self.rows[file, name]))
             for symbol, file in self.plan.functions[unit]
@@ -146,13 +170,22 @@ class Applier:
         ]
         if not functions:
             raise ValueError(f"no function of {unit} has a source file")
+        path = self.unit_path(unit)
         files = list(dict.fromkeys(function.path for function in functions))
+        if files == [path] and not any(
+            edit["unit"] == unit and edit["edit"] in _REWRITES for edit in self.plan.edits
+        ):
+            return Change(path, {}, [], [])
         definitions, variables = self._definitions(unit, files)
         merge = UnitMerge(
             self.reader,
             path,
             functions,
-            rows={key: frozenset(places) for key, places in self.rows.items()},
+            rows={
+                (file, name): targets
+                for file in dict.fromkeys((*files, path))
+                for name, targets in self._functions.get(file, {}).items()
+            },
             defines=self.defines,
             variables=definitions,
         )
@@ -171,7 +204,7 @@ class Applier:
         for file in dict.fromkeys((*taken, *gone)):
             if file == path:
                 continue
-            others = {name for own, name in self.rows if own == file} - taken[file]
+            others = self._functions[file].keys() - taken[file]
             merged = file in taken and not others
             result.files[file] = None if merged else self._without(file, taken[file], gone[file])
         return result
@@ -194,33 +227,38 @@ class Applier:
                     moved.append((name, file))
             value = partial(self._values, variable, section)
             kind = next((s.type for s in variable.storage.values() if s.type), "")
-            size = max(storage.size for storage in variable.storage.values())
-            result.append(Definition(name, section, tuple(items), value, kind, size))
+            sizes = {target: storage.size for target, storage in variable.storage.items()}
+            result.append(Definition(name, section, tuple(items), value, kind, sizes))
         return result, moved
 
     def _values(self, variable: Variable, section: str, kind: str) -> dict[str, str]:
         """Initial value of a variable of type *kind* in every target that has it."""
         if section in {".bss", "COMMON"}:
             return dict.fromkeys(variable.storage, "")
-        return {
-            target: initial_value(
-                kind,
-                self.natives[target].image.read(storage.va, storage.size),
-                partial(self._pointer, target),
-            )
-            for target, storage in variable.storage.items()
-        }
+        result: dict[str, str] = {}
+        for target, storage in variable.storage.items():
+            data = self.natives[target].image.read(storage.va, storage.size)
+            if not kind.partition("[")[0].rstrip().endswith("*"):
+                words = {word for (word,) in struct.iter_unpack("<I", data[: len(data) & -4])}
+                if words & self._known_names(target).keys():
+                    raise ValueError(f"it holds addresses, but its type is {kind}")
+            result[target] = initial_value(kind, data, partial(self._pointer, target))
+        return result
 
-    def _pointer(self, target: str, address: int) -> str:
-        """C expression for an address: a function, a variable or a string."""
-        if not address:
-            return "0"
+    def _known_names(self, target: str) -> dict[int, str]:
+        """C name of every function and variable of a target by address."""
         if target not in self._names:
             native = self.natives[target]
             names = {row.va: c_name_from_symbol(row.symbol) for row in native.variables}
             names |= {row.va: c_name_from_symbol(row.symbol) for row in native.functions}
             self._names[target] = names
-        name = self._names[target].get(address, "")
+        return self._names[target]
+
+    def _pointer(self, target: str, address: int) -> str:
+        """C expression for an address: a function, a variable or a string."""
+        if not address:
+            return "0"
+        name = self._known_names(target).get(address, "")
         if name and not name.startswith("??_C@"):
             return (
                 f"&{name}" if address < self.natives[target].image.sections[".rdata"][0] else name
@@ -262,8 +300,13 @@ class Applier:
                     replacement = f"extern {head};\n".encode(**_ENCODING)
             elif item.kind != "func" or item.name not in functions:
                 continue
-            before = source[: item.top].rstrip()
+            # A condition between the comments and the text stays.
+            directives = list(_DIRECTIVE.finditer(source, item.top, item.start))
+            top = directives[-1].end() if directives else item.top
+            before = source[:top].rstrip()
             source = before + b"\n\n" * bool(before) + replacement + source[item.end :].lstrip()
+        while (shorter := _EMPTY_CONDITION.sub(b"", source)) != source:
+            source = shorter
         return source.decode(**_ENCODING)
 
     def _declared(self, path: str, item: Item) -> bool:
@@ -300,7 +343,7 @@ class Applier:
         for (file, _name), places in self.rows.items():
             if file in users:
                 users[file].update(places)
-        users[change.path].update(target for target, _address in moved)
+        users.setdefault(change.path, set()).update(target for target, _address in moved)
         order = {target: index for index, target in enumerate(self.configs)}
         tasks = [
             (path, target)

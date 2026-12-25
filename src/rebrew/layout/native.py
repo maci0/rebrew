@@ -134,8 +134,21 @@ class NativeUnits:
             if place >= RDATA:
                 literal = row.symbol.startswith(("??_C@", "__real@"))
                 found[row.va] = Storage(row.va, row.size, row.symbol, place, literal, row.type)
-        self.storages = sorted(found.values(), key=lambda s: s.va)
+        ordered = sorted(found.values(), key=lambda s: s.va)
+        library = self._from_libraries(ordered)
+        self.storages = [s for s in ordered if s.va not in library]
         self._attach_users()
+
+    def _from_libraries(self, storages: list[Storage]) -> set[int]:
+        """Addresses of variables that library objects define; those stand behind the project's."""
+        outside = set(self.evidence.outside_symbols().values())
+        found = {s.va for s in storages if s.item < 0 and s.va in outside}
+        for place in range(RDATA, COMMON + 1):
+            region = [s for s in reversed(storages) if s.place == place]
+            tail = {s.va for s in itertools.takewhile(lambda s: s.item < 0, region)}
+            if tail & outside:
+                found |= tail
+        return found
 
     def _attach_users(self) -> None:
         e = self.evidence

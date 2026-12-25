@@ -153,8 +153,9 @@ def compile_text(cfg: ProjectConfig, text: str, path: str, folder: Path) -> Path
     home = cfg.root / path
     copy = Path(tempfile.mkdtemp(dir=folder), home.name)
     copy.write_bytes(text.encode("utf-8", "surrogateescape"))
-    # The folder of a new unit may not exist yet; nothing can be included from it then.
-    return _compile(cfg, copy, home, folder, [str(home.parent)] * home.parent.is_dir())
+    # The folder of a new unit may not exist yet; the nearest one above has the same flags.
+    beside = next(parent for parent in home.parents if parent.is_dir())
+    return _compile(cfg, copy, home, folder, [str(beside)])
 
 
 def _compile(

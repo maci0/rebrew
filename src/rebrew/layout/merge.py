@@ -7,6 +7,7 @@ one of them changes in a way that keeps its code; every such place is noted.
 
 from __future__ import annotations
 
+import bisect
 import itertools
 import re
 from collections import defaultdict
@@ -23,13 +24,125 @@ from rebrew.layout.c_items import (
     parse_tree,
     squeeze,
     strip_comments,
+    variable_type,
 )
+from rebrew.layout.values import QUALIFIER as _QUALIFIER
 from rebrew.layout.values import element_size, plain
 
 _NARROW = frozenset({"char", "uchar", "short", "ushort", "signedchar", "BYTE", "WORD"})
 _ZERO = re.compile(r"\s*=\s*(?:\{[\s0,{}]*\}|0(?:\.0?f?)?|NULL)\s*;\s*$")
 _OPTIMIZE = re.compile(r"optimize\(\s*\"(\w*)\"\s*,\s*(\w+)")
+_ASSEMBLER = re.compile(r"\b__asm\s*(\{[^}]*\}|[^\n]*)")
+_TAGGED = re.compile(r"\s*typedef\s+(struct|union|enum)\s+(\w+)\s*\{")
+_BODY_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.MULTILINE)
+_ALIAS = re.compile(r"#\s*define\s+\w+\s+([A-Za-z_]\w*)\s*")
 _ALIKE = frozenset({"word", "pointer"})
+_WORDS = frozenset(
+    [
+        "int",
+        "uint",
+        "long",
+        "unsignedlong",
+        "DWORD",
+        "BOOL",
+        "UINT",
+        "LONG",
+        "ULONG",
+        "HRESULT",
+        "HANDLE",
+        "HWND",
+        "HINSTANCE",
+        "HMODULE",
+        "HDC",
+        "WPARAM",
+        "LPARAM",
+        "LRESULT",
+        "COLORREF",
+        "size_t",
+    ]
+)
+#: Types of <windows.h> that a file without it may define in its own way.
+_WINDOWS = frozenset(
+    [
+        "MSG",
+        "POINT",
+        "RECT",
+        "SIZE",
+        "GUID",
+        "RGBQUAD",
+        "PALETTEENTRY",
+        "LOGPALETTE",
+        "BITMAPINFO",
+        "BITMAPINFOHEADER",
+        "BITMAPFILEHEADER",
+        "FILETIME",
+        "SYSTEMTIME",
+        "SECURITY_ATTRIBUTES",
+        "CRITICAL_SECTION",
+        "WIN32_FIND_DATA",
+        "WAVEFORMATEX",
+        "DIMOUSESTATE",
+        "DIMOUSESTATE2",
+        "DIDATAFORMAT",
+        "DIOBJECTDATAFORMAT",
+        "DIDEVICEOBJECTDATA",
+        "DDSURFACEDESC2",
+        "DDPIXELFORMAT",
+        "DDSCAPS2",
+        "SOCKADDR",
+        "WSADATA",
+    ]
+)
+_HANDLES = frozenset(
+    [
+        "HWND",
+        "HINSTANCE",
+        "HMODULE",
+        "HANDLE",
+        "HDC",
+        "HRESULT",
+        "HBITMAP",
+        "HFONT",
+        "HICON",
+        "HCURSOR",
+        "HKEY",
+        "DWORD",
+        "WORD",
+        "BYTE",
+        "BOOL",
+        "UINT",
+        "LONG",
+        "ULONG",
+        "WPARAM",
+        "LPARAM",
+        "LRESULT",
+        "LPVOID",
+        "LPSTR",
+        "LPCSTR",
+        "FARPROC",
+    ]
+)
+_IMPORT = re.compile(r"__declspec\s*\(\s*dllimport\s*\).*\b(?:__stdcall|WINAPI)\b", re.DOTALL)
+_BASIC = frozenset(
+    [
+        "void",
+        "char",
+        "short",
+        "int",
+        "long",
+        "float",
+        "double",
+        "signed",
+        "unsigned",
+        "uint",
+        "uchar",
+        "ushort",
+        "BYTE",
+        "WORD",
+        "DWORD",
+        "BOOL",
+    ]
+)
 #: C library functions with the header that declares them; files often declare them by hand.
 _LIBRARY: dict[str, str] = {
     name: header
@@ -69,8 +182,8 @@ class Definition:
     value: Callable[[str], dict[str, str]] | None = None
     #: Type of the data row, for a variable no file of the unit declares.
     type: str = ""
-    #: Bytes the variable takes.
-    size: int = 0
+    #: Bytes the variable takes in each target that has it.
+    sizes: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -82,14 +195,25 @@ class Note:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """Type a file gives a variable, the type in force, and the declaration of the file."""
+
+    mine: str
+    other: str
+    text: str
+
+
 @dataclass(slots=True)
 class _Local:
     """How one file sees names that the unit declares in another way."""
 
-    calls: dict[str, tuple[Signature, Signature]] = field(default_factory=dict)
-    variables: dict[str, tuple[str, str]] = field(default_factory=dict)
+    calls: dict[str, tuple[Signature, tuple[Signature, ...]]] = field(default_factory=dict)
+    variables: dict[str, Seen] = field(default_factory=dict)
     #: The same for names that differ for some targets only.
     macros: list[Item] = field(default_factory=list)
+    #: Macros of the file that stand for one other name.
+    aliases: dict[str, str] = field(default_factory=dict)
     #: What the file declares; it calls every other function without a prototype.
     view: _FileView | None = None
 
@@ -98,13 +222,15 @@ class _Local:
 
 
 def register_class(kind: str) -> str:
-    """How a value of the type travels: word, narrow, pointer, float, double or void."""
+    """How a value travels: word, narrow, pointer, float, double, void, or a type of its own."""
     text = plain(kind)
     if text.endswith(("*", "]")):
         return "pointer"
     if text in {"float", "double", "void"}:
         return text
-    return "narrow" if text in _NARROW else "word"
+    if text in _WORDS or re.fullmatch(r"(LP|P)[A-Z]+|enum\w*", text):
+        return "word"
+    return "narrow" if text in _NARROW else text
 
 
 def _same_types(a: Signature, b: Signature) -> bool:
@@ -145,8 +271,15 @@ def rename_word(text: str, old: str, new: str) -> str:
     )
 
 
-def _cast_variable(name: str, mine: str, other: str) -> str:
-    source = name if other.endswith("]") else f"&{name}"
+def _cast_variable(name: str, seen: Seen, *, lvalue: bool = False) -> str:
+    """Expression for a variable as its file sees it; as an *lvalue* also behind an ``&``."""
+    source = name if seen.other.endswith("]") else f"&{name}"
+    mine = seen.mine
+    if "(" in mine or (lvalue and mine.endswith("]")):
+        # The declaration with (*) for the name is the type of a pointer to the variable.
+        head = re.sub(r"^\s*extern\s+", "", strip_comments(seen.text)).rstrip("; \n")
+        pointer = rename_word(head, name, "(*)").replace("(*)[]", "(*)[1]")
+        return f"(*({pointer}) {source})"
     if not mine.endswith("]"):
         return f"(*({mine}*) {source})"
     inner, _, rest = mine.partition("[")
@@ -204,14 +337,20 @@ class _Rewriter:
         self.notes = notes
         self.edits: list[tuple[int, int, str]] = []
         self.shadow: set[str] = set()
+        #: Variables the body itself declares in another way than the unit.
+        self.inner: dict[str, Seen] = {}
+        #: The text as each target compiles it, where targets differ.
+        self.views: dict[str, bytes] = {}
 
     def run(self) -> str:
         """Return the new text of the function."""
         code = self.item.text.encode("utf-8", "surrogateescape")
+        if self.local.view:
+            self.views = self.local.view.reader.views(code)
         nodes = list(_walk(parse_tree(code)))
         for node in nodes:
             local = node.type in {"parameter_declaration", "declaration"}
-            if local and node.parent.type != "translation_unit":
+            if local and node.parent.type != "translation_unit" and not self._redeclared(node):
                 declarators = node.children_by_field_name("declarator")
                 self.shadow.update(map(declared_name, declarators))
         for name in sorted(self.shadow & set(self.local.variables)):
@@ -221,52 +360,99 @@ class _Rewriter:
                 self._call(node)
             elif node.type == "identifier":
                 self._variable(node)
+            elif node.type == "preproc_arg":
+                self._macro(node)
         for start, end, text in sorted(self.edits, key=lambda e: e[:2], reverse=True):
             code = code[:start] + text.encode("utf-8", "surrogateescape") + code[end:]
         return code.decode("utf-8", "surrogateescape")
+
+    def _targets(self, node: Any) -> frozenset[str]:
+        """Targets that compile the piece of the function *node* stands for."""
+        if not self.views:
+            return self.item.targets
+        span = slice(node.start_byte, node.start_byte + 1)
+        here = {name for name, view in self.views.items() if view[span].strip()}
+        return self.item.targets & here or self.item.targets
+
+    def _redeclared(self, node: Any) -> bool:
+        """Drop an ``extern`` of a variable in the body that has another type at the top."""
+        if not node.text.startswith(b"extern"):
+            return False
+        declarators = node.children_by_field_name("declarator")
+        found: dict[str, Seen] = {}
+        for declarator in declarators:
+            name, mine = declared_name(declarator), variable_type(node, declarator)
+            known = self.known.get("name", name, self.item.targets)
+            other = next((item.type for item in known if item.type), "")
+            if "(" in mine or not other or _same_variable(mine, other):
+                return False
+            found[name] = Seen(mine, other, node.text.decode("utf-8", "surrogateescape"))
+        self.edits.append((node.start_byte, node.end_byte, ""))
+        self.inner.update(found)
+        return True
 
     def _call(self, node: Any) -> None:
         function = node.child_by_field_name("function")
         name = function.text.decode("utf-8", "surrogateescape")
         if function.type != "identifier" or name in self.shadow:
             return
-        if name in self.local.calls:
-            mine, other = self.local.calls[name]
-        elif (sig := self._signature(name)) and not self._declared(name):
-            mine, other = Signature(name, "int", ()), sig
+        targets = self._targets(node)
+        called = self.known.alias(self.local.aliases.get(name, name), targets)
+        if called in self.local.calls:
+            mine, others = self.local.calls[called]
+        elif (sig := self._signature(called, targets)) and not self._declared(
+            name, called, targets
+        ):
+            mine, others = Signature(name, "int", ()), (sig,)
         else:
             return
         used = node.parent.type != "expression_statement"
         arguments = node.child_by_field_name("arguments").named_children
         given = sum(child.type != "comment" for child in arguments)
-        if _passes_differently(mine, other, given, used=used):
-            cast = f"(({mine.returns}(*)({', '.join(mine.params)})) {name})"
+        differs = [o for o in others if _passes_differently(mine, o, given, used=used)]
+        returns = any(plain(mine.returns) != plain(other.returns) for other in others)
+        if differs:
+            cast = self.known.cast(mine, name, targets)
             self.edits.append((function.start_byte, function.end_byte, cast))
-            text = f"{self.item.name} calls it as {mine}, the unit declares {other}"
+            text = f"{self.item.name} calls it as {mine}, the unit declares {differs[0]}"
             self.notes.add(Note("call", name, text))
-        elif used and plain(mine.returns) != plain(other.returns) and not _neutral(node):
+        elif used and returns and not _neutral(node):
             self.edits.append((node.start_byte, node.start_byte, f"(({mine.returns}) "))
             self.edits.append((node.end_byte, node.end_byte, ")"))
 
-    def _declared(self, name: str) -> bool:
+    def _declared(self, name: str, called: str, targets: frozenset[str]) -> bool:
         view = self.local.view
-        return name == self.item.name or view is None or view.declares(name, self.item.targets)
+        return (
+            called == self.item.name
+            or view is None
+            or (called in self.known.imports and targets <= view.windows)
+            or view.declares(called, targets)
+            or (name != called and view.declares(name, targets))
+        )
 
-    def _signature(self, name: str) -> Signature | None:
-        found = self.known.get("name", name, self.item.targets)
+    def _signature(self, name: str, targets: frozenset[str]) -> Signature | None:
+        found = self.known.get("name", name, targets)
         return next((item.sig for item in found if item.sig), None)
 
     def _variable(self, node: Any) -> None:
         name = node.text.decode("utf-8", "surrogateescape")
-        if name not in self.local.variables or name in self.shadow:
-            return
-        mine, other = self.local.variables[name]
+        pair = self.inner.get(name) or self.local.variables.get(name)
         parent = node.parent
+        if not pair or name in self.shadow or parent.type.endswith("declarator"):
+            return
         if parent.type != "pointer_expression" or parent.children[0].type != "&":
-            text = _cast_variable(name, mine, other)
+            text = _cast_variable(name, pair)
             self.edits.append((node.start_byte, node.end_byte, text))
-        elif not mine.endswith("]") and parent.parent.type != "cast_expression":
-            self.edits.append((parent.start_byte, parent.end_byte, f"(({mine}*) &{name})"))
+        elif not pair.mine.endswith("]") and parent.parent.type != "cast_expression":
+            self.edits.append((parent.start_byte, parent.end_byte, f"(({pair.mine}*) &{name})"))
+
+    def _macro(self, node: Any) -> None:
+        """Cast the variables a macro of the body names."""
+        text = node.text.decode("utf-8", "surrogateescape")
+        for name in sorted(identifiers(text) - self.shadow):
+            if seen := self.inner.get(name) or self.local.variables.get(name):
+                text = rename_word(text, name, _cast_variable(name, seen, lvalue=True))
+        self.edits.append((node.start_byte, node.end_byte, text))
 
 
 def _walk(node: Any) -> Iterable[Any]:
@@ -324,6 +510,8 @@ class _Known:
 
     def __init__(self) -> None:
         self.table: dict[tuple[str, str], list[Item]] = defaultdict(list)
+        #: Functions of system libraries that a file declares by hand.
+        self.imports: set[str] = set()
 
     def add(self, item: Item) -> None:
         self.table[item.space, item.name].append(item)
@@ -333,6 +521,42 @@ class _Known:
 
     def find(self, item: Item) -> list[Item]:
         return self.get(item.space, item.name, item.targets)
+
+    def alias(self, name: str, targets: frozenset[str]) -> str:
+        """Name behind macros that only stand for another name."""
+        for _ in range(4):
+            macros = self.get("define", name, targets)
+            match = _ALIAS.fullmatch(strip_comments(macros[0].text)) if macros else None
+            if not match or match[1] == name:
+                break
+            name = match[1]
+        return name
+
+    def has_type(self, name: str, targets: frozenset[str]) -> bool:
+        """Whether each of *targets* knows the type or macro *name*."""
+        found = _targets(
+            item
+            for space, key in (
+                ("type", name),
+                ("define", name),
+                ("type", f"struct {name}"),
+                ("type", f"union {name}"),
+                ("type", f"enum {name}"),
+            )
+            for item in self.table.get((space, key), ())
+        )
+        return found >= targets
+
+    def cast(self, sig: Signature, name: str, targets: frozenset[str]) -> str:
+        """The function *name* as a function of type *sig*."""
+
+        def written(kind: str) -> str:
+            pointer = kind.rstrip().endswith("*") or "(" in kind
+            words = _QUALIFIER.sub(" ", kind).replace("*", " ").split()
+            known = all(word in _BASIC or self.has_type(word, targets) for word in words)
+            return "void*" if pointer and ("(" in kind or not known) else kind
+
+        return f"(({written(sig.returns)}(*)({', '.join(map(written, sig.params))})) {name})"
 
 
 class _FileView:
@@ -349,6 +573,10 @@ class _FileView:
                 reader.close(found, item.targets, self.seen)
             elif item.space == "name":
                 self.own[item.name].append(item)
+        #: Targets for which the file sees <windows.h>.
+        self.windows = _includes_windows(
+            [*content, *(i for file, on in self.seen.items() for i in reader.system(file, on))]
+        )
 
     def macros(self, name: str) -> list[Item]:
         """Definitions of a macro in the headers, for the targets that still have it."""
@@ -366,6 +594,15 @@ class _FileView:
         )
         return [item for item in found if item.targets - gone] if gone else found
 
+    def names(self, name: str) -> list[Item]:
+        """What the headers say about a function or variable."""
+        return [
+            item.for_targets(here)
+            for path, on in self.seen.items()
+            for item in self.reader.index(path).get(("name", name), ())
+            if (here := item.targets & on)
+        ]
+
     def declares(self, name: str, targets: frozenset[str]) -> bool:
         """Whether every one of *targets* sees a declaration of the name."""
         found = _targets(self.own.get(name, ()))
@@ -377,8 +614,55 @@ class _FileView:
         return targets <= found
 
 
+def _includes_windows(items: Iterable[Item]) -> frozenset[str]:
+    return _targets(
+        item for item in items if item.kind == "include" and item.name.lower() == "<windows.h>"
+    )
+
+
+def _extern(item: Item) -> Item:
+    """Declaration of the variable *item* defines."""
+    head = strip_comments(item.text).partition("=")[0].rstrip("; \n").lstrip()
+    return replace(item, kind="extern", text=f"extern {head};", lead=[])
+
+
 def _targets(items: Iterable[Item]) -> frozenset[str]:
     return frozenset[str]().union(*(item.targets for item in items))
+
+
+def _without_guards(content: list[Item]) -> list[Item]:
+    """Drop a macro that only renames what the includes between it and its ``#undef`` declare."""
+    drop: set[int] = set()
+    for index, item in enumerate(content):
+        if item.kind == "define":
+            for behind in content[index + 1 :]:
+                if (behind.kind, behind.name) == ("undef", item.name):
+                    drop |= {id(item), id(behind)}
+                if behind.kind not in {"define", "undef", "include"}:
+                    break
+    return [item for item in content if id(item) not in drop]
+
+
+def _unaliased(content: list[Item]) -> list[Item]:
+    """Declare the real name where a macro of the file stands for the declared one."""
+    aliases = [
+        (item, match[1])
+        for item in content
+        if item.kind == "define" and (match := _ALIAS.fullmatch(strip_comments(item.text)))
+    ]
+    names = {macro.name for macro, _real in aliases}
+    result: list[Item] = []
+    for item in content:
+        rest = item.targets
+        if item.kind in {"proto", "extern", "data"} and item.name in names:
+            for macro, real in aliases:
+                if macro.name == item.name and (here := rest & macro.targets):
+                    text = rename_word(item.text, item.name, real)
+                    result.append(replace(item.for_targets(here), name=real, text=text))
+                    rest -= here
+        if rest:
+            result.append(item if rest == item.targets else item.for_targets(rest))
+    return result
 
 
 def _by_hand(item: Item) -> bool:
@@ -416,10 +700,11 @@ class UnitMerge:
         #: Functions that the unit's own file keeps although they belong elsewhere.
         self.guests: list[str] = []
         self._rank = {(f.path, f.name): index for index, f in enumerate(functions)}
-        self._compiled = {
-            path: frozenset[str]().union(*(on for (file, _), on in rows.items() if file == path))
-            for path in self.files
-        }
+        compiled: dict[str, set[str]] = {path: set() for path in self.files}
+        for (file, _name), on in rows.items():
+            if file in compiled:
+                compiled[file] |= on
+        self._compiled = {path: frozenset(on) for path, on in compiled.items()}
         self.domain = frozenset[str]().union(*self._compiled.values())
         self._conditions = Conditions(defines)
         self._wanted = {variable.name for variable in variables}
@@ -432,10 +717,22 @@ class UnitMerge:
         self._helpers: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
         self._written: dict[tuple[str, str], frozenset[str]] = defaultdict(frozenset)
         self._top: dict[str, list[Item]] = {"define": [], "type": [], "name": []}
-        self._blocks: list[tuple[int, int, str, frozenset[str]]] = []
+        self._blocks: list[tuple[float, int, str, frozenset[str]]] = []
         #: Functions whose text waits until the declarations of all files are known.
         self._later: list[tuple[int, Item, list[Item], _Local, list[Item], list[str]]] = []
         self._views: dict[str, _FileView] = {}
+        self._expands: dict[str, frozenset[str]] = {}
+        self._windows = frozenset[str]()
+        #: Names a header declares in another way than the definition, with those targets.
+        self._hidden: dict[str, frozenset[str]] = {}
+        #: Declarations without parameters: the calls of such a file pass what they like.
+        self._open: list[tuple[Item, Signature, _Local]] = []
+        #: Helper functions with the file whose functions use them.
+        self._helped: list[tuple[str, Item, list[Item], _Local]] = []
+        #: Include lines that stay in their place, by file.
+        self._placed: set[tuple[str, str]] = set()
+        #: Text between the functions, with its place among their ranks.
+        self._between: list[tuple[float, Item]] = []
         #: Macros the files define, and the files that use a word outside macros.
         self._macros: dict[str, list[tuple[str, Item]]] = defaultdict(list)
         self._users: dict[str, set[str]] = defaultdict(set)
@@ -453,11 +750,23 @@ class UnitMerge:
             ]
             for path in self.files
         }
+        for path in self.files:
+            items[path] = _unaliased(_without_guards(self._switched(path, items[path])))
+            self._placed_headers(path, items[path])
         self._order_headers(items)
         seen: dict[str, frozenset[str]] = {}
         for header in self._headers:
             if path := self.reader.resolve(header.name, self.unit):
                 self._scan(path, header.targets, self._known, seen)
+        self._windows = _includes_windows(
+            [
+                *self._headers,
+                *(i for path, on in seen.items() for i in self.reader.system(path, on)),
+            ]
+        )
+        for (space, name), found in list(self._known.table.items()):
+            if space == "name" and (other := self._known.alias(name, self.domain)) != name:
+                self._known.table[space, other] += found
         self._header_macros(items)
         # The definitions of the unit are the first word about its own functions.
         for path, content in items.items():
@@ -479,15 +788,41 @@ class UnitMerge:
             self._file(path, content, items)
         for variable in self.variables:
             self._define_declared(variable)
+        for item, sig, local in self._open:
+            found = [o.sig for o in self._known.find(item) if o.sig and o.sig.params]
+            if found and item.name not in local.calls:
+                local.calls[item.name] = (sig, tuple(dict.fromkeys(found)))
+        self._place_helpers()
         for waiting in self._later:
             self._place(*waiting)
-        self._forward(items)
+        self._forward()
         for function in self.functions:
             if lost := function.targets - self._written[function.path, function.name]:
                 self.lost.append(replace(function, targets=lost))
         return self._write()
 
     # -- headers
+
+    def _switched(self, path: str, content: list[Item]) -> list[Item]:
+        """Put declarations a header gives only to this file, by a macro, into the file."""
+        view = _FileView(self.reader, path, content)
+        macros = {item.name for item in content if item.kind == "define"}
+        extra: list[Item] = []
+        used: set[str] = set()
+        for header, on in view.seen.items():
+            if not (switches := self.reader.switches(header) & macros):
+                continue
+            used |= switches
+            base = {(item.kind, item.name, item.text) for item in self.reader.items(header)}
+            for item in self.reader.items(header, switches):
+                here = item.targets & on
+                if here and item.kind != "undef" and (item.kind, item.name, item.text) not in base:
+                    extra.append(replace(item.for_targets(here), path=path))
+        if not used:
+            return content
+        content = [item for item in content if item.kind != "define" or item.name not in used]
+        last = max(index for index, item in enumerate(content) if item.kind == "include")
+        return [*content[: last + 1], *extra, *content[last + 1 :]]
 
     def _scan(
         self,
@@ -527,6 +862,25 @@ class UnitMerge:
             return f'"{full.relative_to(start, walk_up=True).as_posix()}"'
         return f'"{max(ways, key=len)}"'
 
+    def _is_body(self, item: Item, path: str) -> bool:
+        """Whether the line includes C code, which stays in its place."""
+        found = self.reader.resolve(item.name, path)
+        if not found or found == self.unit:
+            return False
+        return not found.lower().endswith(".h") or (path, item.name) in self._placed
+
+    def _placed_headers(self, path: str, content: list[Item]) -> None:
+        """Find headers whose functions use what the file declares in front of the include."""
+        front: set[str] = set()
+        for item in content:
+            if item.kind != "include":
+                front.add(item.name.rpartition(" ")[2])
+            elif front and (found := self.reader.resolve(item.name, path)):
+                for inner in self.reader.items(found):
+                    if inner.kind == "func" and identifiers(inner.text) & front:
+                        self._placed.add((path, item.name))
+                        break
+
     def _order_headers(self, items: Mapping[str, list[Item]]) -> None:
         """Take every include once, in an order that respects the order of each file."""
         targets: dict[str, frozenset[str]] = {}
@@ -537,15 +891,13 @@ class UnitMerge:
                 if _by_hand(item):
                     header = _LIBRARY[item.name]
                     targets[header] = targets.get(header, frozenset()) | item.targets
-                if item.kind != "include":
+                if item.kind != "include" or self._is_body(item, path):
                     continue
                 name = item.name
                 if found := self.reader.resolve(name, path):
                     if found == self.unit:
                         continue
                     name = self._spell(found)
-                    if not found.lower().endswith(".h"):
-                        self._note("include", name, f"{path} includes a file that is no header")
                 targets[name] = targets.get(name, frozenset()) | item.targets
                 for earlier in line:
                     if earlier != name and name not in after[earlier]:
@@ -589,11 +941,25 @@ class UnitMerge:
             if old.sig and item.sig and not compatible(old.sig, item.sig):
                 text = f"defined as {item.sig}, {old.path} declares {old.sig}"
                 self._note("definition", item.name, text)
-                return
-            if old.kind == "proto":
-                return
+                if old.kind == "func":
+                    return
+                self._hide(item)
+                break
         if item.sig:
             self._known.add(item)
+
+    def _hide(self, item: Item) -> None:
+        """Let the headers declare another name where they contradict the definition *item*."""
+        kept: list[Item] = []
+        for old in self._known.table["name", item.name]:
+            here = old.targets & item.targets
+            if old.kind not in {"proto", "extern"} or not here:
+                kept.append(old)
+                continue
+            self._hidden[item.name] = self._hidden.get(item.name, frozenset()) | here
+            if rest := old.targets - here:
+                kept.append(old.for_targets(rest))
+        self._known.table["name", item.name] = kept
 
     def _covered(self, item: Item) -> bool:
         same = [o for o in self._known.find(item) if squeeze(o.text) == squeeze(item.text)]
@@ -602,13 +968,22 @@ class UnitMerge:
     def _keep(self, item: Item) -> None:
         """Put a declaration at the top of the unit, once."""
         self._known.add(item)
-        for old in self._top[item.space]:
+        top = self._top[item.space]
+        for index, old in enumerate(top):
             if (old.kind, old.name) == (item.kind, item.name) and squeeze(old.text) == squeeze(
                 item.text
             ):
+                # A type that the text names may stand behind the old place for some targets.
+                words = identifiers(item.text) if item.space == "type" else frozenset()
+                if any(
+                    later.targets & item.targets - old.targets and later.name.split()[-1] in words
+                    for later in top[index + 1 :]
+                    if later.name
+                ):
+                    continue
                 old.targets |= item.targets
                 return
-        self._top[item.space].append(item)
+        top.append(item)
 
     def _prototype(self, item: Item, local: _Local) -> None:
         assert item.sig is not None
@@ -618,15 +993,18 @@ class UnitMerge:
             used = clash[0].sig
             here = item.targets & _targets(clash)
             if here == self._compiled[item.path]:
-                local.calls[item.name] = (item.sig, used)
+                others = tuple(dict.fromkeys(other.sig for other in clash if other.sig))
+                local.calls[item.name] = (item.sig, others)
             else:
-                cast = f"(({item.sig.returns}(*)({', '.join(item.sig.params)})) {item.name})"
+                cast = self._known.cast(item.sig, item.name, here)
                 self._local_macro(item, cast, here, local)
             text = f"{item.sig} in {item.path}, {used} in {clash[0].path}"
             self._note("prototype", item.name, text)
             if missing := item.targets - _targets(found):
                 self._keep(item.for_targets(missing))
             return
+        if not item.sig.params:
+            self._open.append((item, item.sig, local))
         full = [o for o in found if o.sig and (o.sig.params or not item.sig.params)]
         declared = any(o.path.lower().endswith(".h") for o in found) or any(
             old is o for old in self._top["name"] for o in full
@@ -645,9 +1023,10 @@ class UnitMerge:
             else:
                 text = f"{item.type} in {item.path}, {other.type} in {other.path}"
                 if here == self._compiled[item.path]:
-                    local.variables[item.name] = (item.type, other.type)
+                    local.variables[item.name] = Seen(item.type, other.type, item.text)
                 else:
-                    cast = _cast_variable(item.name, item.type, other.type)
+                    seen = Seen(item.type, other.type, item.text)
+                    cast = _cast_variable(item.name, seen, lvalue=True)
                     self._local_macro(item, cast, here, local)
             self._note("variable", item.name, text)
         if missing := item.targets - _targets(found):
@@ -684,6 +1063,7 @@ class UnitMerge:
                     if file != path
                     for other in others
                 ):
+                    self._show(item)
                     self._keep(item)
 
     def _define_declared(self, variable: Definition) -> None:
@@ -695,7 +1075,7 @@ class UnitMerge:
         by_text: dict[str, list[str]] = defaultdict(list)
         kinds: dict[str, str] = {}
         problem = ""
-        for target in sorted(self.domain - done):
+        for target in sorted((self.domain - done) & variable.sizes.keys()):
             found = next((i for i in known if i.kind == "extern" and target in i.targets), None)
             try:
                 text, kind = self._declared_text(variable, found, target)
@@ -712,40 +1092,42 @@ class UnitMerge:
         if problem:
             self._note("undefined", variable.name, problem)
 
-    @staticmethod
-    def _declared_text(variable: Definition, found: Item | None, target: str) -> tuple[str, str]:
+    def _declared_text(
+        self, variable: Definition, found: Item | None, target: str
+    ) -> tuple[str, str]:
         """Definition and type for one target; empty when the target does not have the variable."""
         assert variable.value is not None
         kind = found.type if found else variable.type
         if not re.fullmatch(r"[\w\s*]+(?:\[[^\]]*\])*", kind):
             raise ValueError("no source of the unit declares it")
         base, bracket, rest = kind.partition("[")
+        for word in _QUALIFIER.sub(" ", base).replace("*", " ").split():
+            if (
+                word not in _BASIC
+                and not (word in _WORDS | _HANDLES | _WINDOWS and target in self._windows)
+                and not self._known.has_type(word, frozenset({target}))
+            ):
+                raise ValueError(f"no source of the unit declares its type {word}")
         if bracket and rest.startswith("]"):
             same, _, bounds = variable.type.partition("[")
-            if plain(same) == plain(base) and bounds and not bounds.startswith("]"):
+            size, _, inner = bounds.partition("]")
+            if plain(same) == plain(base) and size and inner == rest[1:]:
                 rest = bounds
             else:
-                rest = f"{variable.size // element_size(kind)}{rest}"
+                rest = f"{variable.sizes[target] // element_size(kind)}{rest}"
             kind = f"{base}[{rest}"
         values = variable.value(kind)
         if target not in values:
             return "", kind
         value = values[target]
-        const = "const " if found and re.match(r"extern\s+const\b", found.text) else ""
-        head = f"{const}{base.strip()} {variable.name}{bracket}{rest}"
+        kinds = re.match(r"extern\s+((?:(?:const|volatile)\s+)*)", found.text) if found else None
+        words = re.sub(r"\s+", " ", kinds[1]) if kinds else ""
+        head = f"{words}{base.strip()} {variable.name}{bracket}{rest}"
         return f"{head} = {value};" if value else f"{head};", kind
 
     def _add_definition(self, item: Item) -> None:
-        """Take a definition unless a header of the unit declares the name with another type."""
-        clash = [
-            other
-            for other in self._known.find(item)
-            if other.kind == "extern" and not _same_variable(other.type, item.type)
-        ]
-        if clash:
-            text = f"{item.type} in {item.path}, {clash[0].type} in {clash[0].path}"
-            self._note("variable", item.name, text)
-            item = item.for_targets(item.targets - _targets(clash))
+        """Take a definition; a header that contradicts it declares another name."""
+        self._show(item)
         for old in self._definitions[item.name]:
             if squeeze(old.text) == squeeze(item.text):
                 old.targets |= item.targets
@@ -758,35 +1140,58 @@ class UnitMerge:
             self._definitions[item.name].append(item)
             self._known.add(item)
 
+    def _show(self, item: Item) -> None:
+        """Hide the header declarations that the definition *item* contradicts."""
+        for old in self._known.find(item):
+            if old.kind == "extern" and not _same_variable(old.type, item.type):
+                text = f"{item.type} in {item.path}, {old.type} in {old.path}"
+                self._note("variable", item.name, text)
+            elif old.kind != "extern" or not item.text.lstrip().startswith("static"):
+                continue
+            self._hide(item)
+            return
+
     def _import_types(self, item: Item) -> None:
-        """Bring the types of a definition from another file along."""
-        words = identifiers(item.text) - {item.name}
+        """Bring what a definition from another file names along."""
         missing = {
             word
-            for word in words
-            if not any(self._known.get(space, word, item.targets) for space in ("type", "define"))
-            and not any(
-                self._known.get("type", f"{tag} {word}", item.targets)
-                for tag in ("struct", "union", "enum")
-            )
+            for word in identifiers(item.text) - {item.name}
+            if not self._known.has_type(word, item.targets)
+            and not _targets(self._known.get("name", word, item.targets)) >= item.targets
         }
         for other in self.reader.items(item.path):
             here = other.targets & item.targets
             if not missing or not here:
                 continue
+            if other.kind == "data" and other.name in missing - self._wanted:
+                if not strip_comments(other.text).lstrip().startswith("static"):
+                    self._keep(_extern(other.for_targets(here)))
+                continue
             if (
-                other.kind in {"type", "define"}
+                other.kind in {"type", "define", "proto", "extern"}
                 and other.name.split()[-1:]
                 and (other.name.split()[-1] in missing)
             ):
-                self._keep(other.for_targets(here))
+                # What the target already knows stays as it is.
+                here -= _targets(self._known.find(other))
+                if here:
+                    self._import_types(other.for_targets(here))
+                    self._keep(other.for_targets(here))
             elif other.kind == "include" and (found := self.reader.resolve(other.name, item.path)):
-                inner = _Known()
-                self._scan(found, here, inner, {})
-                names = {name.rpartition(" ")[2] for space, name in inner.table if space != "name"}
-                if names & missing:
+                seen: dict[str, frozenset[str]] = {}
+                self.reader.close(found, here, seen)
+                if names := {
+                    word
+                    for word in missing
+                    if any(word in self.reader.names(file) for file in seen)
+                }:
                     self._add_header(self._spell(found), here)
                     missing -= names
+
+        for other in self.reader.items(item.path):
+            here = other.targets & item.targets
+            if missing and here and other.kind == "include" and other.name.startswith("<"):
+                self._add_header(other.name, here)
 
     def _add_header(self, name: str, targets: frozenset[str]) -> None:
         for header in self._headers:
@@ -802,13 +1207,38 @@ class UnitMerge:
     def _file(self, path: str, content: list[Item], items: Mapping[str, list[Item]]) -> None:
         suffix = next(i.name for i in content if (path, i.name) in self._rank)
         others = [item for file, more in items.items() if file != path for item in more]
-        names, scoped = self._clashes(path, content, suffix)
+        positional = self._redefined(content)
+        names, scoped = self._clashes(path, content, suffix, positional)
+        in_force: list[Item] = []
+        for name, found in self._definitions.items():
+            self._definitions[name] = [
+                _renamed(item, names) if item.path == path else item for item in found
+            ]
         local = _Local(view=self._views[path])
+        for item in content:
+            if item.kind == "define" and (match := _ALIAS.fullmatch(strip_comments(item.text))):
+                local.aliases[item.name] = match[1]
+        for name in sorted(self._hidden):
+            if path in self._users[name] or name in local.aliases.values():
+                for item in self._views[path].names(name):
+                    shown = replace(item, path=path)
+                    if item.kind == "proto":
+                        self._prototype(shown, local)
+                    elif item.kind == "extern":
+                        self._variable(shown, local)
         optimize: list[str] = []
         pending: list[Item] = []
         last = 0
         for item in content:
-            if any(item is macro for macro in scoped) or item.kind == "include":
+            if any(item is macro for macro in scoped):
+                continue
+            if item.name in positional and item.kind in {"define", "undef"}:
+                in_force = self._replace_macro(in_force, item)
+                continue
+            if item.kind == "include":
+                if self._is_body(item, path):
+                    line = f"#include {self._spell(str(self.reader.resolve(item.name, path)))}"
+                    pending.append(replace(item, text=line))
                 continue
             if item.kind == "undef" and (
                 any(macro.name == item.name for macro in scoped) or self._idle(item, content)
@@ -817,9 +1247,23 @@ class UnitMerge:
             item = _renamed(item, names)
             match item.kind:
                 case "type" | "define":
+                    if item.name in _HANDLES and "{" not in item.text:
+                        item = item.for_targets(item.targets - self._windows)
+                        if not item.targets:
+                            continue
+                    if item.kind == "type" and (scoped or in_force):
+                        head, tail = self._around(item.text, [*scoped, *in_force])
+                        item = replace(item, text=f"{head}{item.text}{tail}")
                     if not self._covered(item):
                         self._keep(item)
                 case "proto":
+                    if _IMPORT.search(item.text):
+                        self._known.imports.add(item.name)
+                        # <windows.h> may declare it in its own way.
+                        if here := item.targets & self._windows:
+                            self._hide(item.for_targets(here))
+                            held = self._hidden.get(item.name, frozenset())
+                            self._hidden[item.name] = held | here
                     if not _by_hand(item):
                         self._prototype(item, local)
                 case "extern":
@@ -841,16 +1285,21 @@ class UnitMerge:
                         self.guests.append(item.name)
                         rank = last
                     if rank is None:
-                        self._helper(item, pending)
+                        self._helper(item, pending, local)
                         continue
                     last = rank
-                    self._later.append((rank, item, pending, local, scoped, optimize.copy()))
+                    macros = [*scoped, *in_force]
+                    self._later.append((rank, item, pending, local, macros, optimize.copy()))
                     pending = []
                 case "comment":
                     self._note("comment", path, f"at the end of the file: {squeeze(item.text)}")
                 case "data" if item.name in self._wanted or self._declared(item, others):
                     pass
                 case kind:
+                    for name in item.inside:
+                        self._written[path, name] |= item.targets
+                    if kind == "data":
+                        self._show(item)
                     if kind != "data":
                         self._note(kind, item.name, f"{path}: kept in place: {item.text[:60]!r}")
                     else:
@@ -859,32 +1308,79 @@ class UnitMerge:
         for part in pending:
             self._note("rest", part.name, f"{path}: nothing follows it: {part.text[:60]!r}")
             text = "\n".join([*part.lead, part.text])
+            self._between.append((len(self.functions), part))
             self._blocks.append((len(self.functions), len(self._blocks), text, part.targets))
+
+    @staticmethod
+    def _redefined(content: list[Item]) -> set[str]:
+        """Macros the file gives more than one meaning for one target."""
+        seen: dict[str, list[Item]] = defaultdict(list)
+        result: set[str] = set()
+        for item in content:
+            if item.kind == "define":
+                for old in seen[item.name]:
+                    if old.targets & item.targets and squeeze(old.text) != squeeze(item.text):
+                        result.add(item.name)
+                seen[item.name].append(item)
+        return result
+
+    @staticmethod
+    def _replace_macro(in_force: list[Item], item: Item) -> list[Item]:
+        """Macros in force behind a ``#define`` or ``#undef``."""
+        result: list[Item] = []
+        for macro in in_force:
+            rest = macro.targets - item.targets if macro.name == item.name else macro.targets
+            if rest:
+                result.append(macro.for_targets(rest))
+        return [*result, item] if item.kind == "define" else result
 
     def _declared(self, item: Item, others: Sequence[Item]) -> bool:
         """Whether a variable without a place in the plan already stands at the top."""
         if self._covered(item):
             return True
+        self._show(item)
         shared = any(o.kind in {"extern", "data"} and o.name == item.name for o in others)
         if shared or self._known.find(item):
             self._keep(item)
             return True
         return False
 
-    def _helper(self, item: Item, pending: list[Item]) -> None:
+    def _helper(self, item: Item, pending: list[Item], local: _Local) -> None:
         """A function without a row stands once in front of its first user."""
         text = squeeze(item.text)
         held = [on for known, on in self._helpers[item.name] if known == text]
-        if not held or not frozenset[str]().union(*held) >= item.targets:
-            self._helpers[item.name].append((text, item.targets))
-            pending.append(item)
+        if missing := item.targets.difference(*held):
+            self._helpers[item.name].append((text, missing))
+            self._helped.append((item.name, item.for_targets(missing), pending.copy(), local))
+            pending.clear()
+
+    def _place_helpers(self) -> None:
+        """Put every helper in front of the first function that reaches it."""
+        first: dict[str, int] = {}
+        for rank, item, *_ in self._later:
+            for word in identifiers(item.text):
+                first[word] = min(rank, first.get(word, rank))
+        # A helper calls only helpers above it, so the last one settles its callees.
+        for name, item, _pending, _local in reversed(self._helped):
+            rank = first.get(name, 0)
+            for word in identifiers(item.text):
+                first[word] = min(rank, first.get(word, rank))
+        for name, item, pending, local in self._helped:
+            for part in (*pending, item):
+                body = part.text
+                if part.kind == "func":
+                    body = _Rewriter(part, local, self._known, self.notes).run()
+                text = "\n".join([*part.lead, body])
+                place = first.get(name, 0) - 0.5
+                self._between.append((place, part))
+                self._blocks.append((place, len(self._blocks), text, part.targets))
 
     def _clashes(
-        self, path: str, content: list[Item], suffix: str
+        self, path: str, content: list[Item], suffix: str, positional: set[str]
     ) -> tuple[dict[str, str], list[Item]]:
         """New names for what differs from another file, and macros for its functions only."""
         names: dict[str, str] = {}
-        scoped = list(self._wrapped[path])
+        scoped = [macro for macro in self._wrapped[path] if macro.name not in positional]
         for item in content:
             if item.kind == "func" and (path, item.name) not in self.rows:
                 held = self._helpers[item.name]
@@ -893,30 +1389,72 @@ class UnitMerge:
                     names[item.name] = f"{item.name}_{suffix}"
                     text = f"{path} has another body; written as {names[item.name]}"
                     self._note("helper", item.name, text)
-            if item.kind not in {"type", "define"}:
+            if item.kind not in {"type", "define"} or item.name in positional:
                 continue
             text = squeeze(item.text)
             found = self._known.find(item)
-            clash = [o for o in found if squeeze(o.text) != text or o.pack != item.pack]
+            clash = [
+                other
+                for other in found
+                if (squeeze(other.text) != text or other.pack != item.pack)
+                and not (f"{item.name};" in {text, squeeze(other.text)} and " " in item.name)
+            ]
             if item.kind == "define":
                 if any(squeeze(o.text) == text for o in found):
                     continue
                 if not clash:
-                    macros = self._macros[item.name]
-                    same = {squeeze(o.text) for file, o in macros if file != path}
-                    used = bool(self._users[item.name] - {path})
-                    if not used or same == {text}:
+                    others = [
+                        (file, squeeze(o.text))
+                        for file, o in self._macros[item.name]
+                        if file != path and o.targets & item.targets
+                    ]
+                    alike = {file for file, other in others if other == text}
+                    declared = any(o.space == "name" and o.name == item.name for o in content)
+                    strangers = self._users[item.name] - alike - {path}
+                    if not strangers and not declared and all(o == text for _, o in others):
                         continue
                 scoped.append(item)
                 origin = clash[0].path if clash else "names in other files"
                 self._note("macro", item.name, f"{path} differs from {origin}")
-            elif clash:
+            elif clash or item.name in _WINDOWS:
                 bare = item.name.split()[-1]
-                tag = item.name.startswith(("struct ", "union "))
-                names[item.name if tag else bare] = f"{bare}_{suffix}"
+                self._rename_type(path, content, bare, f"{bare}_{suffix}", names)
+                if not clash:
+                    continue
                 text = f"{path} differs from {clash[0].path}; written as {bare}_{suffix}"
                 self._note("type", item.name, text)
+        # A type that names a renamed one is another type too.
+        changed = bool(names)
+        while changed:
+            changed = False
+            for item in content:
+                bare = item.name.split()[-1] if item.kind == "type" and item.name else ""
+                if not bare or bare in names or not self._known.find(item):
+                    continue
+                if identifiers(item.text) & (names.keys() - {bare}):
+                    self._rename_type(path, content, bare, f"{bare}_{suffix}", names)
+                    changed = True
         return names, scoped
+
+    def _rename_type(
+        self, path: str, content: list[Item], bare: str, new: str, names: dict[str, str]
+    ) -> None:
+        """Rename a type and its tag in one file; targets without an own type keep the old one."""
+        if bare in names:
+            return
+        own = [item for item in content if item.kind == "type" and item.name.split()[-1:] == [bare]]
+        tags = {item.name.split()[0] for item in own if " " in item.name}
+        names[bare] = new
+        names.update({f"{tag} {bare}": new for tag in sorted(tags)})
+        for item in own:
+            if (tagged := _TAGGED.match(strip_comments(item.text))) and tagged[2] != bare:
+                names[f"{tagged[1]} {tagged[2]}"] = new
+        if tags and all(" " in item.name for item in own):
+            # The typedef comes from a header and still means the other structure.
+            tag = min(tags)
+            self._keep(Item("type", new, f"typedef {tag} {new} {new};", _targets(own), path=path))
+        if rest := self._compiled[path] - _targets(own):
+            self._keep(Item("define", new, f"#define {new} {bare}", rest, path=path))
 
     def _idle(self, undef: Item, content: list[Item]) -> bool:
         """Whether the unit needs no such line: the macro is set again or used no more."""
@@ -942,7 +1480,27 @@ class UnitMerge:
     ) -> None:
         """Write a function with everything that has to stand directly in front of it."""
         self._written[item.path, item.name] |= item.targets
-        scoped = [*scoped, *local.macros]
+        # The definition of a function is what its own name means.
+        scoped = [*scoped, *(macro for macro in local.macros if macro.name != item.name)]
+        hidden = self._behind_macros(item.text) | {macro.name for macro in scoped}
+        inner = _Local(aliases=local.aliases, view=local.view)
+
+        def by_macro(name: str, cast: str) -> None:
+            taken = _targets(macro for macro in scoped if macro.name == name)
+            if rest := item.targets - taken:
+                scoped.append(Item("define", name, f"#define {name} {cast}", rest))
+
+        for name, pair in local.calls.items():
+            if name in hidden and name != item.name:
+                by_macro(name, self._known.cast(pair[0], name, item.targets))
+            else:
+                inner.calls[name] = pair
+        for name, seen in local.variables.items():
+            if name in hidden:
+                by_macro(name, _cast_variable(name, seen, lvalue=True))
+            else:
+                inner.variables[name] = seen
+        local = inner
         for part in pending:
             body = part.text
             if part.kind == "func":
@@ -951,6 +1509,9 @@ class UnitMerge:
             self._blocks.append((rank, len(self._blocks), text, part.targets))
         text = _Rewriter(item, local, self._known, self.notes).run()
         head, tail = self._around(text, scoped)
+        for name in dict.fromkeys(_BODY_MACRO.findall(text)):
+            if not re.search(rf"^[ \t]*#[ \t]*undef[ \t]+{name}\b", text, re.MULTILINE):
+                tail = f"\n#undef {name}{tail}"
         if optimize:
             head = "\n".join(optimize) + "\n" + head
             tail += '\n#pragma optimize("", on)'
@@ -959,13 +1520,13 @@ class UnitMerge:
 
     def _around(self, text: str, scoped: list[Item]) -> tuple[str, str]:
         """Lines that set and restore the macros only this file has, as far as *text* uses them."""
-        words = identifiers(text)
-        used: list[Item] = []
-        while more := [m for m in scoped if m.name in words and not any(m is u for u in used)]:
-            used += more
-            words = words.union(*(identifiers(macro.text) for macro in more))
+        words = self._reached(text)
+        # The assembler takes a name, not an expression.
+        plain_names = {word for block in _ASSEMBLER.findall(text) for word in identifiers(block)}
         head = tail = ""
-        for macro in (m for m in scoped if any(m is u for u in used)):
+        for macro in (macro for macro in scoped if macro.name in words):
+            if macro.name in plain_names and f") {macro.name}" in macro.text:
+                continue
             test = self._conditions.select(macro.targets, self.domain)
             hidden = self._known.get("define", macro.name, macro.targets)
             undo = [f"#undef {macro.name}"]
@@ -977,20 +1538,45 @@ class UnitMerge:
             tail = "\n" + "\n".join(back) + tail
         return head, tail
 
-    def _forward(self, items: Mapping[str, list[Item]]) -> None:
+    def _reached(self, text: str) -> frozenset[str]:
+        """Names in *text* and in every macro it may expand."""
+        return identifiers(text) | self._behind_macros(text)
+
+    def _behind_macros(self, text: str) -> frozenset[str]:
+        """Names in the macros *text* may expand."""
+        if not self._expands:
+            for name, defined in self._macros.items():
+                self._expands[name] = frozenset[str]().union(
+                    *(identifiers(macro.text) for _path, macro in defined)
+                )
+            for (space, name), known in self._known.table.items():
+                if space == "define":
+                    words = (identifiers(macro.text) for macro in known)
+                    self._expands[name] = self._expands.get(name, frozenset()).union(*words)
+        words, front = set[str](), set(identifiers(text))
+        while front:
+            found = frozenset[str]().union(*(self._expands.get(name, ()) for name in front))
+            front = found - words
+            words |= front
+        return frozenset(words)
+
+    def _forward(self) -> None:
         """Declare the functions used above their definition that nothing else declares."""
-        first: dict[str, int] = {}
-        for found in self._definitions.values():
-            for item in found:
-                first.update(dict.fromkeys(identifiers(item.text), -1))
-        own = [
-            (self._rank[path, item.name], item)
-            for path, content in items.items()
-            for item in content
-            if item.kind == "func" and (path, item.name) in self._rank
+        first: dict[str, float] = {}
+        kept = [item for item in self._top["name"] if item.kind == "data"]
+        for item in itertools.chain(kept, *self._definitions.values()):
+            first.update(dict.fromkeys(self._reached(item.text), -1))
+        order = sorted(self._later, key=lambda waiting: waiting[0])
+        own = [(place, item) for place, (_rank, item, *_) in enumerate(order)]
+        users = [
+            *own,
+            *((place, part) for place, (_, _, parts, *_) in enumerate(order) for part in parts),
         ]
-        for rank, item in own:
-            for word in identifiers(item.text):
+        ranks = [rank for rank, *_ in order]
+        for rank, part in self._between:
+            users.append((bisect.bisect_left(ranks, rank) - 0.5, part))
+        for rank, item in users:
+            for word in self._reached(item.text):
                 first[word] = min(rank, first.get(word, rank))
         for rank, item in sorted(own, key=lambda pair: pair[0]):
             if first.get(item.name, rank) >= rank:
@@ -1000,7 +1586,9 @@ class UnitMerge:
                 continue
             code = item.text.encode("utf-8", "surrogateescape")
             head = code[: item.body - item.start].decode("utf-8", "surrogateescape")
-            text = re.sub(r"\s+", " ", strip_comments(head)).strip()
+            text = strip_comments(head).strip()
+            if "#" not in text:
+                text = re.sub(r"\s+", " ", text)
             self._keep(Item("proto", item.name, f"{text};", item.targets, sig=item.sig))
 
     # -- output
@@ -1030,8 +1618,14 @@ class UnitMerge:
 
         # The order of the includes is part of the result.
         out.append("/* clang-format off */")
+        for name, targets in sorted(self._hidden.items()):
+            emit(f"#define {name} {name}_in_header", targets, gap=False)
+        close(gap=False)
         for header in self._headers:
             emit(header.text, header.targets, gap=False)
+        close(gap=False)
+        for name, targets in sorted(self._hidden.items()):
+            emit(f"#undef {name}", targets, gap=False)
         close(gap=False)
         for name, targets in self._removed.items():
             emit(f"#undef {name}", targets, gap=False)
@@ -1039,7 +1633,8 @@ class UnitMerge:
         out.append("/* clang-format on */\n")
         for space in ("define", "type", "name"):
             pack = ""
-            for item in self._top[space]:
+            # An initial value may name what another file declares.
+            for item in sorted(self._top[space], key=lambda item: item.kind == "data"):
                 if space == "type" and item.pack != pack:
                     close(gap=False)
                     if pack:
@@ -1051,6 +1646,15 @@ class UnitMerge:
             close()
             if pack:
                 out.append("#pragma pack(pop)\n")
+        later: dict[str, Item] = {}
+        for variable in reversed(self.variables):
+            for item in self._definitions[variable.name]:
+                for word in sorted(identifiers(item.text) & later.keys()):
+                    head = later[word].text.partition("=")[0].rstrip("; \n")
+                    known = self._known.get("name", word, item.targets)
+                    if not head.startswith("static") and all(o.kind != "extern" for o in known):
+                        emit(f"extern {strip_comments(head)};", later[word].targets, gap=False)
+                later[item.name] = item
         for variable in self.variables:
             for item in self._definitions[variable.name]:
                 text = "\n".join([*item.lead, in_section(item.text, item.type, variable.section)])
@@ -1076,7 +1680,7 @@ def in_section(text: str, kind: str, section: str) -> str:
 def _scalar(kind: str) -> bool:
     return (
         kind.endswith("*")
-        or register_class(kind) != "word"
+        or register_class(kind) in {"narrow", "float", "double"}
         or plain(kind)
         in {
             "int",
@@ -1111,4 +1715,12 @@ def _renamed(item: Item, names: Mapping[str, str]) -> Item:
     sig = item.sig and Signature(
         item.sig.name, fixed(item.sig.returns), tuple(map(fixed, item.sig.params))
     )
-    return replace(item, name=name, text=fixed(item.text), sig=sig, type=fixed(item.type))
+    if item.kind != "func":
+        return replace(item, name=name, text=fixed(item.text), sig=sig, type=fixed(item.type))
+    code = item.text.encode("utf-8", "surrogateescape")
+    head, tail = (
+        fixed(part.decode("utf-8", "surrogateescape"))
+        for part in (code[: item.body - item.start], code[item.body - item.start :])
+    )
+    body = item.start + len(head.encode("utf-8", "surrogateescape"))
+    return replace(item, name=name, text=head + tail, sig=sig, body=body)

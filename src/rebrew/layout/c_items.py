@@ -17,14 +17,14 @@ from rebrew.source.layout import mask_for_parse
 
 _TOKENS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*', re.DOTALL)
 _TOKENS_B = re.compile(_TOKENS.pattern.encode(), re.DOTALL)
-_CALLING = re.compile(
-    rb"\s*(?:(?:__stdcall|__cdecl|__fastcall|__inline|WINAPI|CALLBACK|"
-    rb"__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\))|\s)+\s*"
-)
+_LEADING = re.compile(rb"(?:__declspec\s*\(\s*\w+(?:\s*\([^)]*\))?\s*\)|\w+|\s+)+")
 _WORD = re.compile(r"\b[A-Za-z_]\w*")
 _ENCODING = {"encoding": "utf-8", "errors": "surrogateescape"}
 #: Macros of compilers that build no target of the layout model.
 _OTHER_COMPILERS = frozenset({"__cplusplus", "__clang__", "__GNUC__"})
+_TESTED = re.compile(rb"^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif)\b(.*)", re.MULTILINE)
+_DEFINED = re.compile(rb"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.MULTILINE)
+_TAGS = frozenset({"struct", "union", "enum"})
 #: Item kinds that name a function or a variable.
 NAMES = frozenset({"func", "proto", "extern", "data"})
 
@@ -72,6 +72,8 @@ class Item:
     pack: str = ""
     #: Type of a variable, with the dimensions of an array behind it.
     type: str = ""
+    #: Functions a piece of raw text defines.
+    inside: tuple[str, ...] = ()
 
     @property
     def space(self) -> str:
@@ -95,6 +97,7 @@ class Item:
             self.path,
             self.pack,
             self.type,
+            self.inside,
         )
 
 
@@ -188,7 +191,7 @@ def signature(node: Any) -> Signature | None:
     return Signature(declared_name(declarator), _type_text(node, outer) + stars, params)
 
 
-def _variable_type(node: Any, declarator: Any) -> str:
+def variable_type(node: Any, declarator: Any) -> str:
     text = _type_text(node, node.child_by_field_name("declarator"))
     suffix = ""
     while declarator is not None and declarator.type != "identifier":
@@ -196,9 +199,10 @@ def _variable_type(node: Any, declarator: Any) -> str:
             text += "*"
         elif declarator.type == "array_declarator":
             size = declarator.child_by_field_name("size")
-            suffix += f"[{size.text.decode(**_ENCODING) if size is not None else ''}]"
+            text_of_size = size.text.decode(**_ENCODING) if size is not None else ""
+            suffix = f"[{text_of_size}]{suffix}"  # the outermost node is the last dimension
         elif declarator.type == "function_declarator":
-            suffix += "()"
+            suffix = f"(){suffix}"
         declarator = declarator.child_by_field_name("declarator") or next(
             (
                 child
@@ -227,6 +231,7 @@ class _Reader:
         self._lead: list[str] = []
         self._top = -1
         self._packs = [""]
+        self._tag = ""
         for node in parse_tree(view).children:
             self._add(node)
         self._take_conventions()
@@ -325,6 +330,11 @@ class _Reader:
             self._push("proto", sig.name, node, sig=sig)
             return
         declarators = node.children_by_field_name("declarator")
+        if declarators and declared_name(declarators[0]) in _TAGS:
+            # A macro in front of ``struct x name`` splits the declaration behind the keyword.
+            self._tag = f"{declared_name(declarators[0])} "
+            return
+        tag, self._tag = self._tag, ""
         if not declarators:
             self._push("type", squeeze(text).split("{")[0].strip(";"), node)
             return
@@ -335,7 +345,7 @@ class _Reader:
                 "extern" if only else "data",
                 declared_name(declarators[0]),
                 node,
-                type=_variable_type(node, declarators[0]),
+                type=tag + variable_type(node, declarators[0]),
             )
             return
         base = self.source[node.start_byte : declarators[0].start_byte].decode(**_ENCODING)
@@ -345,7 +355,7 @@ class _Reader:
                 declared_name(declarator),
                 node,
                 f"{base.rstrip()} {self._text(declarator)};",
-                type=_variable_type(node, declarator),
+                type=variable_type(node, declarator),
             )
 
     def _take_conventions(self) -> None:
@@ -355,7 +365,7 @@ class _Reader:
             if item.kind in NAMES:
                 line = self.source.rfind(b"\n", 0, item.start) + 1
                 words = self.source[max(line, previous) : item.start]
-                if words.strip() and _CALLING.fullmatch(words):
+                if words.strip() and _LEADING.fullmatch(words):
                     item.text = words.lstrip().decode(**_ENCODING) + item.text
                     item.start -= len(words.lstrip())
                     item.top = min(item.top, item.start)
@@ -382,16 +392,43 @@ class SourceReader:
         self._defines = {target: dict(macros) for target, macros in defines.items()}
         names = {name for macros in defines.values() for name in macros} | _OTHER_COMPILERS
         self._undefined = {target: names - set(macros) for target, macros in defines.items()}
-        self._items: dict[str, list[Item]] = {}
+        self._items: dict[tuple[str, frozenset[str]], list[Item]] = {}
+        self._switches: dict[str, frozenset[str]] = {}
+        self._names: dict[str, frozenset[str]] = {}
+        self._system: dict[str, list[Item]] = {}
         self._index: dict[str, dict[tuple[str, str], list[Item]]] = {}
         self._includes: dict[str, list[tuple[str, frozenset[str]]]] = {}
         self._resolved: dict[tuple[str, Path], str | None] = {}
 
-    def items(self, path: str) -> list[Item]:
-        """Items of the file *path* below the root, in source order."""
-        if path not in self._items:
-            self._items[path] = self.parse(path, (self.root / path).read_bytes())
-        return self._items[path]
+    def items(self, path: str, on: frozenset[str] = frozenset()) -> list[Item]:
+        """Items of the file *path* below the root, in source order.
+
+        *on* names switches of a header that its includer defines.
+        """
+        if (path, on) not in self._items:
+            self._items[path, on] = self.parse(path, (self.root / path).read_bytes(), on)
+        return self._items[path, on]
+
+    @functools.cached_property
+    def _header_macros(self) -> frozenset[str]:
+        """Every macro some header of the include folders defines."""
+        homes = [folder for folder in self.folders if folder.is_relative_to(self.root)]
+        files = {file for home in homes for file in home.rglob("*.h")}
+        return frozenset(
+            name.decode("latin-1") for file in files for name in _DEFINED.findall(file.read_bytes())
+        )
+
+    def switches(self, path: str) -> frozenset[str]:
+        """Macros a header tests that no header defines: its includer turns them on."""
+        if path not in self._switches:
+            raw = (self.root / path).read_bytes() if path.lower().endswith(".h") else b""
+            tests = b" ".join(_TESTED.findall(raw)).decode("latin-1")
+            names = {name for name in _WORD.findall(tests) if name != "defined" and name[0] != "_"}
+            known = {name for macros in self._defines.values() for name in macros}
+            self._switches[path] = (
+                frozenset(names - known) - self._header_macros if names else frozenset()
+            )
+        return self._switches[path]
 
     def index(self, path: str) -> dict[tuple[str, str], list[Item]]:
         """Items of the file *path* by name space and name."""
@@ -400,6 +437,35 @@ class SourceReader:
             for item in self.items(path):
                 table.setdefault((item.space, item.name), []).append(item)
         return self._index[path]
+
+    def views(self, code: bytes) -> dict[str, bytes]:
+        """Every target's view of a piece of C with the branches it skips blank; empty if alike."""
+        if not re.search(rb"^[ \t]*#[ \t]*if", code, re.MULTILINE):
+            return {}
+        return {
+            target: compiled_view(code, self._defines[target], self._undefined[target])[0]
+            for target in sorted(self.targets)
+        }
+
+    def names(self, path: str) -> frozenset[str]:
+        """Every name the file declares; a structure goes by its tag."""
+        if path not in self._names:
+            self._names[path] = frozenset(item.name.rpartition(" ")[2] for item in self.items(path))
+        return self._names[path]
+
+    def system(self, path: str, targets: frozenset[str]) -> list[Item]:
+        """Lines of a project file that include a system header, for some *targets*."""
+        if path not in self._system:
+            self._system[path] = [
+                item
+                for item in self.items(path)
+                if item.kind == "include" and item.name.startswith("<")
+            ]
+        return [
+            item.for_targets(here)
+            for item in self._system[path]
+            if (here := item.targets & targets)
+        ]
 
     def close(self, path: str, targets: frozenset[str], seen: dict[str, frozenset[str]]) -> None:
         """Add the file *path* and every project file it includes to *seen*, with its targets."""
@@ -417,13 +483,17 @@ class SourceReader:
             if here := on & targets - old:
                 self.close(inner, here, seen)
 
-    def parse(self, path: str, source: bytes) -> list[Item]:
+    def parse(self, path: str, source: bytes, on: frozenset[str] = frozenset()) -> list[Item]:
         """Items of *source* in order, each with the targets that compile it."""
         source = source.replace(b"\r\n", b"\n")
+        switched = dict.fromkeys(on, "")
+        off = self.switches(path) - on if path.lower().endswith(".h") else frozenset()
         views: dict[bytes, list[str]] = {}
         unsettled: set[int] = set()
         for target in sorted(self.targets):
-            view, open_ones = compiled_view(source, self._defines[target], self._undefined[target])
+            view, open_ones = compiled_view(
+                source, self._defines[target] | switched, self._undefined[target] | off
+            )
             views.setdefault(view, []).append(target)
             unsettled.update(open_ones)
         readings = [
@@ -496,6 +566,7 @@ def _keep_unsettled(path: str, source: bytes, items: list[Item], starts: set[int
         text = source[start:end].decode(**_ENCODING).rstrip("\n")
         targets = frozenset[str]().union(*(item.targets for item in inside))
         whole = Item("raw", "condition", text, targets, top=start, start=start, end=end, path=path)
+        whole.inside = tuple(item.name for item in inside if item.kind == "func")
         items = [item for item in items if item not in inside]
         items.append(whole)
     return sorted(items, key=lambda item: (item.start, item.end))

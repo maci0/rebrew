@@ -156,7 +156,16 @@ class Plan:
                 votes.update(target.units[target.owners.unit_of(u)].name for u in storage.users)
             variable.units = allowed or set()
             if variable.units:
-                variable.unit = min(variable.units, key=lambda unit: (-votes[unit], rank[unit]))
+                present = {
+                    self._home[name].get(self.targets[name].native.evidence.object_of(s.item))
+                    for name, s in variable.storage.items()
+                    if s.item >= 0
+                }
+                # Of several units with the same claim the present one stays.
+                variable.unit = min(
+                    variable.units,
+                    key=lambda unit: (-votes[unit], unit not in present, rank[unit]),
+                )
                 self.by_unit[variable.unit].append(variable)
 
     def _in_order(

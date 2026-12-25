@@ -168,6 +168,15 @@ def parse_objects(paths: list[str], contents: Sequence[bytes]) -> ObjectTables:
     table = start + head["table"]
     strings = table + nsym * symbol.itemsize
     _require(strings <= start + length, everyone, paths, "symbol table outside the file")
+    # The string table starts with its own size; an object without long names may omit it.
+    ends = start + length
+    table_size = _records(raw, np.minimum(strings, ends), np.dtype("<u4")).astype(np.int64)
+    _require(
+        (strings == ends) | ((strings + 4 <= ends) & (strings + table_size <= ends)),
+        everyone,
+        paths,
+        "string table outside the file",
+    )
     raw_first = np.cumsum(nsym) - nsym
     raw_obj = np.repeat(everyone, nsym)
     raw_index = np.arange(len(raw_obj)) - np.repeat(raw_first, nsym)

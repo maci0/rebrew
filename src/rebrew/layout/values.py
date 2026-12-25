@@ -14,7 +14,7 @@ _SHORT = {
     "unsignedchar": "uchar",
     "unsignedshort": "ushort",
 }
-_QUALIFIER = re.compile(r"\b(const|struct|union|enum|register|volatile|extern|static)\b")
+QUALIFIER = re.compile(r"\b(const|struct|union|enum|register|volatile|extern|static)\b")
 #: Bytes of the number types whose values need no declaration.
 _SIZES = {
     **dict.fromkeys(("char", "uchar", "signedchar", "BYTE"), 1),
@@ -28,7 +28,7 @@ _PRINTABLE = frozenset(range(32, 127)) | {9, 10, 13}
 
 def plain(kind: str) -> str:
     """Type without qualifiers and blanks, with short names of the unsigned types."""
-    text = _QUALIFIER.sub("", kind)
+    text = QUALIFIER.sub("", kind)
     base = text.rstrip("* ")
     stars = text[len(base) :].replace(" ", "")
     base = re.sub(r"\s+", "", base)
