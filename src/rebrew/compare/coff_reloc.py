@@ -200,6 +200,10 @@ _ARM_MOV_FIELDS = {
     107: 0xFFFFFFFF,  # R_ARM_TLS_IE32
     108: 0xFFFFFFFF,  # R_ARM_TLS_LE32
 }
+_ARM_THM16_FIELDS = {
+    102: 0x07FF,  # R_ARM_THM_JUMP11 (16-bit Thumb unconditional b.n imm11)
+    103: 0x00FF,  # R_ARM_THM_JUMP8 (16-bit Thumb conditional b<cc>.n imm8)
+}
 
 
 # Addend-slot byte order per table. COFF/i386 is little-endian; the MIPS and
@@ -219,6 +223,7 @@ _RELOC_BYTE_ORDER: dict[str, str] = {
 }
 
 
+_U16_LE = struct.Struct("<H")
 _U32_LE = struct.Struct("<I")
 _U32_BE = struct.Struct(">I")
 
@@ -2047,7 +2052,15 @@ def smart_reloc_compare(
                     continue
                 ppc_field = _ppc_field(rec)
                 r = rec.offset if ppc_field is None else ppc_field[0]
-                width = (rec.width or 4) if arm and rec.type in {5, 8} else 4
+                width = (
+                    (rec.width or 2)
+                    if arm and rec.type in _ARM_THM16_FIELDS
+                    else (rec.width or 4)
+                    if arm and rec.type in {5, 8}
+                    else 4
+                )
+                if width != 4 and r not in width_by_offset:
+                    width_by_offset[r] = width
                 if not 0 <= r <= min_len - width:
                     if strict:
                         invalid_relocs.append(r)
@@ -2100,6 +2113,11 @@ def smart_reloc_compare(
                 elif arm and rec.type != 2:
                     if rec.type in {5, 8}:
                         valid = not strict and rec.width == (2 if rec.type == 5 else 1)
+                    elif rec.type in _ARM_THM16_FIELDS:
+                        field = _ARM_THM16_FIELDS[rec.type] if rec.format == "elf-arm" else 0
+                        original = _U16_LE.unpack_from(obj_bytes, r)[0]
+                        actual = _U16_LE.unpack_from(target_bytes, r)[0]
+                        valid = not strict and bool(field) and not ((original ^ actual) & ~field)
                     else:
                         # Without a field model, keep all bits significant. Big-endian
                         # objects can encode instructions differently from data slots.

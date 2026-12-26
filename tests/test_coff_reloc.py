@@ -1319,6 +1319,44 @@ def test_elf_arm_thumb2_call_and_jump24_reloc_masks() -> None:
     assert not smart_reloc_compare(obj_bw, bad_bw, [rec_bw], name_to_va)[0]
 
 
+def test_elf_arm_thumb16_jump11_and_jump8_reloc_masks() -> None:
+    """R_ARM_THM_JUMP11 (102) and R_ARM_THM_JUMP8 (103) mask 16-bit Thumb branch immediates."""
+    import struct
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    name_to_va = {"tail_callee": 0x08002000}
+
+    # 10-byte virtual thunk ending in 16-bit Thumb b.n (0xe7fe vs 0xe015) at offset 8
+    prefix = b"\x1c\x30\x00\xbf\x00\xbf\x00\xbf"
+    obj_bn = prefix + struct.pack("<H", 0xE7FE)
+    tgt_bn = prefix + struct.pack("<H", 0xE015)
+    rec_bn = CoffRelocRecord(offset=8, type=102, symbol="tail_callee", format="elf-arm", width=2)
+    matched, _, _, valid, invalid = smart_reloc_compare(obj_bn, tgt_bn, [rec_bn], name_to_va)
+    assert matched is True
+    assert valid == [8]
+    assert invalid == []
+
+    # Opcode mismatch (0xd015 beq.n instead of 0xe015 b.n) must be rejected.
+    bad_bn = prefix + struct.pack("<H", 0xD015)
+    assert not smart_reloc_compare(obj_bn, bad_bn, [rec_bn], name_to_va)[0]
+
+    # 16-bit Thumb conditional branch bne.n (0xd1fe vs 0xd110) -> R_ARM_THM_JUMP8 (type 103)
+    obj_bcc = b"\x00\xbf" + struct.pack("<H", 0xD1FE)
+    tgt_bcc = b"\x00\xbf" + struct.pack("<H", 0xD110)
+    rec_bcc = CoffRelocRecord(offset=2, type=103, symbol="tail_callee", format="elf-arm", width=2)
+    matched_bcc, _, _, valid_bcc, invalid_bcc = smart_reloc_compare(
+        obj_bcc, tgt_bcc, [rec_bcc], name_to_va
+    )
+    assert matched_bcc is True
+    assert valid_bcc == [2]
+    assert invalid_bcc == []
+
+    # Different condition code (beq.n 0xd010 vs bne.n 0xd1fe) must be rejected.
+    bad_bcc = b"\x00\xbf" + struct.pack("<H", 0xD010)
+    assert not smart_reloc_compare(obj_bcc, bad_bcc, [rec_bcc], name_to_va)[0]
+
+
 def test_build_name_to_va_includes_compiled_cpp_metadata_when_source_ext_is_c(
     tmp_path: Path,
 ) -> None:
