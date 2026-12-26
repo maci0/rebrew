@@ -791,7 +791,7 @@ def _build_parsed_elf(
             rtype = 0
             local_sym_val = None
         if is_arm:
-            width = {5: 2, 8: 1}.get(rtype, 0)
+            width = {5: 2, 8: 1, 102: 2, 103: 2}.get(rtype, 0)
         sec_relocs_raw.setdefault(sec_name, []).append(
             (
                 reloc.address,
@@ -1087,7 +1087,7 @@ def _parse_elf_symbol_bytes(
                     "elf-armeb" if big_endian else "elf-arm",
                     getattr(reloc, "addend", 0),
                     addend_explicit=_elf_section_is_rela(elf),
-                    width={5: 2, 8: 1}.get(rtype, 0),
+                    width={5: 2, 8: 1, 102: 2, 103: 2}.get(rtype, 0),
                     thumb=_elf_thumb_symbol(reloc.symbol),
                 )
             )
