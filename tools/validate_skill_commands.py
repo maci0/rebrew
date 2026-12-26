@@ -257,7 +257,7 @@ def _package_agents_mds() -> list[Path]:
 def _current_docs() -> list[Path]:
     """Current guides/rules; dated release records and proposals are not CLI contracts."""
     docs = _REPO_ROOT / "docs"
-    proposals = {"ROADMAP.md", "IDEAS-GUILD.md", "JEV.md"}
+    proposals = {"ROADMAP.md", "IDEAS-GUILD.md"}
     return [
         *(p for p in sorted(docs.glob("*.md")) if p.name not in proposals),
         *(p for p in sorted((docs / "prd").glob("*.md")) if p.name[:2] not in {"00", "09"}),

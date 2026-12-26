@@ -15,9 +15,6 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [Twenty command and workload profiling rounds](#twenty-command-and-workload-profiling-rounds-2026-11-30)
 - [Source rename batch](#source-rename-batch)
 - [Earlier CLI and source measurements](#rebrew-status-on-guild-rebrew-2026-11-24)
-- [Ten CPU-time microbenchmarks](#ten-cpu-time-microbenchmarks-2026-10-29)
-- [6.7.0 review follow-ups](#hot-path-review-follow-ups-670)
-- [6.6.0 independent load reviews](#independent-hot-path-load-reviews-2026-10-28-660)
 - [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
 - [Idempotency](#idempotency)
@@ -2424,28 +2421,6 @@ extra parses are distinct inputs). A tree-sitter Query
 (`(function_definition) @f`) for the function-definition walk cost 10.8 G
 instructions over the corpus against 5.8 G for the Python walk, since it still
 visits every node.
-
-## Ten CPU-time microbenchmarks (2026-10-29)
-
-[Ten synthetic hotpath workloads](PERFORMANCE_TEN_HOTPATHS.md) exercise metadata,
-source analysis, formats, matching and workflow analysis, with paired CPU
-medians, raw CPU/wall samples, cache states, correctness checks, rejected
-changes and reproduction commands.
-
-## Hot-path review follow-ups (6.7.0)
-
-[The follow-up report](PERFORMANCE_6_7_0.md) covers the next 50 reviews and
-the resulting correctness and performance changes.
-
-## Independent hot-path load reviews (2026-10-28, 6.6.0)
-
-[Fifty fresh reviews](PERFORMANCE_6_6_0.md) profile complete callable paths at
-three load sizes or shapes, keeping raw CPU/wall samples and output checks.
-Retained patches remove repeated archive/symbol/identity searches, layout regex
-setup and string scans. The report separates measurements from instrumented
-profiles, records rejected candidates and small-load regressions, and covers
-cache freshness bugs found in refresh testing. The release ships a
-supplemental archive of runnable experiments and raw evidence.
 
 ## Source and rename review (2026-10-28, 6.5.0)
 

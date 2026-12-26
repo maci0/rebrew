@@ -11,7 +11,7 @@ schema, and edge-case details. See the [documentation index](README.md).
 | [Getting started](GETTING_STARTED.md), [onboarding](ONBOARDING.md), [workflow](WORKFLOW.md) | First match, setup and troubleshooting, day-to-day reversing |
 | [CLI](CLI.md), [configuration](CONFIG.md), and topical references | Current commands, defaults, formats, and integration contracts |
 | [ADRs](adr/README.md) and [changelog](../CHANGELOG.md) | Record decisions and release changes |
-| [PRDs](prd/README.md), [roadmap](ROADMAP.md), and [archive](archive/README.md) | Record requirements, proposals, and dated evidence with their status |
+| [PRDs](prd/README.md) and [roadmap](ROADMAP.md) | Record requirements and proposals with their status |
 | [Packaged skills](../src/rebrew/agent-skills/) and [project rules template](../src/rebrew/AGENTS.md.template) | Guide project work using the same commands and contracts |
 
 ## Writing rules

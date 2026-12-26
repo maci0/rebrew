@@ -45,13 +45,11 @@ setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple ta
 - [CI](CI.md) · required checks and project verification
 - [Cordis](CORDIS.md) and [tutorial](CORDIS_TUTORIAL.md) · component composition, provider replacement, and teardown
 - [Security policy](../SECURITY.md), [threat model](THREAT_MODEL.md), and [defensive patterns](DEFENSIVE_PATTERNS.md)
-- [Performance](PERFORMANCE.md) · measurement log and retained optimizations, with detailed reports for [ten hot paths](PERFORMANCE_TEN_HOTPATHS.md), [6.6.0](PERFORMANCE_6_6_0.md), and [6.7.0](PERFORMANCE_6_7_0.md)
+- [Performance](PERFORMANCE.md) · measurement log and retained optimizations
 
 ## Decisions, proposals, and research
 
 - [Architecture decisions](adr/README.md) and [product requirements](prd/README.md) · decisions, design scope, and implementation status
 - [Requests for comments](rfc/README.md) · proposals and their outcomes
 - [Roadmap](ROADMAP.md) and [Guild findings](IDEAS-GUILD.md) · proposals and campaign evidence
-- [Project tooling](PROJECT_TOOLING.md) · migration ledger for Guild, Holidaydecomp, and test projects
-- [Jev research](JEV.md) · typed decisions over Rebrew JSON
-- [Changelog](../CHANGELOG.md) and [archive](archive/README.md) · releases, dated reviews, and completed plans
+- [Changelog](../CHANGELOG.md) · release history

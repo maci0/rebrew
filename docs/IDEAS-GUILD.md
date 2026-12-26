@@ -193,8 +193,7 @@ format 2; verdicts and stale source hashes survive unchanged.
 
 ## October 2026 consolidation audit
 
-Historical proposals below keep their campaign evidence. Current reusable
-operations and project migrations are in [PROJECT_TOOLING.md](PROJECT_TOOLING.md).
+Historical proposals below keep their campaign evidence.
 
 Implemented here: target-correct linked-image selection; configured
 `check_known_bindings` with resolved/conflicting/unresolved operand
@@ -501,7 +500,7 @@ failures without another authority or storage system.
   --json` + blocker prose to TypeSafe Jev (Choice / Score / Noul) and
   confidence-gates the next command; no C generation, no rebrew package
   change. Keep only if it beats `todo` on a labeled NEAR_MATCHING slice.
-  Evidence: [JEV.md](JEV.md); workflow-traps §1 (inverted `volatile` brief);
+  Evidence: workflow-traps §1 (inverted `volatile` brief);
   shapes / allocator catalogs.
 - [ ] **Finding router (`rebrew note --finding`).**
   Pain: "one finding, one home" (shapes / allocator / codegen-walls /
