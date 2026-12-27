@@ -59,7 +59,7 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.present import field_list
+lazy from rebrew.present import field_label, field_list
 lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex, when
 
 # ---------------------------------------------------------------------------
@@ -1158,7 +1158,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             rendered = "yes" if value else "no"
         else:
             rendered = str(value)
-        fields.append((key, untrusted_ident(rendered)))
+        fields.append((field_label(key), untrusted_ident(rendered)))
     console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
     console.print(field_list(fields))
 
@@ -1209,18 +1209,13 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 rendered_flag = (
                     f"0x{int(value):04x}" if isinstance(value, int) else untrusted_ident(value)
                 )
-                table.add_row(untrusted_ident(key), rendered_flag)
+                table.add_row(untrusted_ident(field_label(key)), rendered_flag)
             else:
                 table.add_row(
-                    untrusted_ident(key),
+                    untrusted_ident(field_label(key)),
                     "yes" if value else "[dim]no[/dim]",
                 )
         console.print(table)
-        summary = info.get("flags_summary")
-        if isinstance(summary, list):
-            console.print(
-                f"Set: {untrusted_ident(', '.join(str(item) for item in summary) or 'none')}"
-            )
 
     checklist = info.get("security")
     if isinstance(checklist, dict):
@@ -1241,7 +1236,11 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             name = item.get("flag_name")
             raw = item.get("flag")
             raw_text = f"0x{raw:04x}" if isinstance(raw, int) and not isinstance(raw, bool) else "-"
-            table.add_row(untrusted_ident(key), state, f"{untrusted_ident(name or '-')} {raw_text}")
+            table.add_row(
+                untrusted_ident(field_label(key)),
+                state,
+                f"{untrusted_ident(name or '-')} {raw_text}",
+            )
         console.print(table)
 
     exports = info.get("exports")

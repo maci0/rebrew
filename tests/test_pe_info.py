@@ -754,6 +754,8 @@ class TestPeInfoCli:
         assert ".text" in result.output
         assert "Security flags" in result.output
         assert "Security checklist" in result.output
+        assert "Image base" in result.output
+        assert "DLL characteristics" in result.output
 
     def test_missing_binary_exits_two(self, tmp_path: Path) -> None:
         result = runner.invoke(

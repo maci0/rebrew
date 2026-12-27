@@ -46,7 +46,7 @@ from rebrew.cli import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import lief
-lazy from rebrew.present import field_list
+lazy from rebrew.present import field_label, field_list
 lazy from rebrew.utils import (
     TerminalTable,
     byte_size,
@@ -881,9 +881,10 @@ def main(
         if key == "section_entropies":
             continue
         if isinstance(value, int) and not isinstance(value, bool):
-            fields.append((key, byte_size(value) if key == "size" else f"{value:,}"))
+            text = byte_size(value) if key == "size" else f"{value:,}"
         else:
-            fields.append((key, str(value) if value else "none"))
+            text = str(value) if value else "none"
+        fields.append((field_label(key), text))
     console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
     console.print(field_list(fields))
 

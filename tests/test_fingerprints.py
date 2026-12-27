@@ -630,8 +630,8 @@ class TestFingerprintsCli:
     def test_human_output(self) -> None:
         result = runner.invoke(rebrew.app.main.app, ["binary", "fingerprints", str(MINI_PE)])
         assert result.exit_code == 0
-        assert "sha256" in result.output
-        assert "imphash" in result.output
+        assert "SHA-256" in result.output
+        assert "Import hash" in result.output
         assert ".text" in result.output
 
     def test_missing_binary_exits_error(self, tmp_path: Path) -> None:

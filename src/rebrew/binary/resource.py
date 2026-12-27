@@ -171,7 +171,7 @@ def extract(
         if json_output:
             json_print({"pe": str(pe), "present": False, "output": None})
         else:
-            console.print(f"{pe} has no .rsrc section.")
+            error_exit(f"{pe} has no .rsrc section")
         raise typer.Exit(code=EXIT_ERROR)
     output.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(output, raw)

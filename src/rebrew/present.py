@@ -111,6 +111,39 @@ def count_column(table: Table, header: str, *, width: int = 8) -> None:
     table.add_column(header, justify="right", width=width, no_wrap=True, overflow="ellipsis")
 
 
+#: Report keys whose label is more than the key with a capital and spaces.
+_FIELD_LABELS = {
+    "arch": "Architecture",
+    "aslr": "ASLR",
+    "cfg": "CFG",
+    "crc32": "CRC-32",
+    "dep": "DEP",
+    "dll_characteristics": "DLL characteristics",
+    "gs": "GS",
+    "high_entropy": "High-entropy VA",
+    "high_entropy_va": "High-entropy VA",
+    "imphash": "Import hash",
+    "md5": "MD5",
+    "nx": "DEP",
+    "safe_seh": "SafeSEH",
+    "seh": "SEH",
+    "sha1": "SHA-1",
+    "sha256": "SHA-256",
+    "sha512": "SHA-512",
+    "sha3_224": "SHA3-224",
+    "sha3_256": "SHA3-256",
+    "sha3_384": "SHA3-384",
+    "sha3_512": "SHA3-512",
+    "terminal_server_aware": "Terminal Server aware",
+}
+
+
+def field_label(key: str) -> str:
+    """The words a person reads for the report key *key*."""
+    words = key.replace("_", " ")
+    return _FIELD_LABELS.get(key, words[:1].upper() + words[1:])
+
+
 def field_list(fields: Iterable[tuple[str, str | Text | None]]) -> TerminalTable:
     """Labels and values in two columns; a field with no value is left out."""
     table = TerminalTable(show_header=False)

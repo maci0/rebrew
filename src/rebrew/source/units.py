@@ -331,10 +331,11 @@ def main(
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for path in paged:
-        console.print(f"{path['path']}  string 0x{path['string_va']:x}", markup=False)
+        console.print(f"{path['path']}  string 0x{path['string_va']:08x}", markup=False)
         for ref in path["references"]:
             console.print(
-                f"  function 0x{ref['function_va']:x}, instruction 0x{ref['instruction_va']:x}: "
+                f"  function 0x{ref['function_va']:08x}, "
+                f"instruction 0x{ref['instruction_va']:08x}: "
                 f"{ref['instruction']}",
                 markup=False,
             )
