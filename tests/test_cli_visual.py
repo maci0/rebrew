@@ -466,6 +466,37 @@ def test_batch_summary_uses_the_shared_bar(monkeypatch: pytest.MonkeyPatch) -> N
     assert solid.count("█") == BAR_WIDTH
 
 
+def test_failures_stand_in_the_order_of_the_legends(monkeypatch: pytest.MonkeyPatch) -> None:
+    import rebrew.todo.render as todo_mod
+    import rebrew.verify.test as test_mod
+
+    counts = {"COMPILE_ERROR": 1, "ODD": 1, "SIZE_MISMATCH": 3, "EXACT": 5}
+    batch = _console(monkeypatch, test_mod)
+    test_mod.print_batch_status_rows(counts, 10)
+    stats = StringIO()
+    todo_mod.render_stats_header(
+        counts,
+        covered=10,
+        total_funcs=10,
+        exact=5,
+        reloc=0,
+        proven=0,
+        matching=0,
+        stub=0,
+        documented=0,
+        denominator=10,
+        out_console=Console(file=stats, width=100),
+    )
+    for text in (batch.getvalue(), stats.getvalue()):
+        shown = [line.split()[0] for line in text.splitlines() if line.strip()]
+        assert [name for name in shown if name in counts] == [
+            "EXACT",
+            "SIZE_MISMATCH",
+            "COMPILE_ERROR",
+            "ODD",
+        ]
+
+
 def test_doctor_title_is_the_target_name(monkeypatch: pytest.MonkeyPatch) -> None:
     import rebrew.doctor as doctor_mod
     from rebrew.doctor import CheckResult, DoctorReport, render_doctor

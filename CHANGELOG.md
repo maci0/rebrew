@@ -20,8 +20,8 @@
 - **Fix:** `metadata backup` into the project prints the refusal only. It printed a warning about the same directory first. `metadata restore` counts the files it restored and not "20 stores".
 - **Fix:** `build residue` without a layout package does not add a second warning about the entries of that package, and `source import-splat` advises `--force` only when it can resolve a conflict.
 - **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container.
-- **Fix:** `status` lists the failures in the order of the legends, and `Class::~Class()` is not cut as a home directory.
-- **Breaking:** removed unused module-level re-exported imports `rebrew.buildsys.residue.truncate_text` and `rebrew.source.split.plural` (import them directly from `rebrew.utils`), and `rebrew.source.binding.print_report` and `rebrew.source.cflags.print_report` (import it from `rebrew.cli`).
+- **Fix:** `status`, `todo --stats` and `test --all` list the failures in the order of the legends, as `verify` does, and `Class::~Class()` is not cut as a home directory.
+- **Breaking:** removed unused module-level re-exported imports `rebrew.buildsys.residue.truncate_text` and `rebrew.source.split.plural` (import them directly from `rebrew.utils`), `rebrew.source.binding.print_report` and `rebrew.source.cflags.print_report` (import it from `rebrew.cli`), and `rebrew.verify.cli.STATUS_LEGEND_ORDER` and `rebrew.verify.test.DISPLAY_STATUSES` (import them from `rebrew.status_style`).
 - **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
 - **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
 - **Fix:** EXACT and RELOC have their colors in the tables of `match-lib` and `sig-scan` and the status has its color in `binary function`. The headings and links of `skills show` have no color: they were magenta and blue.
@@ -34,8 +34,8 @@
 - **Changed:** The command to run next stands after "Next:" in `status`, `todo` and `verify`, as in `intake` and `target add`.
 - **Fix:** Only a program from MSVC gets `/MD` as its suggested runtime flag (`base_cflags_hint` in `toolchain detect --json`). A MinGW, Borland or Watcom program that imports `msvcrt.dll` or `crtdll.dll` got it too. `doctor` says that such a binary is not from MSVC.
 - **Fix:** A Windows program whose compiler Detect It Easy names "GCC" and not "MinGW" keeps the exact version ("GCC 13-win32"). It had only the range that the code suggests.
-- **Fix:** `binary switches` no longer lists a zero after the jump table of an ELF file as a handler at 0x00000000. Sections that are not mapped have the address 0 and counted as part of the image.
 - **Fix:** `status` explains RELOC only when a function has that status.
+- **Fix:** `binary switches` no longer lists a zero after the jump table of an ELF file as a handler at 0x00000000. Sections that are not mapped have the address 0 and counted as part of the image.
 - **Changed:** Help pages print commands without backticks, large defaults with thousands separators and every positional name in lower case (`{mode}`, `[unit]...`). `prove --help` no longer prints the install command of angr, whose address broke across two lines; `prove` prints it when angr is missing.
 - **Fix:** Examples of `todo`, `build residue`, `build postlink` and `verify` say what the command does, and `layout apply` names one default for `--jobs`.
 - **Changed:** The text of a preview opens with "Dry run: nothing was written" where it printed `dry_run: true`, and a real run no longer prints the field. `--json` keeps it.

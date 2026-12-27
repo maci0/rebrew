@@ -9,7 +9,7 @@ lazy from rich.console import Group
 lazy from rich.markup import escape
 lazy from rich.text import Span, Text
 
-from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEGEND_ORDER
+from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, ordered_statuses
 lazy from rebrew.present import filled_cells, ratio_bar
 lazy from rebrew.status.collect import (
     CODE_ACCOUNT_CAPTION,
@@ -348,12 +348,7 @@ def render_terminal(report: StatusReport) -> None:
         if count := report.status_counts.get(status, 0):
             add_status_row(status, count, STATUS_COLORS.get(status, "none"), status)
 
-    # Then the other statuses in the order of the legends, unknown ones last by name.
-    rank = {status: index for index, status in enumerate(STATUS_LEGEND_ORDER)}
-    for status in sorted(
-        (s for s in report.status_counts if s not in _STATUS_ORDER_SET),
-        key=lambda s: (rank.get(s, len(rank)), s),
-    ):
+    for status in ordered_statuses(set(report.status_counts) - _STATUS_ORDER_SET):
         if count := report.status_counts[status]:
             add_status_row(status, count, STATUS_COLORS.get(status, "red"), status)
 

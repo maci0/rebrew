@@ -114,7 +114,7 @@ lazy from rebrew.metadata.functions import (
     update_statuses_batch,
 )
 lazy from rebrew.present import bar_plain
-lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
+lazy from rebrew.status_style import STATUS_COLORS, ordered_statuses
 lazy from rebrew.utils import (
     TerminalTable,
     byte_size,
@@ -3098,9 +3098,8 @@ def print_batch_status_rows(result_counts: dict[str, int], total: int) -> None:
     table.add_column("Functions", justify="right", no_wrap=True)
     table.add_column("Share", justify="right", no_wrap=True)
     table.add_column("", no_wrap=True)
-    others = sorted(set(result_counts) - set(DISPLAY_STATUSES))
-    for status in (*DISPLAY_STATUSES, *others):
-        count = result_counts.get(status, 0)
+    for status in ordered_statuses(result_counts):
+        count = result_counts[status]
         if count == 0:
             continue
         color = STATUS_COLORS.get(status, "dim")

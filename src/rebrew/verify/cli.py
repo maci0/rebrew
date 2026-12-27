@@ -103,7 +103,7 @@ lazy from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_
 lazy from rebrew.metadata.document import canonical_va_key
 lazy from rebrew.metadata.functions import canonical_status, should_promote_status
 lazy from rebrew.source.discovery import contained_path, source_roots
-lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEGEND_ORDER
+lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, ordered_statuses
 lazy from rebrew.utils import (
     TerminalTable,
     agree,
@@ -4435,17 +4435,12 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
     for row in results:
         status = str(row["status"])
         counts[status] = counts.get(status, 0) + 1
-    shown = [
-        status
-        for status in STATUS_LEGEND_ORDER
-        if (status in DISPLAY_STATUSES and status != "PROVEN") or counts.get(status)
-    ]
-    shown.extend(sorted(set(counts) - set(STATUS_LEGEND_ORDER)))
-
     breakdown = TerminalTable(title="Status breakdown")
     breakdown.add_column("Status", no_wrap=True)
     breakdown.add_column("Functions", justify="right", no_wrap=True)
-    for status in shown:
+    for status in ordered_statuses({*DISPLAY_STATUSES, *counts}):
+        if status == "PROVEN" and not counts.get(status):
+            continue
         breakdown.add_row(_status_markup(status), f"{counts.get(status, 0):,}")
     console.print()
     console.print(breakdown)

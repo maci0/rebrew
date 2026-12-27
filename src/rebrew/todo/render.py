@@ -4,7 +4,7 @@ lazy from collections import Counter
 lazy from collections.abc import Callable
 lazy from typing import Any
 
-from rebrew.status_style import STATUS_COLORS
+from rebrew.status_style import STATUS_COLORS, ordered_statuses
 lazy from rebrew.present import ratio_bar
 lazy from rebrew.status.collect import code_account_headline as _default_code_account_headline
 lazy from rebrew.utils import TerminalTable, byte_size, counted, floor_pct, untrusted_ident
@@ -111,7 +111,9 @@ def render_stats_header(
         "NEAR_MATCHING": matching,
         "STUB": stub,
     }
-    others = {name: status_counts[name] for name in sorted(status_counts) if name not in named}
+    others = {
+        name: status_counts[name] for name in ordered_statuses(set(status_counts) - set(named))
+    }
     table = TerminalTable(title="Coverage")
     table.add_column("Status", no_wrap=True)
     table.add_column("Functions", justify="right", no_wrap=True)

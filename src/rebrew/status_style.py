@@ -13,6 +13,8 @@ toolkit or the analysis engine that produced the status.
 
 from __future__ import annotations
 
+lazy from collections.abc import Iterable
+
 from rebrew.theme import CELL, CELL_DARK, DARK, LIGHT, TERMINAL, TOKENS, TOKENS_DARK, scheme
 from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -107,6 +109,12 @@ CELL_SHAPES: dict[str, str] = {
     "SIZE_MISMATCH": "ring",
     "SKIP": "dot",
 }
+
+
+def ordered_statuses(statuses: Iterable[str]) -> list[str]:
+    """*statuses* once each in :data:`STATUS_LEGEND_ORDER`, unknown ones last by name."""
+    rank = {status: index for index, status in enumerate(STATUS_LEGEND_ORDER)}
+    return sorted(set(statuses), key=lambda status: (rank.get(status, len(rank)), status))
 
 
 def status_legend_rows(statuses: set[str]) -> list[tuple[str, str]]:
@@ -220,6 +228,7 @@ __all__ = [
     "STATUS_HEX",
     "STATUS_LEGEND_ORDER",
     "STATUS_SUMMARIES",
+    "ordered_statuses",
     "status_cell_css",
     "status_legend_rows",
     "status_mark_css",
