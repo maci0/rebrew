@@ -269,6 +269,13 @@ INFRASTRUCTURE_OR_MISSING_SIZE: frozenset[str] = frozenset(
 # (``status.effective_status``) so they agree on placeholders.
 STUB_PLACEHOLDER_STATUSES: tuple[str, ...] = ("MISSING_SIZE",)
 
+#: Blocker ``rebrew intake`` records for application code nobody has worked on, and
+#: the earlier wording, which stays in the metadata of existing projects.
+PENDING_BLOCKERS: tuple[str, ...] = (
+    "Application code, pending per-function decompilation",
+    "Application code \u2014 pending per-function decompilation",
+)
+
 # Statuses of a function that has a real body whose bytes do not match yet.
 # A blocker-documented STUB joins them case by case: it is parked at a wall,
 # not unwritten.  ``rebrew prove`` (the entry gate and the batch candidate

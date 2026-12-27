@@ -3113,7 +3113,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11936 bytes zstd / 10622 br / 12242 gzip, excluding the lazy
+totaled 11936 bytes zstd / 10618 br / 12242 gzip, excluding the lazy
 `/views.js` chunk (4386 zstd / 3853 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
@@ -3280,25 +3280,22 @@ Gate:
 The report is a static site (opened from disk or hosted), so entry HTML is
 the critical path. Index, strings, imports and import stubs page at 250
 rows. A Mermaid source over 32 KB
-(32768 bytes) moves to `callgraph.mmd`; `graph.html` keeps the opening lines.
+(32768 bytes) moves to `callgraph.mmd`; `graph.html` links it and lists the 250
+functions with the most edges.
 
 Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 
 | Page | before | entry page after |
 |---|---|---|
-| 2000 imports | 187344 / 12352 | 28614 / 3593 (8 pages) |
-| 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
+| 2000 imports | 187344 / 12352 | 34313 / 4470 (8 pages) |
+| 900-node call graph | 119060 / 16025 | 59328 / 6731 (250 rows; `callgraph.mmd` is 102783 bytes, gzip 13469) |
 
-`graph.html` inlines a trimmed stylesheet (2,339 B raw / 856 B gzip, against
-the full 5,237 / 1,709), dropping rules for elements its body lacks (table,
-card, legend, pager, `h3`, note, `code`). Plain-table, note-only, and
-index-continuation variants likewise drop `h3` rules (continuation pages
-also `.note`). The strings-only `td details` / `td summary` disclosure rules
-ship only on strings pages: index, imports, and stub bodies render no
-in-cell disclosure (the legend's own `<details>` sits outside the table),
-so every other variant drops them (full gzip 1,730 -> 1,709; imports pages
-take an imports variant that also drops the `code` alternative, gzip
-1,266 -> 1,221).
+Every page inlines the stylesheet without the parts its body lacks
+(`report._VARIANT_DROPS`). Raw / gzip-9 bytes of each variant: `index`
+9,845 / 3,040, `continuation` 8,003 / 2,555, `strings` 7,206 / 2,230,
+`imports` 5,828 / 1,941, `graph` 7,319 / 2,362, `note` 3,743 / 1,364. The build
+fails when a variant loses a rule no part names. The function map costs one
+path command per run of equal states, twice (a wide and a narrow drawing).
 
 A rebuild deletes owned pages and `.gz`/`.zst` sidecars it did not write,
 so a static server cannot keep serving a stale body under the same name.

@@ -1,0 +1,11 @@
+<dl class='counts'>
+{%- for status, status_class, count in states -%}
+<div><dt class='{{ status_class }}'>{{ status }}</dt><dd>{{ count }}</dd></div>
+{%- endfor -%}
+{%- for label, value in facts -%}
+<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+{%- endfor -%}
+{%- if flags -%}
+<div><dt>CFLAGS</dt><dd><code>{{ flags }}</code></dd></div>
+{%- endif -%}
+</dl>

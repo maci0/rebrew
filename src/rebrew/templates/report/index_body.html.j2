@@ -1,17 +1,9 @@
-<h2>{{ heading }}</h2>
-{%- if page_num == 1 -%}
-{{ card_html|safe }}{{ legend_html|safe }}
+{{ lead|safe }}{{ map|safe }}{{ summary|safe }}{{ ne|safe }}
 {%- if over_text -%}
-<p class='note'>The code account counts {{ over_text.counted }}, more than the {{ over_text.total_text_bytes }}-byte .text section, so it is shown as 100%+. Check the contributing function extents and alignment ranges before regenerating the report.</p>
+<p class='note'>Code accounted for: {{ over_text.counted }}. The .text section has {{ over_text.text }} bytes. Check the function sizes and alignment ranges, then regenerate the report.</p>
 {%- endif -%}
-{%- if ne_cards_html -%}
-<h3>16-bit NE target</h3>{{ ne_cards_html|safe }}
-{%- endif -%}
+{{ legend|safe }}
 {%- if empty_note is not none -%}
 <p class='note'>{{ empty_note }}</p>
-{%- else -%}
-<p>{{ intro }}.</p>{{ pager|safe }}{{ table|safe }}{{ pager_end|safe }}
 {%- endif -%}
-{%- else -%}
-<p><a href='index.html'>Back to Function index page 1 (summary cards)</a>.</p>{{ legend_html|safe }}<p>{{ intro }}.</p>{{ pager|safe }}{{ table|safe }}{{ pager_end|safe }}
-{%- endif -%}
+{{ table|safe }}

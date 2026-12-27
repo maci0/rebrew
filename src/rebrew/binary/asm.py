@@ -454,7 +454,7 @@ def _pattern_from_insns(insns: list[Any], va: int) -> str | None:
         # jmp is a jump-table dispatch (`jmp dword ptr [eax*4 + 0x...]`), which
         # the switch check below classifies, not linker glue.
         if i0.mnemonic == "jmp" and "[" in i0.op_str and "0x" in i0.op_str and "*" not in i0.op_str:
-            return "import thunk (jmp [IAT]) — linker glue, not a decomp target"
+            return "import thunk (jmp [IAT]), linker glue, not a decomp target"
         # EH-ctor: mov eax, imm32; call helper.
         if (
             len(insns) >= 2

@@ -394,7 +394,7 @@ class TestDetectFunctionPattern:
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
         # Exact string: substring "import thunk" also passes for a mislabelled
         # switch/forwarder string that merely mentions the words.
-        assert p == "import thunk (jmp [IAT]) — linker glue, not a decomp target"
+        assert p == "import thunk (jmp [IAT]), linker glue, not a decomp target"
 
     def test_eh_ctor(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern

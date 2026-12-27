@@ -13,6 +13,7 @@ import typer
 
 from rebrew.theme import CELL, CELL_DARK, MARK, TOKENS, TOKENS_DARK
 lazy from rebrew.cli import error_exit, stdin_is_tty
+lazy from rebrew.status_style import CELL_SHAPES
 lazy from rebrew.utils import atomic_write_text, html_safe_text
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -37,11 +38,6 @@ MAP_COLORS = {
     "COMPILE_ERROR": (CELL["fail"], "Compile error"),
     "PENDING": (CELL["stub"], "Pending"),
 }
-
-#: Map states drawn as a hollow square. EXACT and RELOC differ mostly on the
-#: blue-yellow axis, which a 4px cell loses; SIZE_MISMATCH shares the failure
-#: color with COMPILE_ERROR.
-_HOLLOW = frozenset({"RELOC", "SIZE_MISMATCH"})
 
 #: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
@@ -231,9 +227,18 @@ _MAP_ROWS = 8
 _MAP_WIDTH = _NOTE_RIGHT - _NOTE_LEFT + _GAP
 
 
-def _cell(x: int, y: int, side: int, *, hollow: bool) -> str:
+def _cell(x: int, y: int, side: int, state: str) -> str:
+    """Path commands of one cell in the shape :data:`CELL_SHAPES` gives *state*.
+
+    A 4px cell loses the blue-yellow axis that tells EXACT from RELOC.
+    """
+    shape = CELL_SHAPES.get(state)
+    if shape == "bars":
+        bar = (side - max(1, side // 4)) // 2
+        line = f"h{side}v{bar}h-{side}z"
+        return f"M{x} {y}{line}m0 {side - bar}{line}"
     square = f"M{x} {y}h{side}v{side}h-{side}z"
-    if not hollow:
+    if shape != "ring":
         return square
     # The even-odd hole: a ring a quarter of the cell wide.
     ring = max(1, side // 4)
@@ -299,12 +304,10 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
         for index, (_, state) in enumerate(sorted(items)):
             row, column = divmod(index, columns)
-            paths[state].append(
-                _cell(_NOTE_LEFT + column * pitch, top + row * pitch, side, hollow=state in _HOLLOW)
-            )
+            paths[state].append(_cell(_NOTE_LEFT + column * pitch, top + row * pitch, side, state))
         for state, commands in paths.items():
             if commands:
-                hollow = ' class="hollow"' if state in _HOLLOW else ""
+                hollow = ' class="hollow"' if CELL_SHAPES.get(state) == "ring" else ""
                 parts.append(
                     f'<path{hollow} fill="{MAP_COLORS[state][0]}" '
                     f'd="{"".join(commands)}" shape-rendering="crispEdges"/>'
@@ -323,10 +326,8 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
             if legend_x > _NOTE_LEFT and legend_x + width > _NOTE_RIGHT:
                 legend_x = _NOTE_LEFT
                 y += 22
-            hollow = ' class="hollow"' if state in _HOLLOW else ""
-            parts.append(
-                f'<path{hollow} fill="{color}" d="{_cell(legend_x, y, 10, hollow=state in _HOLLOW)}"/>'
-            )
+            hollow = ' class="hollow"' if CELL_SHAPES.get(state) == "ring" else ""
+            parts.append(f'<path{hollow} fill="{color}" d="{_cell(legend_x, y, 10, state)}"/>')
             parts.append(_text(legend_x + 18, y + 10, line))
             legend_x += int(width) + 24
         parts.append("</g>")
@@ -343,7 +344,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                     "One cell per catalogued function, ordered by address. "
                     f"{detail} "
                     "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
-                    "Reloc C and size differs cells are hollow. "
+                    "Reloc C and size differs cells are hollow, proven only cells are two bars. "
                     "Cell area is a function count, not byte coverage.",
                 ),
                 *_head("Function map", date),

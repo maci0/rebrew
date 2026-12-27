@@ -73,6 +73,7 @@ lazy from rebrew.utils import (
     untrusted_ident,
     untrusted_text,
 )
+lazy from rebrew.workspace.status import PENDING_BLOCKERS
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -185,10 +186,10 @@ def _enumerate_functions(binary: Path) -> list[tuple[int, int, str]]:
 def blocker_reason(family: str, size: int, version_hint: str) -> str:
     """Describe pending native review or a known compiler-family limitation."""
     if size <= 8:
-        return "Short body or unknown size — pending native review and decompilation"
+        return "Short body or unknown size, pending native review and decompilation"
     if family == "delphi":
         return (
-            "Borland Delphi application code — compare the whole-program NE build "
+            "Borland Delphi application code: compare the whole-program NE build "
             "span; setting up Pascal sources is pending"
         )
     if family in ("mingw", "zig"):
@@ -196,11 +197,11 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
         # comment of a stub rebrew compiles.
         hint = c_comment_safe(version_hint) if version_hint else "codegen not identifiable"
         return (
-            f"MinGW GCC/Zig application code ({hint}) — "
+            f"MinGW GCC/Zig application code ({hint}): "
             "byte-exact matching requires the author's exact toolchain version; "
             "structural matching may be viable"
         )
-    return "Application code — pending per-function decompilation"
+    return PENDING_BLOCKERS[0]
 
 
 #: A definition name an address anchor can bind, optionally ``::``- or ``.``-qualified

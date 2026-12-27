@@ -13,7 +13,7 @@ toolkit or the analysis engine that produced the status.
 
 from __future__ import annotations
 
-from rebrew.theme import DARK, LIGHT, TERMINAL, TOKENS, scheme
+from rebrew.theme import CELL, CELL_DARK, DARK, LIGHT, TERMINAL, TOKENS, TOKENS_DARK, scheme
 from rebrew.workspace.status import MATCHED_STATUSES
 
 #: Palette role of each status. LIBRARY is origin attribution, not a comparison
@@ -69,8 +69,8 @@ DISPLAY_STATUSES: tuple[str, ...] = (*MATCHED_STATUSES, "PROVEN", "NEAR_MATCHING
 #: wrote it.
 STATUS_SUMMARIES: dict[str, str] = {
     "EXACT": "Compiled bytes match the target exactly.",
-    "RELOC": "Compiled bytes match after relocation masking.",
-    "PROVEN": "Proven semantically equal; the bytes still differ.",
+    "RELOC": "Same instructions, linker addresses not compared.",
+    "PROVEN": "A symbolic proof shows equivalence within its assumptions; the bytes differ.",
     "NEAR_MATCHING": "Same length as the target, but the bytes still differ.",
     "STUB": "A placeholder: the function is not written yet.",
     "UNKNOWN": "In the catalog, but no source file exists yet.",
@@ -83,20 +83,30 @@ STATUS_SUMMARIES: dict[str, str] = {
     "INVALID_VA": "The address is not a valid one for this binary.",
 }
 
-#: Every status a legend can name, in the order a reader works through them:
-#: matched first, then the ones that are close, then the stubs, then the
-#: machine verdicts that say nothing about the bytes.
+#: Every status a legend can name, in the brand's order: matched, proven, near,
+#: stub, the ones that differ, the machine verdicts that say nothing about the
+#: bytes, and last what nobody tried.
 STATUS_LEGEND_ORDER: tuple[str, ...] = (
     *DISPLAY_STATUSES,
-    "UNKNOWN",
-    "SKIP",
     "SIZE_MISMATCH",
     "COMPILE_ERROR",
     "EXTRACT_ERROR",
     "MISSING_SIZE",
     "MISSING_FILE",
     "INVALID_VA",
+    "SKIP",
+    "UNKNOWN",
 )
+
+#: Shape of a function's cell where its color alone does not tell it from another
+#: one: RELOC and PROVEN from EXACT, SIZE_MISMATCH from the errors, SKIP from STUB.
+#: ``bars`` is an equals sign: equivalent, with other bytes.
+CELL_SHAPES: dict[str, str] = {
+    "RELOC": "ring",
+    "PROVEN": "bars",
+    "SIZE_MISMATCH": "ring",
+    "SKIP": "dot",
+}
 
 
 def status_legend_rows(statuses: set[str]) -> list[tuple[str, str]]:
@@ -130,11 +140,33 @@ def status_mark_groups() -> list[tuple[tuple[str, ...], str]]:
     Each entry is ``(statuses, color)`` listing every status that shares one
     mark, with *color* a CSS value for both color schemes.  The report
     stylesheet, the dashboard shell and their forced-colors override all
-    iterate this, so the failure verdicts cost one rule instead of eight.  DISPATCH is left out: it is a graph fill,
-    never body text.
+    iterate this, so the failure verdicts cost one rule instead of eight.
+    DISPATCH is left out: it is a graph fill, never body text.
     """
-    # Grouped once at import; the fresh list below keeps a mutating caller from poisoning later pages.
+    # A fresh list per call keeps a mutating caller from poisoning later pages.
     return list(_STATUS_MARK_GROUPS)
+
+
+def _cell_color(role: str) -> str:
+    if role == "unknown":
+        # Not attempted: a cell without a verdict stays pale.
+        return scheme(TOKENS["nav"], TOKENS_DARK["pressed"])
+    fill = "stub" if role == "skip" else role
+    return scheme(CELL[fill], CELL_DARK[fill])
+
+
+_CELL_GROUPS: tuple[tuple[tuple[str, ...], str], ...] = tuple(
+    (tuple(status for status, name in _STATUS_ROLES.items() if name == role), _cell_color(role))
+    for role in dict.fromkeys(_STATUS_ROLES.values())
+)
+
+
+def status_cell_css() -> str:
+    """CSS rules setting ``--c``, the fill of a status's cell on a map and in its key."""
+    return "\n".join(
+        ", ".join(f".c-{status}" for status in statuses) + f" {{ --c: {color}; }}"
+        for statuses, color in _CELL_GROUPS
+    )
 
 
 def status_text_css(indent: str = "") -> str:

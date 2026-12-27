@@ -232,6 +232,20 @@ class TestCliFigures:
             desc.itertext()
         )
 
+    @pytest.mark.parametrize("side", [4, 5, 6, 10, 19])
+    def test_a_proven_cell_is_two_equal_bars(self, side: int) -> None:
+        """EXACT and PROVEN are both green, so the shape tells them apart."""
+        from rebrew.coverage.progress_svg import _cell
+
+        first, second = _cell(0, 0, side, "PROVEN").removeprefix("M0 0").split("m0 ")
+        offset, bar = second.split("h", 1)
+        assert f"h{bar}" == first
+        height = int(first.split("v")[1].split("h")[0])
+        # The second bar ends on the lower edge of the cell, clear of the first.
+        assert int(offset) + height == side
+        assert int(offset) > height
+        assert "m" not in _cell(0, 0, side, "EXACT")
+
     @pytest.mark.parametrize(
         ("mode", "note"),
         [
