@@ -1244,7 +1244,11 @@ components:
                 prefixItems:
                   - { type: string, description: Section name. }
                   - { type: [integer, "null"], minimum: 0, description: Section size in bytes. }
-                  - { type: [integer, "null"], minimum: 0, description: Cells in the section. A function or global that continues in the next row of the grid counts once. }
+                  - type: [integer, "null"]
+                    minimum: 0
+                    description: >-
+                      Cells in the section. A function or global that continues in the
+                      next row of the grid counts once.
                   - { type: integer, minimum: 0 }
                   - { type: integer, minimum: 0 }
                   - { type: integer, minimum: 0 }

@@ -102,9 +102,17 @@ def nested_grid_workload(
         assert result["summary"]["totalFunctions"] == n
         assert result["summary"]["coveredBytes"] == length
         assert len(result["sections"]) == count
+        cells = {
+            cell["functions"][0]: cell
+            for cell in result["sections"][".text"]["cells"]
+            if cell["functions"]
+        }
         for entry in entries:
-            row = result["functions"][f"0x{entry.va:08x}"]
-            assert row["size"] == 66 and row["fileOffset"] == entry.va - base
+            va = f"0x{entry.va:08x}"
+            offset = entry.va - base
+            row = result["functions"][va]
+            assert row["size"] == entry.size and row["fileOffset"] == offset
+            assert (cells[va]["start"], cells[va]["end"]) == (offset, offset + 66)
 
     return run, validate
 
