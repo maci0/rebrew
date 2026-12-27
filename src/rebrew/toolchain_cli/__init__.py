@@ -383,7 +383,7 @@ def detect_cmd(
             f"  {untrusted_ident(info.confidence)} confidence"
             f"{', from ' + untrusted_ident(info.detected_by) if info.detected_by else ''}"
         )
-    profiles = data["compatible_profiles"]
+    profiles = sorted(compat or ())
     crt = f"{info.crt} ({info.crt_linkage})" if info.crt else ""
     fields = [
         ("Architecture", info.arch),

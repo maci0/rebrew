@@ -1286,6 +1286,24 @@ class TestCli:
         assert data["aligned"] is False
         assert "msvc-1.52" in data["explanation"]
 
+    def test_detect_prints_an_unidentified_compiler(self, tmp_path: Path, monkeypatch) -> None:
+        """Without a compiler family there are no profiles to list."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        bin_path = tmp_path / "x.exe"
+        bin_path.write_bytes(b"MZ\x90\x00")
+        monkeypatch.chdir(tmp_path)
+        info = ToolchainInfo(family="unknown", arch="x86_32")
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda p, **k: info)
+        result = CliRunner().invoke(umbrella, ["toolchain", "detect", str(bin_path)])
+        assert result.exit_code == 0, result.output
+        assert "Compiler not identified" in result.output
+        assert "Architecture  x86_32" in result.output
+        assert "Compatible" not in result.output
+
     def test_detect_missing_binary_errors(self, tmp_path: Path, monkeypatch) -> None:
 
         from typer.testing import CliRunner

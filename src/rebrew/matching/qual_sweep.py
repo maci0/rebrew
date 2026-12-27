@@ -440,9 +440,7 @@ def main(
             _restore_source_on_error(path, original, encoding),
         ):
             if backup_path is not None:
-                console.print(
-                    f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]", soft_wrap=True
-                )
+                console.print(f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]")
             else:
                 console.print(
                     "[yellow]warning:[/yellow] no copy of the source could be written. If the run is"

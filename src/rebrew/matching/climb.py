@@ -687,9 +687,7 @@ def main(
             include_cache_scope(),
         ):
             if backup_path is not None:
-                console.print(
-                    f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]", soft_wrap=True
-                )
+                console.print(f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]")
             baseline, baseline_obj = scorer(
                 cfg, score_path, sym, target_bytes, cflags_str, name_to_va, va_int, toolchain_name
             )
