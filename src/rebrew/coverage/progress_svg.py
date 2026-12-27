@@ -31,12 +31,12 @@ MAP_COLORS = {
     "EXACT": (CELL["exact"], "EXACT"),
     "RELOC": (CELL["reloc"], "RELOC"),
     "ASSEMBLY": (CELL["thunk"], "Assembly"),
-    "LIBRARY": (CELL["library"], "LIBRARY"),
     "PROVEN": (CELL["proven"], "PROVEN"),
     "NEAR_MATCHING": (CELL["near"], "NEAR_MATCHING"),
+    "STUB": (CELL["stub"], "STUB"),
     "SIZE_MISMATCH": (CELL["fail"], "SIZE_MISMATCH"),
     "COMPILE_ERROR": (CELL["fail"], "COMPILE_ERROR"),
-    "STUB": (CELL["stub"], "STUB"),
+    "LIBRARY": (CELL["library"], "LIBRARY"),
     "PENDING": (CELL["stub"], "Not compared"),
 }
 #: A hollow cell tells ``PENDING`` from STUB, which has its color.
@@ -294,7 +294,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     )
     detail = " ".join(
         f"{name}: {counts[name]}"
-        + "".join(f", {n:,} {labels[state]}" for state, n in tally[name].most_common())
+        + "".join(f", {n:,} {labels[state]}" for state in MAP_COLORS if (n := tally[name][state]))
         + "."
         for name in rows
     )
@@ -347,7 +347,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                 *_open(
                     bottom,
                     "Address-ordered function map",
-                    "1 cell per catalogued function, ordered by address. "
+                    "1 cell per cataloged function, ordered by address. "
                     f"{detail} "
                     "RELOC and SIZE_MISMATCH cells are hollow, PROVEN cells are two bars. "
                     "Cell area is a function count, not byte coverage.",
@@ -464,10 +464,10 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     in *report* raise ``ValueError`` rather than rendering a misleading bar.
     """
     if data:
-        title, heading = "Data verification", "Data verification"
+        title = "Data verification"
         description = (
             "Three bars per target: verified initialized .data and .rdata bytes, verified "
-            "catalogued data records including BSS/views, and EXACT records at their reference VA. "
+            "cataloged data records including BSS/views, and EXACT records at their reference VA. "
             "Displacement, drift and unchecked or untracked data remain separate. "
             "Stored content verdicts do not establish storage ownership."
         )
@@ -477,7 +477,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             "Content checks do not establish storage ownership.",
         ]
     else:
-        title, heading = "Reconstruction status", "Reconstruction metrics"
+        title = "Reconstruction metrics"
         description = (
             "Three bars per target: accounted virtual .text bytes "
             "including libraries and padding, C function matches excluding whole-function "
@@ -559,8 +559,9 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             y += _NAME_LEADING
         for metric in bars:
             y = bar(y, *metric)
-        y += 13
-        for fact in filter(None, facts):
+        facts = [fact for fact in facts if fact]
+        y += 13 if facts else 4
+        for fact in facts:
             alt.append(f"{fact}.")
             for line in _wrap(fact, _CAPTION, width):
                 parts.append(_text(_PANEL_LEFT, y, line))
@@ -577,7 +578,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         "\n".join(
             [
                 *_open(height, title, " ".join(alt)),
-                *_head(heading, date),
+                *_head(title, date),
                 *parts,
                 *_notes(y + 14, lines),
                 "</g>",

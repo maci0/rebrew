@@ -121,7 +121,7 @@ INDEX_HTML = """<!doctype html>
   #views button { text-align: left; margin-bottom: -.75rem; }
   #views button::after { content: attr(data-view); display: block; height: 0; overflow: hidden;
     visibility: hidden; font-weight: 600; text-transform: capitalize; }
-  #views [aria-selected="true"] { color: var(--rb-mark); font-weight: 600; text-decoration-thickness: 2px; }
+  #views [aria-selected="true"] { color: var(--rb-on-band); font-weight: 600; text-decoration-thickness: 2px; }
   main { max-width: 87rem; margin: 0 auto; padding: 2rem 1.5rem 3.5rem; }
   p { margin: 0; }
   #boot-status, #boot-action { display: inline; margin-right: .25em; }
@@ -183,7 +183,8 @@ __STATUS_CSS__
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
     padding: .75rem 1rem; margin-top: 1rem; width: fit-content; }
-  .empty { color: var(--rb-muted); margin-top: 1.25rem; text-wrap: pretty; }
+  .empty { color: var(--rb-muted); margin-top: 1.25rem; text-wrap: balance; }
+  .empty code { display: inline-block; }
   .more { margin-top: 1rem; }
   .btn { padding: .3rem .75rem; border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); background: var(--rb-surface); }

@@ -1160,12 +1160,15 @@ class TestHandle:
         assert 'id="boot-status" role="status"' in body
         # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
         assert 'id="empty-r-targets" class="link-button"' in body
-        assert "id='empty-r-sections' class='link-button'" in body
+        # Beside the live region: inside it, the re-assert left a word, no button.
+        assert "</code>, then</span> <button id='empty-r-sections' class='link-button'" in body
         assert "function announceEmpty" in body
         # Live regions mutated while hidden can be dropped (WCAG 4.1.3):
         # announceEmpty re-asserts after the reveal, and the boot-status
         # writes reveal before they write (the wire copy drops the spaces).
-        assert "live.textContent=live.textContent" in js
+        # With the markup: textContent dropped the <code> of every command.
+        assert "live.innerHTML=live.innerHTML" in js
+        assert "live.textContent" not in js
         assert """el.querySelector('[role="status"]')""" in js
         # boot-status reveal precedes its textContent writes on the wire
         # (the init reset clears text while hidden, then failures reveal).
@@ -3406,7 +3409,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12895), ("br", 11592), ("gzip", None)],
+        [("zstd", 12898), ("br", 11596), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

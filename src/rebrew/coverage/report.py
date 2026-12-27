@@ -901,16 +901,15 @@ def _no_functions_note(reversed_dir: Path | None, root: Path | None = None) -> M
     """
     if reversed_dir is None:
         return Markup(
-            "No reversed functions found. Set <code>reversed_dir</code> in "
-            "rebrew-project.toml, run <code>rebrew test</code> or "
-            "<code>rebrew verify</code> to record verdicts, then regenerate "
-            "this report with <code>rebrew coverage report</code>."
+            "No functions recorded for this target yet. Set <code>reversed_dir</code> in "
+            "rebrew-project.toml, register sources with <code>rebrew source register</code>, "
+            "run <code>rebrew verify</code>, then regenerate this report with "
+            "<code>rebrew coverage report</code>."
         )
     return Markup(
-        "No reversed functions found. Add annotated sources under "
-        "<code>{}</code>, run <code>rebrew test</code> or <code>rebrew verify</code> "
-        "to record verdicts, then regenerate this report with "
-        "<code>rebrew coverage report</code>."
+        "No functions recorded under <code>{}</code> yet. Register sources with "
+        "<code>rebrew source register</code>, run <code>rebrew verify</code>, then "
+        "regenerate this report with <code>rebrew coverage report</code>."
     ).format(
         html_safe_text(
             str(reversed_dir) if root is None else rel_display_path(Path(reversed_dir), root)
@@ -985,9 +984,9 @@ def _page_chrome(
     """
     target_esc = _escape_html(target)
     nav = "".join(
-        f"<a href='{href}' class='active' aria-current='page'>{label}</a>"
+        f"<a href='{href}' data-label='{label}' class='active' aria-current='page'>{label}</a>"
         if href == active
-        else f"<a href='{href}'>{label}</a>"
+        else f"<a href='{href}' data-label='{label}'>{label}</a>"
         for href, label in _PAGES
     )
     prefix = (
@@ -2253,7 +2252,7 @@ def _render_graph(
                 "Call graph generation failed. The other pages of this report are complete. "
                 "Check the reversed sources and bindings named in the generation "
                 "output, then regenerate this report. Meanwhile, the "
-                "<a href='index.html'>function index</a> lists every reversed function."
+                "<a href='index.html'>function index</a> lists every function."
             )
         )
 

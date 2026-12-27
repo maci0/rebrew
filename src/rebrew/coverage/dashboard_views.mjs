@@ -55,7 +55,7 @@ if (globalThis.statusReferenceByStatus) {
 if (document.createElement && document.head && !document.getElementById("legend-style")) {
   const legendStyle = document.createElement("style");
   legendStyle.id = "legend-style";
-  legendStyle.textContent = ".legend dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1.25rem;margin:0 0 .75rem}"
+  legendStyle.textContent = ".legend dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1.25rem;margin:0;padding-bottom:.75rem}"
     + ".legend dd{margin:0;color:__MUTED_COLOR__}"
     + "@media (max-width:40rem){.legend dl{grid-template-columns:1fr;gap:0}.legend dd{margin-bottom:.35rem}}";
   document.head.appendChild(legendStyle);
@@ -161,7 +161,7 @@ function ensureLazyTable(hostId) {
 // alone, but its Show more binding is (re)made, since onclick assignment
 // is idempotent too.
 const LAZY_PANELS = {
-  "view-sections": "<div id='empty-sections' class='empty' hidden><p id='sections-empty' role='status'>No section stats for this target yet. Section stats come from a coverage export; run <code>rebrew coverage export --output snapshots/</code>, then <button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</p></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
+  "view-sections": "<div id='empty-sections' class='empty' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Section stats come from a coverage export; run <code>rebrew coverage export --output snapshots/</code>, then</span> <button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
   "view-globals": "<div id='empty-gq' class='empty' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' hidden></div><div id='globals-show-more-wrap' class='more' hidden><button class='btn' id='show-more-globals'>Show more globals</button></div>",
   "view-history": "<div id='empty-hq' class='empty' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Run <code>rebrew test</code> or <code>rebrew verify</code> to record history, then</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' class='more' hidden><button class='btn' id='show-more-history'>Show more changes</button></div>",
 };
@@ -177,7 +177,7 @@ function ensureLazyPanels() {
       + "#history-rows tr{grid-template-columns:minmax(0,1fr) 6rem 10.5rem 8.5rem}#history-rows .when{grid-area:2/1/auto/-1}"
       + "#history-rows .old{text-align:right}#history-rows .old.st::before{content:'from ';font-weight:400;color:__MUTED_COLOR__}"
       + "#sections-rows tr{display:block}#sections-rows td{display:inline-block;margin-right:1.25rem}"
-      + "#sections-rows td:empty{display:none}#sections-rows [data-label]::before{content:attr(data-label) ' ';color:__MUTED_COLOR__}}"
+      + "#sections-rows td.name{display:block}#sections-rows td:empty{display:none}#sections-rows [data-label]::before{content:attr(data-label) ' ';color:__MUTED_COLOR__}}"
       + "@media (max-width:40rem){#history-rows tr{grid-template-columns:minmax(0,1fr) auto auto}#history-rows .name{grid-column:1/3}#history-rows .st{grid-area:1/3}#history-rows .old{grid-area:2/2/auto/4}#history-rows .when{grid-area:3/1/auto/-1}"
       + "#globals-rows tr{grid-template-columns:minmax(0,1fr) auto}#globals-rows .name{grid-column:1/-1}#globals-rows .size{grid-area:2/2}}";
     document.head.appendChild(style);
@@ -285,7 +285,7 @@ function setGlobalsEmptyMessage() {
     el.textContent = "No globals match this search.";
     action.innerHTML = "";
   } else {
-    el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then";
+    el.innerHTML = "No globals recorded for this target yet. Run <code>rebrew data annotate</code> to record them, then";
     action.innerHTML = "<button id='empty-r-gq' class='link-button' aria-label='Reload and show globals'>Reload</button>.";
   }
 }

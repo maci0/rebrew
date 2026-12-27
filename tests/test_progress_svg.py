@@ -526,15 +526,16 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
     assert "5 functions, libraries included" in text
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
-    assert "5 functions, libraries included, 1 LIBRARY" in desc.text
-    # Assembly that matches is EXACT too, so the word beside it counts C alone.
-    assert "1 EXACT C" in desc.text
+    # In the legend's order. Assembly that matches is EXACT too, so the word
+    # beside it counts C alone.
+    assert "5 functions, libraries included, 1 EXACT C, 1 Assembly" in desc.text
+    assert "1 LIBRARY, 1 Not compared." in desc.text
     assert "1 Not compared." in desc.text
 
 
 def test_function_map_uses_the_status_words() -> None:
     """The figure said "Pending" where the report and the dashboard say STUB."""
-    states = ("EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "SIZE_MISMATCH", "COMPILE_ERROR", "STUB")
+    states = ("EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "STUB", "SIZE_MISMATCH", "COMPILE_ERROR")
     rows = [(0x401000 + i, state) for i, state in enumerate(states)]
     root = ET.fromstring(render_map({"game": [*rows, (0x402000, "PENDING")]}, "2026-10-18"))
     legend = _legend(root)
@@ -630,6 +631,17 @@ def test_progress_bar_width_floors_instead_of_rounding_to_full_track() -> None:
     )
     assert 'width="637.99"' in chart
     assert 'width="638.00"' not in chart
+
+
+@pytest.mark.parametrize("status", [{"EXACT": 2}, {"EXACT": 1, "STUB": 1}])
+def test_a_card_ends_as_far_below_its_last_line_with_and_without_counts(status: dict) -> None:
+    """Without a "still to match" line the card was 9px deeper."""
+    target = {"functions": {"total": 2}, "status": status, "naked_matched": 0}
+    root = ET.fromstring(render({"targets": {"game": target}}, "today"))
+    card = next(r for r in root.iter(f"{_SVG}rect") if "stroke" in r.attrib)
+    bottom = float(card.attrib["y"]) + float(card.attrib["height"])
+    lines = (float(t.attrib["y"]) for t in root.iter(f"{_SVG}text"))
+    assert bottom - max(y for y in lines if y < bottom) == 18
 
 
 def test_data_chart_without_data_has_no_percentage_and_no_bar() -> None:

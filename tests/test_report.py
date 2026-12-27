@@ -159,6 +159,10 @@ class TestReportCli:
         assert "table-scroll" in index
         assert "flex-wrap" in index
         assert "aria-current='page'" in index
+        # The bold form of each label holds its link's width, so none moves
+        # from page to page.
+        assert index.count("data-label='Imports'") == 2
+        assert "content:attr(data-label)" in index
         assert "scope='col'" in index
         assert "Skip to content" in index
         assert "aria-label='Report pages'" in index
@@ -1149,7 +1153,7 @@ class TestReportPayloadShape:
         assert "then regenerate this report" in failed
         # The note is the page's only content until the report is regenerated,
         # so it names the sibling page that still works, as the stubs pages do.
-        assert "<a href='index.html'>function index</a> lists every reversed function" in failed
+        assert "<a href='index.html'>function index</a> lists every function" in failed
 
     def test_table_intros_agree_with_their_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1425,7 +1429,7 @@ class TestStatusLegend:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "No reversed functions found" in page
+        assert "No functions recorded under <code>src</code> yet." in page
         assert "<details class='legend'>" not in page
         assert "class='map'" not in page
         assert "Matched</dt>" not in page
@@ -1449,12 +1453,11 @@ class TestStatusLegend:
         assert result.exit_code == 0, result.output
         for page in ("index.html", "graph.html"):
             text = (site / page).read_text(encoding="utf-8")
-            assert "No reversed functions found." in text, page
-            assert "<code>src</code>" in text, page
+            assert "No functions recorded under <code>src</code> yet." in text, page
             assert str(tmp_path) not in text, page
             assert "the project's reversed directory" not in text, page
-            # The empty dead end names the verdicts + regeneration commands.
-            assert "rebrew test" in text, page
+            # The empty page names the commands that fill it, as the dashboard does.
+            assert "rebrew source register" in text, page
             assert "rebrew verify" in text, page
             assert "coverage report" in text, page
 

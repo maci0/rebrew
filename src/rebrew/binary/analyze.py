@@ -301,22 +301,25 @@ def _collect_functions(cfg: Any) -> dict[str, Any] | None:
     if ghidra_funcs:
         total = len(ghidra_funcs)
         total_bytes = sum(getattr(f, "size", 0) or 0 for f in ghidra_funcs)
-        # Count only bindings present in the Ghidra inventory, as status does.
-        # An omitted address may still correspond to a real function.
+        # A share counts only bindings present in the Ghidra inventory; the others
+        # are counted beside it, since the reports list them as functions too.
         covered = len(existing.keys() & {f.va for f in ghidra_funcs})
+        unlisted = len(existing) - covered
     else:
         # The discovery inventory supplies the totals when Ghidra is unavailable.
         total, total_bytes = _function_list_stats(cfg)
         covered = len(existing)
+        unlisted = 0
     return {
         "total": total,
         "covered": covered,
+        "unlisted": unlisted,
         "total_bytes": total_bytes,
     }
 
 
 def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
-    """NEAR_MATCHING functions with their blocker guidance.
+    """The target's NEAR_MATCHING functions with their blocker guidance.
 
     The blocker text (written by ``rebrew diagnose near --fix-blocker`` / ``diff
     --fix-blocker``) carries the dominant verdict + the GA mutation
@@ -325,10 +328,16 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
     metadata_dir = getattr(cfg, "metadata_dir", None)
     if metadata_dir is None:
         return None
+    from rebrew.config.schema import target_module
     from rebrew.metadata.functions import canonical_status, load_metadata
+    from rebrew.utils import preset_module_key
 
+    # The targets of a project share one metadata file.
+    wanted = preset_module_key(target_module(cfg))
     items: list[dict[str, Any]] = []
-    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
+    for (module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
+        if wanted and preset_module_key(module) != wanted:
+            continue
         # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
         # in the NEAR_MATCHING dossier section.
         if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":
@@ -948,9 +957,12 @@ def _render_markdown(
     if funcs and (funcs["covered"] or funcs["total"]):
         out += ["", "## Functions", ""]
         if funcs["total"]:
+            unlisted = funcs.get("unlisted", 0)
+            size = counted(funcs["total_bytes"], "byte")
             out += [
-                f"- With source: {funcs['covered']:,} of {funcs['total']:,}",
-                f"- Size of all: {counted(funcs['total_bytes'], 'byte')}",
+                f"- Function list: {counted(funcs['total'], 'function')}, {size}",
+                f"- With source: {funcs['covered']:,} of {funcs['total']:,}"
+                + (f", and {counted(unlisted, 'function')} outside the list" if unlisted else ""),
             ]
         else:
             out.append(f"- With source: {funcs['covered']:,}. The project has no function list.")

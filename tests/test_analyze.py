@@ -136,6 +136,7 @@ class TestCollectFunctions:
         out = _collect_functions(cfg)
         assert out["covered"] == 2
         assert out["covered"] <= out["total"]
+        assert out["unlisted"] == 1
 
     def test_inventory_fallback(self, tmp_path: Path) -> None:
         """Without a Ghidra export, functions.total comes from the discovery
@@ -221,6 +222,23 @@ class TestBuildDossier:
         nm = d["near_match"]
         assert nm and nm[0]["va"] == "0x10002000"
         assert nm[0]["blocker"] == "legacy alias"
+
+    def test_near_match_lists_the_target_alone(self, tmp_path: Path) -> None:
+        """The metadata file is shared: another target's functions came along."""
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["GAME.0x10002000"]\nstatus = "NEAR_MATCHING"\n'
+            '["SERVER.0x10003000"]\nstatus = "NEAR_MATCHING"\n',
+            encoding="utf-8",
+        )
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            target_binary=FIXTURES / "mini_pe.exe",
+            metadata_dir=tmp_path,
+            module="game",
+        )
+        d = build_dossier(cfg, FIXTURES / "mini_pe.exe")
+        assert [row["va"] for row in d["near_match"]] == ["0x10002000"]
 
     def test_near_match_none_without_metadata(self) -> None:
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
@@ -693,7 +711,15 @@ class TestMarkdownReport:
         md = _render_markdown(
             self._dossier(functions={"covered": 154, "total": 1170, "total_bytes": 61336}), None
         )
-        assert "- With source: 154 of 1,170\n- Size of all: 61,336 bytes\n" in md
+        assert "- Function list: 1,170 functions, 61,336 bytes\n- With source: 154 of 1,170\n" in md
+
+    def test_sources_outside_the_function_list_are_named(self) -> None:
+        """The dossier said 66 functions where the report and the dashboard said 67."""
+        from rebrew.binary.analyze import _render_markdown
+
+        functions = {"covered": 66, "total": 66, "unlisted": 1, "total_bytes": 18280}
+        md = _render_markdown(self._dossier(functions=functions), None)
+        assert "- With source: 66 of 66, and 1 function outside the list\n" in md
 
     def test_terminal_drill_prints_cells(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.binary.analyze import _render_function_terminal

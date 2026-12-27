@@ -31,7 +31,6 @@ _TEXT_ROLES = {
     "accent": ("surface", "sunken", "hover", "pressed"),
     "on-band": ("band",),
     "nav": ("band",),
-    "mark": ("band",),
     "note-ink": ("note-bg",),
 }
 
@@ -218,7 +217,7 @@ class TestSocialCard:
         """No blank or auto-generated preview: the tokens paint the card."""
         from rebrew.theme import SOCIAL_SVG
 
-        for token in ("band", "mark", "on-band", "nav"):
+        for token in ("band", "on-band", "nav"):
             assert TOKENS[token] in SOCIAL_SVG
         assert 'width="1200" height="630"' in SOCIAL_SVG
         assert ">Rebrew coverage</text>" in SOCIAL_SVG
@@ -311,20 +310,27 @@ class TestTokenSeparation:
             }
             assert not collisions, f"chrome reuses a status colour: {collisions}"
 
+    def test_no_chrome_colour_is_green(self) -> None:
+        """Green says that a function matches, so a link or a rule never has it."""
+        for tokens in _SCHEMES.values():
+            for role, value in tokens.items():
+                if not re.fullmatch(r"#(?:[0-9a-f]{3}){1,2}", value):
+                    continue
+                digits = value[1:] if len(value) == 7 else "".join(c * 2 for c in value[1:])
+                red, green, blue = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
+                assert green <= max(red, blue), f"{role} {value} is green"
+
     def test_on_band_roles_take_the_documented_brand_colours(self) -> None:
         """Roles painted only on ``band`` follow ``assets/README.md``.
 
-        ``accent-soft`` (dark-band focus) is brand brass and ``mark``
-        (active nav / ``0x`` chip) is brand mint, so the espresso band
-        reads as the shipped identity rather than a tint of the link
-        blue / an unlisted green. Resting accent stays blue: copper dark
-        enough for 4.5:1 sits ~23 deltaE from WARN/FAIL (gate: 50).
+        ``accent-soft`` (dark-band focus) is brand brass, so the espresso
+        band reads as the shipped identity rather than a tint of the link
+        blue. Resting accent stays blue: copper dark enough for 4.5:1 sits
+        ~23 deltaE from WARN/FAIL (gate: 50).
         """
         assert TOKENS["accent-soft"] == "#ffc15b"  # brass
-        assert TOKENS["mark"] == "#40e89c"  # mint
         assert TOKENS["accent-soft"] != TOKENS["accent"]
         assert _contrast(TOKENS["accent-soft"], TOKENS["band"]) >= TEXT_FLOOR
-        assert _contrast(TOKENS["mark"], TOKENS["band"]) >= TEXT_FLOOR
 
     def test_hover_states_step_further_from_the_surface(self) -> None:
         """A hover reads as the same role, one step louder."""

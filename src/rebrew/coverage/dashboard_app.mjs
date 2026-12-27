@@ -160,15 +160,15 @@ function announceEmpty(el) {
   // mutated while display:none is outside the accessibility tree and its
   // update can be dropped, while the same write after the reveal speaks.
   // No focusable control lives inside the live region: the Clear/Reload
-  // action is its sibling, so the announcement stays plain text and the
-  // control is reached by tabbing on from the sentences that name it.
-  // Already visible means this reveal already spoke; a later textContent
-  // change announces on its own.
+  // action is its sibling, reached by tabbing on from the sentences that name
+  // it. The sentence names commands in <code>, so its markup is written back.
+  // Already visible means this reveal already spoke; a later change
+  // announces on its own.
   if (!el.hidden) return;
   el.hidden = false;
   const live = (el.querySelector && el.querySelector('[role="status"]')) || el;
   // biome-ignore lint/correctness/noSelfAssign: Reannounce the now-visible status.
-  if (live.textContent) live.textContent = live.textContent;
+  if (live.innerHTML) live.innerHTML = live.innerHTML;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
