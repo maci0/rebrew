@@ -341,3 +341,110 @@ class TestHangingText:
         assert wrapped.plain == "  note: one two\n        three\n        four"
         styled = {wrapped.plain[span.start : span.end].strip() for span in wrapped.spans}
         assert styled == {"three", "four"}
+
+
+def _screen(monkeypatch: pytest.MonkeyPatch, *modules: Any, color: bool = False) -> StringIO:
+    """A terminal of 120 columns as the console of *modules*."""
+    buffer = StringIO()
+    screen = Console(
+        file=buffer,
+        width=120,
+        force_terminal=True,
+        color_system="truecolor" if color else None,
+        highlight=False,
+    )
+    for module in modules:
+        monkeypatch.setattr(module, "console", screen)
+    return buffer
+
+
+class TestReportLines:
+    @pytest.mark.parametrize(
+        ("text", "shown"),
+        [
+            ("Source file not found: a.c", "source file not found: a.c"),
+            ("A SOURCE argument is required", "a SOURCE argument is required"),
+            ("VA 0x00401000 is outside", "VA 0x00401000 is outside"),
+            ("Docker is not running", "Docker is not running"),
+            ("COMPILE_ERROR: a.c:7:8", "COMPILE_ERROR: a.c:7:8"),
+            ("--keep must be at least 1", "--keep must be at least 1"),
+        ],
+    )
+    def test_error_starts_in_lower_case_on_a_terminal(
+        self, text: str, shown: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew import cli
+
+        assert cli.error_text(text) == text
+        _screen(monkeypatch, cli)
+        assert cli.error_text(text) == shown
+
+    def test_first_mismatch_names_its_category(self) -> None:
+        from rebrew.compare.near_diag import _print_first_mismatch
+
+        buffer = StringIO()
+        first = {
+            "offset": 0x401294,
+            "category": "structural",
+            "target": "mov edx, 1",
+            "compiled": "mov edx, 2",
+        }
+        _print_first_mismatch(Console(file=buffer, width=120), first)
+        assert buffer.getvalue() == (
+            "  first mismatch: 0x00401294 (structural)  "
+            "target: mov edx, 1  vs  compiled: mov edx, 2\n"
+        )
+
+    def test_built_line_has_the_whole_function(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.compiler.result import CompareResult
+        from rebrew.verify import test as verify_test
+
+        buffer = _screen(monkeypatch, verify_test)
+        verify_test._print_compare_result(
+            CompareResult(
+                matched=False,
+                status="SIZE_MISMATCH",
+                match_percent=0.0,
+                delta=4,
+                obj_bytes=b"\x90\xc3",
+                reloc_offsets=[],
+                full_obj_size=3,
+                full_obj_bytes=b"\x90\xc3\xcc",
+            ),
+            b"\x91\xc3",
+        )
+        assert "Target  2 B  91c3\nBuilt   3 B  90c3cc\n" in buffer.getvalue()
+
+    def test_empty_section_stands_apart_from_a_table(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.binary import describe
+
+        buffer = _screen(monkeypatch, describe)
+        after_table = describe._print_section("Callers", ("Name",), [("f",)], after_table=True)
+        for title in ("Strings", "Imports"):
+            after_table = describe._print_section(title, ("VA",), [], after_table=after_table)
+        assert buffer.getvalue().endswith("f\n\nStrings: none\nImports: none\n")
+
+    def test_progress_note_stands_under_its_bar(self) -> None:
+        from rebrew.todo import render
+
+        buffer = StringIO()
+        render.render_matched_headline(
+            1,
+            2,
+            accounted_bytes=10,
+            text_bytes=20,
+            out_console=Console(file=buffer, width=120, highlight=False),
+        )
+        lines = buffer.getvalue().splitlines()
+        assert lines[0].startswith("Code account  50.0% of virtual .text")
+        assert lines[2].startswith("Matched functions, identified libraries")
+
+    def test_guide_has_no_colors(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import skills
+
+        buffer = StringIO()
+        screen = Console(file=buffer, width=120, force_terminal=True, color_system="truecolor")
+        monkeypatch.setattr(skills, "_get_stdout_console", lambda: screen)
+        skills._print_guide("# One\n\n## Two\n\nSee [the guide](a.md).\n")
+        codes = set(re.findall(r"\x1b\[([\d;]*)m", buffer.getvalue()))
+        assert codes <= {"", "0", "1", "4", "1;4"}, codes

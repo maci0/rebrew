@@ -45,7 +45,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import Xref, iter_strings_stream, string_refs
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, byte_size
 
 # Data-ish sections scanned when --section is not given; mirrors the
 # analysis.py default so the "nothing to scan" note can be detected here.
@@ -244,7 +244,7 @@ def main(
         return
 
     table = TerminalTable(title=f"Strings in {untrusted_ident(binary.name)}")
-    table.add_column("VA", justify="right")
+    table.add_column("VA")
     table.add_column("Section")
     table.add_column("Kind")
     table.add_column("Size", justify="right")
@@ -257,7 +257,7 @@ def main(
             f"0x{s['va']:08x}",
             untrusted_ident(s["section"]),
             s["kind"],
-            str(s["size"]),
+            byte_size(s["size"]),
             untrusted_ident(s["text"]),
         ]
         if xref:

@@ -1049,7 +1049,7 @@ class BinaryMatchingGA:
                 # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
         _log(
-            f"[{src_hash[:8]}] score {floor_places(total, 2):.2f}, {byte_size(len(obj_bytes))}"
+            f"[{src_hash[:8]}] score {floor_places(total, 2):,.2f}, {byte_size(len(obj_bytes))}"
             if math.isfinite(total) and abs(total) < 1e15
             else f"[{src_hash[:8]}] score n/a, {byte_size(len(obj_bytes))}"
         )
@@ -1531,7 +1531,7 @@ class BinaryMatchingGA:
                         # saturated fitness (float max) would flood the log with
                         # a 300-digit number; non-finite would print verbatim.
                         best_text = (
-                            f"{floor_places(best_score, 2):.2f}"
+                            f"{floor_places(best_score, 2):,.2f}"
                             if math.isfinite(best_score) and abs(best_score) < 1e15
                             else "n/a"
                         )

@@ -1194,10 +1194,10 @@ def main(
     console.print()
     table = TerminalTable(title="Sections")
     table.add_column("Name")
-    table.add_column("VA", justify="right")
+    table.add_column("VA")
     table.add_column("Size", justify="right")
     table.add_column("Raw size", justify="right")
-    table.add_column("File offset", justify="right")
+    table.add_column("File offset")
     for sec in meta["sections"]:
         table.add_row(
             untrusted_ident(sec["name"]),

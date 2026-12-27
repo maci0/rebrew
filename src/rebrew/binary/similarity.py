@@ -923,8 +923,8 @@ def run_binary_similarity(
         table.add_row(
             b["label"],
             str(b["count"]),
-            f"0x{b['bytes']:x}",
-            f"{b['percent']:.1f}",
+            byte_size(b["bytes"]),
+            f"{b['percent']:.1f}%",
         )
     console.print(table)
     if result["low"]:

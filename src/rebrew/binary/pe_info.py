@@ -1171,10 +1171,10 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         console.print()
         table = TerminalTable(title="Sections")
         table.add_column("Name")
-        table.add_column("RVA", justify="right")
+        table.add_column("RVA")
         table.add_column("Size", justify="right")
         table.add_column("Raw size", justify="right")
-        table.add_column("File offset", justify="right")
+        table.add_column("File offset")
         table.add_column("Entropy", justify="right")
         table.add_column("Access")
         table.add_column("Characteristics", overflow="fold")
@@ -1248,7 +1248,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
     if isinstance(exports, list) and exports:
         table = TerminalTable(title="Exports")
         table.add_column("Name", overflow="fold")
-        table.add_column("VA", justify="right")
+        table.add_column("VA")
         table.add_column("Ordinal", justify="right")
         table.add_column("Forwarder", overflow="fold")
         for entry in exports:
@@ -1287,7 +1287,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         table.add_column("DLL", overflow="fold")
         table.add_column("Name", overflow="fold")
         table.add_column("Ordinal", justify="right")
-        table.add_column("IAT VA", justify="right")
+        table.add_column("IAT VA")
         for entry in delay[:_MAX_TABLE_ROWS]:
             if not isinstance(entry, dict):
                 continue
@@ -1353,7 +1353,7 @@ def _print_va_table(info: dict[str, object], key: str, title: str) -> None:
         return
     table = TerminalTable(title=title)
     table.add_column("#", justify="right")
-    table.add_column("VA", justify="right")
+    table.add_column("VA")
     for index, value in enumerate(values[:_MAX_TABLE_ROWS]):
         table.add_row(str(index), va_hex(value) if value is not None else "-")
     console.print(table)
