@@ -1257,10 +1257,10 @@ def main(
             "with the same name[/dim]"
         )
     if dry_run:
-        console.print(f"[bold]Identified:[/bold] {total} library functions")
+        console.print(f"{counted(total, 'library function')} identified")
         console.print(f"[dim]{total - len(fresh)} already annotated, {to_write} to write[/dim]")
         if build_sigs:
-            console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
+            console.print(f"[dim]{counted(sigs_written, 'signature')} written[/dim]")
         for c in paged:
             if c.va in existing or not c.writable:
                 continue
@@ -1269,11 +1269,11 @@ def main(
                 # Floored/non-finite-safe like as_dict: raw ``:.2f`` reads
                 # 0.8499 as 0.85 beside the >= 0.85 gate it did not meet,
                 # and ``inf`` as a confidence.
-                f"conf {c.as_dict()['confidence']:.2f})"
+                f"confidence {c.as_dict()['confidence']:.2f})"
             )
     else:
         console.print(
-            f"Wrote {written} library entr{'y' if written == 1 else 'ies'} "
+            f"Wrote {counted(written, 'library entry')} "
             f"({total} identified, {total - len(fresh)} already annotated)."
         )
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)

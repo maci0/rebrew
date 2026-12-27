@@ -533,9 +533,9 @@ class TestLibrarySection:
             "flirt": None,
         }
         for conf, shown in (
-            (0.8499, "conf 0.84"),
-            (float("inf"), "conf 0.00"),
-            (10**400, "conf 0.00"),
+            (0.8499, "confidence 0.84"),
+            (float("inf"), "confidence 0.00"),
+            (10**400, "confidence 0.00"),
         ):
             dossier = {
                 **base,

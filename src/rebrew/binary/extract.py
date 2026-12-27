@@ -255,7 +255,7 @@ def cmd_batch(
             continue
         else:
             console.print(
-                f"[bold]dry-run:[/bold] would write {untrusted_ident(bin_path.name)} "
+                f"Dry run: would write {untrusted_ident(bin_path.name)} "
                 f"({len(code)} bytes, {untrusted_ident(name)})"
             )
             continue
@@ -465,7 +465,7 @@ def show_candidate(
             )
         else:
             console.print(
-                f"[bold]dry-run:[/bold] would write {untrusted_ident(bin_path)} "
+                f"Dry run: would write {untrusted_ident(bin_path)} "
                 f"({planned_size} bytes, {untrusted_ident(name)})"
             )
         return

@@ -1022,7 +1022,7 @@ def main(
         json_print(payload)
         return
     for collision in collisions:
-        console.print(f"[yellow]symbol dropped:[/yellow] {untrusted_ident(collision)}")
+        console.print(f"[yellow]warning:[/yellow] symbol dropped: {untrusted_ident(collision)}")
     if plan.outside_sections:
         console.print(
             f"[yellow]{counted(len(plan.outside_sections), 'symbol')} outside every section dropped:"

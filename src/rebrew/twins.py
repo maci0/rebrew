@@ -35,7 +35,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, byte_size, counted
 
 SIGPACK_FORMAT = "rebrew-sigpack-v1"
 _AR_MAGIC = b"!<arch>\n"
@@ -862,15 +862,15 @@ def sync_twins_main(
         return
 
     console.print(
-        f"\n[bold]sync-twins[/bold] ({cfg_from.module} -> {cfg_to.module}, {arch}): "
-        f"{len(twins)} 1:1 twins ({exact_count} EXACT, {reloc_count} RELOC, {total_bytes} bytes)"
+        f"{counted(len(twins), 'function')} of {cfg_from.module} found in {cfg_to.module} ({arch}), "
+        f"{byte_size(total_bytes)}: {exact_count} EXACT, {reloc_count} RELOC"
     )
     if apply and not dry_run:
         console.print(
             f"Applied {applied} rows to {cfg_to.module} (skipped {skipped_existing} existing)."
         )
     elif twins:
-        console.print("[dim]Dry-run: pass --apply to record twin entries.[/dim]")
+        console.print("Dry run: --apply records these as twin entries.")
 
     if twins:
         table = TerminalTable()
@@ -942,8 +942,8 @@ def sig_build_main(
         json_print(summary)
         return
     console.print(
-        f"[bold]sig-build[/bold]: wrote {pack['entry_count']} signatures "
-        f"({pack['collisions_dropped']} collisions dropped) to {output}"
+        f"Wrote {counted(pack['entry_count'], 'signature')} to {output}, "
+        f"{counted(pack['collisions_dropped'], 'collision')} dropped"
     )
 
 
@@ -1017,13 +1017,13 @@ def sig_scan_main(
         return
 
     console.print(
-        f"\n[bold]sig-scan[/bold] ({cfg.module}, {arch}): "
-        f"{len(matches)} matched ({exact_count} EXACT, {reloc_count} RELOC, {total_bytes} bytes)"
+        f"{counted(len(matches), 'function')} of {cfg.module} ({arch}) matched, "
+        f"{byte_size(total_bytes)}: {exact_count} EXACT, {reloc_count} RELOC"
     )
     if apply and not dry_run:
         console.print(f"Applied {applied} LIBRARY entries (skipped {skipped_existing} existing).")
     elif matches:
-        console.print("[dim]Dry-run: pass --apply to record LIBRARY entries.[/dim]")
+        console.print("Dry run: --apply records these as LIBRARY entries.")
 
     if matches:
         table = TerminalTable()

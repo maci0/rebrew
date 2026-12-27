@@ -1241,13 +1241,13 @@ def _run_hex_mode(
         return
 
     console.print(
-        f"Dumping 0x{va_int:08x} ({len(view.data)} bytes) "
-        f"from {untrusted_ident(view.bin_path.name)}:"
+        f"[bold]{untrusted_ident(view.bin_path.name)}  0x{va_int:08x}  "
+        f"{byte_size(len(view.data))}[/bold]"
     )
     if view.ne_seg is not None:
-        console.print(f"  [dim]SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})[/dim]")
+        console.print(f"SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})")
     if view.conv != "unknown":
-        console.print(f"  [dim]calling convention: {view.conv}[/dim]")
+        console.print(f"Calling convention: {view.conv}")
     console.print()
     print(text, end="")
 
@@ -2174,7 +2174,9 @@ def batch_extract_nasm(
         out_file = out_dir / f"{stem}.{va:08x}{ext}"
         files.append(str(out_file))
         if dry_run:
-            console.print(f"  \\[{i}/{total}] Would write {out_file} ({byte_size(len(code))})")
+            console.print(
+                f"  \\[{i}/{total}] Dry run: would write {out_file} ({byte_size(len(code))})"
+            )
             continue
 
         # Multi-function sources share a file stem; include the VA or the
@@ -2239,9 +2241,16 @@ def batch_extract_nasm(
         record_function_rows(cfg.metadata_dir, pending_inline_rows)
 
     if dry_run:
-        console.print(f"\nWould write {counted(len(files), 'file')}; {skipped} skipped")
+        console.print(
+            f"\nDry run: would write {counted(len(files), 'file')}"
+            + (f", {skipped} skipped" if skipped else "")
+        )
     else:
-        console.print(f"\nDone: {ok} ok, [red]{fail} failed[/], {skipped} skipped, {total} total")
+        console.print(
+            f"\n{ok} of {counted(total, 'file')} written"
+            + (f", [red]{fail} failed[/]" if fail else "")
+            + (f", {skipped} skipped" if skipped else "")
+        )
     payload = {
         "output": str(out_dir),
         "total": total,

@@ -25,7 +25,7 @@ lazy from rebrew.formats.ne_analysis import (
     score_region,
 )
 lazy from rebrew.formats.ne_loader import NeParseError
-lazy from rebrew.utils import byte_size, parse_int_literal, same_byte_count
+lazy from rebrew.utils import TerminalTable, byte_size, parse_int_literal, same_byte_count
 
 app = typer.Typer(
     help="Compare NE file/segment bytes and report separate content overlap.",
@@ -153,22 +153,37 @@ def main(
     if json_output:
         json_print(report)
     else:
-        console.print(f"File identical: {report['identical']}")
         console.print(
-            f"Same offset: {report['same_offset_bytes']:,}/{report['original_bytes']:,} bytes"
+            "The files are identical." if report["identical"] else "The files are different."
         )
         console.print(
-            f"Content overlap: {report['content_bytes']:,}/{report['original_bytes']:,} bytes (window {window})"
+            f"Same offset: {report['same_offset_bytes']:,} of {report['original_bytes']:,} bytes"
         )
+        console.print(
+            f"Content overlap: {report['content_bytes']:,} of {report['original_bytes']:,} bytes (window {window})"
+        )
+        table = TerminalTable()
+        table.add_column("Segment", justify="right")
+        table.add_column("Identical")
+        table.add_column("Content overlap", justify="right")
         for row in report["segments"]:
-            console.print(
-                f"Segment {row['segment']}: exact={row['exact']}, content={byte_size(row['content_bytes'])}"
+            table.add_row(
+                str(row["segment"]),
+                "yes" if row["exact"] else "no",
+                byte_size(row["content_bytes"]),
             )
+        if table.row_count:
+            console.print(table)
         for region in report.get("regions", ()):
             console.print(
                 f"{region['segment']}:{region['offset']:#x}: "
-                f"{region['matched']}/{region['windows']} windows, {region['covered']} covered bytes, "
-                f"verbatim offset {region['verbatim_at']}"
+                f"{region['matched']:,} of {region['windows']:,} windows, "
+                f"{byte_size(region['covered'])} covered"
+                + (
+                    ""
+                    if region["verbatim_at"] is None
+                    else f", all bytes at {region['verbatim_at']:#x}"
+                )
             )
     if not report["identical"]:
         raise typer.Exit(EXIT_MISMATCH)

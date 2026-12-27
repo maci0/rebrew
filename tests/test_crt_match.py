@@ -867,7 +867,7 @@ class TestCrtMatchCliBranches:
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--fix-source", "--all"])
         assert result.exit_code == 0
-        assert "Updated SOURCE annotations: 1" in result.output
+        assert "Updated 1 SOURCE annotation\n" in result.output
 
     def test_match_all_falls_back_to_all_indexes(self, tmp_path: Path) -> None:
         """LIBRARY markers with the TARGET's module (e.g. SERVER) match every
@@ -953,7 +953,7 @@ class TestFixSourceDryRun:
         result = CliRunner().invoke(cm.app, ["--all", "--fix-source", "--dry-run"])
         monkeypatch_patch.undo()
         assert result.exit_code == 0, result.output
-        assert "Would update SOURCE annotations: 1" in result.output
+        assert "Dry run: would update 1 SOURCE annotation\n" in result.output
         from rebrew.metadata.functions import get_entry
 
         assert "source" not in get_entry(cfg.metadata_dir, 0x1000, "MSVCRT")
@@ -1033,7 +1033,7 @@ class TestSourceAutoWritable:
         monkeypatch.setattr("rebrew.library.crt_match.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["--fix-source", "--all"])
         assert result.exit_code == 0
-        assert "Updated SOURCE annotations: 0" in result.output
+        assert "Updated 0 SOURCE annotations" in result.output
         assert get_entry(tmp_path, 0x10001000, "MSVCRT").get("source", "") == ""
 
 

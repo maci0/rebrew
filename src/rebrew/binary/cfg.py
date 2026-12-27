@@ -47,7 +47,7 @@ from rebrew.cli import (
     json_mode_active,
     json_print,
     option_default,
-    report_scalar_text,
+    report_text,
 )
 from rebrew.config import (
     ARCH_PRESETS,
@@ -346,7 +346,7 @@ def save_toml(
     and this write are one critical section.
     """
     if dry_run:
-        console.print(f"[bold]dry-run:[/bold] would update {path}")
+        console.print(f"Dry run: would update {path}")
         return
     try:
         save_project_toml(doc, path)
@@ -604,12 +604,8 @@ def effective(
                 }
             )
             raise typer.Exit(EXIT_ERROR) from exc
-        console.print(f"[bold]config error[/bold]: {untrusted_ident(exc)}")
         if env_overrides:
-            console.print(
-                "[bold]env vars present[/bold] (name only, values stay in the environment): "
-                + ", ".join(env_overrides)
-            )
+            console.print("\nSet in the environment (names only): " + ", ".join(env_overrides))
         for name, message in env_errors.items():
             console.print(f"[bold]{name}[bold]: {message}")
         error_exit(f"Config error: {exc}", json_mode=json_output)
@@ -622,13 +618,13 @@ def effective(
     if json_output:
         json_print(payload)
         return
-    console.print(f"[bold]config[/bold] ({cfg.target_name or 'no target'})")
-    for name, value in resolved.items():
-        console.print(f"  {name} = {report_scalar_text(value)}")
+    console.print(
+        f"[bold]Configuration of {untrusted_ident(cfg.target_name or 'the project')}[/bold]"
+    )
+    console.print(report_text(resolved), markup=False, soft_wrap=True)
     if payload["env_overrides"]:
         console.print(
-            "[bold]env vars present[/bold] (name only, values stay in the environment): "
-            + ", ".join(payload["env_overrides"])
+            "\nSet in the environment (names only): " + ", ".join(payload["env_overrides"])
         )
     for name, message in payload["env_errors"].items():
         console.print(f"[bold]{name}[/bold]: {message}")
@@ -972,7 +968,7 @@ def _add_target_locked(
         if json_output:
             json_print(payload)
         else:
-            console.print(f'[bold]dry-run:[/bold] would add [targets."{name}"]')
+            console.print(f"Dry run: would add target {untrusted_ident(name)}")
             console.print(f"  Format: {fmt}, Arch: {arch}")
             console.print(f"  Language: {detected_lang} ({source_ext})")
         return
@@ -1029,7 +1025,7 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
         if json_mode:
             json_print({"removed": False, "target": name, "dry_run": True, "changed": False})
         else:
-            console.print(f'[bold]dry-run:[/bold] would remove [targets."{name}"]')
+            console.print(f"Dry run: would remove target {untrusted_ident(name)}")
         return
     if not force:
         # Scripted --json requires --force for confirmation.
@@ -1047,8 +1043,8 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
     if json_mode:
         json_print({"removed": True, "target": name, "changed": True})
         return
-    console.print(f'Removed [targets."{name}"] from rebrew-project.toml')
-    console.print("  [dim]Note: src/ and bin/ directories were NOT deleted.[/dim]")
+    console.print(f"Removed target {untrusted_ident(name)} from rebrew-project.toml")
+    console.print("Its files in src/ and bin/ stay.")
 
 
 @app.command(
@@ -1234,7 +1230,7 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
         if json_mode:
             json_print({"key": key, "value": shown, "dry_run": True})
         else:
-            console.print(f"[bold]dry-run:[/bold] would set {key} = {shown!r}")
+            console.print(f"Dry run: would set {key} = {shown!r}")
         return
     save_toml(doc, toml_path, json_mode=json_mode)
     if json_mode:
@@ -1311,7 +1307,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
         _emit_cfg_result(
             json_mode,
             {"added": False, **base, "origins": new_origins, "dry_run": True, "changed": False},
-            f"[bold]dry-run:[/bold] would add module '{module_upper}' to {target} (modules: {', '.join(new_origins)})",
+            f"Dry run: would add module '{module_upper}' to {target} (modules: {', '.join(new_origins)})",
         )
         return
     origins.append(module_upper)
@@ -1373,7 +1369,7 @@ def _remove_module_locked(
         _emit_cfg_result(
             json_mode,
             {"removed": False, **base, "origins": remaining, "dry_run": True, "changed": False},
-            f"[bold]dry-run:[/bold] would remove module '{module_upper}' from {target} (Modules: {remaining})",
+            f"Dry run: would remove module '{module_upper}' from {target} (modules: {', '.join(remaining) or 'none'})",
         )
         return
     if not force:
@@ -1445,7 +1441,7 @@ def _set_cflags_locked(
         _emit_cfg_result(
             json_mode,
             {"scope": scope, "module": preset_key, "cflags": flags, "dry_run": True},
-            f"[bold]dry-run:[/bold] would set {scope}.cflags_presets.{preset_key} = {flags!r}",
+            f"Dry run: would set {scope}.cflags_presets.{preset_key} = {flags!r}",
         )
         return
     save_toml(doc, toml_path)
@@ -1532,7 +1528,7 @@ def _set_compiler_locked(
             json_print({"target": target_name, "profile": profile, "dry_run": True, **preset})
         else:
             console.print(
-                f'[bold]dry-run:[/bold] would set compiler profile "{profile}" on target "{target_name}".'
+                f'Dry run: would set compiler profile "{profile}" on target "{target_name}".'
             )
         return
     save_toml(doc, toml_path)
@@ -1608,7 +1604,7 @@ def detect_crt(
         console.print(f"  {origin} → {rel_path}")
 
     if dry_run:
-        console.print("[bold]dry-run:[/bold] would write detected crt_sources entries")
+        console.print("Dry run: would write detected crt_sources entries")
         return
     if write:
         # The load reads the target's existing crt_sources, so the read and

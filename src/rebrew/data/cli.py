@@ -227,7 +227,7 @@ def _generate_bss_fix(
             )
             return
         console.print(
-            f"[dim]Dry run:[/dim] would write {out_file.name} with "
+            f"Dry run: would write {out_file.name} with "
             f"{len(existing_decls)} existing + {counted(len(new_gaps), 'new padding array')}:"
         )
         for line in lines:
@@ -418,7 +418,7 @@ def _execute_data(
         if json_output:
             json_print(report)
         else:
-            action = "Would update" if dry_run else "Updated"
+            action = "Dry run: would update" if dry_run else "Updated"
             console.print(f"{action} {counted(report['changed'], 'data row')}.")
             console.print(f"Input digest: {report['input_digest']}")
         return
@@ -439,7 +439,7 @@ def _execute_data(
         out_name = Path(result["path"]).name
         if dry_run:
             console.print(
-                f"[bold]dry-run:[/bold] would write {untrusted_ident(result['path'])} "
+                f"Dry run: would write {untrusted_ident(result['path'])} "
                 f"with {result['globals']} globals"
             )
         elif not result["written"]:
@@ -489,7 +489,7 @@ def _execute_data(
                         f"{'/'.join(r['flags'])} VIOLATION" if r["flags"] else "",
                     )
                 console.print(table)
-                console.print(f"violations: {report['violations']}")
+                console.print(f"\n{counted(report['violations'], 'violation')}")
                 for r in report["rows"]:
                     if r.get("error"):
                         console.print(
@@ -498,12 +498,12 @@ def _execute_data(
                         )
                 if report["unowned"]:
                     console.print(
-                        f"unowned toml symbols ({len(report['unowned'])}): "
+                        f"Symbols without an owner ({len(report['unowned'])}): "
                         + ", ".join(untrusted_ident(s) for s, _ in report["unowned"][:10])
                     )
                 if report["duplicate_owned"]:
                     console.print(
-                        f"duplicate-owned ({len(report['duplicate_owned'])}): "
+                        f"Symbols with two owners ({len(report['duplicate_owned'])}): "
                         + ", ".join(
                             untrusted_ident(s) for s, _, _ in report["duplicate_owned"][:10]
                         )
@@ -525,14 +525,15 @@ def _execute_data(
             except OSError as exc:
                 error_exit(str(exc), json_mode=json_output)
 
+        dry = "Dry run: " if dry_run else ""
         if fill_data:
             result = _layout_call(fill_data_layout, dry_run=dry_run, bss_only=bss_only)
             if json_output:
                 json_print(result)
             else:
                 console.print(
-                    f"[bold]data layout fill:[/bold] {result['init_pads']} init pads, "
-                    f"{result['bss_pads']} bss pads{' (dry run)' if dry_run else ''}"
+                    f"{dry}{counted(result['init_pads'], '.data pad')} and "
+                    f"{counted(result['bss_pads'], '.bss pad')} written"
                 )
             return
         if own:
@@ -544,12 +545,11 @@ def _execute_data(
                 json_print(own_result)
             else:
                 console.print(
-                    f"[bold]data layout own:[/bold] {own_result['owned']} globals materialized"
-                    f"{' (dry run)' if dry_run else ''}"
+                    f"{dry}{counted(own_result['owned'], 'global')} defined in the stub file"
                 )
                 if own_result["skipped"]:
                     console.print(
-                        f"  skipped ({len(own_result['skipped'])}): "
+                        f"  Skipped ({len(own_result['skipped'])}): "
                         + ", ".join(untrusted_ident(s) for s in own_result["skipped"][:10])
                     )
             return
@@ -559,8 +559,8 @@ def _execute_data(
                 json_print(fix_result)
             else:
                 console.print(
-                    f"[bold]data layout fix-ownership:[/bold] {fix_result['edits']} edits "
-                    f"({fix_result['moved']} definitions moved){' (dry run)' if dry_run else ''}"
+                    f"{dry}{counted(fix_result['edits'], 'edit')}, "
+                    f"{counted(fix_result['moved'], 'definition')} moved"
                 )
             return
         try:
@@ -589,8 +589,8 @@ def _execute_data(
                 else ""
             )
             console.print(
-                f"[bold]data layout converge:[/bold] {len(conv_result['adjustments'])} pad adjustments "
-                f"over {counted(conv_result['rounds'], 'round')}{skipped_note}{' (dry run)' if dry_run else ''}"
+                f"{dry}{counted(len(conv_result['adjustments']), 'pad')} changed in "
+                f"{counted(conv_result['rounds'], 'round')}{skipped_note}"
             )
         return
 
@@ -606,7 +606,7 @@ def _execute_data(
         if json_output:
             json_print({"bound": total, "files": per_file, "skipped_unnamed": skipped_unnamed})
         else:
-            console.print(f"[bold]data annotate:[/bold] {counted(total, 'row')} bound")
+            console.print(f"{counted(total, 'row')} bound")
             if skipped_unnamed:
                 console.print(
                     f"[yellow]warning:[/yellow] {skipped_unnamed} metadata entr{'y' if skipped_unnamed == 1 else 'ies'}"
@@ -997,7 +997,7 @@ def data_status(
         )
     else:
         console.print(
-            f"{untrusted_ident(cfg.target_name)}: {meaningful:,}/{total:,} meaningful ({percent:.1f}%), "
+            f"{untrusted_ident(cfg.target_name)}: {meaningful:,} of {total:,} meaningful ({percent:.1f}%), "
             f"{generated:,} generated, {unnamed:,} unnamed"
         )
 

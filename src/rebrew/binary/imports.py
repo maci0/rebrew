@@ -176,13 +176,13 @@ def mark_import_stubs(
 
     if dry_run:
         console.print(
-            f"[dim]Dry run:[/dim] would record {counted(len(new_vas), 'LIBRARY row')} for {out_file.name}:"
+            f"Dry run: would record {counted(len(new_vas), 'LIBRARY row')} for {out_file.name}:"
         )
         for va in new_vas:
             console.print(f"  [dim]0x{va:08x} {pe_name_token(stubs[va])}[/]")
         if retired:
             console.print(
-                f"[dim]Dry run:[/dim] would rebind {counted(len(retired), 'retired row')} to "
+                f"Dry run: would rebind {counted(len(retired), 'retired row')} to "
                 f"LIBRARY identities in {out_file.name}:"
             )
             for va in retired:
@@ -354,7 +354,7 @@ def inspect_imports(
             # Module-level record: a 16-bit NE without a classic import table,
             # or an ELF library no versioned symbol was attributed to.
             console.print(
-                f"  [dim]0x00000000  {untrusted_text(rec['dll']):30s} (module reference)[/dim]"
+                f"  [dim]0x00000000  {'(whole library)':30s}  {untrusted_text(rec['dll'])}[/dim]"
             )
     if stubs:
         console.print(f"\n[bold]{len(stubs)}[/] import stubs found in .text:")

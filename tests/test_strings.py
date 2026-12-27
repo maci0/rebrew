@@ -95,7 +95,7 @@ class TestSectionSelection:
         path = _write_probe(tmp_path, code)
         result = runner.invoke(app, [str(path)], env={"COLUMNS": "200"})
         assert result.exit_code == 0
-        assert "nothing to scan" in result.output
+        assert "Nothing to scan" in result.output
 
     def test_no_data_sections_json(self, tmp_path: Path) -> None:
         code = b"Hello World\x00" + b"\xc3"

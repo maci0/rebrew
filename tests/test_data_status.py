@@ -89,4 +89,4 @@ def test_data_status_tracks_current_names_by_target(
     set_data_field(tmp_path, 0x401000, "name", "playerScore", "GAME")
     result = runner.invoke(app, ["data", "status", "--target", "game"])
     assert result.exit_code == 0, result.output
-    assert "596/600 meaningful (99.3%), 3 generated, 1 unnamed" in result.output
+    assert "596 of 600 meaningful (99.3%), 3 generated, 1 unnamed" in result.output

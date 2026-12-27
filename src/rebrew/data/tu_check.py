@@ -202,7 +202,7 @@ def main(
                     "; ".join(_describe(issue) for issue in row["issues"]),
                 )
             console.print(table)
-        console.print(f"checked {counted(len(rows), 'object section')}, {len(flagged)} flagged")
+        console.print(f"\n{counted(len(rows), 'object section')} checked, {len(flagged)} flagged")
     if flagged:
         raise typer.Exit(code=EXIT_MISMATCH)
 

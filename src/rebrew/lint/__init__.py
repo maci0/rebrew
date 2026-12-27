@@ -1290,7 +1290,7 @@ def run_lint(
                 if section_count:
                     parts.append(f"{section_count} missing SECTIONs would be backfilled")
                 if parts:
-                    console.print(f"\n[yellow]Dry run:[/yellow] {'; '.join(parts)}")
+                    console.print(f"\nDry run: {'; '.join(parts)}")
             else:
                 if w029_fn_count:
                     parts.append(f"dropped {w029_fn_count} redundant per-function cflags")

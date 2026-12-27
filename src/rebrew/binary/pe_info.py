@@ -60,7 +60,7 @@ lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
 lazy from rebrew.present import field_list
-lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex
+lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex, when
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -1146,12 +1146,16 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
     """Render the payload as Rich tables on stderr."""
     fields: list[tuple[str, str]] = []
     for key, value in info.items():
-        if key in _STRUCTURED_KEYS:
+        if key in _STRUCTURED_KEYS or value is None or key == "timestamp_iso":
             continue
         if key in ("image_base", "entry_point"):
             rendered = va_hex(value)
         elif key == "size" and isinstance(value, int):
             rendered = byte_size(value)
+        elif key == "timestamp" and isinstance(stamp := info.get("timestamp_iso"), str):
+            rendered = f"{when(stamp)} ({value})"
+        elif isinstance(value, bool):
+            rendered = "yes" if value else "no"
         else:
             rendered = str(value)
         fields.append((key, untrusted_ident(rendered)))
@@ -1167,12 +1171,12 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         console.print()
         table = TerminalTable(title="Sections")
         table.add_column("Name")
-        table.add_column("VA", justify="right")
-        table.add_column("Virtual size", justify="right")
+        table.add_column("RVA", justify="right")
+        table.add_column("Size", justify="right")
         table.add_column("Raw size", justify="right")
         table.add_column("File offset", justify="right")
         table.add_column("Entropy", justify="right")
-        table.add_column("Protection")
+        table.add_column("Access")
         table.add_column("Characteristics", overflow="fold")
         for section in sections:
             if not isinstance(section, dict):
@@ -1215,14 +1219,14 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         summary = info.get("flags_summary")
         if isinstance(summary, list):
             console.print(
-                f"flags_summary: {untrusted_ident(', '.join(str(item) for item in summary) or '(none)')}"
+                f"Set: {untrusted_ident(', '.join(str(item) for item in summary) or 'none')}"
             )
 
     checklist = info.get("security")
     if isinstance(checklist, dict):
         score = info.get("security_score")
         if isinstance(score, dict):
-            console.print(f"security score: {score.get('enabled')}/{score.get('total')}")
+            console.print(f"\n{score.get('enabled')} of {score.get('total')} protections are on")
         table = TerminalTable(title="Security checklist")
         table.add_column("Item", style="bold")
         table.add_column("State")

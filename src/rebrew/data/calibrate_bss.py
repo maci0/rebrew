@@ -233,7 +233,7 @@ def main(
             )
         else:
             console.print(
-                f"[bold]dry-run:[/bold] would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
+                f"Dry run: would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
                 f"to .data VS=0x{target_vs_int:x}"
             )
         return
@@ -348,7 +348,7 @@ def main(
             console.print(
                 f"iter {row['iter']}: raw .data VS=0x{row['vs']:x} delta={row['delta']:+d}"
             )
-        console.print(f"calibrated OK (target 0x{target_vs_int:x})")
+        console.print(f"Calibrated (target 0x{target_vs_int:x})")
 
 
 def main_entry() -> None:

@@ -616,7 +616,7 @@ def _compile_sources_with_flags(
             if errors_out is not None:
                 errors_out.append((str(src), diag))
             elif verbose:
-                console.print(f"[yellow]compile failed[/yellow] ({src.name}): {diag}")
+                console.print(f"[yellow]warning:[/yellow] {src.name} did not compile: {diag}")
     return objs, failed
 
 
@@ -963,7 +963,8 @@ def main(
     if verbose and compile_errors:
         for src_path, diag in compile_errors:
             console.print(
-                f"[yellow]compile failed[/yellow] ({untrusted_ident(Path(src_path).name)}): {untrusted_text(diag)}"
+                f"[yellow]warning:[/yellow] {untrusted_ident(Path(src_path).name)} did not compile: "
+                f"{untrusted_text(diag)}"
             )
     if apply and not dry_run:
         console.print(
@@ -992,7 +993,7 @@ def main(
         if len(matches) > 100:
             console.print(f"{len(matches) - 100:,} more rows. --json prints all.")
         if not apply or dry_run:
-            console.print("Dry run. --apply records these as LIBRARY entries.")
+            console.print("Dry run: --apply records these as LIBRARY entries.")
 
 
 def main_entry() -> None:

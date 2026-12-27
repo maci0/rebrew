@@ -51,6 +51,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import fold_suffix, iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_places,
     fold_ident,
     preset_module_key,
@@ -938,9 +939,9 @@ def main(
         if batch:
             set_fields_batch(cfg.metadata_dir, batch)
 
-        verb = "Would update" if dry_run else "Updated"
+        verb = "Dry run: would update" if dry_run else "Updated"
         if not json_output:
-            console.print(f"{verb} SOURCE annotations: {updates}")
+            console.print(f"{verb} {counted(updates, 'SOURCE annotation')}")
 
     if json_output:
         json_print(

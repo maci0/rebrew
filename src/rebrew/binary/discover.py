@@ -1297,10 +1297,12 @@ def _source_counts(sources: dict[str, int]) -> list[str]:
 
 def _warn_without_rizin(sources: dict[str, int]) -> None:
     """Say once that rizin's analyses are missing from the merge, and what is left."""
-    used = [name for name, count in sources.items() if count]
+    names = {"elf symbols": "ELF symbols", "capstone sweep": "a capstone sweep"}
+    used = [names.get(name, name) for name, count in sources.items() if count]
+    listed = " and ".join(filter(None, (", ".join(used[:-1]), *used[-1:])))
     logger.warning(
         "rizin is not installed, so functions come from %s",
-        f"{' and '.join(used)} only" if used else "no other source either",
+        listed or "no other source either",
     )
 
 

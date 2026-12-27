@@ -361,7 +361,7 @@ def main(
             for row in payload["callees"]:
                 table.add_row(untrusted_ident(row["name"]), str(row["count"]))
             console.print(table)
-            console.print(f"total calls: {payload['total_calls']}")
+            console.print(f"\n{counted(payload['total_calls'], 'call')}")
         return
 
     try:
@@ -401,7 +401,7 @@ def main(
     counts = Counter(ref["kind"] for ref in refs)
     if counts["indexed_mem"]:
         console.print(
-            "[dim]indexed_mem: displacement bases, not resolved addresses or API callees[/dim]"
+            "[dim]indexed_mem is a base with an index register, not a resolved address.[/dim]"
         )
     table = TerminalTable()
     table.add_column("From VA", justify="right")

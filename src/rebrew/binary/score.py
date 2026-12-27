@@ -33,7 +33,7 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.utils import numpy_module
+lazy from rebrew.utils import TerminalTable, byte_size, numpy_module, untrusted_ident
 
 app = typer.Typer(
     help="Report same-offset byte agreement between the reference and a built image.",
@@ -327,11 +327,22 @@ def main(
         json_print({"reference": str(reference_path), "built": str(built), **result})
         return
     console.print(
-        f"same-offset bytes {result['same']:,} of {result['compared']:,} "
+        f"{result['same']:,} of {byte_size(result['compared'])} are the same at the same offset "
         f"({_pct_text(result['same'], result['compared'])})"
     )
+    table = TerminalTable()
+    table.add_column("Section")
+    for label in ("Same", "Compared", "Share"):
+        table.add_column(label, justify="right")
     for name, row in result["sections"].items():
-        console.print(f"  {name:7} {row['same']:>9,} of {row['compared']:>9,}")
+        table.add_row(
+            untrusted_ident(name),
+            f"{row['same']:,}",
+            f"{row['compared']:,}",
+            _pct_text(row["same"], row["compared"]),
+        )
+    if table.row_count:
+        console.print(table)
 
 
 def main_entry() -> None:

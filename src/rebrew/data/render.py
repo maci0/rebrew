@@ -222,11 +222,8 @@ def render_globals(
 
     console.print(tbl)
     console.print(
-        "[dim]Owner is a source definition or library:object with link-map evidence. "
-        "Views identify their backing allocation; layout spans have no separate owner. "
-        "Import pointers are linker-owned. An empty owner means none is established. "
-        "Users are syntactic references; declarations alone "
-        "are not users.[/]"
+        "[dim]Owner: the source file, library object or allocation that holds the bytes. "
+        "Users: files that read or write the name, not files that only declare it.[/]"
     )
 
 

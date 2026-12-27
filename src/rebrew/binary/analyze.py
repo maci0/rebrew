@@ -820,7 +820,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         for lib in library:
             out.append(
                 f"- `{lib['va']}`: {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
-                f"conf {floor_places(lib['confidence'], 2):.2f})"
+                f"confidence {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]
@@ -1055,7 +1055,7 @@ def main(
     funcs = dossier["functions"]
     if funcs:
         console.print(
-            f"[bold]Reversed:[/bold] {funcs['covered']}/{funcs['total']} functions "
+            f"[bold]Reversed:[/bold] {funcs['covered']} of {funcs['total']} functions "
             f"({byte_size(funcs['total_bytes'])} in the function list)"
         )
 

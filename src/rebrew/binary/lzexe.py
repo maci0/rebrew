@@ -73,7 +73,7 @@ def main(
     if json_output:
         json_print(result)
     else:
-        console.print(f"unpacked LZEXE 0.{version}: [bold]{out}[/bold] ({result['size']} bytes)")
+        console.print(f"Unpacked LZEXE 0.{version}: [bold]{out}[/bold] ({result['size']} bytes)")
 
 
 def main_entry() -> None:

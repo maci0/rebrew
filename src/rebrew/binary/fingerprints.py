@@ -894,7 +894,7 @@ def main(
         section_table = TerminalTable(title="Sections")
         section_table.add_column("Name")
         section_table.add_column("VA")
-        section_table.add_column("Virtual size", justify="right")
+        section_table.add_column("Size", justify="right")
         section_table.add_column("Raw size", justify="right")
         section_table.add_column("Entropy", justify="right")
         for section in sections:

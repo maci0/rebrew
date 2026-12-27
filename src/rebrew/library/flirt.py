@@ -258,7 +258,7 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
             }
         )
         return
-    console.print(f"flirt_sigs/: {copied} copied, {total} total")
+    console.print(f"{counted(copied, 'signature pack')} copied to flirt_sigs/, {total} there now")
     for entry in replaced:
         console.print(
             untrusted_text(f"Replaced withdrawn {entry['old']} with {entry['replacement']}")
@@ -898,7 +898,7 @@ def load_signatures_for(
     selected = select_signature_files(dirs, arch, unstated=unstated)
     if not selected:
         console.print(
-            f"No signature files in {', '.join(str(d) for d in dirs)}; {_no_library_hint()}."
+            f"No signature files in {', '.join(str(d) for d in dirs)}. {_no_library_hint()}."
         )
         return []
     return _parse_sig_files([base / key for base, key in selected])

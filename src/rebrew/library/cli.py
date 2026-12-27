@@ -624,7 +624,7 @@ def set_cmd(
             payload["dry_run"] = True
             json_print(payload)
         else:
-            console.print(f"would write {path}")
+            console.print(f"Dry run: would write {path}")
         return
     with metadata_write_lock(target, LIBRARY_METADATA_FILE):
         doc, payload = prepare()
@@ -633,7 +633,7 @@ def set_cmd(
     if json_output:
         json_print(payload)
     else:
-        console.print(f"wrote {path}")
+        console.print(f"Wrote {path}")
         if payload["presets"]:
             console.print(
                 f"  preset {payload['presets'][0]}: toolchain={payload['toolchain']} cflags={payload['cflags']}"
@@ -669,7 +669,7 @@ def rm_cmd(
         if json_output:
             json_print({"removed": False, "changed": True, "file": str(path), "dry_run": True})
         else:
-            console.print(f"would remove {path}")
+            console.print(f"Dry run: would remove {path}")
         return
     # Unlink under the same lock `set` writes under, so a removal cannot
     # interleave with a concurrent `rebrew library set` on the same file.
@@ -679,7 +679,7 @@ def rm_cmd(
     if json_output:
         json_print({"removed": True, "changed": True, "file": str(path)})
     else:
-        console.print(f"removed {path}")
+        console.print(f"Removed {path}")
 
 
 def _safe_library_name(symbol: str) -> str:
