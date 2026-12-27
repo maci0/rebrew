@@ -23,15 +23,15 @@ symbol exports. See the
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-narrow-dark.png">
     <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-narrow-light.png">
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-dark.png">
-    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-light.png" width="1246" alt="FlashForge Adventurer 5M touchscreen application: 18,706 of 18,989 functions matched, 1 cell per function in address order. EXACT 4,130, RELOC 14,576, not matched 283. Independent project, not affiliated with FlashForge.">
+    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-light.png" width="1246" alt="FlashForge Adventurer 5M touchscreen application: 18,706 of 18,989 functions matched, 1 cell per function in address order. EXACT 4,130, RELOC 14,576 with addresses not compared, not matched 283. Independent project, not affiliated with FlashForge.">
   </picture>
 </p>
 
 [ad5m-decomp](https://github.com/maci0/ad5m-decomp) rebuilds the stock firmware of
 the FlashForge Adventurer 5M 3D printer from source. In its touchscreen application
-98.51% of the functions match, 81.21% of the code by size. `RELOC` leaves addresses
-out of the comparison. Seven other images, among them boot0, U-Boot and the OP-TEE
-secure OS, are byte-identical. No rebuilt image has been booted on a printer.
+98.51% of the functions match, 81.21% of the code by size. `RELOC` does not compare
+addresses. Seven firmware images match byte for byte. No rebuilt image has been
+booted on a printer.
 
 ## Quick Start
 
@@ -42,8 +42,8 @@ x86_64 with Docker. To use Podman, set `REBREW_CONTAINER_RUNTIME=podman` in
 the environment that runs Rebrew. See
 [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
 
-`python-flirt` has no PyPI release; Rebrew pins the
-[binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
+Rebrew does not use the `python-flirt` of PyPI. It pins
+[its own build of 0.10.2](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
 by sha256. Qualified CPython 3.15 hosts (Linux x86_64/aarch64 with glibc 2.28+,
 macOS ARM64, Windows AMD64) install the prebuilt wheel; other hosts build
 the pinned sdist (needs Rust: `cargo`, `rustc`). Markers cannot express the
