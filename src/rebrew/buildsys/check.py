@@ -1308,8 +1308,8 @@ def check(
             "not-configured",
             0,
             (
-                f"no {build_dir / 'CMakeFiles'}/<target>.dir holds build.make and flags.make "
-                f"-- {build_dir} is not configured"
+                f"{build_dir} is not configured: no {build_dir / 'CMakeFiles'}/<target>.dir "
+                "holds build.make and flags.make"
             ),
         )
 
@@ -1322,7 +1322,7 @@ def check(
         build_make, flags_make = bm_dir / "build.make", bm_dir / "flags.make"
         if not build_make.is_file():
             return _check_result(
-                "not-configured", 0, f"{build_make} does not exist -- {build_dir} is not configured"
+                "not-configured", 0, f"{build_dir} is not configured: {build_make} does not exist"
             )
         # CMake writes UTF-8; never decode with the platform default (cp1252 on
         # Windows, etc.): a non-ASCII path in build.make would mojibake or raise.
@@ -1446,8 +1446,10 @@ def main(
     if json_output:
         json_print(result)
     else:
-        style = {"ok": "none", "drift": "red", "not-configured": "yellow"}[result["status"]]
-        console.print(f"[{style}]build-check:[/] {result['message']}")
+        label = {"ok": "", "drift": "error: ", "not-configured": "error: "}[result["status"]]
+        console.print(f"[red]{label}[/red]{result['message']}", highlight=False)
+        if result["status"] == "not-configured":
+            console.print("hint: Run 'cmake -B build' with the project's toolchain file first.")
         if (
             result["status"] == "drift"
             and objects

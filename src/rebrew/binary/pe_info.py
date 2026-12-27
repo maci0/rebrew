@@ -59,7 +59,8 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident, va_hex
+lazy from rebrew.present import field_list
+lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -1143,15 +1144,19 @@ def _counts(pe: Any) -> dict[str, int]:
 
 def _print_human(info: dict[str, object], binary: Path) -> None:
     """Render the payload as Rich tables on stderr."""
-    identity = TerminalTable(title=f"PE info: {untrusted_ident(binary.name)}")
-    identity.add_column("Field", style="bold")
-    identity.add_column("Value", overflow="fold")
+    fields: list[tuple[str, str]] = []
     for key, value in info.items():
         if key in _STRUCTURED_KEYS:
             continue
-        rendered = va_hex(value) if key in ("image_base", "entry_point") else str(value)
-        identity.add_row(key, untrusted_ident(rendered))
-    console.print(identity)
+        if key in ("image_base", "entry_point"):
+            rendered = va_hex(value)
+        elif key == "size" and isinstance(value, int):
+            rendered = byte_size(value)
+        else:
+            rendered = str(value)
+        fields.append((key, untrusted_ident(rendered)))
+    console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
+    console.print(field_list(fields))
 
     note = info.get("note")
     if isinstance(note, str):
@@ -1159,6 +1164,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
 
     sections = info.get("sections")
     if isinstance(sections, list) and sections:
+        console.print()
         table = TerminalTable(title="Sections")
         table.add_column("Name")
         table.add_column("VA", justify="right")
@@ -1175,8 +1181,8 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             table.add_row(
                 untrusted_ident(section.get("name", "")),
                 va_hex(section.get("virtual_address")),
-                str(section.get("virtual_size")),
-                str(section.get("raw_size")),
+                byte_size(section.get("virtual_size")),
+                byte_size(section.get("raw_size")),
                 va_hex(section.get("raw_offset")),
                 # Floor like _section_entropy: ``:.4f`` nearest reads
                 # 7.99997 (one ulp short of uniform) as a perfect 8.0000,

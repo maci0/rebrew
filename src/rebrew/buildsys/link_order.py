@@ -646,8 +646,8 @@ def main(
             if dropped:
                 names = ", ".join(dropped)
                 console.print(
-                    f"[yellow]dropped {counted(len(dropped), 'listed file')} "
-                    f"not built by this target: {names}[/yellow]"
+                    f"[yellow]warning:[/yellow] dropped {counted(len(dropped), 'listed file')} "
+                    f"not built by this target: {names}"
                 )
         if json_output:
             json_print(_payload(cmake, computed, current, in_sync, True, dropped, diff))
@@ -662,8 +662,8 @@ def main(
         _print_drift(diff)
     if not in_sync:
         console.print(
-            f"[yellow]{_CMAKE_LISTS} SOURCES differ from VA order "
-            "re-run with --apply to enforce[/yellow]"
+            f"[yellow]warning:[/yellow] {_CMAKE_LISTS} SOURCES differ from VA order "
+            "re-run with --apply to enforce"
         )
 
 

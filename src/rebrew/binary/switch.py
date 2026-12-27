@@ -524,8 +524,7 @@ def main(
 
     if not switches:
         console.print(
-            f"[yellow]No jump-table dispatch found in the first {window} bytes "
-            f"at 0x{va_int:08x}.[/]"
+            f"No jump-table dispatch found in the first {window} bytes at 0x{va_int:08x}."
         )
         raise typer.Exit(code=EXIT_OK)
 
@@ -562,17 +561,22 @@ def main(
             console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
         if sw["bounds"] is not None:
             console.print(f"  bounds: index <= 0x{sw['bounds']:x} ({sw['entries']} entries)")
+        shown = [
+            (index, handler_va, _resolve_name(cfg, handler_va, func_lookup))
+            for index, handler_va in sw["cases"][:_MAX_TABLE_ROWS]
+        ]
+        named = any(name for _index, _va, name in shown)
         table = TerminalTable()
         table.add_column("Case", justify="right")
         table.add_column("Handler VA")
-        table.add_column("Function")
-        for shown, (index, handler_va) in enumerate(sw["cases"]):
-            if shown >= _MAX_TABLE_ROWS:
-                table.add_row("...", "", f"{len(sw['cases']) - shown} more")
-                break
-            name = _resolve_name(cfg, handler_va, func_lookup)
-            table.add_row(f"{index}", f"0x{handler_va:08x}", untrusted_ident(name))
+        if named:
+            table.add_column("Function")
+        for index, handler_va, name in shown:
+            row = [f"{index}", f"0x{handler_va:08x}"]
+            table.add_row(*row, *([untrusted_ident(name)] if named else []))
         console.print(table)
+        if len(sw["cases"]) > len(shown):
+            console.print(f"[dim]{len(sw['cases']) - len(shown):,} more cases, see --json.[/dim]")
 
 
 def _scan_all(
@@ -653,7 +657,7 @@ def _scan_all(
         return
 
     if total == 0:
-        console.print("[yellow]No function-list entry has a jump-table dispatch.[/]")
+        console.print("No function-list entry has a jump-table dispatch.")
         raise typer.Exit(code=EXIT_OK)
     console.print(f"[bold]{counted(total, 'function')} with jump-table dispatches:[/]")
     print_truncated_if(truncated, len(paged), total, offset, limit)

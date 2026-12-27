@@ -654,11 +654,12 @@ def _print_section(
 ) -> None:
     """Print one dossier section as a rich table (or a dim "none" / "not read" line)."""
     if rows is None:
-        console.print(f"[yellow]{title}: not read (scan failed)[/]")
+        console.print(f"[yellow]{title}:[/yellow] not read (scan failed)")
         return
     if not rows:
         console.print(f"[dim]{title}: none[/]")
         return
+    console.print()
     table = TerminalTable(title=title)
     for column in columns:
         table.add_column(column)

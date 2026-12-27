@@ -46,7 +46,15 @@ from rebrew.cli import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import lief
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module, try_parse_int
+lazy from rebrew.present import field_list
+lazy from rebrew.utils import (
+    TerminalTable,
+    byte_size,
+    floor_places,
+    fold_ident,
+    numpy_module,
+    try_parse_int,
+)
 
 log = logging.getLogger(__name__)
 
@@ -868,24 +876,21 @@ def main(
         json_print(bundle)
         return
 
-    table = TerminalTable(title=f"Fingerprint: {untrusted_ident(binary.name)}")
-    table.add_column("Field", style="bold")
-    table.add_column("Value", overflow="fold")
+    fields: list[tuple[str, str]] = []
     for key, value in bundle.items():
         if key == "section_entropies":
             continue
-        if value is None:
-            rendered = "-"
-        elif isinstance(value, int) and not isinstance(value, bool):
-            rendered = f"{value:,}"
+        if isinstance(value, int) and not isinstance(value, bool):
+            fields.append((key, byte_size(value) if key == "size" else f"{value:,}"))
         else:
-            rendered = str(value)
-        table.add_row(key, rendered)
-    console.print(table)
+            fields.append((key, str(value) if value else "none"))
+    console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
+    console.print(field_list(fields))
 
     raw_sections = bundle["section_entropies"]
     sections = raw_sections if isinstance(raw_sections, list) else []
     if sections:
+        console.print()
         section_table = TerminalTable(title="Sections")
         section_table.add_column("Name")
         section_table.add_column("VA")
@@ -901,8 +906,8 @@ def main(
             section_table.add_row(
                 untrusted_ident(section.get("name")),
                 va_text,
-                str(section.get("vsize")),
-                str(section.get("raw_size")),
+                byte_size(section.get("vsize")),
+                byte_size(section.get("raw_size")),
                 # Floor like the producers (``floor_places`` at 4dp) and
                 # refuse non-finite rows: ``:.4f`` nearest reads 7.99997
                 # as 8.0000, and NaN/inf would print verbatim.

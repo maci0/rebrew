@@ -129,11 +129,11 @@ def collect_strings(
             # Lead with the stable phrase so narrow consoles cannot wrap it apart
             # (CliRunner uses COLUMNS≈80).
             console.print(
-                f"[yellow]nothing to scan: no data sections (.rdata/.data/.rodata) "
-                f"in {untrusted_ident(binary)}.[/]"
+                f"nothing to scan: no data sections (.rdata/.data/.rodata) "
+                f"in {untrusted_ident(binary)}."
             )
         else:
-            console.print(f"[yellow]No strings found in {untrusted_ident(binary)}.[/]")
+            console.print(f"No strings found in {untrusted_ident(binary)}.")
 
     return {
         "binary": str(binary),

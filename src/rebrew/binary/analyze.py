@@ -713,7 +713,7 @@ def _render_function_terminal(fn: dict[str, Any]) -> None:
     if fn.get("cflags"):
         console.print(f"  [dim]cflags: {untrusted_ident(fn['cflags'])}[/dim]")
     if fn.get("blocker"):
-        console.print(f"  [yellow]blocker: {untrusted_ident(fn['blocker'])}[/yellow]")
+        console.print(f"  [yellow]blocker:[/yellow] {untrusted_ident(fn['blocker'])}")
     if fn.get("note"):
         console.print(f"  [dim]note: {untrusted_ident(fn['note'])}[/dim]")
 
@@ -1000,6 +1000,7 @@ def main(
         f"image base 0x{meta['image_base']:x})"
     )
 
+    console.print()
     table = TerminalTable(title="Sections")
     table.add_column("Name")
     table.add_column("VA", justify="right")
@@ -1010,11 +1011,12 @@ def main(
         table.add_row(
             untrusted_ident(sec["name"]),
             sec["va"],
-            f"{sec['size']:,}",
-            f"{sec['raw_size']:,}",
-            str(sec["file_offset"]),
+            byte_size(sec["size"]),
+            byte_size(sec["raw_size"]),
+            f"0x{sec['file_offset']:08x}",
         )
     console.print(table)
+    console.print()
 
     tc = dossier["toolchain"]
     if tc and tc["family"] != "unknown":
@@ -1030,29 +1032,31 @@ def main(
     unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
     if strings:
-        console.print(f"[bold]Strings:[/bold] {strings['count']} found")
+        console.print(f"[bold]Strings:[/bold] {strings['count']:,}")
         for s in strings["top"]:
-            console.print(f"  [dim]{s['va']}[/dim] ({s['refs']} refs): {s['text']!r}")
+            console.print(
+                f"  [dim]{s['va']}[/dim] ({counted(s['refs'], 'reference')}): {s['text']!r}"
+            )
 
     imports = dossier["imports"]
     if imports:
         console.print(
-            f"[bold]Imports:[/bold] {imports['count']} APIs from {len(imports['dlls'])} DLLs"
-            + (f", {imports['iat_stubs']} IAT stubs" if imports["iat_stubs"] else "")
+            f"[bold]Imports:[/bold] {imports['count']:,} from {counted(len(imports['dlls']), 'library')}"
+            + (f", {counted(imports['iat_stubs'], 'import stub')}" if imports["iat_stubs"] else "")
         )
         for d in imports["dlls"]:
             console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
 
     refs = dossier["references"]
     if refs and refs["total"]:
-        kinds = ", ".join(f"{k}={c}" for k, c in refs["by_kind"].items())
-        console.print(f"[bold]References:[/bold] {refs['total']} ({kinds})")
+        kinds = ", ".join(f"{c} {k}" for k, c in refs["by_kind"].items())
+        console.print(f"[bold]References:[/bold] {refs['total']:,} ({kinds})")
 
     funcs = dossier["functions"]
     if funcs:
         console.print(
             f"[bold]Reversed:[/bold] {funcs['covered']}/{funcs['total']} functions "
-            f"({funcs['total_bytes']:,} bytes in function list)"
+            f"({byte_size(funcs['total_bytes'])} in the function list)"
         )
 
     near_match = dossier.get("near_match") or []
@@ -1067,7 +1071,7 @@ def main(
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
-        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)} detected")
+        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)}")
         for t in dispatch[:10]:
             console.print(
                 f"  [dim]{t['va']}[/dim] ({untrusted_ident(t['section'])}, {t['entries']} entries, "
@@ -1076,11 +1080,11 @@ def main(
 
     library = dossier.get("library") or []
     if library:
-        console.print(f"[bold]Library functions:[/bold] {len(library)} identified")
+        console.print(f"[bold]Library functions:[/bold] {len(library)}")
         for lib in library[:10]:
             console.print(
                 f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
-                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {floor_places(lib['confidence'], 2):.2f})"
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, confidence {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]

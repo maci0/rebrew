@@ -93,7 +93,7 @@ class TestVerifyRoundtrip:
     @pytest.mark.parametrize(
         ("nasm_bytes", "original", "message"),
         [
-            (b"\x55\x90\x90", b"\x55\x89\xe5", "FAIL: 2 byte diffs at offsets [1, 2]"),
+            (b"\x55\x90\x90", b"\x55\x89\xe5", "FAIL: 2 bytes differ, at offsets 1, 2"),
             (b"\x55", b"\x55\x89\xe5", "FAIL: size mismatch (nasm=1, original=3)"),
             (None, b"\x55", "NASM assembly failed"),
         ],

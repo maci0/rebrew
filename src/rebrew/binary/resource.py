@@ -122,7 +122,7 @@ def compare(
         a_present = report["recompiled_rsrc"]["present"]
         b_present = report["original_rsrc"]["present"]
         if not a_present and not b_present:
-            console.print("[yellow]Neither PE has a .rsrc section.[/yellow]")
+            console.print("Neither PE has a .rsrc section.")
         elif report["match"]:
             console.print(
                 f"[green].rsrc sections are byte-identical[/green] ({len(a_bytes or b'')} bytes)"
@@ -171,7 +171,7 @@ def extract(
         if json_output:
             json_print({"pe": str(pe), "present": False, "output": None})
         else:
-            console.print(f"[yellow]{pe} has no .rsrc section.[/yellow]")
+            console.print(f"{pe} has no .rsrc section.")
         raise typer.Exit(code=EXIT_ERROR)
     output.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(output, raw)

@@ -203,6 +203,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.locking",
             "metadata.storage",
             "naming",
+            "present",
             "skeleton",
             "source.c_rename",
             "source.discovery",

@@ -688,7 +688,7 @@ def main(
 
     findings = result["findings"]
     if not findings:
-        console.print(f"[yellow]No crypto indicators found in {untrusted_text(binary)}.[/]")
+        console.print(f"No crypto indicators found in {untrusted_text(binary)}.")
         return
     console.print(
         f"[bold]{result['count']:,}[/] {plural(result['count'], 'crypto indicator')} in [bold]{untrusted_text(binary)}[/]:"

@@ -77,6 +77,7 @@ lazy from rebrew.config import find_root
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     EXECUTION_BACKEND_ERROR,
+    TerminalTable,
     clone_plain,
     parse_int_literal,
     preset_module_key,
@@ -261,8 +262,11 @@ def _resolve_dotted_key(
                 current = current[part]
             else:
                 error_exit(
-                    f"Key '{key}' not found (no match for '{part}' in '{'.'.join(resolved) or '<root>'}').",
+                    f"Key '{key}' not found: "
+                    + (f"[{'.'.join(resolved)}]" if resolved else "rebrew-project.toml")
+                    + f" has no '{part}'",
                     json_mode=json_mode,
+                    hint="Run 'rebrew cfg show' to see the keys.",
                 )
             i += 1
 
@@ -480,12 +484,17 @@ def list_targets(
         project = doc.get("project", {})
         default_target = project.get("default_target") if isinstance(project, dict) else None
         default_target = default_target or next(iter(targets))
+        table = TerminalTable()
+        for column in ("Target", "Arch", "Binary", "Default"):
+            table.add_column(column)
         for name, tgt in targets.items():
-            binary = tgt.get("binary", "?")
-            arch = tgt.get("arch", "?")
-            marker = "→" if name == default_target else " "
-            console.print(f"  {marker} {name}  ({arch}, {binary})")
-        console.print("\n  [dim]→ = default target[/dim]")
+            table.add_row(
+                untrusted_ident(name),
+                untrusted_ident(tgt.get("arch", "?")),
+                untrusted_ident(tgt.get("binary", "?")),
+                "yes" if name == default_target else "",
+            )
+        console.print(table)
 
 
 @app.command(
@@ -836,7 +845,7 @@ def _add_target_locked(
         if json_output:
             json_print({"target": name, "added": False, "existed": True, "changed": False})
         else:
-            console.print(f"[yellow]Target '{name}' already exists (no changes made).[/yellow]")
+            console.print(f"Target '{name}' already exists (no changes made).")
         return
 
     resolved = (root / binary_path) if not binary_path.is_absolute() else binary_path
@@ -972,7 +981,7 @@ def _add_target_locked(
     if json_output:
         json_print(payload)
         return
-    console.print(f'Added [targets."{name}"] to rebrew-project.toml')
+    console.print(f"Added target {untrusted_ident(name)} to rebrew-project.toml")
     console.print(f"  Format: {fmt}, Arch: {arch} (auto-detected)")
     console.print(f"  Language: {detected_lang} ({source_ext})")
     console.print(f"  Created src/{name}/ and bin/{name}/{shared_hint}")
@@ -1013,7 +1022,7 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
                 {"removed": False, "target": name, "already_removed": True, "changed": False}
             )
         else:
-            console.print(f"[yellow]Target '{name}' not found (already removed).[/yellow]")
+            console.print(f"Target '{name}' not found (already removed).")
         return
 
     if dry_run:
@@ -1293,7 +1302,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
                 "already_present": True,
                 "changed": False,
             },
-            f"[yellow]Module '{module_upper}' already exists in {target}.[/yellow]",
+            f"Module '{module_upper}' already exists in {target}.",
         )
         return
 
@@ -1302,7 +1311,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
         _emit_cfg_result(
             json_mode,
             {"added": False, **base, "origins": new_origins, "dry_run": True, "changed": False},
-            f"[bold]dry-run:[/bold] would add module '{module_upper}' to {target} (Modules: {new_origins})",
+            f"[bold]dry-run:[/bold] would add module '{module_upper}' to {target} (modules: {', '.join(new_origins)})",
         )
         return
     origins.append(module_upper)
@@ -1313,7 +1322,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
     _emit_cfg_result(
         json_mode,
         {"added": True, **base, "origins": list(origins), "changed": True},
-        f"Added module '{module_upper}' to {target}. Modules: {list(origins)}",
+        f"Added module '{module_upper}' to {target}. Modules: {', '.join(origins)}",
     )
 
 
@@ -1355,7 +1364,7 @@ def _remove_module_locked(
         _emit_cfg_result(
             json_mode,
             {"removed": False, **base, "already_removed": True, "changed": False},
-            f"[yellow]Module '{module_upper}' not in {target} (already removed).[/yellow]",
+            f"Module '{module_upper}' not in {target} (already removed).",
         )
         return
 
@@ -1592,7 +1601,7 @@ def detect_crt(
         return
 
     if not detected:
-        console.print("[yellow]No CRT source directories found under toolchain/.[/yellow]")
+        console.print("No CRT source directories found under toolchain/.")
         return
 
     for origin, rel_path in sorted(detected.items()):
@@ -1626,9 +1635,7 @@ def detect_crt(
                 save_toml(doc, toml_path)
                 console.print(f'Wrote {written} crt_sources entries to [targets."{target_name}"].')
             else:
-                console.print(
-                    "[yellow]All detected paths already configured (no changes).[/yellow]"
-                )
+                console.print("All detected paths already configured (no changes).")
 
 
 @crt_app.command(

@@ -2164,8 +2164,8 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         )
     if plan.conflicts and not written:
         console.print(
-            "[yellow]conflicts are reported above; re-run with --force to replace "
-            "the ones that are overwritable[/yellow]"
+            "[yellow]warning:[/yellow] conflicts are reported above; re-run with --force to replace "
+            "the ones that are overwritable"
         )
 
 

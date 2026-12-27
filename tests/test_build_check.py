@@ -388,7 +388,7 @@ def test_cli_json_goes_to_stdout_status_to_stderr(tmp_path) -> None:
     human = runner.invoke(app, ["--build-dir", str(build)])
     assert human.exit_code == 0, human.stdout + human.stderr
     assert human.stdout == ""
-    assert "build-check:" in human.stderr
+    assert "agrees with flags.make" in human.stderr
 
     coded = runner.invoke(app, ["--build-dir", str(build), "--json"])
     assert coded.exit_code == 0, coded.stdout + coded.stderr

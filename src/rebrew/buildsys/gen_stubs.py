@@ -2112,12 +2112,12 @@ def _recover_interrupted_build(
     """
     if cmake_backup.exists():
         Path(cmake_backup).replace(cmake_path)
-        console.print(f"[yellow]Restored {cmake_path.name} from an interrupted run[/yellow]")
+        console.print(f"Restored {cmake_path.name} from an interrupted run")
     if exclude_file is not None and not exclude_file.exists():
         off = exclude_file.with_suffix(_EXCLUDED_SUFFIX)
         if off.exists():
             off.rename(exclude_file)
-            console.print(f"[yellow]Restored {exclude_file.name} from an interrupted run[/yellow]")
+            console.print(f"Restored {exclude_file.name} from an interrupted run")
 
 
 def _run_build(

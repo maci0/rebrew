@@ -333,7 +333,7 @@ def inspect_imports(
         )
 
     if not imports:
-        console.print(f"[yellow]No import table found in {binary}.[/]")
+        console.print(f"No import table found in {binary}.")
         return
     ordered = sorted(imports, key=lambda r: r["iat_va"])
     total = len(ordered)

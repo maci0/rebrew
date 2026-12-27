@@ -41,7 +41,7 @@ lazy from rebrew.catalog import cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, atomic_write_bytes, byte_size, try_parse_int
+lazy from rebrew.utils import TerminalTable, atomic_write_bytes, byte_size, counted, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -170,12 +170,12 @@ def cmd_extract(
                 return
 
             console.print(
-                f"\n[bold]=== {untrusted_ident(name)} @ 0x{va:08x}, {len(code)} bytes ===[/]"
+                f"[bold]{untrusted_ident(name)}[/bold]  0x{va:08x}  {byte_size(len(code))}"
             )
             console.print(f"Hex: {code.hex()}")
             console.print()
             console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
-            console.print(f"Saved to {untrusted_ident(bin_path)}")
+            console.print(f"\nWrote {untrusted_ident(bin_path)}")
             return
     error_exit(
         f"VA 0x{target_va:08x} not found in candidate list",
@@ -274,9 +274,7 @@ def cmd_batch(
             )
             continue
 
-        console.print(f"\n[bold]{'=' * 60}[/]")
-        console.print(f"[bold]=== {untrusted_ident(name)} @ 0x{va:08x}, {len(code)} bytes ===[/]")
-        console.print(f"[bold]{'=' * 60}[/]")
+        console.print(f"\n[bold]{untrusted_ident(name)}[/bold]  0x{va:08x}  {byte_size(len(code))}")
         console.print(f"Hex: {code.hex()}")
         console.print()
         console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
@@ -322,7 +320,7 @@ def _setup_candidates(
 
     reversed_vas = detect_reversed_vas(src_dir, cfg=cfg) if unreversed_only else set()
     if unreversed_only and not json_output:
-        console.print(f"Found {len(reversed_vas)} already-reversed functions")
+        console.print(f"{counted(len(reversed_vas), 'function')} already have source")
 
     candidates: list[tuple[int, int, str]] = []
     append = candidates.append

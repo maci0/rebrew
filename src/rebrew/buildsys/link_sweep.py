@@ -332,7 +332,7 @@ def main(
         if not linked_any:
             # Every candidate failed to link; "differ in every candidate" would
             # wrongly blame all fields on the metadata/objects.
-            console.print("\n[yellow]No candidate linked: field classification skipped.[/]")
+            console.print("\nNo candidate linked: field classification skipped.")
             if keep:
                 console.print(f"\n[dim]Scratch DLLs kept in: {scratch_dir}[/]")
             error_exit("no candidate linked", json_mode=json_output)
@@ -351,11 +351,11 @@ def main(
         derived = sorted(stamp_only & _SECTION_DERIVED)
         stamped = sorted(stamp_only - _SECTION_DERIVED)
         if derived:
-            console.print("\n[yellow]Section-derived fields (differ in every candidate):[/]")
+            console.print("\nSection-derived fields (differ in every candidate):")
             console.print("  " + ", ".join(derived))
             console.print("  → fixed by the object content (.data/BSS layout), not link options.")
         if stamped:
-            console.print("\n[yellow]Link-stamped fields (differ in every candidate):[/]")
+            console.print("\nLink-stamped fields (differ in every candidate):")
             console.print("  " + ", ".join(stamped))
             console.print("  → belong in the final metadata fix, not the link line.")
         if not stamp_only:
