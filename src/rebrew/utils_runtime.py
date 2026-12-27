@@ -33,9 +33,10 @@ class TerminalTable(Table):
 
     A table that fits prints one line per row. On a narrow terminal the columns
     that state nothing go first; then the widest text columns move under their
-    row as labeled lines, so a row keeps its address, name, status and numbers
+    row, with a label when there are several, so a row keeps its address, name, status and numbers
     side by side. Only a row whose remaining columns still do not fit is stacked
-    field by field. No value is cut at any width.
+    field by field. A column with a ``ratio`` stays in its row and wraps in the
+    width that is left. No value is cut at any width.
     """
 
     def __init__(
@@ -99,6 +100,8 @@ class TerminalTable(Table):
         natural = max((m.maximum for m in measured), default=0)
         if self.columns[index].no_wrap:
             return natural, natural
+        if self.columns[index].ratio:
+            return min(natural, _READABLE), natural
         longest_word = max((m.minimum for m in measured), default=0)
         return min(natural, max(longest_word, _READABLE)), natural
 
@@ -118,7 +121,11 @@ class TerminalTable(Table):
         """The widest column that may leave the row: not its first, not a number."""
         wide = options.update(width=10_000)
         candidates = [
-            index for index in kept if index != kept[0] and self.columns[index].justify != "right"
+            index
+            for index in kept
+            if index != kept[0]
+            and self.columns[index].justify != "right"
+            and not self.columns[index].ratio
         ]
         return max(
             candidates, key=lambda index: self._widths(console, wide, index)[1], default=None
@@ -162,6 +169,10 @@ class TerminalTable(Table):
             for index in moved:
                 value = cells[index][row_index]
                 if _plain_text(value).strip() in _NO_VALUE:
+                    continue
+                if len(moved) == 1:
+                    # The head names the columns that stayed; one value below needs no label.
+                    yield from _labeled(console, options, None, 0, value)
                     continue
                 label = _styled(self.columns[index].header, "dim")
                 yield from _labeled(console, options, label, label_width, value)
@@ -243,23 +254,31 @@ def _styled(cell: Any, style: str) -> Text:
 def _labeled(
     console: Console,
     options: ConsoleOptions,
-    label: Text,
+    label: Text | None,
     label_width: int,
     value: Any,
     *,
     indent: int = 2,
 ) -> RenderResult:
-    """``label  value``, the value wrapped inside its own column."""
-    lead = indent + label_width + len(_GAP)
+    """``label  value``, the value wrapped inside its own column.
+
+    Without a label the value stands at the indent.
+    """
+    lead = indent + (label_width + len(_GAP) if label is not None else 0)
     body = options.update(
         width=max(1, options.max_width - lead), justify="left", no_wrap=False, overflow="fold"
     ).update(height=None)
-    heads = console.render_lines(label, options.update(width=label_width, height=None), pad=True)
+    heads = (
+        console.render_lines(label, options.update(width=label_width, height=None), pad=True)
+        if label is not None
+        else []
+    )
     lines = console.render_lines(value, body, pad=False)
     for index in range(max(len(heads), len(lines))):
         parts = [Segment(" " * indent)] if indent else []
-        parts += heads[index] if index < len(heads) else [Segment(" " * label_width)]
-        parts.append(Segment(_GAP))
+        if label is not None:
+            parts += heads[index] if index < len(heads) else [Segment(" " * label_width)]
+            parts.append(Segment(_GAP))
         parts += lines[index] if index < len(lines) else []
         yield from _rstrip(parts)
         yield Segment.line()

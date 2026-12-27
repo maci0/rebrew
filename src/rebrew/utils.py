@@ -717,6 +717,53 @@ if TYPE_CHECKING:
         def redetect_color_system(self) -> None: ...
 
 
+#: A line that is bold from end to end is a heading.
+_HEADING_RE = re.compile(r"\[bold\](?:(?!\[/).)+\[/(?:bold)?\]", re.DOTALL)
+
+
+class _Spacing:
+    """One blank line before a heading or titled table, none first and none doubled.
+
+    Whether a section opens the output depends on what a command printed before
+    it, which the function that prints the section cannot know. The state
+    belongs to the stream, so a console that outlives a redirected stderr
+    starts over with the new one.
+    """
+
+    __slots__ = ("_file", "blank")
+
+    def __init__(self) -> None:
+        self._file: Any = None
+        self.blank = True
+
+    def arrange(
+        self, file: Any, objects: tuple[Any, ...], end: str
+    ) -> tuple[bool, tuple[Any, ...]]:
+        """``(blank line first, objects to print)``; no objects left means print nothing."""
+        if file is not self._file:
+            self._file = file
+            self.blank = True
+        if not objects:
+            objects = ("",)
+        first = objects[0]
+        section = False
+        if isinstance(first, str):
+            text = first.lstrip("\n")
+            section = len(text) != len(first) or _HEADING_RE.fullmatch(text) is not None
+            if not text and len(objects) == 1:
+                printed, self.blank = not self.blank, True
+                return False, ("",) if printed else ()
+            objects = (text, *objects[1:])
+        elif type(first).__name__ == "Control":  # a cursor move of a live display
+            return False, objects
+        elif getattr(first, "title", None) is not None:
+            section = True
+        gap = section and not self.blank
+        last = objects[-1]
+        self.blank = end == "\n" and isinstance(last, str) and last.endswith("\n")
+        return gap, objects
+
+
 _TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
 #: Guards every read and the lazy class publish: verify/GA/ops workers
 #: materialize the shared stderr console concurrently, and an unlocked
@@ -756,6 +803,12 @@ def _get_target_safe_console_cls() -> type[Any]:
 
             @override
             def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
+                spacing = self.__dict__.setdefault("_spacing", _Spacing())
+                gap, objects = spacing.arrange(self.file, objects, kwargs.get("end", "\n"))
+                if not objects:
+                    return
+                if gap:
+                    super().print()
                 scrubbed = tuple(
                     untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
                 )
@@ -775,7 +828,7 @@ def _get_target_safe_console_cls() -> type[Any]:
 
 
 _SIMPLE_RICH_MARKUP_RE = re.compile(r"\[/?[a-z][a-z0-9_ ]*\]")
-_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock")
+_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock", "_spacing")
 
 
 class _LazyConsole:
@@ -787,6 +840,7 @@ class _LazyConsole:
         super().__setattr__("_real", None)
         super().__setattr__("_pending_themes", [])
         super().__setattr__("_color_disabled", False)
+        super().__setattr__("_spacing", _Spacing())
         # Serializes materialize against push_theme/disable_color: workers share
         # the process stderr console, and an unlocked check-then-build would
         # clear pending themes on one console while another wins ``_real``.
@@ -819,6 +873,7 @@ class _LazyConsole:
             self._pending_themes.clear()
             if self._color_disabled:
                 real.disable_color()
+            real._spacing = self._spacing
             super().__setattr__("_real", real)
             return real
 
@@ -875,7 +930,10 @@ class _LazyConsole:
                 if "\\[" not in raw:
                     plain = _SIMPLE_RICH_MARKUP_RE.sub("", raw) if "[" in raw else raw
                     if "[" not in plain and "]" not in plain:
-                        sys.stderr.write(f"{plain}\n")
+                        gap, shown = self._spacing.arrange(sys.stderr, objects, "\n")
+                        if shown:
+                            line = plain.lstrip("\n")
+                            sys.stderr.write(f"\n{line}\n" if gap else f"{line}\n")
                         return
         self._materialize().print(*objects, **kwargs)
 

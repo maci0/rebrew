@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import sys
 from io import StringIO
+from typing import Any
 
 import pytest
 from rich.cells import cell_len
@@ -92,10 +94,21 @@ class TestTerminalTable:
         table.add_row("0x00401000", "NEAR_MATCHING", "the register order differs in two places", "")
         lines = _render(table, 44).splitlines()
         assert lines[1] == "0x00401000  NEAR_MATCHING"
-        assert " ".join(" ".join(lines[2:]).split()) == (
-            "Reason the register order differs in two places"
-        )
+        assert lines[2:] == ["  the register order differs in two places"]
         assert "Note" not in "\n".join(lines)
+
+    def test_two_moved_columns_keep_their_labels(self) -> None:
+        table = TerminalTable()
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Reason")
+        table.add_column("Source")
+        table.add_row("0x00401000", "register order differs", "src/game/actor_update.c")
+        lines = _render(table, 34).splitlines()
+        assert lines[1] == "0x00401000"
+        assert lines[2:] == [
+            "  Reason  register order differs",
+            "  Source  src/game/actor_update.c",
+        ]
 
     def test_empty_table_keeps_headers_and_footer(self) -> None:
         table = TerminalTable(show_footer=True)
@@ -182,6 +195,36 @@ class TestReports:
         for value in ("0x00401000", "123,456 B", "NEAR_MATCHING", "99.9%", "12,345 B", "98.7%"):
             assert value in output
 
+    def test_narrow_instruction_diff_prints_an_equal_instruction_once(self) -> None:
+        from rebrew.matcher.scoring import print_diff_summary
+
+        same = {"bytes": "8b07", "disasm": "mov eax, dword ptr [rdi]"}
+        summary = {
+            "summary": {"structural": 1, "exact": 1},
+            "target_size": 7,
+            "candidate_size": 7,
+            "instructions": [
+                {"match": "==", "target": same, "candidate": dict(same)},
+                {
+                    "match": "**",
+                    "target": {"bytes": "bae7030000", "disasm": "mov edx, 0x3e7"},
+                    "candidate": {"bytes": "bae6030000", "disasm": "mov edx, 0x3e6"},
+                },
+            ],
+        }
+        lines: list[str] = []
+        print_diff_summary(summary, width=80, write=lines.append)
+        assert lines[1:5] == [
+            "Match  Side       Bytes       Disassembly",
+            "==                8b07        mov eax, dword ptr [rdi]",
+            "**     target     bae7030000  mov edx, 0x3e7",
+            "       candidate  bae6030000  mov edx, 0x3e6",
+        ]
+        wide: list[str] = []
+        print_diff_summary(summary, width=140, write=wide.append)
+        assert "Candidate disassembly" in wide[1]
+        assert len(wide) == len(lines) - 1
+
     @pytest.mark.parametrize("width", [60, 80, 100, 120])
     def test_instruction_diff_stays_within_width(self, width: int) -> None:
         from rebrew.matcher.scoring import print_diff_summary
@@ -205,3 +248,49 @@ class TestReports:
         assert all(cell_len(line) <= width for line in table.splitlines())
         for value in ("83ec10", "83ec20", "sub esp, 0x10", "sub esp, 0x20", "**"):
             assert value in table
+
+
+class TestSectionSpacing:
+    """A heading or titled table has one blank line above it, unless it comes first."""
+
+    @staticmethod
+    def _printed(*prints: Any) -> str:
+        from rebrew.utils import make_stdout_console
+
+        stdout = make_stdout_console()
+        stdout.file = StringIO()
+        for objects in prints:
+            stdout.print(*objects)
+        return stdout.file.getvalue()
+
+    def test_output_never_opens_with_a_blank_line(self) -> None:
+        assert self._printed((), ("\nFirst",)) == "First\n"
+        assert self._printed(("[bold]Heading[/bold]",)) == "Heading\n"
+
+    def test_headings_and_titled_tables_take_one_blank_line(self) -> None:
+        table = TerminalTable(title="Sections")
+        table.add_column("Name")
+        table.add_row(".text")
+        text = self._printed(
+            ("game",), ("[bold]Heading[/bold]",), ("row",), (), (table,), (), ("\nLast",)
+        )
+        assert text.splitlines() == [
+            "game", "", "Heading", "row", "", "Sections", "Name", ".text", "", "Last",
+        ]  # fmt: skip
+
+    def test_a_bold_word_in_a_line_is_not_a_heading(self) -> None:
+        assert self._printed(("a",), ("[bold]b[/bold] c",)) == "a\nb c\n"
+
+    def test_shared_console_starts_over_with_a_new_stderr(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.utils import _LazyConsole
+
+        monkeypatch.delenv("COLUMNS", raising=False)
+        shared = _LazyConsole()
+        shared.print("[bold]One[/bold]")
+        shared.print("[bold]Two[/bold]")
+        assert capsys.readouterr().err == "One\n\nTwo\n"
+        monkeypatch.setattr("sys.stderr", StringIO())
+        shared.print("[bold]Three[/bold]")
+        assert sys.stderr.getvalue() == "Three\n"  # ty: ignore[unresolved-attribute]

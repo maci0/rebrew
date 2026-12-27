@@ -869,6 +869,10 @@ def _resolve_check(name: str) -> Any:
     return resolve_pkg_hook(name, globals()[name], _DEFAULT_INTEGRATION_CHECKS[name])
 
 
+# What the report names while no project configuration could be read.
+_NO_TARGET = "(unknown)"
+
+
 def run_doctor(target: str | None = None) -> DoctorReport:
     """Run all diagnostic checks and return a report."""
     report = DoctorReport()
@@ -876,7 +880,7 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     config_result, cfg = _resolve_check("check_config_parse")(target=target)
     report.checks.append(config_result)
     if cfg is None:
-        report.target = target or "(unknown)"
+        report.target = target or _NO_TARGET
         return report
 
     report.target = cfg.target_name
@@ -986,10 +990,15 @@ def render_doctor(report: DoctorReport) -> None:
     from rebrew.cli import console as _cli_console
 
     out = resolve_pkg_hook("console", console, _cli_console)
-    table = TerminalTable(title=f"Doctor: {untrusted_ident(report.target)}")
+    table = TerminalTable(
+        title=f"Doctor: {untrusted_ident(report.target)}"
+        if report.target not in ("", _NO_TARGET)
+        else "Doctor",
+        show_header=False,
+    )
     table.add_column("Result", no_wrap=True)
     table.add_column("Check", no_wrap=True)
-    table.add_column("Finding")
+    table.add_column("Finding", ratio=1)
 
     for check in report.checks:
         style = _STATUS_STYLES.get(check.status, "")
@@ -1015,4 +1024,4 @@ def render_doctor(report: DoctorReport) -> None:
     ]
     out.print(f"\n{', '.join(counts) or 'no checks ran'}")
     if not report.passed:
-        out.print("Fix the failures above, then run rebrew project doctor again.")
+        out.print("Fix the failures above, then run rebrew doctor again.")

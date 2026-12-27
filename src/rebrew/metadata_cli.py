@@ -282,13 +282,12 @@ def verify_backup_cmd(
         json_print({"ok": True, **report})
     else:
         detail = (
-            f"{report['documents']} documents"
+            counted(report["documents"], "document")
             if report["backend"] == "sqlite"
-            else f"{counted(report['stores'], 'store')}"
+            else counted(report["stores"], "store")
         )
         console.print(
-            f"verified {report['backend']} backup: {counted(report['files'], 'file')}, "
-            f"{detail}; restorable"
+            f"The {report['backend']} backup is complete: {counted(report['files'], 'file')}, {detail}"
         )
 
 
@@ -324,7 +323,7 @@ def restore_cmd(
     if json_output:
         json_print({"ok": True, "file": dest, "action": "restore"})
     else:
-        console.print(f"restored metadata to {dest}")
+        console.print(f"Restored the metadata to {dest}")
 
 
 def main_entry() -> None:

@@ -103,13 +103,13 @@ TOKENS = MappingProxyType(
 _NEUTRAL_LIGHT = {"skip": "#616873", "unknown": "#636a73"}
 _NEUTRAL_TERMINAL = {"skip": "#71767f", "unknown": "#74767a"}
 
-#: Status palette. ``status_colors.py`` is the brand's export, copied with
-#: provenance (``brand-source.json``); no value is restated here. ``LIGHT`` paints
-#: the HTML surfaces, ``TERMINAL`` clears 4.5:1 on black and on white.
+#: Status palette. ``status_colors.py`` is an unedited copy of the brand's export;
+#: no value is restated here. ``LIGHT`` paints the HTML surfaces, ``TERMINAL``
+#: clears 4.5:1 on black and on white.
 LIGHT = MappingProxyType({**status_colors.LIGHT, **_NEUTRAL_LIGHT})
 TERMINAL = MappingProxyType({**status_colors.TERMINAL, **_NEUTRAL_TERMINAL})
 #: ``dim`` is the stub gray: a terminal's own faint text falls under 4.5:1.
-#: A prompt's choices and default are plain text, not magenta and cyan.
+#: Prompts and progress are plain text, not magenta, cyan and green.
 #: A warning takes the terminal's own yellow, which its color scheme fits to the
 #: background. It colors a label or a mark, never a sentence.
 RICH_STYLES = MappingProxyType(
@@ -119,6 +119,12 @@ RICH_STYLES = MappingProxyType(
         "yellow": "yellow",
         "bold yellow": "bold yellow",
         "yellow bold": "bold yellow",
+        "progress.download": "none",
+        "progress.elapsed": "none",
+        "progress.percentage": "none",
+        "progress.remaining": "none",
+        "progress.spinner": "none",
+        "status.spinner": "none",
         "prompt.choices": "none",
         "prompt.default": "none",
     }

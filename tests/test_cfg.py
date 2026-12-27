@@ -627,7 +627,7 @@ class TestCLIAddRemoveTarget:
             ],
         )
         assert result.exit_code == 0
-        assert "dry-run" in result.output
+        assert "Dry run: would" in result.output
         doc, _ = load_toml(tmp_path)
         assert "client.exe" not in doc.get("targets", {})
         assert not (tmp_path / "src" / "client.exe").exists()
@@ -680,7 +680,7 @@ class TestCLIAddRemoveTarget:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["target", "remove", "server.dll", "--dry-run"])
         assert result.exit_code == 0
-        assert "dry-run" in result.output
+        assert "Dry run: would" in result.output
         doc, _ = load_toml(tmp_path)
         assert "server.dll" in doc.get("targets", {})
 
@@ -1195,7 +1195,7 @@ class TestCLIModules:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["module", "remove", "ZLIB", "--dry-run"])
         assert result.exit_code == 0
-        assert "dry-run" in result.output
+        assert "Dry run: would" in result.output
         doc, _ = load_toml(tmp_path)
         assert "ZLIB" in doc["targets"]["server.dll"]["origins"]
 
@@ -1485,7 +1485,7 @@ class TestCLIDetectCrt:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["detect-crt", "apply", "--dry-run"])
         assert result.exit_code == 0
-        assert "dry-run" in result.output
+        assert "Dry run: would" in result.output
         doc, _ = load_toml(tmp_path)
         assert "crt_sources" not in doc["targets"]["server.dll"]
 
@@ -1620,7 +1620,7 @@ class TestCLISetCompiler:
             cfg_app, ["target", "set-compiler", "server.dll", "msvc-6.0", "--dry-run"]
         )
         assert result.exit_code == 0
-        assert "dry-run" in result.output
+        assert "Dry run: would" in result.output
         assert (tmp_path / "rebrew-project.toml").read_bytes() == before
         doc, _ = load_toml(tmp_path)
         assert "profile" not in doc["targets"]["server.dll"]["compiler"]

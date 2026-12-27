@@ -115,7 +115,7 @@ def field_list(fields: Iterable[tuple[str, str | Text | None]]) -> TerminalTable
     """Labels and values in two columns; a field with no value is left out."""
     table = TerminalTable(show_header=False)
     table.add_column("Field", style="dim", no_wrap=True)
-    table.add_column("Value")
+    table.add_column("Value", ratio=1)
     for label, value in fields:
         if value:
             table.add_row(label, value)
