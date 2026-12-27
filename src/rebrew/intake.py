@@ -186,7 +186,7 @@ def _enumerate_functions(binary: Path) -> list[tuple[int, int, str]]:
 def blocker_reason(family: str, size: int, version_hint: str) -> str:
     """Describe pending native review or a known compiler-family limitation."""
     if size <= 8:
-        return "Short body or unknown size, pending native review and decompilation"
+        return "Short body or unknown size, pending review and decompilation"
     if family == "delphi":
         return (
             "Borland Delphi application code; compare the whole-program NE build "
@@ -201,7 +201,7 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "byte-exact matching requires the author's exact toolchain version; "
             "structural matching may be viable"
         )
-    return "Application code, pending per-function decompilation"
+    return "Application code, pending decompilation"
 
 
 #: A definition name an address anchor can bind, optionally ``::``- or ``.``-qualified
@@ -831,7 +831,7 @@ def _link_toolchain(project: Path, profile: str) -> str | None:
         return None
 
 
-def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> None:
+def _warn_explicit_toolchain(binary: Path, profile: str) -> None:
     """Warn when an explicit ``--toolchain`` contradicts the detected binary.
 
     Same alignment checks ``init`` applies to its profile choice (compiler
@@ -869,10 +869,6 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
         if resolved_arch:
             warn_profile_mismatch(profile, "pe", resolved_arch)
     warn_profile_family_mismatch(profile, tc)
-    notes.append(
-        f"explicit --toolchain {profile}: alignment with the detected "
-        f"{tc.family or 'unknown'} toolchain checked (see warnings above)"
-    )
 
 
 @app.callback(invoke_without_command=True)
@@ -928,7 +924,7 @@ def main(
         notes = []
         # An explicit --toolchain gets init's alignment checks: warn when the
         # binary's family/arch contradicts it.
-        _warn_explicit_toolchain(bin_path, profile, notes)
+        _warn_explicit_toolchain(bin_path, profile)
 
     if dry_run:
         # Preview enumerates functions (discoverers are read-only) to report
@@ -1115,11 +1111,13 @@ def main(
             f"[bold]Intake complete:[/bold] {untrusted_ident(result.target)}"
             f" ({untrusted_ident(result.profile)})"
         )
-        console.print(
-            f"  detected family: {untrusted_ident(result.family)}"
-            f" ({untrusted_text(result.version_hint or 'n/a')})"
-        )
-        console.print(f"  functions: {result.function_count}, documented: {result.documented}")
+        family = "not identified"
+        if result.family and result.family != "unknown":
+            family = untrusted_ident(result.family)
+            if result.version_hint:
+                family += f" ({untrusted_text(result.version_hint)})"
+        console.print(f"  detected compiler: {family}")
+        console.print(f"  functions: {result.function_count:,}, documented: {result.documented:,}")
         if linked:
             console.print(f"  toolchain: {linked}")
         else:
@@ -1132,21 +1130,20 @@ def main(
             if spec is not None and spec.image is not None:
                 backend = getattr(cfg, "execution_backend", "") or container_runtime()
                 console.print(
-                    f"  toolchain: {profile} runs through the {backend} image "
-                    f"{spec.image}; run 'rebrew toolchain build {profile}' "
-                    "if the image is missing"
+                    f"  toolchain: {profile}, {backend} image {spec.image} "
+                    f"('rebrew toolchain build {profile}' builds it)"
                 )
             elif spec is None or spec.image is None:
                 console.print(
-                    f"[yellow]  toolchain: not found in {REPO_TOOLS or 'the rebrew install'}: symlink "
-                    "tools/ yourself or run rebrew doctor[/yellow]"
+                    f"[yellow]  toolchain:[/yellow] not found in {REPO_TOOLS or 'the rebrew install'}: symlink "
+                    "tools/ yourself or run rebrew doctor"
                 )
         for note in notes:
             console.print(f"  [yellow]note:[/yellow] {note}")
-        console.print("  next: rebrew doctor && rebrew status --json")
+        console.print("Next: rebrew doctor, then rebrew todo")
         console.print(
-            "  first run? see the rebrew repo's docs/GETTING_STARTED.md for the walkthrough"
-            " and docs/ONBOARDING.md for first-run errors"
+            "In the rebrew repository: docs/GETTING_STARTED.md (walkthrough), "
+            "docs/ONBOARDING.md (first errors)"
         )
 
 

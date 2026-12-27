@@ -63,7 +63,6 @@ lazy from rebrew.init_profiles import (
 lazy from rebrew.init_skills import agent_skill_files as agent_skill_files
 lazy from rebrew.init_skills import require_packaged_asset as _require_packaged_asset
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.theme import RICH_STYLES
 
 if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo
@@ -568,9 +567,7 @@ def _link_toolchain(
     target = cwd / "toolchain" / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or target.exists():
-        console.print(
-            f"[yellow]toolchain/{markup_escape(str(rel))} already exists; leaving it as-is[/]"
-        )
+        console.print(f"toolchain/{markup_escape(str(rel))} already exists; leaving it as-is")
         return target
 
     try:
@@ -697,39 +694,24 @@ def _prompt_target_name(binary_name: str, target_name: str) -> str:
             return validate_target_name(answer)
         except ConfigError as exc:
             # Correct at the field, not after every later question in main().
-            console.print(untrusted_ident(exc), style=RICH_STYLES["yellow"], markup=False)
-            console.print(
-                "Use a single name without path separators.",
-                style=RICH_STYLES["yellow"],
-                markup=False,
-            )
+            reason = untrusted_ident(exc)
+            console.print(f"{reason[:1].upper()}{reason[1:]}", markup=False)
+            console.print("Use a single name without path separators.")
             default = target_name
 
 
-def _resolve_manual_binary(cwd: Path, raw: str) -> str:
-    """Validate a manually entered binary path/name and return its name.
-
-    Accepts ``name``, ``original/name``, or a relative/absolute path to an
-    existing file; the returned value is always the bare binary name (an
-    ``original/`` prefix is stripped by the caller's normalization)."""
-    p = Path(raw)
-    candidates = [p] if p.is_absolute() else [p, cwd / "original" / raw]
-    if not any(c.is_file() for c in candidates):
-        console.print(
-            f"[{RICH_STYLES['yellow']}]No such file: {markup_escape(raw)}. The name is kept.[/]"
-        )
-    name = Path(raw).name
-    return name or raw
+def _entered_binary_name(raw: str) -> str:
+    """The bare file name of a typed path or name (``original/x.exe`` is ``x.exe``)."""
+    return Path(raw).name or raw
 
 
 def _prompt_binary(cwd: Path, binary_name: str) -> str:
     """Wizard step 1: pick (or enter) the target binary.
 
     Scans ``original/`` first, then the cwd root (non-recursive) for known
-    binary extensions and ELF or Mach-O files, and offers the hits as numbered choices plus an
-    "m" (manual path/name) option; manual input keeps the value on Enter
-    and validates the path with a warning when nothing exists there.  Enter
-    takes the choice the list marks default: the preset binary when listed,
+    binary extensions and ELF or Mach-O files, and offers the hits as numbered
+    choices plus an "m" option for another path or name. The caller reports a
+    name with no file. Enter takes the choice the list marks default: the preset binary when listed,
     else the first listed binary."""
     found: list[Path] = []
     for base in (cwd / "original", cwd):
@@ -747,8 +729,8 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
     if not found:
         if (cwd / "original" / binary_name).is_file() or (cwd / binary_name).is_file():
             return binary_name
-        return _resolve_manual_binary(
-            cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
+        return _entered_binary_name(
+            Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     labels = [p.relative_to(cwd).as_posix() if p.is_relative_to(cwd) else str(p) for p in found]
     # Enter takes the listed default: the preset binary if listed, else the
@@ -761,8 +743,8 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
     options = [str(i) for i in range(1, len(labels) + 1)] + ["m"]
     choice = Prompt.ask("Binary", choices=options, default=str(default_index), console=console)
     if choice == "m":
-        return _resolve_manual_binary(
-            cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
+        return _entered_binary_name(
+            Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     return Path(labels[int(choice) - 1]).name
 
@@ -920,12 +902,12 @@ def _prompt_profile(
     # Reprompt once. Name the profiles here: --help is not a next step while
     # the prompt is open.
     if answer:
-        console.print(f"[{RICH_STYLES['yellow']}]unknown profile '{markup_escape(answer)}'.[/]")
+        console.print(f"Unknown profile '{markup_escape(answer)}'.")
         hint = profile_hint(answer, names=fitting, width=console.width)
         if not names or shown not in hint:  # the same list is a few lines up
             console.print(markup_escape(hint))
     else:
-        console.print(f"[{RICH_STYLES['yellow']}]no profile given.[/]")
+        console.print("No profile given.")
     answer = _ask_profile(fallback)
     if answer in profile_defaults():
         return answer
@@ -938,9 +920,7 @@ def _prompt_profile(
             hint="Run 'rebrew toolchain list' for the names, then "
             f"'{shell_join(['rebrew', 'init', '--binary', binary_name, '--toolchain', 'NAME'])}'.",
         )
-    console.print(
-        f"[{RICH_STYLES['yellow']}]unknown '{markup_escape(answer)}' too, keeping {fallback}[/]"
-    )
+    console.print(f"Unknown profile '{markup_escape(answer)}'. {fallback} is kept.")
     return fallback
 
 
@@ -976,13 +956,12 @@ def _wizard_questions(
     suggestion, summary, detected = _suggested_profile(cwd, binary_name)
     if summary:
         console.print(markup_escape(summary))
-    elif "compiler_profile" in needed:
-        # A flagged --binary (or a manual entry kept as-is) that does not
-        # exist disables detection; say so before the profile prompt
-        # instead of presenting the shipped default as endorsed.
+    else:
+        # Once for a flagged and for a typed name. Without a file the shipped
+        # default profile stands, so say that nothing was detected.
+        undetected = ", the compiler is not detected" if "compiler_profile" in needed else ""
         console.print(
-            f"[{RICH_STYLES['yellow']}]original/{markup_escape(binary_name)} not found, "
-            f"skipping toolchain detection[/]"
+            f"No such file: original/{markup_escape(binary_name)}. The name is kept{undetected}."
         )
 
     if "compiler_profile" in needed:
@@ -1060,8 +1039,8 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         present = image_present(image)
     except ToolchainError as exc:
         console.print(
-            f"[yellow]toolchain: docker daemon not reachable ({markup_escape(str(exc))}); check later with "
-            f"'rebrew toolchain build {markup_escape(compiler_profile)}'[/]"
+            f"[yellow]warning:[/yellow] toolchain: docker daemon not reachable ({markup_escape(str(exc))}); check later with "
+            f"'rebrew toolchain build {markup_escape(compiler_profile)}'"
         )
         return
     if present:
@@ -1069,7 +1048,7 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         return
     build_cmd = f"rebrew toolchain build {compiler_profile}"
     console.print(
-        f"[yellow]The toolchain image {markup_escape(image)} is not built.[/] To build it, run:\n"
+        f"The toolchain image {markup_escape(image)} is not built. To build it, run:\n"
         f"  {markup_escape(build_cmd)}"
     )
     if not Confirm.ask("Build it now?", default=False, console=console):
@@ -1077,7 +1056,7 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     exe = shutil.which("rebrew")
     if exe is None:
         console.print(
-            f"[yellow]rebrew CLI not found on PATH; run '{markup_escape(build_cmd)}' yourself[/]"
+            f"[yellow]warning:[/yellow] rebrew CLI not found on PATH; run '{markup_escape(build_cmd)}' yourself"
         )
         return
     try:
@@ -1090,12 +1069,12 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         )
     except subprocess.TimeoutExpired:
         console.print(
-            f"[yellow]toolchain build exceeded 1h and was stopped; retry: {markup_escape(build_cmd)}[/]"
+            f"[yellow]warning:[/yellow] toolchain build exceeded 1h and was stopped; retry: {markup_escape(build_cmd)}"
         )
         return
     if proc.returncode != 0:
         console.print(
-            f"[yellow]toolchain build failed (exit {proc.returncode}); retry: {markup_escape(build_cmd)}[/]"
+            f"[yellow]warning:[/yellow] toolchain build failed (exit {proc.returncode}); retry: {markup_escape(build_cmd)}"
         )
 
 

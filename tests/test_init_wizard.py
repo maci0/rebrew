@@ -50,25 +50,21 @@ def _place_mini_pe(path: Path) -> None:
 
 
 class TestWizardPromptStyles:
-    """Wizard guidance must not use terminal-default styles (WCAG 1.4.3).
+    """Wizard guidance reads on every background (WCAG 1.4.3).
 
-    The balanced palette in RICH_STYLES is pinned to clear 4.5:1 on both
-    black and white grounds; bare yellow/cyan/dim resolve to
-    terminal defaults that vanish on a light terminal.
+    A whole sentence prints in the terminal's own ink: its yellow can vanish
+    on a light background.
     """
 
-    def test_wizard_lines_use_the_balanced_palette(self) -> None:
-        from rebrew.theme import RICH_STYLES
-
+    def test_wizard_lines_have_no_color(self) -> None:
         source = (
             Path(__file__).parent.parent.joinpath("src/rebrew/init.py").read_text(encoding="utf-8")
         )
-        wizard = source.split("def _wizard_questions(", 1)[1].split(
+        wizard = source.split("def _prompt_target_name(", 1)[1].split(
             "def _toolchain_image_followup(", 1
         )[0]
-        assert "[dim]" not in wizard and "[yellow]" not in wizard and "[cyan]" not in wizard
-        assert "RICH_STYLES" in wizard
-        assert RICH_STYLES["yellow"].startswith("#") and RICH_STYLES["blue"].startswith("#")
+        for tag in ("[dim]", "[yellow]", "[cyan]", "style="):
+            assert tag not in wizard
 
 
 class TestWizardGating:
@@ -223,8 +219,8 @@ class TestWizardFlow:
         # completions n, confirm y.
         result = CliRunner().invoke(app, ["--binary", "typo.exe"], input="\n\nn\ny\n")
         assert result.exit_code == 0, result.output + result.stderr
-        assert "typo.exe not found" in result.stderr
-        assert "skipping toolchain detection" in result.stderr
+        assert "No such file: original/typo.exe. " in result.stderr
+        assert "the compiler is not detected" in " ".join(result.stderr.split())
         assert "detected binary:" not in result.stderr
 
     def test_typed_profile_overrides_suggestion(self, tmp_path: Path, monkeypatch) -> None:
@@ -250,8 +246,8 @@ class TestWizardFlow:
         assert result.exit_code == 0, result.output + result.stderr
         content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
         assert 'profile = "msvc-6.0"' in content  # fallback: the current default
-        assert "unknown profile 'junk1'" in result.stderr
-        assert "unknown 'junk2'" in result.stderr
+        assert "Unknown profile 'junk1'." in result.stderr
+        assert "Unknown profile 'junk2'. msvc-6.0 is kept." in result.stderr
         # The reprompt lists profiles the wizard will accept. --help is not
         # reachable without leaving the prompt.
         assert "Known profiles:" in result.stderr
@@ -288,7 +284,8 @@ class TestWizardFlow:
         content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
         assert 'binary = "original/custom.exe"' in content
         assert 'default_target = "custom"' in content
-        assert "No such file" in result.stderr
+        assert result.stderr.count("custom.exe. The name is kept") == 1
+        assert "not found, skipping" not in result.stderr
 
     def test_bracketed_binary_name_shown_verbatim(self, tmp_path: Path, monkeypatch) -> None:
         """A filename Rich would read as markup is shown as typed, not styled away.
