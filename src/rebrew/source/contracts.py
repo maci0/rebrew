@@ -1314,7 +1314,7 @@ def _reconcile_contract(
         or not header.is_file()
         or not is_folded_suffix(header, ".h")
     ):
-        raise ValueError("canonical header must be an existing project .h file")
+        raise ValueError("the canonical header must be a .h file that exists in the project")
     canonical_sites = _functions(header, header, prototype.rstrip(";") + ";")
     if (
         len(canonical_sites) != 1

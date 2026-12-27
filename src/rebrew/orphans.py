@@ -890,12 +890,10 @@ def drop(
         # block was stored; a mistyped VA must not report success.
         if not _block_was_stored(cfg, module, va_int):
             error_exit(
-                f"No metadata block for {module} 0x{va_int:x}, nothing to drop",
+                f"no metadata record of 0x{va_int:08x} in {module}",
                 json_mode=json_output,
             )
-        _emit_drop(
-            "", 0, f"[dim]Already dropped:[/dim] {module} 0x{va_int:x} block (nothing to drop)"
-        )
+        _emit_drop("", 0, f"The record of 0x{va_int:08x} in {module} was dropped before.")
         return
     stores = "/".join(
         s for s, hit in (("rebrew-functions.toml", fn_hit), ("rebrew-data.toml", data_hit)) if hit
@@ -904,7 +902,7 @@ def drop(
         _emit_drop(
             stores,
             False,
-            f"  [dim]Would drop[/dim] {module} 0x{va_int:x} block ({stores})",
+            f"Dry run: would drop the record of 0x{va_int:08x} in {module} ({stores})",
             include_dry_run=True,
         )
         return
@@ -914,7 +912,7 @@ def drop(
     dropped = (delete_entries_batch(cfg.metadata_dir, [(module, va_int)]) if fn_hit else 0) + (
         delete_data_entries_batch(cfg.metadata_dir, [(module, va_int)]) if data_hit else 0
     )
-    _emit_drop(stores, dropped, f"[bold]Dropped:[/bold] {module} 0x{va_int:x} block ({stores})")
+    _emit_drop(stores, dropped, f"Dropped the record of 0x{va_int:08x} in {module} ({stores})")
 
 
 def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> None:
@@ -937,7 +935,7 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
         # Same retry contract as the VA drop above.
         if not _support_was_stored(cfg, stored, module):
             error_exit(
-                f"No support-file purpose for {stored} in {module}, nothing to drop",
+                f"{stored} is not recorded as a support file in {module}",
                 json_mode=json_output,
             )
         if json_output:
@@ -952,10 +950,7 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
                 }
             )
         else:
-            lead = "  " if dry_run else ""
-            console.print(
-                f"{lead}[dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
-            )
+            console.print(f"The support file {stored} was dropped from {module} before.")
         return
     if not dry_run:
         snapshot_prune_targets(cfg, ["rebrew-functions.toml"])
@@ -976,8 +971,8 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
             }
         )
     else:
-        verb = "  [dim]Would drop[/dim]" if dry_run else "[bold]Dropped:[/bold]"
-        console.print(f"{verb} support file {record.file} ({record.module})")
+        verb = "Dry run: would drop" if dry_run else "Dropped"
+        console.print(f"{verb} the support file {record.file} from {record.module}")
 
 
 def main_entry() -> None:

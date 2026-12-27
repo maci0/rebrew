@@ -111,7 +111,7 @@ def headers_cmd(
                 or path.resolve() != path
                 or not path.is_relative_to(cfg.root)
             ):
-                raise ValueError(f"select a regular project-local header: {path}")
+                raise ValueError(f"not a .h file in the project: {path}")
             relative = unicodedata.normalize("NFC", path.relative_to(cfg.root).as_posix())
             # newline="": a CRLF header must read as drift from the LF
             # canonical output below (and rewrite to it), not compare equal.
@@ -235,8 +235,8 @@ def bind_source_cmd(
     claim = bool(existing.get("file")) and not retired and not known
     if claim:
         error_exit(
-            f"{va} has an active non-library source claim; retire or rebind it before "
-            "binding a library source",
+            f"0x{address:08x} is bound to {existing['file']}; "
+            "retire or rebind it before you bind a library source",
             json_mode=json_output,
         )
     candidate = (cfg.root / source).resolve()
@@ -384,7 +384,7 @@ def bind_source_cmd(
         json_print(payload)
     else:
         console.print(
-            f"{'Would bind' if dry_run else 'Bound'} {va} to {identity['file']} ({symbol})"
+            f"{'Dry run: would bind' if dry_run else 'Bound'} {va} to {identity['file']} ({symbol})"
         )
 
 
@@ -527,7 +527,9 @@ def list_cmd(
         return
     if not found:
         console.print(f"No {LIBRARY_METADATA_FILE} under {base}.")
-        console.print("hint: 'rebrew library set DIRECTORY --library NAME' writes one.")
+        console.print(
+            "[bold]hint:[/bold] 'rebrew library set DIRECTORY --library NAME' writes one."
+        )
         return
     print_truncated_if(truncated, len(page), len(found), offset, limit)
     for lib in page:
@@ -585,7 +587,7 @@ def set_cmd(
         # Both write the ``library`` key; one would silently discard the other.
         error_exit("--library and --preset are mutually exclusive", json_mode=json_output)
     if preset is not None and preset not in all_library_presets():
-        msg = f"unknown preset {preset!r} (known: {sorted(all_library_presets())})"
+        msg = f"unknown preset {preset!r}; known: {', '.join(sorted(all_library_presets()))}"
         error_exit(msg, json_mode=json_output)
     if library is not None and library not in all_library_presets():
         # --library is a free-form name (it may only label the tree), but a
@@ -593,7 +595,7 @@ def set_cmd(
         # refuse: the name is also a label.
         console.print(
             f"[yellow]warning:[/yellow] {library!r} is not a known library preset "
-            f"(known: {sorted(all_library_presets())}); no toolchain or cflags will be filled in"
+            f"({', '.join(sorted(all_library_presets()))}), so no toolchain or flags are filled in"
         )
     if toolchain is not None:
         from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
@@ -980,7 +982,7 @@ def adopt_cmd(
             json_print(payload)
         else:
             console.print(
-                f"{'Would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
+                f"{'Dry run: would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
                 + (
                     f"({len(sections_evidence)} code sections from {object_label.split(':', 1)[0]})"
                     if sections_evidence is not None

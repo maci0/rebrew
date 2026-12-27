@@ -1431,7 +1431,7 @@ def _run_batch_mode(
         }
         if dry_run:
             console.print(
-                f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({byte_size(size_val)})"
+                f"Dry run: would create {untrusted_ident(rel_path)} ({byte_size(size_val)})"
             )
             created.append(record)
             console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
@@ -1783,7 +1783,7 @@ def _run_append_mode(
     completed_action = "replaced" if existing is not None else "appended"
     if dry_run:
         console.print(
-            f"[dim]Would {operation}[/dim] to {untrusted_ident(rel_display_path(append_path, root))}"
+            f"Dry run: would {operation} {'the function in' if existing is not None else 'to'} {untrusted_ident(rel_display_path(append_path, root))}"
         )
     else:
         with _project_source_lock(cfg):
@@ -1969,7 +1969,7 @@ def _run_single_va_mode(
                 )
             return True
         if dry_run:
-            console.print(f"[dim]Would skip[/dim] {untrusted_ident(rel_path_val)} (already exists)")
+            console.print(f"Dry run: would skip {untrusted_ident(rel_path_val)} (already exists)")
             return True
         error_exit(
             f"{rel_path_val} already exists; re-run with --force to overwrite "
@@ -1982,7 +1982,7 @@ def _run_single_va_mode(
     if dry_run:
         if _refuse_or_present_existing():
             return
-        console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path_val)}")
+        console.print(f"Dry run: would create {untrusted_ident(rel_path_val)}")
     else:
         with _project_source_lock(cfg):
             if _refuse_or_present_existing():

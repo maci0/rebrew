@@ -1142,9 +1142,9 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             for d in diff:
                 console.print(d)
     if size_hint:
-        console.print("\nhint: --fix-sizes writes the compiled size.")
+        console.print("\n[bold]hint:[/bold] --fix-sizes writes the compiled size.")
     elif cmp.status == "NEAR_MATCHING":
-        console.print("\nhint: 'rebrew match flags FILE' tries other compiler flags.")
+        console.print("\n[bold]hint:[/bold] 'rebrew match flags FILE' tries other compiler flags.")
 
 
 def _status_skip_for_source(cfg: ProjectConfig, source: str, no_promote: bool) -> tuple[bool, str]:

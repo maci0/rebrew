@@ -26,7 +26,7 @@ lazy from rebrew.source.rewrite_gate import (
     rewrite_diff,
 )
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import process_env_snapshot, run_process_group
+lazy from rebrew.utils import counted, process_env_snapshot, run_process_group
 lazy from rebrew.workspace.config import read_config, targets_table
 
 app = typer.Typer(
@@ -349,7 +349,8 @@ def main(
     else:
         for item in files:
             console.print(item["diff"], markup=False, highlight=False)
-        console.print(f"{len(files)} files. Input digest {digest}")
+        console.print(counted(len(files), "file"))
+        console.print(f"Input digest: {digest}")
 
 
 def main_entry() -> None:

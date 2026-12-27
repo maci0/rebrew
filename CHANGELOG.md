@@ -7,6 +7,7 @@
 - **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
 - **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
 - **Fix:** `rebrew verify` lists the functions that are not matched by match percent, then by address. Two functions with the same reason stood together, out of that order.
+- **Changed:** Every preview starts with "Dry run: would", with the same verb as the real run. `asm batch`, `skeleton`, `orphans drop`, `extract batch`, `lint --fix`, `split`, `types apply`, `data layout`, `data move`, `imports mark`, `source rename-batch`, `source rehome`, `binsync export` and `sync` had other forms, and `rehome --dry-run` did not say that it was one.
 - **Changed:** `binary elf-cpp` prints `tus`, `classes`, `qt-meta` and `dwarf` as tables with their units and says when a file has no such data. `classes` shows the base classes, which the console read as markup and dropped.
 - **Changed:** `build residue` prints tables with sizes in bytes. It printed hexadecimal sizes in its own columns. `build postlink` names its counts in words and leaves out the zeros.
 - **Changed:** `source binding retire`, `rebind` and `rebind-batch` print what the function was, what it becomes, the reason and the lines that name it. They printed every field of the JSON report. `types contracts` and `types reconcile` count their inputs, and `--json` lists them with their digests.
@@ -15,6 +16,7 @@
 - **Changed:** On a terminal an operating system error reads "nope.map: no such file or directory", without "[Errno 2]" and with the path once, and a refused option value reads "must be a valid integer".
 - **Fix:** `error:` is bold and red and `hint:` is bold in every command.
 - **Fix:** `build symbol-stubs` at a terminal asks for the linker output instead of waiting without a word.
+- **Fix:** `metadata backup` into the project prints the refusal only. It printed a warning about the same directory first. `metadata restore` counts the files it restored and not "20 stores".
 - **Fix:** `build residue` without a layout package does not add a second warning about the entries of that package, and `source import-splat` advises `--force` only when it can resolve a conflict.
 - **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container.
 - **Fix:** `status` lists the failures in the order of the legends, and `Class::~Class()` is not cut as a home directory.

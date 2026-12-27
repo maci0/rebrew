@@ -165,7 +165,7 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            action = "Would backfill" if dry_run else "Backfilled"
+            action = "Dry run: would backfill" if dry_run else "Backfilled"
             console.print(
                 f"{action} BLOCKER for {counted(backfilled, 'STUB function')} "
                 f"({len(existing)} total documented)"

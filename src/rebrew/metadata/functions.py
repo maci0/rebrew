@@ -2577,12 +2577,10 @@ def validate_library_document(path: Path, raw: dict[str, Any]) -> None:
             )
     toolchain = str(raw.get("toolchain") or "").strip()
     if toolchain:
-        from rebrew.compiler.toolchain import TOOLCHAINS
+        from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
 
         if toolchain not in TOOLCHAINS:
-            problems.append(
-                f"unknown toolchain {toolchain!r} (known: {', '.join(sorted(TOOLCHAINS))})"
-            )
+            problems.append(unknown_toolchain(toolchain))
     library = str(raw.get("library") or "").strip()
     if library:
         presets = all_library_presets()

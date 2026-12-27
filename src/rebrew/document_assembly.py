@@ -61,9 +61,9 @@ def main(
         json_print(report)
     else:
         action = "clear" if clear else "record"
-        verb = f"Would {action}" if dry_run else ("Cleared" if clear else "Recorded")
+        verb = f"Dry run: would {action}" if dry_run else ("Cleared" if clear else "Recorded")
         console.print(
-            f"{verb} source assembly provenance for {untrusted_ident(symbol)} ({untrusted_ident(target_module(cfg))})"
+            f"{verb} the assembly evidence of {untrusted_ident(symbol)} ({untrusted_ident(target_module(cfg))})"
         )
 
 

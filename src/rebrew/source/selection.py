@@ -176,7 +176,10 @@ def collect_target_source_strs(
         )
         source_str = os.fspath(source)
         if source_str not in discovered_existing and not source.is_file():
-            raise ValueError(f"compiled source is missing: {source}")
+            raise ValueError(
+                f"compiled source is missing: {source}; restore it, or run "
+                "'rebrew source rehome' if it moved"
+            )
         resolved_cache[cache_key] = source_str
         return source_str
 

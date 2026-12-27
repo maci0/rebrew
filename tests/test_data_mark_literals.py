@@ -125,7 +125,7 @@ class TestMarkLiterals:
         monkeypatch.setenv("COLUMNS", "200")
         result = _invoke("--dry-run")
         assert result.exit_code == 0, result.output
-        assert "Would mark 2 literal rows; 1 already marked, 1 conflict." in result.output
+        assert "Dry run: would mark 2 literal rows; 1 already marked, 1 conflict." in result.output
         assert "0x10003020: storage_kind is alias" in result.output
 
     def test_missing_map_is_an_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

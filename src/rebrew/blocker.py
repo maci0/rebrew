@@ -192,7 +192,7 @@ def blocker_set(
         else:
             extra = f" + delta {delta_int}" if delta_int is not None else ""
             console.print(
-                f"[dim]Would set BLOCKER for {module} 0x{va_int:08x}:[/dim] {blocker}{extra}"
+                f"Dry run: would set BLOCKER for {module} 0x{va_int:08x}: {blocker}{extra}"
             )
         return
 
@@ -240,7 +240,7 @@ def blocker_clear(
         if json_output:
             json_print(payload)
         else:
-            console.print(f"[dim]Would clear BLOCKER for {module} 0x{va_int:08x}[/dim]")
+            console.print(f"Dry run: would clear BLOCKER for {module} 0x{va_int:08x}")
         return
 
     from rebrew.metadata.functions import remove_fields_batch

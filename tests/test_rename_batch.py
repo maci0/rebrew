@@ -152,7 +152,7 @@ def test_text_report_names_each_line_and_the_totals(
     assert result.exit_code == 1, result.output
     assert "line 1: srv_Tick → srv_Step (1 file)" in result.output
     assert "line 2: refused" in result.output
-    assert "renames.txt: 1 name renamed, 1 refused" in result.output
+    assert "Renamed 1 name from renames.txt, 1 refused" in result.output
 
 
 def test_an_empty_plan_renames_nothing_and_succeeds(

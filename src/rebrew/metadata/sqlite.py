@@ -4133,7 +4133,7 @@ def _require_off_tree(root: Path, backup_dir: Path) -> Path:
     if resolved == resolved_root or resolved.is_relative_to(resolved_root):
         raise ValueError(
             f"backup destination {resolved} is inside the project tree {resolved_root}; "
-            "choose an off-tree --dir"
+            "choose a --dir outside it"
         )
     return resolved
 

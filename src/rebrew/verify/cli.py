@@ -1308,9 +1308,7 @@ def main(
         if dry_run or no_promote:
             orphans_pruned = len(orphans)
             if not json_output and orphans_pruned:
-                console.print(
-                    f"  [dim]Would prune[/dim] {counted(orphans_pruned, 'orphaned metadata block')}"
-                )
+                console.print(f"  would prune {counted(orphans_pruned, 'orphaned metadata block')}")
         elif orphans:
             from rebrew.metadata.data import delete_data_entries_batch
             from rebrew.metadata.functions import delete_entries_batch
@@ -2209,9 +2207,9 @@ def _save_report(
         sizes_fixed = _apply_size_fixes(cfg, all_size_fixes, preview_sizes)
         if not json_output:
             for d in all_size_fixes:
-                action = "Would fix" if preview_sizes else "Fixed"
+                action = "would set" if preview_sizes else "set"
                 console.print(
-                    f"  {action} {d['va']} SIZE {d['annotation_size']} -> "
+                    f"  {action} SIZE of {d['va']} from {d['annotation_size']} to "
                     f"{d['binary_size']} ({untrusted_ident(d['name'])})"
                 )
             if dry_run:

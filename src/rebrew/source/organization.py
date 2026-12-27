@@ -493,7 +493,7 @@ def check_reorganization(before: Path, after: Path) -> dict[str, Any]:
     """Compare complete raw links and region placement without earning source STATUS."""
     if before.resolve() == after.resolve() or before.samefile(after):
         raise ValueError(
-            "preserve an independent before artifact; raw links must be distinct files"
+            "BEFORE and AFTER are the same file; keep a copy of the link from before the change"
         )
     validated: list[bytes] = []
     expected_section_counts: list[int] = []
@@ -502,7 +502,7 @@ def check_reorganization(before: Path, after: Path) -> dict[str, Any]:
         validated.append(raw)
         layout = pe_layout(raw)
         if layout is None or layout.magic not in {0x10B, 0x20B}:
-            raise ValueError("raw organization checks currently require complete PE images")
+            raise ValueError(f"{path} is not a complete PE image")
         if (
             not layout.number_of_sections
             or layout.section_table_offset + layout.number_of_sections * SECTION_ENTRY_SIZE

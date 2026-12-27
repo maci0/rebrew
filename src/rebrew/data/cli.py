@@ -102,7 +102,8 @@ def resolve_addresses(
     else:
         for item in items:
             names = ", ".join(f"{owner['name']}+{owner['offset']:#x}" for owner in item["owners"])
-            console.print(f"{item['address']}: {names or item['state']}", markup=False)
+            address = int(str(item["address"]), 16)
+            console.print(f"0x{address:08x}: {names or item['state']}", markup=False)
 
 
 def _generate_bss_fix(
@@ -525,27 +526,30 @@ def _execute_data(
             except OSError as exc:
                 error_exit(str(exc), json_mode=json_output)
 
-        dry = "Dry run: " if dry_run else ""
         if fill_data:
             result = _layout_call(fill_data_layout, dry_run=dry_run, bss_only=bss_only)
             if json_output:
                 json_print(result)
             else:
                 console.print(
-                    f"{dry}{counted(result['init_pads'], '.data pad')} and "
-                    f"{counted(result['bss_pads'], '.bss pad')} written"
+                    f"{'Dry run: would write' if dry_run else 'Wrote'} "
+                    f"{counted(result['init_pads'], '.data pad')} and "
+                    f"{counted(result['bss_pads'], '.bss pad')}"
                 )
             return
         if own:
             stub = stub_file if stub_file is not None else cfg.root / "src" / "link_stubs.c"
             if not stub.exists():
-                error_exit(f"stub file not found: {stub} (--stub-file)", json_mode=json_output)
+                error_exit(
+                    f"stub file not found: {stub}; pass --stub-file FILE", json_mode=json_output
+                )
             own_result = _layout_call(own_data_globals, stub, dry_run=dry_run)
             if json_output:
                 json_print(own_result)
             else:
                 console.print(
-                    f"{dry}{counted(own_result['owned'], 'global')} defined in the stub file"
+                    f"{'Dry run: would define' if dry_run else 'Defined'} "
+                    f"{counted(own_result['owned'], 'global')} in the stub file"
                 )
                 if own_result["skipped"]:
                     console.print(
@@ -559,8 +563,9 @@ def _execute_data(
                 json_print(fix_result)
             else:
                 console.print(
-                    f"{dry}{counted(fix_result['edits'], 'edit')}, "
-                    f"{counted(fix_result['moved'], 'definition')} moved"
+                    f"{'Dry run: would move' if dry_run else 'Moved'} "
+                    f"{counted(fix_result['moved'], 'definition')} with "
+                    f"{counted(fix_result['edits'], 'edit')}"
                 )
             return
         try:
@@ -589,7 +594,8 @@ def _execute_data(
                 else ""
             )
             console.print(
-                f"{dry}{counted(len(conv_result['adjustments']), 'pad')} changed in "
+                f"{'Dry run: would change' if dry_run else 'Changed'} "
+                f"{counted(len(conv_result['adjustments']), 'pad')} in "
                 f"{counted(conv_result['rounds'], 'round')}{skipped_note}"
             )
         return
@@ -888,7 +894,9 @@ def audit_literals_cmd(
         report = audit_literals(
             object_function(obj.read_bytes(), symbol, size), load_binary(cfg.target_binary), address
         )
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
+        error_exit(f"{obj}: {exc}", json_mode=json_output)
+    except OSError as exc:
         error_exit(str(exc), json_mode=json_output)
     print_report(report, json_output=json_output)
     if not report["complete"]:
@@ -1131,9 +1139,9 @@ def move_data(
         return
     dropped = f"; status {moved['status_was']} dropped" if moved["status_was"] else ""
     console.print(
-        f"{'would move' if dry_run else 'moved'} "
-        f"{untrusted_ident(str(moved['name'] or '(unnamed)'))} "
-        f"{moved['from']} -> {moved['to']} ({untrusted_ident(moved['module'])}){dropped}"
+        f"{'Dry run: would move' if dry_run else 'Moved'} "
+        f"{untrusted_ident(str(moved['name'] or 'the unnamed row'))} from "
+        f"0x{old:08x} to 0x{new:08x} in {untrusted_ident(moved['module'])}{dropped}"
     )
 
 
@@ -1174,7 +1182,7 @@ def mark_literals(
     if json_output:
         json_print({"dry_run": dry_run, "link_map": str(link_map), **report})
         return
-    verb = "Would mark" if dry_run else "Marked"
+    verb = "Dry run: would mark" if dry_run else "Marked"
     console.print(
         f"{verb} {counted(len(report['marked']), 'literal row')}; "
         f"{report['unchanged']} already marked, {counted(len(report['conflicts']), 'conflict')}."

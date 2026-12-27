@@ -1148,11 +1148,10 @@ class TestFixBlockerDryRun:
 
     def test_dry_run_human_output_says_would_write(self, tmp_path: Path, monkeypatch) -> None:
         """`--dry-run` is documented as "Preview changes without writing", so the
-        human output must not claim "Wrote BLOCKER metadata" (the batch path in
-        the same module already words it "would write")."""
+        human output must not claim it wrote the field."""
         result, writes = _invoke_fix_blocker(tmp_path, monkeypatch, "--dry-run")
-        assert "would write BLOCKER metadata" in result.output
-        assert "Wrote BLOCKER metadata" not in result.output
+        assert "Dry run: would set BLOCKER" in result.output
+        assert "Set BLOCKER" not in result.output
         assert writes == []
 
 

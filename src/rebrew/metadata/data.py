@@ -1088,7 +1088,7 @@ def move_data_entry(
                         "status_was": dest.get("status"),
                         "changed": False,
                     }
-            raise ValueError(f"no data row at {module}.0x{old_va:x}")
+            raise ValueError(f"no data row at 0x{old_va:08x} in {module}")
         if new_key is not None and new_key in doc:
             raise ValueError(f"{new_key} already holds a data row")
         entry = doc[old_key]

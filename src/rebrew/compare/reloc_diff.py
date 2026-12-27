@@ -336,7 +336,7 @@ def main(
     built_path = built if built.is_absolute() else root / built
     if not built_path.exists():
         error_exit(
-            f"{built_path} not found: build the project first (or pass --built <path>)",
+            f"{built_path} not found; build the project first (or pass --built <path>)",
             json_mode=json_output,
         )
     pair_range = None if pairs is None else _parse_range(pairs, json_mode=json_output)

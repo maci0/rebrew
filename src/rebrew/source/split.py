@@ -78,7 +78,6 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     counted,
-    plural,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -683,10 +682,8 @@ def _split_definitions(
         )
         return
 
-    action = "Would split" if dry_run else "Split"
-    console.print(
-        f"[bold]{action}[/bold] [bold]{len(rendered):,}[/] {plural(len(rendered), 'function')} from {source_path.name}"
-    )
+    action = "Dry run: would split" if dry_run else "Split"
+    console.print(f"{action} {counted(len(rendered), 'function')} from {source_path.name}")
     for item in files_json:
         console.print(f"  {item['output']} ← {item['va']} {untrusted_ident(item['symbol'])}")
 

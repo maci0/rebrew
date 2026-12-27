@@ -469,12 +469,12 @@ class TestOrphansDrop:
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["drop", "0x9999"])
         assert res.exit_code == 2, res.output
-        assert "No metadata block for SERVER 0x9999" in res.output
+        assert "no metadata record of 0x00009999 in SERVER" in res.output
         # A mistyped VA next to a real drop is still an error, not a retry.
         assert CliRunner().invoke(app, ["drop", "0x2000"]).exit_code == 0
         typo = CliRunner().invoke(app, ["drop", "0x2001", "--json"])
         assert typo.exit_code == 2, typo.output
-        assert "nothing to drop" in typo.output
+        assert "no metadata record" in typo.output
 
     def test_drop_retry_is_noop_success(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -488,7 +488,7 @@ class TestOrphansDrop:
         assert first.exit_code == 0, first.output
         retry = CliRunner().invoke(app, ["drop", "0x2000"])
         assert retry.exit_code == 0, retry.output
-        assert "Already dropped" in retry.output
+        assert "was dropped before" in retry.output
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
         retry_json = CliRunner().invoke(app, ["drop", "0x2000", "--json"])
         assert retry_json.exit_code == 0, retry_json.output
@@ -497,7 +497,7 @@ class TestOrphansDrop:
         assert CliRunner().invoke(app, ["drop", "0x1000"]).exit_code == 0
         again = CliRunner().invoke(app, ["drop", "0x2000"])
         assert again.exit_code == 0, again.output
-        assert "Already dropped" in again.output
+        assert "was dropped before" in again.output
 
     def test_drop_module_selects_a_module_no_target_lists(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -524,7 +524,7 @@ class TestOrphansDrop:
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
         retry = CliRunner().invoke(app, ["drop", "0x2000", "--module", "D3DX8"])
         assert retry.exit_code == 0, retry.output
-        assert "Already dropped" in retry.output
+        assert "was dropped before" in retry.output
 
     @pytest.mark.parametrize(
         "args",
@@ -570,7 +570,7 @@ class TestOrphansDrop:
         assert CliRunner().invoke(orph.app, ["drop", "0x1000"]).exit_code == 0
         retry = CliRunner().invoke(orph.app, ["drop", "0x2000"])
         assert retry.exit_code == 0, retry.output
-        assert "Already dropped" in retry.output
+        assert "was dropped before" in retry.output
         typo = CliRunner().invoke(orph.app, ["drop", "0x3000"])
         assert typo.exit_code == 2, typo.output
 
@@ -584,7 +584,7 @@ class TestOrphansDrop:
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["drop", "0x2000", "--dry-run"])
         assert res.exit_code == 0, res.output
-        assert "Would drop" in res.output
+        assert "Dry run: would drop" in res.output
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
 
 
@@ -898,7 +898,7 @@ class TestSupportFileOrphans:
         foo = str(tmp_path / "reversed" / "foo.c")
         res = CliRunner().invoke(app, ["drop", foo, "--support", "--json"])
         assert res.exit_code == 2, res.output
-        assert "No support-file purpose for reversed/foo.c in SERVER" in res.output
+        assert "reversed/foo.c is not recorded as a support file in SERVER" in res.output
         assert ("reversed/gone.c", "GOLD") in self._purposes(tmp_path)
 
     def test_drop_support_retry_is_noop_success(
