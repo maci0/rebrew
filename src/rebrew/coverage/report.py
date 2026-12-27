@@ -48,6 +48,7 @@ lazy import math
 lazy import unicodedata
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from fractions import Fraction
+lazy from html import unescape as html_unescape
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -233,7 +234,7 @@ _SUMMARY_CSS: tuple[str, ...] = (".map", ".c-", ".counts")
 _LEGEND_CSS: tuple[str, ...] = (".legend",)
 _STATUS_CSS: tuple[str, ...] = (".s-", ".st", "td.st", "th.st", ".rows .st")
 _NOTE_CSS: tuple[str, ...] = (".note",)
-_NAME_CSS: tuple[str, ...] = ("td.name", "th.name")
+_NAME_CSS: tuple[str, ...] = ("td.name", "td.long", "th.name")
 _FUNCTION_CSS: tuple[str, ...] = ("td.blocker", "th.file", ".functions")
 _FOLD_CSS: tuple[str, ...] = ("td details", "td summary", ".more")
 _STRINGS_CSS: tuple[str, ...] = (".strings",)
@@ -525,6 +526,8 @@ def _share(part: int, whole: int, percent: float) -> str:
 _BREAK_RE = re.compile(r"(?<=[_/\\:@$])(?=[^_/\\:@$])|(?<=[a-z0-9])(?=[A-Z])")
 #: Names up to this length stay on one line in every layout.
 _WHOLE_NAME_CHARS = 24
+#: Names up to this length stay on one line on a wide screen; the name column grows with them.
+_ONE_LINE_NAME_CHARS = 44
 #: CFLAGS up to this length stay on one line of their column.
 _WHOLE_FLAGS_CHARS = 40
 #: ``_WHOLE_NAME_CHARS`` characters in a row without a separator; an HTML entity is one.
@@ -540,6 +543,12 @@ def _breakable(escaped: str, whole: int = _WHOLE_NAME_CHARS) -> str:
     if len(escaped) <= whole:
         return escaped
     return "<wbr>".join(_LONG_RUN_RE.sub(r"\g<0><wbr>", word) for word in _BREAK_RE.split(escaped))
+
+
+def _name_cell(escaped: str) -> str:
+    """The name cell of a function row; ``long`` marks a name that may break at any width."""
+    kind = "name long" if len(html_unescape(escaped)) > _ONE_LINE_NAME_CHARS else "name"
+    return f"<td class='{kind}'>{_breakable(escaped)}</td>"
 
 
 def _page_va_span(vas: list[int]) -> str:
@@ -830,7 +839,7 @@ def _function_map(states: Sequence[str]) -> str:
     """The map of *states* in address order; the counts under it are its key."""
     return _ScrubbedStr(
         "<div class='map' role='img' aria-label='Function map in address order, "
-        "one cell per function. The counts follow.'>"
+        "1 cell per function. The counts follow.'>"
         f"{_map_svg(states, 'wide')}{_map_svg(states, 'narrow')}</div>"
     )
 
@@ -960,7 +969,7 @@ def _page_chrome(
         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
         "style-src 'unsafe-inline'; img-src 'self' file:; frame-ancestors 'none'; "
         "form-action 'none'; base-uri 'none';\">"
-        "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         "<meta name='color-scheme' content='light dark'>"
         f"<meta name='theme-color' content='{TOKENS['band']}'>"
         f"<meta name='description' content='Rebrew report of {target_esc}: a byte-match verdict per function.'>"
@@ -1366,7 +1375,7 @@ def _function_rows_html(
     status_get = status_classes.get
     return _ScrubbedStr(
         "".join(
-            f"<tr><td class='name'>{_breakable(_esc_name(fn['name']))}</td>"
+            f"<tr>{_name_cell(_esc_name(fn['name']))}"
             f"<td class='va'>0x{fn['va']:08x}</td>"
             f"<td class='num size'>{format(fn['size'], ',') if fn['size'] else ''}</td>"
             f"<td class='{status_get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
@@ -2004,11 +2013,11 @@ def _graph_rows_html(
 
     def _name(key: str) -> str:
         info = nodes.get(key)
-        return _breakable(_escape_html((info.get("symbol", "") if info else "") or key))
+        return _escape_html((info.get("symbol", "") if info else "") or key)
 
     def _names(found: Mapping[str, bool], verb: str) -> str:
         items = [
-            f"<span>{name}{' (dispatch)' if dispatched else ''}</span>"
+            f"<span>{_breakable(name)}{' (dispatch)' if dispatched else ''}</span>"
             for name, dispatched in sorted((_name(key), flag) for key, flag in found.items())
         ]
         return _folded(items, _CALLS_CELL_COUNT, verb)
@@ -2027,7 +2036,7 @@ def _graph_rows_html(
         va = info.get("va")
         status = str(info.get("status", "") or "")
         out.append(
-            f"<tr><td class='name'>{_name(key)}</td>"
+            f"<tr>{_name_cell(_name(key))}"
             f"<td class='va'>{'' if va is None else f'0x{va:08x}'}</td>"
             f"<td class='{_STATUS_CLASSES.get(status, 'st')}'>{_escape_html(status)}</td>"
             f"<td class='mono calls'>{_names(calls.get(key, {}), 'called')}</td>"

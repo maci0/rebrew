@@ -341,7 +341,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                 *_open(
                     bottom,
                     "Address-ordered function map",
-                    "One cell per catalogued function, ordered by address. "
+                    "1 cell per catalogued function, ordered by address. "
                     f"{detail} "
                     "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
                     "Reloc C and size differs cells are hollow, proven only cells are two bars. "

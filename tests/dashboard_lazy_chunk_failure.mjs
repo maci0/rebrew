@@ -50,7 +50,7 @@ const { start, setView, loadGlobalsWhenReady, loadHistoryWhenReady } =
 await start();
 
 // Functions painted from bootstrap without the chunk.
-assert.match(document.getElementById("rows").innerHTML, /WinMain/);
+assert.match(document.getElementById("rows").innerHTML, /Win<wbr>Main/);
 
 // The status meanings ride the chunk too: core-only, the disclosure shows
 // a loading row on the cold flight (no eager download), and opening it is
@@ -65,7 +65,7 @@ document.getElementById("status-reference").ontoggle({ newState: "open" });
 await new Promise((resolve) => setTimeout(resolve, 50));
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,
-	/<dt>Status meanings<\/dt><dd>Failed to load\./,
+	/<dt>Status meanings<\/dt><dd>Could not load them\./,
 	"status reference failure is visible",
 );
 
@@ -73,7 +73,7 @@ assert.match(
 // delegation as every sibling empty state, so clicking it reloads.
 assert.match(
 	document.getElementById("status-reference-list").innerHTML,
-	/<button id='empty-r-ref' class='link-button'>Reload dashboard<\/button>/,
+	/<button id='empty-r-ref' class='link-button'>Reload<\/button>/,
 	"status reference failure offers a working Reload",
 );
 
@@ -89,8 +89,8 @@ assert.match(
 await new Promise((resolve) => setTimeout(resolve, 50));
 const error = document.getElementById("dashboard-error");
 assert.equal(error.hidden, false, "chunk failure is announced");
-assert.match(error.textContent, /Globals could not be loaded/);
-assert.match(error.textContent, /script failed to download/);
+assert.match(error.textContent, /Could not load the globals/);
+assert.match(error.textContent, /script did not download/);
 // The painted wait clears on failure, so it cannot sit stale under the error.
 assert.equal(
 	document
@@ -100,9 +100,9 @@ assert.equal(
 	"failed chunk clears the painted loading line",
 );
 assert.equal(
-	document.getElementById("retry-view").hidden,
+	document.getElementById("error").hidden,
 	false,
-	"Retry globals is offered",
+	"Retry is offered",
 );
 
 // The Globals/History search inputs ride the chunk too: the shell carries
@@ -125,20 +125,20 @@ document.getElementById("gq").value = "g_flag";
 await loadGlobalsWhenReady();
 await new Promise((resolve) => setTimeout(resolve, 400));
 assert.equal(error.hidden, false, "globals search failure is announced");
-assert.match(error.textContent, /Globals could not be loaded/);
+assert.match(error.textContent, /Could not load the globals/);
 assert.equal(
-	document.getElementById("retry-view").hidden,
+	document.getElementById("error").hidden,
 	false,
-	"Retry globals is offered after search",
+	"Retry is offered after search",
 );
 
 // Same for History search.
 document.getElementById("hq").value = "func";
 await loadHistoryWhenReady();
 await new Promise((resolve) => setTimeout(resolve, 400));
-assert.match(error.textContent, /History could not be loaded/);
+assert.match(error.textContent, /Could not load the history/);
 
 // Back on Functions, the view error clears and the table still works.
 setView("functions");
 await new Promise((resolve) => setTimeout(resolve, 20));
-assert.match(document.getElementById("rows").innerHTML, /WinMain/);
+assert.match(document.getElementById("rows").innerHTML, /Win<wbr>Main/);

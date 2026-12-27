@@ -6,11 +6,11 @@ body { font-family: var(--rb-sans); line-height: var(--rb-leading-body);
        margin: 0; background: var(--rb-sunken); color: var(--rb-ink);
        display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-height: 100vh; }
 ::selection { background: var(--rb-accent); color: var(--rb-surface); }
-a { color: var(--rb-accent); }
-a:hover { color: var(--rb-accent-hi); }
+/* A link is underlined ink: a blue would read as one more status. */
+a { color: inherit; }
+a:hover { text-decoration-thickness: 2px; }
 .skip-link { position: absolute; inset-inline-start: -9999px; top: 0; z-index: 100;
-             padding: 0.5rem 1rem; background: var(--rb-surface); color: var(--rb-accent);
-             text-decoration: underline; }
+             padding: 0.5rem 1rem; background: var(--rb-surface); }
 .skip-link:focus-visible { inset-inline-start: 1rem; top: 1rem; }
 /* The band runs to both edges; what is on it starts on the left edge of main (87rem wide). */
 header, footer { background: var(--rb-band); color: var(--rb-on-band);
@@ -22,8 +22,9 @@ header h1::before { content: ""; display: inline-block; vertical-align: middle; 
                     width: 2rem; height: 2rem; background: url("favicon.svg?v={{ favicon_version }}") center/contain no-repeat; }
 header h1 span { font-family: var(--rb-sans); font-size: var(--rb-size-note); font-weight: 400;
                  letter-spacing: 0; color: var(--rb-nav); white-space: nowrap; }
-header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
-header nav a, footer nav a { color: var(--rb-nav); text-decoration: underline; min-height: 2.75rem;
+/* A link is 44px high; where the row wraps, the lines overlap by 12px instead of standing apart. */
+header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; padding-bottom: .75rem; }
+header nav a, footer nav a { color: var(--rb-nav); min-height: 2.75rem; margin-bottom: -.75rem;
         display: inline-flex; align-items: center; }
 header nav a:hover, footer nav a:hover { color: var(--rb-on-band); }
 header nav a.active, footer nav a.active { color: var(--rb-mark); font-weight: 600; text-decoration-thickness: 2px; }
@@ -54,7 +55,7 @@ h2 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spa
 .counts .bars::before { background: none; border: solid var(--c); border-width: .25rem 0; }
 .counts .dot::before { background: none; box-shadow: inset 0 0 0 .22rem var(--rb-sunken), inset 0 0 0 .7rem var(--c); }
 .legend { margin-top: .25rem; font-size: var(--rb-size-cell); }
-.legend > summary { cursor: pointer; color: var(--rb-accent); min-height: 2.75rem; width: fit-content;
+.legend > summary { cursor: pointer; text-decoration: underline; min-height: 2.75rem; width: fit-content;
                     display: list-item; line-height: 2.75rem; }
 .legend dl { display: grid; grid-template-columns: max-content 1fr;
              gap: 0.25rem 1.25rem; margin: 0 0 0.75rem; }
@@ -65,6 +66,8 @@ th, td { text-align: start; vertical-align: baseline; padding: 0.4rem 1.5rem 0.4
 th:last-child, td:last-child { padding-inline-end: 0; }
 th { background: var(--rb-sunken); color: var(--rb-muted); font-size: var(--rb-size-caption); font-weight: 600; white-space: nowrap;
      box-shadow: inset 0 -1px 0 var(--rb-line); }
+/* The two fonts of a row have different heights; one with a single line is always this high. */
+tr { height: 2.25rem; }
 td { border-bottom: 1px solid var(--rb-pressed); }
 tbody tr:hover { background: var(--rb-hover); box-shadow: -0.75rem 0 0 var(--rb-hover), 0.75rem 0 0 var(--rb-hover); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0;
@@ -112,7 +115,7 @@ td summary { cursor: pointer; padding: 0.15rem 0; }
 .pager p span { display: inline-block; }
 .pager > :last-child { padding-inline-end: 0; justify-content: flex-end; }
 .source { margin-top: 1.5rem; font-size: var(--rb-size-cell); }
-.source > summary { cursor: pointer; color: var(--rb-accent); min-height: 2.75rem; line-height: 2.75rem; width: fit-content; }
+.source > summary { cursor: pointer; text-decoration: underline; min-height: 2.75rem; line-height: 2.75rem; width: fit-content; }
 .mermaid-scroll { overflow-x: auto; }
 .mermaid-scroll:focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
 pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
@@ -124,17 +127,25 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   .table-scroll { overflow: visible; }
   th { position: sticky; top: 0; }
   .pair { grid-template-columns: 3fr 2fr; }
+  /* The name column grows with its names; only a "long" one breaks. */
+  td.name { white-space: nowrap; }
+  td.long { white-space: normal; }
+  td.name wbr { display: none; }
+  td.long wbr { display: inline; }
 }
 @media print, (min-width: 64rem) and (max-width: 75rem) {
   /* The blocker is a sentence: it takes the room of the two name columns. */
   .functions th.name { width: 16%; }
   .functions th.file:not(:last-child) { width: 13%; }
+  .functions td.name { white-space: normal; }
+  .functions td.name wbr { display: inline; }
 }
 @media screen and (max-width: 63.99rem) {
   /* A row of many columns is a block: what it names first, the rest below it. */
   .rows, .rows tbody { display: block; }
   .rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .rows tr { display: grid; align-items: baseline; gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed); }
+  .rows tr { display: grid; height: auto; grid-auto-rows: minmax(1.375rem, auto); align-items: baseline;
+             gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed); }
   .rows td { border: 0; padding: 0; width: auto; }
   /* An empty cell takes no room and stays a cell for a screen reader. */
   .rows td:empty { position: absolute; }
@@ -206,7 +217,7 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   th, td { padding-inline-end: 1rem; }
   h2, .pager { break-after: avoid; }
   .pager a, .pager .gap, .pager .here, .pager-end { display: none; }
-  .legend > summary { list-style: none; color: var(--rb-ink); font-weight: 600; min-height: 0; line-height: 2rem; }
+  .legend > summary { list-style: none; text-decoration: none; font-weight: 600; min-height: 0; line-height: 2rem; }
 }
 /* Paper cannot be clicked: what is folded on screen is printed, a cut string once in full. */
 @supports selector(::details-content) {

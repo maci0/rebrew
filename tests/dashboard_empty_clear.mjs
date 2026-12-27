@@ -81,10 +81,15 @@ assert.equal(
 el("q").value = "WinMain";
 await loadFunctions();
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.match(el("empty-state").textContent, /No functions match this search/);
-assert.match(el("empty-fn-action").innerHTML, /Clear filters/);
-const clear = el("empty-clear-fn");
-assert.ok(clear.onclick, "the message offers a Clear control");
+assert.match(el("empty-state").textContent, /No functions match these filters/);
+assert.equal(
+	el("empty-fn-action").innerHTML,
+	"",
+	"the filter row above has the one Clear control",
+);
+const clear = el("clear-filters");
+assert.equal(clear.disabled, false);
+// The click leaves the focus on a button that hides itself.
 clear.focus();
 // The Clear handler reloads asynchronously (the append render yields a
 // frame per slice), so await its completion before checking focus.
@@ -94,5 +99,5 @@ assert.equal(el("q").value, "", "the click cleared the search");
 assert.equal(
 	document.activeElement,
 	el("q"),
-	"focus lands on the search box the message tells the reader to use next, not on <body>",
+	"focus lands on the search box, not on <body>",
 );

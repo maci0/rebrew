@@ -50,6 +50,7 @@ lazy from rebrew.coverage.db import (
 )
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
+lazy from rebrew.status_style import STATUS_LEGEND_ORDER
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
     console,
@@ -1925,6 +1926,12 @@ def _global(row: dict[str, Any], path: Path, *, what: str = "globals") -> Global
     )
 
 
+def _status_rank(status: str) -> tuple[int, str]:
+    """Sort key of *status*: the canonical order, one without a place there last by name."""
+    order = STATUS_LEGEND_ORDER
+    return (order.index(status) if status in order else len(order), status)
+
+
 def _derive_function_stats(
     functions: tuple[Function, ...], text: Section | None
 ) -> Mapping[str, Any]:
@@ -1934,7 +1941,7 @@ def _derive_function_stats(
     start, and the ``MATCHED_STATUSES`` split: identified bytes (every
     function, STUB included) vs matched bytes (EXACT/RELOC plus any
     ``LIBRARY`` row). Excludes alignment padding (the status code account adds
-    it). Derived, not stored; count maps are sorted for determinism.
+    it). Derived, not stored; the statuses count in canonical order, the modules by name.
     """
     rows = [f for f in functions if f.markerType in FUNCTION_KINDS]
     # ``sorted(set(...))`` paid O(n log n) plus a set on every load even
@@ -1978,7 +1985,9 @@ def _derive_function_stats(
             # EXACT/RELOC bytes plus identified library rows. Padding is absent.
             "matched_bytes": matched_bytes,
             "total_bytes": text.size if text is not None else 0,
-            "by_status": MappingProxyType(dict(sorted(by_status.items()))),
+            "by_status": MappingProxyType(
+                dict(sorted(by_status.items(), key=lambda item: _status_rank(item[0])))
+            ),
             "by_module_counts": MappingProxyType(dict(sorted(by_module_counts.items()))),
         }
     )

@@ -71,8 +71,8 @@ STATUS_SUMMARIES: dict[str, str] = {
     "EXACT": "Compiled bytes match the target exactly.",
     "RELOC": "Same instructions, addresses not compared.",
     "PROVEN": "A symbolic proof shows equivalence within its assumptions; the bytes differ.",
-    "NEAR_MATCHING": "Same length as the target, but the bytes still differ.",
-    "STUB": "A placeholder: the function is not written yet.",
+    "NEAR_MATCHING": "Same length as the target; the bytes differ.",
+    "STUB": "Not implemented yet.",
     "UNKNOWN": "In the catalog, but no source file exists yet.",
     "SKIP": "Parked on purpose; not expected to match.",
     "SIZE_MISMATCH": "The source compiles to a different length than the target.",
@@ -185,6 +185,19 @@ def status_text_css(indent: str = "") -> str:
     return _build_status_text_css(indent)
 
 
+def status_mark_css() -> str:
+    """One CSS rule per mark with the color of its words and ``--c``, that of its cells.
+
+    The dashboard's entry stylesheet names each status once; the report has the two
+    apart (:func:`status_text_css`, :func:`status_cell_css`), since its pages without a
+    map drop the cells.
+    """
+    return "\n".join(
+        ", ".join(f".s-{status}" for status in statuses) + f" {{ color: {word}; --c: {cell}; }}"
+        for (statuses, word), (_, cell) in zip(_STATUS_MARK_GROUPS, _CELL_GROUPS, strict=True)
+    )
+
+
 def _build_status_text_css(indent: str) -> str:
     lines: list[str] = []
     for statuses, color in _STATUS_MARK_GROUPS:
@@ -208,6 +221,7 @@ __all__ = [
     "STATUS_LEGEND_ORDER",
     "STATUS_SUMMARIES",
     "status_legend_rows",
+    "status_mark_css",
     "status_mark_groups",
     "status_text_css",
 ]

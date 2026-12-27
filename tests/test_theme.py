@@ -12,7 +12,7 @@ from typing import NamedTuple
 lazy from collections.abc import Mapping
 
 from rebrew.status_style import STATUS_COLORS, STATUS_HEX
-from rebrew.theme import DARK, LIGHT, TERMINAL, TOKENS, TOKENS_DARK
+from rebrew.theme import DARK, LIGHT, TERMINAL, TOKENS, TOKENS_DARK, paint
 
 #: WCAG 2.2 contrast floors: 1.4.3 for text, 1.4.11 for a boundary or state
 #: indicator that carries meaning without words.
@@ -29,7 +29,6 @@ _TEXT_ROLES = {
     "muted": ("surface", "sunken", "hover", "pressed"),
     "faint": ("surface", "sunken", "hover", "pressed"),
     "accent": ("surface", "sunken", "hover", "pressed"),
-    "accent-hi": ("surface", "sunken", "hover", "pressed"),
     "on-band": ("band",),
     "nav": ("band",),
     "mark": ("band",),
@@ -267,25 +266,17 @@ class TestSurfaceTokenDrift:
         assert f'<meta name="theme-color" content="{TOKENS["band"]}">' in assets.INDEX_HTML
         assert "__THEME_COLOR__" not in assets.INDEX_HTML
 
-    def test_lazy_views_hint_size_rides_the_note_token(self) -> None:
-        """Lazy-chunk hints cannot drift off the shared type scale.
-
-        The Sections/Globals/History hints carried a literal ``0.9375rem``
-        while the shell and report name ``size-note`` — retuning the
-        scale moved every other note-sized line and left these three
-        behind. The chunk now resolves ``__SIZE_NOTE__`` like its faint
-        colour, so one token retune moves all surfaces together.
-        """
+    def test_lazy_views_text_rides_the_muted_token(self) -> None:
+        """The labels the lazy chunk styles take their color from the token set."""
         import rebrew.coverage.dashboard_assets as assets
 
-        assert "__SIZE_NOTE__" not in assets.VIEWS_JS
-        assert "__SIZE_NOTE__" not in assets.VIEWS_JS_WIRE
-        assert TOKENS["size-note"] in assets.VIEWS_JS_WIRE
+        assert "__MUTED_COLOR__" not in assets.VIEWS_JS_WIRE
+        assert paint("muted") in assets.VIEWS_JS_WIRE
         views_source = (
             Path(assets.__file__).with_name("dashboard_views.mjs").read_text(encoding="utf-8")
         )
-        assert "__SIZE_NOTE__" in views_source
-        assert "0.9375rem" not in views_source
+        assert "__MUTED_COLOR__" in views_source
+        assert not re.search(r"#[0-9a-fA-F]{6}\b", views_source)
 
 
 class TestTokenSeparation:
@@ -322,7 +313,7 @@ class TestTokenSeparation:
     def test_hover_states_step_further_from_the_surface(self) -> None:
         """A hover reads as the same role, one step louder."""
         for name, tokens in _SCHEMES.items():
-            for role, hover in (("accent", "accent-hi"), ("line", "line-hi")):
+            for role, hover in (("line", "line-hi"),):
                 assert _contrast(tokens[hover], tokens["surface"]) > _contrast(
                     tokens[role], tokens["surface"]
                 ), f"{hover} is not louder than {role} in {name}"

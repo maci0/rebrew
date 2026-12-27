@@ -1110,6 +1110,21 @@ class TestDerivedAtLoad:
         assert dict(section.buckets) == {}
         assert (section.covered_bytes, section.coverage_pct, section.cell_count) == (0, 0.0, 0)
 
+    def test_statuses_count_in_canonical_order(self) -> None:
+        """Readers print ``by_status`` as it comes; an unknown state goes last."""
+        from rebrew.coverage.toml import _status_rank
+
+        names = ["ZZZ", "STUB", "NEAR_MATCHING", "AAA", "PROVEN", "RELOC", "EXACT"]
+        assert sorted(names, key=_status_rank) == [
+            "EXACT",
+            "RELOC",
+            "PROVEN",
+            "NEAR_MATCHING",
+            "STUB",
+            "AAA",
+            "ZZZ",
+        ]
+
     def test_function_stats_are_hand_derived_from_the_rows(
         self,
         write: Callable[[dict[str, Any]], list[Path]],

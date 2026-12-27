@@ -10,7 +10,12 @@ lazy import json
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
-from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
+from rebrew.status_style import (
+    CELL_SHAPES,
+    STATUS_LEGEND_ORDER,
+    STATUS_SUMMARIES,
+    status_mark_css,
+)
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
 from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
 from rebrew.theme import TOKENS, inline, paint, squeeze_css
@@ -41,6 +46,7 @@ APP_JS = (
     .with_name("dashboard_app.mjs")
     .read_text(encoding="utf-8")
     .replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+    .replace("__CELL_SHAPES__", json.dumps(CELL_SHAPES))
 )
 
 #: Reports a client that never reached its top-level statement (aborted
@@ -63,23 +69,25 @@ BOOT_GUARD_JS = (
 )
 
 #: Rule explanations live here because the ``<style>`` block ships on the cold flight.
-#: The selected card and tab get a ``box-shadow`` ring; a thicker border would shift later
-#: cards and tabs, moving pointer targets on a wrapped strip. Font weight also signals
-#: selection in forced colors (WCAG 1.4.1).
+#: The page follows the report pages (``report.css.j2``): the same title band, map, counts
+#: line and table, with the view tabs where a report links its other pages.
 #:
 #: ``[hidden] { display: none !important }`` overrides flex so hidden filters and tabs stay
-#: out of layout and keyboard order. To pay for it, ``overflow-wrap: anywhere`` is shared on
-#: ``th, td`` (inert on nowrap ``th``). Keep both ``.views button.active`` rules: merged, the
-#: per-mark ``font-weight`` overrides inheritance and drops the selected card's mark from 700
-#: to 600.
-#:
-#: At phone width the status reference stacks to one column so a long token
-#: (SIZE_MISMATCH) does not squeeze its meaning.
+#: out of layout and keyboard order.
+#: A tab holds a hidden bold copy of its name (``::after``), and a selected count grows
+#: by a ``box-shadow``: selecting either one never moves its neighbors.
+#: "Clear filters" shows when there is something to clear, last in its row, so no other
+#: control moves.
+#: The brass focus ring in the band: the link blue is only 2.88:1 there, under the 3:1
+#: floor of WCAG 1.4.11.
+#: Below 64rem a row is a block, name and status first; an empty cell leaves the layout and
+#: stays a cell for a screen reader. From 64rem the page scrolls and the table head stays
+#: pinned, so ``scroll-padding`` keeps a focused row clear of it (WCAG 2.4.11).
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="__THEME_COLOR__">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
@@ -88,203 +96,229 @@ INDEX_HTML = """<!doctype html>
 <style>
   [hidden] { display: none !important; }
   :root { color-scheme: light dark; }
-  html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
-  body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: var(--rb-sunken); color: var(--rb-ink); }
+  html { scroll-padding-top: 3.5rem; }
+  body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 0;
+    background: var(--rb-sunken); color: var(--rb-ink); --c: var(--rb-pressed); }
   ::selection { background: var(--rb-accent); color: var(--rb-surface); }
   .skip-link { position: absolute; left: -9999px; top: 0; z-index: 100;
-    padding: .5rem 1rem; background: var(--rb-surface); color: var(--rb-accent);
-    text-decoration: underline; }
+    padding: .5rem 1rem; background: var(--rb-surface); color: inherit; }
   .skip-link:focus-visible { left: 1rem; top: 1rem; }
-  .filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end;
-    margin-bottom: .5rem; }
-  .filters > div { display: flex; flex-direction: column; gap: .25rem; font-size: var(--rb-size-note); }
-  select, input { min-height: 2.75rem; padding: .3rem .5rem; min-width: 10rem;
+  :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
+  main:focus-visible { outline: none; }
+  header { background: var(--rb-band); color: var(--rb-on-band); display: flex; flex-wrap: wrap;
+    align-items: center; gap: 0 1.5rem; min-height: 2.75rem; padding: .5rem max(1.5rem, calc(50% - 43.5rem)); }
+  header :focus-visible { outline-color: var(--rb-accent-soft); }
+  h1, h2 { font-family: var(--rb-display); font-size: var(--rb-size-title);
+    letter-spacing: var(--rb-track-display); line-height: 1.2; margin: 0; }
+  h1 { flex: 1 1 10rem; margin: .35rem 0; overflow-wrap: anywhere; }
+  h1 img { width: 2rem; height: 2rem; vertical-align: middle; margin-right: .4em; }
+  h1 small { font: var(--rb-size-note) var(--rb-sans); letter-spacing: 0; opacity: .8; white-space: nowrap; }
+  button { font: inherit; color: inherit; cursor: pointer; min-height: 2.75rem; }
+  header button { background: none; border: 0; padding: 0; color: var(--rb-nav); text-decoration: underline; }
+  header button:hover { color: var(--rb-on-band); }
+  header #reload { border: 1px solid var(--rb-line); border-radius: var(--rb-radius); padding: 0 .75rem; text-decoration: none; }
+  #views { display: flex; flex-wrap: wrap; gap: 0 clamp(.5rem, 26vw - 4.7rem, 1.5rem); padding-bottom: .75rem; }
+  #views button { text-align: left; margin-bottom: -.75rem; }
+  #views button::after { content: attr(data-view); display: block; height: 0; overflow: hidden;
+    visibility: hidden; font-weight: 600; text-transform: capitalize; }
+  #views [aria-selected="true"] { color: var(--rb-mark); font-weight: 600; text-decoration-thickness: 2px; }
+  main { max-width: 87rem; margin: 0 auto; padding: 2rem 1.5rem 3.5rem; }
+  p { margin: 0; }
+  #boot-status, #boot-action { display: inline; margin-right: .25em; }
+  #boot-status:not([hidden]) ~ .lead { margin-top: 1.25rem; }
+  .lead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 2rem; }
+  .lead p, .hint { color: var(--rb-muted); font-size: var(--rb-size-cell); }
+  .map { margin-top: .9rem; }
+  .map svg { display: block; width: 100%; }
+  .map .narrow { display: none; }
+  .map path { fill: none; stroke: var(--c); }
+  .map .hole { stroke: var(--rb-sunken); }
+  .counts { display: flex; flex-wrap: wrap; gap: 0 1.6rem; margin-top: .5rem; color: var(--rb-muted); font-size: var(--rb-size-note); }
+  .counts button { background: none; border: 0; padding: 0; border-radius: var(--rb-radius); font-size: var(--rb-size-cell); }
+  .counts button::before { content: ""; display: inline-block; width: .7rem; height: .7rem; margin-right: .45rem;
+    box-sizing: border-box; background: var(--c); forced-color-adjust: none; }
+  .counts .ring::before { background: none; border: .19rem solid var(--c); }
+  .counts .bars::before { background: none; border: solid var(--c); border-width: .25rem 0; }
+  .counts .dot::before { background: none; box-shadow: inset 0 0 0 .22rem var(--rb-sunken), inset 0 0 0 .7rem var(--c); }
+  .counts u { text-underline-offset: .2em; }
+  .counts button:hover u, .counts .active u { text-decoration-thickness: 2px; }
+  .counts .active { box-shadow: -.3rem 0 var(--rb-pressed), .3rem 0 var(--rb-pressed); background: var(--rb-pressed); }
+  .counts b { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--rb-ink); font-size: var(--rb-size-note); margin-left: .2rem; }
+  .legend { font-size: var(--rb-size-cell); margin-top: .25rem; }
+  .legend > summary { cursor: pointer; text-decoration: underline; width: fit-content; line-height: 2.75rem; }
+__STATUS_CSS__
+  .st { font-weight: 600; }
+  .s-UNKNOWN { font-weight: 400; }
+  .filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin-top: 1rem; }
+  .filters label { display: block; color: var(--rb-muted); font-size: var(--rb-size-caption); font-weight: 600; margin-bottom: .25rem; }
+  .filters :has(> input) { flex: 0 1 20rem; }
+  select, input { min-height: 2.75rem; padding: .3rem .5rem; width: 10rem; box-sizing: border-box;
     font: inherit; border: 1px solid var(--rb-line); border-radius: var(--rb-radius);
     background: var(--rb-surface); color: inherit; }
-  input::placeholder { color: var(--rb-faint); opacity: 1; }
-  :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
-  /* The brass accent on the ink h1 band is only 2.88:1, under the 3:1
-     UI-component floor (WCAG 1.4.11): a keyboard user tabbing to the Reload
-     button in the band cannot find the ring. accent-soft clears it, the
-     same fix the report header-nav focus rule uses. */
-  h1 :focus-visible { outline-color: var(--rb-accent-soft); }
-  h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
-    margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
-    background: var(--rb-band); color: var(--rb-on-band); }
-  h1 img { vertical-align: middle; }
-  h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
-  .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
-    min-height: 4.3rem; }
-  .card { border: 1px solid var(--rb-line); border-radius: var(--rb-radius);
-    padding: .9rem 1.1rem; min-width: 110px; background: var(--rb-surface); }
-  button.card { font: inherit; color: inherit; text-align: left; cursor: pointer; min-height: 2.75rem; }
-  button.card:hover { border-color: var(--rb-line-hi); background: var(--rb-hover); }
-  button.card:active { background: var(--rb-pressed); }
-  button.card.active, .views button.active { border-color: var(--rb-accent);
-    box-shadow: 0 0 0 2px var(--rb-ring); }
-  button.card.active .label, .views button.active { font-weight: 700; }
-  .card .value { font-size: var(--rb-size-value); font-weight: 700; display: block; }
-  .card-hint { display: block; margin-top: .35rem; color: var(--rb-muted);
-    font-size: var(--rb-size-note); line-height: var(--rb-leading-body); }
-  .label { color: var(--rb-muted); font-size: var(--rb-size-caption); letter-spacing: var(--rb-track-label); }
-  .legend { background: var(--rb-surface); border: 1px solid var(--rb-line);
-    border-radius: var(--rb-radius); padding: .6rem 1.1rem; margin: 0 0 1rem; }
-  .legend > summary { cursor: pointer; font-weight: 600; min-height: 2.75rem;
-    padding: .35rem 0; display: flex; align-items: center; }
-__STATUS_CSS__
-  /* Cap height on every viewport so content-visibility can skip offscreen
-     rows against a real scrollport and Show more stays on screen as the
-     table grows (desktop used to grow unbounded; phone already capped). */
-  /* The sticky th covers the top of this scrollport, so a focused row's
-     disclosure lands under it on Tab (WCAG 2.4.11); scroll-padding keeps
-     the focused row clear, desktop and phone alike. */
-  .table-scroll { overflow-x: auto; overflow-y: auto; position: relative;
-    min-height: 6rem; max-height: 60vh; scroll-padding-top: 2.75rem; }
+  input { width: 100%; }
+  .hint { margin-left: auto; line-height: 2.75rem; }
+  .table-scroll { overflow-x: auto; margin-top: 1.25rem; }
   .table-scroll[aria-busy="true"]::after {
     content: "Loading…"; position: fixed; inset: auto 1rem 1rem auto; padding: .5rem 1rem;
-    border-radius: var(--rb-radius); background: var(--rb-veil);
+    border: 1px solid transparent; border-radius: var(--rb-radius); background: var(--rb-veil);
     font-size: var(--rb-size-note); color: var(--rb-on-band); font-weight: 600;
   }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-  table { border-collapse: collapse; width: 100%; margin-top: 1rem;
-    font-size: var(--rb-size-cell); background: var(--rb-surface); }
-  th, td { border-bottom: 1px solid var(--rb-line); padding: .3rem .5rem; text-align: left;
-    overflow-wrap: anywhere; }
-  th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600;
-    position: sticky; top: 0; z-index: 1; }
-  tbody tr:hover { background: var(--rb-hover); }
-  td.va { font-family: var(--rb-mono); white-space: nowrap; }
-  #dashboard-error { color: var(--rb-note-ink); background: var(--rb-note-bg);
+  table { border-collapse: collapse; width: 100%; font-size: var(--rb-size-cell); }
+  th, td { padding: .4rem 1.5rem .4rem 0; text-align: left; vertical-align: baseline; overflow-wrap: anywhere; }
+  th:last-child, td:last-child { padding-right: 0; }
+  th { background: var(--rb-sunken); color: var(--rb-muted); font-size: var(--rb-size-caption); white-space: nowrap;
+    font-weight: 600; box-shadow: inset 0 -1px 0 var(--rb-line); }
+  tr { height: 2.25rem; }
+  td { border-bottom: 1px solid var(--rb-pressed); }
+  tbody tr:hover { background: var(--rb-hover); box-shadow: -.75rem 0 0 var(--rb-hover), .75rem 0 0 var(--rb-hover); }
+  td.va, td.name, td.mono { font-family: var(--rb-mono); }
+  td.name { font-weight: 600; }
+  td.va, td.num, td.st { white-space: nowrap; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  th.va, th.num, th.st { width: 1%; }
+  [data-modules="1"] .module { display: none; }
+  #error { color: var(--rb-note-ink); background: var(--rb-note-bg);
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
-    padding: .6rem .8rem; margin: .75rem 0; }
-  #empty-fn, #empty-targets, #boot-action { color: var(--rb-faint); margin: 1rem 0; }
-  #results-hint, #q-hint, #gq-hint, #hq-hint {
-    color: var(--rb-faint); font-size: var(--rb-size-note); margin: .25rem 0 .5rem; }
-  #filter-actions, #show-more-wrap, #retry-bar { margin: .35rem 0 .75rem; }
-  .btn { min-height: 2.75rem; padding: .3rem .75rem; border: 1px solid var(--rb-line);
-    border-radius: var(--rb-radius); background: var(--rb-surface);
-    color: inherit; font: inherit; cursor: pointer; }
-  .btn:hover:not(:disabled) { border-color: var(--rb-line-hi); background: var(--rb-hover); }
-  .btn:active:not(:disabled) { background: var(--rb-pressed); }
-  button:disabled { background: var(--rb-pressed); color: var(--rb-faint); cursor: not-allowed; }
-  select:disabled, input:disabled { color: var(--rb-faint); background: var(--rb-pressed); }
-  .views { display: flex; flex-wrap: wrap; gap: .35rem; margin: .75rem 0 .25rem; }
-  .views .btn { padding: .3rem .85rem; }
-  .link-button { background: none; border: none; padding: .3rem 0; min-height: 2.75rem;
-    color: var(--rb-accent); text-decoration: underline; font: inherit; cursor: pointer; }
-  .link-button:hover { color: var(--rb-accent-hi); }
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
+    padding: .75rem 1rem; margin-top: 1rem; width: fit-content; }
+  .empty { color: var(--rb-muted); margin-top: 1.25rem; }
+  .more { margin-top: 1rem; }
+  .btn { padding: .3rem .75rem; border: 1px solid var(--rb-line);
+    border-radius: var(--rb-radius); background: var(--rb-surface); }
+  .btn:hover { border-color: var(--rb-line-hi); background: var(--rb-hover); }
+  :disabled { background: var(--rb-pressed); color: var(--rb-faint); cursor: not-allowed; }
+  #clear-filters:disabled { display: none; }
+  .link-button { background: none; border: none; padding: .3rem 0; margin: -.3rem 0; min-height: 0;
+    text-decoration: underline; }
+  @media (min-width: 64rem) {
+    .table-scroll { overflow: visible; }
+    th { position: sticky; top: 0; }
+    td.name { white-space: nowrap; }
+    td.long { white-space: normal; }
+    td.name:not(.long) wbr { display: none; }
+  }
+  @media screen and (max-width: 63.99rem) {
+    table, tbody { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tr { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 5rem 8.5rem; align-items: baseline;
+      height: auto; grid-auto-rows: minmax(1.375rem, auto);
+      gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed);
+      content-visibility: auto; contain-intrinsic-size: auto 5rem; }
+    td { border: 0; padding: 0; color: var(--rb-muted); }
+    td:empty { position: absolute; }
+    td.name, td.va, td.num { color: inherit; }
+    td.st { text-align: right; }
+    .size:not(:empty)::after { content: " B"; }
+    .file { grid-column: 2 / -1; }
+  }
   @media (max-width: 40rem) {
-    body { margin: 1rem; }
-    h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem;
-      position: sticky; top: 0; z-index: 1; }
-    /* The sticky title bar covers the top of whatever scrolls under it,
-       including a keyboard-focused row inside .table-scroll. Keep focused
-       content clear of it in both scrollers (WCAG 2.4.11 Focus Not Obscured). */
-    html { scroll-padding-top: 6rem; }
-    .table-scroll { scroll-padding-top: 6rem; }
-    select, input { min-width: 0; width: 100%; }
-    .filters > div { flex: 1 1 100%; }
-    .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
-    .views .btn { flex: 1 1 auto; text-align: center; }
+    header { padding-inline: 1rem; }
+    main { padding-inline: 1rem; }
+    #views { order: 1; flex-basis: 100%; }
+    .filters > div { flex: 1 1 40%; }
+    .filters :has(> input) { flex-basis: 100%; }
+    select { width: 100%; }
+    .map .wide { display: none; }
+    .map .narrow { display: block; }
+    .hint { margin: 0; line-height: inherit; align-self: center; }
+    tr { grid-template-columns: minmax(0, 1fr) auto; }
+    td.st { grid-area: 1 / 2; }
+    .size { grid-area: 2 / 2; }
+    .mono, .file, .module { grid-column: 1 / -1; }
   }
   @media (forced-colors: active) {
-    button.card.active, .views button.active {
-      border: 2px solid Highlight;
-      box-shadow: none;
-    }
-    :focus-visible { outline-color: Highlight; }
-    #dashboard-error { border-color: CanvasText; color: CanvasText; background: Canvas; }
-    .table-scroll[aria-busy="true"]::after {
-      background: Canvas;
-      color: CanvasText;
-      border: 1px solid CanvasText;
-    }
-__STATUS_FORCED__
+    .counts .active { outline: 2px solid Highlight; outline-offset: -1px; }
+    th { border-bottom: 1px solid; }
   }
-  tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
+  @page { margin: 14mm; }
+  @media print {
+    :root { color-scheme: light; font-size: 80%; }
+    header { background: none; color: inherit; padding: 0; }
+    main { padding: 1rem 0 0; }
+    body { background: none; }
+    .map .hole { stroke: var(--rb-surface); }
+    th { box-shadow: none; background: linear-gradient(var(--rb-line), var(--rb-line)) bottom / 100% 1px no-repeat; }
+    th, .map, .counts button::before { print-color-adjust: exact; }
+    #views, #reload, .filters, .legend, .more { display: none; }
+    tr { break-inside: avoid; }
+  }
 </style>
 <noscript><style>#boot-status{display:none}</style></noscript>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
+<header>
+<h1><img src="__FAVICON__" width="32" height="32" alt="" fetchpriority="low" decoding="async"><span id="name">Rebrew coverage</span> <small id="sub"></small></h1>
+<div id="views" hidden role="tablist" aria-label="Coverage views">
+<button role="tab" id="tab-functions" data-view="functions"
+  aria-controls="view-functions" aria-selected="true" tabindex="0">Functions</button>
+<button role="tab" id="tab-sections" data-view="sections"
+  aria-controls="view-sections" aria-selected="false" tabindex="-1">Sections</button>
+<button role="tab" id="tab-globals" data-view="globals"
+  aria-controls="view-globals" aria-selected="false" tabindex="-1">Globals</button>
+<button role="tab" id="tab-history" data-view="history"
+  aria-controls="view-history" aria-selected="false" tabindex="-1">History</button>
+</div>
+<button id="reload" hidden>Reload</button>
+</header>
 <main id="main" tabindex="-1">
-<h1><img src="__FAVICON__" width="32" height="32" alt="" fetchpriority="low" decoding="async"> Rebrew coverage</h1>
 <p id="boot-status" role="status">Loading coverage…</p>
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
 <div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots.</span> <span><button id="empty-r-targets" class="link-button" aria-label="Reload and look for readable targets">Reload</button>.</span></div>
-<div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
-<button role="tab" id="tab-functions" data-view="functions"
-  aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>
-<button class="btn" role="tab" id="tab-sections" data-view="sections"
-  aria-controls="view-sections" aria-selected="false" tabindex="-1">Sections</button>
-<button class="btn" role="tab" id="tab-globals" data-view="globals"
-  aria-controls="view-globals" aria-selected="false" tabindex="-1">Globals</button>
-<button class="btn" role="tab" id="tab-history" data-view="history"
-  aria-controls="view-history" aria-selected="false" tabindex="-1">History</button>
-</div>
+<div class="lead"><h2 id="heading" hidden>Functions</h2><p id="note"></p></div>
+<section id="summary" aria-label="Function coverage" hidden>
+<div class="map" id="map" role="img" aria-label="1 cell per function, by status. The counts follow."></div>
+<div class="counts" id="cards" role="group" aria-label="Functions by status"></div>
+<div class="counts shares" id="shares"></div>
+<details id="status-reference" class="legend" hidden><summary>What the states and shares mean</summary><dl id="status-reference-list"></dl></details>
+</section>
 <div id="controls" class="filters" hidden role="group" aria-label="Coverage filters">
-<div>
+<div id="filter-target">
 <label for="target">Target</label>
 <select id="target" disabled></select>
 </div>
 <div id="filter-status">
 <label for="status">Status</label>
-<select id="status" disabled><option value="">any</option></select>
+<select id="status" disabled><option value="">Any</option></select>
 </div>
-<div id="filter-module">
+<div id="filter-module" hidden>
 <label for="module">Module</label>
-<select id="module" disabled><option value="">any</option></select>
+<select id="module" disabled><option value="">Any</option></select>
 </div>
 <div id="filter-q">
 <label for="q">Search name, symbol, or address</label>
-<input id="q" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off" aria-describedby="q-hint">
-<p id="q-hint">Results update as you type. Press Escape to clear search and filters.</p>
+<input id="q" type="search" autocomplete="off">
 </div>
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
-<input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off" aria-describedby="gq-hint">
-<p id="gq-hint">Results update as you type. Press Escape to clear the search.</p>
+<input id="gq" type="search" disabled autocomplete="off">
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
-<input id="hq" type="search" size="24" disabled placeholder="e.g. EXACT or WinMain" autocomplete="off" aria-describedby="hq-hint">
-<p id="hq-hint">Results update as you type. Press Escape to clear the search.</p>
+<input id="hq" type="search" disabled autocomplete="off">
 </div>
+<button class="btn" id="clear-filters" disabled>Clear filters</button>
+<p class="hint" id="results-hint" hidden></p>
 </div>
-<div id="filter-actions" hidden>
-<button class="btn" id="clear-filters">Clear filters</button>
-</div>
-<section id="summary" aria-labelledby="summary-heading" hidden>
-<h2 id="summary-heading">Function coverage</h2>
-<div class="cards" id="cards" role="group" aria-label="Function coverage metrics"></div>
-<details id="status-reference" class="legend" hidden><summary>Status reference</summary><dl id="status-reference-list"></dl></details>
-</section>
 <p class="visually-hidden" id="results-status" role="status" aria-live="polite"></p>
-<p id="dashboard-error" role="alert" hidden></p>
-<div id="retry-bar" role="group" aria-label="Reload and retry">
-<button class="btn" id="reload" hidden>Reload</button>
-<button class="btn" id="retry-summary" hidden>Retry summary</button>
-<button class="btn" id="retry-functions" hidden>Retry functions</button>
-<button class="btn" id="retry-view" hidden>Retry</button>
+<div id="error" hidden><p id="dashboard-error" role="alert"></p>
+<button class="btn" id="retry">Retry</button>
 </div>
 <div id="view-functions" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
-<h2 class="visually-hidden">Functions</h2>
-<p id="results-hint" hidden></p>
-<div id="empty-fn" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
+<div id="empty-fn" class="empty" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
 <div id="results" class="table-scroll" tabindex="0" role="region"
   aria-label="Function results" hidden>
 <table id="rows"><caption class="visually-hidden">Functions matching the selected filters</caption><thead><tr>
-  <th scope="col">VA</th><th scope="col">Name</th><th scope="col">Symbol</th>
-  <th scope="col">Size</th><th scope="col">Status</th>
-  <th scope="col">Module</th><th scope="col">Files</th>
+  <th scope="col">Name</th><th scope="col" class="va">Address</th>
+  <th scope="col" class="num">Bytes</th><th scope="col" class="st">Status</th>
+  <th scope="col">Symbol</th><th scope="col">File</th><th scope="col" class="module">Module</th>
 </tr></thead><tbody></tbody></table>
 </div>
-<div id="show-more-wrap" hidden>
+<div id="show-more-wrap" class="more" hidden>
 <button class="btn" id="show-more">Show more functions</button>
 </div>
 </div>
@@ -788,16 +822,7 @@ VIEWS_JS = Path(__file__).with_name("dashboard_views.mjs").read_text(encoding="u
 VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
-    .replace("__FAINT_COLOR__", paint("faint"))
-    .replace("__SIZE_NOTE__", TOKENS["size-note"])
-    # Single-quote family names: double quotes would end the enclosing JS string.
-    .replace(
-        "__MONO_STACK__",
-        ",".join(
-            "'" + name.strip('"') + "'" if name.startswith('"') else name
-            for name in (part.strip() for part in TOKENS["mono"].split(","))
-        ),
-    )
+    .replace("__MUTED_COLOR__", paint("muted"))
 )
 
 
@@ -839,9 +864,7 @@ SOCIAL_SVG_BYTES, SOCIAL_VERSION, SOCIAL_ETAG, _ = _versioned_asset(SOCIAL_SVG, 
 # to the page edge by a negative margin matching ``body``'s inset. Only the
 # content-hashed URL the shell links is cached immutable. One forced-colors
 # rule suffices: every mark carries the shared ``st`` class.
-INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", status_text_css("  ")).replace(
-    "__STATUS_FORCED__", "    .st { color: CanvasText; font-weight: 700; }"
-)
+INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", status_mark_css())
 # Token references resolve to their theme values, so the shell is one file.
 INDEX_HTML = inline(INDEX_HTML)
 INDEX_HTML = (

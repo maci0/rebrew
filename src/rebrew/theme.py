@@ -71,11 +71,9 @@ TOKENS = MappingProxyType(
         "line-hi": "#3b322b",
         # interaction
         "accent": "#005fcc",
-        "accent-hi": "#003e85",
         # On-``band`` focus only: documented brand brass (assets/README.md),
         # not a tint of the link blue, so the dark band speaks espresso.
         "accent-soft": "#ffc15b",
-        "ring": "rgba(0,95,204,.25)",
         # mark: documented brand mint (assets/README.md) on ``band``.
         "mark": "#40e89c",
         # type
@@ -95,10 +93,8 @@ TOKENS = MappingProxyType(
         "size-cell": "0.875rem",
         "size-caption": "0.8125rem",
         "size-code": "0.8125rem",
-        # Negative track on display sizes, positive on the 13px caption/label
-        # step, 1.5 body leading for address-dense tables.
+        # Negative track on display sizes, 1.5 body leading for address-dense tables.
         "track-display": "-0.02em",
-        "track-label": "0.04em",
         "leading-body": "1.5",
         # shape
         "radius": "2px",
@@ -121,8 +117,6 @@ TOKENS_DARK = MappingProxyType(
         "line": "#8a7b70",
         "line-hi": "#c9bdb1",
         "accent": "#7db4ff",
-        "accent-hi": "#a9ccff",
-        "ring": "rgba(125,180,255,.35)",
     }
 )
 

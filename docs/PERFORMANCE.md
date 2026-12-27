@@ -3095,8 +3095,8 @@ compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3553 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2925).
+Shell HTML (zstd-19): 4667 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 4005).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged; spaces after a closing quote and
@@ -3110,11 +3110,9 @@ shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; source stays
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
-next `<` only, never inside text). Duplicate shell rules that shared a
-selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
-At this checkpoint both entry assets
-totaled 11935 bytes zstd / 10614 br / 12240 gzip, excluding the lazy
-`/views.js` chunk (4386 zstd / 3853 br): the Sections/Globals/History
+next `<` only, never inside text). At this checkpoint both entry assets
+totaled 12786 bytes zstd / 11488 br / 13069 gzip, excluding the lazy
+`/views.js` chunk (4583 zstd / 3994 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
 (`renderStatusReference`/`loadStatusReference`: the closed disclosure never
@@ -3122,8 +3120,8 @@ paints cold, so the core keeps only the loading row, the
 `statusReferenceByStatus` handoff and the toggle's chunk gate), and the
 legend's open-contents rules. It is fetched on first intent only: lazy-tab hover
 (`pointerover` per tab, not the tablist's `pointerenter`, which never
-re-fires between tabs), touch press (`pointerdown`), or focus, opening the
-Status reference, switching views, or a hash naming a lazy view (import
+re-fires between tabs), touch press (`pointerdown`), or focus, opening
+"What the states and shares mean", switching views, or a hash naming a lazy view (import
 starts alongside the summary fetch, not after it); failure shows a visible
 Retry. A Functions-only visit downloads only the entry flight and the
 preloaded bootstrap. The entry total fits the RFC 6928 14600-byte initial
@@ -3135,18 +3133,22 @@ window less a 500-byte-per-response header reserve
 Gzip size varies with host zlib; these counts are a measurement checkpoint,
 and tests enforce the 13600-byte budget on every host.
 
-Gzip uses 11987 of 13600 budgeted body bytes, leaving 1613 (zstd 1854, br
-3164). With measured response headers (641 shell, 673 `/app.js`, each
-including `Server-Timing`) the two entry responses total about 13000 bytes,
+Gzip uses 13069 of 13600 budgeted body bytes, leaving 531 (zstd 814, br
+2112). With measured response headers (641 shell, 673 `/app.js`, each
+including `Server-Timing`) the two entry responses total 14383 bytes, 217
 under the 14600-byte window; the preloaded bootstrap rides past it (below).
 Shell or client growth comes out of that space: trim copy before adding an
 asset. `test_cold_flight_fits_the_window_against_measured_headers` counts
 the real header block; read it when the fixed-reserve proxy is at its edge.
 
-Show-more steps by 25 rows (the first filtered page stays at 100) and the
-results scrollport is capped at 60vh on every viewport so
-`content-visibility` can skip offscreen rows against a real scrollport; a
-50-row step still left a long task on every narrow 4×-CPU sample.
+Show-more steps by 25 rows (the first filtered page stays at 100); a 50-row
+step still left a long task on every narrow 4×-CPU sample. The table scrolls
+with the page. Below 1024 px a row is a block with `content-visibility: auto`,
+so rows outside the viewport skip layout and paint. The page replaced a results
+box capped at 60vh. One Show more at 390 px and 4x CPU, box against page, on a
+1,097-function target: median 61 against 95 ms with 100 rows loaded (no long
+task in either, 11 samples), and 696 against 546 ms, then 346 against 309 ms,
+with 780 rows loaded (two rounds of 9 samples on a shared host).
 
 Every 200 answers `Server-Timing: route;dur=<ms>`, so the Network panel
 separates query from transfer and a slow route shows before the access log
@@ -3268,8 +3270,8 @@ only iOS Safari 12 and older while the stylesheet already requires Safari
 15.4 for `content-visibility`. Gate:
 `test_entry_assets_fit_initial_congestion_window` forces the trade.
 
-At this checkpoint shell gzip is 3605 bytes (inline guard included) and
-`/app.js` gzip 7946 (full-line comments stripped from the served copy; the
+At this checkpoint shell gzip is 4750 bytes (inline guard included) and
+`/app.js` gzip 8319 (full-line comments stripped from the served copy; the
 harness source keeps them). Fixed `mtime=0` makes the bytes a function of
 content, so a restart never serves a different body under the same ETag.
 Gate:

@@ -715,7 +715,7 @@ class TestReportPayloadShape:
         # page carries the key that explains it.
         assert index.count("class='legend'") == 1
         assert page2.count("class='legend'") == 1
-        assert "A placeholder: the function is not written yet." in page2
+        assert "Not implemented yet." in page2
         # Both pages open with the count; the map and its counts are on page 1.
         assert "<h2>252 functions</h2>" in index
         assert "<h2>252 functions</h2>" in page2
@@ -1537,6 +1537,7 @@ class TestChromeTokens:
         assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
+        from rebrew.coverage import progress_svg
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.theme import TOKENS
@@ -1545,10 +1546,13 @@ class TestChromeTokens:
         for shell in (report, INDEX_HTML):
             assert "var(--rb-" not in shell
         both = report + INDEX_HTML
-        for value in TOKENS.values():
+        svg = Path(progress_svg.__file__).read_text(encoding="utf-8")
+        for name, value in TOKENS.items():
             # The served copy is squeezed, so a multi-part token (the font
             # stacks) renders without the spaces after its commas.
-            assert value.replace(", ", ",") in both, f"{value} is declared but never rendered"
+            assert value.replace(", ", ",") in both or f'_px("{name}")' in svg, (
+                f"{name} is declared but never rendered"
+            )
 
     def test_no_colour_or_size_literal_outside_the_token_set(self) -> None:
         """A surface may not hardcode a colour or a font size.
@@ -1766,16 +1770,38 @@ class TestTables:
     def test_long_names_break_between_words(self) -> None:
         from rebrew.coverage.report import _breakable
 
-        assert _breakable("InitializeLocaleSettings") == "InitializeLocaleSettings"
+        assert _breakable("ReadArchiveDirectory") == "ReadArchiveDirectory"
         assert (
-            _breakable("_GetResourceStringTotalLength@4")
-            == "_<wbr>Get<wbr>Resource<wbr>String<wbr>Total<wbr>Length@<wbr>4"
+            _breakable("_LoadArchiveEntryDirectory@4")
+            == "_<wbr>Load<wbr>Archive<wbr>Entry<wbr>Directory@<wbr>4"
         )
         assert _breakable("src/engine/audio/mixer_core.c").count("<wbr>") == 4
         # An entity stays whole, and a run without a word end still breaks.
         mangled = "&lt;" + "q" * 60
         assert _breakable(mangled).replace("<wbr>", "") == mangled
         assert max(map(len, _breakable(mangled).split("<wbr>"))) <= 27
+
+    @pytest.mark.parametrize("variant", ["index", "graph"])
+    def test_a_name_that_fits_stays_on_one_line(self, variant: str) -> None:
+        """A wide page breaks only a name over 44 characters.
+
+        Chromium breaks at a ``<wbr>`` even under ``nowrap``, so the break points go too.
+        """
+        from rebrew.coverage.report import _name_cell, _stylesheet
+
+        assert _name_cell("_LoadArchiveEntryDirectory@4").startswith("<td class='name'>")
+        assert _name_cell("q" * 44).startswith("<td class='name'>")
+        assert _name_cell("q" * 45).startswith("<td class='name long'>")
+        # An entity is one character on the page.
+        assert _name_cell("&lt;" + "q" * 43).startswith("<td class='name'>")
+        wide = _stylesheet(variant).split("@media (min-width:64rem){")[1].split("@media")[0]
+        for rule in (
+            "td.name{white-space:nowrap}",
+            "td.name wbr{display:none}",
+            "td.long{white-space:normal}",
+            "td.long wbr{display:inline}",
+        ):
+            assert rule in wide
 
     def test_a_printed_page_names_its_target_and_number(self) -> None:
         from rebrew.coverage.report import _page

@@ -15,15 +15,15 @@ await start();
 await start(); // the module already ran start() once on import; this awaits a fresh run
 
 const el = (id) => document.getElementById(id);
-assert.equal(el("dashboard-error").hidden, false, "boot failure is shown");
+assert.equal(el("error").hidden, false, "boot failure is shown");
 assert.match(
 	el("dashboard-error").textContent,
-	/Dashboard failed to load \(server returned 500, database error\)\. Use Reload dashboard/,
+	/^Could not load the dashboard \(server returned 500, database error\)\.$/,
 	"the server's error reason reaches the user",
 );
 // The alert above the tables must announce new failures without moving the reader on repeats.
 assert.equal(
-	el("dashboard-error").scrolled,
+	el("error").scrolled,
 	1,
 	"the first alert scrolls itself into view",
 );
@@ -31,14 +31,14 @@ assert.equal(
 respond = async () => {
 	throw new TypeError("Failed to fetch");
 };
-await el("retry-summary").onclick();
+await el("retry").onclick();
 assert.match(
 	el("dashboard-error").textContent,
 	/\(the dashboard server did not respond; check that rebrew coverage serve is still running\)/,
 	"a dead server is named instead of a raw fetch error",
 );
 assert.equal(
-	el("dashboard-error").scrolled,
+	el("error").scrolled,
 	2,
 	"a different alert scrolls itself into view",
 );
@@ -59,39 +59,23 @@ Object.defineProperty(box, "textContent", {
 });
 syncError();
 assert.equal(writes, 0, "the same alert is not rewritten");
-assert.equal(box.scrolled, 2, "the same alert does not scroll again");
+assert.equal(el("error").scrolled, 2, "the same alert does not scroll again");
 
-// A failed bootstrap already names its own "Reload dashboard" button; the
-// shared Reload must stay hidden beside it (one recovery action, one focus
-// target), not duplicate it.
+// The message carries Retry; Reload in the title band would be the same action twice.
 assert.equal(
 	el("reload").hidden,
 	true,
 	"shared Reload stays hidden on boot failure",
 );
 assert.equal(
-	el("retry-summary").hidden,
-	false,
-	"boot recovery stays on Retry summary",
-);
-assert.equal(
-	el("retry-summary").textContent,
-	"Reload dashboard",
-	"the boot-failure button keeps the Reload dashboard label",
-);
-// Boot failure focuses the visible recovery control the alert names, not
-// the hidden shared Reload beside it. stubElement.focus() records the
-// active element the way a browser drops focus from a hidden target.
-assert.equal(
 	document.activeElement,
-	el("retry-summary"),
-	"boot failure leaves focus on the visible Reload dashboard button",
+	el("retry"),
+	"boot failure leaves focus on the visible Retry",
 );
 
 // The same one-recovery rule after a successful boot: Reload is pressed
 // while the server is down, the bootstrap fails, and `targets` still holds
-// the loaded list. Keying the exception on an empty target list showed
-// both Reload and Reload dashboard running the same recovery.
+// the loaded list.
 const bootSummary = {
 	function_stats: {
 		total: 1,
@@ -126,35 +110,25 @@ respond = async (path) => {
 				: bootPage;
 	return { ok: true, json: async () => body };
 };
-el("retry-summary").textContent = "Retry summary";
+el("retry").textContent = "Retry";
 await start();
 assert.equal(el("reload").hidden, false, "Reload is offered after a good boot");
 bootFails = true;
 await start();
-assert.equal(
-	el("dashboard-error").hidden,
-	false,
-	"a failed reload bootstrap is shown",
-);
+assert.equal(el("error").hidden, false, "a failed reload bootstrap is shown");
 assert.equal(
 	el("reload").hidden,
 	true,
-	"shared Reload stays hidden beside Reload dashboard after a good boot too",
-);
-assert.equal(el("retry-summary").hidden, false, "one recovery button stays");
-assert.equal(
-	el("retry-summary").textContent,
-	"Reload dashboard",
-	"the surviving button keeps the label the alert names",
+	"shared Reload stays hidden beside Retry after a good boot too",
 );
 assert.equal(
 	document.activeElement,
-	el("retry-summary"),
+	el("retry"),
 	"focus lands on the one visible recovery button",
 );
 
 // A retry click names its wait on the button itself, like Reload and
-// Show more: while the reload is in flight the label reads Reloading and
+// Show more: while the reload is in flight the label reads Retrying:
 // a button that is merely disabled reads as unresponsive on a slow server.
 bootFails = false;
 let releaseBoot;
@@ -173,25 +147,21 @@ respond = async (path) => {
 				: bootPage;
 	return { ok: true, json: async () => body };
 };
-const retrying = el("retry-summary").onclick();
+const retrying = el("retry").onclick();
 await new Promise((resolve) => setTimeout(resolve, 20));
-assert.equal(
-	el("retry-summary").disabled,
-	true,
-	"the retry disables in flight",
-);
+assert.equal(el("retry").disabled, true, "the retry disables in flight");
 assert.match(
-	el("retry-summary").textContent,
-	/Reloading/,
+	el("retry").textContent,
+	/Retrying/,
 	"the retry names its wait while in flight (got: " +
-		el("retry-summary").textContent +
+		el("retry").textContent +
 		")",
 );
 releaseBoot();
 await retrying;
-assert.equal(el("retry-summary").disabled, false, "the retry re-enables after");
+assert.equal(el("retry").disabled, false, "the retry re-enables after");
 assert.equal(
-	el("retry-summary").textContent,
-	"Retry summary",
-	"a landed boot leaves the plain retry label, not Reloading\u2026",
+	el("retry").textContent,
+	"Retry",
+	"a landed boot leaves the plain label, not Retrying\u2026",
 );
