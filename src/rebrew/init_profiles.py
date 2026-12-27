@@ -740,12 +740,13 @@ def profile_hint(answer: str, *, names: list[str] | None = None, width: int | No
     """Profiles to try after an unknown compiler-profile answer.
 
     A prefix (``gcc``, ``msvc-6``) lists that family. A near miss
-    (``msvc6``) lists the closest names. Anything else lists every
-    profile, grouped by family, so the next attempt is not a guess. *names*
-    limits all three to the profiles that can build the binary.
+    (``msvc6``) lists the closest names. Anything else names the command that
+    lists every profile, or lists the profiles that can build the binary when
+    *names* gives them.
     """
     import difflib
 
+    listed = names is not None
     names = sorted(names or _profile_defaults_cached())
     typed = answer.strip().lower()
     prefix = [name for name in names if typed and name.startswith(typed)]
@@ -755,6 +756,8 @@ def profile_hint(answer: str, *, names: list[str] | None = None, width: int | No
     close = difflib.get_close_matches(typed, names, n=8, cutoff=0.5)
     if close:
         return "\n".join(_wrapped("Closest profiles: " + ", ".join(close) + ".", width))
+    if not listed:
+        return "Run 'rebrew toolchain list' to see all."
     return "Known profiles:\n" + profile_families_text(names, width=width)
 
 

@@ -2619,7 +2619,7 @@ def compile_to_obj(
         if tc_spec is None:
             return _not_run(
                 backend_errors,
-                f"per-function toolchain {toolchain!r} is unknown (known: {sorted(toolchain_registry.TOOLCHAINS)})",
+                toolchain_registry.unknown_toolchain(toolchain),
                 kind="unknown",
                 name=active,
             )

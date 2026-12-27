@@ -474,7 +474,7 @@ class TestDoctorCli:
         content = toml.read_text(encoding="utf-8")
         assert 'runner = "wine"' in content
         assert "tools/wibo" not in content
-        assert "docker-backed" in result.stderr
+        assert "runs in its Docker image" in result.stderr
 
 
 class TestInstallWiboToml:

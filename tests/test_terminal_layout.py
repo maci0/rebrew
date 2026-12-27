@@ -373,11 +373,11 @@ class TestReportLines:
     def test_error_starts_in_lower_case_on_a_terminal(
         self, text: str, shown: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew import cli
+        from rebrew import utils
 
-        assert cli.error_text(text) == text
-        _screen(monkeypatch, cli)
-        assert cli.error_text(text) == shown
+        assert utils.error_text(text) == text
+        _screen(monkeypatch, utils)
+        assert utils.error_text(text) == shown
 
     def test_first_mismatch_names_its_category(self) -> None:
         from rebrew.compare.near_diag import _print_first_mismatch

@@ -1727,7 +1727,7 @@ def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> No
         else:
             utils = sys.modules.get("rebrew.utils")
             if utils is not None:
-                utils.console.print("[red]error:[/red] Interrupted by user")
+                utils.console.print("[red bold]error:[/red bold] interrupted by user")
         sys.exit(130)
     except BrokenPipeError:
         _silence_stdout_pipe()
@@ -1769,9 +1769,9 @@ def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> No
             else:
                 utils = sys.modules.get("rebrew.utils")
                 if utils is not None:
-                    suffix = f"\n  {hint}" if hint else ""
+                    suffix = f"\n[bold]hint:[/bold] {hint}" if hint else ""
                     utils.console.print(
-                        f"[red]error:[/red] {utils.untrusted_text(message)}{suffix}",
+                        f"[red bold]error:[/red bold] {utils.untrusted_text(message)}{suffix}",
                         soft_wrap=not utils.console.is_terminal,
                     )
             sys.exit(2)

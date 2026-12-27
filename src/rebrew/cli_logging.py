@@ -18,7 +18,7 @@ from typing import Any, Literal, override
 
 lazy from rebrew.config import DEFAULT_LOG_LEVEL, ConfigError, parse_env_log_level
 lazy from rebrew.telemetry import current_trace_id
-lazy from rebrew.utils import console, escape_log_text, untrusted_text
+lazy from rebrew.utils import console, error_text, escape_log_text, untrusted_text
 
 #: Timestamp format shared by every log line.  UTC is forced in
 #: :func:`configure_logging`; the default converter is localtime, so a host in
@@ -86,7 +86,7 @@ class _TerminalHandler(logging.Handler):
                 return
             self._printed.add(text)
             console.print(
-                f"[{style}]{label}:[/{style}] {untrusted_text(escape_log_text(text))}",
+                f"[{style}]{label}:[/{style}] {error_text(untrusted_text(escape_log_text(text)))}",
                 highlight=False,
             )
         except Exception:
@@ -146,7 +146,7 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                     # Warn and keep the default rather than exit: `rebrew cfg effective`
                     # is the command that names the bad knob, and it is unusable while
                     # every run aborts on one.
-                    console.print(f"[yellow]warning:[/yellow] {untrusted_text(exc)}")
+                    console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_text(exc))}")
                     level = DEFAULT_LOG_LEVEL
         _log_level = level
     if console.is_terminal:
@@ -194,7 +194,7 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                 # At a terminal a warning is a ``warning:`` line, as in _TerminalHandler.
                 text = f"{filename}:{lineno}: " if effective_log_level() < logging.WARNING else ""
                 console.print(
-                    f"[yellow]warning:[/yellow] {untrusted_text(escape_log_text(f'{text}{message}'))}",
+                    f"[yellow]warning:[/yellow] {error_text(untrusted_text(escape_log_text(f'{text}{message}')))}",
                     highlight=False,
                 )
                 return

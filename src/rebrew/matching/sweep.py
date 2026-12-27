@@ -280,7 +280,7 @@ def resolve_build_params(
         eval_errs, eval_warns = anno.validate(min_va=min_valid_va_for(cfg))
         if not json_output:
             for e in eval_errs:
-                console.print(f"[red]error:[/red] {e}")
+                console.print(f"[red bold]error:[/red bold] {e}")
             for w in eval_warns:
                 console.print(f"[yellow]warning:[/yellow] {error_text(w)}")
         if eval_errs and not ignore_lint:

@@ -498,7 +498,7 @@ class TestRunCliFailureEnvelope:
 
         code, _, err = self._run(app, [], monkeypatch, capsys)
         assert code == EXIT_INTERRUPTED, err
-        assert err.count("Interrupted by user") == 1
+        assert err.count("interrupted by user") == 1
 
 
 # ---------------------------------------------------------------------------

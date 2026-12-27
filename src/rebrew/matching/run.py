@@ -222,7 +222,9 @@ def run_single_ga(
             # verbatim, so it is sanitized before it reaches the console (which
             # also reads [...] as Rich markup) exactly as it is before logging.
             detail = sanitize_log_value(exc)
-            console.print(f"[red]error:[/red] LLM seeding misconfigured: {escape(detail)}")
+            console.print(
+                f"[red bold]error:[/red bold] LLM seeding misconfigured: {escape(detail)}"
+            )
             console.print("[yellow]warning:[/yellow] running without LLM seeds")
             # Nothing to bill and nothing to preview, so --dry-run stops here
             # for the same reason an absent endpoint does.

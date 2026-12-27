@@ -710,7 +710,7 @@ def main(
                 atomic_write_text(path, original, encoding=encoding)
             except OSError as exc:
                 console.print(
-                    f"[red]error:[/red] could not restore {untrusted_ident(path)} to its "
+                    f"[red bold]error:[/red bold] could not restore {untrusted_ident(path)} to its "
                     f"pre-climb text: {exc}. The pre-run copy logged above is the "
                     f"recovery path; this file holds the last candidate scored."
                 )

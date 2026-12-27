@@ -3303,7 +3303,7 @@ class TestEnvKnobValidators:
         assert check_env_toolchain_pin("") is None
         assert check_env_toolchain_pin("  ") is None
         check_env_toolchain_pin("msvc-6.0")
-        with pytest.raises(ConfigError, match="not a known toolchain"):
+        with pytest.raises(ConfigError, match="unknown toolchain"):
             check_env_toolchain_pin("msvc-6.0-oops")
         assert env_knob_errors({"REBREW_TOOLCHAIN": "  "}) == {}
         assert "REBREW_TOOLCHAIN" in env_knob_errors({"REBREW_TOOLCHAIN": "msvc-6.0-oops"})

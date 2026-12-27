@@ -78,7 +78,7 @@ lazy import time
 lazy import tomllib
 lazy import unicodedata
 lazy import weakref
-lazy from collections.abc import Callable, Generator, Sequence
+lazy from collections.abc import Callable, Generator, Iterable, Sequence
 lazy from string import Formatter as _StringFormatter
 
 lazy import httpx
@@ -469,8 +469,8 @@ def _log_home_path_re() -> re.Pattern[str]:
         r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
         r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-        r"|(?<![\w.~/^-])~(?!~)[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
-        r"|(?<![\w.~/^-])~(?!~)((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])(?<!::)~(?!~)[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])(?<!::)~(?!~)((?:[\\/][^\s'\"]*)?)"
         r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
         re.IGNORECASE,
@@ -1003,6 +1003,68 @@ class _LazyConsole:
 console: Any = _LazyConsole()
 
 
+#: Names that keep their capital at the start of an error or a warning.
+_PROPER_NAMES = frozenset(
+    {
+        "Borland",
+        "C",
+        "Capstone",
+        "Delphi",
+        "Detect",
+        "Docker",
+        "Ghidra",
+        "Git",
+        "Kuna",
+        "Linux",
+        "Python",
+        "Qt",
+        "Rich",
+        "Rizin",
+        "Unicorn",
+        "Visual",
+        "Watcom",
+        "Windows",
+        "Wine",
+        "Xtensa",
+    }
+)
+
+
+#: What ``str(OSError)`` adds to the reason: the number before it and the path after it.
+_OS_ERROR_RE = re.compile(r"\[Errno \d+\] ([^:\n)]+)(?:: (['\"])(.+?)\2)?")
+
+#: Validator wording that a wrong command-line value can bring.
+_VALIDATOR_WORDS = (
+    (re.compile(r"(?<=: )Value error, "), ""),
+    (re.compile(r"(?<=: )Input should be ([^,\n]+), unable to parse[^\n]*"), r"must be \1"),
+    (re.compile(r"(?<=: )Input should be "), "must be "),
+)
+
+
+def _plain_os_error(match: re.Match[str]) -> str:
+    """The reason in lower case, after the path when the text before does not name it."""
+    reason = match[1][0].lower() + match[1][1:]
+    path = match[3]
+    return reason if not path or path in match.string[: match.start()] else f"{path}: {reason}"
+
+
+def error_text(text: str) -> str:
+    """*text* as it follows ``error:`` or ``warning:`` on a terminal.
+
+    An ordinary first word starts in lower case, an operating system error is its
+    reason with the path once, and a refused value reads ``must be ...``.
+    """
+    if not console.is_terminal:
+        return text
+    text = _OS_ERROR_RE.sub(_plain_os_error, text)
+    for pattern, words in _VALIDATOR_WORDS:
+        text = pattern.sub(words, text)
+    word = re.match(r"[A-Z][a-z]*(?=[ ,:])", text)
+    if word is None or word[0] in _PROPER_NAMES:
+        return text
+    return text[0].lower() + text[1:]
+
+
 #: Every stdout console ``make_stdout_console`` handed out that is still
 #: alive, so one ``disable_color`` call silences color on stderr and stdout
 #: together. Weak: a strong list here pinned every short-lived console a
@@ -1154,6 +1216,11 @@ def when(stamp: str) -> str:
 def counted(count: int, noun: str) -> str:
     """*count* with its noun, as a reader would write it: ``1 file``, ``1,391 files``."""
     return f"{count:,} {plural(count, noun)}"
+
+
+def counted_kinds(counts: Iterable[tuple[int, str]]) -> str:
+    """The kinds that occur, each counted: ``28 functions, 1 global``, or ``nothing``."""
+    return ", ".join(counted(count, noun) for count, noun in counts if count) or "nothing"
 
 
 def agree(count: int, one: str, many: str) -> str:
@@ -5165,7 +5232,9 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
         cause = result.stderr.strip()
         if "not a git repository" in cause:
             raise ValueError(f"not a git repository: {root}")
-        raise ValueError(cause or f"git {args[0] if args else ''} failed".rstrip())
+        raise ValueError(
+            cause.removeprefix("fatal: ") or f"git {args[0] if args else ''} failed".rstrip()
+        )
     stdout: str = result.stdout
     return stdout
 

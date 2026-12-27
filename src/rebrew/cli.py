@@ -102,6 +102,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     console,
+    error_text,
     make_stdout_console,
     parse_int_literal,
     process_env_locked,
@@ -957,7 +958,7 @@ def _report_interrupt() -> None:
     if _active_json_mode():
         _write_error("interrupted", "Interrupted by user", "")
         return
-    console.print("[red]error:[/red] Interrupted by user")
+    console.print("[red bold]error:[/red bold] interrupted by user")
     # exit_130_on_interrupt reports, then raises SystemExit(130); run_cli's
     # SystemExit handler checks this flag before reporting again. The JSON
     # branch sets it via _write_error; without this the text report printed
@@ -1114,41 +1115,6 @@ def _configure_rich_utils() -> None:
 
             rich_show.__dict__["_rebrew_hook"] = True
             _ru.__dict__["rich_format_error"] = rich_show
-
-
-#: Names that keep their capital at the start of an error or a warning.
-_PROPER_NAMES = frozenset(
-    {
-        "Borland",
-        "C",
-        "Capstone",
-        "Delphi",
-        "Detect",
-        "Docker",
-        "Ghidra",
-        "Git",
-        "Kuna",
-        "Linux",
-        "Python",
-        "Qt",
-        "Rich",
-        "Rizin",
-        "Unicorn",
-        "Visual",
-        "Watcom",
-        "Windows",
-        "Wine",
-        "Xtensa",
-    }
-)
-
-
-def error_text(text: str) -> str:
-    """*text* as it follows ``error:`` or ``warning:`` on a terminal, an ordinary first word in lower case."""
-    word = re.match(r"[A-Z][a-z]*(?=[ ,:])", text)
-    if word is None or word[0] in _PROPER_NAMES or not console.is_terminal:
-        return text
-    return text[0].lower() + text[1:]
 
 
 def _print_usage_error(exc: Any) -> None:
@@ -2828,7 +2794,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             )
         else:
             console.print(
-                f"[red]error:[/red] {untrusted_text(str(e))}\n  {_BINDING_CONFLICT_HINT}",
+                f"[red bold]error:[/red bold] {error_text(untrusted_text(str(e)))}\n[bold]hint:[/bold] {_BINDING_CONFLICT_HINT}",
                 soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None
@@ -2837,7 +2803,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             _write_error("failure", str(e), "")
         else:
             console.print(
-                f"[red]error:[/red] {untrusted_text(redact_log_personal_data(str(e)))}",
+                f"[red bold]error:[/red bold] {error_text(untrusted_text(redact_log_personal_data(str(e))))}",
                 soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None

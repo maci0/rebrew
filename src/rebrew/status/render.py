@@ -9,7 +9,7 @@ lazy from rich.console import Group
 lazy from rich.markup import escape
 lazy from rich.text import Span, Text
 
-from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
+from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEGEND_ORDER
 lazy from rebrew.present import filled_cells, ratio_bar
 lazy from rebrew.status.collect import (
     CODE_ACCOUNT_CAPTION,
@@ -348,12 +348,14 @@ def render_terminal(report: StatusReport) -> None:
         if count := report.status_counts.get(status, 0):
             add_status_row(status, count, STATUS_COLORS.get(status, "none"), status)
 
-    extra_statuses = [s for s in report.status_counts if s not in _STATUS_ORDER_SET]
-    if extra_statuses:
-        extra_statuses.sort()
-        for status in extra_statuses:
-            if count := report.status_counts[status]:
-                add_status_row(status, count, STATUS_COLORS.get(status, "red"), status)
+    # Then the other statuses in the order of the legends, unknown ones last by name.
+    rank = {status: index for index, status in enumerate(STATUS_LEGEND_ORDER)}
+    for status in sorted(
+        (s for s in report.status_counts if s not in _STATUS_ORDER_SET),
+        key=lambda s: (rank.get(s, len(rank)), s),
+    ):
+        if count := report.status_counts[status]:
+            add_status_row(status, count, STATUS_COLORS.get(status, "red"), status)
 
     # Functions without a source file: the rows then add up to the total.
     if (no_source := report.total_functions - report.covered_functions) > 0:

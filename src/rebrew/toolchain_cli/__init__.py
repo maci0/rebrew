@@ -528,7 +528,7 @@ def vendor_cmd(
     sources = pinned_sources()
     src = sources.get(name)
     if src is None:
-        msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"
+        msg = _no_pinned_source(name)
         error_exit(msg, json_mode=json_output)
 
     host = repo / src.host_dir
@@ -612,7 +612,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
                 vendor.safe_extract_tar(archive, extract_dir, strip_components=1)
             else:
                 vendor.safe_extract_tar(archive, extract_dir)
-            console.print(f"Downloaded + verified {untrusted_text(src.url)} -> {src.host_dir}")
+            console.print(f"Downloaded and verified {untrusted_text(src.url)} into {src.host_dir}")
     except ToolchainError as exc:
         vendor.abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
@@ -674,7 +674,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     if probe is None:
         vendor.abort_incomplete_vendor(
             extract_dir,
-            f"vendor {name} produced no {spec.binary} under {host}",
+            f"the source of {name} has no {spec.binary} under {host}",
             json_mode=json_output,
         )
 
@@ -992,6 +992,15 @@ def build_cmd(
         console.print(f"Built {spec.image}")
 
 
+def _no_pinned_source(name: str) -> str:
+    """The message for a toolchain without a pinned source, or without an entry at all."""
+    from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
+
+    if name in TOOLCHAINS:
+        return f"toolchain {name!r} has no pinned source"
+    return unknown_toolchain(name)
+
+
 @app.command(
     "check-updates",
     epilog=(
@@ -1129,16 +1138,24 @@ def check_updates_cmd(
         if not ok:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
+    table = TerminalTable()
+    table.add_column("Toolchain", no_wrap=True)
+    table.add_column("Source")
     for name, status in rows.items():
         color = (
-            "none"
-            if status == STATUS_CURRENT
-            else ("red" if status.startswith("DRIFTED") else "yellow")
+            "none" if status in passing else ("red" if status.startswith("DRIFTED") else "yellow")
         )
-        console.print(f"  [{color}]{name:14s}[/] {status}")
+        table.add_row(name, f"[{color}]{status}[/]")
+    console.print(table)
+    current = sum(status == STATUS_CURRENT for status in rows.values())
+    static = sum(status in passing for status in rows.values()) - current
+    console.print(
+        f"{counted(len(rows), 'toolchain')}: {current:,} current, {static:,} static, "
+        f"{len(drifted):,} drifted, {len(rows) - current - static - len(drifted):,} not checked"
+    )
     if drifted:
         console.print(
-            "[red]error:[/red] these pins drifted: "
+            "[red bold]error:[/red bold] these pins drifted: "
             + ", ".join(drifted)
             + "; 'rebrew toolchain update <name>' prints the new pin for"
             " recompile-toolchains' sources.json"
@@ -1166,7 +1183,7 @@ def update_cmd(
     sources = manifest_sources()
     src = sources.get(name)
     if src is None:
-        msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"
+        msg = _no_pinned_source(name)
         error_exit(msg, json_mode=json_output)
     m = updates.codeload_pattern().match(src.url)
     url = src.url
@@ -1262,10 +1279,8 @@ def install_wibo(
     spec = TOOLCHAINS.get(profile) if profile else None
     if spec is not None and spec.image is not None:
         console.print(
-            f"note: {profile} is docker-backed; execution "
-            f"runs through image {spec.image}, which uses wine by default; "
-            "the runner config is obsolete and was left untouched (wibo "
-            "is available in tools/ for legacy profiles)"
+            f"note: {profile} runs in its Docker image {spec.image} and does not use "
+            "tools/wibo. The runner setting is unchanged."
         )
         if json_output:
             json_print(
