@@ -2,6 +2,7 @@
 
 - **Changed:** `rebrew coverage report` opens with a map of one cell per function, one line of counts and a table on the page's own left edge. Addresses, sizes and statuses never wrap, sizes align right with thousands separators, long names break between words, and a column that would say one thing in every row is said once above the table. Below 1024 px a row is a block, so no page scrolls sideways. A PROVEN cell is two bars, so it reads apart from EXACT without color. Printed pages repeat the table's head and carry the target's name and the page number; a table with CFLAGS and blockers prints on a landscape sheet.
 - **Changed:** `graph.html` lists callers and callees in a table instead of opening with Mermaid source, which moves to a disclosure.
+- **Fix:** A list of references, callers or callees in the report fills its lines. A long one could have a gap in the middle.
 - **Changed:** `rebrew coverage report` leaves out the blocker that `intake` writes for code nobody has worked on ("Application code, not decompiled yet"): STUB says it.
 - **Fix:** A function with a source and no verdict is `STUB` in the report's table, as in `rebrew status` and in the counts above it. It was `UNKNOWN`.
 - **Fix:** The note of an empty report names the source directory from the project root. It printed the absolute path of the machine that made the report.

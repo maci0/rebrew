@@ -98,6 +98,8 @@ td details { overflow-wrap: anywhere; }
 td summary { cursor: pointer; padding: 0.15rem 0; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem 4rem; align-items: start; }
 .calls, .callers { width: 32%; }
+/* A list of addresses or names fills its lines; `pretty` leaves a gap in the middle. */
+.from, .calls, .callers { text-wrap: wrap; }
 /* A name moves to the next line whole, and breaks only where it is wider than the column. */
 .calls span:not([class]), .callers span:not([class]) { display: inline-block; }
 .more { color: var(--rb-muted); font-family: var(--rb-sans); white-space: nowrap; }

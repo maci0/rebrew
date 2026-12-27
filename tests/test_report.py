@@ -1625,6 +1625,8 @@ class TestChromeTokens:
             # A pruned page drops selectors at each comma, one inside ``:is()`` included.
             assert ":is(" not in paper, variant
             assert (screen + paper).count("(") == (screen + paper).count(")"), variant
+            # A cell's `pretty` would leave a short line in the middle of a long list.
+            assert "{text-wrap:wrap}" in screen, variant
 
     def test_the_pager_words_stand_at_one_distance(self) -> None:
         from rebrew.coverage.report import _stylesheet
