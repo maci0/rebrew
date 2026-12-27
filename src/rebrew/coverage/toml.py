@@ -1340,12 +1340,22 @@ class Section:
         buckets_get = buckets.get
         bucket_of = BUCKET_OF_STATE.get
         counts = dict.fromkeys(_BUCKET_KEYS, 0)
-        counts["total_cells"] = len(self.cells)
+        prev: Cell | None = None
         for cell in self.cells:
             size = max(cell.end - cell.start, 0)
             state = cell.state
             buckets[state] = buckets_get(state, 0) + size
-            counts[bucket_of(state, "other")] += 1
+            # The grid cuts a function at the end of a row: the next cell goes on with it.
+            if not (
+                prev is not None
+                and cell.functions
+                and cell.functions == prev.functions
+                and state == prev.state
+                and cell.start == prev.end
+            ):
+                counts[bucket_of(state, "other")] += 1
+                counts["total_cells"] += 1
+            prev = cell
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -1731,8 +1741,11 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
         bucket_of = BUCKET_OF_STATE.get
         counts = dict.fromkeys(_BUCKET_KEYS, 0)
         prev_state: str | None = None
+        prev_functions: tuple[str, ...] = ()
+        prev_end = 0
         run_bytes = 0
         run_count = 0
+        continued = 0
         built_cells: list[Cell] = []
         append = built_cells.append
         fast_ok = True
@@ -1793,7 +1806,10 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
             append(cell)
             if state == prev_state:
                 run_bytes += end - start
-                run_count += 1
+                if funcs_tuple and funcs_tuple == prev_functions and start == prev_end:
+                    continued += 1
+                else:
+                    run_count += 1
             else:
                 if prev_state is not None:
                     buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
@@ -1801,12 +1817,14 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
                 prev_state = state
                 run_bytes = end - start
                 run_count = 1
+            prev_functions = funcs_tuple
+            prev_end = end
         if fast_ok:
             if prev_state is not None:
                 buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
                 counts[bucket_of(prev_state, "other")] += run_count
             cell_count = len(built_cells)
-            counts["total_cells"] = cell_count
+            counts["total_cells"] = cell_count - continued
             total = sum(buckets.values())
             covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
             section = obj_new(Section)

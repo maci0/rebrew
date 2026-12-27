@@ -44,6 +44,7 @@ h2 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spa
 .map .hole { stroke: var(--rb-sunken); }
 {{ status_cell_css }}
 .counts { display: flex; flex-wrap: wrap; gap: .35rem 1.6rem; margin: 1rem 0 0; font-size: var(--rb-size-note); }
+.counts + .facts { margin-top: .6rem; }
 .counts div { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 .45rem; }
 .counts dt { color: var(--rb-muted); }
 .counts dd { margin: 0; font-variant-numeric: tabular-nums; }
@@ -74,6 +75,8 @@ tbody tr:hover { background: var(--rb-hover); box-shadow: -0.75rem 0 0 var(--rb-
                    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
                    clip-path: inset(50%); white-space: nowrap; border: 0; }
 td.mono, td.name, td.va, code { font-family: var(--rb-mono); overflow-wrap: anywhere; }
+/* A string or a name shows the characters it has: "!=" is two. */
+h1, h2, td.mono, td.name, td.va, code, pre { font-variant-ligatures: none; }
 /* A long name breaks where the page put a break, so its column is as wide as its longest word. */
 td.name { font-weight: 600; overflow-wrap: normal; }
 td.blocker { overflow-wrap: anywhere; }
@@ -90,7 +93,11 @@ td details { overflow-wrap: anywhere; }
 td summary { cursor: pointer; padding: 0.15rem 0; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem 4rem; align-items: start; }
 .calls, .callers { width: 32%; }
+/* A name moves to the next line whole, and breaks only where it is wider than the column. */
+.calls span:not([class]), .callers span:not([class]) { display: inline-block; }
 .more { color: var(--rb-muted); font-family: var(--rb-sans); white-space: nowrap; }
+/* The comma between the first items and the folded ones, which only paper shows as one list. */
+.sep { display: none; }
 .aside { color: var(--rb-muted); font-size: var(--rb-size-cell); }
 {{ status_text_css }}
 @media (forced-colors: active) {
@@ -103,17 +110,20 @@ td summary { cursor: pointer; padding: 0.15rem 0; }
 .note { background: var(--rb-note-bg); border: 1px solid var(--rb-note-ink);
         border-radius: var(--rb-radius);
         padding: 0.75rem 1rem; color: var(--rb-note-ink); margin: 1rem 0 0; max-width: 54rem; text-wrap: pretty; }
-.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .35rem;
+.pager { display: flex; flex-wrap: wrap; align-items: center;
          color: var(--rb-muted); font-size: var(--rb-size-note); margin: 1.25rem 0 -.5rem; }
 /* The copy under the table stays in the flow. Pinned, it would hide the last
    rows at 200% zoom or under magnification. */
 .pager-end { margin: .75rem 0 0; }
 .pager p { margin: 0 auto 0 0; }
-.pager a, .pager .here, .pager .gap { min-width: 2.75rem; min-height: 2.75rem; padding-inline: .35rem; box-sizing: border-box;
+.pager a, .pager .here, .pager .gap { min-height: 2.75rem; padding-inline: .5rem; box-sizing: border-box;
            display: inline-flex; align-items: center; justify-content: center; }
+.pager .number, .pager .gap { min-width: 1.75rem; padding-inline: 0; }
 .pager .here { font-weight: 700; color: var(--rb-ink); }
 .pager p span { display: inline-block; }
-.pager > :last-child { padding-inline-end: 0; justify-content: flex-end; }
+/* The padding of the outer controls stands outside the text edges. */
+.pager > :last-child { margin-inline-end: -.5rem; }
+@media (pointer: coarse) { .pager .number { min-width: 2.75rem; } }
 .source { margin-top: 1.5rem; font-size: var(--rb-size-cell); }
 .source > summary { cursor: pointer; text-decoration: underline; min-height: 2.75rem; line-height: 2.75rem; width: fit-content; }
 .mermaid-scroll { overflow-x: auto; }
@@ -173,6 +183,10 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
 }
 @media screen and (max-width: 40rem) {
   header, footer, main { padding-inline: 1rem; }
+  /* The page's name stands under the target's, not under the mark. */
+  header h1 { display: grid; grid-template-columns: auto 1fr; align-items: center; }
+  header h1::before { grid-row: 1 / 3; }
+  header h1 span { grid-column: 2; }
   /* 2.75rem at the desktop default font is 44px; a smaller text setting
      shrinks the rem, so touch targets follow at-risk text sizes. */
   .pager a { min-height: 44px; }
@@ -181,8 +195,7 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   th, td { padding-inline-end: .9rem; }
   /* First, Previous, Next and Last fit one line; the page numbers would start a second. */
   .pager .number, .pager .gap { display: none; }
-  .pager { gap: 0 .7rem; }
-  .pager a, .pager .here { padding-inline: 0; justify-content: flex-start; }
+  .pager p + * { margin-inline-start: -.5rem; }
   .map .wide { display: none; }
   .map .narrow { display: block; }
   .legend dl { grid-template-columns: 1fr; gap: 0; }
@@ -215,6 +228,7 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
        background: linear-gradient(var(--rb-line), var(--rb-line)) bottom / 100% 1px no-repeat; }
   tr { break-inside: avoid; }
   th, td { padding-inline-end: 1rem; }
+  .strings th.text { width: 36%; }
   h2, .pager { break-after: avoid; }
   .pager a, .pager .gap, .pager .here, .pager-end { display: none; }
   .legend > summary { list-style: none; text-decoration: none; font-weight: 600; min-height: 0; line-height: 2rem; }
@@ -224,6 +238,10 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   @media print {
     ::details-content { content-visibility: visible; block-size: auto; }
     .text summary, .more { display: none; }
-    td summary { list-style: none; }
+    td summary { list-style: none; padding: 0; }
+    .from details, .from summary, .from ::details-content { display: inline; }
+    .calls details, .calls summary, .calls ::details-content { display: inline; }
+    .callers details, .callers summary, .callers ::details-content { display: inline; }
+    .sep { display: inline; }
   }
 }

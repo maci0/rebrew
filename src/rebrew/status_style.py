@@ -220,6 +220,7 @@ __all__ = [
     "STATUS_HEX",
     "STATUS_LEGEND_ORDER",
     "STATUS_SUMMARIES",
+    "status_cell_css",
     "status_legend_rows",
     "status_mark_css",
     "status_mark_groups",

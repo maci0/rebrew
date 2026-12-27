@@ -600,7 +600,7 @@
           <mxGeometry x="1140" y="926" width="550" height="110" as="geometry"/>
         </mxCell>
 
-        <mxCell id="prec" value="Compile extent: metadata SIZE. Grid extent: registry canonical size. Status/todo: separate file, accounted .text, and initialized-data metrics. Library/padding contributions visible; overlapping data spans count once. See CLI.md status accounting." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
+        <mxCell id="prec" value="Compile extent: metadata SIZE. Coverage: the same, else the registry size. Status/todo: separate file, accounted .text, and initialized-data metrics. Library/padding contributions visible; overlapping data spans count once. See CLI.md status accounting." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
           <mxGeometry x="40" y="1070" width="1680" height="24" as="geometry"/>
         </mxCell>
       </root>

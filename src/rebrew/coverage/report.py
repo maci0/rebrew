@@ -70,8 +70,16 @@ from rebrew.status_style import (
     status_legend_rows,
     status_text_css,
 )
-lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
+lazy from rebrew.binary.analysis import (
+    STRING_KIND_NAMES,
+    StringEntry,
+    Xref,
+    iter_strings,
+    string_refs,
+)
 lazy from rebrew.catalog.loaders import (
+    cached_function_by_va,
+    function_size,
     scan_reversed_dir,
     trusted_function_list,
     trusted_function_sizes,
@@ -109,7 +117,7 @@ lazy from rebrew.utils import (
 )
 
 # Aliased: tests patch this seam to cap the write pool; keep it local.
-lazy from rebrew.workspace.status import PENDING_BLOCKERS
+lazy from rebrew.workspace.status import MATCHED_STATUSES, PENDING_BLOCKERS
 
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
@@ -516,18 +524,27 @@ def _count_phrase(count: int, singular: str, plural: str) -> str:
     return f"{count:,} {singular if count == 1 else plural}"
 
 
+def _percent(part: int, percent: float) -> str:
+    """*percent* as text; the share of a *part* that is there is never written as 0.0%."""
+    return "<0.1%" if part and percent < 0.1 else f"{percent}%"
+
+
 def _share(part: int, whole: int, percent: float) -> str:
-    """``"34 of 67 (50.7%)"``; a share that is there is never written as 0.0%."""
-    shown = "<0.1" if part and percent < 0.1 else f"{percent}"
-    return f"{part:,} of {whole:,} ({shown}%)"
+    """``"34 of 67 (50.7%)"``."""
+    return f"{part:,} of {whole:,} ({_percent(part, percent)})"
 
 
-#: A place where a long name or path may break: after a separator, or before a capital.
-_BREAK_RE = re.compile(r"(?<=[_/\\:@$])(?=[^_/\\:@$])|(?<=[a-z0-9])(?=[A-Z])")
+#: A place where a long name or path may break: after a separator, or before a word with a
+#: capital. A leading ``_``, ``@4`` and a last ``W`` stay with the word beside them.
+_BREAK_RE = re.compile(
+    r"(?<=.[_/\\:$])(?=[^_/\\:@$])|(?<=@)(?=[^_/\\:@$\d])|(?<=[a-z0-9])(?=[A-Z]\w)"
+)
 #: Names up to this length stay on one line in every layout.
 _WHOLE_NAME_CHARS = 24
 #: Names up to this length stay on one line on a wide screen; the name column grows with them.
 _ONE_LINE_NAME_CHARS = 44
+#: A name past this may break in a list of calls: its column on paper is about this wide.
+_WHOLE_CALL_CHARS = 20
 #: CFLAGS up to this length stay on one line of their column.
 _WHOLE_FLAGS_CHARS = 40
 #: ``_WHOLE_NAME_CHARS`` characters in a row without a separator; an HTML entity is one.
@@ -755,7 +772,7 @@ def _status_class(status: str) -> str:
 
 
 def _counts(states: Mapping[str, int], facts: Sequence[tuple[str, str]], *, flags: str = "") -> str:
-    """One line of counts: each state that occurs with its cell, then *facts*.
+    """Two lines of counts: each state that occurs with its cell, and *facts*.
 
     *flags* is the CFLAGS value every function of the index was built with.
     """
@@ -901,8 +918,17 @@ def _no_functions_note(reversed_dir: Path | None, root: Path | None = None) -> M
     )
 
 
-def _status_legend(statuses: set[str]) -> str:
-    """A disclosure with one line per status the page shows.
+#: The shares a page prints, in the words of the dashboard.
+_SHARE_MEANINGS = (
+    (
+        "Matched code",
+        "Bytes of .text in matched functions and identified libraries, without alignment fill.",
+    ),
+)
+
+
+def _status_legend(statuses: set[str], shares: Sequence[tuple[str, str]] = ()) -> str:
+    """A disclosure with one line per status the page shows, then one per share.
 
     Key and table print bare tokens, and a static page cannot link to the
     generating machine's ``docs/MATCH_TYPES.md``. Closed by default so it
@@ -912,7 +938,7 @@ def _status_legend(statuses: set[str]) -> str:
         (status, _STATUS_CLASSES.get(status, "st"), meaning)
         for status, meaning in status_legend_rows(statuses)
     ]
-    return _render_template("status_legend.html.j2", rows=rows) if rows else ""
+    return _render_template("status_legend.html.j2", rows=rows, shares=shares) if rows else ""
 
 
 @lru_cache(maxsize=1)
@@ -1098,7 +1124,13 @@ def _trusted_row(
     A function with a source defaults to STUB like ``rebrew status``.
     """
     if trusted is None:
-        return ann.status or default, ann.size
+        status = ann.status or default
+        return status, function_size(
+            ann.size,
+            sizes.get(ann.va, 0),
+            matched=status in MATCHED_STATUSES,
+            library=ann.kind == "LIBRARY",
+        )
     if status_by_va is not None:
         return status_by_va.get(ann.va, "UNKNOWN"), sizes[ann.va]
     verdict = trusted.verdict(cfg.root, path, ann.va)
@@ -1145,6 +1177,8 @@ def _collect_functions(
             inventory,
         )
         sizes = trusted_function_sizes(inventory)
+    else:
+        sizes = {va: row["size"] for va, row in cached_function_by_va(cfg).items()}
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
     if function_entries is not None:
@@ -1413,17 +1447,25 @@ def _render_index(
     over_text: dict[str, str] | None = None
     accounted, text = report.accounted_text_bytes, report.total_text_bytes
     if not text:
-        facts.append(("Code accounted for", "not measured"))
-    elif accounted > text:
-        # Matched bytes plus alignment fill pass .text when a span lies outside it.
-        counted = f"{report.matched_bytes:,} bytes of matched functions and identified libraries"
-        if report.padding_bytes:
-            counted += f" plus {report.padding_bytes:,} bytes of alignment fill"
-        facts.append(("Code accounted for", f"{accounted:,} of {text:,} bytes (100%+)"))
-        over_text = {"counted": counted, "text": f"{text:,}"}
+        facts.append(("Matched code", "not measured"))
     else:
-        share = _share(accounted, text, report.byte_coverage_pct).replace(" (", " bytes (")
-        facts.append(("Code accounted for", share))
+        matched = report.matched_bytes
+        share = "100%+" if matched > text else _percent(matched, floor_pct(matched, text))
+        facts.append(("Matched code", f"{matched:,} of {text:,} bytes ({share})"))
+        rest = (
+            ("alignment fill", report.padding_bytes),
+            ("embedded data", report.embedded_data_matched_bytes),
+        )
+        if named := " and ".join(name for name, count in rest if count):
+            share = "100%+" if accounted > text else _percent(accounted, report.byte_coverage_pct)
+            count = _count_phrase(accounted, "byte", "bytes")
+            facts.append((f"With {named}", f"{count} ({share})"))
+        if accounted > text:
+            # Matched bytes plus alignment fill pass .text when a span lies outside it.
+            counted = f"{matched:,} bytes of matched functions and identified libraries"
+            if report.padding_bytes:
+                counted += f" plus {report.padding_bytes:,} bytes of alignment fill"
+            over_text = {"counted": counted, "text": f"{text:,}"}
     if names := total - len(cells):
         facts.append(("Names from library headers", f"{names:,}"))
 
@@ -1435,7 +1477,9 @@ def _render_index(
     )
     blocker_column = any(fn["blocker"] for fn in functions)
     summary = _counts(states, facts, flags="" if flags_column else "".join(used_flags))
-    legend_html = _status_legend({fn["status"] for fn in functions} or set(states))
+    legend_html = _status_legend(
+        {fn["status"] for fn in functions} or set(states), _SHARE_MEANINGS if text else ()
+    )
     ne_html = (
         _counts(
             {},
@@ -1619,7 +1663,7 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     headers: list[_Head] = [("Address", "va")]
     if not kind_named:
         headers.append(("Kind", "fit"))
-    headers.append("Text")
+    headers.append(("Text", "text"))
     if len(sections) > 1:
         headers.append(("Section", "fit"))
     referenced = refs is not None and any(refs.get(s.va) for s in strings)
@@ -1660,26 +1704,31 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     return pages
 
 
-#: How a page writes the string kinds of :class:`rebrew.binary.analysis.StringEntry`.
-_STRING_KINDS = {"ascii": "ASCII", "utf16": "UTF-16", "pascal": "Pascal"}
-
-
 def _string_kind(kind: str) -> str:
-    return _STRING_KINDS.get(kind, kind)
+    return STRING_KIND_NAMES.get(kind, kind)
 
 
-def _folded(items: Sequence[str], keep: int, noun: str) -> str:
+def _folded(items: Sequence[str], keep: int, noun: str, *, whole: bool = False) -> str:
     """Return *items* as a list, with those past *keep* in a disclosure.
 
     One item is never folded: "and 1 more" takes the room of the item. *noun*
-    completes the control's name for a screen reader.
+    completes the control's name for a screen reader. *whole* puts each item
+    and its comma in a ``<span>``, which the stylesheet keeps on one line.
     """
+
+    def _listed(part: Sequence[str], end: str = "") -> str:
+        if not whole:
+            return ", ".join(part) + end
+        spans = [f"<span>{item},</span>" for item in part[:-1]]
+        return " ".join([*spans, f"<span>{part[-1]}{end}</span>"]) if part else ""
+
     if len(items) <= keep + 1:
-        return ", ".join(items)
+        return _listed(items)
+    shown = _listed(items[:keep], "<span class='sep'>,</span>")
     return (
-        f"<details><summary>{', '.join(items[:keep])} <span class='more'>and {len(items) - keep:,} more"
+        f"<details><summary>{shown} <span class='more'>and {len(items) - keep:,} more"
         f"<span class='visually-hidden'> {noun}</span></span></summary>"
-        f"{', '.join(items[keep:])}</details>"
+        f"{_listed(items[keep:])}</details>"
     )
 
 
@@ -1780,7 +1829,7 @@ def _import_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
     return _ScrubbedStr(
         "".join(
             f"<tr><td class='va'>0x{va:08x}</td>"
-            f"<td class='fit'>{_escape_html(dll, esc_cache)}</td>"
+            f"<td class='mono fit'>{_escape_html(dll, esc_cache)}</td>"
             f"<td class='mono'>{_import_name(name, esc_cache)}</td></tr>"
             for va, dll, name in rows
         )
@@ -1790,7 +1839,10 @@ def _import_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
 def _module_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
     """Rows of an import table that names modules only, as a 16-bit NE file does."""
     return _ScrubbedStr(
-        "".join(f"<tr><td>{_escape_html(dll, esc_cache)}</td></tr>" for _va, dll, _name in rows)
+        "".join(
+            f"<tr><td class='mono'>{_escape_html(dll, esc_cache)}</td></tr>"
+            for _va, dll, _name in rows
+        )
     )
 
 
@@ -2017,10 +2069,10 @@ def _graph_rows_html(
 
     def _names(found: Mapping[str, bool], verb: str) -> str:
         items = [
-            f"<span>{_breakable(name)}{' (dispatch)' if dispatched else ''}</span>"
+            f"{_breakable(name, _WHOLE_CALL_CHARS)}{' (dispatch)' if dispatched else ''}"
             for name, dispatched in sorted((_name(key), flag) for key, flag in found.items())
         ]
-        return _folded(items, _CALLS_CELL_COUNT, verb)
+        return _folded(items, _CALLS_CELL_COUNT, verb, whole=True)
 
     linked = sorted(
         (key for key in nodes if key in calls or key in callers),
@@ -2574,7 +2626,7 @@ def decomp_dev_report(
     Returns the document and the machine-readable summary dict.
     """
     from rebrew.binary.sections import get_text_section_size
-    from rebrew.workspace.status import FUZZY_STATUSES, MATCHED_STATUSES
+    from rebrew.workspace.status import FUZZY_STATUSES
 
     sizes: dict[int, int] = {}
     # One tree walk and trusted bind serve the units and collect_status.

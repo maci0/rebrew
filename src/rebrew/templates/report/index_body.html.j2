@@ -1,6 +1,6 @@
 {{ lead|safe }}{{ map|safe }}{{ summary|safe }}{{ ne|safe }}
 {%- if over_text -%}
-<p class='note'>Code accounted for: {{ over_text.counted }}. The .text section has {{ over_text.text }} bytes. Check the function sizes and alignment ranges, then regenerate the report.</p>
+<p class='note'>{{ over_text.counted }} are more than the {{ over_text.text }} bytes of the .text section. Check the function sizes and alignment ranges, then regenerate the report.</p>
 {%- endif -%}
 {{ legend|safe }}
 {%- if empty_note is not none -%}

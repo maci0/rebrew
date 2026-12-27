@@ -109,7 +109,7 @@ INDEX_HTML = """<!doctype html>
     align-items: center; gap: 0 1.5rem; min-height: 2.75rem; padding: .5rem max(1.5rem, calc(50% - 43.5rem)); }
   header :focus-visible { outline-color: var(--rb-accent-soft); }
   h1, h2 { font-family: var(--rb-display); font-size: var(--rb-size-title);
-    letter-spacing: var(--rb-track-display); line-height: 1.2; margin: 0; }
+    letter-spacing: var(--rb-track-display); line-height: 1.2; margin: 0; font-variant-ligatures: none; }
   h1 { flex: 1 1 10rem; margin: .35rem 0; overflow-wrap: anywhere; }
   h1 img { width: 2rem; height: 2rem; vertical-align: middle; margin-right: .4em; }
   h1 small { font: var(--rb-size-note) var(--rb-sans); letter-spacing: 0; opacity: .8; white-space: nowrap; }
@@ -173,7 +173,7 @@ __STATUS_CSS__
   tr { height: 2.25rem; }
   td { border-bottom: 1px solid var(--rb-pressed); }
   tbody tr:hover { background: var(--rb-hover); box-shadow: -.75rem 0 0 var(--rb-hover), .75rem 0 0 var(--rb-hover); }
-  td.va, td.name, td.mono { font-family: var(--rb-mono); }
+  td.va, td.name, td.mono, code { font-family: var(--rb-mono); font-variant-ligatures: none; }
   td.name { font-weight: 600; }
   td.va, td.num, td.st { white-space: nowrap; }
   th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -183,7 +183,7 @@ __STATUS_CSS__
     border: 1px solid var(--rb-note-ink); border-radius: var(--rb-radius);
     display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
     padding: .75rem 1rem; margin-top: 1rem; width: fit-content; }
-  .empty { color: var(--rb-muted); margin-top: 1.25rem; }
+  .empty { color: var(--rb-muted); margin-top: 1.25rem; text-wrap: pretty; }
   .more { margin-top: 1rem; }
   .btn { padding: .3rem .75rem; border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); background: var(--rb-surface); }
@@ -215,6 +215,9 @@ __STATUS_CSS__
   }
   @media (max-width: 40rem) {
     header { padding-inline: 1rem; }
+    h1 { display: grid; grid-template-columns: auto 1fr; align-items: center; }
+    h1 img { grid-row: 1 / 3; }
+    h1 small { grid-column: 2; }
     main { padding-inline: 1rem; }
     #views { order: 1; flex-basis: 100%; }
     .filters > div { flex: 1 1 40%; }

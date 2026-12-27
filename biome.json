@@ -334,7 +334,7 @@
 					"$",
 					"PAGE_LIMIT",
 					"PAGE_MAX",
-					"PAGE_STEP",
+					"moreStep",
 					"__CELL_SHAPES__",
 					"__STATUS_REFERENCE__",
 					"__ZONELESS_INSTANT_RE__",

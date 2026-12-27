@@ -14,7 +14,7 @@
 globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
 const SHARE_REFERENCE = [
   ["Matched", "EXACT or RELOC."],
-  ["Matched code", "Bytes of .text in matched functions and identified libraries, without alignment padding."],
+  ["Matched code", "Bytes of .text in matched functions and identified libraries, without alignment fill."],
   ["Identified code", "Bytes of .text in any known function, stubs included."],
 ];
 function renderStatusReference(byStatus) {
@@ -163,7 +163,7 @@ function ensureLazyTable(hostId) {
 const LAZY_PANELS = {
   "view-sections": "<div id='empty-sections' class='empty' hidden><p id='sections-empty' role='status'>No section stats for this target yet. Section stats come from a coverage export; run <code>rebrew coverage export --output snapshots/</code>, then <button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</p></div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
   "view-globals": "<div id='empty-gq' class='empty' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' hidden></div><div id='globals-show-more-wrap' class='more' hidden><button class='btn' id='show-more-globals'>Show more globals</button></div>",
-  "view-history": "<div id='empty-hq' class='empty' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Run rebrew test or rebrew verify to record history, then</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' class='more' hidden><button class='btn' id='show-more-history'>Show more changes</button></div>",
+  "view-history": "<div id='empty-hq' class='empty' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Run <code>rebrew test</code> or <code>rebrew verify</code> to record history, then</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' class='more' hidden><button class='btn' id='show-more-history'>Show more changes</button></div>",
 };
 function ensureLazyPanels() {
   // The rules of the lazy tables ride this chunk with them. Injected once, before the
@@ -274,7 +274,7 @@ function setHistoryEmptyMessage() {
     el.textContent = "No status changes match this search.";
     action.innerHTML = "";
   } else {
-    el.textContent = "No status changes recorded for this target yet. Run rebrew test or rebrew verify to record history, then";
+    el.innerHTML = "No status changes recorded for this target yet. Run <code>rebrew test</code> or <code>rebrew verify</code> to record history, then";
     action.innerHTML = "<button id='empty-r-history' class='link-button' aria-label='Reload and show status history'>Reload</button>.";
   }
 }
@@ -407,7 +407,7 @@ async function loadGlobals(options) {
   const offset = grow ? loadedGlobalsCount : 0;
   const params = new URLSearchParams({
     target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    limit: String(grow ? moreStep.globals : PAGE_LIMIT),
     offset: String(offset),
   });
   if ($("gq").value.trim()) params.set("q", $("gq").value.trim());
@@ -457,7 +457,7 @@ async function loadHistory(options) {
   const offset = grow ? loadedHistoryCount : 0;
   const params = new URLSearchParams({
     target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    limit: String(grow ? moreStep.history : PAGE_LIMIT),
     offset: String(offset),
   });
   if ($("hq").value.trim()) params.set("q", $("hq").value.trim());

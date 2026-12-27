@@ -82,6 +82,15 @@ def _ann(
     )
 
 
+def _function_extents(data: dict) -> dict[str, int]:
+    """Bytes of the ``.text`` cells of each function."""
+    extents: dict[str, int] = {}
+    for cell in data["sections"][".text"]["cells"]:
+        for name in cell["functions"]:
+            extents[name] = extents.get(name, 0) + cell["end"] - cell["start"]
+    return extents
+
+
 def _labels() -> dict:
     return {
         0x1400: SimpleNamespace(size=0x50, state="data", label="jpt_1400"),
@@ -310,6 +319,32 @@ class TestGenerateDataJsonGrid:
         data = self._switch_split_run(monkeypatch, tmp_path, "STUB")
         assert data["functions"]["0x00001000"]["size"] == 0x40
 
+    @pytest.mark.parametrize(
+        ("status", "kind", "expected"),
+        [("RELOC", "FUNCTION", 0x40), ("STUB", "FUNCTION", 0x40), ("STUB", "LIBRARY", 0x100)],
+    )
+    def test_a_list_extent_past_the_function_is_not_its_size(
+        self, monkeypatch, tmp_path: Path, status: str, kind: str, expected: int
+    ) -> None:
+        """The list said 1,680 bytes for a function whose next neighbor starts after 66."""
+        blob = b"\x90" * TEXT_SIZE
+        bin_path = tmp_path / "fake.dll"
+        bin_path.write_bytes(blob)
+        _patch_binary(monkeypatch, blob, labels={}, globals_dict={})
+        data = build_coverage_data(
+            [_ann(0x1000, "short", status, 0x40, kind), _ann(0x1040, "next", "EXACT", 0x40)],
+            [{"va": 0x1000, "size": 0x100}, {"va": 0x1040, "size": 0x40}],
+            text_size=TEXT_SIZE,
+            bin_path=bin_path,
+            registry={
+                0x1000: {"canonical_size": 0x100, "is_thunk": False},
+                0x1040: {"canonical_size": 0x40, "is_thunk": False},
+            },
+            src_dir=tmp_path / "src",
+            root_dir=tmp_path,
+        )
+        assert data["functions"]["0x00001000"]["size"] == expected
+
     def test_zero_size_global_does_not_hang(self, monkeypatch, tmp_path: Path) -> None:
         """A zero-length global must not wedge the segment walk: `off + 0`
         never advanced the loop (it appended empty segments forever)."""
@@ -334,15 +369,17 @@ class TestGenerateDataJsonGrid:
         data = self._run(monkeypatch, tmp_path)
         fn = data["functions"]
 
+        # A function's cells take in the bytes that follow it; its size does not.
+        extents = _function_extents(data)
         # fn_a absorbed the 0x20 jump table (0x40 → 0x60).
-        assert fn["0x00001000"]["size"] == 0x60
+        assert (fn["0x00001000"]["size"], extents["0x00001000"]) == (0x40, 0x60)
         # fn_b absorbed the 0x10 back-jump stub (0x20 → 0x30).
-        assert fn["0x00001060"]["size"] == 0x30
+        assert (fn["0x00001060"]["size"], extents["0x00001060"]) == (0x20, 0x30)
         # fn_o absorbed the 0x10 label region AND the 0x10 catch-all gap
         # (0x20 → 0x40), across two absorption rounds.
-        assert fn["0x00001500"]["size"] == 0x40
+        assert (fn["0x00001500"]["size"], extents["0x00001500"]) == (0x20, 0x40)
         # fn_e (funcs_by_va fallback size) is untouched.
-        assert fn["0x00001540"]["size"] == 0x20
+        assert (fn["0x00001540"]["size"], extents["0x00001540"]) == (0x20, 0x20)
 
         # Zero-size and GLOBAL entries are absent from the functions map.
         assert "0x00001700" not in fn
@@ -657,8 +694,10 @@ class TestAbsorptionRegression:
         ]
         data = build_coverage_data(entries, [], text_size=size, bin_path=bin_path)
         fn = data["functions"]
-        assert fn["0x00001000"]["size"] == 0x60  # absorbed exactly the table
-        assert fn["0x00001060"]["size"] == 0x20  # fn_b untouched
+        extents = _function_extents(data)
+        assert extents["0x00001000"] == 0x60  # absorbed exactly the table
+        assert extents["0x00001060"] == 0x20  # fn_b untouched
+        assert fn["0x00001000"]["size"] == 0x40  # what the comparison covered
 
 
 class TestSingleBinaryParse:

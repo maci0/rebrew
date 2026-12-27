@@ -18,7 +18,8 @@ Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery
   `data` label or jump-table probe), out-of-line code, or a tail of at most
   64 bytes starting with a non-padding byte. It trims trailing padding and
   never crosses a function start or import stub (`find_import_stubs`); a
-  stub paints as a 6-byte `thunk` gap. Repeats until stable.
+  stub paints as a 6-byte `thunk` gap. Repeats until stable. Only the cell
+  grows: `functions[].size` stays the compared bytes (`function_size`).
 - **Cell sizes**: `.text` 64B (64 cols/row); `.data`/`.rdata` 16B; `.bss` 4096B.
 
 ## Gotchas

@@ -1,6 +1,7 @@
 """Tests for rebrew coverage report — static HTML documentation site generation."""
 
 import json
+import re
 import struct
 from pathlib import Path
 from typing import Any
@@ -388,8 +389,8 @@ class TestAdjacencyListLabels:
         # The first five are in the summary; opening it adds the rest once.
         assert "<td class='num'>7</td>" in row
         assert (
-            "<summary>0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 "
-            "<span class='more'>and 2 more<span class='visually-hidden'> references to the "
+            "<summary>0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004"
+            "<span class='sep'>,</span> <span class='more'>and 2 more<span class='visually-hidden'> references to the "
             "string at 0x00002000</span></span></summary>0x00001005, 0x00001006</details>" in row
         )
         # One reference more than the summary holds takes the room of "and 1 more".
@@ -505,7 +506,10 @@ class TestAdjacencyListLabels:
             "<h2>3 strings</h2><p>At least 4 printable ASCII characters, from .rdata, "
             "no code reference found</p>" in page
         )
-        assert "<th scope='col' class='va'>Address</th><th scope='col'>Text</th></tr>" in page
+        assert (
+            "<th scope='col' class='va'>Address</th><th scope='col' class='text'>Text</th></tr>"
+            in page
+        )
 
         monkeypatch.setattr(
             report_mod,
@@ -591,6 +595,41 @@ class TestDecompDevUnitNames:
         generate_decomp_dev_report(cfg, out)
         doc = json.loads(out.read_text(encoding="utf-8"))
         assert sorted(u["name"] for u in doc["units"]) == ["engine/pool.c", "ui/pool.c"]
+
+
+class TestFunctionSizes:
+    @pytest.mark.parametrize(
+        ("status", "stored", "listed", "expected"),
+        [
+            ("RELOC", 66, 1680, 66),
+            ("STUB", 583, 632, 583),
+            ("RELOC", 768, 40, 768),
+            ("STUB", 768, 40, 40),
+            ("STUB", 0, 47, 47),
+        ],
+    )
+    def test_a_row_has_the_size_of_the_coverage_document(
+        self, tmp_path: Path, status: str, stored: int, listed: int, expected: int
+    ) -> None:
+        """The report read SIZE and the dashboard the function list: 66 and 1,680 bytes."""
+        from rebrew.coverage.report import _collect_functions
+
+        cfg = _write_library_header_project(tmp_path)
+        size = {"size": stored} if stored else {}
+        write_source(
+            tmp_path / "src" / "game.c",
+            "/* ADDRESS: SERVER 0x1000 */\nint a(void) { return 0; }\n",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION", "status": status, **size}},
+            metadata_dir=tmp_path,
+        )
+        inventory = [
+            {"va": 0x1000, "size": listed, "name": "a"},
+            {"va": 0x2000, "size": 80, "name": "malloc"},
+        ]
+        (tmp_path / "src" / "function_structure.json").write_text(json.dumps(inventory))
+        sizes = {row["va"]: row["size"] for row in _collect_functions(cfg)}
+        # Either source can cut a library function short: the longer of 64 and 80 stands.
+        assert sizes == {0x1000: expected, 0x2000: 80}
 
 
 class TestLibraryHeaderRows:
@@ -906,7 +945,7 @@ class TestReportPayloadShape:
         page = dict(report_mod._render_imports(cfg))["imports.html"]
         assert "<h2>3 imported modules</h2>" in page
         assert "<thead><tr><th scope='col'>Module</th></tr></thead>" in page
-        assert "<tr><td>KERNEL</td></tr>" in page
+        assert "<tr><td class='mono'>KERNEL</td></tr>" in page
         assert "0x00000000" not in page
 
     def test_stubs_survive_an_unreadable_import_table(
@@ -1125,7 +1164,7 @@ class TestReportPayloadShape:
 
 def _fact(page: str, label: str) -> str:
     """The value beside *label* in the line of counts."""
-    head = f"<dt>{label}</dt><dd>"
+    head = f"<div><dt>{label}</dt><dd>"
     assert page.count(head) == 1, label
     return page.split(head)[1].split("</dd>", maxsplit=1)[0]
 
@@ -1149,9 +1188,10 @@ class TestCounts:
         assert "Total functions" not in page
         assert "With source" not in page
 
-    def test_code_accounted_for_names_its_measure(self) -> None:
+    def test_matched_code_names_its_measure(self) -> None:
         """Bytes of the code section with their share; the functions stay a count."""
-        from rebrew.coverage.report import _render_index
+        from rebrew.coverage.dashboard_assets import VIEWS_JS
+        from rebrew.coverage.report import _SHARE_MEANINGS, _render_index
         from rebrew.status import StatusReport
 
         known = StatusReport(
@@ -1164,7 +1204,12 @@ class TestCounts:
             padding_bytes=10,
         )
         page = _render_index("T", known, [])[0][1]
-        assert _fact(page, "Code accounted for") == "60 of 200 bytes (30.0%)"
+        # The dashboard prints the same share under the same words.
+        assert _fact(page, "Matched code") == "50 of 200 bytes (25.0%)"
+        assert _fact(page, "With alignment fill") == "60 bytes (30.0%)"
+        [(share, meaning)] = _SHARE_MEANINGS
+        assert f"<dt>{share}</dt><dd>{meaning}</dd>" in page
+        assert f'["{share}", "{meaning}"]' in VIEWS_JS
         assert _fact(page, "Matched") == "2 of 4 (50.0%)"
         assert _fact(page, "With source") == "2 of 4"
 
@@ -1175,7 +1220,8 @@ class TestCounts:
             status_counts={"EXACT": 1, "RELOC": 1},
         )
         page = _render_index("T", unknown, [])[0][1]
-        assert _fact(page, "Code accounted for") == "not measured"
+        assert _fact(page, "Matched code") == "not measured"
+        assert "and shares" not in page
 
         over = StatusReport(
             target="T",
@@ -1187,8 +1233,9 @@ class TestCounts:
             padding_bytes=0,
         )
         page = _render_index("T", over, [])[0][1]
-        assert _fact(page, "Code accounted for") == "300 of 200 bytes (100%+)"
-        assert "Code accounted for: 300 bytes of matched functions" in page
+        assert _fact(page, "Matched code") == "300 of 200 bytes (100%+)"
+        assert "With alignment fill" not in page
+        assert "libraries are more than the 200 bytes of the .text section. Check" in page
 
     def test_a_share_that_exists_is_not_zero_percent(self) -> None:
         from rebrew.coverage.report import _share
@@ -1206,7 +1253,7 @@ class TestCounts:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert _fact(page, "Code accounted for").endswith(" bytes (100.0%)")
+        assert _fact(page, "Matched code").endswith(" bytes (100.0%)")
         assert "312.5%" not in page
         assert "100%+" not in page
 
@@ -1227,7 +1274,7 @@ class TestCounts:
         page = (site / "index.html").read_text(encoding="utf-8")
         assert "100%+" not in page
         # func_a's 100 of 8192, floored
-        assert _fact(page, "Code accounted for") == "100 of 8,192 bytes (1.2%)"
+        assert _fact(page, "Matched code") == "100 of 8,192 bytes (1.2%)"
 
     def test_alignment_fill_excludes_annotations_outside_text(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1239,7 +1286,7 @@ class TestCounts:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert _fact(page, "Code accounted for").endswith(" bytes (100.0%)")
+        assert _fact(page, "With alignment fill").endswith(" bytes (100.0%)")
         assert "102.4%" not in page
         assert "100%+" not in page
 
@@ -1336,7 +1383,7 @@ class TestStatusLegend:
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
         # Closed by default, so the reference does not push the table down.
-        assert "<details class='legend'><summary>What the states mean</summary>" in page
+        assert "<details class='legend'><summary>What the states and shares mean</summary>" in page
         # The two the fixture's metadata holds.
         assert "<dt class='st s-EXACT'>EXACT</dt>" in page
         assert "Compiled bytes match the target exactly." in page
@@ -1535,6 +1582,56 @@ class TestChromeTokens:
         assert ".legend dl{" not in INDEX_HTML
         assert ".legend dl{display:grid" in VIEWS_JS_WIRE
         assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
+
+    def test_code_shows_the_characters_it_has(self) -> None:
+        """The first code font joins ``!=`` and ``://`` into one glyph unless told not to."""
+        from rebrew.coverage.dashboard import INDEX_HTML
+        from rebrew.coverage.report import _stylesheet
+
+        for variant in ("index", "continuation", "strings", "imports", "graph"):
+            css = _stylesheet(variant)
+            # A page kind without names or code drops those selectors.
+            rule = css.split("{font-variant-ligatures:none}")[0].rpartition("}")[2]
+            assert {"h1", "h2", "td.mono", "td.va"} <= set(rule.split(",")), variant
+            # A later ``font`` shorthand would reset it.
+            assert not re.search(r"[{;]font:", css), variant
+        page = re.sub(r"\s+", "", INDEX_HTML)
+        for selector in ("h1,h2{", "td.va,td.name,td.mono,code{"):
+            assert "font-variant-ligatures:none" in page.split(selector)[1].split("}")[0]
+
+    def test_a_folded_list_prints_as_one_list(self) -> None:
+        """Paper hides "and N more", so a comma has to join the two parts of the list."""
+        from rebrew.coverage.report import _folded, _stylesheet
+
+        plain = _folded(list("abcde"), 2, "refs")
+        assert plain.startswith(
+            "<details><summary>a, b<span class='sep'>,</span> <span class='more'>"
+        )
+        assert plain.endswith("</summary>c, d, e</details>")
+        spans = _folded(list("abcde"), 2, "refs", whole=True)
+        assert (
+            "<span>a,</span> <span>b<span class='sep'>,</span></span> <span class='more'>" in spans
+        )
+        assert spans.endswith("</summary><span>c,</span> <span>d,</span> <span>e</span></details>")
+        assert _folded(["a", "b"], 2, "refs", whole=True) == "<span>a,</span> <span>b</span>"
+        assert _folded([], 2, "refs", whole=True) == ""
+        for variant in ("strings", "graph"):
+            screen, paper = _stylesheet(variant).split("@supports selector(::details-content)")
+            assert ".sep{display:none}" in screen, variant
+            assert ".sep{display:inline}" in paper, variant
+            # A pruned page drops selectors at each comma, one inside ``:is()`` included.
+            assert ":is(" not in paper, variant
+            assert (screen + paper).count("(") == (screen + paper).count(")"), variant
+
+    def test_the_pager_words_stand_at_one_distance(self) -> None:
+        from rebrew.coverage.report import _stylesheet
+
+        css = _stylesheet("index")
+        assert ".pager a,.pager .here,.pager .gap{min-height:2.75rem;padding-inline:.5rem;" in css
+        assert ".pager .number,.pager .gap{min-width:1.75rem;padding-inline:0}" in css
+        assert "@media (pointer:coarse){.pager .number{min-width:2.75rem}}" in css
+        # The outer padding stands outside the text edges.
+        assert ".pager>:last-child{margin-inline-end:-.5rem}" in css
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
         from rebrew.coverage import progress_svg
@@ -1773,8 +1870,11 @@ class TestTables:
         assert _breakable("ReadArchiveDirectory") == "ReadArchiveDirectory"
         assert (
             _breakable("_LoadArchiveEntryDirectory@4")
-            == "_<wbr>Load<wbr>Archive<wbr>Entry<wbr>Directory@<wbr>4"
+            == "_Load<wbr>Archive<wbr>Entry<wbr>Directory@4"
         )
+        # A leading "_", a last capital and a number after "@" stay with their word.
+        assert _breakable("CreateFontIndirectW", 14) == "Create<wbr>Font<wbr>IndirectW"
+        assert _breakable("_?Run@CWinApp@@UAEHXZ", 14) == "_?Run@<wbr>CWin<wbr>App@@<wbr>UAEHXZ"
         assert _breakable("src/engine/audio/mixer_core.c").count("<wbr>") == 4
         # An entity stays whole, and a run without a word end still breaks.
         mangled = "&lt;" + "q" * 60

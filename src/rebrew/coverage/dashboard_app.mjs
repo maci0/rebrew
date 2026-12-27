@@ -56,6 +56,8 @@ const busy = {};
 // would trip useNamingConvention, so they are assigned as properties next.
 const PAGE_LIMIT = 100;
 const PAGE_STEP = 25;
+/** Rows of a view's next Show-more click: the whole rest when it is less than two steps. */
+const moreStep = {};
 const PAGE_MAX = 5000;
 Object.assign(globalThis, {
   $: (id) => document.getElementById(id),
@@ -73,7 +75,7 @@ Object.assign(globalThis, {
   statusReferenceByStatus: null,
 });
 globalThis.PAGE_LIMIT = PAGE_LIMIT;
-globalThis.PAGE_STEP = PAGE_STEP;
+globalThis.moreStep = moreStep;
 globalThis.PAGE_MAX = PAGE_MAX;
 async function get(path, signal) {
   let r;
@@ -176,7 +178,7 @@ function setFunctionsEmptyMessage() {
     el.textContent = "No functions match these filters.";
     action.innerHTML = "";
   } else {
-    el.textContent = "No functions recorded for this target yet. Register sources with rebrew source register, run rebrew verify, then";
+    el.innerHTML = "No functions recorded for this target yet. Register sources with <code>rebrew source register</code>, run <code>rebrew verify</code>, then";
     action.innerHTML = "<button id='empty-r-fn' class='link-button' aria-label='Reload and show functions for this target'>Reload</button>.";
   }
 }
@@ -369,7 +371,9 @@ function setListPageMessage(opts) {
   more.hidden = !partial || capped;
   if (partial) {
     // The label counts this click; the running total is in the hint.
-    const step = Math.min(count + PAGE_STEP, total, PAGE_MAX) - count;
+    const rest = Math.min(total, PAGE_MAX) - count;
+    const step = rest < 2 * PAGE_STEP ? rest : PAGE_STEP;
+    moreStep[view] = step;
     $(moreBtnId).textContent = "Show " + step + " more " + (step === 1 ? nounOne : noun);
   }
 }
@@ -405,7 +409,7 @@ function nameCell(name) {
 }
 /** Escaped *text* that may break between the words of a name. */
 function breakable(text) {
-  return esc(text).replace(/[_@$/\\:](?=\w)|[a-z0-9](?=[A-Z])/g, "$&<wbr>");
+  return esc(text).replace(/(?<=.)[_$/\\:](?=\w)|@(?=[^\W\d])|[a-z0-9](?=[A-Z]\w)/g, "$&<wbr>");
 }
 // One Show-more page is PAGE_STEP rows: inserting and laying out hundreds of
 // them in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium
@@ -518,7 +522,7 @@ async function loadFunctions(options) {
   const offset = grow ? loadedCount : 0;
   const params = new URLSearchParams({
     target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    limit: String(grow ? moreStep.functions : PAGE_LIMIT),
     offset: String(offset),
   });
   if ($("status").value) params.set("status", $("status").value);

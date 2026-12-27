@@ -1270,6 +1270,9 @@ class TestHandle:
         # The unfiltered functions empty state names its filling command in one
         # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
+        # A command is set as code in every empty note.
+        for command in ("source register", "verify", "test"):
+            assert f"<code>rebrew {command}</code>" in body, command
         # An empty result says whether the filters or the target emptied it.
         assert '(filtered?" match":" yet")' in js
         assert "setGlobalsEmptyMessage" in body
@@ -1307,7 +1310,7 @@ class TestHandle:
         assert body.index("id='history-results'") < body.index("id='history-show-more-wrap'")
         assert 'clear-filters").disabled' in body
         # The shares are explained once, with the states.
-        assert body.count("without alignment padding") == 1
+        assert body.count("without alignment fill") == 1
         assert "/api/bootstrap" in body
         assert "/api/sections" in body
         assert "/api/globals" in body
@@ -3403,7 +3406,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12786), ("br", 11488), ("gzip", None)],
+        [("zstd", 12895), ("br", 11592), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3460,10 +3463,10 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
-        # PAGE_STEP is published on globalThis so the lazy /views.js module
+        # moreStep is published on globalThis so the lazy /views.js module
         # import can read the same binding (classic const alone is invisible).
-        assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
-        assert "PAGE_STEP=25," in APP_JS_WIRE
+        assert "globalThis.moreStep=moreStep;" in APP_JS_WIRE
+        assert re.search(r"PAGE_STEP=25\b", APP_JS_WIRE)
         assert "PAGE_LIMIT=100," in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
         assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
