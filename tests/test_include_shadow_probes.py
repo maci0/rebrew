@@ -5,6 +5,7 @@ from pathlib import Path
 lazy from collections.abc import Sequence
 
 import pytest
+from clock_util import wait_for_tick
 
 from rebrew.compiler import cache
 
@@ -55,6 +56,8 @@ class TestIncludeShadowProbes:
         root_stats = [Path(d).stat().st_mtime_ns for d in dirs]
         before = cache.header_dependency_hash(source, None, dirs)
 
+        # The restored mtime leaves ctime as the only sign of the new alias.
+        wait_for_tick(early)
         (early / "api.h").symlink_to(header)
         child = early / "child.h"
         child.write_text("int new_child;\n")
