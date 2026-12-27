@@ -1456,7 +1456,7 @@ yara .scratch/test.yar target.dll
 ## Python Libraries
 
 Runtime dependencies and optional extras: [package manifest](../pyproject.toml).
-Installation and build prerequisites: [Quick Start](../README.md#quick-start)
+Installation and build prerequisites: [Quick start](../README.md#quick-start)
 and [contributor setup](../CONTRIBUTING.md#bootstrap-clean-clone).
 
 ## Function Discovery
