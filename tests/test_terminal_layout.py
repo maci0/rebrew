@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from io import StringIO
 from typing import Any
 
@@ -257,11 +256,11 @@ class TestSectionSpacing:
     def _printed(*prints: Any) -> str:
         from rebrew.utils import make_stdout_console
 
-        stdout = make_stdout_console()
-        stdout.file = StringIO()
+        stdout, written = make_stdout_console(), StringIO()
+        stdout.file = written
         for objects in prints:
             stdout.print(*objects)
-        return stdout.file.getvalue()
+        return written.getvalue()
 
     def test_output_never_opens_with_a_blank_line(self) -> None:
         assert self._printed((), ("\nFirst",)) == "First\n"
@@ -291,9 +290,10 @@ class TestSectionSpacing:
         shared.print("[bold]One[/bold]")
         shared.print("[bold]Two[/bold]")
         assert capsys.readouterr().err == "One\n\nTwo\n"
-        monkeypatch.setattr("sys.stderr", StringIO())
+        stderr = StringIO()
+        monkeypatch.setattr("sys.stderr", stderr)
         shared.print("[bold]Three[/bold]")
-        assert sys.stderr.getvalue() == "Three\n"  # ty: ignore[unresolved-attribute]
+        assert stderr.getvalue() == "Three\n"
 
 
 class TestHangingText:
