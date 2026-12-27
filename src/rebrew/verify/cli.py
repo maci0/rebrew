@@ -4325,10 +4325,13 @@ def _print_failures(
         fail_details, key=lambda item: (_row_match_pct(rows.get(item[0].va)), item[0].va)
     )
     groups: dict[tuple[str, str], list[SourceBinding]] = {}
+    reasons: list[tuple[SourceBinding, str, str]] = []
     for entry, msg in ordered:
         row = rows.get(entry.va)
         status = str(row["status"]) if row else "FAIL"
-        groups.setdefault((status, _reason(status, msg)), []).append(entry)
+        reason = _reason(status, msg)
+        groups.setdefault((status, reason), []).append(entry)
+        reasons.append((entry, status, reason))
 
     table = TerminalTable(title="Not matched")
     table.add_column("VA", no_wrap=True)
@@ -4338,22 +4341,21 @@ def _print_failures(
     table.add_column("Similarity", justify="right", no_wrap=True)
     table.add_column("Reason")
     table.add_column("Source", style="dim")
-    for (status, msg), entries in groups.items():
-        if len(entries) >= _SHARED_REASON:
+    for entry, status, msg in reasons:
+        if len(groups[status, msg]) >= _SHARED_REASON:
             continue
-        for entry in entries:
-            row = rows.get(entry.va) or {}
-            compared = status in ("STUB", "NEAR_MATCHING")
-            path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
-            table.add_row(
-                f"0x{entry.va:08x}",
-                untrusted_ident(entry.name),
-                _status_markup(status),
-                _percent(_row_match_pct(row)) if compared else "-",
-                _percent(row.get("similarity")) if compared else "-",
-                untrusted_ident(msg),
-                untrusted_ident(f"{path}:{line}" if path and line else path),
-            )
+        row = rows.get(entry.va) or {}
+        compared = status in ("STUB", "NEAR_MATCHING")
+        path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
+        table.add_row(
+            f"0x{entry.va:08x}",
+            untrusted_ident(entry.name),
+            _status_markup(status),
+            _percent(_row_match_pct(row)) if compared else "-",
+            _percent(row.get("similarity")) if compared else "-",
+            untrusted_ident(msg),
+            untrusted_ident(f"{path}:{line}" if path and line else path),
+        )
     if table.row_count:
         console.print()
         console.print(table)

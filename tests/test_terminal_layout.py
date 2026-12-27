@@ -415,6 +415,27 @@ class TestReportLines:
         )
         assert "Target  2 B  91c3\nBuilt   3 B  90c3cc\n" in buffer.getvalue()
 
+    def test_failures_stand_in_one_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.metadata.bindings import SourceBinding
+        from rebrew.verify import cli
+
+        buffer = _screen(monkeypatch, cli)
+        shared = "1 of 48 bytes"
+        rows = {
+            va: {"va": f"0x{va:08x}", "status": "STUB", "match_percent": 2.0}
+            for va in (0x401000, 0x401010, 0x401020)
+        }
+        reasons = {0x401000: shared, 0x401010: "1 of 50 bytes", 0x401020: shared}
+        cli._print_failures(
+            [(SourceBinding(va=va, name=f"f_{va:x}"), reasons[va]) for va in reversed(reasons)],
+            rows,
+        )
+        assert re.findall(r"^\s*(0x[0-9a-f]{8})", buffer.getvalue(), re.MULTILINE) == [
+            "0x00401000",
+            "0x00401010",
+            "0x00401020",
+        ]
+
     def test_empty_section_stands_apart_from_a_table(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.binary import describe
 

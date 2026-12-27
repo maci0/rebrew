@@ -6,6 +6,7 @@
 - **Changed:** `rebrew todo` and `rebrew coverage catalog` print the note of a share below its bar, as `rebrew status` does.
 - **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
 - **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
+- **Fix:** `rebrew verify` lists the functions that are not matched by match percent, then by address. Two functions with the same reason stood together, out of that order.
 - **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
 - **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
 - **Fix:** EXACT and RELOC have their colors in the tables of `match-lib` and `sig-scan` and the status has its color in `binary function`. The headings and links of `skills show` have no color: they were magenta and blue.
