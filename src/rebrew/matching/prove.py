@@ -1678,7 +1678,7 @@ _EPILOG = (
     "  # Prove a specific block\n"
     "  rebrew prove my_func --start-offset 0 --end-offset 48\n\n"
     "Takes functions with status NEAR_MATCHING or SIZE_MISMATCH. A single function may also be a STUB with a BLOCKER. angr runs both versions and Z3 compares the return registers and the watched memory, so a void function needs watched memory. A proven function gets status PROVEN.\n\n"
-    f"Needs angr (about 500 MB): {PROVE_TOOL_INSTALL.replace('[prove]', r'\[prove]')}"
+    "Needs angr (about 500 MB). Without it the command prints how to install it."
 )
 
 app = typer.Typer(

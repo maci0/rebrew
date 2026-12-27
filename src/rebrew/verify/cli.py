@@ -532,7 +532,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew verify  # Verify all .c files (rich progress bar)\n\n"
+        "  rebrew verify  # Verify all .c files\n\n"
         "  rebrew verify --json\n\n"
         "  rebrew verify --output report.json  # Export the JSON report to a file\n\n"
         "  rebrew verify --jobs 8  # Use 8 parallel compile jobs\n\n"

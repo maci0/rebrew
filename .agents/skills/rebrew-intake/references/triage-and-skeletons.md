@@ -26,7 +26,7 @@ and blockers (large functions, many dependencies).
 ## 7. Extract disassembly (optional)
 
 ```bash
-rebrew binary extract list                     # list un-reversed candidates
+rebrew binary extract list                     # list unreversed candidates
 rebrew binary extract batch 20                 # extract first 20 smallest
 ```
 

@@ -3865,7 +3865,7 @@ rebrew binary imports mark --dry-run
 
 | Operation | Purpose |
 | --- | --- |
-| `rebrew binary extract list` | List un-reversed candidates. |
+| `rebrew binary extract list` | List unreversed candidates. |
 | `rebrew binary extract show` | Extract and disassemble a single VA. |
 | `rebrew binary extract batch` | Extract and disassemble a batch of functions. |
 
@@ -3873,7 +3873,7 @@ rebrew binary imports mark --dry-run
 
 `rebrew binary extract list [OPTIONS]`
 
-List un-reversed candidates.
+List unreversed candidates.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5177,7 +5177,7 @@ mtimes untouched.
 
 ### `rebrew build warm-sessions`
 
-`rebrew build warm-sessions [OPTIONS] COMMAND...`
+`rebrew build warm-sessions [OPTIONS] COMMAND…`
 
 Run a build command whose `rebrew build driver` runs reuse warm `unshare`
 sandboxes: each boots its Wine session once, then runs one tool at a time.

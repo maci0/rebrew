@@ -5,7 +5,7 @@ already-reversed VAs from the project's src directory, and lets you
 list/extract/batch the remaining candidates.
 
 Usage:
-    rebrew binary extract list                # List un-reversed candidates
+    rebrew binary extract list                # List unreversed candidates
     rebrew binary extract show 0x10001860     # Extract + disasm one VA
     rebrew binary extract batch 20            # Extract first 20 smallest
     rebrew binary extract batch 20 --start 10 # Offset into sorted list
@@ -395,7 +395,7 @@ def list_candidates(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """List un-reversed candidates."""
+    """List unreversed candidates."""
     selected = select_output_fields(fields, ("va", "size", "name"), json_mode=json_output)
     offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     _cfg, candidates, _exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)

@@ -71,6 +71,20 @@ class TestRenderHelp:
         block = text.partition("Examples\n")[2]
         assert re.sub(r"\s*\\\n\s*", " ", block).strip() == command
 
+    def test_help_text_reads_as_plain_words(self) -> None:
+        abbreviated = option_row(["--flags"], text="Compiler flags, e.g. /O2 /Gd.")
+        assert abbreviated.text == "Compiler flags, e.g. /O2 /Gd"
+        two = option_row(["--dir"], text="Only this directory (e.g. GAME). Requires --all")
+        assert two.text.endswith("Requires --all.")
+        quoted = option_row(["--clean"], text="Refused with `--module`")
+        assert quoted.text == "Refused with --module"
+
+    def test_tags_name_the_requirement_and_group_the_digits(self) -> None:
+        row = option_row(["--max"], meta="int", text="Bytes (required)", default="268435456")
+        assert row.text == "Bytes"
+        assert row.tags == ("required", "default: 268,435,456")
+        assert option_row(["--port"], meta="int", default="8000").tags == ("default: 8000",)
+
     def test_common_exit_codes_are_one_line_and_own_codes_a_list(self) -> None:
         common = render_help(_page(f"[dim]{EXIT_CODES_LINE}.[/dim]"), 200, color=False)
         assert common.splitlines()[-1].startswith("Exit codes: 0 success; 1 mismatch")

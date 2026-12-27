@@ -1272,9 +1272,7 @@ _EPILOG = (
     "[bold]Output formats:[/bold]\n\n"
     "  mermaid  Mermaid flowchart (default; paste into docs)\n\n"
     "  dot  Graphviz DOT (pipe to 'dot -Tpng')\n\n"
-    "  summary  Text breakdown by component\n\n"
-    "[bold]Dispatch edges:[/bold]\n\n"
-    "  --include-dispatch adds a node per dispatch table and a dashed edge to each function it points to. --min-table-len and --max-pointer-stride select the tables, as in rebrew data dispatch."
+    "  summary  Text breakdown by component"
 )
 
 app = typer.Typer(

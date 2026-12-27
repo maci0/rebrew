@@ -952,7 +952,7 @@ def _host_run(spec: ToolchainSpec, mode: str, args: list[str]) -> int:
 
 def driver_main(
     mode: ToolMode = typer.Argument(
-        ..., metavar="MODE", help="Tool to invoke: cl, link, lib, or rc"
+        ..., metavar="mode", help="Tool to invoke: cl, link, lib, or rc"
     ),
     args: list[str] = typer.Argument(None, help="Tool arguments (place flags after --)"),
 ) -> None:
@@ -1031,7 +1031,7 @@ def driver_main(
 
 def warm_sessions_main(
     command: list[str] = typer.Argument(
-        ..., metavar="COMMAND...", help="Build command to run (place it after --)"
+        ..., metavar="command", help="Build command to run (place it after --)"
     ),
     workers: int | None = typer.Option(
         None,

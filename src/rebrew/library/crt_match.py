@@ -765,7 +765,7 @@ _EPILOG = (
     "  rebrew library crt-match --fix-source --all\n\n"
     "  rebrew library crt-match --index  # Show CRT source index\n\n"
     "  rebrew library crt-match --index --offset 20 --limit 10 --json\n\n"
-    "  rebrew library crt-match --json  # JSON output"
+    "  rebrew library crt-match --all --json"
 )
 
 app = typer.Typer(

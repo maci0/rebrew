@@ -48,12 +48,12 @@ class ResidueError(RebrewError, ValueError):
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  # Measure residue against the baseline\n"
+    "  # Compare with the reference\n"
     "  rebrew build residue build/game.exe\n\n"
-    "  # Record today's bytes as baseline\n"
+    "  # Save the counts as a baseline\n"
     "  rebrew build residue build/game.exe --new-baseline baseline.json\n\n"
-    "  # Compare against a file\n"
-    "  rebrew build residue build/game.exe --baseline old.json --json\n"
+    "  # Also print what changed since the baseline\n"
+    "  rebrew build residue build/game.exe --baseline baseline.json --json\n"
 )
 
 app = typer.Typer(

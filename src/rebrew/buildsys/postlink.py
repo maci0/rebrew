@@ -992,13 +992,12 @@ def _raw_link_owner(target: Path) -> str | None:
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  # Normalize the built layout\n"
-    "  out=build/normalized.exe\n"
-    '  rebrew build postlink build/game.exe ref/game.exe --output "$out"\n\n'
+    "  # Write the fixed copy to another file\n"
+    "  rebrew build postlink build/game.exe original/game.exe -o build/fixed.exe\n\n"
     "  # Report the fixes, apply none\n"
     "  rebrew build postlink build/game.exe original/game.exe --dry-run\n\n"
     "  # Run only these fixers\n"
-    "  rebrew build postlink built.exe original.exe --fix imports,pe-metadata\n"
+    "  rebrew build postlink build/game.exe original/game.exe --fix imports,data\n"
 )
 
 

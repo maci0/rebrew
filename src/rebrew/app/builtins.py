@@ -854,10 +854,7 @@ def _domain_app(name: str, *, base: typer.Typer | None = None) -> typer.Typer:
             else typer.Typer(
                 help=guidance[0],
                 rich_markup_mode="rich",
-                epilog=(
-                    f"[bold]Examples:[/bold]\n\n  {guidance[1]}\n\n"
-                    f"Use rebrew {name} <operation> --help for inputs and examples."
-                ),
+                epilog=f"[bold]Examples:[/bold]\n\n  {guidance[1]}",
             )
         )
         ctx = Context()

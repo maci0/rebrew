@@ -33,6 +33,8 @@
 - **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied"), and every warning prints an error as `error:` does. A warning about a signature file had the capital, others had "[Errno 2]".
 - **Changed:** The command to run next stands after "Next:" in `status`, `todo` and `verify`, as in `intake` and `target add`.
 - **Fix:** `status` explains RELOC only when a function has that status.
+- **Changed:** Help pages print commands without backticks, large defaults with thousands separators and every positional name in lower case (`{mode}`, `[unit]...`). `prove --help` no longer prints the install command of angr, whose address broke across two lines; `prove` prints it when angr is missing.
+- **Fix:** Examples of `todo`, `build residue`, `build postlink` and `verify` say what the command does, and `layout apply` names one default for `--jobs`.
 - **Changed:** The text of a preview opens with "Dry run: nothing was written" where it printed `dry_run: true`, and a real run no longer prints the field. `--json` keeps it.
 - **Fix:** `target add` quotes the target in its next command only when the shell needs it, and `metadata backup` says why the source tree must be copied.
 - **Fix:** A failed connection to Ghidra reads "cannot open an MCP session: …".

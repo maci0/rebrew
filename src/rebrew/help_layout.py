@@ -80,13 +80,15 @@ _Token = tuple[str, str]  # (word, style): style is "", "bold" or "gray"
 
 _MARKUP_TAG = re.compile(r"(?<!\\)\[/?(?:bold|dim|italic)\]")
 _DEFAULT_NOTE = re.compile(r"\s*[(\[]default:? ([^()\[\]]*)[)\]]")
+_REQUIRED_NOTE = " (required)"
+_SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)\. ")
 _RANGE = re.compile(r"^(?:(-?\d+)<=?)?x(?:([<>])=?(-?\d+))?$")
 _EXAMPLE_START = ("rebrew ", "# ", "execute_process(")
 
 
 def strip_markup(text: str) -> str:
-    """Drop the weight tags help strings carry and unescape ``\\[``."""
-    return _MARKUP_TAG.sub("", text).replace("\\[", "[").replace("``", "`")
+    """Drop the weight tags and code quotes help strings carry and unescape ``\\[``."""
+    return _MARKUP_TAG.sub("", text).replace("\\[", "[").replace("`", "")
 
 
 def help_width() -> int:
@@ -132,7 +134,7 @@ def _gray() -> str:
 def _sentence(text: str) -> str:
     """One closing rule: a single sentence takes no period, several do."""
     text = " ".join(text.split())
-    if ". " in text:
+    if _SENTENCE_END.search(text):
         return text if text.endswith((".", ":", ")")) else f"{text}."
     return text.removesuffix(".")
 
@@ -205,6 +207,10 @@ def _text_and_tags(
     if (note := _DEFAULT_NOTE.search(text)) and not default:
         default = note[1]
         text = text[: note.start()] + text[note.end() :]
+    if text.endswith(_REQUIRED_NOTE):
+        text, required = text.removesuffix(_REQUIRED_NOTE), True
+    if default.isdecimal() and len(default) > 4:
+        default = f"{int(default):,}"
     tags = []
     if required:
         tags.append("required")

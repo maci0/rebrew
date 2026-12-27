@@ -472,11 +472,11 @@ def solve_cmd(
         "  rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run\n\n"
         "  rebrew layout apply --all-units --units units.tsv --json\n\n"
         "A unit in which a function that matched would not match any more is left out, and the "
-        "exit code is 1. The build lists under mentions still need the new files."
+        "exit code is 1. The output names the build lists that still list a removed file."
     ),
 )
 def apply_cmd(
-    units: list[str] | None = typer.Argument(None, metavar="UNIT...", help="Units of the plan"),
+    units: list[str] | None = typer.Argument(None, metavar="unit", help="Units of the plan"),
     all_units: bool = typer.Option(False, "--all-units", help="Every unit with a source file"),
     table: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
     pins: Path | None = typer.Option(None, "--pins", help=_PINS_HELP),
@@ -484,7 +484,7 @@ def apply_cmd(
     allow_lost: bool = typer.Option(
         False, "--allow-lost", help="Write the change although functions lose their match"
     ),
-    jobs: int = typer.Option(0, "--jobs", "-j", min=0, help=JOBS_HELP),
+    jobs: int = typer.Option(0, "--jobs", "-j", min=0, show_default=False, help=JOBS_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

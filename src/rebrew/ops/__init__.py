@@ -1001,7 +1001,7 @@ SERVE_DRAIN_SECONDS = 30.0
 )
 def serve_command(
     port: int = typer.Option(..., "--port", help="TCP port; 0 picks a free one", min=0, max=65535),
-    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind (loopback by default)"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind"),
     filestore: Path | None = typer.Option(
         None, "--filestore", envvar="REBREW_OPS_FILESTORE", help=_FILESTORE_HELP
     ),

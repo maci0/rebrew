@@ -804,17 +804,17 @@ def sync_twins_main(
         int,
         typer.Option("--min-size", help="Minimum function byte size to consider.", min=4),
     ] = 12,
-    json_output: Annotated[
+    apply: Annotated[
         bool,
-        typer.Option("--json", help="Output results as JSON"),
+        typer.Option("--apply", help="Write twin matches into destination rebrew-functions.toml."),
     ] = False,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Preview changes without writing"),
     ] = False,
-    apply: Annotated[
+    json_output: Annotated[
         bool,
-        typer.Option("--apply", help="Write twin matches into destination rebrew-functions.toml."),
+        typer.Option("--json", help="Output results as JSON"),
     ] = False,
 ) -> None:
     """Find functions with the same code in two targets of this project."""
@@ -954,17 +954,17 @@ def sig_scan_main(
         list[Path],
         typer.Option("--pack", "-p", help="JSON signature pack file from sig-build (repeatable)."),
     ],
-    json_output: Annotated[
+    apply: Annotated[
         bool,
-        typer.Option("--json", help="Output results as JSON"),
+        typer.Option("--apply", help="Tag matched LIBRARY VAs in rebrew-functions.toml."),
     ] = False,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Preview changes without writing"),
     ] = False,
-    apply: Annotated[
+    json_output: Annotated[
         bool,
-        typer.Option("--apply", help="Tag matched LIBRARY VAs in rebrew-functions.toml."),
+        typer.Option("--json", help="Output results as JSON"),
     ] = False,
     target: str | None = TargetOption,
 ) -> None:

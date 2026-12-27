@@ -805,20 +805,20 @@ def main(
             min=1,
         ),
     ] = 8,
-    json_output: Annotated[
-        bool,
-        typer.Option("--json", help="Output results as JSON"),
-    ] = False,
-    dry_run: Annotated[
-        bool,
-        typer.Option("--dry-run", help="Preview changes without writing"),
-    ] = False,
     apply: Annotated[
         bool,
         typer.Option(
             "--apply",
             help="Write verified LIBRARY matches into rebrew-functions.toml without clobbering existing entries.",
         ),
+    ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Preview changes without writing"),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output results as JSON"),
     ] = False,
     target: str | None = TargetOption,
     verbose: Annotated[
