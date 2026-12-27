@@ -2717,11 +2717,13 @@ class TestPinnedImageExecution:
         from rebrew.compiler.compile import precompile_batch
 
         def edit(header: Path) -> None:
-            header.write_text("new header\n", encoding="utf-8")
+            # Runs once for the cache key and once while staging. Each run
+            # changes the size: two equal writes can share one clock tick.
+            header.write_text(header.read_text() + "new\n", encoding="utf-8")
 
         header, cfg, entries = self._batch_staging_case(tmp_path, monkeypatch, edit)
         assert precompile_batch(cfg, entries, cache=_RejectingCache()) == {}
-        assert header.read_text() == "new header\n"
+        assert header.read_text() == "old\nnew\nnew\n"
 
     def test_batch_discards_ctime_only_change_during_staging(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
