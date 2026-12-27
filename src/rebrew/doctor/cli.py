@@ -10,12 +10,12 @@ _EPILOG = (
     "  rebrew doctor\n\n"
     "  rebrew doctor --target mygame\n\n"
     "  rebrew doctor --json\n\n"
-    "[dim]Checks project configuration, target binary/architecture, toolchain and runner, include/library paths, function inventory, source directories, and metadata files. Doctor also checks source anchors against stored function identities. Use rebrew lint for the full corpus audit.[/dim]\n\n"
+    "rebrew lint checks the sources.\n\n"
     "Exit codes: 0 checks pass; 2 failed prerequisites or configuration; 130 interrupted; 141 output pipe closed.\n\n"
 )
 
 app = typer.Typer(
-    help="Diagnostic checks for rebrew project health.",
+    help="Check the project, its toolchain and its tools, with a fix for each problem.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )

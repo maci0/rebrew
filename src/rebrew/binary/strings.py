@@ -129,11 +129,10 @@ def collect_strings(
             # Lead with the stable phrase so narrow consoles cannot wrap it apart
             # (CliRunner uses COLUMNS≈80).
             console.print(
-                f"[yellow]nothing to scan: no data sections (.rdata/.data/.rodata) "
-                f"in {untrusted_ident(binary)}.[/]"
+                f"Nothing to scan: {untrusted_ident(binary)} has no .rdata, .data or .rodata section."
             )
         else:
-            console.print(f"[yellow]No strings found in {untrusted_ident(binary)}.[/]")
+            console.print(f"No strings found in {untrusted_ident(binary)}.")
 
     return {
         "binary": str(binary),
@@ -170,8 +169,8 @@ app = typer.Typer(
         "  # Longer strings, one section\n"
         "  rebrew binary strings --min-len 8 --section .rdata\n\n"
         "  rebrew binary strings --xref  # Show code that references each string\n\n"
-        "  rebrew binary strings --json  # Machine-readable string list to stdout\n\n"
-        "[dim]Human output goes to stderr, so `rebrew binary strings --json | jq` is the scriptable form.[/dim]"
+        "  rebrew binary strings --json\n\n"
+        "[dim]The table goes to stderr. Use --json in scripts.[/dim]"
     ),
 )
 
@@ -244,10 +243,8 @@ def main(
     if payload["count"] == 0:
         return
 
-    table = TerminalTable(
-        title=f"Strings in {untrusted_ident(binary.name)}", show_header=True, header_style="bold"
-    )
-    table.add_column("VA", justify="right", style="cyan")
+    table = TerminalTable(title=f"Strings in {untrusted_ident(binary.name)}")
+    table.add_column("VA", justify="right")
     table.add_column("Section")
     table.add_column("Kind")
     table.add_column("Size", justify="right")

@@ -378,8 +378,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "ENCODING-ONLY (same instructions, different opcode bytes)",
             (
                 "Every differing byte is the same instruction re-encoded with "
-                "a different opcode form; semantically identical, but NOT "
-                "byte-identical. Byte-identity needs the original compiler "
+                "a different opcode form; the meaning is the same, the "
+                "bytes are not. Byte-identity needs the original compiler "
                 "version's encodings, or 'rebrew prove' for PROVEN "
                 "equivalence."
             ),
@@ -536,7 +536,7 @@ def catalog_markdown() -> str:
 def blocker_text(result: dict[str, Any]) -> str:
     """The BLOCKER metadata text for a non-MATCH verdict.
 
-    ``NEAR_MATCHING — <verdict>: <suggestion>`` — with the top GA mutation
+    ``NEAR_MATCHING: <verdict>: <suggestion>`` — with the top GA mutation
     operators inserted between them when present: the mutations are the
     first steps to try, so they outrank the rest of the suggestion
     when the 200-char budget runs out (the full suggestion stays visible in
@@ -545,9 +545,9 @@ def blocker_text(result: dict[str, Any]) -> str:
     verdict = result.get("verdict", "")
     suggestion = result.get("suggestion", "")
     mutations = result.get("mutations") or []
-    text = f"NEAR_MATCHING — {verdict}"
+    text = f"NEAR_MATCHING: {verdict}"
     if mutations:
-        text += " — try: " + ", ".join(mutations[:5])
+        text += "; try: " + ", ".join(mutations[:5])
     if suggestion:
         if len(text) + len(suggestion) + 2 <= 200:
             text += f": {suggestion}"

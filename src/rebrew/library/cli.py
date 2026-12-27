@@ -190,14 +190,9 @@ def bind_source_cmd(
         str | None, typer.Option("--expected-digest", help=EXPECTED_DIGEST_HELP)
     ] = None,
 ) -> None:
-    """Bind an identified library function to a source file we compile ourselves.
+    """Bind an identified library function to a source file in the project.
 
-    The C source must contain one complete definition with the requested C
-    object symbol. If raw parsing cannot identify it, the local target compiler
-    can resolve preprocessor-dependent definitions. A retired
-    row is replaced through binding history. Active FUNCTION or STUB claims
-    need a reviewed rebind first. The preview digest pins source, binary and
-    metadata; it does not establish object selection or a native byte match.
+    The file must hold one complete definition of the symbol. A retired row moves to the binding history. A row with an active FUNCTION or STUB claim is refused: use rebrew source binding rebind first.
     """
     import json
 
@@ -439,14 +434,14 @@ def _resolve_root(dir_arg: str | None) -> Path:
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library show --json\n\n"
-        "Overrides are resolved per function, nearest library configuration, then project defaults."
+        "A function's own settings win, then the nearest rebrew-libraries.toml, then the project defaults."
     ),
 )
 def show_cmd(
     directory: str = typer.Argument(".", help="Library directory (walk-up from here)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Show the effective library override for a directory (nearest rebrew-libraries.toml walking up toward the project root)."""
+    """Show the library settings that apply to a directory."""
     # Stop at the enclosing project root, as the compile paths (root=cfg.root) do.
     ovr = find_library_override(directory, root=walk_up_to_root(Path(directory)))
     if ovr is None:
@@ -454,7 +449,7 @@ def show_cmd(
         if json_output:
             json_print({"found": False, "directory": str(Path(directory).resolve())})
         else:
-            console.print(f"[yellow]{msg}[/yellow]")
+            console.print(f"{msg[0].upper()}{msg[1:]}.")
         return
     data: dict[str, Any] = {
         "found": True,
@@ -482,7 +477,7 @@ def show_cmd(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library list --json\n\n"
         "  rebrew library list --json --limit 50 --offset 100 --fields file,toolchain\n\n"
-        "Overrides are resolved per function, nearest library configuration, then project defaults."
+        "A function's own settings win, then the nearest rebrew-libraries.toml, then the project defaults."
     ),
 )
 def list_cmd(
@@ -492,7 +487,7 @@ def list_cmd(
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """List every rebrew-libraries.toml under root (all library overrides)."""
+    """List every rebrew-libraries.toml in the project."""
     available_fields = ("cflags", "file", "library", "presets", "toolchain")
     selected = select_output_fields(fields, available_fields, json_mode=json_output) or None
     offset = require_non_negative(offset, "--offset", json_mode=json_output)
@@ -531,7 +526,8 @@ def list_cmd(
         )
         return
     if not found:
-        console.print(f"[yellow]no {LIBRARY_METADATA_FILE} found under {base}[/yellow]")
+        console.print(f"No {LIBRARY_METADATA_FILE} under {base}.")
+        console.print("hint: 'rebrew library set DIRECTORY --library NAME' writes one.")
         return
     print_truncated_if(truncated, len(page), len(found), offset, limit)
     for lib in page:
@@ -557,7 +553,7 @@ def _library_payload(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library set --dry-run --json\n\n"
-        "Overrides are resolved per function, nearest library configuration, then project defaults."
+        "A function's own settings win, then the nearest rebrew-libraries.toml, then the project defaults."
     ),
 )
 def set_cmd(
@@ -577,11 +573,9 @@ def set_cmd(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Declare (or update) the per-library toolchain/flags override.
+    """Set the toolchain and flags of the library in a directory.
 
-    Writes rebrew-libraries.toml at directory.  Explicit --toolchain /
-    --cflags always win; a --preset fills the fields rebrew knows for a
-    shipped library (e.g. the MSVC CRT).
+    The settings go to rebrew-libraries.toml there. --toolchain and --cflags win over --preset, which fills in the settings of a shipped library such as the MSVC C runtime.
     """
     target = _resolve_root(directory)
     if not target.is_dir():
@@ -602,10 +596,10 @@ def set_cmd(
             f"(known: {sorted(all_library_presets())}); no toolchain or cflags will be filled in"
         )
     if toolchain is not None:
-        from rebrew.compiler.toolchain import TOOLCHAINS
+        from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
 
         if toolchain not in TOOLCHAINS:
-            msg = f"unknown toolchain {toolchain!r} (known: {sorted(TOOLCHAINS)})"
+            msg = unknown_toolchain(toolchain)
             error_exit(msg, json_mode=json_output)
     path = target / LIBRARY_METADATA_FILE
     doc_library = library if library is not None else preset
@@ -630,7 +624,7 @@ def set_cmd(
             payload["dry_run"] = True
             json_print(payload)
         else:
-            console.print(f"[yellow]would write {path}[/yellow]")
+            console.print(f"Dry run: would write {path}")
         return
     with metadata_write_lock(target, LIBRARY_METADATA_FILE):
         doc, payload = prepare()
@@ -639,7 +633,7 @@ def set_cmd(
     if json_output:
         json_print(payload)
     else:
-        console.print(f"[green]wrote {path}[/green]")
+        console.print(f"Wrote {path}")
         if payload["presets"]:
             console.print(
                 f"  preset {payload['presets'][0]}: toolchain={payload['toolchain']} cflags={payload['cflags']}"
@@ -651,7 +645,7 @@ def set_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library remove --dry-run --json\n\n"
-        "Overrides are resolved per function, nearest library configuration, then project defaults."
+        "A function's own settings win, then the nearest rebrew-libraries.toml, then the project defaults."
     ),
 )
 def rm_cmd(
@@ -669,13 +663,13 @@ def rm_cmd(
         if json_output:
             json_print({"removed": False, "changed": False, "file": str(path)})
         else:
-            console.print(f"[yellow]{msg}[/yellow]")
+            console.print(f"{msg[0].upper()}{msg[1:]}.")
         return
     if dry_run:
         if json_output:
             json_print({"removed": False, "changed": True, "file": str(path), "dry_run": True})
         else:
-            console.print(f"[yellow]would remove {path}[/yellow]")
+            console.print(f"Dry run: would remove {path}")
         return
     # Unlink under the same lock `set` writes under, so a removal cannot
     # interleave with a concurrent `rebrew library set` on the same file.
@@ -685,7 +679,7 @@ def rm_cmd(
     if json_output:
         json_print({"removed": True, "changed": True, "file": str(path)})
     else:
-        console.print(f"[green]removed {path}[/green]")
+        console.print(f"Removed {path}")
 
 
 def _safe_library_name(symbol: str) -> str:
@@ -778,27 +772,11 @@ def adopt_cmd(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Record a unique stock-archive match, with or without a prior claim.
+    """Record that a function comes from a stock library archive.
 
-    The match must be unique against the archives the target links; the row then
-    becomes kind LIBRARY with the archive family's declaration header and the
-    native symbol. A prior row (FUNCTION/STUB claim, a LIBRARY row naming another
-    symbol or header, retired binding, or an address-only row with its verdict)
-    goes to binding_history; a LIBRARY row already holding the match is a replay
-    and reports ``already_present`` without writing.
-    Without a row under the target's module, a row keyed by the archive family is
-    corrected instead of adding a second identity; a VA with no row at all gets
-    the LIBRARY row directly, sized from the discovery inventory. The preview
-    digest, which covers that extent, guards the write. Vendored-object matches
-    are refused: bind their source with ``rebrew library bind-source``.
+    Exactly one linked archive must match. The function becomes kind LIBRARY with the native symbol, and an earlier claim moves to binding_history. A function in a vendored object is refused: use rebrew library bind-source.
 
-    ``--section`` covers linker-supplied code that no public symbol starts,
-    such as ``.text$x`` exception-unwind funclets or a section's bytes before
-    its first symbol. The extent must be whole code sections of one archive,
-    each equal outside its relocations, separated only by alignment fill; the
-    last may continue past the extent. The row's symbol and name are the
-    synthesized ``<family>_sections_<va>``; ``library_sections`` names each
-    member and section number.
+    --section covers linker code without a public symbol, such as exception unwind code. It must be whole code sections of one archive.
     """
     import json as json_mod
 

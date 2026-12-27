@@ -27,6 +27,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    counted,
     is_racy_stat,
     parse_int_literal,
     preset_module_key,
@@ -585,7 +586,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
                         f"{count} {reason}" for reason, count in sorted(dropped.items())
                     )
                     warnings.warn(
-                        f"{file_path}: dropped {sum(dropped.values())} invalid function name(s) ({summary})",
+                        f"{file_path}: dropped {counted(sum(dropped.values()), 'invalid function name')} ({summary})",
                         UserWarning,
                         stacklevel=2,
                     )

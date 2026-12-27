@@ -2601,7 +2601,7 @@ class TestW029RedundantCflags:
 
     def test_passed_never_exceeds_total(self, tmp_path: Path) -> None:
         """The synthetic W029 entries carry no file: counting them as passed
-        printed 'Checked 1 files: 2 passed' and a JSON passed > total."""
+        printed 'Checked 1 file: 2 passed' and a JSON passed > total."""
         import json as json_mod
         from unittest.mock import patch
 
@@ -3027,7 +3027,7 @@ class TestMultiExtensionFileFilter:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, [str(f)])
         assert "Checked 0 files" not in result.output
-        assert "Checked 1 files" in result.output
+        assert "Checked 1 file" in result.output
 
     def test_explicit_wrong_extension_file_refuses_empty_verdict(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3070,7 +3070,7 @@ class TestMultiExtensionFileFilter:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, [str(good), str(bad)])
         assert result.exit_code == 2, result.output
-        assert "Checked 1 files" not in result.output
+        assert "Checked 1 file" not in result.output
 
 
 class TestCommentInteriorIsNotCode:

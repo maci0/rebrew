@@ -6,6 +6,8 @@ helpers that extend the packaged tables from the toolchain registry.  init.py
 keeps the interactive wizard and the CLI and imports everything here.
 """
 
+import re
+import textwrap
 import threading
 
 DEFAULT_REBREW_TOML = """# rebrew project configuration
@@ -48,12 +50,12 @@ source_ext = ".c"                      # source file extension (.c, .cpp, etc.)
 module = "{module}"                  # metadata module (optional /* ADDRESS: SERVER 0x... */)
 # ignored_symbols = []              # symbols to skip (ASM builtins etc.)
 
-# Per-target cflags presets — keyed by module name, under the target's
+# Per-target cflags presets, keyed by module name, under the target's
 # [compiler] sub-table (a bare [targets."…".cflags_presets] is misplaced).
 # [targets."{target_name}".compiler.cflags_presets]
 # GAME = "/O2 /Gd"
 
-# Per-target compiler override (optional — falls back to global [compiler]).
+# Per-target compiler override (optional; falls back to global [compiler]).
 # This is where a second toolchain goes: one [targets."…".compiler] table per
 # target, not a [compiler.profiles.*] table, which the loader rejects as an
 # unrecognized key.  Windows/DOS toolchains run ONLY through their docker
@@ -62,7 +64,7 @@ module = "{module}"                  # metadata module (optional /* ADDRESS: SER
 # profile = "msvc-6.0-sp6"
 
 # ---------------------------------------------------------------------------
-# Global compiler settings — shared across all targets
+# Global compiler settings, shared across all targets
 # ---------------------------------------------------------------------------
 
 [compiler]
@@ -85,9 +87,9 @@ GAME = "{cflags}"
 # [llm]
 # endpoint = "https://api.example.com/v1"
 # model = "gpt-4o-mini-2024-07-18"
-# api_key = ""   # leave empty — set REBREW_LLM_API_KEY instead
+# api_key = ""   # leave empty; set REBREW_LLM_API_KEY instead
 
-# Per-directory overrides — rebrew-libraries.toml at a library root can
+# Per-directory overrides: rebrew-libraries.toml at a library root can
 # declare toolchain + flags for a whole subtree; per-function TOOLCHAIN/CFLAGS
 # metadata wins.  See the rebrew repo's docs/TOOLCHAIN.md.
 
@@ -653,30 +655,107 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     return {name: dict(entry) for name, entry in _profile_defaults_cached().items()}
 
 
-def profile_hint(answer: str) -> str:
+#: The arch the toolchain manifest names for each detected binary arch.
+_MANIFEST_ARCHES = {
+    "x86_16": "x86_16",
+    "x86_32": "x86",
+    "x86_64": "x86_64",
+    "arm32": "arm",
+    "arm64": "aarch64",
+    "mips32": "mips",
+    "mips64": "mips",
+    "ppc32": "powerpc",
+    "sh2": "sh2",
+}
+#: The binary formats of each manifest platform that does not link ELF.
+_PLATFORM_FORMATS = {
+    "macos": ("macho",),
+    "msdos": ("mz", "ne"),
+    "win16": ("mz", "ne"),
+    "win32": ("pe",),
+    "x360": ("pe",),
+}
+
+
+def profiles_for_binary(binary_format: str, arch: str) -> list[str]:
+    """Offered profiles that build *arch* code for a *binary_format* binary.
+
+    The target comes from the vendored toolchain manifest: the format in
+    :func:`profile_defaults` is a placeholder for most profiles. A plugin
+    toolchain has no manifest row, so only its bitness is checked.
+    """
+    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.compiler.toolchain_data import manifest_entry
+
+    fitting = []
+    for name in sorted(_profile_defaults_cached()):
+        if withdrawn_profile_reason(name):
+            continue
+        entry = manifest_entry(name)
+        if entry is None:
+            spec = TOOLCHAINS.get(name)
+            fits = spec is not None and (spec.bits == 16) == (arch == "x86_16")
+        else:
+            formats = _PLATFORM_FORMATS.get(entry["platform"], ("elf",))
+            fits = entry["arch"] == _MANIFEST_ARCHES.get(arch) and binary_format in formats
+        if fits:
+            fitting.append(name)
+    return fitting
+
+
+def _version_order(name: str) -> list[tuple[int, str]]:
+    """Sort key that puts ``msvc-6.0`` before ``msvc-10.0``."""
+    return [(int(part), "") if part.isdigit() else (-1, part) for part in re.split(r"(\d+)", name)]
+
+
+def profile_families_text(
+    names: list[str], *, limit: int | None = None, width: int | None = None
+) -> str:
+    """One indented entry per compiler family in *names*, at most *limit* names each.
+
+    *width* wraps an entry with its later lines set in further.
+    """
+    groups: dict[str, list[str]] = {}
+    for name in sorted(names, key=_version_order):
+        groups.setdefault(name.split("-", 1)[0], []).append(name)
+    lines = []
+    for family, members in sorted(groups.items()):
+        shown = members if limit is None else members[:limit]
+        more = len(members) - len(shown)
+        line = f"  {family}: " + ", ".join(shown) + (f" and {more} more" if more else "")
+        lines += _wrapped(line, width, indent=4)
+    return "\n".join(lines)
+
+
+def _wrapped(line: str, width: int | None, *, indent: int = 0) -> list[str]:
+    if width is None:
+        return [line]
+    # A profile name has hyphens but must stay whole to be typed back.
+    return textwrap.wrap(
+        line, width, subsequent_indent=" " * indent, break_on_hyphens=False, break_long_words=False
+    )
+
+
+def profile_hint(answer: str, *, names: list[str] | None = None, width: int | None = None) -> str:
     """Profiles to try after an unknown compiler-profile answer.
 
     A prefix (``gcc``, ``msvc-6``) lists that family. A near miss
     (``msvc6``) lists the closest names. Anything else lists every
-    profile, grouped by family, so the next attempt is not a guess.
+    profile, grouped by family, so the next attempt is not a guess. *names*
+    limits all three to the profiles that can build the binary.
     """
     import difflib
 
-    names = sorted(_profile_defaults_cached())
+    names = sorted(names or _profile_defaults_cached())
     typed = answer.strip().lower()
     prefix = [name for name in names if typed and name.startswith(typed)]
     if prefix:
-        return "Matching profiles: " + ", ".join(prefix) + "."
+        prefix.sort(key=_version_order)
+        return "\n".join(_wrapped("Matching profiles: " + ", ".join(prefix) + ".", width))
     close = difflib.get_close_matches(typed, names, n=8, cutoff=0.5)
     if close:
-        return "Closest profiles: " + ", ".join(close) + "."
-    groups: dict[str, list[str]] = {}
-    for name in names:
-        groups.setdefault(name.split("-", 1)[0], []).append(name)
-    lines = ["Known profiles:"]
-    for family in sorted(groups):
-        lines.append(f"  {family}: " + ", ".join(groups[family]))
-    return "\n".join(lines)
+        return "\n".join(_wrapped("Closest profiles: " + ", ".join(close) + ".", width))
+    return "Known profiles:\n" + profile_families_text(names, width=width)
 
 
 MSVC_CONSTRAINTS = """- **C89 only**: no `for(int i=...)`, declare all variables at block top
@@ -712,7 +791,7 @@ BORLAND_CONSTRAINTS = """- **C89-compatible C**: declare variables at block top;
 - **Options**: use the Borland flag dialect, not MSVC switches or GCC-only options
 - **Execution**: use the pinned Borland toolchain image; no host wine/wibo fallback"""
 
-DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C — there is no C source to write
+DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C; there is no C source to write
 - **Whole-program build**: `rebrew build delphi PROGRAM.DPR` runs DCC inside the Docker image; no host DOSBox fallback
 - **Comparison scope**: `rebrew binary ne-compare` separates exact file/segment agreement from content overlap. Per-function verdicts compare the target span against the same segment and offset in a whole-program build; there is no per-function COFF object
 - **Forms**: `rebrew binary forms` decodes supported Delphi 1 streams and verifies exact re-encoding; event names are evidence, not recovered bodies
@@ -746,8 +825,8 @@ PROFILE_FAMILIES: dict[str, frozenset[str]] = {
     "delphi-1.0": frozenset({"delphi"}),
     "watcom-2.0-win16": frozenset({"watcom"}),
     "watcom-2.0-win32": frozenset({"watcom"}),
-    "mingw-16.2.0": frozenset({"zig", "gcc", "clang", "mingw"}),
-    "mingw-14.2.0": frozenset({"zig", "gcc", "clang", "mingw"}),
+    "mingw-16.2.0": frozenset({"zig", "clang", "mingw"}),
+    "mingw-14.2.0": frozenset({"zig", "clang", "mingw"}),
     "gcc-14.2.0": frozenset({"gcc", "clang", "icc"}),
     "gcc-12.3.0": frozenset({"gcc", "clang", "icc"}),
     "clang-18.1.8": frozenset({"gcc", "clang", "icc"}),
@@ -809,7 +888,6 @@ def profile_families() -> dict[str, frozenset[str]]:
 #: Opposite profile to suggest when the detection contradicts the choice.
 FAMILY_COUNTERPART: dict[str, str] = {
     "zig": "mingw-16.2.0",
-    "gcc": "mingw-16.2.0",
     "clang": "mingw-16.2.0",
     "mingw": "mingw-16.2.0",
     "msvc": "msvc-6.0",

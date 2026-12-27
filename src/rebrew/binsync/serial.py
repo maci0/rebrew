@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 # Pinned to this release's tag, like README's install: an unpinned ``git+``
 # URL resolves the moving default branch.
 _DECLIB_MISSING_MSG = (
-    "declib is required for BinSync state support (the 'binsync' extra).  Install it with:\n"
+    "declib is required for BinSync state support (the 'binsync' extra). Install it with:\n"
     f"  uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v{__version__}'   (or from a checkout: uv sync --extra binsync)"
 )
 

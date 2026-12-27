@@ -14,7 +14,7 @@ lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_fun
 lazy from rebrew.catalog import RegistryEntry
 lazy from rebrew.config import METADATA_FILENAME, ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import preset_module_key, try_parse_int
+lazy from rebrew.utils import agree, byte_size, counted, preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _log = logging.getLogger(__name__)
@@ -834,8 +834,8 @@ def import_size(dst_size: int, src_code: bytes | None) -> int:
 def sizeless_warning(size: int) -> str:
     """Warning attached to a match sized by disassembly, not the registry."""
     return (
-        "warning: no registry size — matched on the disassembly-derived "
-        f"extent ({size}B); pass --va to confirm"
+        "warning: no registry size; matched on the disassembly-derived "
+        f"extent ({byte_size(size)}); pass --va to confirm"
     )
 
 
@@ -1082,7 +1082,9 @@ def same_va_preview_rows(
             continue
         if len(dst_code) != size:
             verdict = "differ"
-            message = f"destination extent is {len(dst_code)}B, source is {size}B"
+            message = (
+                f"destination extent is {byte_size(len(dst_code))}, source is {byte_size(size)}"
+            )
         elif dst_code == src_code:
             verdict = "exact"
             message = "byte-identical at the same VA"
@@ -1097,7 +1099,7 @@ def same_va_preview_rows(
                 verdict = "reloc-equal"
                 message = (
                     "equal after masking linked-image relocation spans "
-                    f"({len(offsets)} offset(s)); base-relocation evidence only, "
+                    f"({counted(len(offsets), 'offset')}); base-relocation evidence only, "
                     "not a compile proof"
                 )
             else:
@@ -1114,7 +1116,7 @@ def same_va_preview_rows(
                     )
                     mismatches += (end - off) - xor.to_bytes(end - off, "little").count(0)
                 verdict = "differ"
-                message = f"{mismatches}/{size} byte(s) differ at the same VA"
+                message = f"{mismatches} of {counted(size, 'byte')} {agree(mismatches, 'differs', 'differ')} at the same VA"
         src_sha256 = hashlib.sha256(src_code).hexdigest()
         dst_sha256 = src_sha256 if verdict == "exact" else hashlib.sha256(dst_code).hexdigest()
         if verdict == "reloc-equal":

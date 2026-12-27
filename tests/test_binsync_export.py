@@ -1622,7 +1622,7 @@ class TestStructLayouts:
         result, outdir = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 0, result.output
         assert not (outdir / "structs" / "Ent.toml").exists()
-        assert "1 struct name(s) have more than one differing definition" in caplog.text
+        assert "1 struct name has more than one differing definition" in caplog.text
         assert ": Ent" in caplog.text
 
     def test_same_definition_with_different_packing_is_ambiguous(

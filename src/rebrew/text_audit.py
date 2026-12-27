@@ -30,7 +30,7 @@ from rebrew.cli import (
     select_output_fields,
 )
 lazy from rebrew.data.layout import built_text_va
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import byte_size, counted, untrusted_ident
 lazy from rebrew.verify.hash import expected_text_function_extents
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Compare built .text VAs against metadata addresses\n"
     "  rebrew build check-text-placement\n\n"
-    "  rebrew build check-text-placement --json  # Machine-readable mismatch list\n\n"
+    "  rebrew build check-text-placement --json\n\n"
     "  # JSON rows limited to symbol and delta\n"
     "  rebrew build check-text-placement --json --fields symbol,delta\n\n"
     "  # Report linked extents shorter than the reference rounding\n"
@@ -312,7 +312,7 @@ def main(
     dll = built if built.is_absolute() else root / built
     if not dll.exists():
         error_exit(
-            f"{dll} not found — build the project first (or pass --built <path>)",
+            f"{dll} not found; build the project first (or pass --built <path>)",
             json_mode=json_output,
         )
     try:
@@ -365,8 +365,8 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"functions: {len(expected)}  found: {n_ok + n_bad}  "
-            f"correct-VA: {n_ok}  misplaced: {n_bad}  missing: {n_missing}"
+            f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
+            f"{n_bad} at another, {n_missing} missing"
         )
         for r in shown:
             if r["status"] == "MISPLACED":
@@ -381,11 +381,11 @@ def main(
         if rounding_report is not None:
             deviations = rounding_report["deviations"]
             console.print(
-                f"extent deviations: {len(deviations)}"
+                f"{counted(len(deviations), 'extent deviation')}"
                 + (
                     f", earliest {untrusted_ident(deviations[0]['symbol'])} "
-                    f"{deviations[0]['linked_extent']}B vs padded "
-                    f"{deviations[0]['reference_padded']}B "
+                    f"{byte_size(deviations[0]['linked_extent'])} vs padded "
+                    f"{byte_size(deviations[0]['reference_padded'])} "
                     f"({deviations[0]['deviation']:+#x}); "
                     f"{rounding_report['following_shifted']} later functions share that offset"
                     if deviations
@@ -394,8 +394,8 @@ def main(
             )
             for r in deviations[:limit]:
                 console.print(
-                    f"  {untrusted_ident(r['symbol']):32} extent {r['linked_extent']:5}B  "
-                    f"padded {r['reference_padded']:5}B  d {r['deviation']:+#x}  "
+                    f"  {untrusted_ident(r['symbol']):32} extent {byte_size(r['linked_extent']):>8}  "
+                    f"padded {byte_size(r['reference_padded']):>8}  d {r['deviation']:+#x}  "
                     f"later {r['following_shifted']}"
                 )
     if n_bad or n_missing:

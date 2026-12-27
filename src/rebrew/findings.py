@@ -21,6 +21,7 @@ from rebrew.cli import (
     require_root,
     select_output_fields,
 )
+lazy from rebrew.utils import counted
 
 app = typer.Typer(
     help="Find prior documented findings mentioning a native address or address range.",
@@ -228,7 +229,7 @@ def main(
             }
         )
         return
-    console.print(f"{total} documented mention(s)", markup=False)
+    console.print(f"{counted(total, 'documented mention')}", markup=False)
     print_truncated_if(truncated, len(hits), total, offset_val, limit_val)
     for hit in hits:
         console.print(f"{hit['doc']}:{hit['line']} [{hit['section']}]", markup=False)

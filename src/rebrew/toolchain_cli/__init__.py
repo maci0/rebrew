@@ -28,6 +28,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     page_truncated,
     print_truncated_if,
     require_config,
@@ -40,6 +41,7 @@ lazy from rebrew.compiler.toolchain import (
     list_toolchains,
     pull_toolchain,
 )
+lazy from rebrew.present import field_list
 lazy from rebrew.toolchain_cli import smoke, updates, vendor
 lazy from rebrew.toolchain_cli.smoke import (
     docker_build as docker_build,
@@ -56,6 +58,7 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_bytes,
     container_runtime,
+    counted,
     file_lock,
     remove_tree,
     run_process_group,
@@ -81,7 +84,7 @@ app = typer.Typer(
         "  rebrew toolchain detect original/game.exe\n\n"
         "  rebrew toolchain pull msvc-6.0\n\n"
         "  rebrew toolchain build msvc-6.0\n\n"
-        "[dim]Shipped profiles use compiler images. Docker is the default local runtime. Configure Podman or a remote compile service as needed. pull downloads an image; build uses the sibling recompile-toolchains checkout (or REBREW_TOOLCHAINS_DIR). vendor assembles compiler files for image builds. Local image-backed compilation requires the image on this host. Remote compilation uses the service's image.[/dim]\n\n"
+        "Profiles compile in an image, with Docker unless REBREW_CONTAINER_RUNTIME names another runtime. pull downloads the image. build and vendor need the recompile-toolchains checkout beside this one, or its path in REBREW_TOOLCHAINS_DIR.\n\n"
     ),
 )
 
@@ -98,6 +101,9 @@ def list_cmd(
     limit: int | None = typer.Option(None, "--limit", help="Maximum toolchains to list"),
     offset: int = typer.Option(0, "--offset", help="Skip this many toolchains"),
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Also show the compiler, its flag style and object type"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """List known toolchains and how each is invoked."""
@@ -140,30 +146,35 @@ def list_cmd(
         )
         return
     print_truncated_if(truncated, len(page), len(rows), offset, limit)
-    table = TerminalTable(title="Toolchains", header_style="bold")
+    table = TerminalTable(title="Toolchains")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
-    columns = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
+    verbose = option_default(verbose, False)
+    columns = ["Name", "Image", "Runtime"]
+    if verbose:
+        columns += ["Compiler", "Flags", "Object"]
     if show_origin:
         columns.append("Origin")
-    columns.append("Withdrawn")
+    # The shared prefix would push the image off a row of 80 columns.
+    prefix = "rebrew/" if console.is_terminal and not verbose else ""
     for col in columns:
-        table.add_column(col)
+        table.add_column(col, ratio=1 if col == "Image" and prefix else None)
     for r in rows:
-        row = [
-            r["name"],
-            r["image"] or "host-only",
-            r["binary"],
-            r["runtime"],
-            r["flags_style"],
-            r["obj_ext"],
-        ]
+        image = (r["image"] or "host-only").removeprefix(prefix)
+        row = [r["name"], image, r["runtime"]]
+        if verbose:
+            row += [r["binary"], r["flags_style"], r["obj_ext"]]
         if show_origin:
             row.append(r.get("origin", "packaged"))
-        row.append(r["withdrawn"] or "")
         table.add_row(*row)
     console.print(table)
+    withdrawn = [(r["name"], r["withdrawn"]) for r in rows if r["withdrawn"]]
+    if withdrawn:
+        console.print("\n[bold]Withdrawn[/bold]")
+        console.print(field_list(withdrawn))
+    if prefix:
+        console.print(f"\nEvery image name starts with {prefix}.", style="dim")
     console.print(
-        f"[dim]container runtime: {'available' if docker_available() else 'NOT available'}[/dim]"
+        f"Container runtime: {'available' if docker_available() else 'not available'}", style="dim"
     )
 
 
@@ -295,8 +306,8 @@ def detect_cmd(
 ) -> None:
     """Detect which compiler/toolchain built a binary; check profile alignment."""
     from rebrew.toolchain_detect import (
+        compatible_profiles,
         detect_toolchain,
-        detection_tables,
         profile_matches_detection,
     )
 
@@ -311,7 +322,9 @@ def detect_cmd(
         from rebrew.config import load_config
 
         cfg = load_config(target=target)
-    except (FileNotFoundError, KeyError, ValueError) as exc:
+    except FileNotFoundError:
+        cfg = None  # outside a project there are no library bands
+    except (KeyError, ValueError) as exc:
         # Without cfg the library bands are never excluded, so the family and
         # era signals get measured over the project's own static libraries.
         logging.getLogger(__name__).warning(
@@ -326,10 +339,8 @@ def detect_cmd(
     except Exception as exc:  # detection is best-effort
         error_exit(f"Detection failed: {exc}", json_mode=json_output, code=EXIT_ERROR)
 
-    # The plugin-merged table, the same one profile_matches_detection
-    # reads: the packaged-only table would report a plugin family as
-    # unmatchable while the alignment check right below calls it aligned.
-    compat: set[str] | None = detection_tables().profile_compat.get(info.family)
+    # The same set profile_matches_detection reads, plugin profiles included.
+    compat = compatible_profiles(info)
     data: dict[str, Any] = {
         "binary": str(binary_path),
         "family": info.family,
@@ -363,54 +374,47 @@ def detect_cmd(
         json_print(data)
         return
 
-    console.print(
-        f"[bold]{untrusted_ident(info.family)}[/bold]"
-        f"{(' — ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
-        f"  [dim](confidence: {untrusted_ident(info.confidence)}"
-        f"{', via ' + untrusted_ident(info.detected_by) if info.detected_by else ''})[/dim]"
-    )
-    if info.arch:
-        console.print(f"  arch:      {untrusted_ident(info.arch)}")
-    if info.msvc_version:
-        console.print(f"  msvc:      {untrusted_ident(info.msvc_version)}")
-    if info.codegen:
-        console.print(f"  codegen:   {untrusted_ident(info.codegen)}")
-    if info.suggested_profiles:
+    if info.family == "unknown":
+        console.print("[bold]Compiler not identified[/bold]")
+    else:
         console.print(
-            f"  suggest:   {', '.join(untrusted_ident(p) for p in info.suggested_profiles)}"
+            f"[bold]{untrusted_ident(info.family)}[/bold]"
+            f"{(', ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
+            f"  {untrusted_ident(info.confidence)} confidence"
+            f"{', from ' + untrusted_ident(info.detected_by) if info.detected_by else ''}"
         )
-    if info.packed:
+    profiles = sorted(compat or ())
+    crt = f"{info.crt} ({info.crt_linkage})" if info.crt else ""
+    fields = [
+        ("Architecture", info.arch),
+        ("MSVC version", info.msvc_version),
+        ("Code generation", info.codegen),
+        ("Packer", f"{info.packer or 'unknown'}, unpack before analysis" if info.packed else ""),
+        ("Flags", " ".join(info.flags)),
+        ("CRT", crt),
+        ("CRT flags", info.base_cflags if info.crt else ""),
+        *(("" if index else "Evidence", note) for index, note in enumerate(info.evidence)),
+        ("Suggested", ", ".join(info.suggested_profiles)),
+        ("Compatible", ", ".join(profiles)),
+    ]
+    console.print(field_list((label, untrusted_text(value or "")) for label, value in fields))
+    if not profiles and info.family == "gcc":
         console.print(
-            f"  packed:    [yellow]{untrusted_ident(info.packer or '')}[/yellow] (unpack before analysis)"
+            f"[yellow]warning:[/yellow] rebrew suggests no profile for GCC on "
+            f"{untrusted_ident(info.arch or 'this architecture')}. "
+            "'rebrew toolchain list' prints every profile."
         )
-    if info.flags:
-        console.print(f"  flags:     {' '.join(untrusted_ident(flag) for flag in info.flags)}")
-    if info.crt:
+    elif not profiles and info.family != "unknown":
         console.print(
-            f"  crt:       {untrusted_ident(info.crt)} ({untrusted_ident(info.crt_linkage)})"
+            "[yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
         )
-        if info.base_cflags:
-            console.print(
-                f"  base flags: {untrusted_text(info.base_cflags)} (use in [cyan]base_cflags[/])"
-            )
-    for e in info.evidence:
-        console.print(f"  [dim]•[/dim] {untrusted_text(e)}")
-    compatible_profiles = data["compatible_profiles"]
-    if compatible_profiles:
-        console.print(
-            f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compatible_profiles)}"
-        )
-    elif info.family != "unknown":
-        console.print("[yellow]  no rebrew compiler profile can byte-match this family[/yellow]")
-    if "aligned" in data:
+    if "aligned" in data and info.family != "unknown":
         if data["aligned"]:
-            console.print(
-                f"[green]  profile {untrusted_ident(data['profile'])} aligns with detection[/green]"
-            )
+            console.print(f"The project's profile {untrusted_ident(data['profile'])} fits.")
         else:
             console.print(
-                f"[red]  profile {untrusted_ident(data['profile'])} does NOT align:[/red] "
-                f"{untrusted_text(data['explanation'])}"
+                f"[red]The project's profile {untrusted_ident(data['profile'])} does not fit[/red] "
+                f"a binary built with {untrusted_ident(info.family)}."
             )
 
 
@@ -445,9 +449,9 @@ def pull_cmd(
     if json_output:
         json_print({"pulled": tag, "already_present": was_present})
     elif was_present:
-        console.print(f"[green]Already present[/green] {untrusted_ident(tag)}")
+        console.print(f"Already present {untrusted_ident(tag)}")
     else:
-        console.print(f"[green]Pulled[/green] {untrusted_ident(tag)}")
+        console.print(f"Pulled {untrusted_ident(tag)}")
 
 
 @app.command(
@@ -499,7 +503,7 @@ def host_import_cmd(
         json_print({"image": spec.image, "image_id": image_id, "already_present": cached})
     else:
         state = "Already imported" if cached else "Imported"
-        console.print(f"[green]{state}[/green] {untrusted_ident(spec.image)} as {image_id}")
+        console.print(f"{state} {untrusted_ident(spec.image)} as {image_id}")
 
 
 @app.command(
@@ -510,9 +514,9 @@ def vendor_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. msvc-1.52, borland-5.5)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Assemble the host toolchain tree from the pinned source.
+    """Download a toolchain's pinned source into the recompile-toolchains checkout.
 
-    Downloads the pinned archive, checks its sha256 and extracts it into <family>/<version>-<arch>/source under the recompile-toolchains checkout.  The pin is the image's own, from the vendored recompile-toolchains release manifest, so host trees and containers are byte-identical.  A complete tree is an idempotent success (already_present), matching pull.  An incomplete source/ from a failed prior run is removed so retry converges; unexpected non-meta content still refuses to clobber.
+    The archive is checked against its SHA-256 and unpacked to <family>/<version>-<arch>/source. A complete tree is left alone and a partial one is replaced. Files that do not belong there stop the command.
     """
     from rebrew.compiler.toolchain import get_toolchain, require_toolchains_repo
     from rebrew.compiler.toolchain_data import pinned_sources
@@ -564,7 +568,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
         if json_output:
             json_print({"vendored": src.host_dir, "binary": str(probe), "already_present": True})
         else:
-            console.print(f"[green]Already present[/green] {src.host_dir} ({probe})")
+            console.print(f"Already present {src.host_dir} ({probe})")
         return
     # Crash / timeout mid-extract leaves source/ (often empty or partial).
     # Wipe incomplete trees so a re-run succeeds instead of "already has files".
@@ -577,7 +581,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
         else []
     )
     if content:
-        msg = f"{host} already has files — refusing to clobber"
+        msg = f"{host} already has files, refusing to clobber"
         error_exit(msg, json_mode=json_output)
     host.mkdir(parents=True, exist_ok=True)
     extract_dir.mkdir()
@@ -608,9 +612,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
                 vendor.safe_extract_tar(archive, extract_dir, strip_components=1)
             else:
                 vendor.safe_extract_tar(archive, extract_dir)
-            console.print(
-                f"[green]Downloaded + verified[/green] {untrusted_text(src.url)} -> {src.host_dir}"
-            )
+            console.print(f"Downloaded + verified {untrusted_text(src.url)} -> {src.host_dir}")
     except ToolchainError as exc:
         vendor.abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
@@ -656,7 +658,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
             # so the next vendor run reports already_present over a host
             # that cannot link.
             atomic_write_bytes(bin_dll, ide_dll.read_bytes())
-            console.print("[dim]relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
+            console.print("[dim]Relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
     except OSError as exc:
         vendor.abort_incomplete_vendor(
             extract_dir,
@@ -679,16 +681,12 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     if json_output:
         json_print({"vendored": src.host_dir, "binary": str(probe), "already_present": False})
     else:
-        console.print(f"[green]Vendored[/green] {src.host_dir} -> {probe}")
+        console.print(f"Vendored {src.host_dir} -> {probe}")
 
 
 @app.command(
     "smoke",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew toolchain smoke --json\n\n"
-        "Compiles a fixed probe in each selected image and compares masked object hashes with recorded expectations. A bare run skips withdrawn and image-less profiles; a named withdrawn profile is refused and a named image-less profile fails. A run that decides nothing (every target skipped) fails instead of passing."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew toolchain smoke --json"),
 )
 def smoke_cmd(
     name: str | None = typer.Argument(
@@ -707,13 +705,11 @@ def smoke_cmd(
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Compile the fixed smoke source in each image and verify the object hash matches the golden bytes (reproducibility gate).
+    """Compile a fixed source in each image and compare the object with its recorded hash.
 
-    Deterministic inputs: a FIXED work directory and a FIXED source mtime (the object metadata embeds both the source path and its modification time; fresh writes would break the golden hashes).
+    Without NAME, a withdrawn profile and one without an image or a host tree are skipped. A run that checks nothing exits 2.
 
-    --print-goldens recomputes the masked hashes WITHOUT comparing, so a maintainer who bumps a pinned toolchain source (new tarball/snapshot) can refresh the recorded expectations: run it, verify the new hashes are stable across a second run, then paste them in. --fixture selects another profile's smoke inputs for a named new or overlay profile; it is only accepted with --print-goldens and never supplies an expected hash for that profile.
-
-    A bare run skips withdrawn profiles and profiles with neither an image nor a vendored host tree; an explicit NAME for a withdrawn profile is refused, and an explicit NAME with neither an image nor a host tree fails as infrastructure. A run that decides nothing (every target skipped) fails with exit 2 instead of passing.
+    --print-goldens prints new hashes and compares nothing. Record them only when a second run prints the same ones. --fixture takes the source of another profile, with --print-goldens only.
     """
     import os
 
@@ -866,11 +862,12 @@ def smoke_cmd(
                 console.print(f"  {tool:12s} {h}")
         else:
             for tool, status in results.items():
-                console.print(f"  [{'green' if status == 'OK' else 'red'}]{tool:12s}[/] {status}")
+                console.print(f"  [{'none' if status == 'OK' else 'red'}]{tool:12s}[/] {status}")
             if code == EXIT_OK:
-                console.print(
-                    f"[green]Smoke: {sum(1 for s in results.values() if s == 'OK')} toolchains byte-reproducible[/green]"
-                )
+                passed = sum(status == "OK" for status in results.values())
+                console.print(f"{counted(passed, 'toolchain')} reproduced the recorded object")
+            elif any(status.startswith("MISMATCH") for status in results.values()):
+                console.print("The compiled object differs from the recorded one.")
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:
@@ -992,7 +989,7 @@ def build_cmd(
     if json_output:
         json_print({"built": spec.image})
     else:
-        console.print(f"[green]Built[/green] {spec.image}")
+        console.print(f"Built {spec.image}")
 
 
 @app.command(
@@ -1000,28 +997,15 @@ def build_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain check-updates --json\n\n"
-        "Reports upstream drift in pinned sources without changing pins or compiler trees.\n\n"
-        "[bold]Exit codes:[/bold] 0 when every pin is current or static-never "
-        "republished (no drift, no check failure, no unpinned source); 1 when "
-        "any pin drifted, failed its check, or is unpinned (same finding the "
-        "nightly toolchain-sync gate reads from the JSON); 2 usage error; "
-        "130 interrupted; 141 output pipe closed."
+        "Exit codes: 0 every pin is current; 1 a source changed, could not be checked or has no pin; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 def check_updates_cmd(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Detect upstream drift in pinned toolchain sources.
+    """Report pinned toolchain sources that changed upstream.
 
-    Every profile in the vendored manifest is checked, not only the
-    host-vendored ``pinned_sources()`` subset: the image profiles build from
-    the remaining pins, so a moving upstream there must drift-report too.
-    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static, as is a profile whose name carries its pinned commit (``ack-6.2-7afa32a-linux386``): a later commit is a new profile.
-
-    Exits 1 (EXIT_MISMATCH, no JSON error envelope) when any row is drifted,
-    check-failed or unpinned, after printing the full report/exit summary: a
-    shell caller must not need to parse the report to learn the verdict. The
-    JSON payload is unchanged.
+    Exits 1 when a source changed, could not be checked or has no pin. A GitHub archive is compared by commit. A branch or a tag that moves is downloaded and hashed again. A fixed release file is reported as static.
     """
     import tempfile
     from concurrent.futures import ThreadPoolExecutor
@@ -1147,17 +1131,17 @@ def check_updates_cmd(
         return
     for name, status in rows.items():
         color = (
-            "green"
+            "none"
             if status == STATUS_CURRENT
             else ("red" if status.startswith("DRIFTED") else "yellow")
         )
         console.print(f"  [{color}]{name:14s}[/] {status}")
     if drifted:
         console.print(
-            "[red]drifted: "
+            "[red]error:[/red] these pins drifted: "
             + ", ".join(drifted)
-            + " — 'rebrew toolchain update <name>' prints the new pin for"
-            " recompile-toolchains' sources.json[/red]"
+            + "; 'rebrew toolchain update <name>' prints the new pin for"
+            " recompile-toolchains' sources.json"
         )
     if not ok:
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -1171,9 +1155,9 @@ def update_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. msvc-6.0, watcom-2.0-win32)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Report the pin a toolchain source would take from its current upstream.
+    """Print the pin a toolchain would get from its current upstream.
 
-    Downloads the current source and reports the old -> new pin (sha256 + commit).  The pins are recompile-toolchains': set the new one in its sources.json and regenerate there, then vendor the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md); `rebrew toolchain vendor`, `build` and `smoke --print-goldens` then rebuild the tree, the image and the smoke golden.  Any profile in the vendored manifest resolves, image-only ones included.
+    Downloads the source and prints the old and new SHA-256 and commit. It changes no file: put the new pin into sources.json of recompile-toolchains. docs/TOOLCHAIN.md in the rebrew repo lists the steps after that.
     """
     import tempfile
 
@@ -1210,7 +1194,7 @@ def update_cmd(
         if json_output:
             json_print({"toolchain": name, "status": "current", "sha256": src.sha256})
         else:
-            console.print(f"[green]{msg}[/green]")
+            console.print(f"{msg}")
         return
     if m is not None and not live_commit:
         try:
@@ -1219,7 +1203,7 @@ def update_cmd(
             # The sha256 still names the new pin; an empty commit string must not
             # look like "upstream has no commit" when the lookup just failed.
             logging.getLogger(__name__).warning(
-                "Could not resolve live commit for %s — reporting sha256 only: %s",
+                "Could not resolve live commit for %s, reporting sha256 only: %s",
                 name,
                 exc,
             )
@@ -1237,7 +1221,7 @@ def update_cmd(
     new_pin = f"sha256={actual_sha} " + (f"commit={live_commit}" if live_commit else "")
     console.print(f"[yellow]{name}:[/yellow] {old_pin} -> {new_pin.strip()}")
     console.print(
-        "[dim]set it in recompile-toolchains' sources.json, regenerate there, and vendor "
+        "[dim]Set it in recompile-toolchains' sources.json, regenerate there, and vendor "
         "the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md)[/dim]"
     )
 
@@ -1247,8 +1231,7 @@ def update_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew toolchain install-wibo\n\n"
-        "  rebrew toolchain install-wibo --json\n\n"
-        "Downloads the optional host runner. Docker-backed profiles retain their runner configuration."
+        "  rebrew toolchain install-wibo --json"
     ),
 )
 def install_wibo(
@@ -1261,7 +1244,7 @@ def install_wibo(
     cfg = require_config(target=target, json_mode=json_output)
     wibo_path = cfg.root / "tools" / "wibo"
     if wibo_path.exists():
-        console.print(f"wibo already installed at {wibo_path}")
+        console.print(f"wibo is installed at {wibo_path}")
         if json_output:
             json_print({"path": str(wibo_path), "downloaded": False, "runner_updated": False})
         return
@@ -1279,7 +1262,7 @@ def install_wibo(
     spec = TOOLCHAINS.get(profile) if profile else None
     if spec is not None and spec.image is not None:
         console.print(
-            f"[yellow]note:[/yellow] {profile} is docker-backed — execution "
+            f"note: {profile} is docker-backed; execution "
             f"runs through image {spec.image}, which uses wine by default; "
             "the runner config is obsolete and was left untouched (wibo "
             "is available in tools/ for legacy profiles)"

@@ -18,9 +18,9 @@ lazy from rebrew.catalog.loaders import (
     scan_reversed_dir,
     trusted_function_list,
 )
-lazy from rebrew.catalog.registry import build_function_registry, count_inventory
+lazy from rebrew.catalog.registry import build_function_registry, count_inventory, scan_summary
 lazy from rebrew.config import inventory_path_for
-lazy from rebrew.utils import console
+lazy from rebrew.utils import console, untrusted_ident
 lazy from rebrew.workspace.status import TrustedCoverage
 
 
@@ -46,7 +46,7 @@ def build_catalog_data(
     inventory_path = inventory_path_for(reversed_dir, cfg)
 
     if progress:
-        console.print(f"Scanning {reversed_dir}...", style="dim")
+        console.print(f"Scanning {untrusted_ident(reversed_dir)}", style="dim")
     entries = (
         scan_reversed_dir(
             reversed_dir,
@@ -84,7 +84,7 @@ def build_catalog_data(
         if binary_missing:
             if progress:
                 console.print(
-                    f"[yellow]warning:[/yellow] target binary missing ({bin_path}) — "
+                    f"[yellow]warning:[/yellow] target binary missing ({bin_path}); "
                     "text_size=0, identified bytes reported as 0%",
                     style="dim",
                 )
@@ -107,8 +107,7 @@ def build_catalog_data(
         inventory_count, thunk_count = count_inventory(registry)
         if progress:
             console.print(
-                f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-                f"inventory: {inventory_count} functions (thunks: {thunk_count})",
+                scan_summary(len(entries), len(unique_vas), inventory_count, thunk_count),
                 style="dim",
             )
         data = (

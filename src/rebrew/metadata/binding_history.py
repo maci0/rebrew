@@ -72,7 +72,7 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
         raise ValueError("invalid source binding history action")
     reason = event["reason"]
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-        raise ValueError("binding reason must contain 1–2000 characters")
+        raise ValueError("binding reason must contain 1 to 2,000 characters")
     changed_at = event["changed_at"]
     if not isinstance(changed_at, str):
         raise ValueError("binding history changed_at requires a timezone")
@@ -611,7 +611,7 @@ def _validate_change(
     if not module or not isinstance(va, int) or isinstance(va, bool) or va < 0:
         raise ValueError("source binding changes require a module and non-negative VA")
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-        raise ValueError("binding reason must contain 1–2000 characters")
+        raise ValueError("binding reason must contain 1 to 2,000 characters")
     if counterpart_va is not None and (
         not isinstance(counterpart_va, int)
         or isinstance(counterpart_va, bool)

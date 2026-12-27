@@ -1286,6 +1286,48 @@ class TestCli:
         assert data["aligned"] is False
         assert "msvc-1.52" in data["explanation"]
 
+    def test_detect_prints_an_unidentified_compiler(self, tmp_path: Path, monkeypatch) -> None:
+        """Without a compiler family there are no profiles to list or to compare."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        bin_path = tmp_path / "x.exe"
+        bin_path.write_bytes(b"MZ\x90\x00")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\nname = "t"\ndefault_target = "main"\n'
+            '[targets."main"]\nbinary = "x.exe"\n[compiler]\nprofile = "msvc-6.0"\n'
+        )
+        monkeypatch.chdir(tmp_path)
+        info = ToolchainInfo(family="unknown", arch="x86_32")
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda p, **k: info)
+        result = CliRunner().invoke(umbrella, ["toolchain", "detect", str(bin_path)])
+        assert result.exit_code == 0, result.output
+        assert "Compiler not identified" in result.output
+        assert "Architecture  x86_32" in result.output
+        assert "Compatible" not in result.output
+        assert "profile" not in result.output
+
+    def test_detect_gcc_for_another_architecture(self, tmp_path: Path, monkeypatch) -> None:
+        """Outside a project nothing warns about a missing configuration."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        bin_path = tmp_path / "sensor"
+        bin_path.write_bytes(b"\x7fELF")
+        monkeypatch.chdir(tmp_path)
+        info = ToolchainInfo(family="gcc", arch="arm32", confidence="high")
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda p, **k: info)
+        result = CliRunner().invoke(umbrella, ["toolchain", "detect", str(bin_path)])
+        assert result.exit_code == 0, result.output
+        text = " ".join(result.output.split())
+        assert "warning: rebrew suggests no profile for GCC on arm32." in text
+        assert "Compatible" not in text
+        assert "not loaded" not in text
+
     def test_detect_missing_binary_errors(self, tmp_path: Path, monkeypatch) -> None:
 
         from typer.testing import CliRunner
@@ -1643,10 +1685,10 @@ class TestSwapToolchainImage:
         def _ok_but_dangling() -> None:
             state["id"] = None
 
-        with pytest.raises(ToolchainError, match="previous image NOT restored") as excinfo:
+        with pytest.raises(ToolchainError, match="previous image not restored") as excinfo:
             swap_toolchain_image(self.TAG, _ok_but_dangling)
         assert "daemon gone" in str(excinfo.value)
-        assert "restored" not in str(excinfo.value).replace("NOT restored", "")
+        assert "restored" not in str(excinfo.value).replace("not restored", "")
 
     def test_failed_op_reports_a_failed_rollback(self, monkeypatch) -> None:
         """A restore that fails after the op raised must not be dropped."""
@@ -1664,7 +1706,7 @@ class TestSwapToolchainImage:
             state["id"] = None
             raise ToolchainError("pull died mid-way")
 
-        with pytest.raises(ToolchainError, match="previous image NOT restored") as excinfo:
+        with pytest.raises(ToolchainError, match="previous image not restored") as excinfo:
             swap_toolchain_image(self.TAG, _bad_pull)
         assert "pull died mid-way" in str(excinfo.value)
         assert "daemon gone" in str(excinfo.value)

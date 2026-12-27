@@ -63,7 +63,7 @@ lazy from rebrew.matching.sweep import (
     sweep_candidate_count,
 )
 lazy from rebrew.matching.sweep import resolve_build_params as resolve_build_params
-lazy from rebrew.utils import interruptible_pool, preset_module_key, untrusted_ident
+lazy from rebrew.utils import counted, interruptible_pool, preset_module_key, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -77,9 +77,8 @@ _EPILOG = (
     "  rebrew match batch --improve\n\n"
     "  rebrew match flags src/f.c\n\n"
     "  rebrew match toolchains src/f.c\n\n"
-    "[dim]run searches source mutations; flags searches compiler options; toolchains compares compiler profiles. batch selects project functions and can use --algorithm flags. Identity, size, and flags resolve from the C definition and dedicated metadata/configuration. Searches compile with the configured toolchain.[/dim]\n\n"
-    "Exit codes: 0 success; 1 search found no match where applicable; "
-    "2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
+    "[dim]run searches source mutations; flags searches compiler options; toolchains compares compiler profiles. batch selects project functions and can use --algorithm flags. Identity, size, and flags resolve from the C definition and dedicated metadata/configuration.[/dim]\n\n"
+    "Exit codes: 0 success; 1 no match found; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
 )
 
 # Shared typer options for single-function commands.
@@ -121,18 +120,18 @@ CountOption = typer.Option(
 )
 JsonOption = typer.Option(False, "--json", help="Output results as JSON")
 _GenerationsOption = typer.Option(
-    100, "--generations", "-g", help="Number of GA generations", rich_help_panel="GA Tuning", min=0
+    100, "--generations", "-g", help="Number of GA generations", rich_help_panel="GA tuning", min=0
 )
 _PopSizeOption = typer.Option(
     64,
     "--pop-size",
     "-p",
     help="Population size per generation",
-    rich_help_panel="GA Tuning",
+    rich_help_panel="GA tuning",
     min=0,
 )
 _SeedOption = typer.Option(
-    None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA Tuning"
+    None, "--seed", help="RNG seed for reproducible GA runs", rich_help_panel="GA tuning"
 )
 _CollectPairsOption = typer.Option(
     None,
@@ -231,7 +230,7 @@ def execute_search(
 
     if all_targets and target is not None:
         error_exit(
-            "--all-targets and --target are mutually exclusive — pick one target or sweep them all",
+            "--all-targets and --target are mutually exclusive; pick one target or sweep them all",
             json_mode=json_output,
         )
 
@@ -305,7 +304,7 @@ def execute_search(
     ):
         console.print(
             f"[yellow]warning:[/yellow] --mutation-focus {mutation_focus} has "
-            "no suggested operators — sampling mutations uniformly"
+            "no suggested operators, sampling mutations uniformly"
         )
 
     # Batch knobs shared by --all and --all-targets; callers supply cfg, jobs, json_output.
@@ -361,8 +360,8 @@ def execute_search(
             # failure, not a mismatch count.
             try:
                 target_cfg = load_config(cfg.root, target=name) if len(names) > 1 else cfg
-                if not json_output:
-                    console.print(f"\n[bold cyan]=== Target {untrusted_ident(name)} ===[/]")
+                if not json_output and len(names) > 1:
+                    console.print(f"\n[bold]Target {untrusted_ident(name)}[/bold]")
                 # Per-target detail stays on stderr (console); stdout gets one
                 # aggregate JSON document when --json is active.
                 matched, failed = run_all_batch(
@@ -417,7 +416,7 @@ def execute_search(
         else:
             console.print(
                 f"\n[bold]All targets: {total_matched} matched, {total_failed} failed "
-                f"across {len(names)} target(s)[/]"
+                f"across {counted(len(names), 'target')}[/]"
             )
         # Compiler/config exceptions are infrastructure, previews included.
         # Mismatches stay exit 1; a dry run that failed to start is no success.
@@ -520,7 +519,7 @@ def execute_search(
             mutation_weights = live_mutation_weights(params, clock=clock)
         if mutation_weights and not json_output:
             console.print(
-                f"[dim]mutation focus:[/dim] {len(mutation_weights)} operator(s) "
+                f"[dim]mutation focus:[/dim] {counted(len(mutation_weights), 'operator')} "
                 f"weighted {MUTATION_FOCUS_WEIGHT}x"
             )
         elif mutation_weights is None and not json_output:
@@ -528,7 +527,7 @@ def execute_search(
             # delta is relocation-masked) must not silently no-op.
             console.print(
                 f"[yellow]warning:[/yellow] --mutation-focus {mutation_focus} has "
-                "no suggested operators — sampling mutations uniformly"
+                "no suggested operators, sampling mutations uniformly"
             )
 
     if watch:
@@ -616,7 +615,7 @@ def execute_search(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew match run src/game/f.c --seed 7 --json\n\n"
-        "Searches compile with the configured toolchain. --seed-llm --dry-run previews the seed request."
+        "--seed-llm with --dry-run prints the request."
     ),
 )
 def run(
@@ -654,7 +653,7 @@ def run(
     extra_seed: list[str] | None = typer.Option(
         None,
         "--seed-file",
-        help="Extra .c file(s) to seed GA population from solved functions. Ignored if --no-seeds is also passed",
+        help="Extra .c file to seed GA population from solved functions. Ignored if --no-seeds is also passed",
         rich_help_panel="Seeding",
         metavar="<path>",
     ),
@@ -668,9 +667,9 @@ def run(
         None,
         "--mutation-focus",
         help=(
-            "Bias GA mutation selection toward a diagnose near category: register | equivalent | structural, or auto (read the function's BLOCKER metadata). Suggested operators get 6x selection weight"
+            "Prefer mutations for one kind of difference: register, equivalent, structural, or auto to read the BLOCKER"
         ),
-        rich_help_panel="GA Tuning",
+        rich_help_panel="GA tuning",
         metavar="FOCUS",
     ),
     generations: int = _GenerationsOption,
@@ -684,9 +683,7 @@ def run(
     kuna_seed: bool = typer.Option(
         False,
         "--seed-kuna",
-        help=(
-            "Seed the GA's initial population with Kuna's decompilation of the target function (github.com/Noelo-Lab/kuna, requires the `kuna` binary on PATH). The output is compilability-fixed (rebrew source fix) before injection"
-        ),
+        help=("Start from Kuna's decompilation of the function (needs the kuna program on PATH)"),
         rich_help_panel="Seeding",
     ),
     collect_pairs: str | None = _CollectPairsOption,
@@ -731,11 +728,7 @@ def run(
 
 @app.command(
     "batch",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew match batch --dry-run --json\n\n"
-        "--dry-run lists selected functions without compiling or writing."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew match batch --dry-run --json"),
 )
 def batch(
     algorithm: Literal["ga", "flags", "flags-then-ga"] = typer.Option(
@@ -749,13 +742,13 @@ def batch(
         help=(
             "Bias every selected function toward register, equivalent, or structural mutations. Suggested operators get 6x selection weight"
         ),
-        rich_help_panel="GA Tuning",
+        rich_help_panel="GA tuning",
         metavar="FOCUS",
     ),
     generations: int = _GenerationsOption,
     pop_size: int = _PopSizeOption,
     jobs: int | None = typer.Option(
-        None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="GA Tuning", min=0
+        None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="GA tuning", min=0
     ),
     skip_recent_hours: int = typer.Option(
         0,
@@ -886,11 +879,7 @@ def batch(
 
 @app.command(
     "flags",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew match flags src/game/f.c --tier quick --json\n\n"
-        "Compares compiler flag combinations using object bytes."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew match flags src/game/f.c --tier quick --json"),
 )
 def flags(
     seed_c: str | None = typer.Argument(..., metavar="source", help=SOURCE_HELP),
@@ -937,8 +926,7 @@ def flags(
     "toolchains",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json\n\n"
-        "Compares object bytes for each profile; --flags also searches compiler options."
+        "  rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json"
     ),
 )
 def toolchains(
@@ -1003,17 +991,13 @@ def toolchains(
 
 @app.command(
     "history",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew match history --json\n\n"
-        "Reads saved GA results without compiling."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew match history --json"),
 )
 def history(
     json_output: bool = JsonOption,
     target: str | None = TargetOption,
 ) -> None:
-    """Show recorded GA run history without compiling."""
+    """List saved match runs."""
     execute_search(json_output=json_output, target=target, ga_history=True)
 
 

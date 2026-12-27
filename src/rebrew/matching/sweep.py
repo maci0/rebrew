@@ -17,7 +17,7 @@ lazy from collections.abc import Callable
 
 lazy import typer
 
-lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
+lazy from rebrew.cli import EXIT_MISMATCH, error_exit, exit_missing_source, json_print, parse_va
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.compiler.toolchain import (
@@ -41,11 +41,13 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_pct,
     floor_places,
     read_compile_source,
     safe_shlex_split,
     try_parse_int,
+    untrusted_ident,
 )
 
 if TYPE_CHECKING:
@@ -80,19 +82,27 @@ def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -
 
 def print_structural_similarity(sim: Any) -> None:
     """Print a :class:`StructuralSimilarity` result to the console."""
-    verdict = "flag sweep MAY help" if sim.flag_sensitive else "flags unlikely to help"
+    verdict = "other flags may help" if sim.flag_sensitive else "other flags are unlikely to help"
     console.print(f"\nStructural similarity ({verdict}):")
+    kinds = [
+        f"{count:,} {kind}"
+        for count, kind in (
+            (sim.exact, "exact"),
+            (sim.reloc_only, "relocation"),
+            (sim.register_only, "register"),
+            (sim.structural, "structural"),
+        )
+        if count
+    ]
     console.print(
-        f"  Instructions: {sim.exact} exact, {sim.reloc_only} reloc, "
-        f"{sim.register_only} register, {sim.structural} structural "
-        f"(of {sim.total_insns} total)"
+        f"  {counted(sim.total_insns, 'instruction')}" + (f": {', '.join(kinds)}" if kinds else "")
     )
     # Floored to a tenth of a percent, like every progress figure: the
     # ``:.1%`` format rounds to nearest, so a stored 0.9999 read "100.0%"
     # for sequences that are not identical.
     console.print(
-        f"  Mnemonic match: {floor_pct(sim.mnemonic_match_ratio, 1.0):.1f}%  |  "
-        f"Structural ratio: {floor_pct(sim.structural_ratio, 1.0):.1f}%"
+        f"  Same mnemonics: {floor_pct(sim.mnemonic_match_ratio, 1.0):.1f}%, "
+        f"structural difference: {floor_pct(sim.structural_ratio, 1.0):.1f}%"
     )
 
 
@@ -227,7 +237,7 @@ def resolve_build_params(
         # Run the existence check unconditionally: with an explicit --symbol
         # the old guard below was skipped and read_compile_source raised a raw
         # FileNotFoundError traceback.
-        error_exit(f"Source file not found: {seed_c}", json_mode=json_output)
+        exit_missing_source(str(seed_c), json_mode=json_output)
     annos = read_source_bindings(
         seed_c_path,
         target_name=target_module(cfg),
@@ -254,7 +264,7 @@ def resolve_build_params(
             # same rule as test/prove/diagnose near).  An explicit --symbol is a
             # deliberate override and still allowed.
             error_exit(
-                f"No annotation for VA {target_va} in {seed_c} — the resolved "
+                f"No annotation for VA {target_va} in {seed_c}; the resolved "
                 "file covers different functions (pass --symbol to override)",
                 json_mode=json_output,
             )
@@ -263,9 +273,9 @@ def resolve_build_params(
         eval_errs, eval_warns = anno.validate(min_va=min_valid_va_for(cfg))
         if not json_output:
             for e in eval_errs:
-                console.print(f"[bold red]LINT ERROR:[/bold red] {e}")
+                console.print(f"[red]error:[/red] {e}")
             for w in eval_warns:
-                console.print(f"[bold yellow]LINT WARNING:[/bold yellow] {w}")
+                console.print(f"[yellow]warning:[/yellow] {w}")
         if eval_errs and not ignore_lint:
             detail = "; ".join(eval_errs[:3])
             if len(eval_errs) > 3:
@@ -308,7 +318,7 @@ def resolve_build_params(
         tc_spec = TOOLCHAINS.get(toolchain_name)
         if tc_spec is None or tc_spec.image is None:
             error_exit(
-                f"metadata TOOLCHAIN {toolchain_name!r} has no docker image — "
+                f"metadata TOOLCHAIN {toolchain_name!r} has no docker image; "
                 "every compile runs through its docker image; "
                 f"run `rebrew toolchain build {toolchain_name}` first",
                 json_mode=json_output,
@@ -360,7 +370,7 @@ def resolve_build_params(
         symbol = anno.symbol
     if not symbol:
         if not Path(seed_c).exists():
-            error_exit(f"Source file not found: {seed_c}", json_mode=json_output)
+            exit_missing_source(str(seed_c), json_mode=json_output)
         error_exit(
             "--symbol required (could not derive from C function definition)", json_mode=json_output
         )
@@ -618,10 +628,15 @@ def run_single_flag_sweep(
             }
         json_print(payload)
     else:
+        table = TerminalTable()
+        table.add_column("Score", justify="right")
+        table.add_column("Flags")
         for score, flags_str in results[:10]:
             # Floor like JSON: nearest would print an inexact 0.09997 as 0.10.
             score_text = f"{floor_places(score, 2):.2f}" if math.isfinite(score) else "n/a"
-            console.print(f"{score_text}: {flags_str}")
+            table.add_row(score_text, untrusted_ident(flags_str) or "(none)")
+        if results:
+            console.print(table)
         if sim_res is not None:
             print_structural_similarity(sim_res)
 
@@ -963,13 +978,23 @@ def run_single_toolchain_sweep(
     table = TerminalTable(title="Toolchain sweep")
     table.add_column("Toolchain")
     table.add_column("Score", justify="right")
-    table.add_column("Bytes", justify="right")
-    table.add_column("Status")
+    table.add_column("Matched bytes", justify="right")
+    exact = any(matched and count == total for _score, matched, count, total, _name in results)
+    if exact:
+        table.add_column("Status")
+    silent = [profile for _score, _matched, _count, total, profile in results if not total]
     for score_val, matched, count, total, profile in results:
+        if not total:
+            continue
         tag = "[green]EXACT[/green]" if matched and count == total else ""
-        score_text = f"{floor_places(score_val, 2):.2f}" if math.isfinite(score_val) else "n/a"
-        table.add_row(profile, score_text, f"{count}/{total}", tag)
+        score_text = f"{floor_places(score_val, 2):,.2f}" if math.isfinite(score_val) else "n/a"
+        table.add_row(profile, score_text, f"{count:,} of {total:,}", *([tag] if exact else []))
     console.print(table)
+    if silent:
+        console.print(
+            f"\nNo object from {counted(len(silent), 'profile')} (not installed, or the source "
+            f"does not compile there): {', '.join(silent)}"
+        )
     if not_installed:
         console.print(
             "Not installed on the recompile service, left out: " + ", ".join(not_installed)
@@ -978,7 +1003,7 @@ def run_single_toolchain_sweep(
         best = results[0]
         if best[1] and best[2] == best[3]:
             console.print(
-                f"[green]Full match with {best[4]} — switch the project profile or set per-function CFLAGS.[/green]"
+                f"[green]Full match with {best[4]}; switch the project profile or set per-function CFLAGS.[/green]"
             )
 
 
@@ -1093,6 +1118,6 @@ def run_single_toolchain_flag_sweep(
         )
     if rows and rows[0]["exact"]:
         console.print(
-            f"[green]Full match with {rows[0]['toolchain']} — switch the project profile "
+            f"[green]Full match with {rows[0]['toolchain']}: switch the project profile "
             "or set per-function CFLAGS.[/green]"
         )

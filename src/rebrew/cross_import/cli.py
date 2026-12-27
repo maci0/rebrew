@@ -24,7 +24,7 @@ lazy from rebrew.cli import (
 # cli resolves them via the package module so patches take effect.
 # Seam names resolve through ``_ci`` (the package) at call time; see module docstring.
 lazy from rebrew.cross_import import matching as _matching
-lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int
+lazy from rebrew.utils import TerminalTable, agree, counted, floor_places, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -64,7 +64,7 @@ def main(
     va: list[str] | None = typer.Option(
         None,
         "--va",
-        help="Destination VA(s) to check: with --same-va-preview or "
+        help="Destination VA to check: with --same-va-preview or "
         "--interior-preview, every "
         "hex VA may be repeated (e.g. 0x401000); otherwise one VA "
         "restricts the import to a single destination",
@@ -94,16 +94,12 @@ def main(
     same_va_preview: bool = typer.Option(
         False,
         "--same-va-preview",
-        help="Read-only byte check only: report exact/reloc-equal/differ per --va "
-        "against the --from target's matched function at the same VA (or "
-        "--source-va), with an inputs digest. Writes nothing.",
+        help="Compare the bytes at each --va with the other target's function at the same address (or at --source-va). Writes nothing",
     ),
     interior_preview: bool = typer.Option(
         False,
         "--interior-preview",
-        help="Read-only interior-entry evidence only: report the containing "
-        "inventory head, offset, head end, external call/jmp callers and "
-        "prologue per --va, with an inputs digest. Writes nothing.",
+        help="Print where each --va lies inside a known function and who calls it. Writes nothing",
     ),
     bindiff_review: bool = typer.Option(
         False,
@@ -120,10 +116,7 @@ def main(
     candidates_only: bool = typer.Option(
         False,
         "--candidates-only",
-        help="Report only destination functions with a match: the per-function "
-        "'no match' rows for the whole inventory are hidden (use with "
-        "--dry-run to answer 'is this code already reversed in another target, "
-        "and where?')",
+        help="List only the functions with a match in the other target",
     ),
     pair_evidence: bool = typer.Option(
         False, "--pair-evidence", help="Preview caller and link-order pairing evidence"
@@ -238,11 +231,8 @@ def main(
         if json_output:
             json_print(payload)
             return
-        table = TerminalTable(
-            title=f"source import-related --same-va-preview {from_target} → {cfg.target_name}",
-            header_style="bold",
-        )
-        for col in ("Dest VA", "Src VA", "Size", "Verdict", "Message"):
+        table = TerminalTable(title=f"Same-address preview, {from_target} to {cfg.target_name}")
+        for col in ("VA", "Source VA", "Size", "Verdict", "Message"):
             table.add_column(col)
         for row in rows:
             table.add_row(
@@ -274,11 +264,8 @@ def main(
         if json_output:
             json_print(payload)
             return
-        table = TerminalTable(
-            title=f"source import-related --interior-preview {from_target} \u2192 {cfg.target_name}",
-            header_style="bold",
-        )
-        for col in ("VA", "Head VA", "Offset", "Head End", "External Callers", "Prologue"):
+        table = TerminalTable(title=f"Interior preview, {from_target} to {cfg.target_name}")
+        for col in ("VA", "Head VA", "Offset", "Head end", "External callers", "Prologue"):
             table.add_column(col)
         for row in rows:
             table.add_row(
@@ -357,7 +344,7 @@ def main(
         else:
             table = TerminalTable(title="BinDiff candidate review")
             for col in (
-                "Dest VA",
+                "VA",
                 "Structural gate",
                 "BinDiff VA",
                 "Candidate VA",
@@ -623,7 +610,7 @@ def main(
                     "status": "",
                     "filepath": "",
                     "message": "sizeless function: no registry size and no clean "
-                    "disassembly extent — pass --va to match this VA explicitly",
+                    "disassembly extent; pass --va to match this VA explicitly",
                 }
             )
 
@@ -638,17 +625,15 @@ def main(
         json_print(payload)
         return
 
-    table = TerminalTable(
-        title=f"source import-related {from_target} → {cfg.target_name}", header_style="bold"
-    )
+    table = TerminalTable(title=f"Import from {from_target} to {cfg.target_name}")
     for col in (
-        "Dest VA",
-        "Src VA",
+        "VA",
+        "Source VA",
         "Score",
         "Action",
         "Status",
-        "Src File",
-        "Dest File",
+        "Source file",
+        "File",
     ):
         table.add_column(col)
     for r in results:
@@ -665,8 +650,8 @@ def main(
     unresolved_rows = [r["dst_va"] for r in results if r.get("unresolved_relocations")]
     if unresolved_rows:
         console.print(
-            f"[yellow]{len(unresolved_rows)} row(s) carry relocation operands unresolved in "
-            f"{cfg.target_name}[/yellow] ({', '.join(unresolved_rows[:5])}"
+            f"[yellow]warning:[/yellow] {counted(len(unresolved_rows), 'row')} {agree(len(unresolved_rows), 'carries', 'carry')} relocation operands unresolved in "
+            f"{cfg.target_name} ({', '.join(unresolved_rows[:5])}"
             f"{', ...' if len(unresolved_rows) > 5 else ''}): the compare masked them without "
             f"proof, and the body names callees or globals by {from_target} spelling. They will "
             "not link until those names exist here; see unresolved_relocations in --json, or "
@@ -674,7 +659,7 @@ def main(
         )
     if candidates_only:
         console.print(
-            f"[dim]{skipped} destination function(s) had no match above the "
+            f"[dim]{counted(skipped, 'destination function')} had no match above the "
             "threshold (hidden by --candidates-only)[/dim]"
         )
     if not shared and not dry_run and getattr(cfg, "shared_dir", None) is not None:

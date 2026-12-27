@@ -42,6 +42,8 @@ dashboard and report from drifting apart.
 import re
 from types import MappingProxyType
 
+from rebrew import status_colors
+
 #: Semantic name -> value for the shared chrome. Published as a mapping
 #: proxy: dashboard/report threads read these tables concurrently, so a
 #: mutable dict would let one caller's write corrupt another's render.
@@ -118,29 +120,18 @@ TOKENS_DARK = MappingProxyType(
     }
 )
 
-#: Status palette (Relumea brand): ``LIGHT`` and ``DARK`` are the web word tokens
-#: of the two color schemes; ``TERMINAL`` balances black/white grounds. Keep
-#: verdicts, origin, activity, warnings semantically separate. SIZE_MISMATCH
-#: shares ``fail`` with the machine errors, as the brand sets it.
-LIGHT = MappingProxyType(
-    {
-        "exact": "#0c7040",
-        "reloc": "#00686e",
-        "proven": "#265937",
-        "library": "#7a3b4f",
-        "thunk": "#8a4a2b",
-        "near": "#445b99",
-        "warn": "#8a5a00",
-        "stub": "#5f6673",
-        # Neutral ladder tail: parked, then unset. Steps of one grey family,
-        # lighter than ``stub`` in order (tests/test_theme ladder gate).
-        "skip": "#616873",
-        "unknown": "#636a73",
-        "live": "#0b5c8a",
-        "fail": "#a32318",
-    }
-)
+#: Neutral roles the brand export does not name: parked work, then rows nobody
+#: started. Steps of the ``stub`` gray, each a little nearer the ground than the last.
+_NEUTRAL_LIGHT = {"skip": "#616873", "unknown": "#636a73"}
+_NEUTRAL_TERMINAL = {"skip": "#71767f", "unknown": "#74767a"}
 
+#: Status palette. ``status_colors.py`` is an unedited copy of the brand's export;
+#: no value is restated here. ``LIGHT`` paints the HTML surfaces in the light color
+#: scheme, ``TERMINAL`` clears 4.5:1 on black and on white. SIZE_MISMATCH shares
+#: ``fail`` with the machine errors, as the brand sets it.
+LIGHT = MappingProxyType({**status_colors.LIGHT, **_NEUTRAL_LIGHT})
+TERMINAL = MappingProxyType({**status_colors.TERMINAL, **_NEUTRAL_TERMINAL})
+#: The word tokens of the dark color scheme, which the export does not carry.
 DARK = MappingProxyType(
     {
         "exact": "#4cc98b",
@@ -156,23 +147,6 @@ DARK = MappingProxyType(
         "unknown": "#95959e",
         "live": "#6cb4e4",
         "fail": "#f08a80",
-    }
-)
-
-TERMINAL = MappingProxyType(
-    {
-        "exact": "#1e864f",
-        "reloc": "#02828b",
-        "proven": "#547f67",
-        "library": "#af5a75",
-        "thunk": "#b15f37",
-        "near": "#6173ac",
-        "stub": "#717581",
-        "skip": "#71767f",
-        "unknown": "#74767a",
-        "live": "#397ba8",
-        "fail": "#bf544c",
-        "warn": "#9a6d20",
     }
 )
 
@@ -203,23 +177,21 @@ CELL_DARK = MappingProxyType(
     }
 )
 
+#: ``dim`` is the stub gray: a terminal's own faint text falls under 4.5:1.
+#: Prompts and progress are plain text, not magenta, cyan and green.
+#: The warning color marks a label, never a sentence.
 RICH_STYLES = MappingProxyType(
     {
-        "green": TERMINAL["exact"],
-        "cyan": TERMINAL["live"],
-        "blue": TERMINAL["near"],
-        "magenta": TERMINAL["thunk"],
-        "yellow": TERMINAL["warn"],
-        "red": TERMINAL["fail"],
-        "bold green": f"bold {TERMINAL['exact']}",
-        "green bold": f"bold {TERMINAL['exact']}",
-        "bold cyan": f"bold {TERMINAL['live']}",
-        "bold blue": f"bold {TERMINAL['near']}",
-        "bold magenta": f"bold {TERMINAL['thunk']}",
-        "bold yellow": f"bold {TERMINAL['warn']}",
-        "yellow bold": f"bold {TERMINAL['warn']}",
-        "bold red": f"bold {TERMINAL['fail']}",
-        "red bold": f"bold {TERMINAL['fail']}",
+        **status_colors.RICH_STYLES,
+        "dim": TERMINAL["stub"],
+        "progress.download": "none",
+        "progress.elapsed": "none",
+        "progress.percentage": "none",
+        "progress.remaining": "none",
+        "progress.spinner": "none",
+        "status.spinner": "none",
+        "prompt.choices": "none",
+        "prompt.default": "none",
     }
 )
 

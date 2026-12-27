@@ -91,6 +91,7 @@ lazy from rebrew.library.gen_flirt_pat import (
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    counted,
     file_lock,
     read_json_text,
     run_process_group,
@@ -1156,7 +1157,7 @@ def index_objects(objects: list[Path]) -> Index:
             symbols = parse_coff_obj(path.read_bytes())
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}[/yellow]"
+                f"[yellow]warning:[/yellow] skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}"
             )
             continue
         for function in symbols:
@@ -1665,7 +1666,7 @@ def project_match_index(
         try:
             if not ensure_stock_lib(cached, profile=cfg.compiler_profile, name=name):
                 console.print(
-                    f"[yellow]skipping {name}: {container_runtime()} is not available[/yellow]"
+                    f"[yellow]warning:[/yellow] skipping {name}: {container_runtime()} is not available"
                 )
                 continue
             assert_library_is_stock(
@@ -1787,9 +1788,7 @@ def main(
         if json_output:
             json_print({"va": f"0x{va_int:08x}", "library": False, **resolution})
         else:
-            console.print(
-                f"[green]0x{va_int:08x} is not in the given libraries.[/green] Safe to reverse."
-            )
+            console.print(f"0x{va_int:08x} is not in the given libraries. Safe to reverse.")
         raise typer.Exit(code=EXIT_OK)
 
     found, unchecked = _findings(cfg, index, load_allowlist(allow, json_mode=json_output))
@@ -1802,11 +1801,11 @@ def main(
             }
         )
     elif not found and not unchecked:
-        console.print("[green]No reversed function matches a linked library.[/green]")
+        console.print("No reversed function matches a linked library.")
     elif found:
         console.print("Reversed functions whose bytes come from a linked library:\n")
         for f in found:
-            console.print(f"  [yellow]{f['va']}[/yellow]  {f['file']}")
+            console.print(f"  {f['va']}  {f['file']}")
             console.print(
                 "              "
                 + "; ".join(f"{c['symbol']} in {c['object']}" for c in f["candidates"])
@@ -1814,7 +1813,7 @@ def main(
             if f["symbol"] is None:
                 console.print("              Masked bytes do not resolve a unique symbol.")
         console.print(
-            f"\n{len(found)} function(s). These do not need reversing: the linker supplies "
+            f"\n{counted(len(found), 'function')}. These do not need reversing: the linker supplies "
             "them. Delete the source, or add the VA to the --allow file with a reason "
             "if the file must stay for link reasons."
         )

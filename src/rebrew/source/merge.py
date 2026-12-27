@@ -69,6 +69,7 @@ lazy from rebrew.source.split import (
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    counted,
     file_bytes_equal,
     preset_module_key,
     read_source_text,
@@ -1061,7 +1062,7 @@ def _compose_definitions(
 
 def _warn_externs(report: ExternReport) -> None:
     for dropped in report.dropped:
-        console.print(f"[yellow]merge: dropped unparseable extern {dropped!r}[/yellow]")
+        console.print(f"[yellow]warning:[/yellow] merge: dropped unparseable extern {dropped!r}")
     resolved_by_name: dict[str, str] = {}
     for decl in report.resolved:
         decl_name = _extract_extern_name(decl)
@@ -1070,8 +1071,8 @@ def _warn_externs(report: ExternReport) -> None:
     for name, variants in report.conflicts.items():
         kept = resolved_by_name.get(name, "")
         console.print(
-            f"[yellow]merge: conflicting externs for {name}: "
-            f"kept {kept!r} over {[variant for variant in variants if variant != kept]!r}[/yellow]"
+            f"[yellow]warning:[/yellow] merge: conflicting externs for {name}: "
+            f"kept {kept!r} over {[variant for variant in variants if variant != kept]!r}"
         )
 
 
@@ -1124,7 +1125,7 @@ def _collect_file_scope_prototypes(text: str) -> list[tuple[str, str]]:
         tree, _source = parse_c_source(text)
     except Exception as exc:
         logging.getLogger(__name__).warning(
-            "merge: prototype conflict scan skipped — merged source did not parse: %s",
+            "merge: prototype conflict scan skipped; merged source did not parse: %s",
             exc,
         )
         return []
@@ -1211,7 +1212,7 @@ def _stop_before_write(
                 kind="confirmation_required",
                 hint="Pass --force to skip the prompt.",
             )
-        extra = f" and delete {len(input_files)} input file(s)" if delete else ""
+        extra = f" and delete {counted(len(input_files), 'input file')}" if delete else ""
         confirm_abort(f"Merge will retarget rows onto {output_path.name}{extra}. Continue?")
     if not dry_run:
         return False
@@ -1219,7 +1220,8 @@ def _stop_before_write(
         json_print(payload)
         return True
     console.print(
-        f"Would merge [bold]{len(func_out)}[/] functions from {len(input_files)} files "
+        f"Dry run: would merge {counted(len(func_out), 'function')} "
+        f"from {counted(len(input_files), 'file')} "
         f"into {output_path.name}"
     )
     return True
@@ -1395,7 +1397,7 @@ def _delete_inputs(
     if failures:
         error_exit(
             "merge succeeded but --delete could not remove "
-            f"{len(failures)} input file(s): {'; '.join(failures)}",
+            f"{counted(len(failures), 'input file')}: {'; '.join(failures)}",
             json_mode=json_output,
         )
 
@@ -2006,11 +2008,7 @@ def main(
     accept_unresolved_includes: list[str] = typer.Option(
         [],
         "--accept-include",
-        help="Accept a reviewed unresolved include header name reported by the "
-        "include closure check. Repeatable. Bare header names or relative "
-        "include paths only; no absolute paths and no .. traversal. Accepted "
-        "names are sorted into the reviewed input digest and reported in the "
-        "JSON payload. Without this option unresolved includes still refuse.",
+        help="Accept a header the merge cannot find (repeatable). A bare name or a relative path without ..",
     ),
     target: str | None = TargetOption,
 ) -> None:

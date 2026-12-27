@@ -1122,7 +1122,7 @@ class TestHandle:
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
         # No description/og/twitter block: a loopback shell has no crawler or link preview.
         assert 'name="description"' not in html
-        assert "byte-matched function verdicts per target" not in html
+        assert "function verdicts per target" not in html
         assert 'property="og:' not in html
         assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body

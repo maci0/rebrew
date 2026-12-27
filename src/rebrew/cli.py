@@ -26,10 +26,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import override
 lazy import copy
+lazy import inspect
 lazy import io
 lazy import json
 lazy import math
 lazy import os
+lazy import re
 lazy import stat
 lazy import sys
 lazy import unicodedata
@@ -77,6 +79,20 @@ lazy from rebrew.config import (
     target_module,
 )
 lazy from rebrew.config import parse_env_log_level as parse_env_log_level
+lazy from rebrew.help_layout import (
+    EXIT_CODES_LINE,
+    GLOBAL_TITLE,
+    HelpPage,
+    HelpRow,
+    HelpSection,
+    argument_row,
+    help_color,
+    help_width,
+    option_row,
+    order_options,
+    render_help,
+    summary_row,
+)
 lazy from rebrew.metadata.bindings import (
     BindingConflictError,
     SourceBinding,
@@ -95,6 +111,7 @@ lazy from rebrew.utils import (
     untrusted_ident,
     untrusted_literal,
     untrusted_text,
+    when,
 )
 lazy from rebrew.utils import escape_log_text as escape_log_text
 lazy from rebrew.workspace.va import VA_MAX
@@ -218,7 +235,10 @@ def run_for_each_target(
                 finally:
                     _JSON_CAPTURE.reset(capture_token)
             else:
-                console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
+                if name != names[0]:
+                    console.print()
+                if len(names) > 1:
+                    console.print(f"[bold]Target {untrusted_text(name)}[/bold]")
                 run_one(name)
         except (typer.Exit, SystemExit) as exc:
             raw_code = exc.code if isinstance(exc, SystemExit) else exc.exit_code
@@ -308,7 +328,7 @@ def all_targets_run(
         return False
     if target is not None:
         error_exit(
-            "--all-targets and --target are mutually exclusive — pick one target or sweep them all",
+            "--all-targets and --target are mutually exclusive; pick one target or sweep them all",
             json_mode=json_mode,
             kind="usage",
         )
@@ -317,7 +337,7 @@ def all_targets_run(
         # A target repeated in all_targets would compile (and write STATUS)
         # twice; the second pass reports the first pass's work as its own.
         log.warning(
-            "duplicate target(s) in all_targets: %s; running each once",
+            "duplicate targets in all_targets: %s; running each once",
             ", ".join(sorted(set(names))),
         )
         names = list(dict.fromkeys(names))
@@ -974,8 +994,74 @@ _rich_force_terminal_off = False
 _rich_utils_configured = False
 
 
+def _format_help_page(*, obj: Any, ctx: TyperContext, markup_mode: Any) -> None:
+    """Print one command's help in the layout every page shares.
+
+    Installed over ``typer.rich_utils.rich_format_help``. Click echoes the
+    empty string this leaves in its formatter, which ends the page's last line.
+    """
+    del markup_mode
+    panels: dict[str, list[HelpRow]] = {}
+    for param in obj.get_params(ctx):
+        if getattr(param, "hidden", False):
+            continue
+        default = _help_default(param, ctx)
+        if isinstance(param, TyperOption):
+            title = param.rich_help_panel or "Options"
+            row = option_row(
+                param.opts,
+                secondary=param.secondary_opts,
+                meta=param.display_type_rich(ctx=ctx) or "",
+                text=param.help or "",
+                default=default,
+                value_range=param._get_number_range_help_str(),
+                required=param.required,
+                repeatable=param.multiple,
+            )
+            if "--help" in param.opts:
+                title = GLOBAL_TITLE
+        else:
+            title = getattr(param, "rich_help_panel", None) or "Arguments"
+            name = param.display_name_raw + ("..." if param.nargs != 1 else "")
+            row = argument_row(
+                name, text=param.help or "", default=default, required=param.required
+            )
+        panels.setdefault(title, []).append(row)
+    groups: dict[str, list[HelpRow]] = {}
+    for name in obj.list_commands(ctx) if hasattr(obj, "list_commands") else ():
+        command = obj.get_command(ctx, name)
+        if command is None or command.hidden:
+            continue
+        title = getattr(command, "rich_help_panel", None) or "Commands"
+        groups.setdefault(title, []).append(
+            summary_row(name, command.short_help or command.help or "")
+        )
+    page = HelpPage(
+        obj.get_usage(ctx).removeprefix("Usage: "),
+        inspect.cleandoc(obj.help or "").partition("\f")[0],
+        [HelpSection(title, rows) for title, rows in groups.items()],
+        order_options(panels),
+        obj.epilog or "",
+    )
+    with _invocation_lock:
+        plain = _rich_color_disabled or _rich_force_terminal_off
+    text = render_help(page, help_width(), color=help_color(no_color=plain))
+    sys.stdout.write(text.removesuffix("\n"))
+
+
+def _help_default(param: Any, ctx: TyperContext) -> str:
+    """The default a parameter's help names, or ``""`` when it names none."""
+    value = param._extract_default_help_str(ctx=ctx)
+    stated = isinstance(param.show_default, str)
+    if not stated and (value is None or not (param.show_default or ctx.show_default)):
+        return ""
+    return str(
+        param._get_default_string(ctx=ctx, show_default_is_str=stated, default_value=value) or ""
+    )
+
+
 def _configure_rich_utils() -> None:
-    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``.
+    """Install rebrew's help page, color settings, and JSON error hook in ``typer.rich_utils``.
 
     Serialized on :data:`_invocation_lock`: the help/error hooks call this
     from whichever thread formats first, and the check-then-set on
@@ -999,8 +1085,7 @@ def _configure_rich_utils() -> None:
         if _rich_utils_configured:
             return
         _rich_utils_configured = True
-        # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
-        _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+        _ru.__dict__["rich_format_help"] = _format_help_page
         original_rich = _ru.rich_format_error
         if not getattr(original_rich, "_rebrew_hook", False):
 
@@ -1025,13 +1110,30 @@ def _configure_rich_utils() -> None:
                     # error names its command like every other usage error.
                     with _invocation_lock:
                         self.ctx = _invocation_leaf_ctx
-                original_rich(self)
-                if hint := _usage_hint(self):
-                    sys.stderr.write(f"{hint}\n")
-                    sys.stderr.flush()
+                _print_usage_error(self)
 
             rich_show.__dict__["_rebrew_hook"] = True
             _ru.__dict__["rich_format_error"] = rich_show
+
+
+def _print_usage_error(exc: Any) -> None:
+    """Report one Click error: the problem, the command's usage, then where to look."""
+    # Help already went to stdout; the exception only carries the exit code.
+    if type(exc).__name__ == "NoArgsIsHelpError":
+        return
+    ctx = getattr(exc, "ctx", None)
+    message = untrusted_text(redact_log_personal_data(exc.format_message())).rstrip("\n")
+    lines = [f"[red bold]error:[/red bold] {message}"]
+    if hint := _usage_hint(exc):
+        lines.append(f"[bold]hint:[/bold] {untrusted_text(hint)}")
+    if ctx is not None:
+        lines.append(untrusted_text(ctx.get_usage()))
+        if ctx.command.get_help_option(ctx) is not None:
+            lines.append(
+                untrusted_text(f"Try '{ctx.command_path} {ctx.help_option_names[0]}' for help.")
+            )
+    console.print("\n".join(lines), soft_wrap=not console.is_terminal, highlight=False)
+    sys.stderr.flush()
 
 
 def _usage_hint(exc: Any) -> str:
@@ -1259,8 +1361,8 @@ def error_exit(
         _write_error(kind, msg, hint)
     else:
         # A trailing newline would fuse hint onto the last message line.
-        safe = untrusted_text(msg).rstrip("\n")
-        suffix = f"\n{hint}" if hint else ""
+        safe = untrusted_text(msg).rstrip("\n").removeprefix("Config error: ")
+        suffix = f"\n[bold]hint:[/bold] {untrusted_text(hint)}" if hint else ""
         console.print(
             f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
         )
@@ -1463,51 +1565,88 @@ def _emit_json_text(text: str) -> None:
         print(text)
 
 
-def _report_text_lines(value: Any, *, depth: int = 0) -> list[str]:
+#: Entries of one list shown as text; ``--json`` has the rest.
+_REPORT_ENTRIES = 20
+#: Report fields that hold an address, whatever the prefix (``image_base``).
+_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
+_ADDRESS_FIELD = re.compile(r"(?:.*_)?(?:va|address|base|entry_point)")
+
+
+def _report_text_lines(value: Any, *, width: int, indent: int = 0) -> list[str]:
     """Render a report value as human text rows, never a Python repr.
 
-    Rich's ``console.print(dict)`` pretty-prints a Python literal
-    (``{'functions': 0, ...}``, single quotes, ``False``/``None``), which
-    reads as a debugging dump in text mode -- ``docs/CLI.md`` declares text
-    the piped default, so a piped consumer gets that dump verbatim. Scalars
-    become ``key: value`` rows; nested dicts indent under their key; lists
-    of mappings become one row per item (``- key: value, ...``) and other
-    lists join on one line. Values keep :func:`json_print`'s lone-surrogate
-    and non-finite handling via :func:`_json_safe`, but stay unredacted
-    like every other text report row: the paths and digests a report
-    carries are the finding, and ``--json`` is the machine channel.
+    A mapping prints one aligned ``key: value`` row per field. A nested mapping
+    or list goes below its key; each entry of a list starts with one dash and
+    its fields line up under the first. A value that does not fit beside its
+    key moves to its own line, uncut, so a path can still be copied. Values
+    keep :func:`json_print`'s lone-surrogate and non-finite handling via
+    :func:`_json_safe`, but stay unredacted like every other text report row:
+    the paths and digests a report carries are the finding, and ``--json`` is
+    the machine channel.
     """
-    indent = "  " * depth
-    prefix = "- " if depth else ""
-    if isinstance(value, dict):
-        if not value:
-            return [f"{indent}{prefix}(none)"]
+    pad = " " * indent
+    if isinstance(value, dict) and value:
         lines: list[str] = []
-        for key, item in value.items():
-            label = untrusted_text(replace_lone_surrogates(str(key)))
-            if isinstance(item, dict) and item:
-                lines.append(f"{indent}{prefix}{label}:")
-                lines.extend(_report_text_lines(item, depth=depth + 1))
-            elif isinstance(item, list) and item and all(isinstance(entry, dict) for entry in item):
-                lines.append(f"{indent}{prefix}{label}: {len(item)} item(s)")
-                for entry in item:
-                    lines.extend(_report_text_lines(entry, depth=depth + 1))
-            else:
-                lines.extend(
-                    f"{indent}{prefix}{label}: {line}"
-                    for line in report_scalar_text(item).splitlines() or [""]
+        labels = {key: untrusted_text(replace_lone_surrogates(str(key))) for key in value}
+        flat = [labels[key] for key, item in value.items() if not _nested(item, width - indent)]
+        room = max((len(label) for label in flat if len(label) <= width // 3), default=0) + 2
+        shown = list(value.items())
+        # A map from names to values (path to digest) is a list; a report is not.
+        rest = len(shown) - _REPORT_ENTRIES if indent and not _is_record(value) else 0
+        for key, item in shown[:_REPORT_ENTRIES] if rest > 0 else shown:
+            if type(item) is int and _ADDRESS_FIELD.fullmatch(str(key)):
+                item = f"0x{item:08x}"
+            elif isinstance(item, str) and _STAMP.match(item):
+                item = when(item)
+            label = f"{labels[key]}:"
+            if _nested(item, width - indent):
+                lines.append(f"{pad}{label}")
+                lines.extend(_report_text_lines(item, width=width, indent=indent + 2))
+                continue
+            text = report_scalar_text(item).splitlines() or [""]
+            if len(text) == 1 and indent + max(room, len(label) + 1) + len(text[0]) <= width:
+                lines.append(
+                    f"{pad}{label:<{room}}{text[0]}"
+                    if len(label) < room
+                    else f"{pad}{label} {text[0]}"
                 )
+            else:
+                lines.append(f"{pad}{label}")
+                lines.extend(f"{pad}  {line}" for line in text)
+        if rest > 0:
+            lines.append(f"{pad}Use --json for all {len(shown):,}.")
         return lines
-    if isinstance(value, list):
-        if not value:
-            return [f"{indent}{prefix}(none)"]
-        if all(isinstance(entry, dict) for entry in value):
-            lines = []
-            for entry in value:
-                lines.extend(_report_text_lines(entry, depth=depth))
-            return lines
-        return [f"{indent}{prefix}{report_scalar_text(value)}"]
-    return [f"{indent}{prefix}{line}" for line in report_scalar_text(value).splitlines()]
+    if isinstance(value, list) and value:
+        lines = []
+        for entry in value[:_REPORT_ENTRIES]:
+            entry_lines = _report_text_lines(entry, width=width, indent=indent + 2)
+            lines.append(f"{pad}- {entry_lines[0].lstrip()}")
+            lines.extend(entry_lines[1:])
+        if len(value) > _REPORT_ENTRIES:
+            lines.append(f"{pad}Use --json for all {len(value):,}.")
+        return lines
+    return [f"{pad}{line}" for line in report_scalar_text(value).splitlines() or [""]]
+
+
+def _nested(value: Any, width: int) -> bool:
+    """True for a value that takes its own rows: records, and a list too long for one line."""
+    if isinstance(value, dict):
+        return bool(value)
+    if not isinstance(value, list) or not value:
+        return False
+    return any(isinstance(entry, dict | list) for entry in value) or (
+        len(value) > 1 and len(report_scalar_text(value)) > width // 2
+    )
+
+
+def _is_record(value: dict[Any, Any]) -> bool:
+    """True when the keys are field names, false when they are data such as paths."""
+    return all(str(key).isidentifier() for key in value)
+
+
+def report_text(value: Any, *, width: int | None = None) -> str:
+    """*value* as the rows :func:`print_report` prints in text mode."""
+    return "\n".join(_report_text_lines(value, width=width or console.width))
 
 
 def report_scalar_text(value: Any) -> str:
@@ -1538,7 +1677,7 @@ def print_report(
     if json_output:
         json_print(report, plain=plain)
     else:
-        console.print("\n".join(_report_text_lines(report)), markup=False)
+        console.print(report_text(report), markup=False, soft_wrap=True)
 
 
 CACHE_STATS_FIELDS = {
@@ -2195,10 +2334,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     for sub in getattr(cmd, "commands", {}).values():
         add_global_options(sub)
     if "Exit codes:" not in (cmd.epilog or ""):
-        cmd.epilog = (cmd.epilog or "").rstrip() + (
-            "\n\nExit codes: 0 success; 1 mismatch or failed check where applicable; 2 usage/config/build error; "
-            "130 interrupted; 141 output pipe closed."
-        )
+        cmd.epilog = f"{(cmd.epilog or '').rstrip()}\n\n{EXIT_CODES_LINE}"
     return cmd
 
 
@@ -3074,8 +3210,23 @@ def require_source_arg(cfg: ProjectConfig, source_arg: str, *, json_mode: bool =
     """
     path = Path(resolve_source_arg(cfg, source_arg))
     if not path.is_file():
-        error_exit(f"Source file not found: {path}", json_mode=json_mode, code=EXIT_ERROR)
+        exit_missing_source(str(path), json_mode=json_mode)
     return path
+
+
+def exit_missing_source(source_arg: str, *, json_mode: bool = False) -> NoReturn:
+    """Exit for a source argument that names no file: a path, a symbol or an address."""
+    if re.fullmatch(r"0[xX]\w*", source_arg):
+        known = re.fullmatch(r"0[xX][0-9a-fA-F]+", source_arg)
+        error_exit(
+            f"no source file has a function at {source_arg}"
+            if known
+            else f"{source_arg} is not an address: write 0x and hexadecimal digits",
+            json_mode=json_mode,
+            code=EXIT_ERROR,
+            hint="'rebrew todo' lists the functions of the target." if known else "",
+        )
+    error_exit(f"Source file not found: {source_arg}", json_mode=json_mode, code=EXIT_ERROR)
 
 
 def require_positive_size(size: int, *, json_mode: bool = False) -> int:
@@ -3262,6 +3413,7 @@ __all__ = [
     "ensure_watch_terminal",
     "error_exit",
     "exit_130_on_interrupt",
+    "exit_missing_source",
     "honor_force_color_off",
     "in_json_target_sweep",
     "json_mode_active",
@@ -3277,6 +3429,7 @@ __all__ = [
     "refusal_kind",
     "refuse_reference_binary_output",
     "report_scalar_text",
+    "report_text",
     "require_config",
     "require_non_negative",
     "require_positive_size",

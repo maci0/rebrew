@@ -413,7 +413,7 @@ def test_a_scan_does_not_load_a_stock_copy_of_a_withdrawn_signature(
 
     loaded = flirt.load_signatures_for([project, repo], "x86")
     assert len(loaded) == (3 if replaced else 1)
-    assert "Skipped 1 withdrawn signature file(s)" in capsys.readouterr().err
+    assert "Skipped 1 withdrawn signature file" in capsys.readouterr().err
 
 
 #: Keys of the reviewer's checkouts for D3-data8-064: a replaced OMF collection and a

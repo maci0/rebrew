@@ -92,7 +92,7 @@ class TestIntake:
         # STUB .c written: pure C, identity in the store.
         stub = (tmp_path / "src" / "game" / "fcn_00401000.c").read_text()
         assert "/* ADDRESS: GAME 0x00401000 */" in stub
-        assert "pending per-function decompilation" in stub
+        assert "Application code, not decompiled yet" in stub
         assert "// STUB:" not in stub
         from rebrew.metadata.functions import get_entry
 
@@ -106,10 +106,7 @@ class TestIntake:
         assert other["symbol"] == "_fcn_00401020"
         assert other["name"] == "fcn_00401020"
         assert other["file"] == "src/game/fcn_00401020.c"
-        assert (
-            other["blocker"]
-            == "Short body or unknown size, pending native review and decompilation"
-        )
+        assert other["blocker"] == "Short body or unknown size, needs native review"
         # metadata has blocker + STUB
         meta = (tmp_path / "rebrew-functions.toml").read_text()
         assert "blocker" in meta
@@ -388,9 +385,7 @@ class TestIntake:
         assert "void sound_init(void)" in stale.read_text(encoding="utf-8")
         text = edited.read_text(encoding="utf-8")
         assert "void sound_stop(void)" in text
-        edited.write_text(
-            text.replace("pending native review", "reviewed by hand"), encoding="utf-8"
-        )
+        edited.write_text(text.replace("needs native review", "reviewed by hand"), encoding="utf-8")
 
         monkeypatch.setattr(
             "rebrew.intake._enumerate_functions",
@@ -490,7 +485,7 @@ class TestBlockers:
     @pytest.mark.parametrize("size", [0, 1, 6, 8])
     def test_small_size_does_not_establish_import_origin(self, size: int) -> None:
         assert blocker_reason("msvc", size, "") == (
-            "Short body or unknown size, pending native review and decompilation"
+            "Short body or unknown size, needs native review"
         )
 
     def test_delphi_reason(self) -> None:
@@ -499,8 +494,19 @@ class TestBlockers:
     def test_mingw_reason(self) -> None:
         assert "MinGW" in blocker_reason("mingw", 64, "pre-8 GCC style")
 
+    def test_gcc_reason_does_not_name_mingw(self) -> None:
+        reason = blocker_reason("gcc", 64, "GCC (Debian 12.2.0-14) 12.2.0")
+        assert reason.startswith("GCC application code, GCC (Debian 12.2.0-14) 12.2.0. ")
+        assert "MinGW" not in reason
+
     def test_default_reason(self) -> None:
-        assert "pending" in blocker_reason("msvc", 64, "")
+        assert blocker_reason("msvc", 64, "") == "Application code, not decompiled yet"
+
+    @pytest.mark.parametrize("family", ["msvc", "mingw", "zig", "delphi"])
+    @pytest.mark.parametrize("size", [4, 64])
+    def test_reason_for_a_new_source_has_no_dash(self, family: str, size: int) -> None:
+        reason = blocker_reason(family, size, "GCC (GNU) 13-win32")
+        assert "\u2014" not in reason and " -- " not in reason
 
     def test_version_hint_cannot_break_out_of_the_stub_comment(self) -> None:
         """The hint is a PDB/DIE string out of the target binary, and the reason
@@ -540,6 +546,20 @@ class TestSuggestProfile:
         profile, family, hint, notes = _suggest_profile(Path("x.exe"))
         assert profile == "mingw-16.2.0"
         assert family == "mingw"
+
+    @pytest.mark.parametrize(
+        ("arch", "expected"), [("x86_64", "gcc-14.2.0"), ("arm32", "msvc-6.0")]
+    )
+    def test_gcc_on_elf(self, monkeypatch, arch: str, expected: str) -> None:
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        info = ToolchainInfo(family="gcc", confidence="high", arch=arch)
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda path: info)
+        profile, family, _hint, notes = _suggest_profile(Path("x"))
+        assert (profile, family) == (expected, "gcc")
+        assert any("no profile is suggested for gcc on arm32" in n for n in notes) == (
+            arch != "x86_64"
+        )
 
 
 class TestSuggestProfile16Bit:
@@ -628,11 +648,9 @@ class TestExplicitToolchainWarns:
             return ToolchainInfo(family="msvc", confidence="high", version_hint="MSVC 6.0")
 
         monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", _fake_detect)
-        notes: list[str] = []
         # 16-bit MZ binary with a 32-bit msvc-6.0 profile: arch warning expected
-        _warn_explicit_toolchain(binary, "msvc-6.0", notes)
+        _warn_explicit_toolchain(binary, "msvc-6.0")
         assert "16-bit binary" in capsys.readouterr().err
-        assert any("explicit --toolchain msvc-6.0" in n for n in notes)
 
     def test_aligned_explicit_toolchain_silent(
         self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]
@@ -652,8 +670,7 @@ class TestExplicitToolchainWarns:
             )
 
         monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", _fake_detect)
-        notes: list[str] = []
-        _warn_explicit_toolchain(binary, "borland-3.1", notes)
+        _warn_explicit_toolchain(binary, "borland-3.1")
         assert "warning" not in capsys.readouterr().err
 
 

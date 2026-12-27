@@ -144,7 +144,7 @@ class TestXrefsCli:
         # The import note is prominent in terminal mode too.
         terminal = CliRunner().invoke(app, [str(path), f"0x{syms['iat_slot']:X}"])
         assert terminal.exit_code == 0
-        assert "target is import: HeapCreate" in terminal.output
+        assert "Import: HeapCreate\n" in terminal.output
 
     def test_kind_filter(self, tmp_path: Path) -> None:
         path, syms = make_xref_probe(tmp_path)
@@ -164,7 +164,7 @@ class TestXrefsCli:
         # A kind with no hits filters everything out (still exit 0).
         none = CliRunner().invoke(app, ["--kind", "mov", str(path), f"0x{syms['hello']:X}"])
         assert none.exit_code == 0
-        assert "no references to" in none.output
+        assert "No references to" in none.output
         # Without a filter both kinds pointing at hello are reported.
         unfiltered = CliRunner().invoke(app, ["--json", str(path), f"0x{syms['hello']:X}"])
         assert unfiltered.exit_code == 0
@@ -176,7 +176,7 @@ class TestXrefsCli:
         target = PROBE_IMAGE_BASE + 0x9000  # outside the binary: never referenced
         result = CliRunner().invoke(app, [str(path), f"0x{target:X}"])
         assert result.exit_code == 0
-        assert "no references to" in result.output
+        assert "No references to" in result.output
         result = CliRunner().invoke(app, ["--json", str(path), f"0x{target:X}"])
         assert result.exit_code == 0
         payload = cli_payload(result)
@@ -237,7 +237,7 @@ class TestXrefsCli:
         path, _ = make_xref_probe(tmp_path)
         result = CliRunner().invoke(app, [str(path), "0x401000"])
         assert result.exit_code == 0
-        assert "no references to 0x00401000" in result.output
+        assert "No references to 0x00401000" in result.output
 
     def test_bad_va_exits_error(self, tmp_path: Path) -> None:
         path, _ = make_xref_probe(tmp_path)
@@ -294,7 +294,7 @@ class TestVaFirstPositional:
         monkeypatch.setattr("rebrew.cli.require_config", lambda **kw: cfg)
         result = CliRunner().invoke(app, ["0x401000"])
         assert result.exit_code == 0, result.output
-        assert "no references" in result.output
+        assert "No references" in result.output
 
     def test_binary_first_still_works(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner
@@ -304,7 +304,7 @@ class TestVaFirstPositional:
         path, _ = make_xref_probe(tmp_path)
         result = CliRunner().invoke(app, [str(path), "0x401000"])
         assert result.exit_code == 0, result.output
-        assert "no references" in result.output
+        assert "No references" in result.output
 
 
 class TestBuildXrefsPayload:

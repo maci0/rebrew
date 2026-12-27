@@ -1378,7 +1378,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     Args:
         src_dir: Directory containing reversed source files.
         cfg: Optional config; ``iter_sources`` takes the source
-            extension(s) from ``cfg.source_ext`` when set, else ``".c"``.
+            extensions from ``cfg.source_ext`` when set, else ``".c"``.
 
     """
     src_path = Path(src_dir)

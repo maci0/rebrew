@@ -40,7 +40,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matching.sweep import print_structural_similarity
-lazy from rebrew.utils import csv_safe_cell
+lazy from rebrew.utils import byte_size, counted, csv_safe_cell
 
 # ---------------------------------------------------------------------------
 # Blocker classification
@@ -332,7 +332,9 @@ def _write_blocker(
         outcome["delta"] = delta
         if dry_run:
             if not json_output:
-                console.print(f"  Would update BLOCKER: {blocker_text} ({delta}B delta)")
+                console.print(
+                    f"Dry run: would set BLOCKER: {blocker_text} ({byte_size(delta)} delta)"
+                )
         else:
             fields: dict[str, Any] = {"blocker": blocker_text}
             if delta > 0:
@@ -342,16 +344,16 @@ def _write_blocker(
             set_fields(metadata_dir, va, fields, module=module, updated_by="diff")
             outcome["written"] = True
             if not json_output:
-                console.print(f"  Updated BLOCKER: {blocker_text} ({delta}B delta)")
+                console.print(f"BLOCKER set: {blocker_text} ({byte_size(delta)} delta)")
     elif structural:
         # Structural rows remain that no pattern names (add against sub, a
         # missing tail): the function still mismatches, so a blocker stays.
         outcome["kept"] = True
         if not json_output:
-            console.print("  Kept BLOCKER: structural differences no blocker pattern names")
+            console.print("BLOCKER kept: no known pattern explains the structural differences")
     elif dry_run:
         if not json_output:
-            console.print("  Would clear BLOCKER (no structural diffs)")
+            console.print("Dry run: would clear BLOCKER, since no structural difference is left")
     else:
         # One store rewrite for the pair: two remove_field calls parsed and
         # rewrote the whole metadata store twice (mirrors set_fields above).
@@ -364,7 +366,7 @@ def _write_blocker(
         )
         outcome["cleared"] = cleared
         if cleared and not json_output:
-            console.print("  Cleared BLOCKER (no structural diffs)")
+            console.print("BLOCKER cleared: no structural difference is left")
     return outcome
 
 
@@ -606,8 +608,8 @@ def run_diff(
         else:
             if missing_globals:
                 console.print(
-                    f"\n[yellow]hint:[/yellow] {len(missing_globals)} unresolved global "
-                    "reference(s) ([0] operand) — add a GLOBAL annotation for the "
+                    f"\n[bold]hint:[/bold] {len(missing_globals)} unresolved global "
+                    "references ([0] operand); add a GLOBAL annotation for the "
                     "target address"
                 )
             if blockers:
@@ -616,8 +618,8 @@ def run_diff(
                     console.print(f"  - {b}")
             if missing_tail:
                 console.print(
-                    f"\n[yellow]{missing_tail['count']} target instruction(s) not yet "
-                    f"decompiled[/yellow] — the C covers {len(obj_bytes)}/{len(p.target_bytes)} "
+                    f"\n{counted(missing_tail['count'], 'target instruction')} not yet "
+                    f"decompiled; the C covers {len(obj_bytes):,} of {len(p.target_bytes):,} "
                     f"bytes; first missing: [bold]{missing_tail['first']}[/bold]"
                 )
             print_structural_similarity(sim)
@@ -651,8 +653,8 @@ _EPILOG = (
     "  rebrew diff src/game/my_func.c --register-aware\n\n"
     "  rebrew diff src/game/my_func.c --fix-blocker\n\n"
     "  rebrew diff src/game/my_func.c --json\n\n"
-    "[dim]Compiles with resolved metadata/configuration and compares against the target binary. Symbol, VA, and size resolve from the C definition and dedicated metadata. --fix-blocker records the diagnosed blocker; ordinary diff leaves metadata unchanged.[/dim]\n\n"
-    "Exit codes: 0 no structural differences; 1 structural differences; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
+    "[dim]Symbol, VA, and size resolve from the C definition and dedicated metadata. --fix-blocker records the diagnosed blocker; ordinary diff leaves metadata unchanged.[/dim]\n\n"
+    "Exit codes: 0 no structural differences; 1 structural differences; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
 )
 
 app = typer.Typer(

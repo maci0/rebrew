@@ -244,7 +244,7 @@ def validate_source_document(
                     or not char_limit(evidence, 2000)
                 ):
                     raise ValueError(
-                        f"original-assembly evidence for {symbol!r} must contain 1–2000 characters"
+                        f"original-assembly evidence for {symbol!r} must contain 1 to 2,000 characters"
                     )
                 append(prov_cls(file, symbol, module, digest, evidence))
     return tuple(records), files

@@ -85,10 +85,7 @@ PRESENT_MIN_FIXED = 48
 _COMPARE_CHUNK = 4 * 1024 * 1024
 
 app = typer.Typer(
-    help=(
-        "Locate one COFF object's function bodies in the reference binary and "
-        "report present/absent per symbol."
-    ),
+    help="Report which functions of a COFF object are in the reference binary.",
     rich_markup_mode="rich",
     no_args_is_help=True,
     epilog=(

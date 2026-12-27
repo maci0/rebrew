@@ -85,12 +85,12 @@ class TestPrintStructuralSimilarity:
         )
         print_structural_similarity(sim)
         out = buf.getvalue()
-        assert "flag sweep MAY help" in out
+        assert "(other flags may help)" in out
         assert "10 exact" in out
-        assert "2 reloc" in out
+        assert "2 relocation" in out
         assert "3 register" in out
         assert "1 structural" in out
-        assert "of 16 total" in out
+        assert "16 instructions: " in out
         assert "75.0%" in out
         assert "25.0%" in out
 
@@ -115,8 +115,8 @@ class TestPrintStructuralSimilarity:
         )
         print_structural_similarity(sim)
         out = buf.getvalue()
-        assert "flags unlikely to help" in out
-        assert "0 exact" in out
+        assert "(other flags are unlikely to help)" in out
+        assert "0 instructions\n" in out
         assert "0.0%" in out
 
 

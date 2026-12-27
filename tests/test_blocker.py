@@ -1,5 +1,6 @@
 """Tests for the rebrew blocker CLI, the programmatic BLOCKER writer."""
 
+import re
 lazy from pathlib import Path
 
 from cli_json import cli_payload
@@ -230,7 +231,7 @@ class TestBlockerShowProvenance:
         ):
             result = runner.invoke(app, ["show", "0x1000"])
         assert result.exit_code == 0, result.output
-        assert "last write: diff" in result.output
+        assert re.search(r"Last write: \S+ \S+ UTC diff\n", result.output)
 
 
 class TestResolveFunction:

@@ -65,7 +65,7 @@ def validate_http_url(value: str, field_name: str) -> str:
     text = value.strip()
     if not text:
         return ""
-    message = f"{field_name} must be an http(s) URL with a host and a valid port"
+    message = f"{field_name} must be an http or https URL with a host and a valid port"
     try:
         parsed = urlparse(text)
         if (

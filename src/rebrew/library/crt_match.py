@@ -1,4 +1,4 @@
-"""CRT source cross-reference matcher.
+"""Match functions of the binary to C runtime source files.
 
 Searches configured reference source directories (CRT, zlib, etc.) for
 functions matching reversed binary functions. Uses name matching, function
@@ -51,6 +51,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import fold_suffix, iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_places,
     fold_ident,
     preset_module_key,
@@ -718,12 +719,12 @@ def best_matches_by_va(matches: list[CrtMatch]) -> dict[int, CrtMatch]:
 
 
 def _render_index_table(entries: list[CrtSourceEntry]) -> None:
-    table = TerminalTable(title="CRT Source Index")
+    table = TerminalTable(title="CRT source index")
     table.add_column("Module")
     table.add_column("Name")
     table.add_column("File")
     table.add_column("Line", justify="right")
-    table.add_column("ASM", justify="center")
+    table.add_column("Assembly", justify="center")
 
     for entry in entries:
         table.add_row(
@@ -734,7 +735,7 @@ def _render_index_table(entries: list[CrtSourceEntry]) -> None:
 
 
 def _render_match_table(matches: list[CrtMatch]) -> None:
-    table = TerminalTable(title="CRT Match Results")
+    table = TerminalTable(title="CRT matches")
     table.add_column("VA")
     table.add_column("Binary")
     table.add_column("Module")
@@ -768,7 +769,9 @@ _EPILOG = (
 )
 
 app = typer.Typer(
-    help="CRT source cross-reference matcher.", rich_markup_mode="rich", epilog=_EPILOG
+    help="Match functions of the binary to C runtime source files.",
+    rich_markup_mode="rich",
+    epilog=_EPILOG,
 )
 
 
@@ -793,7 +796,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """CRT source cross-reference matcher."""
+    """Match functions of the binary to C runtime source files."""
     selected = select_output_fields(
         fields, ("module", "name", "file", "line", "is_asm"), json_mode=json_output
     )
@@ -936,9 +939,9 @@ def main(
         if batch:
             set_fields_batch(cfg.metadata_dir, batch)
 
-        verb = "Would update" if dry_run else "Updated"
+        verb = "Dry run: would update" if dry_run else "Updated"
         if not json_output:
-            console.print(f"{verb} SOURCE annotations: {updates}")
+            console.print(f"{verb} {counted(updates, 'SOURCE annotation')}")
 
     if json_output:
         json_print(

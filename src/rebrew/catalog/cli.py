@@ -48,7 +48,7 @@ app = typer.Typer(
         "  rebrew coverage catalog\n\n"
         "  rebrew coverage catalog --json\n\n"
         "  rebrew coverage catalog --target mygame\n\n"
-        "[dim]Combines source bindings and dedicated function metadata with discovery inventory and binary evidence. Builds the function registry and .text coverage grid, then prints a summary. It does not write coverage documents; use rebrew coverage export --output snapshots/ for snapshots/coverage-<target>.toml. Explicit export/fix options write their requested artifacts.[/dim]\n\n"
+        "Writes a file only with one of the export or fix options. rebrew coverage export writes the coverage documents.\n\n"
     ),
 )
 
@@ -99,7 +99,7 @@ def main(
         # the --fix-sizes --json guard.
         if json_output:
             error_exit(
-                "--export-ghidra prints instructions and produces no data — "
+                "--export-ghidra prints instructions and produces no data; "
                 "it cannot be combined with --json",
                 json_mode=True,
                 kind="usage",

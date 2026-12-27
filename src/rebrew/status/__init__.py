@@ -1,4 +1,4 @@
-"""status – At-a-glance reversing progress overview.
+"""status – Print how many functions and bytes match, by status.
 
 Aggregates coverage data from annotations, function structure, and verify
 cache into a concise project health dashboard.  No compilation is performed.

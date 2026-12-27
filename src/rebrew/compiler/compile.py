@@ -221,6 +221,8 @@ lazy from rebrew.source.discovery import contained_path, is_folded_suffix, sourc
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     atomic_write_bytes,
+    byte_size,
+    bytes_differ,
     file_bytes_equal,
     fold_ident,
     interruptible_pool,
@@ -4311,15 +4313,12 @@ def _extract_and_compare(
     )
     if size_mismatch:
         # Length differs even if the common prefix matches - never EXACT/RELOC.
-        # The hint uses the VA when known (rebrew diff resolves VAs);
-        # otherwise the generic source placeholder.
-        va_hint = f"0x{section_va:08x}" if section_va is not None else "<source>"
         result = classify_compare_result(
             False,
             (
-                f"SIZE_MISMATCH: Size {orig_obj_len}B vs {orig_tgt_len}B "
-                f"({_total - _match_count} byte diffs in common prefix) - "
-                f"run 'rebrew diff {va_hint}' to see the byte differences"
+                f"SIZE_MISMATCH: {byte_size(orig_obj_len)}, the original has "
+                f"{byte_size(orig_tgt_len)}; {bytes_differ(_total - _match_count)} "
+                f"in the first {byte_size(_total)}"
             ),
             target_bytes,
             obj_bytes,
@@ -4341,7 +4340,9 @@ def _extract_and_compare(
         f"RELOC-NORM MATCH ({len(relocs)} relocs)"
         if (matched and relocs)
         else (
-            "EXACT MATCH" if matched else f"{UNCLASSIFIED_DIFF}: {_total - _match_count} byte diffs"
+            "EXACT MATCH"
+            if matched
+            else f"{UNCLASSIFIED_DIFF}: {bytes_differ(_total - _match_count)}"
         )
     )
     result = classify_compare_result(matched, msg, target_bytes, obj_bytes, relocs, inv_relocs)

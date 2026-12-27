@@ -38,6 +38,7 @@ lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import is_ne
 lazy from rebrew.utils import (
     TerminalTable,
+    byte_size,
     clamped_nonneg_int,
     counted,
     floor_places,
@@ -49,18 +50,14 @@ lazy from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(
-    help="One-shot intelligence dossier for a target binary.",
+    help="Print a binary's sections, compiler, strings, imports, coverage and library functions.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary analyze  # Analyze the project target\n\n"
         "  rebrew binary analyze other.exe  # Analyze a specific binary\n\n"
-        "  rebrew binary analyze --json  # Machine-readable dossier\n\n"
-        "[bold]Sections:[/bold]\n\n"
-        "  Binary layout (format/sections) · toolchain detection\n"
-        "  Strings + references · imports + IAT stubs · reference profile\n"
-        "  Reversed-function coverage · dispatch tables · FLIRT (when sigs exist)\n\n"
-        "[dim]Best-effort: a missing PDB, diec, or flirt_sigs/ only skips that section.[/dim]"
+        "  rebrew binary analyze --json\n\n"
+        "Without a PDB, diec or flirt_sigs/ the part that needs it is left out."
     ),
 )
 
@@ -732,13 +729,13 @@ def _drill_cells(row: dict[str, Any], columns: tuple[tuple[str, str], ...]) -> l
 def _render_function_terminal(fn: dict[str, Any]) -> None:
     """Render the --function drill as rich terminal output."""
     console.print(
-        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} ([cyan]0x{fn['va']:08x}[/cyan], "
+        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} (0x{fn['va']:08x}, "
         f"{fn['size'] or '?'} bytes, {untrusted_ident(fn['status'] or 'no status')})"
     )
     if fn.get("cflags"):
         console.print(f"  [dim]cflags: {untrusted_ident(fn['cflags'])}[/dim]")
     if fn.get("blocker"):
-        console.print(f"  [yellow]blocker: {untrusted_ident(fn['blocker'])}[/yellow]")
+        console.print(f"  [yellow]blocker:[/yellow] {untrusted_ident(fn['blocker'])}")
     if fn.get("note"):
         console.print(f"  [dim]note: {untrusted_ident(fn['note'])}[/dim]")
 
@@ -1089,7 +1086,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """One-shot intelligence dossier for a target binary."""
+    """Print a binary's sections, compiler, strings, imports, coverage and library functions."""
     from rebrew.cli import error_exit, option_default, require_non_negative
 
     top_strings = require_non_negative(
@@ -1178,18 +1175,19 @@ def main(
             _render_markdown(dossier, fn_dossier, root=getattr(cfg, "root", None)),
             encoding="utf-8",
         )
-        console.print(f"[green]Wrote {untrusted_ident(output)}[/green]")
+        console.print(f"Wrote {untrusted_ident(output)}")
         if fn_dossier is not None:
-            console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")
+            console.print(f"Included function drill for 0x{fn_dossier['va']:08x}")
         return
 
     meta = dossier["meta"]
     console.print(
-        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ([cyan]{meta['format']}[/cyan], "
-        f"image base [cyan]0x{meta['image_base']:x}[/cyan])"
+        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format']}, "
+        f"image base 0x{meta['image_base']:x})"
     )
 
-    table = TerminalTable(title="Sections", box=None)
+    console.print()
+    table = TerminalTable(title="Sections")
     table.add_column("Name")
     table.add_column("VA", justify="right")
     table.add_column("Size", justify="right")
@@ -1199,11 +1197,12 @@ def main(
         table.add_row(
             untrusted_ident(sec["name"]),
             sec["va"],
-            f"{sec['size']:,}",
-            f"{sec['raw_size']:,}",
-            str(sec["file_offset"]),
+            byte_size(sec["size"]),
+            byte_size(sec["raw_size"]),
+            f"0x{sec['file_offset']:08x}",
         )
     console.print(table)
+    console.print()
 
     tc = dossier["toolchain"]
     if tc and tc["family"] != "unknown":
@@ -1219,34 +1218,36 @@ def main(
     unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
     if strings:
-        console.print(f"[bold]Strings:[/bold] {strings['count']} found")
+        console.print(f"[bold]Strings:[/bold] {strings['count']:,}")
         for s in strings["top"]:
-            console.print(f"  [dim]{s['va']}[/dim] ({s['refs']} refs): {s['text']!r}")
+            console.print(
+                f"  [dim]{s['va']}[/dim] ({counted(s['refs'], 'reference')}): {s['text']!r}"
+            )
 
     imports = dossier["imports"]
     if imports:
         console.print(
-            f"[bold]Imports:[/bold] {imports['count']} APIs from {len(imports['dlls'])} DLLs"
-            + (f", {imports['iat_stubs']} IAT stubs" if imports["iat_stubs"] else "")
+            f"[bold]Imports:[/bold] {imports['count']:,} from {counted(len(imports['dlls']), 'library')}"
+            + (f", {counted(imports['iat_stubs'], 'import stub')}" if imports["iat_stubs"] else "")
         )
         for d in imports["dlls"]:
             console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
 
     refs = dossier["references"]
     if refs and refs["total"]:
-        kinds = ", ".join(f"{k}={c}" for k, c in refs["by_kind"].items())
-        console.print(f"[bold]References:[/bold] {refs['total']} ({kinds})")
+        kinds = ", ".join(f"{c} {k}" for k, c in refs["by_kind"].items())
+        console.print(f"[bold]References:[/bold] {refs['total']:,} ({kinds})")
 
     funcs = dossier["functions"]
     if funcs:
         console.print(
-            f"[bold]Reversed:[/bold] {funcs['covered']}/{funcs['total']} functions "
-            f"({funcs['total_bytes']:,} bytes in function list)"
+            f"[bold]Reversed:[/bold] {funcs['covered']} of {funcs['total']} functions "
+            f"({byte_size(funcs['total_bytes'])} in the function list)"
         )
 
     near_match = dossier.get("near_match") or []
     if near_match:
-        console.print(f"[bold]NEAR_MATCHING:[/bold] {len(near_match)} function(s)")
+        console.print(f"[bold]NEAR_MATCHING:[/bold] {counted(len(near_match), 'function')}")
         for nm in near_match[:10]:
             console.print(
                 f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70))}"
@@ -1256,7 +1257,7 @@ def main(
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
-        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)} detected")
+        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)}")
         for t in dispatch[:10]:
             console.print(
                 f"  [dim]{t['va']}[/dim] ({untrusted_ident(t['section'])}, {t['entries']} entries, "
@@ -1265,17 +1266,17 @@ def main(
 
     library = dossier.get("library") or []
     if library:
-        console.print(f"[bold]Library functions:[/bold] {len(library)} identified")
+        console.print(f"[bold]Library functions:[/bold] {len(library)}")
         for lib in library[:10]:
             console.print(
                 f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
-                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {floor_places(lib['confidence'], 2):.2f})"
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, confidence {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]
     if flirt_result is not None:
         console.print(
-            f"[bold]FLIRT:[/bold] {len(flirt_result['matches'])} library function(s) "
+            f"[bold]FLIRT:[/bold] {counted(len(flirt_result['matches']), 'library function')} "
             f"identified from {flirt_result['signature_count']} signatures"
         )
         for match in flirt_result["matches"]:

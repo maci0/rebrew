@@ -52,7 +52,7 @@ lazy from rebrew.binary.jump_table import (
 )
 lazy from rebrew.config import arch_byte_order
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-lazy from rebrew.utils import TerminalTable, parse_int_literal, untrusted_ident
+lazy from rebrew.utils import TerminalTable, counted, parse_int_literal, untrusted_ident
 
 #: TerminalTable rows shown in the human table before collapsing the rest.
 _MAX_TABLE_ROWS = 24
@@ -457,7 +457,7 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary switches 0x10311e0  # Show all switch dispatches\n\n"
-        "  rebrew binary switches 0x10311e0 --json  # Machine-readable case tables\n\n"
+        "  rebrew binary switches 0x10311e0 --json\n\n"
         "  rebrew binary switches 0x10311e0 --window 1024  # Wider disassembly window\n\n"
         "  rebrew binary switches --all --offset 20 --limit 10 --json\n"
     ),
@@ -524,8 +524,7 @@ def main(
 
     if not switches:
         console.print(
-            f"[yellow]No jump-table dispatch found in the first {window} bytes "
-            f"at 0x{va_int:08x}.[/]"
+            f"No jump-table dispatch found in the first {window} bytes at 0x{va_int:08x}."
         )
         raise typer.Exit(code=EXIT_OK)
 
@@ -562,17 +561,22 @@ def main(
             console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
         if sw["bounds"] is not None:
             console.print(f"  bounds: index <= 0x{sw['bounds']:x} ({sw['entries']} entries)")
-        table = TerminalTable(show_header=True, header_style="bold")
+        shown = [
+            (index, handler_va, _resolve_name(cfg, handler_va, func_lookup))
+            for index, handler_va in sw["cases"][:_MAX_TABLE_ROWS]
+        ]
+        named = any(name for _index, _va, name in shown)
+        table = TerminalTable()
         table.add_column("Case", justify="right")
-        table.add_column("Handler VA", style="cyan")
-        table.add_column("Function", style="magenta")
-        for shown, (index, handler_va) in enumerate(sw["cases"]):
-            if shown >= _MAX_TABLE_ROWS:
-                table.add_row("...", "", f"{len(sw['cases']) - shown} more")
-                break
-            name = _resolve_name(cfg, handler_va, func_lookup)
-            table.add_row(f"{index}", f"0x{handler_va:08x}", untrusted_ident(name))
+        table.add_column("Handler VA")
+        if named:
+            table.add_column("Function")
+        for index, handler_va, name in shown:
+            row = [f"{index}", f"0x{handler_va:08x}"]
+            table.add_row(*row, *([untrusted_ident(name)] if named else []))
         console.print(table)
+        if len(sw["cases"]) > len(shown):
+            console.print(f"[dim]{len(sw['cases']) - len(shown):,} more cases, see --json.[/dim]")
 
 
 def _scan_all(
@@ -597,7 +601,7 @@ def _scan_all(
     funcs = cached_function_list(cfg)
     if not funcs:
         error_exit(
-            "No function inventory (needed for --all) — run `rebrew intake` or "
+            "No function inventory (needed for --all); run `rebrew intake` or "
             "`rebrew binary functions` first",
             json_mode=json_output,
         )
@@ -653,16 +657,16 @@ def _scan_all(
         return
 
     if total == 0:
-        console.print("[yellow]No function-list entry has a jump-table dispatch.[/]")
+        console.print("No function-list entry has a jump-table dispatch.")
         raise typer.Exit(code=EXIT_OK)
-    console.print(f"[bold]{total} function(s) with jump-table dispatches:[/]")
+    console.print(f"[bold]{counted(total, 'function')} with jump-table dispatches:[/]")
     print_truncated_if(truncated, len(paged), total, offset, limit)
     table = TerminalTable()
     for label in ("VA", "Function", "Dispatches", "Cases", "Inspect"):
         table.add_column(label)
     for f in paged:
         table.add_row(
-            f"[cyan]{f['va']}[/]",
+            f"{f['va']}",
             untrusted_ident(f["name"]),
             str(f["dispatches"]),
             str(f["cases"]),

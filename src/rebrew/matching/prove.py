@@ -95,6 +95,8 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
+    byte_size,
+    counted,
     parse_int_literal,
     safe_shlex_split,
     try_parse_int,
@@ -121,7 +123,7 @@ PROVE_TOOL_INSTALL = (
 )
 PROVE_CHECKOUT_INSTALL = "uv tool install --reinstall --editable '/path/to/rebrew[prove]'"
 _ANGR_MISSING_MSG = (
-    "angr is required for 'rebrew prove'.  Install it with:\n"
+    "angr is required for 'rebrew prove'. Install it with:\n"
     f"  {PROVE_TOOL_INSTALL}\n"
     "  From a checkout, install the extra into that same tool environment:\n"
     f"  {PROVE_CHECKOUT_INSTALL}"
@@ -788,8 +790,8 @@ def _compare_state_pairs(
     if not states_orig or len(paired_compiled) != len(states_comp):
         return False, "INCONCLUSIVE: incomplete terminal-state comparison"
     return True, (
-        f"Proven equivalent ({both_label}; {len(states_orig)} original state(s), "
-        f"{len(states_comp)} compiled state(s))"
+        f"Proven equivalent ({both_label}; {counted(len(states_orig), 'original state')}, "
+        f"{counted(len(states_comp), 'compiled state')})"
     )
 
 
@@ -894,11 +896,11 @@ def _run_simulation(
     if timed_out:
         incomplete.append("timed out")
     if spinning := sm.stashes.get("spinning"):
-        incomplete.append(f"{len(spinning)} path(s) exceeded the loop bound")
+        incomplete.append(f"{counted(len(spinning), 'path')} exceeded the loop bound")
     if sm.errored:
-        incomplete.append(f"{len(sm.errored)} execution error(s): {sm.errored[0].error}")
+        incomplete.append(f"{counted(len(sm.errored), 'execution error')}: {sm.errored[0].error}")
     if sm.unconstrained:
-        incomplete.append(f"{len(sm.unconstrained)} unconstrained exit(s)")
+        incomplete.append(f"{counted(len(sm.unconstrained), 'unconstrained exit')}")
     if len(sm.deadended) != len(returns):
         incomplete.append("execution stopped outside a function return")
     return returns, ", ".join(incomplete) or None
@@ -1184,7 +1186,7 @@ def prove_equivalence(
     check_eax = check_eax and signature.result is not None
     if not check_eax and not watched_vas and write_observations is None:
         return False, (
-            "Function returns void and no --watch-va was given — there is nothing to "
+            "Function returns void and no --watch-va was given; there is nothing to "
             "compare (EAX is undefined at exit for void functions). Pass --watch-va for "
             "each global the function writes."
         )
@@ -1345,7 +1347,7 @@ def prove_equivalence(
             return False, (
                 "INCONCLUSIVE: external call-site counts differ between the "
                 f"original ({len(orig_call_sites)}) and compiled ({len(reloc_call_offsets)}) "
-                "blobs — no sound call-site pairing exists (patching the original "
+                "blobs; no sound call-site pairing exists (patching the original "
                 "at compiled offsets would corrupt its instruction stream). "
                 "Narrow the range with --start-offset/--end-offset or prove with "
                 "--watch-va for the differing side effect."
@@ -1410,12 +1412,12 @@ def prove_equivalence(
         if start_offset >= len(patched_orig) or eff_end > len(patched_orig):
             return (
                 False,
-                f"Slice [{start_offset}:{eff_end}] out of range for original ({len(patched_orig)}B)",
+                f"Slice [{start_offset}:{eff_end}] out of range for original ({byte_size(len(patched_orig))})",
             )
         if start_offset >= len(patched_comp) or eff_end_comp > len(patched_comp):
             return (
                 False,
-                f"Slice [{start_offset}:{eff_end_comp}] out of range for compiled ({len(patched_comp)}B)",
+                f"Slice [{start_offset}:{eff_end_comp}] out of range for compiled ({byte_size(len(patched_comp))})",
             )
         patched_orig = bytearray(patched_orig[start_offset:eff_end])
         patched_comp = bytearray(patched_comp[start_offset:eff_end_comp])
@@ -1667,7 +1669,7 @@ def prove_equivalence(
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew prove src/mygame/calculate_physics.c  # Prove equivalence\n\n"
+    "  rebrew prove src/mygame/calculate_physics.c\n\n"
     "  rebrew prove 0x01006364  # Find by VA\n\n"
     "  rebrew prove my_func  # Find by symbol name\n\n"
     "  rebrew prove src/mygame/func.c --dry-run  # Do not update metadata\n\n"
@@ -1675,15 +1677,8 @@ _EPILOG = (
     "  rebrew prove --all  # Prove all eligible functions\n\n"
     "  # Prove a specific block\n"
     "  rebrew prove my_func --start-offset 0 --end-offset 48\n\n"
-    "[bold]How it works:[/bold]\n\n"
-    "  1. Checks effective NEAR_MATCHING/SIZE_MISMATCH status (metadata or verify cache).\n"
-    "     Single-function mode also accepts a STUB with nonempty BLOCKER or nonzero BLOCKER_DELTA.\n\n"
-    "  2. Extracts target bytes from the configured binary and compiles the C source\n\n"
-    "  3. For a whole function, handles existing byte matches as EXACT or RELOC\n\n"
-    "  4. Loads both byte blobs into angr's symbolic execution engine\n\n"
-    "  5. Compares return registers and watched memory via Z3; void functions need watched memory\n\n"
-    "  6. If proven: updates the eligible function STATUS to PROVEN\n\n"
-    f"[dim]angr is a heavy optional dependency (~500 MB). Install with: {PROVE_TOOL_INSTALL.replace('[prove]', r'\[prove]')}[/dim]"
+    "Takes functions with status NEAR_MATCHING or SIZE_MISMATCH. A single function may also be a STUB with a BLOCKER. angr runs both versions and Z3 compares the return registers and the watched memory, so a void function needs watched memory. A proven function gets status PROVEN.\n\n"
+    f"Needs angr (about 500 MB): {PROVE_TOOL_INSTALL.replace('[prove]', r'\[prove]')}"
 )
 
 app = typer.Typer(
@@ -1735,10 +1730,7 @@ def main(
     stub_thunks: bool = typer.Option(
         False,
         "--stub-thunks",
-        help="Stub every absolute thunk address the compiled blob references via "
-        "DIR32 (including thunks LIEF did not list as imports), seeding both "
-        "sides' IAT slots so indirect thunk calls terminate instead of dead-ending "
-        "the CFG at address 0",
+        help="Stub every absolute thunk address the compiled code uses, also ones the import table does not list, so that angr does not stop at address 0",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     watch: bool = typer.Option(False, "--watch", help=WATCH_FILE_HELP),
@@ -1878,7 +1870,7 @@ def main(
             ann = next((a for a in annotations if a.va == want_va), None)
             if ann is None:
                 error_exit(
-                    f"No annotation for VA {source} in {source_path.name} — the "
+                    f"No annotation for VA {source} in {source_path.name}; the "
                     "resolved file covers different functions",
                     json_mode=json_output,
                 )
@@ -1945,7 +1937,7 @@ def main(
             "(or a blocker-documented STUB). "
             "PROVEN is reserved for functions whose bytes differ structurally "
             "but are semantically equivalent. RELOC/EXACT functions already match "
-            "byte-for-byte — symbolic prove adds no information.",
+            "byte-for-byte: symbolic prove adds no information.",
             json_mode=json_output,
         )
 
@@ -1973,7 +1965,7 @@ def main(
             "proven": False,
             "already_matched": True,
             "message": (
-                f"Bytes already match after reloc accounting — "
+                f"Bytes already match after reloc accounting; "
                 f"{'would set' if dry_run else 'set'} STATUS → {new_status}"
             ),
             "action": "would_update" if dry_run else "updated",
@@ -1983,7 +1975,7 @@ def main(
             json_print(early)
         else:
             console.print(
-                f"[green]Bytes already match[/green] — "
+                f"[green]Bytes already match[/green]: "
                 f"{'would set' if dry_run else 'STATUS →'} "
                 f"[bold]{new_status}[/bold] (not PROVEN). "
                 f"Symbolic prove not needed."
@@ -2005,15 +1997,15 @@ def main(
     if not json_output:
         console.print(
             f"[bold]Proving equivalence:[/bold] {untrusted_ident(source_path.name)} "
-            f"(0x{va:08x}, {len(target_bytes)}B vs {len(obj_bytes)}B)"
+            f"(0x{va:08x}, {byte_size(len(target_bytes))} vs {byte_size(len(obj_bytes))})"
         )
         console.print(
-            f"  Prototype: {untrusted_ident(prototype or '(none — assuming void f(void))')}"
+            f"  Prototype: {untrusted_ident(prototype or '(none, assuming void f(void))')}"
         )
         console.print(f"  Timeout: {timeout}s, loop bound: {loop_bound}")
         if inputs.skip_regs:
             console.print(
-                "  Registers: none [dim](void — EAX undefined at exit; watching memory only)[/dim]"
+                "  Registers: none [dim](void: EAX undefined at exit; watching memory only)[/dim]"
             )
         elif effective_check_edx:
             note = " [dim](auto-detected 64-bit return)[/dim]" if edx_auto_detected else ""
@@ -2025,7 +2017,7 @@ def main(
             eff_end = end_offset if end_offset > 0 else len(target_bytes)
             end_label = str(end_offset) if end_offset > 0 else "end"
             span = max(0, eff_end - start_offset)
-            console.print(f"  Slice: [{start_offset}:{end_label}] ({span}B)")
+            console.print(f"  Slice: [{start_offset}:{end_label}] ({byte_size(span)})")
         if arg_constraints:
             console.print(f"  Constraints: {untrusted_ident(', '.join(arg_constraints.keys()))}")
 
@@ -2097,19 +2089,19 @@ def main(
     if json_output:
         json_print(result)
     elif proven:
-        console.print(f"[green bold]PROVEN:[/green bold] {untrusted_ident(message)}")
+        console.print(f"[bold]PROVEN:[/bold] {untrusted_ident(message)}")
         if sliced:
             console.print(
                 "[dim]STATUS unchanged: a slice proof does not prove the whole function[/dim]"
             )
         elif dry_run:
-            console.print("[dim]--dry-run: STATUS not updated[/dim]")
+            console.print("Dry run: would set STATUS to PROVEN")
         else:
-            console.print(f"[green]STATUS updated: {untrusted_ident(ann.status)} → PROVEN[/green]")
+            console.print(f"STATUS updated: {untrusted_ident(ann.status)} → PROVEN")
     else:
-        console.print(f"[yellow bold]NOT PROVEN:[/yellow bold] {untrusted_ident(message)}")
+        console.print(f"[yellow]Not proven:[/yellow] {untrusted_ident(message)}")
         console.print(
-            f"[dim]STATUS unchanged — function remains {untrusted_ident(ann.status)}[/dim]"
+            f"[dim]STATUS unchanged: function remains {untrusted_ident(ann.status)}[/dim]"
         )
 
     if not proven:
@@ -2152,7 +2144,7 @@ def _resolve_watched_dir32(
     except Exception:
         # Watched addresses are still compared, but compiled references stay unpatched.
         log.warning(
-            "prove watched-VA name resolution failed for %s — DIR32 patches skipped",
+            "prove watched-VA name resolution failed for %s; DIR32 patches skipped",
             symbol,
             exc_info=True,
         )
@@ -2162,7 +2154,7 @@ def _resolve_watched_dir32(
         records = parse_obj_relocs_full(obj_path, symbol)
     except Exception:  # best-effort
         log.warning(
-            "prove watched-VA reloc parse failed for %s — DIR32 patches skipped",
+            "prove watched-VA reloc parse failed for %s; DIR32 patches skipped",
             symbol,
             exc_info=True,
         )
@@ -2332,7 +2324,7 @@ def _prepare_prove_inputs(
             except (ValueError, TypeError) as exc:
                 raise _ProveError(
                     f"Invalid prove_constraints.watched_vas metadata value {_v!r} in "
-                    f"{source_path} — fix or remove it (expected int or hex/decimal string)"
+                    f"{source_path}; fix or remove it (expected int or hex/decimal string)"
                 ) from exc
             if not (0 <= _va <= 0xFFFFFFFF):
                 raise _ProveError(
@@ -2514,7 +2506,9 @@ def _print_watch_report(report: dict[str, Any]) -> None:
         )
     for side, count in report["unresolved_write_events"].items():
         if count:
-            console.print(f"  {side}: {count} write event(s) with unresolved destination or size")
+            console.print(
+                f"  {side}: {counted(count, 'write event')} with unresolved destination or size"
+            )
 
 
 def _prove_single(
@@ -2794,8 +2788,8 @@ def _run_all_batch(
     if not json_output:
         scope = "GA_CEILING " if ceiling_only else ""
         console.print(
-            f"\n[bold]Batch proving {len(candidates)} {scope}NEAR_MATCHING/SIZE_MISMATCH function(s)[/bold]"
-            + (" [dim](--dry-run)[/dim]" if dry_run else "")
+            f"\n[bold]Proving {counted(len(candidates), f'{scope}NEAR_MATCHING or SIZE_MISMATCH function')}[/bold]"
+            + (" (dry run)" if dry_run else "")
             + "\n"
         )
 
@@ -2834,21 +2828,19 @@ def _run_all_batch(
         if proven:
             proven_count += 1
             if not json_output:
-                action = "would update" if dry_run else "STATUS → PROVEN"
-                console.print(f"  [green bold]PROVEN[/green bold] — {action}")
+                console.print("  [bold]PROVEN[/bold]" + ("" if dry_run else ", STATUS updated"))
         elif already:
             already_matched_count += 1
             new_st = message.split(":", 1)[1]
             if not json_output:
-                action = "would set" if dry_run else "STATUS →"
                 console.print(
-                    f"  [green]bytes match[/green] — {action} "
-                    f"[bold]{untrusted_ident(new_st)}[/bold] (not PROVEN)"
+                    f"  The bytes already match: {untrusted_ident(new_st)}"
+                    + ("" if dry_run else ", STATUS updated")
                 )
         else:
             failed_count += 1
             if not json_output:
-                console.print(f"  [yellow]NOT PROVEN:[/yellow] {untrusted_ident(message)}")
+                console.print(f"  [yellow]Not proven:[/yellow] {untrusted_ident(message)}")
 
         results_list.append(
             {
@@ -2874,20 +2866,20 @@ def _run_all_batch(
         )
     else:
         console.print()
-        console.print("[bold]Prove Summary[/bold]")
+        console.print("[bold]Proof summary[/bold]")
         matching = sum(1 for _, a in candidates if a.status == "NEAR_MATCHING")
         console.print(f"  [bold]{matching} NEAR_MATCHING[/bold] functions tested")
         if proven_count:
-            console.print(f"  [green bold]{proven_count}[/green bold] proven equivalent")
+            console.print(f"  [bold]{proven_count}[/bold] proven equivalent")
         if already_matched_count:
             console.print(
-                f"  [green]{already_matched_count}[/green] already matched "
-                f"(promoted to RELOC/EXACT)"
+                f"  [bold]{already_matched_count}[/bold] already matched"
+                + ("" if dry_run else ", STATUS set to EXACT or RELOC")
             )
         if failed_count:
             console.print(f"  [yellow]{failed_count}[/yellow] not proven")
         if dry_run:
-            console.print("  [dim]--dry-run: no STATUS updates written[/dim]")
+            console.print("Dry run: no STATUS was changed")
         console.print()
 
 

@@ -46,6 +46,7 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     floor_places,
     fold_ident,
     library_header_name,
@@ -61,7 +62,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library identify  # Identify and write library entries\n\n"
         "  rebrew library identify --dry-run  # Preview without writing\n\n"
-        "  rebrew library identify --json  # Machine-readable report\n\n"
+        "  rebrew library identify --json\n\n"
         "  rebrew library identify --offset 20 --limit 10 --json\n\n"
         "[dim]Records LIBRARY rows in rebrew-functions.toml and keeps a "
         "library_<module>.h so the scan can find them. Existing bindings are preserved. "
@@ -1073,7 +1074,7 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
     if libs_dir is None:
         console.print(
             "[yellow]warning:[/yellow] no .lib directory found (tried toolchain/msvc/6.0-win32/source/"
-            "VC98/Lib and tools/*/Lib) — pass --lib-dir"
+            "VC98/Lib and tools/*/Lib); pass --lib-dir"
         )
         return 0
     out_dir = cfg.root / "flirt_sigs"
@@ -1100,13 +1101,15 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             continue
         written += 1
         console.print(
-            f"[green]{out_path.name}[/green]: {stats['signatures']} signatures "
+            f"{out_path.name}: {stats['signatures']} signatures "
             f"({stats['skipped_weak']} weak skipped)"
         )
     if empty:
-        console.print(f"[dim]{empty} .lib file(s) had no signable code; no .pat file kept[/dim]")
+        console.print(
+            f"[dim]{counted(empty, '.lib file')} had no signable code; no .pat file kept[/dim]"
+        )
     if skipped:
-        console.print(f"[dim]{skipped} unparseable .lib file(s) skipped[/dim]")
+        console.print(f"[dim]{counted(skipped, 'unparseable .lib file')} skipped[/dim]")
     return written
 
 
@@ -1245,18 +1248,19 @@ def main(
         console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
     if unknown_architecture:
         console.print(
-            f"[dim]Left out {len(unknown_architecture)} signature file(s) whose architecture "
+            f"[dim]Left out {counted(len(unknown_architecture), 'signature file')} whose architecture "
             "the index does not state; --with-unknown-arch loads them[/dim]"
         )
     if skipped_same_name:
         console.print(
-            f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
+            f"[dim]Skipped {counted(skipped_same_name, 'consecutive FLIRT match')} "
+            "with the same name[/dim]"
         )
     if dry_run:
-        console.print(f"[bold]Identified:[/bold] {total} library functions")
+        console.print(f"{counted(total, 'library function')} identified")
         console.print(f"[dim]{total - len(fresh)} already annotated, {to_write} to write[/dim]")
         if build_sigs:
-            console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
+            console.print(f"[dim]{counted(sigs_written, 'signature')} written[/dim]")
         for c in paged:
             if c.va in existing or not c.writable:
                 continue
@@ -1265,11 +1269,11 @@ def main(
                 # Floored/non-finite-safe like as_dict: raw ``:.2f`` reads
                 # 0.8499 as 0.85 beside the >= 0.85 gate it did not meet,
                 # and ``inf`` as a confidence.
-                f"conf {c.as_dict()['confidence']:.2f})"
+                f"confidence {c.as_dict()['confidence']:.2f})"
             )
     else:
         console.print(
-            f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
+            f"Wrote {counted(written, 'library entry')} "
             f"({total} identified, {total - len(fresh)} already annotated)."
         )
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)

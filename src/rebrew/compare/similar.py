@@ -47,7 +47,7 @@ lazy from rebrew.matcher.scoring import (
     X86_32_ONE_BYTE_MNEMS,
     get_cs,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, try_parse_int, untrusted_ident
+lazy from rebrew.utils import TerminalTable, counted, floor_places, try_parse_int, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
 MIN_CLUSTER_SIZE = 2
@@ -1134,15 +1134,14 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew similarity function 0x10001000  # Top 10 structural matches\n\n"
-        "  # Raise the bar\n"
+        "  # Only scores of 50 and more\n"
         "  rebrew similarity function 0x10001000 --limit 5 --min-score 50\n\n"
         "  # Common instruction runs\n"
         "  rebrew similarity function 0x10001000 --submatch --other 0x10002000\n\n"
         "  rebrew similarity function --cluster  # Groups of identical functions\n\n"
-        "  rebrew similarity function 0x10001000 --json  # Machine-readable output\n\n"
-        "[dim]Scores: 0-100 blend of mnemonic histogram (50%), call count (15%), branch count (15%), size agreement (20%). If either size is unavailable or zero, the first three weights are 60%, 20%, and 20%. Use it to find which STUBs likely share the same source and optimization approach as a solved function.[/dim]\n\n"
-        "[bold]Similar or identical?[/bold]\n\n"
-        "Ranking similarity is what this command does by default, and what the sibling `resembl` project does across a persisted corpus (MinHash + LSH, fragment queries, cross-project duplicates).  --submatch and --cluster report structure instead, and answer the two questions a resemblance score cannot: --submatch names WHERE inside two functions the common instructions are (offsets + text), --cluster names WHICH functions of one target are identical after normalization.  In-process, exact, one target, no index: for cross-project or near-duplicate work use resembl."
+        "  rebrew similarity function 0x10001000 --json\n\n"
+        "[dim]Scores: 0-100 blend of mnemonic histogram (50%), call count (15%), branch count (15%), size agreement (20%). If either size is unavailable or zero, the first three weights are 60%, 20%, and 20%.[/dim]\n\n"
+        "--submatch prints the instructions two functions share, with their offsets. --cluster prints the functions of the target that are identical after normalization. Use resembl to search across projects."
     ),
 )
 
@@ -1176,11 +1175,7 @@ def main(
     cluster: bool = typer.Option(
         False,
         "--cluster",
-        help=(
-            "Group the functions of THIS target whose normalized instruction sequence is "
-            "identical (exact duplicates; cross-project or near-duplicate clustering is the "
-            "resembl project's job)"
-        ),
+        help=("Group the target's functions that are identical after normalization"),
     ),
     min_cluster_size: int = typer.Option(
         MIN_CLUSTER_SIZE, "--min-cluster-size", help="Smallest group --cluster reports"
@@ -1272,10 +1267,10 @@ def main(
         return
 
     if not results:
-        console.print("[yellow]No similar functions found.[/yellow]")
+        console.print("No similar functions found.")
         return
 
-    table = TerminalTable(title=f"Functions similar to {untrusted_ident(va)}", show_header=True)
+    table = TerminalTable(title=f"Functions similar to {untrusted_ident(va)}")
     table.add_column("Rank", justify="right")
     table.add_column("VA")
     table.add_column("Score", justify="right")
@@ -1304,12 +1299,12 @@ def _print_submatch(report: dict[str, Any]) -> None:
         f"min run {report['min_run']}\n"
     )
     if not runs:
-        console.print("[yellow]No common run at or above the minimum length.[/yellow]")
+        console.print("No common run at or above the minimum length.")
         return
-    table = TerminalTable(show_header=True, header_style="bold")
+    table = TerminalTable()
     table.add_column("Left")
     table.add_column("Right")
-    table.add_column("Insns", justify="right")
+    table.add_column("Instructions", justify="right")
     table.add_column("Matched")
     for run in runs:
         preview = " ; ".join(run["instructions"][:3])
@@ -1324,17 +1319,17 @@ def _print_clusters(report: dict[str, Any]) -> None:
     console.print(
         f"\n[bold]Identical instruction sequences[/bold]  "
         f"({report['duplicate_functions']} of {report['total_functions']} functions "
-        f"in {report['duplicate_groups']} group(s), min size {report['min_size']})\n"
+        f"in {counted(report['duplicate_groups'], 'group')}, min size {report['min_size']})\n"
     )
     if report["skipped"]:
-        console.print(f"[yellow]{report['skipped']} function(s) beyond the scan limit[/yellow]")
+        console.print(f"{counted(report['skipped'], 'function')} beyond the scan limit")
     if not report["clusters"]:
-        console.print("[yellow]No duplicate groups found.[/yellow]")
+        console.print("No duplicate groups found.")
         return
-    table = TerminalTable(show_header=True, header_style="bold")
+    table = TerminalTable()
     table.add_column("Group", justify="right")
     table.add_column("Size", justify="right")
-    table.add_column("Insns", justify="right")
+    table.add_column("Instructions", justify="right")
     table.add_column("Signature", style="dim")
     table.add_column("Representative")
     for index, group in enumerate(report["clusters"]):

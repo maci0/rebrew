@@ -35,7 +35,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, byte_size, counted
 
 SIGPACK_FORMAT = "rebrew-sigpack-v1"
 _AR_MAGIC = b"!<arch>\n"
@@ -43,7 +43,7 @@ _OBJ_MAGICS = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\x4c\x01"
 _ARM_MAPPING_SYM_RE = re.compile(r"^\$[atdx](\.|$)")
 
 sync_twins_app = typer.Typer(
-    help="Find 1:1 exact/reloc function twins between two targets in this project.",
+    help="Find functions with the same code in two targets of this project.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
@@ -816,7 +816,7 @@ def sync_twins_main(
         typer.Option("--apply", help="Write twin matches into destination rebrew-functions.toml."),
     ] = False,
 ) -> None:
-    """Find 1:1 exact/reloc function twins between two targets in this project."""
+    """Find functions with the same code in two targets of this project."""
     if apply and dry_run:
         error_exit("--apply and --dry-run are mutually exclusive.", json_mode=json_output)
 
@@ -862,28 +862,27 @@ def sync_twins_main(
         return
 
     console.print(
-        f"\n[bold]sync-twins[/bold] ({cfg_from.module} -> {cfg_to.module}, {arch}): "
-        f"{len(twins)} 1:1 twins ({exact_count} EXACT, {reloc_count} RELOC, {total_bytes} bytes)"
+        f"{counted(len(twins), 'function')} of {cfg_from.module} found in {cfg_to.module} ({arch}), "
+        f"{byte_size(total_bytes)}: {exact_count} EXACT, {reloc_count} RELOC"
     )
     if apply and not dry_run:
         console.print(
-            f"Applied [green]{applied}[/green] rows to {cfg_to.module} "
-            f"(skipped {skipped_existing} existing)."
+            f"Applied {applied} rows to {cfg_to.module} (skipped {skipped_existing} existing)."
         )
     elif twins:
-        console.print("[dim]Dry-run: pass --apply to record twin entries.[/dim]")
+        console.print("Dry run: --apply records these as twin entries.")
 
     if twins:
-        table = TerminalTable(show_header=True, header_style="bold")
+        table = TerminalTable()
         table.add_column("From VA", style="dim")
-        table.add_column("To VA", style="cyan")
+        table.add_column("To VA")
         table.add_column("Size", justify="right")
         table.add_column("Match")
         table.add_column("Name")
         for t in twins[:100]:
             table.add_row(
-                f"0x{t.from_va:08X}",
-                f"0x{t.to_va:08X}",
+                f"0x{t.from_va:08x}",
+                f"0x{t.to_va:08x}",
                 str(t.size),
                 t.match_kind,
                 t.name,
@@ -943,8 +942,8 @@ def sig_build_main(
         json_print(summary)
         return
     console.print(
-        f"[bold]sig-build[/bold]: wrote {pack['entry_count']} signatures "
-        f"({pack['collisions_dropped']} collisions dropped) to [cyan]{output}[/cyan]"
+        f"Wrote {counted(pack['entry_count'], 'signature')} to {output}, "
+        f"{counted(pack['collisions_dropped'], 'collision')} dropped"
     )
 
 
@@ -1018,24 +1017,21 @@ def sig_scan_main(
         return
 
     console.print(
-        f"\n[bold]sig-scan[/bold] ({cfg.module}, {arch}): "
-        f"{len(matches)} matched ({exact_count} EXACT, {reloc_count} RELOC, {total_bytes} bytes)"
+        f"{counted(len(matches), 'function')} of {cfg.module} ({arch}) matched, "
+        f"{byte_size(total_bytes)}: {exact_count} EXACT, {reloc_count} RELOC"
     )
     if apply and not dry_run:
-        console.print(
-            f"Applied [green]{applied}[/green] LIBRARY entries "
-            f"(skipped {skipped_existing} existing)."
-        )
+        console.print(f"Applied {applied} LIBRARY entries (skipped {skipped_existing} existing).")
     elif matches:
-        console.print("[dim]Dry-run: pass --apply to record LIBRARY entries.[/dim]")
+        console.print("Dry run: --apply records these as LIBRARY entries.")
 
     if matches:
-        table = TerminalTable(show_header=True, header_style="bold")
-        table.add_column("VA", style="cyan")
+        table = TerminalTable()
+        table.add_column("VA")
         table.add_column("Size", justify="right")
         table.add_column("Status")
         table.add_column("Symbol")
         table.add_column("Library", style="dim")
         for m in matches[:100]:
-            table.add_row(f"0x{m.va:08X}", str(m.size), m.status, m.symbol, m.library)
+            table.add_row(f"0x{m.va:08x}", str(m.size), m.status, m.symbol, m.library)
         console.print(table)

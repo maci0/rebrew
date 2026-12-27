@@ -10,7 +10,7 @@ import typer
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, resolve_binary_arg
 lazy from rebrew.formats.dfm import encode, render, scan_forms
 lazy from rebrew.formats.win16_res import encode_resource
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, counted
 
 app = typer.Typer(
     help="Decode Delphi 1 form streams and verify lossless re-encoding.",
@@ -96,7 +96,7 @@ def main(
         json_print(report)
     else:
         console.print(
-            f"{len(report['forms'])} form(s), {len(report['unsupported_candidates'])} unsupported candidate(s)"
+            f"{counted(len(report['forms']), 'form')}, {counted(len(report['unsupported_candidates']), 'unsupported candidate')}"
         )
         for form in report["forms"]:
             console.print(f"0x{form['offset']:x}: {form['class']} {form['name']}", markup=False)

@@ -54,6 +54,7 @@ lazy from rebrew.c_syntax.parser import (
 lazy from rebrew.source.discovery import is_folded_suffix, iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
+    plural,
     rel_display_path,
     split_source_lines,
     truncate_text,
@@ -646,14 +647,14 @@ app = typer.Typer(
         "  rebrew source security src/other  # Scan an arbitrary C source tree\n\n"
         "  rebrew source security --min-severity high  # Only high-severity findings\n\n"
         "  rebrew source security --offset 20 --limit 10 --json\n\n"
-        "  rebrew source security --json  # Machine-readable findings\n\n"
+        "  rebrew source security --json\n\n"
         "[bold]Rules (id, CWE, severity):[/bold]\n\n"
-        "  unbounded-copy · · ·  strcpy/strcat/sprintf/gets/... (CWE-120, high)\n\n"
-        "  format-string · · · · non-literal printf-family format (CWE-134, medium)\n\n"
-        "  command-exec · · · ·  system/popen/WinExec/... (CWE-78, medium)\n\n"
-        "  unchecked-memcpy · ·  non-literal memcpy/memmove size (CWE-787, low)\n\n"
-        "  insecure-random · · · rand/random used as a value (CWE-338, low)\n\n"
-        "  stack-alloc · · · · · alloca with a non-literal size (CWE-770, low)\n\n"
+        "  unbounded-copy  strcpy/strcat/sprintf/gets/... (CWE-120, high)\n\n"
+        "  format-string  non-literal printf-family format (CWE-134, medium)\n\n"
+        "  command-exec  system/popen/WinExec/... (CWE-78, medium)\n\n"
+        "  unchecked-memcpy  non-literal memcpy/memmove size (CWE-787, low)\n\n"
+        "  insecure-random  rand/random used as a value (CWE-338, low)\n\n"
+        "  stack-alloc  alloca with a non-literal size (CWE-770, low)\n\n"
         "[dim]A finding is a review indicator: the call can be safe in context.[/dim]"
     ),
 )
@@ -723,13 +724,13 @@ def main(
         return
 
     if total == 0:
-        console.print(f"[yellow]No security findings in {untrusted_text(directory)}.[/]")
+        console.print(f"No security findings in {untrusted_text(directory)}.")
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     by_severity = result["by_severity"]
     console.print(
-        f"[bold]{total}[/] finding(s) across "
-        f"[bold]{result['files_scanned']}[/] file(s) "
+        f"[bold]{total:,}[/] {plural(total, 'finding')} across "
+        f"[bold]{result['files_scanned']:,}[/] {plural(result['files_scanned'], 'file')} "
         f"(high: {by_severity['high']}, medium: {by_severity['medium']}, "
         f"low: {by_severity['low']}):"
     )
@@ -738,7 +739,7 @@ def main(
     table.add_column("Severity", style="bold", no_wrap=True)
     table.add_column("Rule", no_wrap=True)
     table.add_column("CWE", no_wrap=True)
-    table.add_column("File:Line", no_wrap=True)
+    table.add_column("File and line", no_wrap=True)
     table.add_column("Function", no_wrap=True)
     table.add_column("Snippet", overflow="fold")
     for finding in paged:

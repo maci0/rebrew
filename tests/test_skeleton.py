@@ -91,8 +91,8 @@ class TestStaleSizeNote:
         )
         note = _stale_size_note(self._cfg(tmp_path), 0x1000, 44)
         assert note is not None
-        assert "44B is stale" in note
-        assert "121B" in note
+        assert "44 B is stale" in note
+        assert "121 B" in note
         assert "--fix-sizes" in note
 
     def test_accurate_size_no_warning(self, tmp_path: Path, monkeypatch: Any) -> None:
@@ -1264,7 +1264,7 @@ class TestConventionStub:
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda p, va, n: code)
         sig, note = _convention_stub(self._cfg(tmp_path), 0x1000, "f")
         assert sig == "int __stdcall f(void)"
-        assert note is not None and "_fcn@0" in note and "0 stack arg(s)" in note
+        assert note is not None and "_fcn@0" in note and "0 stack args" in note
 
     def test_tail_call_thunk_stays_exact(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A small jmp-terminated region (≤16 B) is a real tail-call thunk:
@@ -1522,7 +1522,7 @@ class TestSkeletonCliEndpointValidation:
 
         result = CliRunner().invoke(sk.app, ["--endpoint", "not-a-url", "0x10001000"])
         assert result.exit_code != 0
-        assert "--endpoint must be an http(s) URL" in result.output
+        assert "--endpoint must be an http or https URL" in result.output
 
 
 class TestRetArgCount:

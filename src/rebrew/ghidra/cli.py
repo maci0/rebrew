@@ -44,6 +44,7 @@ lazy from rebrew.ghidra.commands import (
 lazy from rebrew.ghidra.commands import (
     pull_data as pull_data_cmd,
 )
+lazy from rebrew.utils import counted
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ app = typer.Typer(
         "  rebrew sync pull --state-dir ./state\n\n"
         "  rebrew sync create-functions --dry-run\n\n"
         "  rebrew sync bookmarks --dry-run\n\n"
-        "[dim]push/pull exchange names, prototypes, comments, types, and globals through a local BinSync state directory. The BinSync Ghidra plugin relays that state. create-functions, bookmarks, and pull-data use the configured structural backend. Use rebrew binsync for Git-backed collaboration.[/dim]\n\n"
+        "push and pull exchange names, prototypes, comments, types and globals through a local BinSync directory, which the BinSync plugin in Ghidra reads. create-functions, bookmarks and pull-data talk to Ghidra directly. rebrew binsync works through Git.\n\n"
     ),
 )
 
@@ -90,7 +91,7 @@ def _probe_program_path(endpoint: str, program_path: str, json_output: bool) -> 
         detail = redact_log_personal_data(str(exc).strip() or type(exc).__name__)
         error_exit(
             f"MCP unreachable at {redact_log_personal_data(endpoint)} ({detail}) "
-            "— cannot apply Ghidra operations",
+            "cannot apply Ghidra operations",
             json_mode=json_output,
         )
 
@@ -137,9 +138,9 @@ def _mcp_apply(
             if json_output:
                 json_print({"applied": ok, "errors": err, "operations": len(ops)})
             else:
-                console.print(f"[green]Applied {ok} operation(s)[/green]")
+                console.print(f"Applied {counted(ok, 'operation')}")
                 if err:
-                    console.print(f"[red]{err} error(s)[/red]")
+                    console.print(f"[red]{counted(err, 'error')}[/red]")
             if err:
                 raise typer.Exit(code=EXIT_ERROR)
         return ok, err
@@ -163,8 +164,8 @@ def _mcp_apply(
         # transport failure (nothing applied) falls back.
         detail = str(exc).strip() or type(exc).__name__
         error_exit(
-            f"MCP apply aborted mid-loop ({detail}) — "
-            f"{exc.applied} of {len(ops)} op(s) may have been applied; "
+            f"MCP apply aborted mid-loop ({detail}); "
+            f"{exc.applied} of {counted(len(ops), 'operation')} may have been applied; "
             "not re-applying via ghidra-cli to avoid duplicates. "
             "Re-run once Ghidra state is confirmed.",
             json_mode=json_output,
@@ -172,7 +173,9 @@ def _mcp_apply(
     except (McpError, OSError) as exc:
         # Fall back to ghidra-cli after init/session failure before any apply.
         # Warn so -v shows the transport change without debug logging.
-        log.warning("MCP apply failed before any op landed (%s); falling back to ghidra-cli", exc)
+        log.warning(
+            "MCP apply failed before any operation landed (%s); falling back to ghidra-cli", exc
+        )
         if not json_output:
             console.print(
                 f"[yellow]warning:[/yellow] MCP unavailable ({exc}); "
@@ -187,7 +190,7 @@ def _preview_ops(ops: list[dict[str, Any]], json_output: bool) -> None:
     if json_output:
         json_print({"dry_run": True, "operations": len(ops)})
         return
-    console.print(f"[dim]Would apply {len(ops)} operation(s).[/dim]")
+    console.print(f"[dim]Would apply {counted(len(ops), 'operation')}.[/dim]")
 
 
 def execute_sync(
@@ -407,7 +410,7 @@ def execute_sync(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync push --state-dir ./state --dry-run --json\n\n"
-        "Export local fields without committing or publishing Git changes. Use rebrew binsync push for Git-backed collaboration."
+        "Nothing is committed. rebrew binsync push commits to a Git branch."
     ),
 )
 def push(
@@ -429,7 +432,7 @@ def push(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync pull --state-dir ./state --dry-run --json\n\n"
-        "Import available local state without fetching Git. Add --create-functions to create accepted functions in Ghidra."
+        "Nothing is fetched from Git. rebrew binsync pull fetches first."
     ),
 )
 def pull(
@@ -477,7 +480,7 @@ def pull(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync summary --state-dir ./state --json\n\n"
-        "Preview outgoing local fields without writing. Use rebrew binsync summary to preview both synchronization directions."
+        "For both directions, run rebrew binsync summary."
     ),
 )
 def summary(
@@ -496,8 +499,7 @@ def summary(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync watch --state-dir ./state\n\n"
-        "Watch exports local field changes until interrupted. Monitor messages go to stderr. "
-        "Use sync push --json for one structured result."
+        "Messages go to stderr. rebrew sync push --json prints one result and exits."
     ),
 )
 def watch(
@@ -519,11 +521,7 @@ def watch(
 
 @app.command(
     "create-functions",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew sync create-functions --dry-run --json\n\n"
-        "Preview discovered functions missing from Ghidra before creating them through the configured structural backend."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew sync create-functions --dry-run --json"),
 )
 def create_functions(
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
@@ -543,11 +541,7 @@ def create_functions(
 
 @app.command(
     "bookmarks",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew sync bookmarks --dry-run --json\n\n"
-        "Preview status bookmarks before applying them through the configured structural backend."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew sync bookmarks --dry-run --json"),
 )
 def bookmarks(
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
@@ -566,7 +560,7 @@ def bookmarks(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync pull-data --dry-run --json\n\n"
-        "Fetch data labels through ReVa MCP and generate rebrew_globals.h. Use --dry-run to preview the header."
+        "The labels go to rebrew_globals.h."
     ),
 )
 def pull_data(

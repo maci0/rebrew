@@ -35,13 +35,13 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import extract_bytes
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
+lazy from rebrew.utils import TerminalTable, counted, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Trace the gap between streams\n"
     "  rebrew diagnose gap src/game_dll/my_func.c\n\n"
     "  rebrew diagnose gap f.c --va 0x10009310 --size 42  # Override VA and size\n\n"
-    "  # Machine-readable gap report\n"
     '  rebrew diagnose gap f.c --cflags "/O1 /Gd" --json\n'
 )
 
@@ -577,7 +577,7 @@ def main(
     elif real and size != real:
         console.print(
             f"  NOTE: size {size} passed but the next function starts {real} bytes on "
-            f"({real - size:+d}); the reference real body is {real}.  Omit size to use it."
+            f"({real - size:+d}); the reference real body is {real}. Omit size to use it."
         )
 
     info = load_binary(cfg.target_binary)
@@ -624,31 +624,52 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"  reference {len(ref_seq)} insns, ours {len(obj_seq)} "
-        "(COUNTS INCLUDE TRAILING ALIGNMENT FILL -- do not use them for length);"
+        f"Instructions: {len(ref_seq)} in the target, {len(obj_seq)} built "
+        "(both include trailing alignment fill)"
     )
-    console.print(f"  real code ends:  reference {_real_end(ref_seq)}, ours {_real_end(obj_seq)}")
+    console.print(f"Code ends at: {_real_end(ref_seq)} in the target, {_real_end(obj_seq)} built")
     if fault is None:
-        console.print("  fault: none (instruction streams agree)")
+        console.print("The instructions agree.")
     else:
         ref_side = fault["reference"]
         obj_side = fault["object"]
-        ref_text = "absent" if ref_side is None else f"{ref_side['mnemonic']} {ref_side['op_str']}"
-        obj_text = "absent" if obj_side is None else f"{obj_side['mnemonic']} {obj_side['op_str']}"
+        ref_text = "nothing" if ref_side is None else _instruction(ref_side)
+        obj_text = "nothing" if obj_side is None else _instruction(obj_side)
         console.print(
-            f"  fault at refoff {fault['ref_off']}: reference `{ref_text}`, ours `{obj_text}`"
+            f"First difference at target offset {_offset(fault['ref_off'])}: "
+            f"target {ref_text}, built {obj_text}"
         )
+    table = TerminalTable()
+    for label in ("Change", "Target", "Built", "From here on"):
+        table.add_column(label, no_wrap=True)
     for ev in events:
         if ev["type"] == "gap":
-            console.print(
-                f"  gap {ev['gap']:+3d}  from refoff {ev['ref_off']:#06x}  "
-                f"(ouroff {ev['obj_off']:#06x})   {ev['mnemonic']} {ev['op_str']}"
-            )
+            shift, following = f"{ev['gap']:+d} B", _instruction(ev)
         else:
-            console.print(
-                f"    -- {ev['type']:7s} ref{ev['ref_range']} at {ev['ref_off']}  "
-                f"built{ev['obj_range']} at {ev['obj_off']}"
-            )
+            counts = [end - start for start, end in (ev["ref_range"], ev["obj_range"])]
+            shift = _count_change(*counts)
+            following = ""
+        table.add_row(shift, _offset(ev["ref_off"]), _offset(ev["obj_off"]), following)
+    if table.row_count:
+        console.print()
+        console.print(table)
+
+
+def _count_change(target: int, built: int) -> str:
+    """How many instructions the build has in place of *target* ones."""
+    if target and built:
+        return f"{counted(target, 'instruction')} became {built}"
+    return f"{'-' if target else '+'}{counted(target or built, 'instruction')}"
+
+
+def _offset(value: int | None) -> str:
+    """An instruction offset, or ``end`` past the last instruction."""
+    return "end" if value is None else f"{value:#06x}"
+
+
+def _instruction(row: dict[str, Any]) -> str:
+    """Mnemonic and operands as literal text: Rich reads ``[rdx + 1]`` as markup."""
+    return untrusted_ident(f"{row['mnemonic']} {row['op_str']}".strip())
 
 
 def main_entry() -> None:

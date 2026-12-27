@@ -39,6 +39,7 @@ lazy from rebrew.utils import (
     clamped_nonneg_int,
     console,
     context_thread_pool,
+    counted,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -496,7 +497,7 @@ def pull_data(
 
         data_symbols = [s for s in all_symbols if not s.get("isFunction", False)]
         if not data_symbols:
-            console.print("[yellow]No non-function data symbols found in Ghidra.[/yellow]")
+            console.print("No non-function data symbols found in Ghidra.")
             _report()
             return
 
@@ -604,13 +605,15 @@ def pull_data(
     if not rows:
         # Name the tally: losing every symbol would otherwise read as "Ghidra
         # has no data globals".
-        console.print("[yellow]No data declarations generated from Ghidra symbols.[/yellow]")
+        console.print("No data declarations generated from Ghidra symbols.")
         if failed:
             console.print(
-                f"[yellow]warning:[/yellow] all {failed} symbol(s) failed to pull; "
-                f"no data labels were written"
+                f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull "
+                f"and none succeeded; no data labels were written"
             )
-        _report(error=f"All {failed} symbols failed to pull" if failed else None)
+        _report(
+            error=f"{counted(failed, 'symbol')} failed to pull, none succeeded" if failed else None
+        )
         return
 
     rows.sort(key=itemgetter("va"))
@@ -626,7 +629,7 @@ def pull_data(
 
     dup_count = len(rows) - len(deduped)
     if dup_count:
-        console.print(f"  Deduplicated {dup_count} duplicate address(es)")
+        console.print(f"  Deduplicated {counted(dup_count, 'duplicate address')}")
     rows = deduped
 
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -678,7 +681,7 @@ def pull_data(
     header_text = "\n".join(header_lines)
 
     if dry_run:
-        console.print(f"[yellow]Dry run: would write {out_file} with {len(rows)} globals[/yellow]")
+        console.print(f"Dry run: would write {out_file} with {len(rows)} globals")
         console.print(header_text)
         _report(len(rows))
         return
@@ -705,7 +708,7 @@ def pull_data(
         # The header is what the data layout and the compiler read, so a
         # subset is a real loss, not a cosmetic one.
         console.print(
-            f"[yellow]warning:[/yellow] {failed} symbol(s) failed to pull; "
+            f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull; "
             f"{out_file.name} holds {len(rows)} of {len(rows) + failed} data labels"
         )
     console.print(f"Pulled {len(rows)} data labels from Ghidra, wrote {out_file.name}")

@@ -294,14 +294,14 @@ class TestReportCli:
     def test_cli_invocation_with_temp_cwd(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """CliRunner invocation from a temp cwd prints the out dir and page list."""
+        """CliRunner invocation from a temp cwd prints the page count, the directory and the page to open."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(app, [])
         assert result.exit_code == 0, result.output
-        assert "Report written to" in result.output
-        assert "index.html" in result.output
-        assert "graph.html" in result.output
+        output = " ".join(result.output.split())
+        assert "Wrote 4 pages to " in output
+        assert "Open " in output and output.endswith("index.html")
 
     def test_json_output_shape(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--json prints {out, pages, summary} with totals from the status report."""
@@ -1822,10 +1822,11 @@ class TestTables:
         """What intake writes for untouched code repeats STUB; other text stays."""
         from rebrew.coverage.report import _blocker_text
         from rebrew.intake import blocker_reason
+        from rebrew.workspace.status import PENDING_BLOCKERS
 
-        pending = blocker_reason("msvc6", 100, "")
-        assert _blocker_text(pending) == ""
-        assert _blocker_text(pending.replace(", ", " \u2014 ")) == ""
+        assert blocker_reason("msvc6", 100, "") in PENDING_BLOCKERS
+        for pending in PENDING_BLOCKERS:
+            assert _blocker_text(pending) == ""
         assert _blocker_text("register swap") == "register swap"
         assert _blocker_text(None) == ""
 

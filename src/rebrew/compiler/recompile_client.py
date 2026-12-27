@@ -45,6 +45,7 @@ lazy from rebrew.config.constants import HOSTNAME_RE
 lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
+    counted,
     decode_http_body,
     read_capped_body,
     redact_log_personal_data,
@@ -1976,9 +1977,9 @@ def compile_source(
             if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
-                "recompile %s gave up after %d attempt(s) over %.1fs (%s%s): %s%s",
+                "recompile %s gave up after %s over %.1fs (%s%s): %s%s",
                 safe_url,
-                failures + waits,
+                counted(failures + waits, "attempt"),
                 elapsed_s,
                 exc.kind,
                 "" if exc.status_code is None else f" {exc.status_code}",
@@ -2008,10 +2009,10 @@ def compile_source(
             if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
-                "recompile %s gave up after %d attempt(s) over %.1fs: its next attempt "
+                "recompile %s gave up after %s over %.1fs: its next attempt "
                 "would start past %s (%s%s): %s%s",
                 safe_url,
-                failures + waits,
+                counted(failures + waits, "attempt"),
                 elapsed_s,
                 "the call's deadline" if deadline is not None else "the wait for room",
                 exc.kind,

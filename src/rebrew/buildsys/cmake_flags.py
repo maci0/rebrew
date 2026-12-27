@@ -72,6 +72,7 @@ lazy from rebrew.metadata.functions import load_metadata as load_metadata
 lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     posix_child,
 )
 lazy from rebrew.utils import (
@@ -95,7 +96,7 @@ app = typer.Typer(
         "  # Write the flag table\n"
         "  rebrew build cmake-flags -o build/rebrew-cflags.cmake\n\n"
         "  rebrew build cmake-flags --dry-run  # Print the table without writing\n\n"
-        "  rebrew build cmake-flags --json  # Machine-readable result\n\n"
+        "  rebrew build cmake-flags --json\n\n"
         "  rebrew build cmake-flags --target server  # Flags for one target\n\n"
         "[dim]From CMakeLists.txt:[/dim]\n\n"
         "  set(flags_file ${CMAKE_BINARY_DIR}/rebrew-cflags.cmake)\n"
@@ -192,11 +193,11 @@ def main(
 
     if not json_output:
         for line in notes:
-            console.print(f"[yellow]note:[/] {line}")
+            console.print(f"note: {line}")
         for line in problems:
             console.print(
                 f"[red]error:[/] functions in one file resolve to different "
-                f"flags — split the file or align the metadata:\n  {line}"
+                f"flags: split the file or align the metadata:\n  {line}"
             )
 
     text = _render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
@@ -220,7 +221,7 @@ def main(
         # annotated-only map.
         _emit_json(written, emit, problems, notes, cfg.defines, cmake_target)
     elif not dry_run:
-        console.print(f"[green]cmake-flags:[/] wrote {output} ({len(emit)} source files)")
+        console.print(f"Wrote {output} ({counted(len(emit), 'source file')})")
 
 
 def main_entry() -> None:

@@ -32,6 +32,7 @@ lazy import copy
 lazy import json
 lazy import math
 lazy import os
+lazy import re
 lazy from collections.abc import Mapping
 lazy from collections.abc import Set as AbstractSet
 lazy from datetime import UTC, datetime
@@ -86,6 +87,7 @@ lazy from rebrew.catalog import (
     cached_function_list,
     count_inventory,
     scan_reversed_dir,
+    scan_summary,
 )
 lazy from rebrew.compiler.cache import include_closure_cache
 lazy from rebrew.compiler.compile import (
@@ -103,7 +105,10 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEGEND_ORDER
 lazy from rebrew.utils import (
     TerminalTable,
+    agree,
     atomic_write_text,
+    byte_size,
+    counted,
     files_equal,
     floor_pct,
     interruptible_pool,
@@ -359,7 +364,7 @@ def verify_entry(
             if vas and entry.va not in vas:
                 hint = (
                     f" (annotation VA 0x{entry.va:x} is not a function in the "
-                    "current function list — stale annotation? re-run "
+                    "current function list: stale annotation? re-run "
                     "`rebrew intake` or correct the metadata binding VA)"
                 )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -522,12 +527,12 @@ def verify_entry(
 
 
 app = typer.Typer(
-    help="Rebrew verification pipeline: compile each .c and verify bytes match.",
+    help="Compile every function and compare its bytes with the binary.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew verify  # Verify all .c files (rich progress bar)\n\n"
-        "  rebrew verify --json  # Emit structured JSON report to stdout\n\n"
+        "  rebrew verify --json\n\n"
         "  rebrew verify --output report.json  # Export the JSON report to a file\n\n"
         "  rebrew verify --jobs 8  # Use 8 parallel compile jobs\n\n"
         "  rebrew verify --target mygame  # Verify a specific target\n\n"
@@ -536,10 +541,8 @@ app = typer.Typer(
         "  rebrew verify --summary  # Show detailed STATUS breakdown table\n\n"
         "  # Promote RELOC to EXACT where the raw link is byte-identical\n"
         "  rebrew verify --text --raw-link\n\n"
-        "[bold]How it works:[/bold]\n\n"
-        "  For each .c file in reversed_dir, compiles it, extracts the symbol, and compares the output bytes against the target binary. Reports EXACT, RELOC (match after relocation masking), NEAR_MATCHING, STUB, SIZE_MISMATCH, COMPILE_ERROR, EXTRACT_ERROR, or NOT_RUN. A RELOC function whose bytes in the raw link equal the reference is EXACT (recorded by --text --raw-link, kept until the inputs or the image change).\n\n"
-        "Exit codes: 0 all checks passed; 1 failures or regressions; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
-        "[dim]Requires rebrew-project.toml with valid compiler and target binary paths.[/dim]"
+        "Verdicts: EXACT, RELOC (match after relocation masking), NEAR_MATCHING, STUB, SIZE_MISMATCH, COMPILE_ERROR, EXTRACT_ERROR, or NOT_RUN. A RELOC function whose bytes in the raw link equal the reference is EXACT (recorded by --text --raw-link, kept until the inputs or the image change).\n\n"
+        "Exit codes: 0 all checks passed; 1 failures or regressions; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -853,7 +856,7 @@ def _require_built_path(cfg: ProjectConfig, built: Path | None, *, json_output: 
     built_path = built or (cfg.root / "build" / cfg.target_name)
     if not built_path.exists():
         error_exit(
-            f"{built_path} not found — build the project first (or pass --built <path>)",
+            f"{built_path} not found; build the project first (or pass --built <path>)",
             json_mode=json_output,
         )
     return built_path
@@ -906,9 +909,7 @@ def main(
     fix_sizes: bool = typer.Option(
         False,
         "--fix-sizes",
-        help="Correct stored SIZE from the binary-derived size: stale sizes "
-        "(false SIZE_MISMATCH) and missing sizes (MISSING_SIZE stubs, which "
-        "rebrew test refuses) are both backfilled into metadata",
+        help="Write the size found in the binary to every row with a wrong or missing SIZE",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     batch_dir: str | None = typer.Option(
@@ -1017,7 +1018,7 @@ def main(
     all_targets: bool = AllTargetsOption,
     source_targets: bool = SourceTargetsOption,
 ) -> None:
-    """Rebrew verification pipeline: compile each .c and verify bytes match."""
+    """Compile every function and compare its bytes with the binary."""
     if option_default(watch, False) and option_default(json_output, False):
         error_exit("--watch is terminal-only; omit --json", json_mode=True, kind=TTY_REQUIRED_KIND)
     instructions = option_default(instructions, False)
@@ -1224,20 +1225,20 @@ def main(
             if spec is not None and spec.bits == 16:
                 msg = (
                     "verify: 16-bit NE compare needs a per-function object; "
-                    f"profile {profile!r} emits {spec.obj_ext!r}.  "
-                    f"Object profiles: {known}.  "
+                    f"profile {profile!r} emits {spec.obj_ext!r}. "
+                    f"Object profiles: {known}. "
                     "Skipping the compile/compare loop."
                 )
             else:
                 msg = (
                     "verify: 16-bit NE targets need a bits=16 profile that "
                     f"emits an object ({known}); "
-                    f"current profile is {profile!r}.  Skipping the compile/compare loop."
+                    f"current profile is {profile!r}. Skipping the compile/compare loop."
                 )
             if json_output:
                 json_print({"skipped": True, "reason": msg, "arch": "x86_16"})
             else:
-                console.print(f"[yellow]{untrusted_ident(msg)}[/yellow]")
+                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
             # A skip that verifies zero functions must not read as success —
             # CI would green on skipped work.  EXIT_ERROR (2): the project
             # cannot verify this target as configured (usage/config error),
@@ -1307,7 +1308,7 @@ def main(
             orphans_pruned = len(orphans)
             if not json_output and orphans_pruned:
                 console.print(
-                    f"  [dim]Would prune[/dim] {orphans_pruned} orphaned metadata block(s)"
+                    f"  [dim]Would prune[/dim] {counted(orphans_pruned, 'orphaned metadata block')}"
                 )
         elif orphans:
             from rebrew.metadata.data import delete_data_entries_batch
@@ -1333,7 +1334,7 @@ def main(
             )
             if not json_output:
                 console.print(
-                    f"[green]Pruned:[/green] deleted {orphans_pruned} orphaned metadata block(s)"
+                    f"[bold]Pruned:[/bold] deleted {counted(orphans_pruned, 'orphaned metadata block')}"
                 )
 
     data_report: dict[str, Any] | None = None
@@ -1409,7 +1410,7 @@ def main(
         data_report["uncached_archives"] = uncached
         if uncached and data_report.get("unplaced") and not json_output:
             console.print(
-                f"[yellow]warning:[/yellow] {data_report['unplaced']} verified record(s) are "
+                f"[yellow]warning:[/yellow] {counted(data_report['unplaced'], 'verified record')} {agree(data_report['unplaced'], 'is', 'are')} "
                 f"unplaced, and library archives are not cached: {', '.join(uncached)}. Run "
                 f"`rebrew library inspect <name>` to extract one so its statics can be placed."
             )
@@ -1441,7 +1442,7 @@ def main(
                 f"[yellow]warning:[/yellow] {untrusted_ident(built_path.name)}'s "
                 f"{untrusted_ident(_dsec)} is byte-identical to the "
                 f"reference. If the build postlinks by copying that section, these results are "
-                f"tautological — point --built at the raw link instead."
+                f"tautological; point --built at the raw link instead."
             )
         if _dsec and not raw_link:
             data_report["section_copied_warning"] = _dsec
@@ -1498,17 +1499,17 @@ def main(
 
             if built_symbols is not None:
                 console.print(
-                    f"placement: {data_report['exact']} exact, "
+                    f"Data placement: {data_report['exact']} exact, "
                     f"{len(data_report['displaced'])} displaced, "
                     f"{data_report['unplaced']} not in the link map"
                 )
             else:
                 console.print(
-                    "[yellow]placement unchecked:[/yellow] no link map beside the built image "
-                    "(pass --link-map); VERIFIED means the bytes at the reference VA match"
+                    "[yellow]warning:[/yellow] data placement is not checked, because the built image has no "
+                    "link map beside it. --link-map names one."
                 )
             console.print(
-                f"data: {data_report['matched']} matched, "
+                f"Data: {data_report['matched']} matched, "
                 f"{len(data_report['mismatched'])} mismatched, "
                 f"{len(data_report['missing'])} missing "
                 f"({data_report['compared']} of {data_report['total']} symbols compared)"
@@ -1523,7 +1524,7 @@ def main(
                 console.print(ratio_bar(data_report["compared"], data_report["total"]))
             if data_report["not_comparable"]:
                 console.print(
-                    f"  [dim]{data_report['not_comparable']} symbol(s) not comparable: no file bytes "
+                    f"  [dim]{counted(data_report['not_comparable'], 'symbol')} not comparable: no file bytes "
                     f"(zero-fill tail), outside {'.data/.rdata'}, or not in the link map of an image with "
                     f"displaced data. A zero above bounds only what was compared[/dim]"
                 )
@@ -1611,8 +1612,8 @@ def main(
         }
         if not json_output:
             console.print(
-                f"text: {len(expected)} functions  correct-VA: {n_ok}  "
-                f"misplaced: {n_bad}  missing: {n_missing}"
+                f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
+                f"{n_bad} at another, {n_missing} missing"
             )
             for r in text_report["misplaced_list"]:
                 if r["status"] == "MISPLACED":
@@ -1645,9 +1646,9 @@ def main(
         whole_report["match"] = bool(whole_report["match"] and whole_report["layout"]["match"])
         if not json_output:
             if whole_report["match"]:
-                console.print("[green]whole-binary: match[/green]")
+                console.print("[green]The whole binary is identical.[/green]")
             else:
-                console.print("[red]whole-binary: drift[/red]")
+                console.print("[red]The whole binary differs.[/red]")
                 for err in whole_report["errors"]:
                     console.print(f"  [red]error[/red]: {untrusted_ident(err)}")
                 for area in (
@@ -1684,7 +1685,7 @@ def main(
                         )
                     else:
                         console.print(
-                            f"  [yellow]layout[/yellow]: {untrusted_ident(layout['status'])} — "
+                            f"  [yellow]layout[/yellow]: {untrusted_ident(layout['status'])}: "
                             "regenerate with rebrew build layout"
                         )
 
@@ -1815,7 +1816,7 @@ def _promote_linked(
         report["raw_link_status_suppressed"] = True
     if not json_output:
         console.print(
-            f"linked: {report['identical']} of {report['candidates']} RELOC functions have "
+            f"Linked image: {report['identical']} of {report['candidates']} RELOC functions have "
             f"identical bytes in {untrusted_ident(report['image'])}; "
             f"{report['promoted']} promoted to EXACT"
         )
@@ -2181,7 +2182,7 @@ def _save_report(
     if _appl_div and not json_output:
         _kept = f" ({len(_prot_div)} kept as EXACT/RELOC evidence)" if _prot_div else ""
         console.print(
-            f"[yellow]warning:[/yellow] {len(_appl_div)} function(s) have annotation "
+            f"[yellow]warning:[/yellow] {counted(len(_appl_div), 'function')} have annotation "
             f"SIZE differing from the binary-derived size{_kept}; run with --json for details"
         )
 
@@ -2193,9 +2194,9 @@ def _save_report(
         report["sizes_protected"] = protected_fixes
         if protected_fixes and not json_output:
             console.print(
-                f"[yellow]Kept {len(protected_fixes)} annotation size(s): already "
+                f"Kept {counted(len(protected_fixes), 'annotation size')}: already "
                 f"EXACT/RELOC at that size, so the annotation is evidence and the "
-                f"canonical size is the unreliable side.[/yellow]"
+                f"canonical size is the unreliable side."
             )
             for d in protected_fixes:
                 console.print(
@@ -2214,12 +2215,12 @@ def _save_report(
                 )
             if dry_run:
                 console.print(
-                    f"[dim]{len(all_size_fixes)} size fix(es) — re-run without "
+                    f"[dim]{counted(len(all_size_fixes), 'size fix')}; re-run without "
                     "--dry-run to write[/dim]"
                 )
             elif no_promote and all_size_fixes:
                 console.print(
-                    f"[dim]{len(all_size_fixes)} size fix(es) previewed — "
+                    f"[dim]{counted(len(all_size_fixes), 'size fix')} previewed; "
                     "re-run without --no-promote to write[/dim]"
                 )
         report["sizes_fixed"] = sizes_fixed
@@ -2731,7 +2732,7 @@ def scope_entries(
 
         scope = batch_file or batch_dir or origin_filter
         error_exit(
-            f"no annotations found for {scope} — empty scope is not a green gate",
+            f"no annotations found for {scope}; empty scope is not a green gate",
             json_mode=json_output,
         )
     if library_excluded or batch_dir or origin_filter or batch_file:
@@ -2754,11 +2755,11 @@ def scope_entries(
         cached_count = len(results)
         if not json_output:
             scope = (
-                f"--skip-libraries excluded {library_excluded}"
+                f"--skip-libraries excluded {counted(library_excluded, 'function')}"
                 if skip_libraries and library_excluded
-                else f"scoped to {len(unique_entries)}"
+                else f"Limited to {counted(len(unique_entries), 'function')}"
             )
-            console.print(f"[dim]{scope} function(s)[/dim]")
+            console.print(f"[dim]{scope}[/dim]")
     total = len(unique_entries)
     return (
         unique_entries,
@@ -3122,7 +3123,7 @@ def _prepare_entries(
 ]:
     reversed_dir = cfg.reversed_dir
 
-    console.print(f"Scanning {untrusted_ident(reversed_dir)}...")
+    console.print(f"Scanning {untrusted_ident(reversed_dir)}", style="dim")
     # Verify measures similarity itself; the stored-score check is unused here.
     entries = scan_reversed_dir(
         reversed_dir,
@@ -3138,8 +3139,7 @@ def _prepare_entries(
     unique_vas = {e.va for e in entries}
     inventory_count, thunk_count = count_inventory(registry)
     console.print(
-        f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-        f"inventory: {inventory_count} functions (thunks: {thunk_count})"
+        scan_summary(len(entries), len(unique_vas), inventory_count, thunk_count), style="dim"
     )
 
     if not cfg.target_binary.exists():
@@ -3229,7 +3229,7 @@ def _prepare_entries(
         if json_output:
             console.print(
                 "[yellow]warning:[/yellow] "
-                f"{len(duplicate_vas)} duplicate VA(s) dropped "
+                f"{counted(len(duplicate_vas), 'duplicate VA')} dropped "
                 "(see 'duplicate_vas' in the report JSON)"
             )
     if data_count and not json_output:
@@ -3687,14 +3687,16 @@ def run_verification(
 
         try:
             with Progress(
-                TextColumn("[bold blue]Verifying"),
-                BarColumn(),
+                TextColumn("[bold]Verifying"),
+                BarColumn(complete_style="none", finished_style="none"),
                 MofNCompleteColumn(),
                 TextColumn("[dim]{task.description}"),
                 console=console,
                 # Rich redraws in place; on a pipe or dumb terminal that is a
                 # stream of control bytes a screen reader cannot follow.
                 disable=json_output or not console.is_terminal or console.is_dumb_terminal,
+                # The report below has the total; a full bar would stay above it.
+                transient=True,
             ) as progress:
                 task = progress.add_task("functions", total=total)
                 if cached_count > 0:
@@ -3836,8 +3838,8 @@ def run_verification(
 
     if internal_errors > 0 and not json_output:
         console.print(
-            f"[yellow]warning:[/yellow] {internal_errors} function(s) failed with internal errors "
-            f"(tooling failures — counted as failures so the gate fails closed in "
+            f"[yellow]warning:[/yellow] {counted(internal_errors, 'function')} failed with internal errors "
+            f"(tooling failures: counted as failures so the gate fails closed in "
             f"both plain and --compare modes)"
         )
 
@@ -3887,8 +3889,8 @@ def _apply_or_preview_status(
             if not should_promote_status(getattr(entry, "status", ""), status):
                 continue
             console.print(
-                f"[dim]would update STATUS → {untrusted_ident(status)} for "
-                f"0x{entry.va:x} ({untrusted_ident(module)})[/dim]"
+                f"Dry run: would set STATUS of 0x{entry.va:08x} ({untrusted_ident(module)}) "
+                f"to {untrusted_ident(status)}"
             )
         return
     apply_status_updates(deferred_fixes, cfg)
@@ -3912,10 +3914,10 @@ def _warn_unwritten_statuses(
     if not updates:
         return
     log.warning(
-        "Could not update STATUS metadata: %s. %d verified STATUS update(s) were not "
+        "Could not update STATUS metadata: %s. %s were not "
         "written to %s; their stored status is now stale: %s",
         exc,
-        len(updates),
+        counted(len(updates), "verified STATUS update"),
         store,
         "; ".join(
             f"0x{int(u['va']):x} ({u.get('module') or '?'}) -> {u['new_status']}"
@@ -4036,8 +4038,8 @@ def apply_status_updates(
             )
     if kept_earned:
         log.warning(
-            "kept earned STATUS for %d function(s); a tooling failure is not a byte verdict: %s",
-            len(kept_earned),
+            "kept earned STATUS for %s; a tooling failure is not a byte verdict: %s",
+            counted(len(kept_earned), "function"),
             "; ".join(kept_earned[:_ORPHAN_REPORT_LIMIT]),
         )
         if len(kept_earned) > _ORPHAN_REPORT_LIMIT:
@@ -4117,6 +4119,10 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     return False
 
 
+#: This many functions failing for one reason are listed under it, not row by row.
+_SHARED_REASON = 3
+
+
 def _print_results(
     results: list[dict[str, Any]],
     fail_details: list[tuple[SourceBinding, str]],
@@ -4151,40 +4157,44 @@ def _print_results(
         removed = diff_result["removed"]
 
         console.print()
-        console.print(f"{len(regressions)} regressions detected:")
+        console.print(
+            "[bold]Since the last run:[/bold] "
+            f"{counted(len(regressions), 'regression')}, "
+            f"{counted(len(improvements), 'improvement')}, "
+            f"{len(new_items):,} new, {len(removed):,} removed"
+        )
+        changes = TerminalTable()
+        changes.add_column("Change", no_wrap=True)
+        changes.add_column("Function")
+        changes.add_column("Before", no_wrap=True)
+        changes.add_column("Now", no_wrap=True)
+        changes.add_column("Delta", justify="right", no_wrap=True)
         for item in regressions:
-            console.print(
-                "  "
-                f"{untrusted_ident(item['name'])}  "
-                f"{untrusted_ident(item['previous_status'])} -> "
-                f"{untrusted_ident(item['current_status'])}  "
-                f"(delta: {item['delta']}B)"
+            changes.add_row(
+                "[bold red]regressed[/bold red]",
+                untrusted_ident(item["name"]),
+                _status_markup(item["previous_status"]),
+                _status_markup(item["current_status"]),
+                byte_size(item["delta"]) if item.get("delta") is not None else "-",
             )
-
-        console.print()
-        console.print(f"{len(improvements)} improvements:")
         for item in improvements:
-            console.print(
-                f"  {untrusted_ident(item['name'])}  "
-                f"{untrusted_ident(item['previous_status'])} -> "
-                f"{untrusted_ident(item['current_status'])}"
+            changes.add_row(
+                "improved",
+                untrusted_ident(item["name"]),
+                _status_markup(item["previous_status"]),
+                _status_markup(item["current_status"]),
+                "-",
             )
-
-        if new_items:
-            console.print()
-            console.print(f"{len(new_items)} new:")
-            for item in new_items:
-                console.print(
-                    f"  {untrusted_ident(item['name'])}  {untrusted_ident(item['status'])}"
-                )
-
-        if removed:
-            console.print()
-            console.print(f"{len(removed)} removed:")
-            for item in removed:
-                console.print(
-                    f"  {untrusted_ident(item['name'])}  {untrusted_ident(item['status'])}"
-                )
+        for item in new_items:
+            changes.add_row(
+                "new", untrusted_ident(item["name"]), "-", _status_markup(item["status"]), "-"
+            )
+        for item in removed:
+            changes.add_row(
+                "removed", untrusted_ident(item["name"]), _status_markup(item["status"]), "-", "-"
+            )
+        if changes.row_count:
+            console.print(changes)
 
         if diff_warning:
             console.print()
@@ -4193,89 +4203,35 @@ def _print_results(
         if regressions:
             console.print()
             console.print(
-                "[dim]Tip: run 'rebrew diff <va>' on the regressed functions "
-                "to see the byte differences[/dim]"
+                f"[bold]Next[/bold]  rebrew diff {untrusted_ident(str(regressions[0].get('va') or '<va>'))}"
+                "  [dim]shows the bytes of a regressed function[/dim]"
             )
 
     if show_summary:
         render_verify_summary(results)
 
     if fail_details:
-        console.print()
+        _print_failures(fail_details, {int(r["va"], 16): r for r in results})
 
-        res_by_va = {int(r["va"], 16): r for r in results}
-
-        def _fail_sort_key(item: tuple[SourceBinding, str]) -> tuple[float, int]:
-            entry, _ = item
-            return (_row_match_pct(res_by_va.get(entry.va)), entry.va)
-
-        for entry, msg in sorted(fail_details, key=_fail_sort_key):
-            res_dict = res_by_va.get(entry.va)
-            st = str(res_dict["status"]) if res_dict else "FAIL"
-            fp = getattr(entry, "filepath", "")
-            ln = getattr(entry, "line", 0)
-            fp_suffix = (
-                f" [dim]({untrusted_ident(fp)}:{ln})[/]"
-                if fp and ln
-                else f" [dim]({untrusted_ident(fp)})[/]"
-                if fp
-                else ""
-            )
-            if st in ("STUB", "NEAR_MATCHING"):
-                match_pct = _row_match_pct(res_dict)
-                sim = res_dict.get("similarity") if res_dict else None
-                sim_str = (
-                    f" / sim {floor_pct(sim, 100):.1f}"
-                    if isinstance(sim, (int, float))
-                    and not isinstance(sim, bool)
-                    and (not isinstance(sim, float) or math.isfinite(sim))
-                    else ""
-                )
-                console.print(
-                    rf"  [red bold]\[{floor_pct(match_pct, 100):.1f}%{sim_str}][/] "
-                    rf"0x{entry.va:08X} {untrusted_ident(entry.name)}{fp_suffix}: "
-                    rf"{untrusted_ident(msg)}"
-                )
-            elif st in (
-                "COMPILE_ERROR",
-                "EXTRACT_ERROR",
-                "MISSING_FILE",
-                "MISSING_SIZE",
-                "INVALID_VA",
-            ):
-                console.print(
-                    rf"  [red bold]\[{st}][/] 0x{entry.va:08X} "
-                    rf"{untrusted_ident(entry.name)}{fp_suffix}: {untrusted_ident(msg)}"
-                )
-            else:
-                console.print(
-                    rf"  [red bold]\[FAIL][/] 0x{entry.va:08X} "
-                    rf"{untrusted_ident(entry.name)}{fp_suffix}: {untrusted_ident(msg)}"
-                )
-
-    style = "green" if failed == 0 else "red"
     result_text = Text()
     # The headline uses the progress bar and JSON report's combined total.
     # Separate game and library results below it to keep reversing progress clear.
-    result_text.append("\nVerification: ")
-    result_text.append(f"{passed}/{total} passed", style=style)
+    result_text.append(f"\n{passed:,} of {counted(total, 'function')} passed", style="bold")
     if failed:
         result_text.append(", ")
-        result_text.append(f"{failed} failed", style="red")
+        result_text.append(f"{failed:,} failed", style="red")
     if library_total:
         library_failed = library_total - library_passed
         game_failed = failed - library_failed
-        result_text.append("\n  Game: ")
+        result_text.append("\n  Functions: ")
         result_text.append(
-            f"{passed - library_passed}/{total - library_total} passed",
-            style="red" if game_failed else "green",
+            f"{passed - library_passed} of {total - library_total} passed",
         )
         if game_failed:
             result_text.append(f", {game_failed} failed", style="red")
-        result_text.append("; compiled libraries: ")
+        result_text.append("\n  Compiled libraries: ")
         result_text.append(
-            f"{library_passed}/{library_total} passed",
-            style="red" if library_failed else "green",
+            f"{library_passed} of {library_total} passed",
         )
         if library_failed:
             result_text.append(f", {library_failed} failed", style="red")
@@ -4297,44 +4253,118 @@ def _print_results(
     if under:
         short = sum(d["binary_size"] - d["annotation_size"] for d in under)
         worst = max(under, key=lambda d: d["binary_size"] - d["annotation_size"])
+        console.print()
         console.print(
-            f"[yellow]warning: {len(under)} function(s) are SHORTER than the "
-            f"binary's function ({short} bytes missing in total)[/yellow]"
+            f"[yellow]warning:[/yellow] {counted(len(under), 'function')} "
+            f"{agree(len(under), 'is', 'are')} annotated shorter than in the binary, "
+            f"so {byte_size(short)} were not compared."
         )
         console.print(
-            f"[dim]  worst: {untrusted_ident(worst.get('name') or '')} at "
-            f"{untrusted_ident(str(worst.get('va')))} -- annotated "
-            f"{worst['annotation_size']} bytes against {worst['binary_size']} "
-            f"in the binary[/dim]"
-        )
-        console.print(
-            "[dim]  these pass as EXACT/RELOC on a prefix: the annotation's own "
-            "bytes match, and anything past them is not compared. Not a failure "
-            "-- a measure of what is not yet reversed. `rebrew verify --json` "
-            "lists them under size_divergences.[/dim]"
+            f"[dim]Largest: {untrusted_ident(worst.get('name') or '')} at "
+            f"{untrusted_ident(str(worst.get('va')))}, "
+            f"{worst['annotation_size']:,} of {byte_size(worst['binary_size'])} annotated. "
+            "EXACT and RELOC here cover the annotated bytes only. "
+            "rebrew verify --json lists every case under size_divergences.[/dim]"
         )
         if merge_count:
             console.print(
-                f"[dim]  {merge_count} of them open with a new function before the "
-                "inventory's size -- a `ret` then a prologue. Those are INVENTORY "
-                "MERGES, not truncated annotations: the annotation is right and the "
-                "discovery entry spans several functions. Reversing them is wasted "
-                "work; the inventory is what to fix.[/dim]"
+                f"[dim]In {merge_count:,} of them a new function starts before the listed size: "
+                "the function list merged several functions. Fix the list, not the source.[/dim]"
             )
         else:
             console.print(
-                "[dim]  careful: an under-count has TWO causes and this cannot tell "
-                "them apart. Either the annotation is truncated, or the inventory "
-                "entry spans several functions and is not one function at all."
-                "[/dim]"
+                "[dim]Either the annotation is cut short or the function list merged several "
+                "functions. Look at the disassembly before you write more source.[/dim]"
             )
     if any(r["status"] == "MISSING_SIZE" for r in results):
         n = sum(1 for r in results if r["status"] == "MISSING_SIZE")
         console.print(
-            f"[dim]hint: {n} function(s) have no SIZE — backfill from the "
-            "inventory with `rebrew verify --fix-sizes` (or `rebrew coverage catalog "
-            "--fix-sizes` without verifying).[/dim]"
+            f"[bold]hint:[/bold] {counted(n, 'function')} {agree(n, 'has', 'have')} no SIZE. "
+            "Fill it from the function list with rebrew verify --fix-sizes."
         )
+
+
+def _status_markup(status: object) -> str:
+    """A status word in its shared color."""
+    color = STATUS_COLORS.get(str(status), "red")
+    return f"[{color}]{untrusted_ident(str(status))}[/{color}]"
+
+
+def _percent(value: object) -> str:
+    """A stored ratio floored at one place, or ``-`` when none was measured."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "-"
+    if isinstance(value, float) and not math.isfinite(value):
+        return "-"
+    return f"{floor_pct(value, 100):.1f}%"
+
+
+def _reason(status: str, message: str) -> str:
+    """The cause without the status word beside it; compiler output as its first error."""
+    text = message.strip().removeprefix(f"{status}:").strip()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return text
+    errors = [line for line in lines if re.search(r"\berror\b", line, re.IGNORECASE)]
+    if not errors:
+        return lines[0]
+    more = f" ({counted(len(errors) - 1, 'more error')})" if len(errors) > 1 else ""
+    return errors[0] + more
+
+
+def _print_failures(
+    fail_details: list[tuple[SourceBinding, str]], rows: dict[int, dict[str, Any]]
+) -> None:
+    """One row per failed function, furthest from a match first.
+
+    A reason several functions share is printed once, above their names: a missing
+    toolchain fails every function with the same text.
+    """
+    ordered = sorted(
+        fail_details, key=lambda item: (_row_match_pct(rows.get(item[0].va)), item[0].va)
+    )
+    groups: dict[tuple[str, str], list[SourceBinding]] = {}
+    for entry, msg in ordered:
+        row = rows.get(entry.va)
+        status = str(row["status"]) if row else "FAIL"
+        groups.setdefault((status, _reason(status, msg)), []).append(entry)
+
+    table = TerminalTable(title="Not matched")
+    table.add_column("VA", no_wrap=True)
+    table.add_column("Symbol")
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Match", justify="right", no_wrap=True)
+    table.add_column("Similarity", justify="right", no_wrap=True)
+    table.add_column("Reason")
+    table.add_column("Source", style="dim")
+    for (status, msg), entries in groups.items():
+        if len(entries) >= _SHARED_REASON:
+            continue
+        for entry in entries:
+            row = rows.get(entry.va) or {}
+            compared = status in ("STUB", "NEAR_MATCHING")
+            path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
+            table.add_row(
+                f"0x{entry.va:08x}",
+                untrusted_ident(entry.name),
+                _status_markup(status),
+                _percent(_row_match_pct(row)) if compared else "-",
+                _percent(row.get("similarity")) if compared else "-",
+                untrusted_ident(msg),
+                untrusted_ident(f"{path}:{line}" if path and line else path),
+            )
+    if table.row_count:
+        console.print()
+        console.print(table)
+        console.print("\n[dim]rebrew diff VA shows the bytes or the whole compiler output.[/dim]")
+    for (status, msg), entries in groups.items():
+        if len(entries) < _SHARED_REASON:
+            continue
+        console.print()
+        console.print(f"{_status_markup(status)} in {counted(len(entries), 'function')}")
+        console.print(untrusted_ident(msg))
+        names = ", ".join(f"{untrusted_ident(e.name)} 0x{e.va:08x}" for e in entries)
+        console.print(f"[dim]{names}[/dim]")
 
 
 def _row_match_pct(row: dict[str, Any] | None) -> float:
@@ -4369,54 +4399,35 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
 def render_verify_summary(results: list[dict[str, Any]]) -> None:
     """Print the verification summary tables.
 
-    The STATUS breakdown lists every status in the run, so its counts add up
-    to the row count. The four byte-comparison statuses stay visible at zero. Match % has a bar
-    of that function's own ratio, and only for STUB and NEAR_MATCHING.
+    The breakdown lists every status in the run, so its counts add up to the
+    row count. The four byte-comparison statuses stay visible at zero. Match is
+    that function's own ratio, and only for STUB and NEAR_MATCHING.
     """
-    from rebrew.present import bar_plain, count_column
-
     console.print()
-    table = TerminalTable(
-        title="Verification Summary", show_header=True, expand=False, pad_edge=False
-    )
-    table.add_column("VA", style="cyan", width=12, no_wrap=True)
-    table.add_column("Symbol", style="magenta", overflow="ellipsis", no_wrap=True)
-    count_column(table, "Size", width=8)
-    table.add_column("Status", style="bold", width=14, no_wrap=True, overflow="ellipsis")
-    count_column(table, "Match %", width=8)
-    count_column(table, "Delta", width=8)
-    count_column(table, "Sim %", width=8)
-
+    table = TerminalTable(title="Verification summary")
+    table.add_column("VA", no_wrap=True)
+    table.add_column("Symbol")
+    table.add_column("Size", justify="right", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Match", justify="right", no_wrap=True)
+    table.add_column("Delta", justify="right", no_wrap=True)
+    table.add_column("Similarity", justify="right", no_wrap=True)
     for r in results:
-        st = r["status"]
-        color = STATUS_COLORS.get(st, "red")
-        st_str = f"[{color}]{untrusted_ident(st)}[/{color}]"
-
-        show_pct = st in ("STUB", "NEAR_MATCHING")
-        pct = f"{floor_pct(_row_match_pct(r), 100):.1f}%" if show_pct else "-"
         # ``delta`` is ``int | None`` on a cache-served row and the key is
-        # always present, so ``.get(..., 0)`` never substitutes: an absent delta
-        # printed as ``NoneB``.  Treat it as the unmeasured value it is.
+        # always present, so ``.get(..., 0)`` never substitutes.
         delta = r.get("delta")
-        dt = (
-            f"{delta}B"
-            if isinstance(delta, (int, float))
-            and not isinstance(delta, bool)
-            and (not isinstance(delta, float) or math.isfinite(delta))
-            else "-"
-        )
-        sim = r.get("similarity")
-        sim_str = (
-            f"{floor_pct(sim, 100):.1f}%"
-            if isinstance(sim, (int, float))
-            and not isinstance(sim, bool)
-            and (not isinstance(sim, float) or math.isfinite(sim))
-            else "-"
-        )
+        measured = isinstance(delta, (int, float)) and not isinstance(delta, bool)
+        if isinstance(delta, float) and not math.isfinite(delta):
+            measured = False
         table.add_row(
-            r["va"], untrusted_ident(r["name"]), f"{r['size']}B", st_str, pct, dt, sim_str
+            r["va"],
+            untrusted_ident(r["name"]),
+            byte_size(r["size"]),
+            _status_markup(r["status"]),
+            _percent(_row_match_pct(r)) if r["status"] in ("STUB", "NEAR_MATCHING") else "-",
+            byte_size(delta) if measured else "-",
+            _percent(r.get("similarity")),
         )
-
     console.print(table)
 
     counts: dict[str, int] = {}
@@ -4430,22 +4441,13 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
     ]
     shown.extend(sorted(set(counts) - set(STATUS_LEGEND_ORDER)))
 
-    stat_table = TerminalTable(
-        title="STATUS Breakdown", show_header=False, expand=False, pad_edge=False
-    )
-    stat_table.add_column("Category", style="cyan", width=16, no_wrap=True)
-    count_column(stat_table, "Count", width=8)
+    breakdown = TerminalTable(title="Status breakdown")
+    breakdown.add_column("Status", no_wrap=True)
+    breakdown.add_column("Functions", justify="right", no_wrap=True)
     for status in shown:
-        stat_table.add_row(untrusted_ident(status), str(counts.get(status, 0)))
-
-    console.print(stat_table)
-    # Match % is each function's own ratio, not the pass count above.
-    for r in results:
-        if r["status"] not in ("STUB", "NEAR_MATCHING"):
-            continue
-        match_pct = _row_match_pct(r)
-        console.print(f"{untrusted_ident(r['name'])}  {floor_pct(match_pct, 100):.1f}% match")
-        console.print(bar_plain(match_pct, 100))
+        breakdown.add_row(_status_markup(status), f"{counts.get(status, 0):,}")
+    console.print()
+    console.print(breakdown)
 
 
 def main_entry() -> None:

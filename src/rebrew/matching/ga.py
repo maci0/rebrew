@@ -43,7 +43,9 @@ lazy from rebrew.matcher.mutator import (
 lazy from rebrew.matcher.scoring import score_candidate
 lazy from rebrew.utils import (
     atomic_write_text,
+    byte_size,
     clamp_finite_float,
+    counted,
     file_lock,
     filename_component,
     floor_places,
@@ -59,6 +61,11 @@ if TYPE_CHECKING:
 lazy from rebrew.cli import console
 
 log = logging.getLogger(__name__)
+
+#: Fitness of a candidate that yields no object, and of one below half of the
+#: target's length.
+COMPILE_FAILED_SCORE = 10_000_000.0
+TOO_SMALL_SCORE = 5_000_000.0
 
 #: Serializes in-process ``--collect-pairs`` JSONL appends: ``match batch -j N``
 #: stubs share one file, and records (full source plus hex obj bytes) exceed
@@ -164,8 +171,8 @@ def ga_runs_dir(cfg: ProjectConfig, rel: Path | None = None) -> Path:
 _MUTATION_FOCUS_CATEGORIES = ("register", "equivalent", "structural")
 MUTATION_FOCUS_WEIGHT = 6.0
 
-#: ``NEAR_MATCHING — <category> (`` marker in a BLOCKER string.
-_NEAR_MATCHING_RE = re.compile(r"NEAR_MATCHING — (REGISTER|EQUIVALENT|STRUCTURAL) \(")
+#: ``NEAR_MATCHING: <category> (`` marker in a BLOCKER string; older projects store a dash.
+_NEAR_MATCHING_RE = re.compile(r"NEAR_MATCHING(?::| —) (REGISTER|EQUIVALENT|STRUCTURAL) \(")
 
 #: Generations between full-population checkpoint writes (an interrupted run
 #: redoes at most this many generations of deterministic work).
@@ -226,7 +233,7 @@ def mutation_focus_weights(
     *focus* is a diagnose near category (``register``/``equivalent``/``structural``)
     or ``"auto"``, which derives the category from *blocker* — the function's
     BLOCKER metadata written by ``rebrew diagnose near --fix-blocker`` (verdict text like
-    ``NEAR_MATCHING — REGISTER (57% of delta) — try: ...``).  The category's
+    ``NEAR_MATCHING: REGISTER (57% of delta); try: ...``).  The category's
     suggested operators (``rebrew.compare.near_analysis.MUTATION_SUGGESTIONS``) get
     ``MUTATION_FOCUS_WEIGHT``; unlisted operators keep weight 1.0.
 
@@ -557,7 +564,7 @@ class BinaryMatchingGA:
             if not in_rebrew:
                 log.warning(
                     "--collect-pairs path %s is outside .rebrew/; "
-                    "rebrew metadata backup will not carry it — "
+                    "rebrew metadata backup will not carry it; "
                     "keep the corpus at .rebrew/<name>.jsonl or back it up separately",
                     collect_pairs_path,
                 )
@@ -880,7 +887,7 @@ class BinaryMatchingGA:
                 _spec = TOOLCHAINS.get(self.profile)
                 if _spec is not None and _spec.image is not None:
                     raise ValueError(
-                        f"linked-exe GA ({self.profile}) needs a host-run compiler — every "
+                        f"linked-exe GA ({self.profile}) needs a host-run compiler; every "
                         "shipped profile is docker-only; use object comparison (default) instead"
                     )
             res = compile_seam.build_candidate(
@@ -915,7 +922,7 @@ class BinaryMatchingGA:
         # stderr with pop_size × generations × stubs lines.
         def _log(line: str) -> None:
             if self.verbose:
-                console.print(line)
+                console.print(line, markup=False)
 
         # Warm path: a source hash already scored in-process (same stub and
         # flags → same bytes and score) skips re-disassembly and re-scoring,
@@ -955,8 +962,10 @@ class BinaryMatchingGA:
                 with self._memo_lock:
                     self._lru_put(self._fitness_memo, src_hash, peer_value)
                 return peer_value
-            _log(f"[{src_hash[:8]}] Error during compilation/parsing: {res.error_msg}")
-            return 10000000.0
+            _log(
+                f"[{src_hash[:8]}] does not compile: {res.error_msg.removeprefix('Compile failed: ')}"
+            )
+            return COMPILE_FAILED_SCORE
         obj_bytes = snapshot_obj
 
         # Size-ratio floor: reject far-too-small candidates so the GA cannot
@@ -965,15 +974,17 @@ class BinaryMatchingGA:
         # the half no longer lands on a whole byte.
         target_len = len(self.target_bytes)
         if target_len > 0 and len(obj_bytes) * 2 < target_len:
-            _log(f"[{src_hash[:8]}] Too small: {len(obj_bytes)}B < 50% of target {target_len}B")
-            return 5000000.0
+            _log(
+                f"[{src_hash[:8]}] {byte_size(len(obj_bytes))}, less than half of the target ({byte_size(target_len)})"
+            )
+            return TOO_SMALL_SCORE
 
         # Oversized candidates: score the overlap normally plus a penalty
         # proportional to the excess (not silent truncation), discouraging bloat.
         excess = max(0, len(obj_bytes) - target_len)
         if excess > 0:
             _log(
-                f"[{src_hash[:8]}] Candidate {len(obj_bytes)}B > target {target_len}B (+{excess}B excess)"
+                f"[{src_hash[:8]}] {byte_size(excess)} longer than the target ({byte_size(target_len)})"
             )
         score_bytes = obj_bytes[:target_len]
         offsets: dict[int, str] | list[int] | None = snapshot_reloc_offsets
@@ -1038,10 +1049,9 @@ class BinaryMatchingGA:
                 # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
         _log(
-            f"[{src_hash[:8]}] SUCCESS. Score={floor_places(total, 2):.2f} "
-            f"(len_bytes={len(obj_bytes)}, excess={excess})"
+            f"[{src_hash[:8]}] score {floor_places(total, 2):.2f}, {byte_size(len(obj_bytes))}"
             if math.isfinite(total) and abs(total) < 1e15
-            else f"[{src_hash[:8]}] SUCCESS. Score=n/a (len_bytes={len(obj_bytes)}, excess={excess})"
+            else f"[{src_hash[:8]}] score n/a, {byte_size(len(obj_bytes))}"
         )
 
         return total
@@ -1526,8 +1536,9 @@ class BinaryMatchingGA:
                             else "n/a"
                         )
                         console.print(
-                            f"gen={gen:03d} best={best_text} "
-                            f"div={floor_places(diversity, 2):.2f} stag={self.stagnant_gens}"
+                            f"Generation {gen}: best score {best_text}, "
+                            f"diversity {floor_places(diversity, 2):.2f}, "
+                            f"{self.stagnant_gens} without progress"
                         )
 
                     if (
@@ -1555,8 +1566,8 @@ class BinaryMatchingGA:
                         immigrants = self._reseed(next_pop)
                         if self.verbose:
                             console.print(
-                                f"  restart #{self.restarts}: {immigrants} fresh "
-                                f"immigrant(s) after {restart_after}+ flat generations"
+                                f"  restart #{self.restarts}: "
+                                f"{counted(immigrants, 'fresh immigrant')} after {restart_after}+ flat generations"
                             )
 
                     mutation_prob = self._effective_mutation_prob()
@@ -1668,7 +1679,7 @@ class BinaryMatchingGA:
                     self._checkpoint_warned = True
             if first_failure:
                 log.warning(
-                    "Checkpoint save failed for %s — --resume unavailable",
+                    "Checkpoint save failed for %s; --resume unavailable",
                     self.symbol,
                     exc_info=True,
                 )
@@ -1803,5 +1814,5 @@ def read_ga_checkpoint(out_dir: Path, symbol: str) -> GACheckpoint | None:
             raise ValueError("checkpoint must be a JSON object")
         return GACheckpoint.from_dict(data)
     except OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError:
-        log.warning("Checkpoint %s is unreadable — GA restarts %s from scratch", ckpt, symbol)
+        log.warning("Checkpoint %s is unreadable; GA restarts %s from scratch", ckpt, symbol)
         return None

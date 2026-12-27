@@ -56,6 +56,7 @@ lazy from rebrew.metadata.bindings import SourceBinding as _SourceBinding
 lazy from rebrew.metadata.bindings import span_contains_factory
 lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
+    counted,
     is_safe_c_ident,
     md5_file,
     parse_int_literal,
@@ -71,7 +72,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binsync export ./binsync_state  # Export symbols and types\n\n"
         "  rebrew binsync export ./state --dry-run  # Preview without writing\n\n"
-        "  rebrew binsync export ./state --json  # Machine-readable output\n\n"
+        "  rebrew binsync export ./state --json\n\n"
         "  rebrew binsync export ./state --module SERVER  # Export one module only\n\n"
         "  rebrew binsync export ./state --git  # Export + git commit\n\n"
         "[dim]Produces BinSync-compatible TOML layout: functions/, global_vars.toml, structs/. BinSync-native fields only (STATUS/CFLAGS stay in rebrew-functions.toml).[/dim]"
@@ -326,12 +327,12 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
     git_dir = state_dir / ".git"
     if not git_dir.exists():
         console.print(
-            f"[yellow]warning:[/yellow] {state_dir} is not a git repository — skipping git commit"
+            f"[yellow]warning:[/yellow] {state_dir} is not a git repository, skipping git commit"
         )
         return None
     probe = run_git(state_dir, "--version", timeout=5)
     if probe.returncode == 127:
-        console.print("[yellow]warning:[/yellow] git not found — skipping commit")
+        console.print("[yellow]warning:[/yellow] git not found, skipping commit")
         return None
 
     result = run_git(state_dir, "add", "-A", timeout=15)
@@ -358,7 +359,7 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
     rev = run_git(state_dir, "rev-parse", "HEAD", timeout=10)
     commit_hash = rev.stdout.strip() if rev.returncode == 0 else None
     prefix = f"{commit_hash[:8]} " if commit_hash else ""
-    console.print(f"[green]Committed[/green] {prefix}— {msg}")
+    console.print(f"Committed {prefix}{msg}")
     return commit_hash
 
 
@@ -500,7 +501,7 @@ def export_state(
         # A failed catalog scan would silently ship an incomplete export
         # (every not-yet-reversed function missing); surface it.
         catalog_complete = False
-        logger.warning("Catalog scan failed — export omits catalog-only functions", exc_info=True)
+        logger.warning("Catalog scan failed: export omits catalog-only functions", exc_info=True)
         console.print(
             f"[yellow]warning:[/] catalog scan failed ({exc.__class__.__name__}: {exc}); "
             "export includes annotations only, no catalog-only functions"
@@ -803,7 +804,7 @@ def export_state(
                             p.unlink()
                             cleaned.append(str(p))
                     if cleaned:
-                        console.print(f"[dim]Cleaned {len(cleaned)} orphan TOML(s)[/dim]")
+                        console.print(f"[dim]Cleaned {counted(len(cleaned), 'orphan TOML')}[/dim]")
             except Exception as exc:
                 # --clean was requested; failing silently hides stale TOMLs.
                 logger.warning("Orphan TOML cleanup failed", exc_info=True)
@@ -989,7 +990,7 @@ def print_export_result(result: dict[str, object], *, json_output: bool, dry_run
     else:
         action = "[dim]would write[/dim]" if dry_run else "Wrote"
         summary = ", ".join(f"[bold]{counts[k]}[/bold] {k}" for k in _EXPORT_COUNT_KEYS)
-        console.print(f"{action} {summary} to [cyan]{outdir}[/cyan]")
+        console.print(f"{action} {summary} to {outdir}")
         health = result.get("health", {})
         if isinstance(health, dict):
             for message in sync_health_messages(health):

@@ -369,8 +369,8 @@ class TestDoctorCli:
     def test_terminal_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = self._invoke(tmp_path, monkeypatch, [])
         assert result.exit_code == 0
-        assert "Project looks healthy!" in result.output
-        assert "Rebrew Doctor" in result.output
+        assert "Doctor" in result.output
+        assert "no checks ran" in result.output
 
     def test_install_wibo_updates_toml(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

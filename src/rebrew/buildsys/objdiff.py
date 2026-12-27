@@ -39,6 +39,7 @@ lazy from rebrew.source.discovery import contained_path, iter_sources, source_ex
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    counted,
     safe_shlex_split,
     try_parse_int,
     untrusted_ident,
@@ -530,7 +531,7 @@ def _build_one_object(cfg: Any, base_object: Path, *, json_mode: bool = False) -
     if json_mode:
         json_print({"output": str(base_object)})
     else:
-        console.print(f"[green]Built {base_object}[/green]")
+        console.print(f"Built {base_object}")
 
 
 def _watch_patterns(cfg: Any) -> list[str]:
@@ -567,7 +568,7 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     units = _synthesize_target_objects(cfg, target_dir)
     if not units:
-        error_exit("no annotated functions found — nothing to diff", json_mode=json_output)
+        error_exit("no annotated functions found, nothing to diff", json_mode=json_output)
 
     doc: dict[str, Any] = {
         "min_version": "2.0.0",
@@ -583,9 +584,9 @@ def main(
     if json_output:
         json_print({"output": str(output), "units": len(units)})
         return
-    console.print(f"[green]Wrote objdiff project: {output}[/green]")
+    console.print(f"Wrote objdiff project: {output}")
     console.print(
-        f"  [dim]{len(units)} unit(s), {len(units)} target object(s) in {target_dir}[/dim]"
+        f"  [dim]{counted(len(units), 'unit')}, {counted(len(units), 'target object')} in {target_dir}[/dim]"
     )
     console.print(
         "[dim]Open objdiff.json in the objdiff GUI; it rebuilds base objects "

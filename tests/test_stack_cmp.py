@@ -303,7 +303,7 @@ class TestRunStackCmp:
         src = self._patch(monkeypatch, tmp_path, ESP_FRAME_0X20)
         result = CliRunner().invoke(app, [str(src)])
         assert result.exit_code == EXIT_MISMATCH
-        assert "frame differs" in result.stderr.lower()
+        assert "stack frame 0x00001000" in result.stderr.lower()
 
     def test_json_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 

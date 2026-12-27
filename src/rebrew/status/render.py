@@ -7,18 +7,17 @@ lazy from typing import Any
 
 lazy from rich.console import Group
 lazy from rich.markup import escape
-lazy from rich.panel import Panel
 lazy from rich.text import Span, Text
 
 from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.present import BAR_WIDTH, filled_cells, ratio_bar
+lazy from rebrew.present import filled_cells, ratio_bar
 lazy from rebrew.status.collect import (
     CODE_ACCOUNT_CAPTION,
     StatusReport,
     code_account_parts,
     ordered_data_sections,
 )
-lazy from rebrew.utils import TerminalTable, console, floor_pct
+lazy from rebrew.utils import TerminalTable, agree, byte_size, console, counted, floor_pct, when
 
 __all__ = [
     "STATUS_ORDER",
@@ -27,9 +26,9 @@ __all__ = [
     "data_block",
     "file_rows",
     "headline",
-    "panel_title",
     "render_terminal",
     "ticks",
+    "title_line",
 ]
 
 # Same display order as ``status_style.DISPLAY_STATUSES`` (byte-matched, PROVEN, then
@@ -60,14 +59,7 @@ def breakdown_table(*, byte_counts: bool = False, percent: bool = True) -> Termi
     leaves it off: that percentage already leads the block, and a per-status
     ratio reads as a second match score.
     """
-    table = TerminalTable(
-        show_header=True,
-        header_style="bold",
-        pad_edge=False,
-        padding=(0, 2),
-        box=None,
-        expand=False,
-    )
+    table = TerminalTable()
     table.add_column(width=16, no_wrap=True)
     table.add_column("Count", justify="right", width=12, no_wrap=True)
     if byte_counts:
@@ -89,49 +81,49 @@ def data_block(report: StatusReport) -> list[Any]:
         return []
     block: list[Any] = []
     if total > 0 and report.data_verified == 0 and report.data_drift == 0:
-        block.append(
-            Text("Data verification: no verified bytes recorded for this target.", style="yellow")
-        )
+        block.append(Text("No data bytes are verified yet."))
         block.append(
             Text(
-                "Function matches do not verify data bytes. Run verify --data against a raw link.",
+                "A matching function says nothing about data. Run rebrew verify --data on a raw link.",
                 style="dim",
             )
         )
     if report.data_total_bytes > 0:
         headline_text = Text()
         headline_text.append(
-            f"{report.data_byte_pct}% of .data+.rdata verified (stored verdicts)",
-            style="bold green",
+            f"{report.data_byte_pct}% of .data and .rdata verified",
+            style="bold",
         )
         headline_text.append(
-            f"    {report.data_verified_bytes:,}B / {report.data_total_bytes:,}B", style="dim"
+            f"    {byte_size(report.data_verified_bytes)} / {byte_size(report.data_total_bytes)}",
+            style="dim",
         )
         block.append(headline_text)
-        block.append(ratio_bar(report.data_verified_bytes, report.data_total_bytes, BAR_WIDTH))
+        block.append(ratio_bar(report.data_verified_bytes, report.data_total_bytes, verified=True))
         if report.data_bytes:
             block.append(
                 Text(
                     "    ".join(
-                        f"{bucket} {report.data_bytes[bucket]:,}B"
+                        f"{bucket} {byte_size(report.data_bytes[bucket])}"
                         for bucket in ("drift", "unchecked", "untracked")
                     ),
                     style="dim",
                 )
             )
-        block.append(Text(".data + .rdata; excludes BSS and copied imports", style="dim"))
+        block.append(Text("Stored verdicts. BSS and copied imports are left out.", style="dim"))
         if report.data_conflicting_verified_bytes:
             block.append(
-                Text(
-                    f"{report.data_conflicting_verified_bytes:,}B in VERIFIED records overlap"
-                    " DRIFT/UNCHECKED records"
-                    " (counted as unverified)",
-                    style="yellow",
+                Text.assemble(
+                    ("warning:", "yellow"),
+                    f" {byte_size(report.data_conflicting_verified_bytes)} are both VERIFIED and "
+                    "DRIFT or UNCHECKED in the metadata, and count as unverified.",
                 )
             )
+    if total == 0:
+        return block
     header = Text()
     header.append("Data", style="bold")
-    header.append(f"  {report.data_verified}/{total} verified")
+    header.append(f"  {report.data_verified:,} of {counted(total, 'symbol')} verified")
     if report.data_exact:
         header.append(f" ({report.data_exact} at the reference VA)", style="green")
     if report.data_drift:
@@ -157,16 +149,16 @@ def data_block(report: StatusReport) -> list[Any]:
         if show_symbol_pct:
             table.add_row(
                 _styled_text(label, color),
-                _styled_text(str(count), color),
-                _styled_text(f"{floor_pct(count, total)}%", color),
+                Text(f"{count:,}"),
+                Text(f"{floor_pct(count, total)}%"),
                 _styled_text(ticks(count, total), color),
             )
         else:
-            table.add_row(_styled_text(label, color), _styled_text(str(count), color))
+            table.add_row(_styled_text(label, color), Text(f"{count:,}"))
     block.append(header)
     block.append(table)
     if report.data_sections:
-        sections = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
+        sections = TerminalTable()
         sections.add_column("Section", no_wrap=True)
         for label in ("Verified", "Drift", "Unchecked", "Total"):
             sections.add_column(label, justify="right", no_wrap=True)
@@ -187,7 +179,7 @@ def data_block(report: StatusReport) -> list[Any]:
     return block
 
 
-def panel_title(report: StatusReport) -> str:
+def title_line(report: StatusReport) -> str:
     """Target, the binary's file name, and the arch. Not the full path."""
     parts = [f"[bold]{escape(report.target)}[/bold]"]
     binary = str(report.binary or "")
@@ -201,7 +193,7 @@ def panel_title(report: StatusReport) -> str:
 
 
 def file_rows(report: StatusReport) -> list[Any]:
-    """Linked-file agreement, the panel's top block. Empty when no image was scored.
+    """Linked-file agreement, the first block. Empty when no image was scored.
 
     This is the raw same-offset compare. It is a different measure from the
     code account below: a high file score can sit next to a lower accounted
@@ -210,42 +202,47 @@ def file_rows(report: StatusReport) -> list[Any]:
     if report.file_missing_raw_link:
         return [
             Text.assemble(
-                ("configured raw_link missing: ", "yellow"),
+                ("raw_link in rebrew-project.toml does not exist: ", "yellow"),
                 (report.file_missing_raw_link, "yellow"),
             )
         ]
     if report.file_total_bytes <= 0:
         return []
     text = Text()
-    text.append(f"Linked file  {report.file_similarity_pct}% same offset", style="bold")
-    text.append(f"    {report.file_matched_bytes:,}B / {report.file_total_bytes:,}B", style="dim")
+    text.append(
+        f"Linked file: {report.file_similarity_pct}% equal at the same offset", style="bold"
+    )
+    text.append(
+        f"    {byte_size(report.file_matched_bytes)} / {byte_size(report.file_total_bytes)}",
+        style="dim",
+    )
     if report.file_built:
         text.append(f"    {report.file_built}", style="dim")
     rows: list[Any] = [
         text,
-        ratio_bar(report.file_matched_bytes, report.file_total_bytes, BAR_WIDTH),
+        ratio_bar(report.file_matched_bytes, report.file_total_bytes, verified=True),
     ]
     gap = report.file_total_bytes - report.file_matched_bytes
-    rows.append(Text(f"{gap:,}B differ or are missing", style="dim"))
+    rows.append(Text(f"{byte_size(gap)} differ or are missing.", style="dim"))
     if report.file_content_bytes is not None:
         rows.append(
             Text.assemble(
-                (f"Content anywhere  {report.file_content_pct}%", "bold"),
+                (f"Content anywhere: {report.file_content_pct}%", "bold"),
                 (
                     (
-                        f"    {report.file_content_bytes:,}B / {report.file_reference_bytes:,}B "
-                        f"in {report.file_content_window}+ byte runs"
+                        f"    {byte_size(report.file_content_bytes)} / {byte_size(report.file_reference_bytes)} "
+                        f"in runs of {report.file_content_window} bytes or more"
                     ),
                     "dim",
                 ),
             )
         )
-        rows.append(ratio_bar(report.file_content_bytes, report.file_reference_bytes, BAR_WIDTH))
+        rows.append(ratio_bar(report.file_content_bytes, report.file_reference_bytes))
         rows.append(Text("Reference bytes found at any offset in the image.", style="dim"))
     if report.file_sections:
-        table = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
+        table = TerminalTable()
         table.add_column("File region", no_wrap=True)
-        for label in ("Same bytes", "Different / missing", "Total bytes"):
+        for label in ("Same bytes", "Different or missing", "Total bytes"):
             table.add_column(label, justify="right", no_wrap=True)
         max_gap_name = ""
         max_region_gap = -1
@@ -260,19 +257,25 @@ def file_rows(report: StatusReport) -> list[Any]:
         text_on_disk = report.file_sections.get(".text", {}).get("total_bytes", 0)
         if text_on_disk and report.total_text_bytes and text_on_disk != report.total_text_bytes:
             rows.append(
-                Text(f".text on disk is {text_on_disk:,}B, including file alignment.", style="dim")
+                Text(
+                    f".text on disk is {byte_size(text_on_disk)}, including file alignment.",
+                    style="dim",
+                )
             )
             rows.append(
                 Text(
-                    f"Code accounting uses the virtual size, {report.total_text_bytes:,}B.",
+                    f"Code accounting uses the virtual size, {byte_size(report.total_text_bytes)}.",
                     style="dim",
                 )
             )
         else:
-            rows.append(Text("File regions are on-disk sizes, including alignment.", style="dim"))
+            rows.append(Text("Sizes on disk, including alignment.", style="dim"))
         if gap and max_region_gap > 0:
             rows.append(
-                Text(f"Largest gap: {max_gap_name} {max_region_gap:,}B of {gap:,}B", style="dim")
+                Text(
+                    f"Largest gap: {byte_size(max_region_gap)} in {max_gap_name}.",
+                    style="dim",
+                )
             )
         rows.append(Text(""))
     return rows
@@ -291,16 +294,17 @@ def headline(report: StatusReport) -> tuple[Text, Text | None]:
         label, amounts = code_account_parts(
             report.byte_coverage_pct, accounted, report.total_text_bytes
         )
-        text.append(label, style="bold green")
+        text.append(label, style="bold")
         text.append(amounts, style="dim")
-        return text, ratio_bar(accounted, report.total_text_bytes, BAR_WIDTH)
+        return text, ratio_bar(accounted, report.total_text_bytes)
     text = Text(
-        f"{report.matched_functions}/{report.total_functions} functions  ({report.matched_pct}%)",
-        style="bold green",
+        f"{report.matched_functions:,} of {counted(report.total_functions, 'function')} "
+        f"matched ({report.matched_pct}%)",
+        style="bold",
     )
     bar = None
     if report.total_functions > 0:
-        bar = ratio_bar(report.matched_functions, report.total_functions, BAR_WIDTH)
+        bar = ratio_bar(report.matched_functions, report.total_functions, verified=True)
     return text, bar
 
 
@@ -321,7 +325,7 @@ def render_terminal(report: StatusReport) -> None:
     def add_status_row(label: str, count: int, color: str, byte_key: str) -> None:
         size = report.status_bytes.get(byte_key, 0)
         label_cell = _styled_text(label, color)
-        count_cell = _styled_text(str(count), color)
+        count_cell = Text(f"{count:,}")
         if byte_percentages:
             status_table.add_row(label_cell, count_cell, Text(f"{size:,}"))
         elif show_bytes:
@@ -329,20 +333,20 @@ def render_terminal(report: StatusReport) -> None:
                 label_cell,
                 count_cell,
                 Text(f"{size:,}"),
-                _styled_text(f"{floor_pct(count, denominator)}%", color),
+                Text(f"{floor_pct(count, denominator)}%"),
                 _styled_text(ticks(count, denominator), color),
             )
         else:
             status_table.add_row(
                 label_cell,
                 count_cell,
-                _styled_text(f"{floor_pct(count, denominator)}%", color),
+                Text(f"{floor_pct(count, denominator)}%"),
                 _styled_text(ticks(count, denominator), color),
             )
 
     for status in STATUS_ORDER:
         if count := report.status_counts.get(status, 0):
-            add_status_row(status, count, STATUS_COLORS.get(status, "white"), status)
+            add_status_row(status, count, STATUS_COLORS.get(status, "none"), status)
 
     extra_statuses = [s for s in report.status_counts if s not in _STATUS_ORDER_SET]
     if extra_statuses:
@@ -380,7 +384,7 @@ def render_terminal(report: StatusReport) -> None:
                         _styled_text(label, color),
                         Text(count_text),
                         Text(f"{size:,}"),
-                        _styled_text(f"{floor_pct(size, denominator)}%", color),
+                        Text(f"{floor_pct(size, denominator)}%"),
                         _styled_text(ticks(size, denominator), color),
                     )
 
@@ -389,9 +393,16 @@ def render_terminal(report: StatusReport) -> None:
     if proven:
         summary_texts.append(
             Text.assemble(
-                (f"{proven} PROVEN", STATUS_COLORS["PROVEN"]),
+                (f"{proven:,} PROVEN", STATUS_COLORS["PROVEN"]),
                 "  ",
-                ("semantically equivalent, bytes still differ (not byte-matched)", "dim"),
+                (
+                    agree(
+                        proven,
+                        "behaves the same, but its bytes still differ",
+                        "behave the same, but their bytes still differ",
+                    ),
+                    "dim",
+                ),
             )
         )
 
@@ -404,11 +415,11 @@ def render_terminal(report: StatusReport) -> None:
         decompiled = max(0, report.matched_functions - report.naked_matched)
         summary_texts.append(
             Text.assemble(
-                f"{decompiled}/{report.total_functions} functions decompiled  ",
+                f"{decompiled:,} of {counted(report.total_functions, 'function')} decompiled  ",
                 (
                     (
-                        f"({report.naked_matched} naked reconstructions, {report.naked_bytes:,}B"
-                        " byte-exact but not decompiled; implement the C bodies)"
+                        f"{report.naked_matched:,} more ({byte_size(report.naked_bytes)}) match as inline "
+                        "assembly and still need C bodies"
                     ),
                     "dim",
                 ),
@@ -418,7 +429,7 @@ def render_terminal(report: StatusReport) -> None:
     if report.embedded_data_bytes:
         summary_texts.append(
             Text(
-                f"Embedded data  {report.embedded_data_matched_bytes:,}/{report.embedded_data_bytes:,}B"
+                f"Embedded data  {report.embedded_data_matched_bytes:,} of {byte_size(report.embedded_data_bytes)}"
                 " match at their raw-link addresses"
             )
         )
@@ -432,14 +443,16 @@ def render_terminal(report: StatusReport) -> None:
     ):
         summary_texts.append(
             _styled_text(
-                f"UNMATCHED {report.unmatched_bytes:,}B"
-                f"    PADDING {report.padding_bytes:,}B"
-                f"    NO_FUNCTION {report.unattributed_bytes:,}B",
+                f"UNMATCHED {byte_size(report.unmatched_bytes)}"
+                f"    PADDING {byte_size(report.padding_bytes)}"
+                f"    NO_FUNCTION {byte_size(report.unattributed_bytes)}",
                 "dim",
             )
         )
 
-    summary_texts.append(_styled_text(f"{report.source_files} source files scanned", "dim"))
+    summary_texts.append(
+        _styled_text(f"{counted(report.source_files, 'source file')} scanned", "dim")
+    )
 
     if report.load_error:
         # Replaces "No functions yet": the zero counts are unmeasured, not
@@ -447,11 +460,60 @@ def render_terminal(report: StatusReport) -> None:
         # Direct Text construction keeps project-file content literal.
         summary_texts.append(
             Text.assemble(
-                ("inventory load failed", "red"),
+                ("The function list did not load", "red"),
                 "  ",
                 (report.load_error, "dim"),
             )
         )
+    if report.verify_info is not None:
+        v = report.verify_info
+        game_failed = v.failed - (v.library_total - v.library_passed)
+        verify_parts: list[str | tuple[str, str]] = [
+            "Last verify  ",
+            f"{v.passed - v.library_passed:,} of {v.total - v.library_total:,} matched",
+            ", ",
+            (f"{game_failed:,} failed", "red" if game_failed else "dim"),
+        ]
+        if v.library_total:
+            verify_parts.append(
+                f", {v.library_passed:,} of {v.library_total:,} compiled library functions"
+            )
+        verify_parts.append("  ")
+        verify_parts.append((when(v.timestamp), "dim"))
+        if v.stale:
+            verify_parts.append("  ")
+            verify_parts.append(("older than the sources; run rebrew verify", "yellow"))
+        summary_texts.append(Text.assemble(*verify_parts))
+        # Effective-status overlay: verify results override metadata statuses.
+        if report.verify_overrides:
+            summary_texts.append(
+                _styled_text(
+                    f"{counted(report.verify_overrides, 'function')} shown with the last verify result, "
+                    "which differs from the stored metadata.",
+                    "dim",
+                )
+            )
+        if report.verify_missing_size:
+            summary_texts.append(
+                Text.assemble(
+                    (
+                        f"{counted(report.verify_missing_size, 'function')} MISSING_SIZE",
+                        STATUS_COLORS["MISSING_SIZE"],
+                    ),
+                    ": set SIZE with rebrew cfg set, then run rebrew verify again",
+                )
+            )
+        if report.effective_matches:
+            summary_texts.append(
+                Text.assemble(
+                    (
+                        f"{counted(report.effective_matches, 'effective match')}",
+                        STATUS_COLORS["NEAR_MATCHING"],
+                    ),
+                    ": only the registers differ, so rebrew prove may settle them",
+                )
+            )
+
     # Pointer to the next action: todo names the prioritized work once
     # functions exist; with none, todo has nothing to list, so name the
     # onboarding command that creates the first bindings instead. A load
@@ -462,96 +524,47 @@ def render_terminal(report: StatusReport) -> None:
     elif not report.load_error:
         summary_texts.append(
             Text.assemble(
-                ("No functions yet", "dim"),
+                ("No functions yet.", "bold"),
                 "  ",
-                ("Run rebrew intake <binary> to discover functions.", "dim"),
+                "Run rebrew intake <binary> to find them.",
             )
         )
-
-    if report.verify_info is not None:
-        v = report.verify_info
-        verify_color = "green" if v.failed == 0 else "yellow"
-        verify_parts: list[str | tuple[str, str]] = [
-            "Verify cache  ",
-            (
-                f"{v.passed - v.library_passed}/{v.total - v.library_total} byte-matched",
-                verify_color,
-            ),
-            ", ",
-            (f"{v.failed - (v.library_total - v.library_passed)} failed", "red"),
-        ]
-        if v.library_total:
-            verify_parts.append(f", {v.library_passed}/{v.library_total} compiled libraries")
-        verify_parts.append("  ")
-        verify_parts.append((v.timestamp, "dim"))
-        if v.stale:
-            verify_parts.append("  ")
-            verify_parts.append(("stale", "yellow"))
-        summary_texts.append(Text.assemble(*verify_parts))
-        # Effective-status overlay: verify results override metadata statuses.
-        if report.verify_overrides:
-            summary_texts.append(
-                _styled_text(
-                    f"Effective status: {report.verify_overrides} function(s) overridden"
-                    " by verify cache (metadata says otherwise — see the rebrew repo's"
-                    " docs/ANNOTATIONS.md)",
-                    "dim",
-                )
-            )
-        if report.verify_missing_size:
-            summary_texts.append(
-                Text.assemble(
-                    (
-                        f"{report.verify_missing_size} function(s) MISSING_SIZE",
-                        STATUS_COLORS["MISSING_SIZE"],
-                    ),
-                    " — set SIZE via metadata (rebrew cfg set) then re-run verify",
-                )
-            )
-        if report.effective_matches:
-            summary_texts.append(
-                Text.assemble(
-                    (
-                        f"{report.effective_matches} effective match(es)",
-                        STATUS_COLORS["NEAR_MATCHING"],
-                    ),
-                    " — register-allocation-only delta, prove candidates",
-                )
-            )
 
     # The linked file leads. The code account under it is a different measure.
-    panel_rows: list[Any] = file_rows(report)
-    panel_rows.append(headline_text)
+    rows: list[Any] = file_rows(report)
+    # With no functions and no code bytes there is nothing to take a share of.
+    if report.total_functions or report.total_text_bytes:
+        rows.append(headline_text)
     if bar is not None:
-        panel_rows.append(bar)
+        rows.append(bar)
     if show_bytes:
-        panel_rows.append(Text(CODE_ACCOUNT_CAPTION, style="dim"))
+        rows.append(Text(CODE_ACCOUNT_CAPTION, style="dim"))
     if report.total_functions > 0:
         counts = Text()
-        counts.append("Game functions", style="bold")
-        counts.append(f"  {report.total_functions:,},  {report.matched_functions:,} byte-matched")
+        counts.append(f"{counted(report.total_functions, 'function')}", style="bold")
+        counts.append(f": {report.matched_functions:,} matched")
         if report.covered_functions != report.matched_functions:
-            counts.append(f",  {report.covered_functions:,} with source")
+            counts.append(f", {report.covered_functions:,} with source")
         if no_source > 0:
-            counts.append(f",  {no_source:,} no source")
-        panel_rows.append(counts)
+            counts.append(f", {no_source:,} without source")
+        rows.append(counts)
     if report.library_identified:
         library_line = (
-            f"Libraries  {report.library_identified:,}, in the code account"
+            f"{counted(report.library_identified, 'library function')}, counted in the share above"
             if report.total_text_bytes > 0
-            else f"Libraries  {report.library_identified:,}, omitted from the game total"
+            else f"{counted(report.library_identified, 'library function')}, left out of the total"
         )
-        panel_rows.append(Text(library_line, style=STATUS_COLORS["LIBRARY"]))
+        rows.append(Text(library_line, style=STATUS_COLORS["LIBRARY"]))
     if status_table.row_count:
         if byte_percentages:
-            panel_rows.append(Text("EXACT and RELOC are both byte matches.", style="dim"))
-            panel_rows.append(Text("Each row is that many bytes of virtual .text.", style="dim"))
-        panel_rows.extend([Text(""), status_table])
+            status_table.caption = "RELOC: same instructions, addresses not compared."
+        rows.extend([Text(""), status_table])
     rendered_data_block = data_block(report)
     if rendered_data_block:
-        panel_rows.append(Text(""))
-        panel_rows.extend(rendered_data_block)
-    panel_content = Group(*panel_rows, Text(""), *summary_texts)
-
-    panel = Panel(panel_content, title=panel_title(report), border_style="blue", expand=False)
-    console.print(panel)
+        rows.append(Text(""))
+        rows.extend(rendered_data_block)
+    console.print(title_line(report))
+    console.print()
+    if rows:
+        rows.append(Text(""))
+    console.print(Group(*rows, *summary_texts))

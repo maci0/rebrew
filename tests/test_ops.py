@@ -4454,7 +4454,7 @@ class TestReconstructionOps:
         entries[1]["name"] = "g\n@8"
         inventory.write_text(json.dumps(entries), encoding="utf-8")
         source = _call(config, "rebrew.skeleton", request)["source"]
-        assert unread in source and "ends in a tail call — write the body" in source, source
+        assert unread in source and "ends in a tail call; write the body" in source, source
 
     def test_a_call_past_its_ceiling_is_refused_while_the_worker_answers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

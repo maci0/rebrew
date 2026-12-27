@@ -2540,7 +2540,7 @@ def test_converge_cli_names_a_tu_whose_source_is_newer_than_its_object(
     }
     text = CliRunner().invoke(app, ["layout", "converge"])
     assert text.exit_code == 0, text.output
-    assert "1 TU(s) skipped (source newer than object; rebuild, then rerun)" in " ".join(
+    assert "1 TU skipped (source newer than object; rebuild, then rerun)" in " ".join(
         text.output.split()
     )
     assert f.read_text(encoding="utf-8") == before

@@ -95,6 +95,7 @@ lazy from rebrew.errors import ConfigError
 lazy from rebrew.theme import RICH_STYLES
 lazy from rebrew.utils_runtime import (
     ContextThreadPoolExecutor,
+    hanging_text,
 )
 lazy from rebrew.utils_runtime import (
     TerminalTable as TerminalTable,
@@ -468,8 +469,8 @@ def _log_home_path_re() -> re.Pattern[str]:
         r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
         r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-        r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
-        r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])~(?!~)[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])~(?!~)((?:[\\/][^\s'\"]*)?)"
         r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
         re.IGNORECASE,
@@ -730,6 +731,53 @@ if TYPE_CHECKING:
         def redetect_color_system(self) -> None: ...
 
 
+#: A line that is bold from end to end is a heading.
+_HEADING_RE = re.compile(r"\[bold\](?:(?!\[/).)+\[/(?:bold)?\]", re.DOTALL)
+
+
+class _Spacing:
+    """One blank line before a heading or titled table, none first and none doubled.
+
+    Whether a section opens the output depends on what a command printed before
+    it, which the function that prints the section cannot know. The state
+    belongs to the stream, so a console that outlives a redirected stderr
+    starts over with the new one.
+    """
+
+    __slots__ = ("_file", "blank")
+
+    def __init__(self) -> None:
+        self._file: Any = None
+        self.blank = True
+
+    def arrange(
+        self, file: Any, objects: tuple[Any, ...], end: str
+    ) -> tuple[bool, tuple[Any, ...]]:
+        """``(blank line first, objects to print)``; no objects left means print nothing."""
+        if file is not self._file:
+            self._file = file
+            self.blank = True
+        if not objects:
+            objects = ("",)
+        first = objects[0]
+        section = False
+        if isinstance(first, str):
+            text = first.lstrip("\n")
+            section = len(text) != len(first) or _HEADING_RE.fullmatch(text) is not None
+            if not text and len(objects) == 1:
+                printed, self.blank = not self.blank, True
+                return False, ("",) if printed else ()
+            objects = (text, *objects[1:])
+        elif type(first).__name__ == "Control":  # a cursor move of a live display
+            return False, objects
+        elif getattr(first, "title", None) is not None:
+            section = True
+        gap = section and not self.blank
+        last = objects[-1]
+        self.blank = end == "\n" and isinstance(last, str) and last.endswith("\n")
+        return gap, objects
+
+
 _TARGET_SAFE_CONSOLE_CLS: type[Any] | None = None
 #: Guards every read and the lazy class publish: verify/GA/ops workers
 #: materialize the shared stderr console concurrently, and an unlocked
@@ -767,13 +815,32 @@ def _get_target_safe_console_cls() -> type[Any]:
                 """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
                 self._color_system = self._detect_color_system()  # rich internal
 
+            def _hang(self, objects: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, ...]:
+                """A string wider than the terminal, wrapped below its own text column."""
+                if (
+                    len(objects) != 1
+                    or not isinstance(objects[0], str)
+                    or not self.is_terminal
+                    or kwargs.keys() - {"style", "markup", "highlight", "emoji", "end"}
+                    or max(map(len, objects[0].split("\n"))) <= self.width
+                ):
+                    return objects
+                shown = {k: kwargs[k] for k in ("markup", "highlight", "emoji") if k in kwargs}
+                return (hanging_text(self.render_str(objects[0], **shown), self.width),)
+
             @override
             def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
+                spacing = self.__dict__.setdefault("_spacing", _Spacing())
+                gap, objects = spacing.arrange(self.file, objects, kwargs.get("end", "\n"))
+                if not objects:
+                    return
+                if gap:
+                    super().print()
                 scrubbed = tuple(
                     untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
                 )
                 try:
-                    super().print(*scrubbed, **kwargs)
+                    super().print(*self._hang(scrubbed, kwargs), **kwargs)
                 except MarkupError:
                     # The offending markup is a hostile (or malformed) tag inside the
                     # data, not rebrew's own styling. Re-emit without markup: the tags
@@ -788,7 +855,7 @@ def _get_target_safe_console_cls() -> type[Any]:
 
 
 _SIMPLE_RICH_MARKUP_RE = re.compile(r"\[/?[a-z][a-z0-9_ ]*\]")
-_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock")
+_LAZY_CONSOLE_SLOTS = ("_color_disabled", "_pending_themes", "_real", "_lock", "_spacing")
 
 
 class _LazyConsole:
@@ -800,6 +867,7 @@ class _LazyConsole:
         super().__setattr__("_real", None)
         super().__setattr__("_pending_themes", [])
         super().__setattr__("_color_disabled", False)
+        super().__setattr__("_spacing", _Spacing())
         # Serializes materialize against push_theme/disable_color: workers share
         # the process stderr console, and an unlocked check-then-build would
         # clear pending themes on one console while another wins ``_real``.
@@ -832,6 +900,7 @@ class _LazyConsole:
             self._pending_themes.clear()
             if self._color_disabled:
                 real.disable_color()
+            real._spacing = self._spacing
             super().__setattr__("_real", real)
             return real
 
@@ -888,7 +957,10 @@ class _LazyConsole:
                 if "\\[" not in raw:
                     plain = _SIMPLE_RICH_MARKUP_RE.sub("", raw) if "[" in raw else raw
                     if "[" not in plain and "]" not in plain:
-                        sys.stderr.write(f"{plain}\n")
+                        gap, shown = self._spacing.arrange(sys.stderr, objects, "\n")
+                        if shown:
+                            line = plain.lstrip("\n")
+                            sys.stderr.write(f"\n{line}\n" if gap else f"{line}\n")
                         return
         self._materialize().print(*objects, **kwargs)
 
@@ -1066,6 +1138,19 @@ def plural(count: int, noun: str) -> str:
     return f"{noun}s"
 
 
+def when(stamp: str) -> str:
+    """An ISO 8601 *stamp* as ``2026-12-27 14:03 UTC``; any other text unchanged."""
+    from datetime import UTC, datetime
+
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if moment.tzinfo is None:
+        return f"{moment:%Y-%m-%d %H:%M}"
+    return f"{moment.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+
+
 def counted(count: int, noun: str) -> str:
     """*count* with its noun, as a reader would write it: ``1 file``, ``1,391 files``."""
     return f"{count:,} {plural(count, noun)}"
@@ -1074,6 +1159,19 @@ def counted(count: int, noun: str) -> str:
 def agree(count: int, one: str, many: str) -> str:
     """The verb form *count* takes: ``agree(n, "has", "have")``."""
     return one if count == 1 else many
+
+
+def bytes_differ(count: int) -> str:
+    """*count* as a clause: ``1 byte differs``, ``14 bytes differ``."""
+    return f"{count:,} byte differs" if count == 1 else f"{count:,} bytes differ"
+
+
+def byte_size(count: object) -> str:
+    """*count* bytes in the one spelling reports use: ``17 B``, ``1,391 B``.
+
+    A value that is no integer (an unknown ``?``) keeps its own text.
+    """
+    return f"{count:,} B" if isinstance(count, int) else f"{count} B"
 
 
 def truncate_text(text: str, max_chars: int) -> str:
@@ -3250,7 +3348,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             # file lands locked again.
             if not make_writable_for_replace(filepath):
                 raise PermissionError(
-                    f"{exc}: cannot write next to {filepath} (directory is read-only?) — "
+                    f"{exc}: cannot write next to {filepath} (directory is read-only?); "
                     "pass an explicit output path"
                 ) from exc
             try:
@@ -3258,7 +3356,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             except PermissionError as retry_exc:
                 raise PermissionError(
                     f"{retry_exc}: cannot write next to {filepath} "
-                    "(directory is read-only?) — pass an explicit output path"
+                    "(directory is read-only?); pass an explicit output path"
                 ) from retry_exc
     except BaseException:
         try:
@@ -5064,7 +5162,10 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
         )
     result = _run_git(root, ("--literal-pathspecs", *args), timeout)
     if result.returncode:
-        raise ValueError(result.stderr.strip() or f"git {args[0] if args else ''} failed".rstrip())
+        cause = result.stderr.strip()
+        if "not a git repository" in cause:
+            raise ValueError(f"not a git repository: {root}")
+        raise ValueError(cause or f"git {args[0] if args else ''} failed".rstrip())
     stdout: str = result.stdout
     return stdout
 
@@ -5130,7 +5231,7 @@ def watch_files(
 
     last = _stat_keys()
     console.print(
-        f"[dim]Watching {len(last)} file(s) — re-run on every save (Ctrl+C to stop)...[/dim]"
+        f"[dim]Watching {counted(len(last), 'file')}; re-run on every save (Ctrl+C to stop)...[/dim]"
     )
     try:
         while True:
@@ -5145,7 +5246,7 @@ def watch_files(
                 if isinstance(exc, KeyboardInterrupt):
                     raise
                 console.print(
-                    f"[dim]Run failed ({exc.__class__.__name__}) — waiting for a fix...[/dim]"
+                    f"[dim]Run failed ({exc.__class__.__name__}), waiting for a fix...[/dim]"
                 )
     except KeyboardInterrupt:
         console.print("[dim]Watch stopped.[/dim]")

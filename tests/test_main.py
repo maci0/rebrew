@@ -65,7 +65,7 @@ class TestUmbrellaCli:
     def test_help_groups_panels(self) -> None:
         r = runner.invoke(app, ["--help"])
         assert r.exit_code == 0
-        for panel in ("Project Setup", "Development", "Analysis", "Matching", "Export & Sync"):
+        for panel in ("Project setup", "Development", "Analysis", "Matching", "Export and sync"):
             assert panel in r.output
 
     def test_unknown_command_fails(self) -> None:

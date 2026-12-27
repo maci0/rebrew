@@ -51,7 +51,7 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, counted
 
 #: Minimum length for a prefix-less all-letter hex token to read as a VA.
 #: Shorter all-letter tokens (``dead``, ``beef``, ``face``) read as plain
@@ -305,7 +305,7 @@ app = typer.Typer(
         "  rebrew binary xrefs 0x401000  # Who references 0x00401000\n\n"
         "  rebrew binary xrefs 0x401000 --kind call  # Only direct calls\n\n"
         "  rebrew binary xrefs 0x401000 --offset 20 --limit 10 --json\n\n"
-        "  rebrew binary xrefs 0x401000 --json  # Machine-readable output\n"
+        "  rebrew binary xrefs 0x401000 --json\n"
     ),
 )
 
@@ -355,13 +355,13 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            table = TerminalTable(title=f"calls from {target_va:#x} ({calls_from} bytes)")
-            table.add_column("callee")
-            table.add_column("count", justify="right")
+            table = TerminalTable(title=f"Calls from {target_va:#x} ({calls_from} bytes)")
+            table.add_column("Callee")
+            table.add_column("Count", justify="right")
             for row in payload["callees"]:
                 table.add_row(untrusted_ident(row["name"]), str(row["count"]))
             console.print(table)
-            console.print(f"total calls: {payload['total_calls']}")
+            console.print(f"\n{counted(payload['total_calls'], 'call')}")
         return
 
     try:
@@ -385,30 +385,31 @@ def main(
         return
 
     if total == 0:
-        console.print(f"no references to 0x{target_va:08X}")
+        console.print(f"No references to 0x{target_va:08x}.")
         return
 
     print_truncated_if(truncated, len(refs), total, offset_val, limit_val)
-    console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08X}[/]:")
+    kinds = ", ".join(
+        f"{count:,} {kind}" for kind, count in sorted(Counter(r["kind"] for r in refs).items())
+    )
+    console.print(f"{counted(total, 'reference')} to [bold]0x{target_va:08x}[/]: {kinds}")
     import_name = payload["import_name"]
     if import_name is not None:
-        console.print(f"[bold]target is import:[/bold] {untrusted_ident(import_name)}")
+        console.print(f"[bold]Import:[/bold] {untrusted_ident(import_name)}")
     # Kind counts cover the page (the rows below), matching the unpaged listing
     # when --limit is omitted.
     counts = Counter(ref["kind"] for ref in refs)
     if counts["indexed_mem"]:
         console.print(
-            "[dim]indexed_mem: displacement bases, not resolved addresses or API callees[/dim]"
+            "[dim]indexed_mem is a base with an index register, not a resolved address.[/dim]"
         )
-    for ref_kind in sorted(counts):
-        console.print(f"  [bold]{ref_kind}[/]: {counts[ref_kind]}")
-    table = TerminalTable(title=f"xrefs to 0x{target_va:08X}")
-    table.add_column("from_va", justify="right")
-    table.add_column("kind")
-    table.add_column("instruction")
+    table = TerminalTable()
+    table.add_column("From VA", justify="right")
+    table.add_column("Kind")
+    table.add_column("Instruction")
     for ref in refs:  # build_xrefs_payload keeps scan_references' (from_va, to_va) order
         table.add_row(
-            f"0x{ref['from_va']:08X}",
+            f"0x{ref['from_va']:08x}",
             ref["kind"],
             untrusted_ident(ref["instruction"] or ""),
         )

@@ -680,7 +680,7 @@ class TestApply:
         before = sorted(p.name for p in project.rglob("*"))
         result = _invoke([str(yaml_path)])
         assert result.exit_code == 0, result.output
-        assert "dry run" in result.output
+        assert "Dry run: " in result.output
         assert "// FUNCTION:" not in result.output
         assert "// DATA:" not in result.output
         assert "0x00401000" in result.output

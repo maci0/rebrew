@@ -37,6 +37,7 @@ lazy from rebrew.formats.elf_cpp import (
     extract_tus,
 )
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.utils import TerminalTable, byte_size, counted
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -155,19 +156,32 @@ def summary(
     if json_output:
         json_print(out)
         return
-    console.print(f"[bold]ELF C++ Metadata Summary:[/bold] {untrusted_ident(bin_path.name)}")
-    console.print(
-        f"  STT_FILE TUs     : {out['tus']:,} ({out['functions']:,} funcs, {out['matched_functions']:,} matched)"
+    console.print(f"[bold]{untrusted_ident(bin_path.name)}[/bold]")
+    table = TerminalTable()
+    table.add_column("Source")
+    table.add_column("Found", justify="right")
+    table.add_column("Contents", ratio=1)
+    table.add_row(
+        "Source files (STT_FILE)",
+        f"{out['tus']:,}",
+        f"{counted(out['functions'], 'function')}, {out['matched_functions']:,} matched",
     )
-    console.print(
-        f"  C++ Classes      : {out['classes']:,} ({out['rtti']:,} RTTI _ZTI*, {out['vtables']:,} vtables _ZTV*)"
+    table.add_row(
+        "C++ classes",
+        f"{out['classes']:,}",
+        f"{out['rtti']:,} with RTTI (_ZTI), {counted(out['vtables'], 'vtable')} (_ZTV)",
     )
-    console.print(
-        f"  Qt4 QMetaObjects : {out['qt4_metaobjects']:,} ({out['qt4_signals']:,} signals, {out['qt4_slots']:,} slots)"
+    table.add_row(
+        "Qt 4 meta objects",
+        f"{out['qt4_metaobjects']:,}",
+        f"{counted(out['qt4_signals'], 'signal')}, {counted(out['qt4_slots'], 'slot')}",
     )
-    console.print(
-        f"  DWARF .debug_info: {out['dwarf_cus']:,} CUs, {out['dwarf_structs']:,} structs, {out['dwarf_functions']:,} funcs"
+    table.add_row(
+        "DWARF compile units",
+        f"{out['dwarf_cus']:,}",
+        f"{counted(out['dwarf_structs'], 'struct')}, {counted(out['dwarf_functions'], 'function')}",
     )
+    console.print(table)
 
 
 @app.command(
@@ -211,7 +225,7 @@ def tus_cmd(
         written = emit_tu_skeletons(tus, emit_skeletons, module=module or proj_mod)
         if not json_output:
             console.print(
-                f"Wrote {written} TU skeleton file(s) to {untrusted_ident(str(emit_skeletons))}"
+                f"Wrote {counted(written, 'TU skeleton file')} to {untrusted_ident(str(emit_skeletons))}"
             )
 
     if json_output:
@@ -272,7 +286,7 @@ def classes_cmd(
         written = emit_class_headers(classes, emit_headers, qt_metas=qt_map)
         if not json_output:
             console.print(
-                f"Wrote {written} C++ header scaffold(s) to {untrusted_ident(str(emit_headers))}"
+                f"Wrote {counted(written, 'C++ header scaffold')} to {untrusted_ident(str(emit_headers))}"
             )
 
     if json_output:
@@ -368,7 +382,9 @@ def dwarf_cmd(
     if emit_header is not None:
         count = emit_dwarf_header(dw, emit_header)
         if not json_output:
-            console.print(f"Wrote {count} DWARF struct(s) to {untrusted_ident(str(emit_header))}")
+            console.print(
+                f"Wrote {counted(count, 'DWARF struct')} to {untrusted_ident(str(emit_header))}"
+            )
 
     if json_output:
         json_print(
@@ -382,11 +398,12 @@ def dwarf_cmd(
         return
 
     console.print(
-        f"DWARF: {len(dw.cus)} CUs, {len(dw.structs)} structs, {len(dw.functions)} functions"
+        f"DWARF: {counted(len(dw.cus), 'compile unit')}, {counted(len(dw.structs), 'struct')}, "
+        f"{counted(len(dw.functions), 'function')}"
     )
     for st in dw.structs[:20]:
         console.print(
-            f"  struct {untrusted_ident(st.name)} ({st.byte_size} B, {len(st.fields)} fields)"
+            f"  struct {untrusted_ident(st.name)} ({byte_size(st.byte_size)}, {counted(len(st.fields), 'field')})"
         )
 
 

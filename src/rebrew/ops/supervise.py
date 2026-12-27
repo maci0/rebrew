@@ -1011,7 +1011,7 @@ def _child_main(
     if _sigterm is not None:
         signal.signal(
             _sigterm,
-            lambda _signum, _frame: cancellation.cancel(f"{name} was cancelled", CALLER_GONE, 499),
+            lambda _signum, _frame: cancellation.cancel(f"{name} was canceled", CALLER_GONE, 499),
         )
     CANCELLATION_VAR.set(cancellation)
 

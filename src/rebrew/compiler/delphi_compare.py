@@ -19,7 +19,7 @@ lazy from rebrew.compiler.result import UNCLASSIFIED_DIFF, classify_compare_resu
 lazy from rebrew.formats.ne_loader import NeParseError
 lazy from rebrew.formats.ne_relocations import load_ne_segment
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import safe_shlex_split
+lazy from rebrew.utils import bytes_differ, safe_shlex_split
 
 if TYPE_CHECKING:
     from rebrew.compiler.result import CompareResult
@@ -179,7 +179,7 @@ def compare_ne_function(built: bytes, target: bytes, va: int, size: int) -> Comp
             relocs,
         )
     return classify_compare_result(
-        False, f"{UNCLASSIFIED_DIFF}: {diffs} byte diffs", expected.raw, actual.raw, relocs
+        False, f"{UNCLASSIFIED_DIFF}: {bytes_differ(diffs)}", expected.raw, actual.raw, relocs
     )
 
 

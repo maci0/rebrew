@@ -43,7 +43,13 @@ lazy from rebrew.source.rename_ops import (
     plan_type_rename,
     rename_source_name,
 )
-lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path, try_parse_int
+lazy from rebrew.utils import (
+    counted,
+    read_source_text,
+    rel_display_path,
+    resolved_path,
+    try_parse_int,
+)
 
 #: Offending sources named in a rename failure, one line each.
 _RENAME_FAILURE_FILE_LIMIT = 10
@@ -73,7 +79,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew source rename old_func new_func  # Rename function\n\n"
+        "  rebrew source rename old_func new_func\n\n"
         "  rebrew source rename SERVER.0x10003da0 new_func  # Rename one identity\n\n"
         "  # Bound shared rows\n"
         "  rebrew source rename GOLD.0x405000 new_func --shared-definition\n\n"
@@ -434,23 +440,22 @@ def _report(
             }
         )
         return
-    verb = "Would rename" if dry_run else "Renamed"
-    console.print(
-        f"{'[dim]Dry run:[/dim] ' if dry_run else ''}{verb} {plan.old_name} → {plan.new_name}"
-    )
+    verb = "Dry run: would rename" if dry_run else "Renamed"
+    console.print(f"{verb} {plan.old_name} → {plan.new_name}")
     for change in plan.files:
         shown = rel_display_path(change.path, root)
         for edit in change.edits:
             console.print(f"  {shown}:{edit.line}:{edit.column} [dim]{edit.role}[/dim]")
     for row in plan.rows:
-        fields = ", ".join(f"{k} {row.old.get(k, '')!s} → {v!s}" for k, v in row.new.items())
-        console.print(f"  {row.store} row {row.module}.0x{row.va:08x}: {fields}")
+        console.print(f"  {row.store} row {row.module}.0x{row.va:08x}")
+        for key, value in row.new.items():
+            console.print(f"    {key}: {row.old.get(key, '')!s} → {value!s}")
     if plan.move is not None:
         console.print(
             f"  move {rel_display_path(plan.move[0], root)} → {rel_display_path(plan.move[1], root)}"
         )
     for note in plan.notes:
-        console.print(f"  [yellow]note:[/yellow] {note}")
+        console.print(f"  note: {note}")
     for path, owner in sorted(plan.reference_owners.items()):
         console.print(
             f"  reviewed references {rel_display_path(path, root)} → {owner.module}.0x{owner.va:08x}"
@@ -464,10 +469,9 @@ def _report(
     if plan.input_hashes:
         console.print(f"  input digest: {plan.input_digest}")
     if dry_run:
-        console.print(f"[dim]Would update {updated} files.[/dim]")
+        console.print(f"{counted(updated, 'file')} would change")
     else:
-        console.print(f"Updated {updated} files.")
-        console.print("[green]Done![/green]")
+        console.print(f"Updated {counted(updated, 'file')}")
 
 
 def _parse_reference_owners(
@@ -923,7 +927,7 @@ def _plan_data(
     old_name = str(row.get("name") or "")
     if not old_name:
         error_exit(
-            f"DATA/GLOBAL 0x{va:x} has no name in rebrew-data.toml — name it first "
+            f"DATA/GLOBAL 0x{va:x} has no name in rebrew-data.toml; name it first "
             "(rebrew data list --json), then rename.",
             json_mode=json_output,
             kind="usage",

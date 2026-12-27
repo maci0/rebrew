@@ -62,8 +62,7 @@ def _rsrc_bytes(path: Path) -> tuple[bytes | None, dict[str, Any]]:
     "compare",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew binary resource compare build/game.exe original/game.exe --json\n\n"
-        "Compares raw resource bytes without modifying either binary. Returns 1 when they differ."
+        "  rebrew binary resource compare build/game.exe original/game.exe --json"
     ),
 )
 def compare(
@@ -71,7 +70,7 @@ def compare(
     original: Path = typer.Argument(..., help="Original PE (e.g. original/notepad.exe)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Byte-compare the .rsrc sections of two PEs; exit 1 when they differ."""
+    """Compare the .rsrc sections of two PE files; exit 1 when they differ."""
     try:
         a_bytes, a_info = _rsrc_bytes(recompiled)
         b_bytes, b_info = _rsrc_bytes(original)
@@ -123,7 +122,7 @@ def compare(
         a_present = report["recompiled_rsrc"]["present"]
         b_present = report["original_rsrc"]["present"]
         if not a_present and not b_present:
-            console.print("[yellow]Neither PE has a .rsrc section.[/yellow]")
+            console.print("Neither PE has a .rsrc section.")
         elif report["match"]:
             console.print(
                 f"[green].rsrc sections are byte-identical[/green] ({len(a_bytes or b'')} bytes)"
@@ -152,9 +151,7 @@ def compare(
 @app.command(
     "extract",
     epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew binary resource extract game.exe -o game.rsrc --json\n\n"
-        "Writes the raw resource section into the selected output file."
+        "[bold]Examples:[/bold]\n\n  rebrew binary resource extract game.exe -o game.rsrc --json"
     ),
 )
 def extract(
@@ -174,7 +171,7 @@ def extract(
         if json_output:
             json_print({"pe": str(pe), "present": False, "output": None})
         else:
-            console.print(f"[yellow]{pe} has no .rsrc section.[/yellow]")
+            console.print(f"{pe} has no .rsrc section.")
         raise typer.Exit(code=EXIT_ERROR)
     output.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(output, raw)

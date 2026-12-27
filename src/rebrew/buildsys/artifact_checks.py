@@ -73,8 +73,8 @@ def coff_object_view(path: Path) -> dict[str, Any]:
 
 
 def compare_objects(
-    before: Path,
-    after: Path,
+    before: Path = typer.Argument(..., help="Build directory to compare from"),
+    after: Path = typer.Argument(..., help="Build directory to compare with"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Compare COFF objects at the same relative path across two build directories."""
@@ -125,7 +125,7 @@ def compare_objects(
 
 
 def link_providers(
-    link_map: Path,
+    link_map: Path = typer.Argument(..., help="MSVC link map to read"),
     scaffold: list[str] | None = typer.Option(
         None, "--scaffold-object", help="Object basename to count as scaffold"
     ),
@@ -245,7 +245,7 @@ int main(int argc, char **argv)
 
 
 def wine_load(
-    binary: Path,
+    binary: Path = typer.Argument(..., help="DLL to load"),
     exports: list[str] = typer.Argument(..., help="Export names to resolve"),
     timeout: int = typer.Option(
         60, "--timeout", min=1, help="Timeout per compiler or Wine call, in seconds"

@@ -832,16 +832,40 @@ def detect_toolchain(
     return info
 
 
+def compatible_profiles(info: ToolchainInfo) -> set[str] | None:
+    """The profiles that can byte-match the binary of *info*, ``None`` when there is none.
+
+    The family decides, except for GCC on ELF: the packaged profiles write x86-64
+    code, so another architecture has only the profiles a plugin declares.
+    """
+    profiles = detection_tables().profile_compat.get(info.family)
+    if profiles and info.family == "gcc" and info.arch != "x86_64":
+        # A new set: the table is shared.
+        profiles = profiles.difference(PROFILE_COMPAT["gcc"] or ())
+    return profiles or None
+
+
 def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, str | None]:
     """Return ``(aligned, explanation)`` for *profile* vs a detection.
 
     *aligned* is True when the configured profile can plausibly byte-match
     the detected family; *explanation* carries a fix hint when not.
     """
-    compatible = detection_tables().profile_compat.get(info.family)
+    compatible = compatible_profiles(info)
     if compatible is None:
         if info.family == "unknown":
             return True, None  # unknown family: don't second-guess the user
+        if info.family == "gcc":
+            # GCC for another architecture: the table cannot say whether a console or
+            # embedded GCC fits, only that a profile of another compiler or target does not.
+            tables = detection_tables().profile_compat.values()
+            if not any(profile in (names or ()) for names in tables):
+                return True, None
+            return False, (
+                f"profile '{profile}' does not target GCC on {info.arch or 'this architecture'}; "
+                "'rebrew toolchain list' prints every profile. If none targets it, document the "
+                "functions as blockers"
+            )
         return False, (
             f"{info.family} ABI: no rebrew compiler profile can match; document as blocker "
             "(no supported toolchain)."
@@ -934,7 +958,7 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
 
     The single source of truth for family->profile selection, used by
     ``rebrew init --guess-compiler``, ``rebrew intake``, and doctor.  Uses
-    ``detection_tables().profile_compat`` (the byte-match compatibility table) and prefers the
+    :func:`compatible_profiles` (the byte-match compatibility table) and prefers the
     16-bit profile when the binary is 16-bit (NE x86_16 or a plain DOS MZ
     executable).  Version-exact ``suggested_profiles`` (Rich header / linker
     era, or plugin evidence) win over the generic preference lists, so e.g.
@@ -942,9 +966,7 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
     than the msvc-1.52 default.  A withdrawn profile is never suggested.
     Returns ``None`` when no offered rebrew profile can match.
     """
-    compatible = (detection_tables().profile_compat.get(info.family) or set()) - (
-        withdrawn_profiles()
-    )
+    compatible = (compatible_profiles(info) or set()) - withdrawn_profiles()
     if not compatible:
         return None
     is16 = is_16bit_target(info, binary)
@@ -1021,6 +1043,7 @@ __all__ = [
     "ToolchainInfo",
     "backend_display_name",
     "bitness16_profiles",
+    "compatible_profiles",
     "count_codegen_signals",
     "count_const_hoists",
     "count_masked",

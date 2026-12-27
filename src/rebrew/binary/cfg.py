@@ -47,7 +47,7 @@ from rebrew.cli import (
     json_mode_active,
     json_print,
     option_default,
-    report_scalar_text,
+    report_text,
 )
 from rebrew.config import (
     ARCH_PRESETS,
@@ -77,6 +77,7 @@ lazy from rebrew.config import find_root
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     EXECUTION_BACKEND_ERROR,
+    TerminalTable,
     clone_plain,
     parse_int_literal,
     preset_module_key,
@@ -235,7 +236,7 @@ def _resolve_dotted_key(
     while i < len(parts) - 1:
         if not isinstance(current, dict):
             error_exit(
-                f"Key '{'.'.join(resolved)}' is a scalar value, not a section — cannot look up nested keys inside it.",
+                f"Key '{'.'.join(resolved)}' is a scalar value, not a section; cannot look up nested keys inside it.",
                 json_mode=json_mode,
             )
 
@@ -261,8 +262,11 @@ def _resolve_dotted_key(
                 current = current[part]
             else:
                 error_exit(
-                    f"Key '{key}' not found (no match for '{part}' in '{'.'.join(resolved) or '<root>'}').",
+                    f"Key '{key}' not found: "
+                    + (f"[{'.'.join(resolved)}]" if resolved else "rebrew-project.toml")
+                    + f" has no '{part}'",
                     json_mode=json_mode,
+                    hint="Run 'rebrew cfg show' to see the keys.",
                 )
             i += 1
 
@@ -342,7 +346,7 @@ def save_toml(
     and this write are one critical section.
     """
     if dry_run:
-        console.print(f"[cyan]dry-run:[/cyan] would update {path}")
+        console.print(f"Dry run: would update {path}")
         return
     try:
         save_project_toml(doc, path)
@@ -407,7 +411,7 @@ def _detect_format_and_arch(path: Path) -> tuple[str, str | None]:
 # ---------------------------------------------------------------------------
 
 app = typer.Typer(
-    help="Read and edit rebrew-project.toml programmatically.",
+    help="Read and edit rebrew-project.toml.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
@@ -447,11 +451,7 @@ app.add_typer(crt_app, name="detect-crt")
 
 @target_app.command(
     "list",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg target list --json\n\n"
-        "Lists configured targets without modifying the project."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg target list --json"),
 )
 def list_targets(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -484,12 +484,17 @@ def list_targets(
         project = doc.get("project", {})
         default_target = project.get("default_target") if isinstance(project, dict) else None
         default_target = default_target or next(iter(targets))
+        table = TerminalTable()
+        for column in ("Target", "Arch", "Binary", "Default"):
+            table.add_column(column)
         for name, tgt in targets.items():
-            binary = tgt.get("binary", "?")
-            arch = tgt.get("arch", "?")
-            marker = "→" if name == default_target else " "
-            console.print(f"  {marker} {name}  ({arch}, {binary})")
-        console.print("\n  [dim]→ = default target[/dim]")
+            table.add_row(
+                untrusted_ident(name),
+                untrusted_ident(tgt.get("arch", "?")),
+                untrusted_ident(tgt.get("binary", "?")),
+                "yes" if name == default_target else "",
+            )
+        console.print(table)
 
 
 @app.command(
@@ -497,7 +502,7 @@ def list_targets(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew cfg show --json\n\n"
-        "Reads stored configuration; use effective for resolved defaults and environment settings."
+        "Prints the file as written. rebrew cfg effective adds defaults and environment variables."
     ),
 )
 def show(
@@ -567,21 +572,15 @@ def env_vars_present(environ: Mapping[str, str] | None = None) -> list[str]:
 
 @app.command(
     "effective",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg effective --json\n\n"
-        "Read-only resolved configuration with credentials redacted and invalid environment settings reported."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg effective --json"),
 )
 def effective(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Show the config values in force after env and default resolution.
+    """Show the settings in force after defaults and environment variables.
 
-    `cfg show` echoes the TOML file; this resolves it, so an env override, a default, and a typo-rejected value are told apart.  Credentials are redacted, and `env_overrides` names the configured variables present in the environment, never their values. `env_errors` names the knobs whose value the code that reads them would reject, so a mistyped container runtime or wine-headless flag is reported here rather than as a spawn failure from inside a compile.
-
-    A config that fails to load is itself the finding, so the env report is still printed: several knobs (`REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_ENDPOINT`, `REBREW_RECOMPILE_URL`, ...) are validated during the load, and aborting on the first one would leave this command unable to report the very error it exists to diagnose.
+    rebrew cfg show prints the file as written. Credentials are redacted. env_overrides lists the variables that are set, and env_errors the ones with a value rebrew rejects.
     """
     from rebrew.config import load_config
 
@@ -605,12 +604,8 @@ def effective(
                 }
             )
             raise typer.Exit(EXIT_ERROR) from exc
-        console.print(f"[bold]config error[/bold]: {untrusted_ident(exc)}")
         if env_overrides:
-            console.print(
-                "[bold]env vars present[/bold] (name only, values stay in the environment): "
-                + ", ".join(env_overrides)
-            )
+            console.print("\nSet in the environment (names only): " + ", ".join(env_overrides))
         for name, message in env_errors.items():
             console.print(f"[bold]{name}[bold]: {message}")
         error_exit(f"Config error: {exc}", json_mode=json_output)
@@ -623,13 +618,13 @@ def effective(
     if json_output:
         json_print(payload)
         return
-    console.print(f"[bold]config[/bold] ({cfg.target_name or 'no target'})")
-    for name, value in resolved.items():
-        console.print(f"  {name} = {report_scalar_text(value)}")
+    console.print(
+        f"[bold]Configuration of {untrusted_ident(cfg.target_name or 'the project')}[/bold]"
+    )
+    console.print(report_text(resolved), markup=False, soft_wrap=True)
     if payload["env_overrides"]:
         console.print(
-            "[bold]env vars present[/bold] (name only, values stay in the environment): "
-            + ", ".join(payload["env_overrides"])
+            "\nSet in the environment (names only): " + ", ".join(payload["env_overrides"])
         )
     for name, message in payload["env_errors"].items():
         console.print(f"[bold]{name}[/bold]: {message}")
@@ -650,11 +645,7 @@ def _explicit_text_choice() -> bool:
 
 @app.command(
     "raw",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg raw --format toml\n\n"
-        "Writes redacted project configuration to stdout in the selected format."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg raw --format toml"),
 )
 def raw(
     fmt: Literal["json", "toml"] = typer.Option(
@@ -667,7 +658,7 @@ def raw(
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Dump entire rebrew-project.toml as JSON or TOML (raw machine-readable output)."""
+    """Print rebrew-project.toml as JSON or TOML, credentials redacted."""
     json_output = option_default(json_output, False)
     fmt = option_default(fmt, "json").lower()
     if fmt not in {"json", "toml"}:
@@ -695,11 +686,7 @@ def raw(
 
 @app.command(
     "path",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg path --json\n\n"
-        "Prints the discovered project configuration path without editing it."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg path --json"),
 )
 def path_cmd(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -717,8 +704,7 @@ def path_cmd(
     "add",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg target add client --binary original/client.dll --dry-run\n\n"
-        "Configuration edits support --dry-run."
+        "  rebrew cfg target add client --binary original/client.dll --dry-run"
     ),
 )
 def add_target(
@@ -855,7 +841,7 @@ def _add_target_locked(
         if json_output:
             json_print({"target": name, "added": False, "existed": True, "changed": False})
         else:
-            console.print(f"[yellow]Target '{name}' already exists (no changes made).[/yellow]")
+            console.print(f"Target '{name}' already exists (no changes made).")
         return
 
     resolved = (root / binary_path) if not binary_path.is_absolute() else binary_path
@@ -865,7 +851,7 @@ def _add_target_locked(
         if not force:
             error_exit(
                 f"Binary '{resolved}' does not exist.\n"
-                "Place the binary first, then re-run — or pass --force to skip detection\n"
+                "Place the binary first, then re-run; or pass --force to skip detection\n"
                 "and write a stanza with default format (pe) and arch (x86_32).",
                 json_mode=json_output,
             )
@@ -928,7 +914,7 @@ def _add_target_locked(
             if not dest.exists():
                 shutil.copy2(binary_path, dest)
                 if not json_output:
-                    console.print(f"  [green]Copied {binary_path.name} → original/[/green]")
+                    console.print(f"  Copied {binary_path.name} → original/")
         binary = f"original/{binary_path.name}"
 
     src_dir = root / "src" / name
@@ -951,7 +937,7 @@ def _add_target_locked(
             shared_dir = root / str(shared_raw).strip()
             if not shared_dir.exists():
                 shared_dir.mkdir(parents=True, exist_ok=True)
-                shared_hint = f"\n[green]  Created {shared_dir.relative_to(root)}/[/green] (shared sources: one file, one address anchor per target)"
+                shared_hint = f"\n  Created {shared_dir.relative_to(root)}/ (shared sources: one file, one address anchor per target)"
 
     tgt = tomlkit.table()
     tgt.add("binary", binary)
@@ -982,7 +968,7 @@ def _add_target_locked(
         if json_output:
             json_print(payload)
         else:
-            console.print(f'[cyan]dry-run:[/cyan] would add [targets."{name}"]')
+            console.print(f"Dry run: would add target {untrusted_ident(name)}")
             console.print(f"  Format: {fmt}, Arch: {arch}")
             console.print(f"  Language: {detected_lang} ({source_ext})")
         return
@@ -991,10 +977,10 @@ def _add_target_locked(
     if json_output:
         json_print(payload)
         return
-    console.print(f'[green]Added [targets."{name}"] to rebrew-project.toml[/green]')
-    console.print(f"[green]  Format: {fmt}, Arch: {arch} (auto-detected)[/green]")
-    console.print(f"[green]  Language: {detected_lang} ({source_ext})[/green]")
-    console.print(f"[green]  Created src/{name}/ and bin/{name}/[/green]{shared_hint}")
+    console.print(f"Added target {untrusted_ident(name)} to rebrew-project.toml")
+    console.print(f"  Format: {fmt}, Arch: {arch} (auto-detected)")
+    console.print(f"  Language: {detected_lang} ({source_ext})")
+    console.print(f"  Created src/{name}/ and bin/{name}/{shared_hint}")
     if shared_hint:
         console.print(
             "[dim]  Shared functions: rebrew source import-related --from "
@@ -1005,11 +991,7 @@ def _add_target_locked(
 
 @target_app.command(
     "remove",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg target remove my-game --dry-run --json\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg target remove my-game --dry-run --json"),
 )
 def remove_target(
     name: str = typer.Argument(..., help="Target name to remove"),
@@ -1036,14 +1018,14 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
                 {"removed": False, "target": name, "already_removed": True, "changed": False}
             )
         else:
-            console.print(f"[yellow]Target '{name}' not found (already removed).[/yellow]")
+            console.print(f"Target '{name}' not found (already removed).")
         return
 
     if dry_run:
         if json_mode:
             json_print({"removed": False, "target": name, "dry_run": True, "changed": False})
         else:
-            console.print(f'[cyan]dry-run:[/cyan] would remove [targets."{name}"]')
+            console.print(f"Dry run: would remove target {untrusted_ident(name)}")
         return
     if not force:
         # Scripted --json requires --force for confirmation.
@@ -1061,17 +1043,13 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
     if json_mode:
         json_print({"removed": True, "target": name, "changed": True})
         return
-    console.print(f'[green]Removed [targets."{name}"] from rebrew-project.toml[/green]')
-    console.print("  [dim]Note: src/ and bin/ directories were NOT deleted.[/dim]")
+    console.print(f"Removed target {untrusted_ident(name)} from rebrew-project.toml")
+    console.print("Its files in src/ and bin/ stay.")
 
 
 @app.command(
     "set",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg set project.name my-game --dry-run --json\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg set project.name my-game --dry-run --json"),
 )
 def set_value(
     key: str = typer.Argument(
@@ -1131,7 +1109,7 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     # without putting a secret on argv.  Prefer REBREW_LLM_API_KEY (etc.).
     if _is_secret_key(final_key) and value:
         error_exit(
-            f"refusing to set {key} via CLI (secret would appear in argv/history) — "
+            f"refusing to set {key} via CLI (secret would appear in argv/history); "
             "set REBREW_LLM_API_KEY in the environment, or clear with "
             f"`rebrew cfg set {key} ''`",
             code=EXIT_ERROR,
@@ -1252,22 +1230,18 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
         if json_mode:
             json_print({"key": key, "value": shown, "dry_run": True})
         else:
-            console.print(f"[cyan]dry-run:[/cyan] would set {key} = {shown!r}")
+            console.print(f"Dry run: would set {key} = {shown!r}")
         return
     save_toml(doc, toml_path, json_mode=json_mode)
     if json_mode:
         json_print({"key": key, "value": shown, "path": str(toml_path)})
         return
-    console.print(f"[green]Set {key} = {shown!r}[/green]")
+    console.print(f"Set {key} = {shown!r}")
 
 
 @module_app.command(
     "add",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg module add GAME --dry-run\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg module add GAME --dry-run"),
 )
 def add_module(
     module: str = typer.Argument(..., help="Module name to add (e.g. 'ZLIB')"),
@@ -1324,7 +1298,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
                 "already_present": True,
                 "changed": False,
             },
-            f"[yellow]Module '{module_upper}' already exists in {target}.[/yellow]",
+            f"Module '{module_upper}' already exists in {target}.",
         )
         return
 
@@ -1333,7 +1307,7 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
         _emit_cfg_result(
             json_mode,
             {"added": False, **base, "origins": new_origins, "dry_run": True, "changed": False},
-            f"[cyan]dry-run:[/cyan] would add module '{module_upper}' to {target} (Modules: {new_origins})",
+            f"Dry run: would add module '{module_upper}' to {target} (modules: {', '.join(new_origins)})",
         )
         return
     origins.append(module_upper)
@@ -1344,17 +1318,13 @@ def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_m
     _emit_cfg_result(
         json_mode,
         {"added": True, **base, "origins": list(origins), "changed": True},
-        f"[green]Added module '{module_upper}' to {target}. Modules: {list(origins)}[/green]",
+        f"Added module '{module_upper}' to {target}. Modules: {', '.join(origins)}",
     )
 
 
 @module_app.command(
     "remove",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg module remove GAME --dry-run\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg module remove GAME --dry-run"),
 )
 def remove_module(
     module: str = typer.Argument(..., help="Module name to remove"),
@@ -1390,7 +1360,7 @@ def _remove_module_locked(
         _emit_cfg_result(
             json_mode,
             {"removed": False, **base, "already_removed": True, "changed": False},
-            f"[yellow]Module '{module_upper}' not in {target} (already removed).[/yellow]",
+            f"Module '{module_upper}' not in {target} (already removed).",
         )
         return
 
@@ -1399,7 +1369,7 @@ def _remove_module_locked(
         _emit_cfg_result(
             json_mode,
             {"removed": False, **base, "origins": remaining, "dry_run": True, "changed": False},
-            f"[cyan]dry-run:[/cyan] would remove module '{module_upper}' from {target} (Modules: {remaining})",
+            f"Dry run: would remove module '{module_upper}' from {target} (modules: {', '.join(remaining) or 'none'})",
         )
         return
     if not force:
@@ -1419,17 +1389,13 @@ def _remove_module_locked(
     _emit_cfg_result(
         json_mode,
         {"removed": True, **base, "origins": list(origins), "changed": True},
-        f"[green]Removed module '{module_upper}' from {target}. Modules: {list(origins)}[/green]",
+        f"Removed module '{module_upper}' from {target}. Modules: {list(origins)}",
     )
 
 
 @module_app.command(
     "set-cflags",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg module set-cflags --dry-run -- GAME /O2\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg module set-cflags --dry-run -- GAME /O2"),
 )
 def set_cflags(
     module: str = typer.Argument(..., help="Module/preset name (e.g. 'ZLIB', 'GAME')"),
@@ -1475,24 +1441,20 @@ def _set_cflags_locked(
         _emit_cfg_result(
             json_mode,
             {"scope": scope, "module": preset_key, "cflags": flags, "dry_run": True},
-            f"[cyan]dry-run:[/cyan] would set {scope}.cflags_presets.{preset_key} = {flags!r}",
+            f"Dry run: would set {scope}.cflags_presets.{preset_key} = {flags!r}",
         )
         return
     save_toml(doc, toml_path)
     _emit_cfg_result(
         json_mode,
         {"scope": scope, "module": preset_key, "cflags": flags, "path": str(toml_path)},
-        f'[green]Set {scope}.cflags_presets.{preset_key} = "{flags}"[/green]',
+        f'Set {scope}.cflags_presets.{preset_key} = "{flags}"',
     )
 
 
 @target_app.command(
     "set-compiler",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg target set-compiler server msvc-6.0 --dry-run\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg target set-compiler server msvc-6.0 --dry-run"),
 )
 def set_compiler(
     target: str = typer.Argument(..., help="Target name (e.g. 'mygame')"),
@@ -1566,7 +1528,7 @@ def _set_compiler_locked(
             json_print({"target": target_name, "profile": profile, "dry_run": True, **preset})
         else:
             console.print(
-                f'[cyan]dry-run:[/cyan] would set compiler profile "{profile}" on target "{target_name}".'
+                f'Dry run: would set compiler profile "{profile}" on target "{target_name}".'
             )
         return
     save_toml(doc, toml_path)
@@ -1582,7 +1544,7 @@ def _set_compiler_locked(
             }
         )
         return
-    console.print(f'[green]Set compiler profile "{profile}" on target "{target_name}".[/green]')
+    console.print(f'Set compiler profile "{profile}" on target "{target_name}".')
     console.print(f"  profile   = {profile}")
     console.print(f"  command  = {compiler_tbl['command']}")
     console.print(f"  includes = {preset['includes']}")
@@ -1635,14 +1597,14 @@ def detect_crt(
         return
 
     if not detected:
-        console.print("[yellow]No CRT source directories found under toolchain/.[/yellow]")
+        console.print("No CRT source directories found under toolchain/.")
         return
 
     for origin, rel_path in sorted(detected.items()):
         console.print(f"  {origin} → {rel_path}")
 
     if dry_run:
-        console.print("[cyan]dry-run:[/cyan] would write detected crt_sources entries")
+        console.print("Dry run: would write detected crt_sources entries")
         return
     if write:
         # The load reads the target's existing crt_sources, so the read and
@@ -1667,13 +1629,9 @@ def detect_crt(
 
             if written:
                 save_toml(doc, toml_path)
-                console.print(
-                    f'[green]Wrote {written} crt_sources entries to [targets."{target_name}"].[/green]'
-                )
+                console.print(f'Wrote {written} crt_sources entries to [targets."{target_name}"].')
             else:
-                console.print(
-                    "[yellow]All detected paths already configured (no changes).[/yellow]"
-                )
+                console.print("All detected paths already configured (no changes).")
 
 
 @crt_app.command(
@@ -1681,7 +1639,7 @@ def detect_crt(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew cfg detect-crt show --json\n\n"
-        "Reports detected runtime source paths without registering them. Use apply to record missing paths."
+        "To record them, run rebrew cfg detect-crt apply."
     ),
 )
 def show_crt(
@@ -1694,11 +1652,7 @@ def show_crt(
 
 @crt_app.command(
     "apply",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cfg detect-crt apply --dry-run --json\n\n"
-        "Configuration edits support --dry-run."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew cfg detect-crt apply --dry-run --json"),
 )
 def apply_crt(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),

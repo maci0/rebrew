@@ -653,7 +653,7 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
     toml_path = pkg / "rebrew-layout.toml"
     if not toml_path.exists():
         raise ValueError(
-            f"layout package {pkg} is missing rebrew-layout.toml — expected the text "
+            f"layout package {pkg} is missing rebrew-layout.toml; expected the text "
             "package from 'rebrew build layout' (layout/<target>/), not a binary"
         )
 

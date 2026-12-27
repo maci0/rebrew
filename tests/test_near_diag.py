@@ -347,7 +347,7 @@ class TestAnalyzeVerdict:
         # name but dropped the empty-mutation / 100% encoding share.
         assert result["verdict"] == "ENCODING-ONLY (same instructions, different opcode bytes)"
         assert "different opcode" in result["suggestion"].lower()
-        assert "not byte-identical" in result["suggestion"].lower()
+        assert "the bytes are not" in result["suggestion"].lower()
         assert result["categories"]["encoding"]["bytes"] == 2
         assert result["categories"]["register"]["bytes"] == 0
         assert result["categories"]["structural"]["bytes"] == 0
@@ -726,9 +726,9 @@ class TestFixBlocker:
         text = blocker_text(
             {"verdict": "REGISTER (90% of delta)", "suggestion": "Register allocation differs."}
         )
-        # ``startswith("NEAR_MATCHING — REGISTER")`` also passes when the
+        # ``startswith("NEAR_MATCHING: REGISTER")`` also passes when the
         # percent share or suggestion body is dropped from the stored line.
-        assert text == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
+        assert text == ("NEAR_MATCHING: REGISTER (90% of delta): Register allocation differs.")
 
     def testblocker_text_short(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
@@ -738,14 +738,14 @@ class TestFixBlocker:
         # alone also passes if the suggestion is dropped entirely or the
         # verdict is truncated to any short string.
         assert blocker_text({"verdict": "STRUCTURAL", "suggestion": "x" * 500}) == (
-            "NEAR_MATCHING — STRUCTURAL"
+            "NEAR_MATCHING: STRUCTURAL"
         )
         # A first sentence that fits is kept verbatim after the verdict.
         assert (
             blocker_text(
                 {"verdict": "STRUCTURAL", "suggestion": "First sentence here. " + "x" * 500}
             )
-            == "NEAR_MATCHING — STRUCTURAL: First sentence here."
+            == "NEAR_MATCHING: STRUCTURAL: First sentence here."
         )
 
     def testblocker_text_includes_mutations(self) -> None:
@@ -761,7 +761,7 @@ class TestFixBlocker:
         # ``"try: …" in text`` also passes when the suggestion or share is
         # dropped; pin the full stored BLOCKER line.
         assert text == (
-            "NEAR_MATCHING — REGISTER (75% of delta) — try: "
+            "NEAR_MATCHING: REGISTER (75% of delta); try: "
             "mut_swap_register_keywords, mut_add_register_keyword: "
             "Register allocation differs."
         )
@@ -808,7 +808,7 @@ class TestFixBlocker:
         args = writes[0]
         assert args[1] == 0x1000  # va
         assert args[2] == "blocker"
-        assert args[3] == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
+        assert args[3] == ("NEAR_MATCHING: REGISTER (90% of delta): Register allocation differs.")
 
 
 class TestAllBatch:
@@ -986,9 +986,9 @@ class TestAllBatch:
         entry = load_metadata(tmp_path, deepcopy=False)[("S", 0x1000)]
         assert entry["status"] == "NEAR_MATCHING"
         # Batch analyze stub includes one mutation; the stored BLOCKER must
-        # keep that try-list, not only the NEAR_MATCHING — REGISTER prefix.
+        # keep that try-list, not only the NEAR_MATCHING: REGISTER prefix.
         assert entry["blocker"] == (
-            "NEAR_MATCHING — REGISTER (90% of delta) — try: "
+            "NEAR_MATCHING: REGISTER (90% of delta); try: "
             "mut_swap_register_keywords: Register allocation differs."
         )
 

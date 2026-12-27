@@ -28,7 +28,7 @@ lazy from rebrew.catalog.registry import JumpTableProbe, RegistryEntry
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.data import DATA_STATUS_UNCHECKED
-lazy from rebrew.utils import floor_pct, merged_span_bytes, try_parse_int
+lazy from rebrew.utils import counted, floor_pct, merged_span_bytes, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, STATUS_ALIASES
 
 log = logging.getLogger(__name__)
@@ -755,7 +755,7 @@ def build_coverage_data(
 
     if layout_omitted:
         log.warning(
-            "%d annotated function%s omitted from the coverage grid — no binary "
+            "%d annotated function%s omitted from the coverage grid; no binary "
             "layout (missing or unloadable target binary)",
             layout_omitted,
             "s" if layout_omitted != 1 else "",
@@ -1103,9 +1103,9 @@ def build_coverage_data(
         unplaced.sort()
         if unplaced:
             log.warning(
-                "Catalog: %d annotated global(s) fall outside every section and "
+                "Catalog: %s fall outside every section and "
                 "are omitted from the coverage document (check rebrew-data.toml VAs): %s",
-                len(unplaced),
+                counted(len(unplaced), "annotated global"),
                 ", ".join(f"0x{va:08x}" for va in unplaced[:10])
                 + ("…" if len(unplaced) > 10 else ""),
             )

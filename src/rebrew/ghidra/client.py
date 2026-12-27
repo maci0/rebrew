@@ -25,6 +25,7 @@ lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
     console,
+    counted,
     declared_length_over_limit,
     decode_http_body,
     never_sent,
@@ -827,12 +828,12 @@ def _paginate_mcp_list(
         record = logger.warning if outcome != "complete" else logger.info
         elapsed_s = elapsed_seconds(started)
         record(
-            "MCP %s pull of %s: %s (%d page(s), %d item(s), %.1fs) trace_id=%s",
+            "MCP %s pull of %s: %s (%s, %s, %.1fs) trace_id=%s",
             tool_name,
             program_path,
             outcome,
-            pages,
-            len(items),
+            counted(pages, "page"),
+            counted(len(items), "item"),
             elapsed_s,
             _trace_id(),
         )
@@ -1365,19 +1366,19 @@ def apply_commands_via_mcp(
                     # rerun would duplicate them. Report progress instead.
                     elapsed_s = elapsed_seconds(started)
                     logger.exception(
-                        "MCP apply to %s aborted at op %d/%d after %.1fs: %d applied, "
-                        "%d error(s) trace_id=%s",
+                        "MCP apply to %s aborted at operation %d of %d after %.1fs: %d applied, "
+                        "%s trace_id=%s",
                         endpoint,
                         i + 1,
                         total,
                         elapsed_s,
                         success,
-                        errors,
+                        counted(errors, "error"),
                         _trace_id(),
                     )
                     raise McpApplyAborted(
-                        f"MCP transport failed at op {i + 1}/{total} "
-                        f"({success} applied, {errors} error(s)): {exc}",
+                        f"MCP transport failed at operation {i + 1} of {total} "
+                        f"({success} applied, {counted(errors, 'error')}): {exc}",
                         applied=success + errors,
                         errors=errors,
                     ) from exc
@@ -1385,7 +1386,7 @@ def apply_commands_via_mcp(
 
             if (i + 1) % 50 == 0 or i == total - 1:
                 pct = (i + 1) * 100 // total
-                console.print(f"  [{pct:3d}%] {i + 1}/{total} operations applied", end="\r")
+                console.print(f"  [{pct:3d}%] {i + 1} of {total} operations applied", end="\r")
 
             # Rate limiting: don't overwhelm the server
             if (i + 1) % 100 == 0:
@@ -1440,36 +1441,35 @@ def apply_commands_via_mcp(
     elapsed_s = elapsed_seconds(started)
     if errors:
         logger.error(
-            "MCP apply to %s: %d of %d op(s) failed, %d applied, %.1fs trace_id=%s",
+            "MCP apply to %s: %d of %s failed, %d applied, %.1fs trace_id=%s",
             endpoint,
             errors,
-            total,
+            counted(total, "operation"),
             success,
             elapsed_s,
             _trace_id(),
         )
         if struct_failures:
             logger.error(
-                "MCP apply to %s: %d parse-c-structure op(s) still failing after %d retry "
-                "pass(es) trace_id=%s",
+                "MCP apply to %s: %s still failing after %s trace_id=%s",
                 endpoint,
-                len(struct_failures),
-                MCP_STRUCT_RETRY_PASSES,
+                counted(len(struct_failures), "parse-c-structure op"),
+                counted(MCP_STRUCT_RETRY_PASSES, "retry"),
                 _trace_id(),
             )
         for key, count in sorted(unreported.items(), key=lambda kv: -kv[1]):
             logger.error(
-                "MCP apply to %s: %d op(s) failed: %s trace_id=%s",
+                "MCP apply to %s: %s failed: %s trace_id=%s",
                 endpoint,
-                count,
+                counted(count, "operation"),
                 key,
                 _trace_id(),
             )
     else:
         logger.info(
-            "MCP apply to %s: %d op(s) applied in %.1fs trace_id=%s",
+            "MCP apply to %s: %s applied in %.1fs trace_id=%s",
             endpoint,
-            success,
+            counted(success, "operation"),
             elapsed_s,
             _trace_id(),
         )

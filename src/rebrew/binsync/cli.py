@@ -83,7 +83,7 @@ app = typer.Typer(
         "  rebrew binsync push .binsync\n\n"
         "  rebrew binsync pull .binsync\n\n"
         "  rebrew binsync diff .binsync\n\n"
-        "[dim]push exports and commits Rebrew's own branch. pull imports peer branches. summary previews changes and may initialize a peer baseline. diff is read-only. export/import exchange raw state. Use rebrew sync for Ghidra function creation and bookmarks.[/dim]\n\n"
+        "push commits to rebrew's own branch and pull imports the branches of the others. export and import work on a plain directory without Git. rebrew sync creates functions and bookmarks in Ghidra.\n\n"
     ),
 )
 
@@ -113,7 +113,7 @@ def _require_state_repo(state_dir: Path, *, json_mode: bool) -> None:
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binsync push .binsync --dry-run --json\n\n"
-        "Preview exported fields with --dry-run. Use --git-push when publishing is intended."
+        "--git-push also pushes the branch."
     )
 )
 def push(
@@ -170,7 +170,7 @@ def push(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binsync pull .binsync --dry-run --json\n\n"
-        "Dry runs use local refs and may initialize peer baseline fields. Accepted fields retain provenance."
+        "A dry run reads local refs only."
     )
 )
 def pull(
@@ -245,7 +245,7 @@ def pull(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binsync summary .binsync --json\n\n"
-        "Uses local Git refs. May initialize peer baseline fields."
+        "Reads local Git refs only."
     )
 )
 def summary(
@@ -275,7 +275,7 @@ def summary(
         )
         return
 
-    console.print(f"[bold]binsync summary[/bold] {resolved} (target {cfg.target_name})")
+    console.print(f"[bold]{cfg.target_name}[/bold] and {resolved}")
     console.print(
         "  push: " + ", ".join(f"{push_result.get(key, 0)} {key}" for key in _PUSH_COUNTS)
     )

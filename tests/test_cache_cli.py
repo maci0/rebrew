@@ -1,6 +1,7 @@
 """Tests for rebrew cache CLI (stats / clear)."""
 
 import json
+import re
 from types import SimpleNamespace
 lazy from pathlib import Path
 
@@ -184,7 +185,7 @@ class TestStats:
         assert "Entries:" in r.output
         assert "1.5 MiB" in r.output
         assert "100 MiB" in r.output
-        assert "2 hits, 1 misses" in r.output
+        assert "2 hits, 1 miss (" in r.output
         assert "66.7" in r.output
 
     def test_backend_without_session_counters_still_reports(
@@ -211,7 +212,7 @@ class TestStats:
         r = runner.invoke(cache_cli.app, ["stats"])
         assert r.exit_code == 0
         assert "7" in r.output
-        assert "no lookups this session" in r.output
+        assert "no lookups" in r.output
 
     def test_disabled_store_stats_decide_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -250,7 +251,7 @@ class TestStats:
         r = runner.invoke(cache_cli.app, ["stats"])
         assert r.exit_code == 0, r.output
         assert "decide nothing" in r.output
-        assert "Store:           disabled" in r.output
+        assert re.search(r"^Store: +disabled$", r.output, re.MULTILINE)
         assert "not attributable" in r.output
         # Session misses against a dead store must not print as a hit rate
         # (the warning may say "disk hits"; the Session line must not).
@@ -290,7 +291,7 @@ class TestStats:
             close_all_caches()
         assert r.exit_code == 0, r.output
         assert "decide nothing" in r.output
-        assert "Store:           disabled" in r.output
+        assert re.search(r"^Store: +disabled$", r.output, re.MULTILINE)
         assert "not attributable" in r.output
         assert "0 hits" not in r.output
 
@@ -330,8 +331,8 @@ class TestClear:
         assert cleared == ["clear"]
         # The question is a prompt, not data: it belongs on stderr so
         # `cache clear > log` still shows it on the terminal.
-        assert "cached compile results" in r.stderr
-        assert "cached compile results" not in r.stdout
+        assert "Delete 2 cached entries from " in r.stderr
+        assert "cached entries from" not in r.stdout.removeprefix("Deleted 2 cached entries from")
 
     def test_declined_confirmation_clears_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -342,8 +343,8 @@ class TestClear:
         r = runner.invoke(cache_cli.app, ["clear"], input="n\n")
         assert r.exit_code != 0
         assert cleared == []
-        assert "cached compile results" in r.stderr
-        assert "cached compile results" not in r.stdout
+        assert "Delete 2 cached entries from " in r.stderr
+        assert "cached entries from" not in r.stdout.removeprefix("Deleted 2 cached entries from")
 
     def test_global_no_input_requires_force_even_with_a_terminal(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

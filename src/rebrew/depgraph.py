@@ -1270,16 +1270,15 @@ _EPILOG = (
     "  # Require ≥5 entries per table\n"
     "  rebrew source graph --include-dispatch --min-table-len 5\n\n"
     "[bold]Output formats:[/bold]\n\n"
-    "  mermaid · ·  Mermaid flowchart (default; paste into docs)\n\n"
-    "  dot · · · ·  Graphviz DOT (pipe to 'dot -Tpng')\n\n"
-    "  summary · ·  Text breakdown by component\n\n"
+    "  mermaid  Mermaid flowchart (default; paste into docs)\n\n"
+    "  dot  Graphviz DOT (pipe to 'dot -Tpng')\n\n"
+    "  summary  Text breakdown by component\n\n"
     "[bold]Dispatch edges:[/bold]\n\n"
-    "  --include-dispatch adds a virtual dispatch_0x<VA> node per detected dispatch table and connects it to every function-pointer target. Edges are rendered as dashed lines (Mermaid: '..>', DOT: style=dashed) to distinguish indirect calls. --min-table-len and --max-pointer-stride mirror the matching options in 'rebrew data dispatch' and control which tables are included.\n\n"
-    "[dim]Scans reversed .c files for call targets to build the dependency graph. Uses metadata to determine function origins and status.[/dim]"
+    "  --include-dispatch adds a node per dispatch table and a dashed edge to each function it points to. --min-table-len and --max-pointer-stride select the tables, as in rebrew data dispatch."
 )
 
 app = typer.Typer(
-    help="Generate function dependency graph from reversed .c files.",
+    help="Print the call graph of the project's functions.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -1300,9 +1299,7 @@ def main(
     include_dispatch: bool = typer.Option(
         False,
         "--include-dispatch",
-        help=(
-            "Augment the call graph with dispatch-table edges detected in the binary. Adds a virtual dispatch_0x<VA> node per table connected to all its function-pointer targets. Edges appear as dashed lines in mermaid/dot"
-        ),
+        help=("Add a node per dispatch table with a dashed edge to each function it points to"),
     ),
     min_table_len: int = typer.Option(
         3,
@@ -1339,7 +1336,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Generate function dependency graph from reversed .c files."""
+    """Print the call graph of the project's functions."""
     # Before any scanning: an unknown format is a usage error, and the graph
     # build is the expensive part.  Same order as `rebrew diff`.
     if fmt not in ("mermaid", "dot", "summary"):

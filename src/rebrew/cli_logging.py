@@ -58,6 +58,41 @@ class _RedactingFormatter(logging.Formatter):
         return line
 
 
+class _TerminalHandler(logging.Handler):
+    """Print a record the way commands print their own ``warning:`` lines.
+
+    Someone at a terminal reads the message, not a log: the stamp, the logger
+    name and the traceback stay in redirected output. ``-v`` adds the logger
+    name. Printing through the shared console keeps a running progress bar
+    whole. A repeated message prints once.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._printed: set[str] = set()
+
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            label = record.levelname.lower()
+            style = {"warning": "yellow", "error": "red", "critical": "red"}.get(label, "dim")
+            text = record.getMessage()
+            if effective_log_level() < logging.WARNING:
+                text = f"{record.name}: {text}"
+            if record.exc_info and record.exc_info[1] is not None:
+                error = record.exc_info[1]
+                text += f" ({type(error).__name__}: {error})"
+            if text in self._printed:
+                return
+            self._printed.add(text)
+            console.print(
+                f"[{style}]{label}:[/{style}] {untrusted_text(escape_log_text(text))}",
+                highlight=False,
+            )
+        except Exception:
+            self.handleError(record)
+
+
 #: Verbosity flags recorded so far, keyed by flag. Umbrella and injected
 #: per-command ``--verbose``/``--quiet`` both land here, so ``rebrew -vv diff``
 #: and ``rebrew diff -vv`` agree and neither resets the other.
@@ -114,7 +149,10 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                     console.print(f"[yellow]warning:[/yellow] {untrusted_text(exc)}")
                     level = DEFAULT_LOG_LEVEL
         _log_level = level
-    logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)
+    if console.is_terminal:
+        logging.basicConfig(handlers=[_TerminalHandler()], level=level)
+    else:
+        logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)
     # basicConfig is a no-op when root already has handlers; still force UTC
     # on whatever formatter is installed so a prior localtime config cannot
     # leak into -v output, and swap a pre-existing plain formatter for the

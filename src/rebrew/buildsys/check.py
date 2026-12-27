@@ -30,7 +30,13 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import is_racy_stat, read_json_text, resolved_path, run_process_group
+lazy from rebrew.utils import (
+    counted,
+    is_racy_stat,
+    read_json_text,
+    resolved_path,
+    run_process_group,
+)
 
 log = logging.getLogger(__name__)
 
@@ -127,8 +133,8 @@ def _missing_sources_result(
         "checked": 0,
         "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
         "message": (
-            f"{len(absent)} source(s) in {recorded_in} no longer exist (first: {first}) -- "
-            f"{build_dir} is stale; re-run the configure step"
+            f"{counted(len(absent), 'source')} in {recorded_in} no longer exist (first: {first}). "
+            f"{build_dir} is out of date; re-run the configure step"
         ),
     }
 
@@ -769,7 +775,10 @@ def _check_result(
 def _drift_result(checked: int, drift: list[dict[str, str]], where: str) -> dict[str, Any]:
     first = ", ".join(f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4])
     return _check_result(
-        "drift", checked, f"{len(drift)} unrecorded flag token(s) {where} (first: {first})", drift
+        "drift",
+        checked,
+        f"{counted(len(drift), 'unrecorded flag token')} {where} (first: {first})",
+        drift,
     )
 
 
@@ -1060,7 +1069,7 @@ def _check_file_api(
             "not-configured",
             0,
             f"CMake File API codemodel in {build_dir} has no compile record"
-            " (no build.ninja or compile_commands.json) to check against -- re-run the configure step",
+            " (no build.ninja or compile_commands.json) to check against; re-run the configure step",
         )
 
     # Zero matched on either cross-check is the same silent pass: the records
@@ -1071,7 +1080,7 @@ def _check_file_api(
             "not-configured",
             0,
             f"no source in {against} matches the CMake File API codemodel in {build_dir}"
-            " -- re-run the configure step",
+            "; re-run the configure step",
         )
     if drift:
         return _drift_result(checked, drift, "against CMake File API")
@@ -1080,7 +1089,9 @@ def _check_file_api(
         if stale is not None:
             return stale
     return _check_result(
-        "ok", checked, f"CMake File API agrees with build tree ({checked} object(s) checked)"
+        "ok",
+        checked,
+        f"CMake File API agrees with build tree ({counted(checked, 'object')} checked)",
     )
 
 
@@ -1135,7 +1146,7 @@ def _check_compile_commands(
                 "not-configured",
                 0,
                 f"no source in {build_ninja} matches {build_dir / 'compile_commands.json'}"
-                " -- re-run the configure step",
+                "; re-run the configure step",
             )
         if drift:
             return _drift_result(checked, drift, "in build.ninja")
@@ -1146,13 +1157,13 @@ def _check_compile_commands(
         return _check_result(
             "ok",
             checked,
-            f"build.ninja agrees with compile_commands.json ({checked} object(s) checked)",
+            f"build.ninja agrees with compile_commands.json ({counted(checked, 'object')} checked)",
         )
 
     return _check_result(
         "ok",
         len(entries),
-        f"compile_commands.json sources verified ({len(entries)} object(s) checked)",
+        f"compile_commands.json sources verified ({counted(len(entries), 'object')} checked)",
     )
 
 
@@ -1217,7 +1228,7 @@ def _makefile_objects_stale(
             "not-configured",
             checked,
             (
-                f"object freshness probe refused: {expansion} -- "
+                f"object freshness probe refused: {expansion}. "
                 f"{build_make} is not trusted to run on the host; re-run the configure step"
             ),
         )
@@ -1237,7 +1248,7 @@ def _makefile_objects_stale(
         checked,
         tool="make",
         tool_label="Make",
-        timeout_desc=f"make -q over {len(compile_lines)} target(s) in {build_make}",
+        timeout_desc=f"make -q over {counted(len(compile_lines), 'target')} in {build_make}",
     )
     if isinstance(result, dict):
         return result
@@ -1297,8 +1308,8 @@ def check(
             "not-configured",
             0,
             (
-                f"no {build_dir / 'CMakeFiles'}/<target>.dir holds build.make and flags.make "
-                f"-- {build_dir} is not configured"
+                f"{build_dir} is not configured: no {build_dir / 'CMakeFiles'}/<target>.dir "
+                "holds build.make and flags.make"
             ),
         )
 
@@ -1311,7 +1322,7 @@ def check(
         build_make, flags_make = bm_dir / "build.make", bm_dir / "flags.make"
         if not build_make.is_file():
             return _check_result(
-                "not-configured", 0, f"{build_make} does not exist -- {build_dir} is not configured"
+                "not-configured", 0, f"{build_dir} is not configured: {build_make} does not exist"
             )
         # CMake writes UTF-8; never decode with the platform default (cp1252 on
         # Windows, etc.): a non-ASCII path in build.make would mojibake or raise.
@@ -1367,7 +1378,7 @@ def check(
                 target_dirs[0] / "build.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
             )
             return _check_result(
-                "not-configured", 0, f"no compile lines in {where0} -- re-run the configure step"
+                "not-configured", 0, f"no compile lines in {where0}; re-run the configure step"
             )
         # Every object lost its Custom comment (a CMake format change, a
         # hand-edited flags.make), so nothing was compared.  Reporting "ok"
@@ -1379,7 +1390,7 @@ def check(
             0,
             (
                 f"no object in build.make has a Custom flags comment in "
-                f"{where} (first: {first}) -- re-run the configure step"
+                f"{where} (first: {first}); re-run the configure step"
             ),
         )
 
@@ -1394,7 +1405,7 @@ def check(
                 if stale is not None:
                     return stale
     return _check_result(
-        "ok", checked, f"build.make agrees with flags.make ({checked} object(s) checked)"
+        "ok", checked, f"build.make agrees with flags.make ({counted(checked, 'object')} checked)"
     )
 
 
@@ -1407,10 +1418,10 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew build check  # Inspect the default build/ tree\n\n"
-        "  rebrew build check --json  # Machine-readable result\n\n"
+        "  rebrew build check --json\n\n"
         "  rebrew build check --build-dir out/x64  # Check a non-default tree\n\n"
         "[dim]Checks generated compile rules against CMake's records and verifies that their sources exist. Use --objects to check object and header freshness with Make or Ninja.[/dim]\n\n"
-        "Exit codes: 0 in sync; 1 drift; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+        "Exit codes: 0 in sync; 1 drift; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -1435,8 +1446,10 @@ def main(
     if json_output:
         json_print(result)
     else:
-        style = {"ok": "green", "drift": "red", "not-configured": "yellow"}[result["status"]]
-        console.print(f"[{style}]build-check:[/] {result['message']}")
+        label = {"ok": "", "drift": "error: ", "not-configured": "error: "}[result["status"]]
+        console.print(f"[red]{label}[/red]{result['message']}", highlight=False)
+        if result["status"] == "not-configured":
+            console.print("hint: Run 'cmake -B build' with the project's toolchain file first.")
         if (
             result["status"] == "drift"
             and objects
@@ -1445,7 +1458,7 @@ def main(
             console.print("  Rebuild the native object targets before comparing the linked image.")
         elif result["status"] == "drift":
             console.print(
-                "  build.make has been hand-edited.  Restore with:\n"
+                "  build.make has been hand-edited. Restore with:\n"
                 "    rm -rf build && cmake -B build -S . "
                 "--toolchain cmake/toolchain-<compiler>-docker.cmake "
                 "-DCMAKE_BUILD_TYPE=Release -DREBREW_DEBUG_INFO=OFF"

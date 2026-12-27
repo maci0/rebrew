@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -849,10 +850,23 @@ class TestFamilyMismatchWarning:
 
         warn_profile_family_mismatch("msvc-6.0", self._tc("zig", hint="Zig/LLVM 20.1"))
         out = capsys.readouterr()
-        assert "looks like zig" in out.err
+        assert "looks like Zig/LLVM 20.1 (high confidence)" in out.err
         assert "mingw-16.2.0" in out.err  # suggests the counterpart profile
         assert "--toolchain" in out.err
         assert "--compiler" not in out.err
+
+    def test_gcc_on_elf_names_a_linux_profile(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from rebrew.init import warn_profile_family_mismatch
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        info = ToolchainInfo(family="gcc", confidence="high", arch="x86_64")
+        for profile in ("msvc-6.0", "mingw-16.2.0"):
+            warn_profile_family_mismatch(profile, info)
+            assert "use --toolchain gcc-14.2.0;" in " ".join(capsys.readouterr().err.split())
+        warn_profile_family_mismatch("msvc-6.0", replace(info, arch="arm32"))
+        err = capsys.readouterr().err
+        assert "looks like gcc" in err
+        assert "--toolchain" not in err
 
     def test_matching_family_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
@@ -1323,10 +1337,10 @@ class TestWizardPromptOrder:
         monkeypatch.setattr(init_mod.Prompt, "ask", staticmethod(ask))
 
         def capture(*args: Any, **kwargs: Any) -> None:
-            text = " ".join(str(a) for a in args)
-            if "Project settings" in text or "shell completions" in text:
-                printed.append(text)
-            real_print(*args, **kwargs)
+            with init_mod.console.capture() as shown:
+                real_print(*args, **kwargs)
+            if "Project settings" in shown.get() or "Shell completions" in shown.get():
+                printed.append(shown.get())
 
         monkeypatch.setattr(init_mod.console, "print", capture)
         monkeypatch.setattr(init_mod, "_wizard_param_explicit", lambda ctx, name: False)
@@ -1983,7 +1997,7 @@ class TestRefreshAgents:
         assert exc.value.exit_code == 1
         # The report must name the one file that drifted, and how.
         report = capsys.readouterr().err
-        assert "1 generated file(s) drifted" in report
+        assert "1 generated file drifted" in report
         assert ".agents/skills/rebrew-workflow/SKILL.md (differs)" in report
         # check never writes.
         assert skill.read_text(encoding="utf-8").endswith("\nstale\n")

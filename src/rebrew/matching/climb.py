@@ -69,6 +69,7 @@ lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
     atomic_write_text,
+    counted,
     filename_component,
     floor_places,
     read_source_text,
@@ -82,7 +83,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 app = typer.Typer(
-    help="Deterministic single-statement hill-climb for one function.",
+    help="Try one-statement changes to a function and keep those that score better.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
@@ -90,8 +91,8 @@ app = typer.Typer(
         "  # Report the winning edits, write nothing\n"
         "  rebrew match climb src/f.c --dry-run\n\n"
         "  rebrew match climb src/f.c --passes 200  # Longer search before giving up\n\n"
-        "  rebrew match climb src/f.c --json  # Machine-readable pass log to stdout\n\n"
-        "Exit codes: 0 search completed; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+        "  rebrew match climb src/f.c --json\n\n"
+        "Exit codes: 0 search completed; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -520,9 +521,7 @@ def main(
     objective: Literal["positional", "aligned"] = typer.Option(
         "positional",
         "--objective",
-        help="Scoring: 'positional' matches bytes in place (test's count); "
-        "'aligned' counts aligned instructions (near_diag), which is honest when "
-        "the object's byte stream is out of step with the target's",
+        help="Scoring: 'positional' counts bytes equal in place, as rebrew test does; 'aligned' counts aligned instructions and suits code that is shifted against the target",
         metavar="OBJECTIVE",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
@@ -569,7 +568,7 @@ def main(
             # rule as test/prove/near-diag
             # (rebrew.matching.sweep.resolve_build_params).
             error_exit(
-                f"No annotation for VA {va} in {source} — the resolved "
+                f"No annotation for VA {va} in {source}; the resolved "
                 "file covers different functions (pass --symbol to override)",
                 json_mode=json_output,
             )
@@ -688,16 +687,14 @@ def main(
             include_cache_scope(),
         ):
             if backup_path is not None:
-                console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
+                console.print(f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]")
             baseline, baseline_obj = scorer(
                 cfg, score_path, sym, target_bytes, cflags_str, name_to_va, va_int, toolchain_name
             )
             if baseline < 0:
-                error_exit(
-                    "baseline does not compile -- fix the function first", json_mode=json_output
-                )
+                error_exit("the function does not compile; fix it first", json_mode=json_output)
             size_budget = abs(baseline_obj - len(target_bytes))
-            console.print(f"baseline {untrusted_ident(sym)}: {_shown(baseline):.0f} {metric}")
+            console.print(f"Baseline: {_shown(baseline):.0f} {metric}")
             lines, best, moves = _climb(
                 lines, chunks, score_fn, passes, sym, on_move=report, baseline_score=baseline
             )
@@ -739,14 +736,12 @@ def main(
     if json_output:
         json_print(payload)
         return
-    console.print(
-        f"{untrusted_ident(sym)}: {_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric} "
-        f"({len(moves)} move(s){', dry run' if dry_run else ''})"
-    )
-    for move in moves:
-        console.print(
-            f"  pass {move['pass']} statement {move['index']}: {_shown(move['after']):.0f} {metric}"
-        )
+    if moves:
+        change = f"{_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric}"
+        change += f" after {counted(len(moves), 'move')}"
+    else:
+        change = f"{_shown(baseline):.0f} {metric}, no move improves it"
+    console.print(f"{untrusted_ident(sym)}: {change}{' (dry run)' if dry_run else ''}")
 
 
 def main_entry() -> None:

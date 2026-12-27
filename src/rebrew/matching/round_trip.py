@@ -32,9 +32,6 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-lazy from rich.console import Group
-lazy from rich.panel import Panel
-lazy from rich.text import Text
 
 from rebrew.cli import TargetOption
 lazy from rebrew.binary.sections import trim_trailing_padding
@@ -62,12 +59,14 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.present import BAR_WIDTH, filled_cells
+lazy from rebrew.present import field_list, ratio_bar
 lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_bytes,
+    byte_size,
+    counted,
     floor_pct,
     merged_span_bytes,
     preset_module_key,
@@ -727,7 +726,7 @@ def _run_round_trip(
     target_fmt = _target_binary_format(cfg)
     if cfg.image_base == 0 and target_fmt != "elf":
         error_exit(
-            "round-trip requires a non-zero image_base — it is auto-detected from "
+            "round-trip requires a non-zero image_base; it is auto-detected from "
             f"the target binary ({cfg.target_binary}); check that the binary "
             "exists and 'format' is set correctly in rebrew-project.toml",
             json_mode=json_output,
@@ -1161,7 +1160,7 @@ _LOAD_CATALOGS = _load_catalogs
 
 
 def _render_rich(report: dict[str, Any]) -> None:
-    """Rich panel + table summary, aligned with ``rebrew status`` and ``rebrew verify --summary``."""
+    """Print the verdict, where the ``.text`` bytes came from, and every mismatch."""
     binary_path = report.get("binary", "")
     binary_name = Path(binary_path).name if binary_path else ""
     arch = report.get("arch", "")
@@ -1175,130 +1174,84 @@ def _render_rich(report: dict[str, Any]) -> None:
     out_path = report.get("out")
     byte_coverage = report.get("byte_coverage", {}) or {}
 
-    header_parts: list[str] = []
-    if binary_name:
-        header_parts.append(f"[bold]{untrusted_ident(binary_name)}[/bold]")
-    if arch:
-        header_parts.append(f"[dim]{untrusted_ident(arch)}[/dim]")
-    title = "[bold]Rebrew Round-Trip[/bold]"
-    if header_parts:
-        title += "  " + "  ".join(header_parts)
-
-    skipped_catalog = report.get("skipped_catalog", []) or []
-    n_catalog = len(skipped_catalog)
-    n_mismatch = len(mismatches)
-
-    # Include catalog gaps in the total so incompleteness is visible.
-    total = spliced + skipped_proven + skipped_other + n_catalog + n_mismatch
-    bar_items: list[Text] = []
+    # Catalog gaps are in the total so incompleteness is visible.
+    gaps = len(report.get("skipped_catalog", []) or [])
+    total = spliced + skipped_proven + skipped_other + gaps + len(mismatches)
+    name = f"[bold]{untrusted_ident(binary_name)}[/bold]" if binary_name else "[bold]Binary[/bold]"
+    verdict = (
+        "[bold green]rebuilt byte for byte[/bold green]"
+        if match
+        else f"[bold red]{counted(len(mismatches), 'mismatch')}[/bold red]"
+        if mismatches
+        else "[bold red]rebuilt with different bytes[/bold red]"
+    )
+    console.print(
+        "  ".join(part for part in (name, f"[dim]{untrusted_ident(arch)}[/dim]", verdict) if part)
+    )
+    console.print()
     if total > 0:
-        filled = filled_cells(spliced, total, BAR_WIDTH)
-        bar_text = Text()
-        bar_text.append("  Spliced  ", style="bold")
-        bar_text.append("█" * filled, style="green")
-        bar_text.append("░" * (BAR_WIDTH - filled), style="dim")
-        bar_text.append(f"  {spliced}/{total}", style="bold")
-        bar_items.append(bar_text)
-
-    stats_parts: list[str] = [
-        f"[green]spliced: {spliced}[/green]",
-        f"[cyan]proven skipped: {skipped_proven}[/cyan]",
-        f"[dim]other skipped: {skipped_other}[/dim]",
+        console.print(f"{spliced:,} of {counted(total, 'function')} spliced from compiled source")
+        console.print(ratio_bar(spliced, total, verified=match))
+    not_spliced = [
+        (f"{skipped_proven:,} PROVEN, whose bytes differ by design", skipped_proven),
+        (f"{skipped_other:,} skipped", skipped_other),
+        (f"{gaps:,} with a symbol the catalog cannot place", gaps),
     ]
-    if n_catalog:
-        stats_parts.append(f"[yellow]catalog gaps: {n_catalog}[/yellow]")
-    if n_mismatch:
-        stats_parts.append(f"[red]mismatches: {n_mismatch}[/red]")
-    reason_counts = report.get("reason_counts", {}) or {}
-    if reason_counts:
-        reason_breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(reason_counts.items()))
-        stats_parts.append(f"[dim]({reason_breakdown})[/dim]")
-    stats_text = Text.from_markup("  " + "  ·  ".join(stats_parts))
-
-    sha_orig_disp = sha_orig[:16] if sha_orig else "-"
-    sha_reasm_disp = sha_reasm[:16] if sha_reasm else "-"
-    sha_orig_text = Text.from_markup(f"  [dim]Original:[/dim] [cyan]{sha_orig_disp}[/cyan]")
-    sha_reasm_text = Text.from_markup(f"  [dim]Reasm:   [/dim] [cyan]{sha_reasm_disp}[/cyan]")
-
-    summary_items: list[Text] = [
-        *bar_items,
-        Text(""),  # spacer
-        stats_text,
-    ]
-
-    if byte_coverage.get("text_size", 0) > 0:
-        text_size = byte_coverage["text_size"]
-        spliced_b = byte_coverage.get("spliced_bytes", 0)
-        proven_b = byte_coverage.get("proven_bytes", 0)
-        passthru_b = byte_coverage.get("passthrough_bytes", 0)
-        # Recompute at 1dp in integers: formatting a 2dp floor with :.1f
-        # rounds to nearest, so 99.99% (one byte short of full) displays
-        # as 100.0% beside the byte counts naming the missing byte.
-        spliced_pct = floor_pct(spliced_b, text_size, 1)
-        passthru_pct = floor_pct(passthru_b, text_size, 1)
-        sp_filled = filled_cells(spliced_b, text_size, BAR_WIDTH)
-        pr_filled = filled_cells(proven_b, text_size, BAR_WIDTH)
-        # One bar of the section. Compiled and proven are different shares of it.
-        if sp_filled + pr_filled > BAR_WIDTH:
-            pr_filled = BAR_WIDTH - sp_filled
-        pass_filled = BAR_WIDTH - sp_filled - pr_filled
-        byte_bar = Text()
-        byte_bar.append("  .text    ", style="bold")
-        byte_bar.append("█" * sp_filled, style="green")
-        if pr_filled:
-            byte_bar.append("█" * pr_filled, style="cyan")
-        byte_bar.append("░" * pass_filled, style="dim")
-        byte_bar.append(
-            f"  {spliced_b:,}/{text_size:,}B compiled ({spliced_pct:.1f}%)", style="bold"
+    if parts := [text for text, count in not_spliced if count]:
+        console.print(f"Left as they were: {', '.join(parts)}.")
+    if reason_counts := report.get("reason_counts", {}) or {}:
+        reasons = ", ".join(
+            f"{untrusted_ident(str(reason)).replace('_', ' ')} {count:,}"
+            for reason, count in sorted(reason_counts.items())
         )
-        summary_items.append(byte_bar)
-        breakdown = Text.from_markup(
-            f"  [green]compiled: {spliced_b:,}B ({spliced_pct:.1f}%)[/green]  ·  "
-            f"[cyan]proven: {proven_b:,}B[/cyan]  ·  "
-            f"[dim]passthrough: {passthru_b:,}B ({passthru_pct:.1f}%)[/dim]"
-        )
-        summary_items.append(breakdown)
-        summary_items.append(Text(""))
+        console.print(f"[dim]Reasons: {reasons}[/dim]")
 
-    summary_items.append(sha_orig_text)
-    summary_items.append(sha_reasm_text)
+    if text_size := byte_coverage.get("text_size", 0):
+        table = TerminalTable()
+        table.add_column(".text bytes from", no_wrap=True)
+        table.add_column("Size", justify="right", no_wrap=True)
+        table.add_column("Share", justify="right", no_wrap=True)
+        for label, key in (
+            ("Compiled source", "spliced_bytes"),
+            ("PROVEN functions, original bytes", "proven_bytes"),
+            ("Original binary", "passthrough_bytes"),
+        ):
+            size = byte_coverage.get(key, 0)
+            # Floored at one place, so 99.99% never reads as 100.0%.
+            table.add_row(label, byte_size(size), f"{floor_pct(size, text_size, 1):.1f}%")
+        console.print()
+        console.print(table)
 
-    if out_path:
-        summary_items.append(Text.from_markup(f"  [dim]Output:[/dim] {untrusted_ident(out_path)}"))
-
-    table_items: list[TerminalTable] = []
     if mismatches:
-        summary_items.append(Text(""))  # spacer before table
-        table = TerminalTable(title="Mismatches", show_header=True, header_style="bold")
-        table.add_column("VA", style="cyan", no_wrap=True)
-        table.add_column("Symbol", style="magenta")
-        table.add_column("Status", style="bold")
+        table = TerminalTable(title="Mismatches")
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Symbol")
+        table.add_column("Status", no_wrap=True)
         table.add_column("Reason")
         table.add_column("Detail")
         for m in mismatches:
-            st = m.get("status", "")
-            color = STATUS_COLORS.get(st, "red")
-            st_str = f"[{color}]{untrusted_ident(st)}[/{color}]" if st else "-"
-            reason = m.get("reason", "")
-            detail = m.get("detail") or "-"
+            status = m.get("status", "")
+            color = STATUS_COLORS.get(status, "red")
             table.add_row(
                 m.get("va", "-"),
                 untrusted_ident(m.get("symbol", "-")),
-                st_str,
-                untrusted_ident(reason),
-                untrusted_ident(detail),
+                f"[{color}]{untrusted_ident(status)}[/{color}]" if status else "-",
+                untrusted_ident(m.get("reason", "")).replace("_", " "),
+                untrusted_ident(m.get("detail") or "-"),
             )
-        table_items.append(table)
+        console.print()
+        console.print(table)
 
-    if match:
-        subtitle = "[bold green]match[/bold green]"
-    else:
-        n = len(mismatches)
-        subtitle = f"[bold red]{n} mismatch{'es' if n != 1 else ''}[/bold red]"
-
-    all_content: list[Text | TerminalTable] = [*summary_items, *table_items]
-    panel = Panel(Group(*all_content), title=title, subtitle=subtitle, border_style="blue")
-    console.print(panel)
+    console.print()
+    console.print(
+        field_list(
+            (
+                ("Original SHA-256", sha_orig[:16]),
+                ("Rebuilt SHA-256", sha_reasm[:16]),
+                ("Written to", untrusted_ident(out_path) if out_path else None),
+            )
+        )
+    )
 
 
 def main_entry() -> None:

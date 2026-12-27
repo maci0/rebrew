@@ -272,7 +272,7 @@ STUB_PLACEHOLDER_STATUSES: tuple[str, ...] = ("MISSING_SIZE",)
 #: Blocker ``rebrew intake`` records for application code nobody has worked on, and
 #: the earlier wording, which stays in the metadata of existing projects.
 PENDING_BLOCKERS: tuple[str, ...] = (
-    "Application code, pending per-function decompilation",
+    "Application code, not decompiled yet",
     "Application code \u2014 pending per-function decompilation",
 )
 

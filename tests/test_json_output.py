@@ -1131,7 +1131,7 @@ class TestForceStatus:
             cfg, "multi.c", anns, None, no_promote=False, dry_run=True, json_output=False
         )
         assert calls == []  # nothing written
-        assert "would update STATUS" in capsys.readouterr().err
+        assert "Dry run: would set STATUS" in capsys.readouterr().err
 
         test_mod._test_multi(
             cfg, "multi.c", anns, None, no_promote=False, dry_run=False, json_output=False

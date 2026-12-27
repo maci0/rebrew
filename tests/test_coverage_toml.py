@@ -380,8 +380,8 @@ class TestSkippedRows:
         # Written here, not in a fixture, so this read sees the Rich stderr warnings.
         doc = tomllib.loads(write(data)[0].read_text(encoding="utf-8"))
         out = re.sub(r"\s+", " ", capsys.readouterr().err)
-        assert "skipped 1 function row(s) with unparseable VA (no valid key or vaStart)" in out
-        assert "skipped 1 global row(s) with unparseable VA (no valid key or va field)" in out
+        assert "skipped 1 function row without a readable VA (no valid key or vaStart)" in out
+        assert "skipped 1 global row without a readable VA (no valid key or va field)" in out
         # Absent, not fatal: the good rows are still there.
         assert sorted(row["va"] for row in doc["functions"]) == [
             0x10001000,

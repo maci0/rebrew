@@ -34,14 +34,22 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_at_va
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, atomic_write_text, try_parse_int, untrusted_ident
+lazy from rebrew.present import field_list
+lazy from rebrew.utils import (
+    TerminalTable,
+    atomic_write_text,
+    byte_size,
+    counted,
+    try_parse_int,
+    untrusted_ident,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew build layout-map  # Dump sections, gaps, IAT, and exports\n\n"
     "  # Write measurement text files into a directory\n"
     "  rebrew build layout-map --output output/layout/\n\n"
-    "  rebrew build layout-map --target win16 --json  # Machine-readable output\n"
+    "  rebrew build layout-map --target win16 --json\n"
 )
 
 
@@ -474,45 +482,63 @@ def _print_summary(manifest: Manifest) -> None:
     reloc = manifest["reloc_density"]
     toolchain = manifest["toolchain"]
     console.print(
-        f"[bold]layout-map[/bold] {manifest['target']} "
-        f"({manifest['format']}/{manifest['arch']}) "
-        f"{len(manifest['sections'])} sections, {manifest['functions']} functions"
+        f"[bold]{untrusted_ident(manifest['target'])}[/bold]  {manifest['format']}/{manifest['arch']}, "
+        f"{counted(len(manifest['sections']), 'section')}, {counted(manifest['functions'], 'function')}"
     )
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("section", justify="left")
-    for col in ("va", "vsize", "raw", "chars"):
+    table = TerminalTable()
+    table.add_column("Section", justify="left")
+    # Only a PE section carries characteristics.
+    flagged = any(s["characteristics"] for s in manifest["sections"])
+    for col in ("VA", "Size", "Raw size", *(["Characteristics"] if flagged else [])):
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(
             untrusted_ident(s["name"]),
-            f"0x{s['va']:x}",
-            f"0x{s['virtual_size']:x}",
-            f"0x{s['raw_size']:x}",
-            f"0x{s['characteristics']:08x}",
+            f"0x{s['va']:08x}",
+            byte_size(s["virtual_size"]),
+            byte_size(s["raw_size"]),
+            *([f"0x{s['characteristics']:08x}"] if flagged else []),
         )
     console.print(table)
     hist = align["histogram"]
-    console.print(
-        f"alignment(mod16): {align['total']} functions "
-        f"(mod0={hist[0]}, mod4={hist[4]}, mod8={hist[8]}, mod12={hist[12]})"
+    starts = ", ".join(f"{hist[rest]} at {rest}" for rest in (0, 4, 8, 12))
+    gap_kinds = ", ".join(
+        f"{gaps['histogram'][cls]} {cls.replace('_', ' ')}"
+        for cls in _GAP_CLASSES
+        if gaps["histogram"][cls]
     )
-    console.print(
-        "gaps: "
-        + ", ".join(f"{cls}={gaps['histogram'][cls]}" for cls in _GAP_CLASSES)
-        + f" ({gaps['total']} total)"
-    )
-    console.print(f".reloc HIGHLOW: {reloc['total_highlow']} across {len(reloc['pages'])} pages")
-    console.print(f"iat slots: {len(manifest['iat'])}  exports: {len(manifest['exports'])}")
-    console.print(
-        f"toolchain: {toolchain['family']} {toolchain['version_hint']} "
-        f"({toolchain['confidence']}, via {toolchain['detected_by']})"
-    )
+    toolchain_text = "not identified"
+    if toolchain["family"] != "unknown":
+        version = f" {toolchain['version_hint']}" if toolchain["version_hint"] else ""
+        source = f", from {toolchain['detected_by']}" if toolchain["detected_by"] else ""
+        toolchain_text = (
+            f"{toolchain['family']}{version} ({toolchain['confidence']} confidence{source})"
+        )
+    fields = [
+        ("Function starts mod 16", starts),
+        ("Gaps", f"{gaps['total']:,}" + (f": {gap_kinds}" if gap_kinds else "")),
+        (
+            "HIGHLOW relocations",
+            f"{reloc['total_highlow']:,} on {counted(len(reloc['pages']), 'page')}",
+        ),
+        ("IAT slots", f"{len(manifest['iat']):,}"),
+        ("Exports", f"{len(manifest['exports']):,}"),
+        ("Toolchain", untrusted_ident(toolchain_text)),
+    ]
     header = manifest["pe_header"]
     if header:
-        console.print(
-            f"pe: linker {header['linker_version']} machine=0x{header['machine']:x} "
-            f"subsystem={header['subsystem']} chars=0x{header['characteristics']:04x}"
+        fields.append(
+            (
+                "PE header",
+                (
+                    f"linker {header['linker_version']}, machine 0x{header['machine']:x}, "
+                    f"subsystem {header['subsystem']}, "
+                    f"characteristics 0x{header['characteristics']:04x}"
+                ),
+            )
         )
+    console.print()
+    console.print(field_list(fields))
 
 
 @app.callback(invoke_without_command=True)

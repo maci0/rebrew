@@ -45,6 +45,7 @@ lazy from rebrew.config import ProjectConfig as _ProjectConfig
 lazy from rebrew.config import profile_flags_style
 lazy from rebrew.flags import Checkbox, Flags, FlagSet
 lazy from rebrew.utils import (
+    counted,
     interruptible_pool,
     process_env_snapshot,
     read_source_text,
@@ -1916,9 +1917,9 @@ def flag_sweep(
     # toolchain / bad source does not read as "no flags matched".
     if not results and (_compile_errors or worker_errors):
         log.warning(
-            "Flag sweep produced no matches (%d worker failure(s)); first compiler error(s):\n%s",
-            worker_errors,
-            "\n".join(_compile_errors) if _compile_errors else "(none — see warnings above)",
+            "Flag sweep produced no matches (%s); first compiler errors:\n%s",
+            counted(worker_errors, "worker failure"),
+            "\n".join(_compile_errors) if _compile_errors else "(none; see warnings above)",
         )
 
     # Full-tuple sort: identical-byte combos tie on score, so a score-only

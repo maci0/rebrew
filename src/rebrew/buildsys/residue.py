@@ -401,7 +401,7 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     coverage_pct = floor_pct(ok, map_total, 2)
     return (
         f"WARNING: layout-map coverage {coverage_pct:.2f}% below gate; "
-        "fixers rewrite by fixed offset — output is intermediate, not runnable."
+        "fixers rewrite by fixed offset, so the output is intermediate and does not run"
     )
 
 
@@ -509,7 +509,7 @@ def main(
             if stale_geometry:
                 report.messages.append(
                     "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
-                    "geometry -- result decides nothing about the current layout"
+                    "geometry, so its result says nothing about the current layout"
                 )
             report.changed = before != patched
             geometry_current = geometry_current and not report.changed
@@ -580,7 +580,7 @@ def main(
         )
     if new_baseline:
         atomic_write_text(Path(new_baseline), json.dumps(summary, indent=2), encoding="utf-8")
-        console.print(f"baseline written ({untrusted_ident(new_baseline)})")
+        console.print(f"Wrote the baseline to {untrusted_ident(new_baseline)}")
     if baseline:
         new_map = {f["name"]: f["bytes"] for f in summary["functions"]}
         delta_rows: list[dict[str, Any]] = [

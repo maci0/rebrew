@@ -342,16 +342,12 @@ class TestTokenSeparation:
 
 
 class TestRootHelpTokens:
-    """Fast root help paints with RICH_STYLES, not stock Rich."""
+    """Fast root help names no stock Rich color."""
 
-    def test_fast_root_help_uses_rich_styles_tokens(self) -> None:
+    def test_fast_root_help_names_no_stock_color(self) -> None:
         source = Path(__file__).resolve().parents[1].joinpath("src/rebrew/app/main.py").read_text()
         for stock in ("bold cyan", "bold green", "bold magenta", "bold red", "bold yellow"):
             assert stock not in source
-        assert "RICH_STYLES['blue']" in source
-        assert "RICH_STYLES['green']" in source
-        assert "RICH_STYLES['red']" in source
-        assert "RICH_STYLES['yellow']" in source
 
     def test_both_console_factories_carry_the_token_theme(self) -> None:
         """Stdout consoles must not render stock Rich names.
@@ -367,6 +363,26 @@ class TestRootHelpTokens:
         for factory in (console, make_stdout_console()):
             for name in ("bold green", "bold cyan", "bold magenta", "bold yellow", "bold red"):
                 assert str(factory.get_style(name)) == RICH_STYLES[name]
+
+    def test_warning_takes_the_warn_role(self) -> None:
+        """The brand's warning color reads on black and on white; a terminal's yellow may not."""
+        from rebrew.utils import console
+
+        for name in ("yellow", "bold yellow", "yellow bold"):
+            color = console.get_style(name).color
+            assert color is not None and color.name == TERMINAL["warn"]
+
+    def test_yellow_never_colors_a_sentence(self) -> None:
+        """The warning color marks a label of a few words, and the text keeps the default color."""
+        source_root = Path(__file__).resolve().parents[1] / "src" / "rebrew"
+        spans = re.compile(r"\[(?:bold )?yellow(?: bold)?\]([^\[]*)\[/")
+        long = [
+            f"{path.relative_to(source_root)}: {text}"
+            for path in sorted(source_root.rglob("*.py"))
+            for text in spans.findall(path.read_text(encoding="utf-8"))
+            if len(re.sub(r"\{[^}]*\}", "", text).split()) > 5
+        ]
+        assert not long
 
 
 class TestTokenCoverage:

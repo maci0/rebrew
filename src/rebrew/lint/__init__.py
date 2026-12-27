@@ -67,6 +67,7 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
     context_thread_pool,
+    counted,
     is_racy_stat,
     resolved_path,
     sha256_file_or_none,
@@ -312,7 +313,7 @@ def _print_summary(results: list[LintResult]) -> None:
             kind_counts.update(r.kind_counts)
 
     console.print()
-    table = TerminalTable(title="Summary", show_lines=False, pad_edge=False)
+    table = TerminalTable(title="Summary")
     table.add_column("Category", style="bold")
     table.add_column("Value")
     table.add_column("Count", justify="right", width=8, no_wrap=True)
@@ -396,7 +397,7 @@ def run_lint(
             error_exit(
                 "no source files to check: "
                 + ", ".join(dropped)
-                + " do not match the configured source extension(s) ("
+                + " do not match the configured source extensions ("
                 + (", ".join(sorted(lowered)) or "none")
                 + "); refusing an empty lint verdict",
                 json_mode=json_output,
@@ -1193,14 +1194,16 @@ def run_lint(
                 sys.stdout.write(text + "\n")
                 sys.stdout.flush()
     else:
-        pass_style = "green" if error_count == 0 else "red"
         err_style = "red" if error_count > 0 else ""
         result_text = Text()
-        result_text.append(f"\nChecked {total} files: ")
-        result_text.append(f"{passed} passed", style=pass_style)
+        result_text.append(f"\nChecked {counted(total, 'file')}: ")
+        result_text.append(f"{passed:,} passed")
         result_text.append(", ")
-        result_text.append(f"{error_count} errors", style=err_style)
-        result_text.append(f", {warning_count} warnings")
+        result_text.append(counted(error_count, "error"), style=err_style)
+        result_text.append(", ")
+        result_text.append(
+            counted(warning_count, "warning"), style="yellow" if warning_count else ""
+        )
         console.print(result_text)
 
         if summary:
@@ -1209,7 +1212,7 @@ def run_lint(
     # Fixes write dedicated metadata through its locked writers.
     if fix and not cfg:
         console.print(
-            "[yellow]warning:[/yellow] --fix needs a rebrew-project.toml — "
+            "[yellow]warning:[/yellow] --fix needs a rebrew-project.toml; "
             "no config loaded, no metadata updated"
         )
     if fix and cfg:
@@ -1290,7 +1293,7 @@ def run_lint(
                 if section_count:
                     parts.append(f"{section_count} missing SECTIONs would be backfilled")
                 if parts:
-                    console.print(f"\n[yellow]Dry run:[/yellow] {'; '.join(parts)}")
+                    console.print(f"\nDry run: {'; '.join(parts)}")
             else:
                 if w029_fn_count:
                     parts.append(f"dropped {w029_fn_count} redundant per-function cflags")
@@ -1299,7 +1302,7 @@ def run_lint(
                 if section_count:
                     parts.append(f"backfilled {section_count} missing SECTIONs")
                 if parts:
-                    console.print(f"\n[green]Fixed:[/green] {'; '.join(parts)}")
+                    console.print(f"\n[bold]Fixed:[/bold] {'; '.join(parts)}")
 
     if error_count > 0 or (warnings_as_errors is True and warning_count > 0):
         import sys

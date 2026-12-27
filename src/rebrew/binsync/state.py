@@ -43,7 +43,9 @@ lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import SYNC_FIELD_RULES, as_metadata_int
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
+    agree,
     atomic_write_locked,
+    counted,
     file_lock,
     fold_ident,
     is_safe_c_ident,
@@ -210,7 +212,7 @@ def load_binsync_state(
         # An empty map means "nothing to import"; a partial state dir must not
         # look like that, or its global_vars.toml/comments.toml never apply.
         log.warning(
-            "no %s directory under %s — BinSync import sees no functions",
+            "no %s directory under %s; BinSync import sees no functions",
             serial.FUNCTIONS_DIR,
             state_dir,
         )
@@ -464,7 +466,7 @@ def index_local_and_catalog(cfg: ProjectConfig) -> tuple[dict[int, object], dict
         # An empty catalog means "nothing to import"; a failed scan must not
         # look like that, or create-missing skips catalog-only functions for good.
         log.warning(
-            "catalog scan failed — BinSync import will not see catalog-only functions",
+            "catalog scan failed: BinSync import will not see catalog-only functions",
             exc_info=True,
         )
 
@@ -2036,10 +2038,10 @@ def _parsed_struct_fields(
         after = f"after member {fields[-1]['name']}" if fields else "at its first member"
         log.warning(
             "struct %s: layout stops %s (a member of unknown size: nested or unknown "
-            "aggregate, bitfield, or function pointer); %d member offset(s) known",
+            "aggregate, bitfield, or function pointer); %s known",
             name or "?",
             after,
-            len(fields),
+            counted(len(fields), "member offset"),
         )
     return fields
 
@@ -2287,9 +2289,9 @@ def collect_struct_definitions(
         listed = ", ".join(sorted(duplicates)[:_DUPLICATE_LIST_LIMIT])
         more = len(duplicates) - _DUPLICATE_LIST_LIMIT
         log.warning(
-            "%d struct name(s) have more than one differing definition or layout; "
-            "omitted from sync: %s%s",
-            len(duplicates),
+            "%s %s more than one differing definition or layout; omitted from sync: %s%s",
+            counted(len(duplicates), "struct name"),
+            agree(len(duplicates), "has", "have"),
             listed,
             f" and {more} more" if more > 0 else "",
         )

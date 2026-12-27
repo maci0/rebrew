@@ -42,6 +42,7 @@ lazy from rebrew.cli import (
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.utils import TerminalTable
 
 app = typer.Typer(
     help="Explain why a function compiles with its toolchain+flags (resolution trace).",
@@ -50,7 +51,6 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  # Trace toolchain, flags, and library overrides\n"
         "  rebrew diagnose config src/f.c\n\n"
-        "  # Machine-readable resolution steps to stdout\n"
         "  rebrew diagnose config src/f.c --json\n\n"
         "  # Trace a specific target's resolution\n"
         "  rebrew diagnose config src/f.c -t mygame\n\n"
@@ -66,7 +66,6 @@ def _warnings_for(
     effective_toolchain: str | None,
     *,
     presets: dict[str, Any] | None = None,
-    known_toolchains: str | None = None,
 ) -> list[str]:
     """Validate the declarations in a resolution chain.
 
@@ -75,11 +74,11 @@ def _warnings_for(
     by the resolved toolchain, and a per-function toolchain whose family
     disagrees with the enclosing library's are each reported.
 
-    *presets* / *known_toolchains* let a multi-function walk load the registry
-    once instead of once per function.
+    *presets* lets a multi-function walk load the registry once instead of
+    once per function.
     """
     warnings: list[str] = []
-    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
     from rebrew.metadata.functions import all_library_presets
 
     func_step = next((s for s in steps if s["source"] == "function"), None)
@@ -87,12 +86,9 @@ def _warnings_for(
 
     func_tc = (func_step or {}).get("toolchain") or ""
     lib_tc = (lib_step or {}).get("toolchain") or ""
-    known = known_toolchains
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
-            if known is None:
-                known = ", ".join(sorted(TOOLCHAINS))
-            warnings.append(f"{label} declares unknown toolchain {name!r} (known: {known})")
+            warnings.append(f"{label} declares an {unknown_toolchain(name)}")
 
     if lib_step and lib_step.get("presets"):
         preset_table = presets if presets is not None else all_library_presets()
@@ -103,7 +99,7 @@ def _warnings_for(
             if expected and resolved and resolved != expected:
                 warnings.append(
                     f"library preset {preset!r} expects toolchain {expected!r} but the "
-                    f"resolved toolchain is {resolved!r} — the preset's flags may not be "
+                    f"resolved toolchain is {resolved!r}; the preset's flags may not be "
                     f"valid for it (conflicting declarations)"
                 )
 
@@ -113,7 +109,7 @@ def _warnings_for(
         if fspec is not None and lspec is not None and fspec.family != lspec.family:
             warnings.append(
                 f"function pinned to {func_tc!r} (family {fspec.family}) inside a "
-                f"library declaring {lib_tc!r} (family {lspec.family}) — possible drift"
+                f"library declaring {lib_tc!r} (family {lspec.family}); possible drift"
             )
     return warnings
 
@@ -211,60 +207,50 @@ def _print_trace(entry: dict[str, Any]) -> None:
     """Human-readable rendering of one source file's resolution trace."""
     console.print(f"[bold]{untrusted_ident(entry['source'])}[/bold]")
     for fn in entry["functions"]:
+        title = None
         if fn["va"] is not None:
-            console.print(f"  [cyan]0x{fn['va']:08x}[/cyan]  ({untrusted_ident(fn['module'])})")
+            title = f"0x{fn['va']:08x}  {untrusted_ident(fn['module'])}".rstrip()
+        table = TerminalTable(title=title)
+        table.add_column("Set in")
+        table.add_column("Toolchain")
+        table.add_column("Flags", overflow="fold")
         for step in fn["steps"]:
-            if step["source"] == "function":
-                tc = step["toolchain"] or "(inherit)"
-                cf = step["cflags"] or "(inherit)"
-                console.print(
-                    f"    function metadata:  toolchain={untrusted_ident(tc)}  "
-                    f"cflags={untrusted_ident(cf)}"
-                )
-            elif step["source"] == "library":
-                if step.get("path"):
-                    presets = f"  presets={step['presets']}" if step.get("presets") else ""
-                    console.print(
-                        f"    library {untrusted_ident(step['path'])}:  "
-                        f"toolchain={untrusted_ident(step['toolchain'] or '(inherit)')}"
-                        f"  cflags={untrusted_ident(step['cflags'] or '(inherit)')}{presets}"
-                    )
-                else:
-                    console.print("    library:            (no rebrew-libraries.toml found)")
-            elif step["source"] == "cmake":
-                console.print(
-                    "    CMake per-file pin: "
-                    f"toolchain={untrusted_ident(step['toolchain'] or '(none)')}  "
-                    f"cflags={untrusted_ident(step['cflags'] or '(none)')}  "
-                    "(used where the metadata names none)"
-                )
-            else:  # project
-                mod_preset = (
-                    f"  module preset={step['module_preset']!r}" if step["module_preset"] else ""
-                )
-                eff = fn["effective"]
-                fallback_applied = (
-                    not step["cflags_explicit"]
-                    and not step["cflags"]
-                    and not step["module_preset"]
-                    and eff["cflags"] == "/O2 /Gd"
-                )
-                note = (
-                    "  (cflags key absent → /O2 /Gd fallback applied)" if fallback_applied else ""
-                )
-                console.print(
-                    f"    project default:    profile={step['profile']}  cflags={step['cflags']!r}"
-                    f"{note}{mod_preset}"
-                )
+            table.add_row(*_trace_row(step, fn["effective"]["cflags"]))
+            if presets := step.get("presets") or step.get("module_preset"):
+                table.add_row("  module preset", "-", untrusted_ident(_flags_text(presets)))
         eff = fn["effective"]
-        console.print(
-            f"    [bold]effective:[/bold] toolchain={untrusted_ident(eff['toolchain'])}  "
-            f"cflags={untrusted_ident(eff['cflags'])}"
+        table.add_row(
+            "In effect", untrusted_ident(eff["toolchain"]), untrusted_ident(eff["cflags"])
         )
+        console.print(table)
         for warn in fn["warnings"]:
-            console.print(f"    [yellow]warning:[/yellow] {untrusted_ident(warn)}")
-        if not fn["warnings"]:
-            console.print("    [green]declarations consistent[/green]")
+            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(warn)}")
+
+
+def _trace_row(step: dict[str, Any], effective_flags: str) -> tuple[str, str, str]:
+    """One place that can set the toolchain or the flags, ``-`` where it sets none."""
+    toolchain, flags = step.get("toolchain") or "", step.get("cflags") or ""
+    match step["source"]:
+        case "function":
+            place = "rebrew-functions.toml"
+        case "library":
+            place = str(step.get("path") or "rebrew-libraries.toml")
+        case "cmake":
+            place = "CMake, for this file"
+        case _:
+            place = "rebrew-project.toml"
+            toolchain = step["profile"] or ""
+            given = flags or step["cflags_explicit"] or step["module_preset"]
+            if not given and effective_flags == "/O2 /Gd":
+                flags = "/O2 /Gd (default)"
+    return untrusted_ident(place), untrusted_ident(toolchain or "-"), untrusted_ident(flags or "-")
+
+
+def _flags_text(presets: object) -> str:
+    """Module presets as ``GAME: /O2``, or the flags of the one that applies."""
+    if isinstance(presets, dict):
+        return ", ".join(f"{module}: {flags}" for module, flags in presets.items())
+    return str(presets)
 
 
 @app.callback(invoke_without_command=True)

@@ -104,7 +104,7 @@ rebrew diff --fix-blocker src/bench/<file>.c        # auto-write BLOCKER to meta
 rebrew diff --fix-blocker --json src/bench/<file>.c # with JSON output
 rebrew diagnose near src/bench/<file>.c --fix-blocker   # BLOCKER from the near-miss classification
 # Ad-hoc BLOCKERs that diff cannot classify (needs structs, SEH helper, etc.):
-rebrew blocker set src/bench/<file>.c "needs RE structs -- see rebrew types recover" --delta 3
+rebrew blocker set src/bench/<file>.c "needs RE structs, see rebrew types recover" --delta 3
 rebrew blocker clear src/bench/<file>.c
 ```
 
@@ -157,9 +157,9 @@ and the [scope rules for long sweeps](references/flag-sweep.md#safety).
 `rebrew diff` outputs a structural similarity breakdown:
 
 ```
-Structural similarity (flags unlikely to help):
-  Instructions: 12 exact, 3 reloc, 2 register, 1 structural (of 18 total)
-  Mnemonic match: 94.4%  |  Structural ratio: 5.6%
+Structural similarity (other flags are unlikely to help):
+  18 instructions: 12 exact, 3 relocation, 2 register, 1 structural
+  Same mnemonics: 94.4%, structural difference: 5.6%
 ```
 
 With `--json`, the output includes a `structural_similarity` object:

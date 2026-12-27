@@ -189,7 +189,7 @@ class TestOrphansPrune:
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["prune"])
         assert res.exit_code == 0, res.output
-        assert "deleted 1" in res.output
+        assert "Deleted 1 orphaned block\n" in res.output
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
 
@@ -637,7 +637,7 @@ class TestBatchDeletes:
         res = CliRunner().invoke(app, ["prune"])
         assert res.exit_code == 0, res.output
         assert "Holding back 1 earned" in res.output
-        assert "deleted 1" in res.output
+        assert "Deleted 1 orphaned block\n" in res.output
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == earned
         assert get_entry(tmp_path, 0x3000, "SERVER") == {}
 
@@ -835,7 +835,7 @@ class TestSupportFileOrphans:
             {"file": "reversed/gone.c", "module": "SERVER", "purpose": "evidence only"}
         ]
         text = CliRunner().invoke(app, ["list"])
-        assert "orphan support file reversed/gone.c (SERVER)" in text.output
+        assert "support file reversed/gone.c (SERVER)" in text.output
 
     def test_dry_run_keeps_and_prune_removes_only_this_module(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

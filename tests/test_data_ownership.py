@@ -143,7 +143,7 @@ def test_extern_only_inventory_has_no_source_owner(tmp_path: Path) -> None:
     buf = StringIO()
     render_globals(Console(file=buf, width=180, color_system=None), scan)
     assert "Owner" in buf.getvalue()
-    assert "library:object with link-map evidence" in buf.getvalue()
+    assert "object or allocation that holds the bytes" in buf.getvalue()
 
 
 def test_duplicate_tentative_definitions_are_owners(tmp_path: Path) -> None:

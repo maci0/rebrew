@@ -18,7 +18,7 @@ output directory with four pages:
 - ``graph.html``   — the call graph (from :mod:`rebrew.depgraph`) as a table of
   callers and callees, with its Mermaid source in a disclosure.  The plain-text
   adjacency list ships as a sibling ``adjacency.txt``.  A Mermaid source over
-  32 KB ships as ``callgraph.mmd`` alone.
+  32 KiB ships as ``callgraph.mmd`` alone.
 
 Each output declares its data kinds (:data:`SiteDataKind`) for consumers
 that enforce publication policies. The summary maps every output, including
@@ -108,12 +108,14 @@ lazy from rebrew.utils import (
     atomic_write_text,
     available_cpus,
     context_thread_pool,
+    counted,
     floor_pct,
     html_safe_text,
     parse_int_literal,
     rel_display_path,
     truncate_text,
     try_parse_int,
+    untrusted_ident,
 )
 
 # Aliased: tests patch this seam to cap the write pool; keep it local.
@@ -2934,18 +2936,14 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew coverage report  # Write site to <output_dir>/report\n\n"
     "  rebrew coverage report --output site  # Write site to ./site\n\n"
-    "  rebrew coverage report --decomp-dev report.json  # Write an objdiff-format\n"
-    "                                            report.json for decomp.dev\n\n"
-    "  rebrew coverage report --json  # Machine-readable summary\n\n"
-    "[dim]Generates a self-contained static HTML site (function index, strings, "
-    "imports, call graph) with all styling inlined, no external assets.  "
-    "Long tables paginate; a call graph over 32 KB of Mermaid moves to "
-    "callgraph.mmd.  `--decomp-dev` instead emits the objdiff report v2 JSON "
-    "the decomp.dev progress hub ingests from a GitHub Actions artifact.[/dim]"
+    "  # Report for decomp.dev\n"
+    "  rebrew coverage report --decomp-dev report.json\n\n"
+    "  rebrew coverage report --json\n\n"
+    "The report has a function index, strings, imports and a call graph, and loads nothing from the network. A call graph over 32 KiB goes to callgraph.mmd. --decomp-dev writes the objdiff report v2 JSON that decomp.dev reads."
 )
 
 app = typer.Typer(
-    help="Generate a static HTML documentation site for a decomp project.",
+    help="Write a static HTML report of the project.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -2964,7 +2962,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Generate a static HTML documentation site for a decomp project."""
+    """Write a static HTML report of the project."""
     cfg = require_config(target=target, json_mode=json_output)
 
     if decomp_dev is not None:
@@ -2972,9 +2970,9 @@ def main(
         if json_output:
             json_print(result)
             return
-        console.print(f"[bold green]decomp.dev report written to:[/bold green] {result['out']}")
+        console.print(f"Wrote the decomp.dev report to {result['out']}")
         console.print(
-            f"  [dim]{result['matched_functions']}/{result['total_functions']} functions "
+            f"  [dim]{result['matched_functions']} of {result['total_functions']} functions "
             f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
             f"{result['total_code']} code bytes)[/dim]"
         )
@@ -2994,10 +2992,8 @@ def main(
         json_print(result)
         return
 
-    console.print(f"[bold green]Report written to:[/bold green] {output}")
-    console.print("  [dim]Open index.html to start.[/dim]")
-    for page in result["pages"]:
-        console.print(f"  [dim]{page}[/dim]")
+    console.print(f"Wrote {counted(len(result['pages']), 'page')} to {untrusted_ident(output)}")
+    console.print(f"Open {untrusted_ident(Path(output) / 'index.html')}")
 
 
 def main_entry() -> None:

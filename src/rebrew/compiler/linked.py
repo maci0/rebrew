@@ -27,6 +27,7 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
+    byte_size,
     container_backend,
     container_runtime,
     safe_shlex_split,
@@ -323,8 +324,8 @@ def compile_and_compare_linked(
             # here only re-derived the same count (and its message) at
             # ~200x the cost on large functions.
             message = (
-                f"SIZE_MISMATCH: linked slice {len(linked_bytes)}B vs target "
-                f"{len(target_bytes)}B (linked .text too short at pad 0x{pad:x})"
+                f"SIZE_MISMATCH: linked slice {byte_size(len(linked_bytes))} vs target "
+                f"{byte_size(len(target_bytes))} (linked .text too short at pad 0x{pad:x})"
             )
             counted = classify_compare_result(
                 False, message, target_bytes, linked_bytes, None, size_mismatch=True
