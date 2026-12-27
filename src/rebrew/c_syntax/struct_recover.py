@@ -87,6 +87,7 @@ lazy from rebrew.utils import (
     available_cpus,
     context_thread_pool,
     counted,
+    error_text,
     fold_ident,
     parse_int_literal,
     read_source_text,
@@ -313,7 +314,7 @@ def _member_offset_cap(cfg: Any) -> int:
             return base
     except (OSError, ValueError) as exc:
         console.print(
-            f"[yellow]warning:[/yellow] cannot read {cfg.target_binary} ({exc}); "
+            f"[yellow]warning:[/yellow] cannot read {cfg.target_binary} ({error_text(str(exc))}); "
             f"using the {_MAX_MEMBER_OFFSET:#x} member-offset cap; absolute "
             "addresses below it may appear as struct members"
         )

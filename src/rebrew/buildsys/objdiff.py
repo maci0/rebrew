@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     counted,
+    error_text,
     safe_shlex_split,
     try_parse_int,
     untrusted_ident,
@@ -404,7 +405,7 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
                 console.print(
                     f"[yellow]warning:[/yellow] skipping 0x{va:08x} "
                     f"({untrusted_ident(a.symbol or a.name or 'unnamed')}): failed to extract bytes "
-                    f"({untrusted_ident(exc.__class__.__name__)}: {untrusted_ident(exc)})"
+                    f"({untrusted_ident(exc.__class__.__name__)}: {error_text(untrusted_ident(exc))})"
                 )
                 continue
             if not raw:

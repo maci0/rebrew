@@ -63,7 +63,13 @@ lazy from rebrew.matching.sweep import (
     sweep_candidate_count,
 )
 lazy from rebrew.matching.sweep import resolve_build_params as resolve_build_params
-lazy from rebrew.utils import counted, interruptible_pool, preset_module_key, untrusted_ident
+lazy from rebrew.utils import (
+    counted,
+    error_text,
+    interruptible_pool,
+    preset_module_key,
+    untrusted_ident,
+)
 
 log = logging.getLogger(__name__)
 
@@ -374,7 +380,7 @@ def execute_search(
                 log.warning("Target %s failed", name, exc_info=True)
                 console.print(
                     f"  [yellow]warning:[/yellow] target {untrusted_ident(name)} failed: "
-                    f"{type(exc).__name__}: {exc}"
+                    f"{type(exc).__name__}: {error_text(str(exc))}"
                 )
                 return 0, 0, True
 

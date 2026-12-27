@@ -987,7 +987,7 @@ def _add_target_locked(
             "[dim]  Shared functions: rebrew source import-related --from "
             f"{shell_quote(other_targets[0])} --shared --target {shell_quote(name)}[/dim]"
         )
-    console.print(f"\nNext: rebrew todo --target {shell_quote(name)} --stats")
+    console.print(f"\n[bold]Next:[/bold] rebrew todo --target {shell_quote(name)} --stats")
 
 
 @target_app.command(

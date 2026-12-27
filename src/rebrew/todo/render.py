@@ -202,7 +202,7 @@ def render_todo_list(
         "function, not a promised gain. Use --category to see one kind.[/dim]"
     )
     if display_items and display_items[0].command:
-        target_console.print(f"[bold]Next[/bold]  {untrusted_ident(display_items[0].command)}")
+        target_console.print(f"[bold]Next:[/bold] {untrusted_ident(display_items[0].command)}")
 
 
 __all__ = [

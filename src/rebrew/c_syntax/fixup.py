@@ -29,7 +29,13 @@ import typer
 from rebrew.cli import TargetOption
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, json_print, require_config
-lazy from rebrew.utils import atomic_write_text, counted, read_source_text, untrusted_text
+lazy from rebrew.utils import (
+    atomic_write_text,
+    counted,
+    error_text,
+    read_source_text,
+    untrusted_text,
+)
 
 #: First line of the ``--compile-check`` failure banner written into the
 #: output. A rerun whose input is the previous output (``source_file ==
@@ -116,7 +122,7 @@ def _compile_check(cfg: Any, source_text: str, src_hint: Path) -> str | None:
         except OSError as exc:
             console.print(
                 f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
-                f"(leaving for stale sweep): {exc}"
+                f"(leaving for stale sweep): {error_text(str(exc))}"
             )
 
 

@@ -11,7 +11,7 @@ lazy from rebrew.data.scan import (
 )
 lazy from rebrew.formats.binary_loader import cache_pe_layouts
 lazy from rebrew.source.discovery import scan_files
-lazy from rebrew.utils import console, counted, untrusted_ident
+lazy from rebrew.utils import console, counted, error_text, untrusted_ident
 
 _MISSING = "missing"
 _SCAN_FAILED = "scan_failed"
@@ -40,7 +40,7 @@ def run_data_list_json(cfg: Any) -> dict[str, Any]:
             except (ImportError, OSError, KeyError, ValueError) as exc:
                 console.print(
                     f"[yellow]warning:[/yellow] cannot read sections from "
-                    f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
+                    f"{untrusted_ident(bin_path)} ({error_text(untrusted_ident(exc))}); "
                     "global sections, the out-of-range VA check and the BSS layout "
                     "report are omitted"
                 )

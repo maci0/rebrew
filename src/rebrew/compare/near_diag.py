@@ -30,7 +30,14 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.compare.near_analysis import analyze, blocker_text, catalog_markdown
 lazy from rebrew.metadata.bindings import find_source_binding_by_symbol
-lazy from rebrew.utils import TerminalTable, counted, resolved_path, truncate_text, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    counted,
+    error_text,
+    resolved_path,
+    truncate_text,
+    untrusted_ident,
+)
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -140,7 +147,7 @@ def _diagnose_one(
             except OSError as exc:
                 console.print(
                     f"[yellow]warning:[/yellow] could not remove temp dir {workdir} "
-                    f"(leaving for stale sweep): {exc}"
+                    f"(leaving for stale sweep): {error_text(str(exc))}"
                 )
 
     # Mask ONLY reloc sites passing the DIR32/REL32 validation `rebrew test` /
@@ -431,7 +438,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         except OSError as exc:
             console.print(
                 f"[yellow]warning:[/yellow] could not remove temp dir {batch_workdir} "
-                f"(leaving for stale sweep): {exc}"
+                f"(leaving for stale sweep): {error_text(str(exc))}"
             )
 
     if pending:

@@ -30,7 +30,9 @@
 - **Fix:** `rebrew.metadata_carry` keeps the data and type rows that an edit published. A new analysis of the binary dropped the names and types a person had given to globals.
 - **Fix:** `rebrew.analyse` analyzes a file again after its name changed, under the target its project has. It asked `intake` for a target of the new name and answered 500 `engine-error` ("Target 'game_one' is not configured"). A binary whose imported project names its target differently (`server.dll`) had the same fault.
 - **Fix:** The detected compiler has one name in `init`, `intake`, `doctor`, `binary analyze`, its Markdown report, `build layout-map` and `toolchain detect` ("GCC 13-win32", "MSVC (dynamic CRT)"). The internal family stood before it ("mingw GCC 13-win32", "borlandc Borland C/C++ 5.5"), and the reason that `intake` writes into a stub named the compiler twice. `build layout-map` and `toolchain detect` name the detector in words ("codegen heuristics").
-- **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied").
+- **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied"), and every warning prints an error as `error:` does. A warning about a signature file had the capital, others had "[Errno 2]".
+- **Changed:** The command to run next stands after "Next:" in `status`, `todo` and `verify`, as in `intake` and `target add`.
+- **Fix:** `status` explains RELOC only when a function has that status.
 - **Changed:** The text of a preview opens with "Dry run: nothing was written" where it printed `dry_run: true`, and a real run no longer prints the field. `--json` keeps it.
 - **Fix:** `target add` quotes the target in its next command only when the shell needs it, and `metadata backup` says why the source tree must be copied.
 - **Fix:** A failed connection to Ghidra reads "cannot open an MCP session: …".

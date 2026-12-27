@@ -68,6 +68,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     context_thread_pool,
     counted,
+    error_text,
     is_racy_stat,
     resolved_path,
     sha256_file_or_none,
@@ -370,7 +371,7 @@ def run_lint(
     except (KeyError, ValueError) as exc:
         config_error = untrusted_ident(exc)
         console.print(
-            f"[yellow]warning:[/yellow] config error ({config_error}); config-aware rules disabled"
+            f"[yellow]warning:[/yellow] config error ({error_text(config_error)}); config-aware rules disabled"
         )
 
     reversed_dir = cfg.reversed_dir if cfg else None

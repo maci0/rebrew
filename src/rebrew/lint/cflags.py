@@ -14,6 +14,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import (
     atomic_write_text,
     console,
+    error_text,
     preset_module_key,
     read_toml_text,
     untrusted_ident,
@@ -166,7 +167,7 @@ def drop_redundant_presets(
             doc = tomlkit.parse(read_toml_text(toml_path))
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]warning:[/yellow] could not update {untrusted_ident(toml_path)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] could not update {untrusted_ident(toml_path)}: {error_text(untrusted_ident(exc))}"
             )
             return 0
 

@@ -257,7 +257,7 @@ def run_for_each_target(
             if not json_mode:
                 console.print(
                     f"[yellow]warning:[/yellow] target {untrusted_text(name)} failed:"
-                    f" {untrusted_text(type(exc).__name__)}: {untrusted_text(exc)}"
+                    f" {untrusted_text(type(exc).__name__)}: {error_text(untrusted_text(exc))}"
                 )
         if json_mode:
             raw = (buf.getvalue() if buf is not None else "").strip()

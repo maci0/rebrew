@@ -3735,7 +3735,7 @@ def run_verification(
                                     console.print(
                                         f"[yellow]warning:[/yellow] internal error verifying "
                                         f"{untrusted_ident(getattr(entry, 'name', '?'))}: "
-                                        f"{untrusted_ident(exc)}"
+                                        f"{error_text(untrusted_ident(exc))}"
                                     )
                                 result = _failed_result("INTERNAL_ERROR", f"INTERNAL_ERROR: {exc}")
                             with contextlib.suppress(StopIteration):
@@ -4202,8 +4202,8 @@ def _print_results(
         if regressions:
             console.print()
             console.print(
-                f"[bold]Next[/bold]  rebrew diff {untrusted_ident(str(regressions[0].get('va') or '<va>'))}"
-                "  [dim]shows the bytes of a regressed function[/dim]"
+                f"[bold]Next:[/bold] rebrew diff {untrusted_ident(str(regressions[0].get('va') or '<va>'))}"
+                " [dim]shows the bytes of a regressed function[/dim]"
             )
 
     if show_summary:

@@ -35,7 +35,7 @@ lazy from rebrew.formats.pdb import (
 lazy from rebrew.formats.pdb import (
     extract_pdb_info as _extract_pdb_info,
 )
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import error_text, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ def inspect_pdb(
         for fn in info.functions[:10]:
             console.print(f"    - {untrusted_ident(fn['name'])}")
         if info.error:
-            console.print(f"  [yellow]warning:[/yellow] {info.error}")
+            console.print(f"  [yellow]warning:[/yellow] {error_text(str(info.error))}")
         if "cflags_write" in payload:
             console.print(f"  cflags write: {untrusted_ident(payload['cflags_write'])}")
 

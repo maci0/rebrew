@@ -2884,7 +2884,7 @@ def _test_multi(
                     console.print(
                         f"[yellow]warning:[/yellow] verify-cache patch failed for "
                         f"{len(cache_patches)} entries (status may be stale): "
-                        f"{untrusted_ident(exc)}"
+                        f"{error_text(untrusted_ident(exc))}"
                     )
 
         if json_output:

@@ -73,6 +73,32 @@ class TestErrorText:
         assert "maria" not in redact_log_personal_data("cannot read ~maria/game.exe")
 
 
+def test_a_warning_prints_an_exception_in_plain_words() -> None:
+    """Every ``warning:`` line passes the exception it prints through ``error_text``."""
+    import ast
+
+    import rebrew
+
+    raw = []
+    for path in sorted(Path(rebrew.__file__).parent.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "[yellow]warning:" not in source:
+            continue
+        for text in ast.walk(ast.parse(source)):
+            if not isinstance(text, ast.JoinedStr) or "[yellow]warning:" not in ast.unparse(text):
+                continue
+            for part in text.values:
+                shown = ast.unparse(part.value) if isinstance(part, ast.FormattedValue) else ""
+                names = {
+                    node.id
+                    for node in ast.walk(part)
+                    if isinstance(node, ast.Name) and node.id in ("exc", "e", "reason")
+                }
+                if names and "error_text" not in shown and "__name__" not in shown:
+                    raw.append(f"{path.name}:{part.lineno}: {shown}")
+    assert raw == []
+
+
 def test_counted_kinds_leaves_out_what_is_absent() -> None:
     from rebrew.utils import counted_kinds
 

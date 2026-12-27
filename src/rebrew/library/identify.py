@@ -47,6 +47,7 @@ lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_text,
     counted,
+    error_text,
     floor_places,
     fold_ident,
     library_header_name,
@@ -479,7 +480,9 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     try:
         matches = match_all(cfg)
     except Exception as exc:  # best-effort backend
-        console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {untrusted_ident(exc)}")
+        console.print(
+            f"[yellow]warning:[/yellow] CRT matching skipped: {error_text(untrusted_ident(exc))}"
+        )
         return []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
     # parsed definition): the two tools write the same key for the same match.
@@ -760,7 +763,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         }
     except Exception as exc:
         console.print(
-            f"[yellow]warning:[/yellow] import-stub detection skipped: {untrusted_ident(exc)}"
+            f"[yellow]warning:[/yellow] import-stub detection skipped: {error_text(untrusted_ident(exc))}"
         )
         return []
 
@@ -814,7 +817,7 @@ def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:
             rows = inspect_archive(path, imports_only=True)
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]warning:[/yellow] cannot read import library {untrusted_ident(path)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] cannot read import library {untrusted_ident(path)}: {error_text(untrusted_ident(exc))}"
             )
             continue
         for row in rows:
@@ -1097,7 +1100,7 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             # One unparseable .lib must not abort sig generation for the rest.
             skipped += 1
             console.print(
-                f"[yellow]warning:[/yellow] skipped {untrusted_ident(lib.name)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] skipped {untrusted_ident(lib.name)}: {error_text(untrusted_ident(exc))}"
             )
             continue
         if stats["signatures"] == 0:

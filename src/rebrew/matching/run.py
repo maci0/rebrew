@@ -65,6 +65,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     byte_size,
     counted,
+    error_text,
     filename_component,
     floor_pct,
     floor_places,
@@ -817,7 +818,7 @@ def _run_one_stub_ga(
                             )
                 except (RuntimeError, OSError) as e:
                     console.print(
-                        f"  [yellow]warning:[/yellow] GA matched but failed to update source: {e}"
+                        f"  [yellow]warning:[/yellow] GA matched but failed to update source: {error_text(str(e))}"
                     )
                 # Keep status/todo in sync after releasing the metadata lock
                 # (verify-cache has its own cross-process lock).  Best-effort:
@@ -1625,7 +1626,7 @@ def run_all(
             log.warning("GA run failed for %s", stub.symbol, exc_info=True)
             console.print(
                 f"  [yellow]warning:[/yellow] GA run failed for {untrusted_ident(stub.symbol)}: "
-                f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
             )
             return stub, False, f"error: {exc.__class__.__name__}: {exc}", None, []
         # The stamp is taken here, where the run just finished.  A batch
@@ -1669,7 +1670,7 @@ def run_all(
                         console.print(
                             f"  [yellow]warning:[/yellow] GA run record failed for "
                             f"{untrusted_ident(stub.symbol)}: "
-                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                            f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                         )
             if stub_solutions:
                 try:
@@ -1681,7 +1682,7 @@ def run_all(
                     if not json_output:
                         console.print(
                             f"  [yellow]warning:[/yellow] batch solution save failed: "
-                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                            f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                         )
                 else:
                     solutions_out.extend(stub_solutions)
@@ -1750,7 +1751,7 @@ def run_all(
                     console.print(
                         f"  [yellow]warning:[/yellow] GA run record failed for "
                         f"{untrusted_ident(_outcome_stub.symbol)}: "
-                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                     )
     pending_solutions: list[SolutionEntry] = []
     for _outcome_stub, _matched, _summary, _record, stub_solutions in outcomes:
@@ -1804,7 +1805,7 @@ def run_all(
             if not json_output:
                 console.print(
                     f"  [yellow]warning:[/yellow] batch solution save failed: "
-                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                 )
     return matched_count, failed_count
 
@@ -2070,7 +2071,7 @@ def _run_batch_flag_sweep(
                 if not json_output:
                     console.print(
                         f"  [yellow]warning:[/yellow] batch solution save failed: "
-                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                     )
                 solved_entries.append(entry)
 
@@ -2113,7 +2114,7 @@ def _run_batch_flag_sweep(
             if not json_output:
                 console.print(
                     f"  [yellow]warning:[/yellow] batch solution save failed: "
-                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                 )
 
     if json_output:

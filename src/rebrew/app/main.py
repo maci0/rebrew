@@ -3657,7 +3657,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                     except (ImportError, OSError, KeyError, ValueError) as exc:
                         utils_mod.console.print(
                             f"[yellow]warning:[/yellow] cannot read sections from "
-                            f"{utils_mod.untrusted_ident(bin_path)} ({utils_mod.untrusted_ident(exc)}); "
+                            f"{utils_mod.untrusted_ident(bin_path)} ({utils_mod.error_text(utils_mod.untrusted_ident(exc))}); "
                             "global sections, the out-of-range VA check and the BSS layout "
                             "report are omitted"
                         )

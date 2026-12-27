@@ -1151,7 +1151,7 @@ def main(
                 )
         for note in notes:
             console.print(f"  note: {note}")
-        console.print("Next: rebrew doctor, then rebrew todo")
+        console.print("[bold]Next:[/bold] rebrew doctor, then rebrew todo")
         console.print(
             "In the rebrew repository: docs/GETTING_STARTED.md (walkthrough), "
             "docs/ONBOARDING.md (first errors)"

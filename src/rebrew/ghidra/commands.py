@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     console,
     context_thread_pool,
     counted,
+    error_text,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -407,7 +408,9 @@ def pull_data(
         binary_info = load_binary(cfg.target_binary, getattr(cfg, "binary_format", "auto"))
         sections = list(binary_info.sections.values())
     except (ImportError, OSError, ValueError, AttributeError) as e:
-        console.print(f"[yellow]warning:[/yellow] could not load binary sections: {e}")
+        console.print(
+            f"[yellow]warning:[/yellow] could not load binary sections: {error_text(str(e))}"
+        )
 
     with (
         httpx.Client(timeout=MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
@@ -417,7 +420,9 @@ def pull_data(
             session_id = init_mcp_session(client, endpoint)
             session_cleanup.callback(end_mcp_session, client, endpoint, session_id)
         except (httpx.HTTPError, McpError) as e:
-            console.print(f"[yellow]warning:[/yellow] could not connect to MCP endpoint: {e}")
+            console.print(
+                f"[yellow]warning:[/yellow] could not connect to MCP endpoint: {error_text(str(e))}"
+            )
             _report(error=f"Could not connect to MCP endpoint: {e}")
             return
 
@@ -434,7 +439,9 @@ def pull_data(
                 session_id=session_id,
             )
         except httpx.HTTPError as e:
-            console.print(f"[yellow]warning:[/yellow] could not fetch symbols count: {e}")
+            console.print(
+                f"[yellow]warning:[/yellow] could not fetch symbols count: {error_text(str(e))}"
+            )
             _report(error=f"Could not fetch symbols count: {e}")
             return
 
@@ -466,7 +473,9 @@ def pull_data(
                     session_id=session_id,
                 )
             except httpx.HTTPError as e:
-                console.print(f"[yellow]warning:[/yellow] could not fetch symbols page: {e}")
+                console.print(
+                    f"[yellow]warning:[/yellow] could not fetch symbols page: {error_text(str(e))}"
+                )
                 _report(error=f"Could not fetch symbols page: {e}")
                 return
 
@@ -547,7 +556,7 @@ def pull_data(
             if fetch_error is not None:
                 failed += 1
                 console.print(
-                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {fetch_error}"
+                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {error_text(str(fetch_error))}"
                 )
                 continue
 

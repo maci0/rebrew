@@ -48,7 +48,14 @@ lazy from rebrew.data.scan import (
 lazy from rebrew.metadata.data import data_name_counts, load_data_metadata, target_scope
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
-lazy from rebrew.utils import TerminalTable, atomic_write_text, counted, floor_pct, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    atomic_write_text,
+    counted,
+    error_text,
+    floor_pct,
+    untrusted_ident,
+)
 
 #: ``char gap_XXXXXXXX[N];`` rows in a generated padding file (compiled lazily).
 _GAP_DECL_RE: re.Pattern[str] | None = None
@@ -644,7 +651,7 @@ def _execute_data(
         except (ImportError, OSError, KeyError, ValueError) as exc:
             console.print(
                 f"[yellow]warning:[/yellow] cannot read sections from "
-                f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
+                f"{untrusted_ident(bin_path)} ({error_text(untrusted_ident(exc))}); "
                 "global sections, the out-of-range VA check and the BSS layout "
                 "report are omitted"
             )
@@ -699,7 +706,7 @@ def _execute_data(
             # check, BSS layout) degrade, and the BSS report would blame globals.
             console.print(
                 f"[yellow]warning:[/yellow] cannot read sections from "
-                f"{untrusted_ident(bin_path)} ({untrusted_ident(exc)}); "
+                f"{untrusted_ident(bin_path)} ({error_text(untrusted_ident(exc))}); "
                 "global sections, the out-of-range VA check and the BSS layout "
                 "report are omitted"
             )

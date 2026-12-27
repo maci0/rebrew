@@ -1929,6 +1929,22 @@ class TestRenderTerminal:
         out = buf.getvalue()
         assert "bytes still differ" not in out
         assert "blocked" not in out
+        assert "Next: rebrew todo" in out
+
+    def test_the_reloc_note_needs_a_reloc_row(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.status import render_terminal
+
+        for status, noted in (("RELOC", True), ("EXACT", False)):
+            buf = self._capture(monkeypatch)
+            render_terminal(
+                self._report(
+                    status_counts={status: 1},
+                    status_bytes={status: 10},
+                    matched_bytes=10,
+                    total_text_bytes=20,
+                )
+            )
+            assert ("addresses not compared" in buf.getvalue()) is noted
 
     def test_empty_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.status import render_terminal

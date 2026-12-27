@@ -21,7 +21,7 @@ lazy from rebrew.ghidra.client import (
     elapsed_seconds,
     is_idempotent_success,
 )
-lazy from rebrew.utils import console, counted, run_process_group
+lazy from rebrew.utils import console, counted, error_text, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def apply_commands_via_cli(
         """Print the first failures inline, count the rest for the run summary."""
         if errors <= MCP_ERROR_PRINT_LIMIT:
             console.print(
-                f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {reason}"
+                f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {error_text(str(reason))}"
             )
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
             console.print("[yellow]warning:[/yellow] ... suppressing further errors")

@@ -33,6 +33,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     byte_size,
     counted,
+    error_text,
     floor_pct,
     is_json_int,
     read_json_text,
@@ -440,7 +441,7 @@ def main(
         cover = map_coverage(original, meta, info_b) if meta else (0, 0, 0, 0)
     except ValueError as exc:
         console.print(
-            f"[yellow]warning:[/yellow] layout-map coverage not measured: {untrusted_ident(exc)}"
+            f"[yellow]warning:[/yellow] layout-map coverage not measured: {error_text(untrusted_ident(exc))}"
         )
     else:
         note = layout_map_gate_note(cover) if meta else None

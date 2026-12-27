@@ -74,6 +74,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     console,
     counted,
+    error_text,
     file_bytes_equal,
     file_lock,
     read_json_text,
@@ -1044,7 +1045,7 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         present = image_present(image)
     except ToolchainError as exc:
         console.print(
-            f"[yellow]warning:[/yellow] toolchain: docker daemon not reachable ({markup_escape(str(exc))}); check later with "
+            f"[yellow]warning:[/yellow] toolchain: docker daemon not reachable ({error_text(markup_escape(str(exc)))}); check later with "
             f"'rebrew toolchain build {markup_escape(compiler_profile)}'"
         )
         return

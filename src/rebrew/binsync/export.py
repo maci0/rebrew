@@ -58,6 +58,7 @@ lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
     counted,
     counted_kinds,
+    error_text,
     is_safe_c_ident,
     md5_file,
     parse_int_literal,
@@ -505,7 +506,7 @@ def export_state(
         catalog_complete = False
         logger.warning("Catalog scan failed: export omits catalog-only functions", exc_info=True)
         console.print(
-            f"[yellow]warning:[/] catalog scan failed ({exc.__class__.__name__}: {exc}); "
+            f"[yellow]warning:[/] catalog scan failed ({exc.__class__.__name__}: {error_text(untrusted_ident(exc))}); "
             "export includes annotations only, no catalog-only functions"
         )
 
@@ -811,7 +812,7 @@ def export_state(
                 # --clean was requested; failing silently hides stale TOMLs.
                 logger.warning("Orphan TOML cleanup failed", exc_info=True)
                 console.print(
-                    f"[yellow]warning:[/] --clean failed ({exc.__class__.__name__}: {exc}); "
+                    f"[yellow]warning:[/] --clean failed ({exc.__class__.__name__}: {error_text(untrusted_ident(exc))}); "
                     "orphan TOMLs were left in place"
                 )
 

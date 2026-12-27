@@ -28,7 +28,15 @@ lazy from rebrew.naming import (
     parse_byte_delta,
 )
 lazy from rebrew.status.collect import copied_span_index, find_built_image
-lazy from rebrew.utils import byte_size, console, counted, shell_quote, truncate_text, try_parse_int
+lazy from rebrew.utils import (
+    byte_size,
+    console,
+    counted,
+    error_text,
+    shell_quote,
+    truncate_text,
+    try_parse_int,
+)
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
@@ -1017,7 +1025,7 @@ def load_target_binary(cfg: ProjectConfig) -> Any | None:
     except (OSError, ValueError, RuntimeError) as exc:
         log.warning("cannot parse %s: %s", bin_path, exc, exc_info=True)
         console.print(
-            f"[yellow]warning:[/yellow] cannot parse {bin_path} ({exc}); "
+            f"[yellow]warning:[/yellow] cannot parse {bin_path} ({error_text(str(exc))}); "
             "unmatchable detection is disabled"
         )
         return None
@@ -1081,7 +1089,7 @@ def collect_new_functions(
                 lib_index = index_library(cached)
             except Exception as exc:  # any archive parse failure; the filter is advisory
                 console.print(
-                    f"[yellow]warning:[/yellow] cannot index {cached} ({exc}); "
+                    f"[yellow]warning:[/yellow] cannot index {cached} ({error_text(str(exc))}); "
                     "library functions are not filtered from the list"
                 )
         elif cached is not None and cached.exists():
@@ -1118,7 +1126,7 @@ def collect_new_functions(
                 lib_probe_warned = True
                 console.print(
                     f"[yellow]warning:[/yellow] cannot read {cfg.target_binary} at 0x{probe:08x} "
-                    f"({exc}); library functions may not be filtered"
+                    f"({error_text(str(exc))}); library functions may not be filtered"
                 )
             return []
         return list(match_bytes_fn(lib_index, data))

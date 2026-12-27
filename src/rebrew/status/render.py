@@ -522,7 +522,7 @@ def render_terminal(report: StatusReport) -> None:
     # failure above already named its cause, and a zero count there is
     # unmeasured rather than empty, so neither replaces the intake pointer.
     if report.total_functions > 0:
-        summary_texts.append(Text.assemble(("Next", "bold"), "  rebrew todo"))
+        summary_texts.append(Text.assemble(("Next:", "bold"), " rebrew todo"))
     elif not report.load_error:
         summary_texts.append(
             Text.assemble(
@@ -558,7 +558,7 @@ def render_terminal(report: StatusReport) -> None:
         )
         rows.append(Text(library_line, style=STATUS_COLORS["LIBRARY"]))
     if status_table.row_count:
-        if byte_percentages:
+        if byte_percentages and report.status_counts.get("RELOC"):
             status_table.caption = "RELOC: same instructions, addresses not compared."
         rows.extend([Text(""), status_table])
     rendered_data_block = data_block(report)

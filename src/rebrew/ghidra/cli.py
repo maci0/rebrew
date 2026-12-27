@@ -45,7 +45,7 @@ lazy from rebrew.ghidra.commands import (
 lazy from rebrew.ghidra.commands import (
     pull_data as pull_data_cmd,
 )
-lazy from rebrew.utils import counted, untrusted_ident
+lazy from rebrew.utils import counted, error_text, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ def _mcp_apply(
         )
         if not json_output:
             console.print(
-                f"[yellow]warning:[/yellow] MCP unavailable ({exc}); "
+                f"[yellow]warning:[/yellow] MCP unavailable ({error_text(str(exc))}); "
                 "applying via ghidra-cli instead"
             )
         return _report(*_apply_cli())

@@ -92,6 +92,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
     counted,
+    error_text,
     file_lock,
     read_json_text,
     run_process_group,
@@ -1157,7 +1158,7 @@ def index_objects(objects: list[Path]) -> Index:
             symbols = parse_coff_obj(path.read_bytes())
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]warning:[/yellow] skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] skipping unreadable object {untrusted_ident(path)}: {error_text(untrusted_ident(exc))}"
             )
             continue
         for function in symbols:

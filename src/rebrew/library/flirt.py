@@ -48,6 +48,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     byte_size,
     counted,
+    error_text,
     file_lock,
     portable_path_parts,
     read_json_text,
@@ -690,7 +691,7 @@ class UnreadableFiles:
             reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
             console.print(
                 f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(name)}: "
-                f"{untrusted_ident(reason)}"
+                f"{error_text(untrusted_ident(reason))}"
             )
 
     def close(self) -> None:
