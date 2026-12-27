@@ -5972,8 +5972,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 renders the status summary; `--mode map` the address-ordered map; `--mode
 data` separate data-byte and placement accounting. No input path reads
 stdin. The map also checks current project inventory against the snapshot
-and draws Reloc C cells hollow and Proven only cells as two bars, distinct from
-Exact C without hue. `--date`
+and draws RELOC cells hollow and PROVEN cells as two bars, distinct from EXACT
+without hue. "Not compared" is every other status, such as SKIP. `--date`
 sets a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |

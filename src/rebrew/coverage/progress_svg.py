@@ -24,20 +24,23 @@ def _svg_text(value: str) -> str:
     return escape(safe)
 
 
-#: Fill and label of each map state: the brand's flat verdict fills.
-#: ``ASSEMBLY`` (a whole-function thunk) has no status word of its own;
-#: ``PENDING`` is every function without a verdict yet.
+#: Fill and label of each map state: the brand's flat verdict fills and the status words.
+#: ``ASSEMBLY`` is a whole-function thunk that matches, EXACT or RELOC;
+#: ``PENDING`` is every status without a comparison, such as SKIP or MISSING_SIZE.
 MAP_COLORS = {
-    "EXACT": (CELL["exact"], "Exact C"),
-    "RELOC": (CELL["reloc"], "Reloc C"),
+    "EXACT": (CELL["exact"], "EXACT"),
+    "RELOC": (CELL["reloc"], "RELOC"),
     "ASSEMBLY": (CELL["thunk"], "Assembly"),
-    "LIBRARY": (CELL["library"], "Library"),
-    "PROVEN": (CELL["proven"], "Proven only"),
-    "NEAR_MATCHING": (CELL["near"], "Near match"),
-    "SIZE_MISMATCH": (CELL["fail"], "Size differs"),
-    "COMPILE_ERROR": (CELL["fail"], "Compile error"),
-    "PENDING": (CELL["stub"], "Pending"),
+    "LIBRARY": (CELL["library"], "LIBRARY"),
+    "PROVEN": (CELL["proven"], "PROVEN"),
+    "NEAR_MATCHING": (CELL["near"], "NEAR_MATCHING"),
+    "SIZE_MISMATCH": (CELL["fail"], "SIZE_MISMATCH"),
+    "COMPILE_ERROR": (CELL["fail"], "COMPILE_ERROR"),
+    "STUB": (CELL["stub"], "STUB"),
+    "PENDING": (CELL["stub"], "Not compared"),
 }
+#: A hollow cell tells ``PENDING`` from STUB, which has its color.
+_MAP_SHAPES = {**CELL_SHAPES, "PENDING": "ring"}
 
 #: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
@@ -228,11 +231,11 @@ _MAP_WIDTH = _NOTE_RIGHT - _NOTE_LEFT + _GAP
 
 
 def _cell(x: int, y: int, side: int, state: str) -> str:
-    """Path commands of one cell in the shape :data:`CELL_SHAPES` gives *state*.
+    """Path commands of one cell in the shape :data:`_MAP_SHAPES` gives *state*.
 
     A 4px cell loses the blue-yellow axis that tells EXACT from RELOC.
     """
-    shape = CELL_SHAPES.get(state)
+    shape = _MAP_SHAPES.get(state)
     if shape == "bars":
         bar = (side - max(1, side // 4)) // 2
         line = f"h{side}v{bar}h-{side}z"
@@ -280,15 +283,18 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     total: Counter[str] = Counter()
     for tallied in tally.values():
         total.update(tallied)
-    apart = [word for word, state in (("Library", "LIBRARY"), ("PROVEN", "PROVEN")) if total[state]]
+    # Assembly that matches is EXACT or RELOC too: beside it, the two words count C alone.
+    labels = {
+        state: f"{label} C" if total["ASSEMBLY"] and state in MATCHED_STATUSES else label
+        for state, (_, label) in MAP_COLORS.items()
+    }
+    apart = [state for state in ("LIBRARY", "PROVEN") if total[state]]
     notes = (
         _note_lines([f"{' and '.join(apart)} functions are not C byte matches."]) if apart else []
     )
     detail = " ".join(
         f"{name}: {counts[name]}"
-        + "".join(
-            f", {n:,} {MAP_COLORS[state][1].lower()}" for state, n in tally[name].most_common()
-        )
+        + "".join(f", {n:,} {labels[state]}" for state, n in tally[name].most_common())
         + "."
         for name in rows
     )
@@ -307,7 +313,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
             paths[state].append(_cell(_NOTE_LEFT + column * pitch, top + row * pitch, side, state))
         for state, commands in paths.items():
             if commands:
-                hollow = ' class="hollow"' if CELL_SHAPES.get(state) == "ring" else ""
+                hollow = ' class="hollow"' if _MAP_SHAPES.get(state) == "ring" else ""
                 parts.append(
                     f'<path{hollow} fill="{MAP_COLORS[state][0]}" '
                     f'd="{"".join(commands)}" shape-rendering="crispEdges"/>'
@@ -318,15 +324,15 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         parts.append('<g id="legend">')
         legend_x = _NOTE_LEFT
         y += 4
-        for state, (color, label) in MAP_COLORS.items():
+        for state, (color, _) in MAP_COLORS.items():
             if not total[state]:
                 continue
-            line = f"{label} {total[state]:,}"
+            line = f"{labels[state]} {total[state]:,}"
             width = 18 + len(line) * _CAPTION * _ADVANCE_EM
             if legend_x > _NOTE_LEFT and legend_x + width > _NOTE_RIGHT:
                 legend_x = _NOTE_LEFT
                 y += 22
-            hollow = ' class="hollow"' if CELL_SHAPES.get(state) == "ring" else ""
+            hollow = ' class="hollow"' if _MAP_SHAPES.get(state) == "ring" else ""
             parts.append(f'<path{hollow} fill="{color}" d="{_cell(legend_x, y, 10, state)}"/>')
             parts.append(_text(legend_x + 18, y + 10, line))
             legend_x += int(width) + 24
@@ -343,8 +349,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
                     "Address-ordered function map",
                     "1 cell per catalogued function, ordered by address. "
                     f"{detail} "
-                    "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
-                    "Reloc C and size differs cells are hollow, proven only cells are two bars. "
+                    "RELOC and SIZE_MISMATCH cells are hollow, PROVEN cells are two bars. "
                     "Cell area is a function count, not byte coverage.",
                 ),
                 *_head("Function map", date),
@@ -436,7 +441,7 @@ def _summary_bars(name: str, target: dict[str, Any]) -> tuple[list[_Bar], list[s
         )
     return [
         (
-            "Code accounting",
+            "Matched code with alignment fill",
             "byte",
             target.get("accounted_text_bytes", 0),
             target.get("total_text_bytes", 0),
@@ -480,7 +485,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             "offsets. These are separate measures, not overall completion."
         )
         notes = [
-            "Code accounting includes libraries and padding.",
+            "Matched code includes identified libraries.",
             "C function matches exclude whole-function assembly and PROVEN.",
             "From stored verdicts and existing images.",
         ]

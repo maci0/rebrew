@@ -198,11 +198,11 @@ class TestCliFigures:
         """
         legend = _legend(_figure("map"))
         assert set(legend) == {
-            "Exact C 1",
-            "Reloc C 1",
-            "Size differs 1",
-            "Compile error 1",
-            "Pending 1",
+            "EXACT 1",
+            "RELOC 1",
+            "SIZE_MISMATCH 1",
+            "COMPILE_ERROR 1",
+            "STUB 1",
         }
         looks = {(mark.attrib["fill"], mark.attrib.get("class")) for mark in legend.values()}
         assert len(looks) == len(legend), looks
@@ -219,16 +219,16 @@ class TestCliFigures:
         swatches = _legend(root)
         cells = {path.attrib["fill"]: path.attrib["d"] for path in _cells(root)}
         exact, reloc = (
-            cells[swatches["Exact C 1"].attrib["fill"]],
-            cells[swatches["Reloc C 1"].attrib["fill"]],
+            cells[swatches["EXACT 1"].attrib["fill"]],
+            cells[swatches["RELOC 1"].attrib["fill"]],
         )
         # One outer square per block; a hollow block adds one inner subpath.
         assert (exact.count("M"), exact.count("m")) == (1, 0), exact
         assert (reloc.count("M"), reloc.count("m")) == (1, 1), reloc
-        assert "m" not in swatches["Exact C 1"].attrib["d"]
-        assert "m" in swatches["Reloc C 1"].attrib["d"]
+        assert "m" not in swatches["EXACT 1"].attrib["d"]
+        assert "m" in swatches["RELOC 1"].attrib["d"]
         desc = root.find(f"{_SVG}desc")
-        assert desc is not None and "Reloc C and size differs cells are hollow" in "".join(
+        assert desc is not None and "RELOC and SIZE_MISMATCH cells are hollow" in "".join(
             desc.itertext()
         )
 
@@ -255,7 +255,7 @@ class TestCliFigures:
             ),
             (
                 "summary",
-                "Code accounting includes libraries and padding. "
+                "Matched code includes identified libraries. "
                 "C function matches exclude whole-function assembly and PROVEN.",
             ),
             (
@@ -331,7 +331,11 @@ class TestCliFigures:
         labels = (
             ["Initialized data bytes verified", "Verified records (incl. BSS/views)"]
             if mode == "data"
-            else ["Code accounting", "C function matches", "Raw file, original offsets"]
+            else [
+                "Matched code with alignment fill",
+                "C function matches",
+                "Raw file, original offsets",
+            ]
         )
         for label in labels:
             assert label in lines
@@ -421,7 +425,7 @@ def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     assert "50.0%" in text
     assert "90.0%" in text
     assert "99.0%" in text
-    assert "Code accounting 90 of 100 bytes" in text
+    assert "Matched code with alignment fill 90 of 100 bytes" in text
     assert "C function matches 5 of 10 functions" in text
     assert "Raw file, original offsets 99 of 100 bytes" in text
     rects = root.findall(".//{http://www.w3.org/2000/svg}rect")
@@ -443,7 +447,7 @@ def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
     assert "test<&>.exe:" in desc.text
-    assert "Code accounting: 90 of 100 bytes (90.0%)." in desc.text
+    assert "Matched code with alignment fill: 90 of 100 bytes (90.0%)." in desc.text
     target["functions"]["total"] = 8
     assert "1 still to match" in render(report, "2026-10-18")
     target["naked_matched"] = 8
@@ -471,7 +475,7 @@ def test_progress_missing_image_is_uncompared_not_zero_agreement(image: dict) ->
 def test_progress_retains_a_target_without_reference_text() -> None:
     target = {"functions": {"total": 1}, "status": {"STUB": 1}, "naked_matched": 0}
     text = _words(render({"targets": {"game": target}}, "2026-10-20"))
-    assert "Code accounting no bytes" in text
+    assert "Matched code with alignment fill no bytes" in text
     assert "C function matches 0 of 1 function 0.0%" in text
 
 
@@ -522,9 +526,21 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
     assert "5 functions, libraries included" in text
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
-    assert "5 functions, libraries included, 1 library" in desc.text
-    assert "1 exact c" in desc.text
-    assert "1 pending." in desc.text
+    assert "5 functions, libraries included, 1 LIBRARY" in desc.text
+    # Assembly that matches is EXACT too, so the word beside it counts C alone.
+    assert "1 EXACT C" in desc.text
+    assert "1 Not compared." in desc.text
+
+
+def test_function_map_uses_the_status_words() -> None:
+    """The figure said "Pending" where the report and the dashboard say STUB."""
+    states = ("EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "SIZE_MISMATCH", "COMPILE_ERROR", "STUB")
+    rows = [(0x401000 + i, state) for i, state in enumerate(states)]
+    root = ET.fromstring(render_map({"game": [*rows, (0x402000, "PENDING")]}, "2026-10-18"))
+    legend = _legend(root)
+    assert list(legend) == [*(f"{state} 1" for state in states), "Not compared 1"]
+    looks = {(mark.attrib["fill"], mark.attrib.get("class")) for mark in legend.values()}
+    assert len(looks) == len(legend)
 
 
 def test_function_map_note_names_only_the_states_it_draws() -> None:
@@ -533,7 +549,7 @@ def test_function_map_note_names_only_the_states_it_draws() -> None:
         return _words(ET.fromstring(render_map({"game": rows}, "2026-10-18")))
 
     assert "PROVEN functions are not C byte matches." in words("EXACT", "PROVEN")
-    assert "Library functions are not C byte matches." in words("LIBRARY")
+    assert "LIBRARY functions are not C byte matches." in words("LIBRARY")
     assert "not C byte matches" not in words("EXACT", "PENDING")
 
 
@@ -669,6 +685,7 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
         "NEAR_MATCHING": "near",
         "SIZE_MISMATCH": "fail",
         "COMPILE_ERROR": "fail",
+        "STUB": "stub",
         "PENDING": "stub",
     }
     assert {state: color for state, (color, _) in MAP_COLORS.items()} == {

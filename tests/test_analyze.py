@@ -632,6 +632,20 @@ class TestMarkdownReport:
         ]
         assert r"a\|b \<b>x\</b> [t]\(http://x) \*y\*" in md
 
+    def test_an_encoding_has_its_name(self) -> None:
+        """The table had the JSON values ``ascii`` and ``utf16``."""
+        from rebrew.binary.analyze import _render_markdown
+
+        rows = [
+            {"va": f"0x0040{n}000", "size": 8, "kind": kind, "refs": n, "text": "Text"}
+            for n, kind in ((1, "ascii"), (2, "utf16"))
+        ]
+        md = _render_markdown(self._dossier(strings={"count": 2, "top": rows}), None)
+        cells = [self._cells(line)[2] for line in md.splitlines() if "`Text`" in line]
+        assert cells == ["ASCII", "UTF-16"]
+        md = _render_markdown(self._dossier(strings={"count": 1, "top": rows[:1] * 2}), None)
+        assert "Encoding: ASCII." in md
+
     def test_numbers_align_right_and_a_constant_is_said_once(self) -> None:
         from rebrew.binary.analyze import _render_markdown
 

@@ -31,7 +31,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
-lazy from rebrew.binary.analysis import SCAN_FAILED
+lazy from rebrew.binary.analysis import SCAN_FAILED, STRING_KIND_NAMES
 lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.config import load_config
 lazy from rebrew.fact_cache import command_facts, image_key
@@ -894,7 +894,7 @@ def _render_markdown(
             (
                 f"`{s['va']}`",
                 f"{s['size']:,}",
-                s["kind"],
+                STRING_KIND_NAMES.get(s["kind"], s["kind"]),
                 f"{s['refs']:,}",
                 _md_code(s["text"]),
             )

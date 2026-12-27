@@ -215,7 +215,7 @@ class TestDocumentUnmatched:
         entry = get_entry(project / "src", 0x401010, "SERVER")
         assert (
             entry["blocker"]
-            == "Short body or unknown size — pending native review and decompilation"
+            == "Short body or unknown size, pending native review and decompilation"
         )
         assert entry["status"] == "STUB"
 
