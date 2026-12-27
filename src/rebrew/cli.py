@@ -31,6 +31,7 @@ lazy import io
 lazy import json
 lazy import math
 lazy import os
+lazy import re
 lazy import stat
 lazy import sys
 lazy import unicodedata
@@ -234,7 +235,10 @@ def run_for_each_target(
                 finally:
                     _JSON_CAPTURE.reset(capture_token)
             else:
-                console.print(f"\n[bold]=== Target {untrusted_text(name)} ===[/bold]")
+                if name != names[0]:
+                    console.print()
+                if len(names) > 1:
+                    console.print(f"[bold]Target {untrusted_text(name)}[/bold]")
                 run_one(name)
         except (typer.Exit, SystemExit) as exc:
             raw_code = exc.code if isinstance(exc, SystemExit) else exc.exit_code
@@ -1357,7 +1361,7 @@ def error_exit(
         _write_error(kind, msg, hint)
     else:
         # A trailing newline would fuse hint onto the last message line.
-        safe = untrusted_text(msg).rstrip("\n")
+        safe = untrusted_text(msg).rstrip("\n").removeprefix("Config error: ")
         suffix = f"\n[bold]hint:[/bold] {untrusted_text(hint)}" if hint else ""
         console.print(
             f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
@@ -1583,6 +1587,8 @@ def _report_text_lines(value: Any, *, depth: int = 0) -> list[str]:
         lines: list[str] = []
         for key, item in value.items():
             label = untrusted_text(replace_lone_surrogates(str(key)))
+            if key == "va" and type(item) is int:
+                item = f"0x{item:08x}"
             if isinstance(item, dict) and item:
                 lines.append(f"{indent}{prefix}{label}:")
                 lines.extend(_report_text_lines(item, depth=depth + 1))
@@ -3169,6 +3175,16 @@ def require_source_arg(cfg: ProjectConfig, source_arg: str, *, json_mode: bool =
     """
     path = Path(resolve_source_arg(cfg, source_arg))
     if not path.is_file():
+        if re.fullmatch(r"0[xX]\w*", source_arg):
+            known = re.fullmatch(r"0[xX][0-9a-fA-F]+", source_arg)
+            error_exit(
+                f"no source file has a function at {source_arg}"
+                if known
+                else f"{source_arg} is not an address: write 0x and hexadecimal digits",
+                json_mode=json_mode,
+                code=EXIT_ERROR,
+                hint="'rebrew todo' lists the functions of the target." if known else "",
+            )
         error_exit(f"Source file not found: {path}", json_mode=json_mode, code=EXIT_ERROR)
     return path
 

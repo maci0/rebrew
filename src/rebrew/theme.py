@@ -110,10 +110,15 @@ LIGHT = MappingProxyType({**status_colors.LIGHT, **_NEUTRAL_LIGHT})
 TERMINAL = MappingProxyType({**status_colors.TERMINAL, **_NEUTRAL_TERMINAL})
 #: ``dim`` is the stub gray: a terminal's own faint text falls under 4.5:1.
 #: A prompt's choices and default are plain text, not magenta and cyan.
+#: A warning takes the terminal's own yellow, which its color scheme fits to the
+#: background. It colors a label or a mark, never a sentence.
 RICH_STYLES = MappingProxyType(
     {
         **status_colors.RICH_STYLES,
         "dim": TERMINAL["stub"],
+        "yellow": "yellow",
+        "bold yellow": "bold yellow",
+        "yellow bold": "bold yellow",
         "prompt.choices": "none",
         "prompt.default": "none",
     }

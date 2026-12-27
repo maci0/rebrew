@@ -1076,6 +1076,11 @@ def agree(count: int, one: str, many: str) -> str:
     return one if count == 1 else many
 
 
+def bytes_differ(count: int) -> str:
+    """*count* as a clause: ``1 byte differs``, ``14 bytes differ``."""
+    return f"{count:,} byte differs" if count == 1 else f"{count:,} bytes differ"
+
+
 def byte_size(count: object) -> str:
     """*count* bytes in the one spelling reports use: ``17 B``, ``1,391 B``.
 
@@ -5072,7 +5077,10 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
         )
     result = _run_git(root, ("--literal-pathspecs", *args), timeout)
     if result.returncode:
-        raise ValueError(result.stderr.strip() or f"git {args[0] if args else ''} failed".rstrip())
+        cause = result.stderr.strip()
+        if "not a git repository" in cause:
+            raise ValueError(f"not a git repository: {root}")
+        raise ValueError(cause or f"git {args[0] if args else ''} failed".rstrip())
     stdout: str = result.stdout
     return stdout
 

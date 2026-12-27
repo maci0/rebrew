@@ -1454,7 +1454,7 @@ def load_config(
         target = unicodedata.normalize("NFC", target)
     if target not in targets_dict:
         raise ConfigKeyError(
-            f"Target '{target}' not found in rebrew-project.toml. Available targets: {all_target_names}"
+            f"Target '{target}' not found in rebrew-project.toml. Targets: {', '.join(all_target_names)}"
         )
     tgt = targets_dict[target]
     target_compiler = as_table(tgt.get("compiler", {}), f"targets.{target}.compiler")

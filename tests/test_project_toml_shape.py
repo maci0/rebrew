@@ -88,7 +88,7 @@ def test_build_driver_refuses_before_running_a_compiler(
     monkeypatch.setenv("REBREW_TOOLCHAIN", "msvc-6.0")
     result = CliRunner().invoke(app, ["build", "driver", "cl", "--", "/c", "x.c"])
     assert result.exit_code == EXIT_ERROR, result.exception
-    assert "Config error: " in result.stderr
+    assert "must be a TOML table" in result.stderr
     assert message in result.stderr
 
 

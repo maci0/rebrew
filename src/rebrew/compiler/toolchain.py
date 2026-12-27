@@ -676,13 +676,26 @@ def refresh_toolchain_registry() -> Mapping[str, ToolchainSpec]:
         return TOOLCHAINS
 
 
+def unknown_toolchain(name: str, known: Iterable[str] | None = None) -> str:
+    """The message for a toolchain *name* that is not registered: the closest names, then the list."""
+    import difflib
+
+    names = sorted(TOOLCHAINS if known is None else known)
+    close = difflib.get_close_matches(name, names, n=5, cutoff=0.5)
+    nearest = f" Closest: {', '.join(close)}." if close else ""
+    return (
+        f"unknown toolchain {name!r}.{nearest} "
+        f"'rebrew toolchain list' prints all {len(names):,} names."
+    )
+
+
 def get_toolchain(name: str) -> ToolchainSpec:
     """Look up a toolchain by name (profile id)."""
     try:
         return TOOLCHAINS[name]
     except KeyError:
         raise ToolchainError(
-            f"unknown toolchain {name!r} (known: {sorted(TOOLCHAINS)})",
+            unknown_toolchain(name),
             kind="unknown",
             name=name,
         ) from None
@@ -3062,6 +3075,7 @@ __all__ = [
     "swap_toolchain_image",
     "toolchain_from_toml",
     "toolchain_link_candidates",
+    "unknown_toolchain",
     "unshare_image_id",
     "vendored_binary",
     "warm_session_scope",

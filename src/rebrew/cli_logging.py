@@ -64,8 +64,12 @@ class _TerminalHandler(logging.Handler):
     Someone at a terminal reads the message, not a log: the stamp, the logger
     name and the traceback stay in redirected output. ``-v`` adds the logger
     name. Printing through the shared console keeps a running progress bar
-    whole.
+    whole. A repeated message prints once.
     """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._printed: set[str] = set()
 
     @override
     def emit(self, record: logging.LogRecord) -> None:
@@ -78,6 +82,9 @@ class _TerminalHandler(logging.Handler):
             if record.exc_info and record.exc_info[1] is not None:
                 error = record.exc_info[1]
                 text += f" ({type(error).__name__}: {error})"
+            if text in self._printed:
+                return
+            self._printed.add(text)
             console.print(
                 f"[{style}]{label}:[/{style}] {untrusted_text(escape_log_text(text))}",
                 highlight=False,

@@ -1025,7 +1025,7 @@ def test_fast_dispatch_log_lines_use_cli_formatter(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     json.loads(result.stdout)
     line = next(
-        (text for text in result.stderr.splitlines() if "skipping unreadable" in text),
+        (text for text in result.stderr.splitlines() if "skipping source directory" in text),
         "",
     )
     assert " WARNING rebrew.source.discovery: " in line, result.stderr

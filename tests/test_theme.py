@@ -346,6 +346,25 @@ class TestRootHelpTokens:
             for name in ("bold green", "bold cyan", "bold magenta", "bold yellow", "bold red"):
                 assert str(factory.get_style(name)) == RICH_STYLES[name]
 
+    def test_warning_takes_the_yellow_of_the_terminal(self) -> None:
+        """A color scheme fits its yellow to its background; one fixed value cannot."""
+        from rebrew.utils import console
+
+        color = console.get_style("yellow").color
+        assert color is not None and color.number == 3 and color.triplet is None
+
+    def test_yellow_never_colors_a_sentence(self) -> None:
+        """Yellow marks a label of a few words, so the text stays readable on white."""
+        source_root = Path(__file__).resolve().parents[1] / "src" / "rebrew"
+        spans = re.compile(r"\[(?:bold )?yellow(?: bold)?\]([^\[]*)\[/")
+        long = [
+            f"{path.relative_to(source_root)}: {text}"
+            for path in sorted(source_root.rglob("*.py"))
+            for text in spans.findall(path.read_text(encoding="utf-8"))
+            if len(re.sub(r"\{[^}]*\}", "", text).split()) > 5
+        ]
+        assert not long
+
 
 class TestTokenCoverage:
     """Every colour a surface can paint is held to a floor by the tables above."""

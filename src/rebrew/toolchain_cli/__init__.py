@@ -56,6 +56,7 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_bytes,
     container_runtime,
+    counted,
     file_lock,
     remove_tree,
     run_process_group,
@@ -363,12 +364,15 @@ def detect_cmd(
         json_print(data)
         return
 
-    console.print(
-        f"[bold]{untrusted_ident(info.family)}[/bold]"
-        f"{('; ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
-        f"  [dim](confidence: {untrusted_ident(info.confidence)}"
-        f"{', via ' + untrusted_ident(info.detected_by) if info.detected_by else ''})[/dim]"
-    )
+    if info.family == "unknown":
+        console.print("[bold]Compiler not identified[/bold]")
+    else:
+        console.print(
+            f"[bold]{untrusted_ident(info.family)}[/bold]"
+            f"{(', ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
+            f"  {untrusted_ident(info.confidence)} confidence"
+            f"{', from ' + untrusted_ident(info.detected_by) if info.detected_by else ''}"
+        )
     if info.arch:
         console.print(f"  arch:      {untrusted_ident(info.arch)}")
     if info.msvc_version:
@@ -390,23 +394,25 @@ def detect_cmd(
             f"  crt:       {untrusted_ident(info.crt)} ({untrusted_ident(info.crt_linkage)})"
         )
         if info.base_cflags:
-            console.print(f"  base flags: {untrusted_text(info.base_cflags)} (use in base_cflags)")
+            console.print(f"  base_cflags: {untrusted_text(info.base_cflags)}")
     for e in info.evidence:
-        console.print(f"  [dim]•[/dim] {untrusted_text(e)}")
+        console.print(f"  evidence:  {untrusted_text(e)}")
     compatible_profiles = data["compatible_profiles"]
     if compatible_profiles:
         console.print(
             f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compatible_profiles)}"
         )
     elif info.family != "unknown":
-        console.print("[yellow]  no rebrew compiler profile can byte-match this family[/yellow]")
+        console.print(
+            "  [yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
+        )
     if "aligned" in data:
         if data["aligned"]:
-            console.print(f"  profile {untrusted_ident(data['profile'])} aligns with detection")
+            console.print(f"  The project's profile {untrusted_ident(data['profile'])} fits.")
         else:
             console.print(
-                f"[red]  profile {untrusted_ident(data['profile'])} does NOT align:[/red] "
-                f"{untrusted_text(data['explanation'])}"
+                f"[red]  The project's profile {untrusted_ident(data['profile'])} does not fit[/red] "
+                f"a binary built with {untrusted_ident(info.family)}."
             )
 
 
@@ -856,9 +862,10 @@ def smoke_cmd(
             for tool, status in results.items():
                 console.print(f"  [{'none' if status == 'OK' else 'red'}]{tool:12s}[/] {status}")
             if code == EXIT_OK:
-                console.print(
-                    f"[green]Smoke: {sum(1 for s in results.values() if s == 'OK')} toolchains byte-reproducible[/green]"
-                )
+                passed = sum(status == "OK" for status in results.values())
+                console.print(f"{counted(passed, 'toolchain')} reproduced the recorded object")
+            elif any(status.startswith("MISMATCH") for status in results.values()):
+                console.print("MISMATCH: the compiled object differs from the recorded one")
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:

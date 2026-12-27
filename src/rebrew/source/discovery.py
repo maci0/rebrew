@@ -171,14 +171,14 @@ def _scan_file_strs(directory: Path | str) -> list[str]:
                             continue
                     except OSError as exc:
                         logger.warning(
-                            "skipping unreadable source directory %s: %s",
+                            "skipping source directory %s: %s",
                             exc.filename or entry.path,
-                            exc,
+                            exc.strerror or exc,
                         )
                         continue
                     append(entry.path)
         except OSError as exc:
-            logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+            logger.warning("skipping source directory %s: %s", exc.filename, exc.strerror or exc)
     return files
 
 
@@ -215,14 +215,14 @@ def _scan_file_strs_posix_sorted(directory: Path | str) -> list[str]:
                             continue
                     except OSError as exc:
                         logger.warning(
-                            "skipping unreadable source directory %s: %s",
+                            "skipping source directory %s: %s",
                             exc.filename or entry.path,
-                            exc,
+                            exc.strerror or exc,
                         )
                         continue
                     items_append((entry.name, False, entry.path))
         except OSError as exc:
-            logger.warning("skipping unreadable source directory %s: %s", exc.filename, exc)
+            logger.warning("skipping source directory %s: %s", exc.filename, exc.strerror or exc)
             return
         if len(items) > 1:
             items.sort()
