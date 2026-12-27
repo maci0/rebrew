@@ -612,8 +612,8 @@ class TestSqliteBackup:
         (run_dir / "best.c").write_text("best-source\n", encoding="utf-8")
         with caplog.at_level(logging.WARNING, logger="rebrew.metadata.sqlite"):
             bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "ga-abs"))
-        assert "not carried by this backup bundle" in caplog.text
-        assert "ga_runs checkpoints" in caplog.text
+        assert "not in this backup" in caplog.text
+        assert str(absout) in caplog.text
         assert "output/ga_runs" not in verify_backup_manifest(bundle)
 
     def test_corrupt_bundle_config_is_rejected_before_restore(self, tmp_path: Path) -> None:
@@ -1768,10 +1768,10 @@ def test_backup_without_keep_warns_generations_accumulate(
     runner = CliRunner()
     warned = runner.invoke(app, ["metadata", "backup", "--dir", str(dest)])
     assert warned.exit_code == 0, warned.output
-    assert "no --keep given" in warned.output
+    assert "every run adds a backup" in warned.output
     kept = runner.invoke(app, ["metadata", "backup", "--dir", str(dest), "--keep", "3"])
     assert kept.exit_code == 0, kept.output
-    assert "no --keep given" not in kept.output
+    assert "every run adds a backup" not in kept.output
 
 
 class TestBackupManifest:

@@ -4092,27 +4092,25 @@ def _warn_uncarried_backup_references(root: Path) -> None:
         return
     for path in binaries:
         logger.warning(
-            "%s: configured target binary is not carried by this backup bundle "
-            "(absolute or parent-relative path); back it up separately",
+            "%s: the target binary is outside the project and not in this backup. "
+            "Copy it separately",
             path,
         )
     for path in sync_dirs:
         logger.warning(
-            "%s: configured BinSync state dir is not carried by this backup bundle "
-            "(absolute or parent-relative path); back it up separately",
+            "%s: the BinSync state is outside the project and not in this backup. "
+            "Copy it separately",
             path,
         )
     for path in ga_dirs:
         logger.warning(
-            "%s: GA output_dir is not carried by this backup bundle "
-            "(absolute or parent-relative output_dir); its ga_runs checkpoints "
-            "would be lost; back it up separately",
+            "%s: the GA output is outside the project and not in this backup. Copy it separately",
             path,
         )
     for path in source_dirs:
         logger.warning(
-            "%s: source tree is not carried by this backup bundle "
-            "the bundle alone does not recover the project; back the sources up separately",
+            "%s: source trees are not in this backup. Copy them separately, "
+            "the backup alone does not recover the project",
             path,
         )
 

@@ -65,7 +65,6 @@ def _warnings_for(
     effective_toolchain: str | None,
     *,
     presets: dict[str, Any] | None = None,
-    known_toolchains: str | None = None,
 ) -> list[str]:
     """Validate the declarations in a resolution chain.
 
@@ -74,11 +73,11 @@ def _warnings_for(
     by the resolved toolchain, and a per-function toolchain whose family
     disagrees with the enclosing library's are each reported.
 
-    *presets* / *known_toolchains* let a multi-function walk load the registry
-    once instead of once per function.
+    *presets* lets a multi-function walk load the registry once instead of
+    once per function.
     """
     warnings: list[str] = []
-    from rebrew.compiler.toolchain import TOOLCHAINS
+    from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
     from rebrew.metadata.functions import all_library_presets
 
     func_step = next((s for s in steps if s["source"] == "function"), None)
@@ -86,12 +85,9 @@ def _warnings_for(
 
     func_tc = (func_step or {}).get("toolchain") or ""
     lib_tc = (lib_step or {}).get("toolchain") or ""
-    known = known_toolchains
     for label, name in (("function metadata", func_tc), ("library", lib_tc)):
         if name and name not in TOOLCHAINS:
-            if known is None:
-                known = ", ".join(sorted(TOOLCHAINS))
-            warnings.append(f"{label} declares unknown toolchain {name!r} (known: {known})")
+            warnings.append(f"{label} declares an {unknown_toolchain(name)}")
 
     if lib_step and lib_step.get("presets"):
         preset_table = presets if presets is not None else all_library_presets()

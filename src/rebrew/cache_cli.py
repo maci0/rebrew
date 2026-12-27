@@ -20,7 +20,7 @@ lazy from rebrew.compiler.cache import (
     get_compile_cache,
     mib_or_zero,
 )
-lazy from rebrew.utils import BYTES_PER_MIB, try_parse_int
+lazy from rebrew.utils import BYTES_PER_MIB, counted, try_parse_int
 
 #: Re-exported for callers rendering the CLI default (JSON exposes
 #: ``size_limit_mib``); the type checker's implicit-reexport rule requires the name in
@@ -104,15 +104,14 @@ def stats(
         figures_decide_nothing = (not store_open) or bool(info.get("figures_decide_nothing"))
         if not store_open:
             console.print(
-                "Compile cache store is disabled (open failed); "
-                "entries/volume/session figures decide nothing about disk hits; "
-                "delete .rebrew/compile_cache/ to reset a corrupted store"
+                "[yellow]warning:[/yellow] the cache store did not open, so these figures decide "
+                "nothing about disk hits. Delete .rebrew/compile_cache/ to start a new store."
             )
         elif figures_decide_nothing:
             console.print(
-                "Compile cache volume/count read failed; "
-                "entries/volume figures decide nothing about disk usage; "
-                "delete .rebrew/compile_cache/ to reset a corrupted store"
+                "[yellow]warning:[/yellow] the size or count of the cache was not readable, so "
+                "these figures decide nothing about disk usage. Delete .rebrew/compile_cache/ to "
+                "start a new store."
             )
         if json_output:
             report: dict[str, object] = {
@@ -127,15 +126,15 @@ def stats(
                 report["figures_decide_nothing"] = True
             emit(report)
         else:
-            console.print(f"Cache backend:  {backend}")
-            console.print(f"Cache directory: {cache_dir}")
+            console.print(f"Backend:     {backend}")
+            console.print(f"Directory:   {cache_dir}")
             if not store_open:
-                console.print("Store:           disabled")
+                console.print("Store:       disabled")
             elif figures_decide_nothing:
-                console.print("Store:           figures unreliable")
-            console.print(f"Entries:         {info['entries']}")
-            console.print(f"Disk usage:      {info['volume_mib']} MiB")
-            console.print(f"Size limit:      {info['size_limit_mib']} MiB")
+                console.print("Store:       figures unreliable")
+            console.print(f"Entries:     {info['entries']}")
+            console.print(f"Disk usage:  {info['volume_mib']} MiB")
+            console.print(f"Size limit:  {info['size_limit_mib']} MiB")
             # Session counters are per-process; a shared or remote backend
             # omits them rather than count others' lookups (see CacheBackend).
             # Integral counters only: int(2.9) would truncate a corrupt
@@ -143,18 +142,16 @@ def stats(
             hits = max(try_parse_int(info.get("session_hits", 0)) or 0, 0)
             misses = max(try_parse_int(info.get("session_misses", 0)) or 0, 0)
             if not store_open:
-                console.print(
-                    "Session:         not attributable (store disabled; figures decide nothing)"
-                )
+                console.print("Session:     not attributable (store disabled)")
             elif hits + misses > 0:
                 # Volume/count may be unreliable while gets against an open
                 # handle still produced these counters; print them either way.
                 console.print(
-                    f"Session:         {hits} hits, {misses} misses"
+                    f"Session:     {counted(hits, 'hit')}, {counted(misses, 'miss')}"
                     f" ({info.get('session_hit_rate_pct', 0.0)}% hit rate)"
                 )
             else:
-                console.print("Session:         no lookups this session")
+                console.print("Session:     no lookups")
     finally:
         cache.close()
 
@@ -181,7 +178,7 @@ def clear(
                 }
             )
         else:
-            console.print("No compile cache found (nothing to clear).")
+            console.print("No compile cache found.")
         return
 
     if json_output and not force:
@@ -200,10 +197,9 @@ def clear(
     try:
         count = cache.count
         if not force and not json_output:
-            console.print(f"About to delete {count} cached entries from {cache_dir}")
             # Prompt on stderr: on a redirected stdout the prompt would vanish
             # while the command still blocks on stdin.
-            confirm_abort(f"Delete {count} cached compile results?")
+            confirm_abort(f"Delete {counted(count, 'cached entry')} from {cache_dir}?")
         try:
             cache.clear()
         except Exception as exc:
@@ -214,7 +210,7 @@ def clear(
         if json_output:
             json_print({"cleared": count, "cache_dir": str(cache_dir), "backend": backend})
         else:
-            console.print(f"Cleared {count} cached entries from {cache_dir}")
+            console.print(f"Deleted {counted(count, 'cached entry')} from {cache_dir}")
     finally:
         cache.close()
 

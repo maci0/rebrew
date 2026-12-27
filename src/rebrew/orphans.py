@@ -581,6 +581,16 @@ def orphan_dicts(
     return dicts
 
 
+def _scope(blocks: int, purposes: int) -> str:
+    """What a list or a prune covers, without the kind it has none of."""
+    parts = [
+        counted(count, noun)
+        for count, noun in ((blocks, "orphaned block"), (purposes, "support file purpose"))
+        if count
+    ]
+    return " and ".join(parts) or counted(0, "orphaned block")
+
+
 def manage_orphans(
     prune: bool = False,
     include_matched: bool = False,
@@ -662,12 +672,11 @@ def manage_orphans(
         print_truncated_if(truncated, len(paged), total, offset, limit)
         for o in paged:
             flag = f" [red]{o['status']}[/red]" if o["status"] in EARNED_STATUSES else ""
-            console.print(f"  [yellow]orphan[/yellow] {o['module']} {o['va']} ({o['store']}){flag}")
+            console.print(f"  {o['module']} {o['va']}  {o['store']}{flag}")
         for s in support:
-            console.print(f"  [yellow]orphan support file[/yellow] {s['file']} ({s['module']})")
+            console.print(f"  support file {s['file']} ({s['module']})")
         console.print(
-            f"\n{counted(total, 'orphaned block')}, {counted(len(support), 'support file purpose')}; "
-            "re-run with [bold]rebrew orphans prune[/bold] to delete them"
+            f"\n{_scope(total, len(support))}. [bold]rebrew orphans prune[/bold] deletes them"
         )
         return
 
@@ -699,26 +708,22 @@ def manage_orphans(
             if dry_run:
                 payload["dry_run"] = True
             json_print(payload)
+        elif not doomed and not support and not held_count:
+            console.print("No orphaned metadata blocks.")
         elif dry_run:
             suffix = (
                 f" ({held_count} earned held back)" if held_count and not include_matched else ""
             )
-            console.print(
-                f"\n[yellow]Dry run:[/yellow] {counted(len(doomed), 'orphaned block')} and "
-                f"{counted(len(support), 'support file purpose')} would be deleted{suffix}"
-            )
+            console.print(f"Dry run: {_scope(len(doomed), len(support))} would be deleted{suffix}")
         else:
-            console.print(
-                f"\n[bold]Pruned:[/bold] deleted {counted(pruned_count, 'orphaned block')} and "
-                f"{counted(pruned_support_count, 'support file purpose')}"
-            )
+            console.print(f"Deleted {_scope(pruned_count, pruned_support_count)}")
 
     if dry_run:
         _emit_prune(0, 0)
         return
     if held_count and not include_matched and not json_output:
         console.print(
-            f"[yellow]Holding back {counted(held_count, 'earned orphan')}[/yellow] "
+            f"Holding back {counted(held_count, 'earned orphan')} "
             "(EXACT/RELOC/PROVEN with no source binding; restore the binding or pass "
             "[bold]--include-matched[/bold])"
         )

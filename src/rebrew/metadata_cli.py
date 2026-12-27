@@ -215,9 +215,8 @@ def backup_cmd(
         dest_dir = dest_dir.resolve()
         if not json_output and dest_dir.is_relative_to(Path(cfg.root).resolve()):
             console.print(
-                f"[yellow]warning: backup destination {dest_dir} is inside the project tree; "
-                "it shares the tree's failure domain: copy the bundle off-tree "
-                "for a real backup[/yellow]"
+                f"[yellow]warning:[/yellow] {dest_dir} is inside the project and is lost with it. "
+                "Copy the bundle to another disk."
             )
         backend = getattr(cfg, "metadata_backend", "toml")
         if backend == "sqlite":
@@ -237,9 +236,8 @@ def backup_cmd(
         # run until the destination fills; the eventual failure is
         # disk-full, not a missed-schedule signal anyone is watching.
         console.print(
-            "[yellow]warning: no --keep given; backup generations in "
-            f"{dest_dir} accumulate without bound; pass --keep N to retain "
-            "only the newest N[/yellow]"
+            f"[yellow]warning:[/yellow] every run adds a backup to {dest_dir}. "
+            "--keep N keeps the newest N."
         )
     if json_output:
         report = {"ok": True, "file": str(dest), "action": "backup"}
@@ -247,9 +245,9 @@ def backup_cmd(
             report["pruned"] = [str(path) for path in pruned]
         json_print(report)
     else:
-        console.print(f"backed up metadata to {dest}")
+        console.print(f"Wrote {dest}")
         if pruned:
-            console.print(f"pruned {counted(len(pruned), 'older backup generation')}")
+            console.print(f"Deleted {counted(len(pruned), 'older backup')}")
 
 
 @app.command(

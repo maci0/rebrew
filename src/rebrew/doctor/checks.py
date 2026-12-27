@@ -1423,60 +1423,35 @@ def _named_as_skipped(root: Path, skipped: tuple[Path, ...], path: Path) -> bool
     return False
 
 
-def _backup_notes(
+def _outside_backup(
     cfg: ProjectConfig,
     root: Path,
     skipped_binaries: tuple[Path, ...],
     skipped_sync: tuple[Path, ...],
-    bundle: str,
-) -> tuple[str, str, str, bool]:
-    """``(binsync note, binary note, fix suffix, has_fix)`` for backup readiness.
-
-    *bundle* names the backup in the carried note ("SQLite" / "TOML").
-    """
+) -> list[str]:
+    """The binary and the BinSync state outside the project that no skip list names yet."""
     from rebrew.metadata.sqlite import binsync_state_relpaths, target_binary_relpaths
 
+    outside: list[str] = []
     binary = getattr(cfg, "target_binary", None)
-    carried_binary = {root / rel for rel in target_binary_relpaths(root)}
-    binary_note = ""
-    binary_fix = ""
-    if binary is not None and Path(binary).exists():
-        if Path(binary) in carried_binary:
-            binary_note = (
-                f" Target binary {Path(binary).name} is not regenerable; "
-                f"it rides in the {bundle} backup bundle; copy the bundle off-tree."
-            )
-        elif not _in_tree(root, Path(binary)) and not _named_as_skipped(
-            root, skipped_binaries, Path(binary)
-        ):
-            binary_note = (
-                f" Target binary {Path(binary).name} is not regenerable and outside "
-                "the project tree; the backup bundle skips it; back it up separately."
-            )
-            binary_fix = (
-                "Back up the target binary separately (absolute/parent-relative paths are skipped)."
-            )
+    if (
+        binary is not None
+        and Path(binary).exists()
+        and Path(binary) not in {root / rel for rel in target_binary_relpaths(root)}
+        and not _in_tree(root, Path(binary))
+        and not _named_as_skipped(root, skipped_binaries, Path(binary))
+    ):
+        outside.append(f"target binary {binary}")
     binsync_dir = getattr(cfg, "binsync_state_dir", "") or ""
-    carried_sync = {root / rel for rel in binsync_state_relpaths(root)}
-    binsync_note = ""
-    binsync_fix = ""
-    if binsync_dir and Path(binsync_dir).expanduser().is_dir():
-        if Path(binsync_dir) in carried_sync:
-            binsync_note = f" + BinSync state dir {binsync_dir} (rides in the backup bundle)"
-        elif not _in_tree(root, Path(binsync_dir).expanduser()) and not _named_as_skipped(
-            root, skipped_sync, Path(binsync_dir)
-        ):
-            binsync_note = (
-                f" + BinSync state dir {binsync_dir} (outside the project tree; "
-                "the backup bundle skips it; back it up separately)"
-            )
-            binsync_fix = "Back up the BinSync state dir separately."
-    return (
-        binsync_note,
-        binary_note,
-        " ".join(p for p in (binary_fix, binsync_fix) if p),
-        bool(binary_fix or binsync_fix),
-    )
+    if (
+        binsync_dir
+        and Path(binsync_dir).expanduser().is_dir()
+        and Path(binsync_dir) not in {root / rel for rel in binsync_state_relpaths(root)}
+        and not _in_tree(root, Path(binsync_dir).expanduser())
+        and not _named_as_skipped(root, skipped_sync, Path(binsync_dir))
+    ):
+        outside.append(f"BinSync state {binsync_dir}")
+    return outside
 
 
 def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
@@ -1512,6 +1487,16 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             fix="Fix rebrew-project.toml, then re-run doctor.",
         )
 
+    left_out = [
+        *(f"target binary {p}" for p in skipped_binaries),
+        *(f"BinSync state {p}" for p in skipped_sync),
+        *(f"GA output dir {p}" for p in skipped_ga),
+        *(f"source tree {p}" for p in skipped_sources),
+        *(f"coverage export dir {p}" for p in off_tree_coverage_exports(root)),
+        *_outside_backup(cfg, root, skipped_binaries, skipped_sync),
+    ]
+    left_out_note = f" Not in the backup: {', '.join(left_out)}." if left_out else ""
+
     if backend == "pgsql":
         # Any `.rebrew/pgsql-before-transfer/` snapshot is the only copy
         # of the destination a migrate replaced. `rebrew metadata backup`
@@ -1531,54 +1516,19 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             else 0
         )
         snapshot_note = (
-            f" + {counted(snapshot_count, 'before-transfer snapshot')}; only copy of "
-            "what a migrate replaced; include them in the manual project-file "
-            "copy (no metadata backup bundle carries them)"
+            f" {counted(snapshot_count, 'before-transfer snapshot')} in .rebrew/ are the only copy "
+            "of what a migrate replaced: include them in the manual project-file copy."
             if snapshot_is_dir
             else ""
         )
-        skipped_note = " ".join(
-            [
-                *(
-                    f"Target binary {p} is not regenerable and is not carried by any "
-                    "metadata backup (absolute or parent-relative path); back it up separately."
-                    for p in skipped_binaries
-                ),
-                *(
-                    f"BinSync state {p} is outside the project tree and is not carried by any "
-                    "metadata backup: back it up separately."
-                    for p in skipped_sync
-                ),
-                *(
-                    f"GA output dir {p} is outside the project tree and its ga_runs "
-                    "checkpoints are not carried by any metadata backup; back it up separately."
-                    for p in skipped_ga
-                ),
-                *(
-                    f"Source tree {p} is not carried by the metadata backup bundle "
-                    "the bundle alone does not recover the project; back it up separately."
-                    for p in skipped_sources
-                ),
-                *(
-                    f"Coverage export dir {p} is outside the project tree and is "
-                    "not carried by any metadata backup; back it up separately."
-                    for p in off_tree_coverage_exports(root)
-                ),
-            ]
-        )
-        message = "PostgreSQL backend has no rebrew-side backup command" + snapshot_note
-        if skipped_note:
-            message += f" Uncarried: {skipped_note}"
+        message = "rebrew has no backup command for PostgreSQL." + snapshot_note + left_out_note
         return CheckResult(
             name="Backup readiness",
             status=WARN,
             message=message,
-            fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
-            "the project-file copy is a manual tree copy, not `rebrew metadata backup`; "
-            "include the `.rebrew/` extras (ga_runs log, journal, "
-            "pgsql-before-transfer/ and prune snapshots) in that copy. "
-            "Back up the target binary, any out-of-tree BinSync state and the "
-            "source trees separately (see docs/METADATA.md#backup-and-restore).",
+            fix="Back up the database with pg_dump and copy the project directory, "
+            ".rebrew/ included. Copy what is outside it separately "
+            "(docs/METADATA.md#postgresql-backup-and-restore in the rebrew repository).",
         )
 
     def _extras_count() -> int:
@@ -1595,14 +1545,14 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     receipt_note = ""
     receipt_stale = False
     if receipt is None:
-        receipt_note = " No recorded backup: .rebrew/backup-receipt.json is absent."
+        receipt_note = " No backup is recorded."
         receipt_stale = True
     else:
         _age, _receipt_backend = receipt
         if _receipt_backend != backend:
             receipt_note = (
-                f" Last recorded backup is for backend {_receipt_backend!r}, "
-                f"not the active {backend!r} backend; take a fresh backup."
+                f" The last recorded backup is for the {_receipt_backend!r} backend, "
+                f"not the active {backend!r} backend."
             )
             receipt_stale = True
         elif _age > BACKUP_RECEIPT_STALE_SECONDS:
@@ -1611,8 +1561,8 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             from rebrew.utils import floor_places
 
             receipt_note = (
-                f" The last recorded backup is {floor_places(_age / 86400, 1):.1f} days old "
-                f"(.rebrew/backup-receipt.json); work since then is not covered."
+                f" The last backup is {floor_places(_age / 86400, 1):.1f} days old "
+                "and misses the work since then."
             )
             receipt_stale = True
         else:
@@ -1629,43 +1579,8 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             try:
                 verify_backup_manifest(bundle_dir)
             except (MetadataStorageError, OSError) as exc:
-                receipt_note += (
-                    f" Recorded backup bundle {recorded_bundle} no longer verifies: {exc}"
-                )
+                receipt_note += f" The backup {recorded_bundle} no longer verifies: {exc}."
                 receipt_stale = True
-
-    # ``skipped_*`` already probed above (it raises on an unreadable
-    # config, handled there); reuse those values here.
-    skipped_note = " ".join(
-        [
-            *(
-                f"Target binary {p} is not regenerable and is not carried by the backup "
-                "bundle (absolute or parent-relative path); back it up separately."
-                for p in skipped_binaries
-            ),
-            *(
-                f"BinSync state dir {p} is not carried by the backup bundle "
-                "(absolute or parent-relative path); back it up separately."
-                for p in skipped_sync
-            ),
-            *(
-                f"GA output dir {p} is not carried by the backup bundle "
-                "(absolute or parent-relative output_dir; ga_runs checkpoints "
-                "would be lost): back it up separately."
-                for p in skipped_ga
-            ),
-            *(
-                f"Source tree {p} is not carried by the backup bundle "
-                "the bundle alone does not recover the project; back it up separately."
-                for p in skipped_sources
-            ),
-            *(
-                f"Coverage export dir {p} is outside the project tree and is "
-                "not carried by the backup bundle; back it up separately."
-                for p in off_tree_coverage_exports(root)
-            ),
-        ]
-    )
 
     if backend == "sqlite":
         database = root / "rebrew-metadata.sqlite3"
@@ -1676,29 +1591,17 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 message=f"Metadata database not found: {database}",
                 fix="Create it with `rebrew metadata migrate sqlite`.",
             )
-        binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
-            cfg, root, skipped_binaries, skipped_sync, "SQLite"
-        )
-        store_label = "SQLite database"
+        store_label = "The SQLite database"
     else:
-        # The target binary is not regenerable from anything rebrew holds:
-        # an operator who loses it loses the reference the whole project
-        # verifies against.  Warn when it is not backed up alongside the
-        # stores so the gap is visible before the tree is lost.
-        binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
-            cfg, root, skipped_binaries, skipped_sync, "TOML"
-        )
         trees = toml_store_trees(root)
         if not trees:
             return CheckResult(
                 name="Backup readiness",
                 status=WARN,
-                message=f"No managed TOML stores under {root}"
-                + binary_note
-                + (f" {skipped_note}" if skipped_note else ""),
+                message=f"No managed TOML stores under {root}.{left_out_note}",
                 fix="Create them with `rebrew intake` or restore an existing backup.",
             )
-        store_label = f"{counted(len(trees), 'TOML store tree')}"
+        store_label = counted(len(trees), "TOML store tree")
     try:
         extras = _extras_count()
     except _BackupConfigUnreadable as exc:
@@ -1708,20 +1611,17 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             message=f"Project config unreadable; backup coverage cannot be verified: {exc.__cause__}",
             fix="Fix rebrew-project.toml, then re-run doctor.",
         )
-    fix_parts = [fix_suffix]
-    if skipped_note:
-        fix_parts.insert(
-            0,
-            "Back up the skipped references separately, or make their paths "
-            "project-relative so the bundle carries them.",
+    fixes = []
+    if receipt_stale:
+        fixes.append(
+            "Run 'rebrew metadata backup --dir <directory>' with a directory on another disk."
         )
+    if left_out:
+        fixes.append("Copy what is not in the backup separately.")
     return CheckResult(
         name="Backup readiness",
-        status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
-        message=f"{store_label} + {counted(extras, '.rebrew/ extra')} back up with "
-        f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
-        + binary_note
-        + receipt_note
-        + (f" {skipped_note}" if skipped_note else ""),
-        fix=" ".join(p for p in fix_parts if p),
+        status=WARN if fixes else OK,
+        message=f"{store_label} and {counted(extras, '.rebrew/ file')} go into a backup."
+        f"{receipt_note}{left_out_note}",
+        fix=" ".join(fixes),
     )

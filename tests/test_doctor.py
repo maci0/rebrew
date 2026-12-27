@@ -1133,8 +1133,7 @@ class TestBackupReadiness:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path, binary=str(outside)))
         assert result.status == WARN, result.message
-        assert "not carried" in result.message
-        assert "rides in" not in result.message
+        assert f"Not in the backup: target binary {outside}" in result.message
 
     def test_absolute_binsync_dir_warns_not_carried(self, tmp_path: Path) -> None:
         state = tmp_path / "absstate"
@@ -1142,8 +1141,7 @@ class TestBackupReadiness:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path, binsync_state_dir=str(state)))
         assert result.status == WARN, result.message
-        assert "BinSync" in result.message
-        assert "not carried" in result.message
+        assert f"Not in the backup: BinSync state {state}" in result.message
 
     def test_absolute_ga_output_dir_named_as_ga_not_binsync(self, tmp_path: Path) -> None:
         # An absolute [project].output_dir puts ga_runs checkpoints
@@ -1162,8 +1160,7 @@ class TestBackupReadiness:
 
         result = check_backup_readiness(load_config(tmp_path))
         assert result.status == WARN, result.message
-        assert "GA output dir" in result.message, result.message
-        assert "not carried by the backup bundle" in result.message
+        assert "Not in the backup: GA output dir" in result.message
 
     def test_parent_relative_ga_output_dir_resolves_against_the_root(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1187,8 +1184,7 @@ class TestBackupReadiness:
         from rebrew.config import load_config
 
         result = check_backup_readiness(load_config(root))
-        assert "GA output dir" in result.message, result.message
-        assert "not carried by the backup bundle" in result.message
+        assert "Not in the backup: GA output dir" in result.message
 
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1196,7 +1192,7 @@ class TestBackupReadiness:
         # Stores exist but no backup was ever recorded: readiness must
         # not pass on coverage alone (the silent-stale-backup gap).
         assert result.status == WARN, result.message
-        assert "No recorded backup" in result.message
+        assert "No backup is recorded." in result.message
 
     def test_no_stores_warns(self, tmp_path: Path) -> None:
         result = check_backup_readiness(self._cfg(tmp_path))
@@ -1215,8 +1211,7 @@ class TestBackupReadiness:
         result = check_backup_readiness(self._cfg(tmp_path, "pgsql", binary=str(outside)))
         assert result.status == WARN, result.message
         assert "pg_dump" in result.fix
-        assert "not carried" in result.message
-        assert "elsewhere.exe" in result.message
+        assert f"Not in the backup: target binary {outside}" in result.message
 
     def test_pgsql_snapshot_count_includes_rotated_copies(self, tmp_path: Path) -> None:
         snap = tmp_path / ".rebrew" / "pgsql-before-transfer"
@@ -1246,12 +1241,11 @@ class TestBackupReadiness:
             record.write_text(json.dumps({"dirs": [str(outside.resolve())]}), encoding="utf-8")
             result = check_backup_readiness(self._cfg(tmp_path))
             assert result.status == WARN, result.message
-            assert "Coverage export dir" in result.message
-            assert str(outside.resolve()) in result.message
+            assert f"coverage export dir {outside.resolve()}" in result.message
             # A stale record for a deleted directory names nothing.
             outside.rmdir()
             result = check_backup_readiness(self._cfg(tmp_path))
-            assert "Coverage export dir" not in result.message, result.message
+            assert "coverage export dir" not in result.message, result.message
         finally:
             if outside.exists():
                 outside.rmdir()
@@ -1269,10 +1263,10 @@ class TestBackupReadiness:
         cfg = self._cfg(tmp_path, binsync_state_dir="binsync_state")
         result = check_backup_readiness(cfg)
         # No backup receipt exists yet, so readiness warns on the
-        # missing evidence even though BinSync rides in the bundle.
+        # missing evidence even though the bundle has the BinSync state.
         assert result.status == WARN, result.message
-        assert "BinSync" in result.message
-        assert "No recorded backup" in result.message
+        assert "BinSync" not in result.message
+        assert "No backup is recorded." in result.message
 
     def test_absolute_binary_warns_bundle_skips_it(self, tmp_path: Path) -> None:
         # An absolute-path target binary is skipped by the bundle
@@ -1284,7 +1278,7 @@ class TestBackupReadiness:
         cfg.target_binary = outside
         result = check_backup_readiness(cfg)
         assert result.status == WARN, result.message
-        assert "skips it" in result.message
+        assert f"target binary {outside}" in result.message.partition("Not in the backup: ")[2]
         assert "separately" in result.fix
 
     def test_absolute_binsync_warns_bundle_skips_it(self, tmp_path: Path) -> None:
@@ -1295,13 +1289,13 @@ class TestBackupReadiness:
         cfg.binsync_state_dir = str(binsync)
         result = check_backup_readiness(cfg)
         assert result.status == WARN, result.message
-        assert "skips it" in result.message
+        assert f"BinSync state {binsync}" in result.message.partition("Not in the backup: ")[2]
 
     def test_in_tree_binary_still_rides_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         (tmp_path / "game.exe").write_bytes(b"MZ")
         result = check_backup_readiness(self._cfg(tmp_path))
-        assert "rides in" in result.message
+        assert "target binary" not in result.message
 
     def test_receipt_for_other_backend_warns(self, tmp_path: Path) -> None:
         # A fresh receipt for another backend (e.g. a pre-migration TOML
@@ -1338,8 +1332,7 @@ class TestBackupReadiness:
         )
         result = check_backup_readiness(self._cfg(tmp_path))
         assert result.status == WARN, result.message
-        assert "Source tree src is not carried" in result.message, result.message
-        assert "bundle alone does not recover" in result.message
+        assert "Not in the backup: source tree src." in result.message
 
     def test_recent_receipt_restores_pass(self, tmp_path: Path) -> None:
         import json
