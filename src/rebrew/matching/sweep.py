@@ -633,7 +633,7 @@ def run_single_flag_sweep(
         table.add_column("Flags")
         for score, flags_str in results[:10]:
             # Floor like JSON: nearest would print an inexact 0.09997 as 0.10.
-            score_text = f"{floor_places(score, 2):.2f}" if math.isfinite(score) else "n/a"
+            score_text = f"{floor_places(score, 2):,.2f}" if math.isfinite(score) else "n/a"
             table.add_row(score_text, untrusted_ident(flags_str) or "(none)")
         if results:
             console.print(table)
