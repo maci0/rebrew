@@ -454,10 +454,15 @@ def _collect_flirt(
 def _collect_library(
     cfg: Any, *, include_unknown_architecture: bool = False
 ) -> list[dict[str, Any]]:
-    """Library-glue view: which VAs are library functions (identify-library)."""
+    """Library-glue view: which VAs are library functions (identify-library).
+
+    It reads the signature files :func:`_collect_flirt` read, which named those it left out.
+    """
     from rebrew.library.identify import collect_candidates
 
-    candidates = collect_candidates(cfg, include_unknown_architecture=include_unknown_architecture)
+    candidates = collect_candidates(
+        cfg, include_unknown_architecture=include_unknown_architecture, quiet=True
+    )
     return [candidate.as_dict() for candidate in candidates]
 
 
