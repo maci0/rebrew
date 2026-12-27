@@ -3428,7 +3428,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11733), ("br", 10435), ("gzip", None)],
+        [("zstd", 11731), ("br", 10424), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

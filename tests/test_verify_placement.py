@@ -441,8 +441,7 @@ class TestVerifyPlacement:
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 1
         assert result.stdout == ""
-        assert "correct-VA: 1" in result.stderr
-        assert "misplaced: 1" in result.output
+        assert ": 1 at the reference address, 1 at another" in result.stderr
         assert "sym_b" in result.output
         assert "exp 0x00003020" in result.output
         assert "our 0x00003018" in result.output

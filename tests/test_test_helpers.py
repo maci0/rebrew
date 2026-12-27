@@ -735,7 +735,7 @@ class TestFixSize:
             ],
         )
         assert result.exit_code == 0, result.output
-        assert "would fix SIZE 9 → 12" in result.output
+        assert "Dry run: would change SIZE of 0x00001000 from 9 to 12" in result.output
         from rebrew.metadata.functions import get_entry
 
         assert "size" not in get_entry(tmp_path, 0x1000, "X")

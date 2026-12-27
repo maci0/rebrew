@@ -87,10 +87,10 @@ DISPLAY_STATUSES: tuple[str, ...] = (*MATCHED_STATUSES, "PROVEN", "NEAR_MATCHING
 #: wrote it.
 STATUS_SUMMARIES: dict[str, str] = {
     "EXACT": "Compiled bytes match the target exactly.",
-    "RELOC": "Compiled bytes match after relocation masking.",
-    "PROVEN": "Proven semantically equal; the bytes still differ.",
-    "NEAR_MATCHING": "Same length as the target, but the bytes still differ.",
-    "STUB": "A placeholder: the function is not written yet.",
+    "RELOC": "Same instructions, addresses not compared.",
+    "PROVEN": "A symbolic proof shows equivalence within its assumptions; the bytes differ.",
+    "NEAR_MATCHING": "Same length as the target; the bytes differ.",
+    "STUB": "Not implemented yet.",
     "UNKNOWN": "In the catalog, but no source file exists yet.",
     "SKIP": "Parked on purpose; not expected to match.",
     "SIZE_MISMATCH": "The source compiles to a different length than the target.",

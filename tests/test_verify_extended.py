@@ -978,7 +978,7 @@ class TestVerifyCli:
         self._patch_flow(monkeypatch, cfg, passed=0)
         result = CliRunner().invoke(app, ["--data", "--raw-link", "--built", str(built_path)])
         assert result.exit_code == EXIT_MISMATCH, result.output
-        assert "data: 1 matched, 1 mismatched, 0 missing (2 of 3 symbols compared)" in result.output
+        assert "Data: 1 matched, 1 mismatched, 0 missing (2 of 3 symbols compared)" in result.output
         assert "66.6% of symbols compared" in result.output
 
     @pytest.mark.parametrize("acknowledgement", ["flag", "configured", "none"])
@@ -3379,7 +3379,7 @@ class TestLibraryAttributedPasses:
                 2,
                 2,
                 "262 of 262 functions passed",
-                "Functions: 260/260 passed; compiled libraries: 2/2 passed",
+                "Functions: 260 of 260 passed\n  Compiled libraries: 2 of 2 passed",
             ),
             (
                 281,
@@ -3387,7 +3387,7 @@ class TestLibraryAttributedPasses:
                 18,
                 18,
                 "277 of 281 functions passed, 4 failed",
-                "Functions: 259/263 passed, 4 failed; compiled libraries: 18/18 passed",
+                "Functions: 259 of 263 passed, 4 failed\n  Compiled libraries: 18 of 18 passed",
             ),
             (
                 262,
@@ -3395,7 +3395,7 @@ class TestLibraryAttributedPasses:
                 2,
                 1,
                 "261 of 262 functions passed, 1 failed",
-                "Functions: 260/260 passed; compiled libraries: 1/2 passed, 1 failed",
+                "Functions: 260 of 260 passed\n  Compiled libraries: 1 of 2 passed, 1 failed",
             ),
             (
                 262,
@@ -3403,7 +3403,7 @@ class TestLibraryAttributedPasses:
                 2,
                 1,
                 "259 of 262 functions passed, 3 failed",
-                "Functions: 258/260 passed, 2 failed; compiled libraries: 1/2 passed, 1 failed",
+                "Functions: 258 of 260 passed, 2 failed\n  Compiled libraries: 1 of 2 passed, 1 failed",
             ),
             (
                 2,
@@ -3411,7 +3411,7 @@ class TestLibraryAttributedPasses:
                 2,
                 2,
                 "2 of 2 functions passed",
-                "Functions: 0/0 passed; compiled libraries: 2/2 passed",
+                "Functions: 0 of 0 passed\n  Compiled libraries: 2 of 2 passed",
             ),
             (260, 260, 0, 0, "260 of 260 functions passed", None),
         ],
@@ -3456,7 +3456,7 @@ class TestLibraryAttributedPasses:
         assert f"\n{headline}\n" in out
         if breakdown is None:
             assert "Game:" not in out
-            assert "compiled libraries:" not in out
+            assert "Compiled libraries:" not in out
         else:
             assert breakdown in out
 

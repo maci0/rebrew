@@ -294,7 +294,7 @@ class TestApplyOrPreviewStatus:
         # A genuine promotion is still previewed.
         _apply_or_preview_status([(promotable, "EXACT", 0)], object(), dry_run=True)
         out = capsys.readouterr()
-        assert "would update STATUS → EXACT for 0x10003000 (game)" in out.err
+        assert "Dry run: would set STATUS of 0x10003000 (game) to EXACT" in out.err
 
     def test_unknown_status_ranks_worst(self) -> None:
         """Unknown statuses default to worse than any known failure (fail

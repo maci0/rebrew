@@ -30,7 +30,7 @@ from rebrew.cli import (
     select_output_fields,
 )
 lazy from rebrew.data.layout import built_text_va
-lazy from rebrew.utils import byte_size, untrusted_ident
+lazy from rebrew.utils import byte_size, counted, untrusted_ident
 lazy from rebrew.verify.hash import expected_text_function_extents
 
 if TYPE_CHECKING:
@@ -365,8 +365,8 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"functions: {len(expected)}  found: {n_ok + n_bad}  "
-            f"correct-VA: {n_ok}  misplaced: {n_bad}  missing: {n_missing}"
+            f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
+            f"{n_bad} at another, {n_missing} missing"
         )
         for r in shown:
             if r["status"] == "MISPLACED":
@@ -381,7 +381,7 @@ def main(
         if rounding_report is not None:
             deviations = rounding_report["deviations"]
             console.print(
-                f"extent deviations: {len(deviations)}"
+                f"{counted(len(deviations), 'extent deviation')}"
                 + (
                     f", earliest {untrusted_ident(deviations[0]['symbol'])} "
                     f"{byte_size(deviations[0]['linked_extent'])} vs padded "

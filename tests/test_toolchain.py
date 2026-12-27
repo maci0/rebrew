@@ -1643,10 +1643,10 @@ class TestSwapToolchainImage:
         def _ok_but_dangling() -> None:
             state["id"] = None
 
-        with pytest.raises(ToolchainError, match="previous image NOT restored") as excinfo:
+        with pytest.raises(ToolchainError, match="previous image not restored") as excinfo:
             swap_toolchain_image(self.TAG, _ok_but_dangling)
         assert "daemon gone" in str(excinfo.value)
-        assert "restored" not in str(excinfo.value).replace("NOT restored", "")
+        assert "restored" not in str(excinfo.value).replace("not restored", "")
 
     def test_failed_op_reports_a_failed_rollback(self, monkeypatch) -> None:
         """A restore that fails after the op raised must not be dropped."""
@@ -1664,7 +1664,7 @@ class TestSwapToolchainImage:
             state["id"] = None
             raise ToolchainError("pull died mid-way")
 
-        with pytest.raises(ToolchainError, match="previous image NOT restored") as excinfo:
+        with pytest.raises(ToolchainError, match="previous image not restored") as excinfo:
             swap_toolchain_image(self.TAG, _bad_pull)
         assert "pull died mid-way" in str(excinfo.value)
         assert "daemon gone" in str(excinfo.value)

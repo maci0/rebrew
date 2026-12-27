@@ -87,6 +87,7 @@ lazy from rebrew.catalog import (
     cached_function_list,
     count_inventory,
     scan_reversed_dir,
+    scan_summary,
 )
 lazy from rebrew.compiler.cache import include_closure_cache
 lazy from rebrew.compiler.compile import (
@@ -1498,17 +1499,17 @@ def main(
 
             if built_symbols is not None:
                 console.print(
-                    f"placement: {data_report['exact']} exact, "
+                    f"Data placement: {data_report['exact']} exact, "
                     f"{len(data_report['displaced'])} displaced, "
                     f"{data_report['unplaced']} not in the link map"
                 )
             else:
                 console.print(
-                    "[yellow]placement unchecked:[/yellow] no link map beside the built image "
-                    "(pass --link-map); VERIFIED means the bytes at the reference VA match"
+                    "[yellow]warning:[/yellow] data placement is not checked, because the built image has no "
+                    "link map beside it. --link-map names one."
                 )
             console.print(
-                f"data: {data_report['matched']} matched, "
+                f"Data: {data_report['matched']} matched, "
                 f"{len(data_report['mismatched'])} mismatched, "
                 f"{len(data_report['missing'])} missing "
                 f"({data_report['compared']} of {data_report['total']} symbols compared)"
@@ -1611,8 +1612,8 @@ def main(
         }
         if not json_output:
             console.print(
-                f"text: {len(expected)} functions  correct-VA: {n_ok}  "
-                f"misplaced: {n_bad}  missing: {n_missing}"
+                f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
+                f"{n_bad} at another, {n_missing} missing"
             )
             for r in text_report["misplaced_list"]:
                 if r["status"] == "MISPLACED":
@@ -1645,9 +1646,9 @@ def main(
         whole_report["match"] = bool(whole_report["match"] and whole_report["layout"]["match"])
         if not json_output:
             if whole_report["match"]:
-                console.print("[green]whole-binary: match[/green]")
+                console.print("[green]The whole binary is identical.[/green]")
             else:
-                console.print("[red]whole-binary: drift[/red]")
+                console.print("[red]The whole binary differs.[/red]")
                 for err in whole_report["errors"]:
                     console.print(f"  [red]error[/red]: {untrusted_ident(err)}")
                 for area in (
@@ -1815,7 +1816,7 @@ def _promote_linked(
         report["raw_link_status_suppressed"] = True
     if not json_output:
         console.print(
-            f"linked: {report['identical']} of {report['candidates']} RELOC functions have "
+            f"Linked image: {report['identical']} of {report['candidates']} RELOC functions have "
             f"identical bytes in {untrusted_ident(report['image'])}; "
             f"{report['promoted']} promoted to EXACT"
         )
@@ -2756,7 +2757,7 @@ def scope_entries(
             scope = (
                 f"--skip-libraries excluded {counted(library_excluded, 'function')}"
                 if skip_libraries and library_excluded
-                else f"scoped to {counted(len(unique_entries), 'function')}"
+                else f"Limited to {counted(len(unique_entries), 'function')}"
             )
             console.print(f"[dim]{scope}[/dim]")
     total = len(unique_entries)
@@ -3122,7 +3123,7 @@ def _prepare_entries(
 ]:
     reversed_dir = cfg.reversed_dir
 
-    console.print(f"Scanning {untrusted_ident(reversed_dir)}...")
+    console.print(f"Scanning {untrusted_ident(reversed_dir)}", style="dim")
     # Verify measures similarity itself; the stored-score check is unused here.
     entries = scan_reversed_dir(
         reversed_dir,
@@ -3138,8 +3139,7 @@ def _prepare_entries(
     unique_vas = {e.va for e in entries}
     inventory_count, thunk_count = count_inventory(registry)
     console.print(
-        f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-        f"inventory: {inventory_count} functions (thunks: {thunk_count})"
+        scan_summary(len(entries), len(unique_vas), inventory_count, thunk_count), style="dim"
     )
 
     if not cfg.target_binary.exists():
@@ -3889,8 +3889,8 @@ def _apply_or_preview_status(
             if not should_promote_status(getattr(entry, "status", ""), status):
                 continue
             console.print(
-                f"[dim]would update STATUS → {untrusted_ident(status)} for "
-                f"0x{entry.va:x} ({untrusted_ident(module)})[/dim]"
+                f"Dry run: would set STATUS of 0x{entry.va:08x} ({untrusted_ident(module)}) "
+                f"to {untrusted_ident(status)}"
             )
         return
     apply_status_updates(deferred_fixes, cfg)
@@ -4225,13 +4225,13 @@ def _print_results(
         game_failed = failed - library_failed
         result_text.append("\n  Functions: ")
         result_text.append(
-            f"{passed - library_passed}/{total - library_total} passed",
+            f"{passed - library_passed} of {total - library_total} passed",
         )
         if game_failed:
             result_text.append(f", {game_failed} failed", style="red")
-        result_text.append("; compiled libraries: ")
+        result_text.append("\n  Compiled libraries: ")
         result_text.append(
-            f"{library_passed}/{library_total} passed",
+            f"{library_passed} of {library_total} passed",
         )
         if library_failed:
             result_text.append(f", {library_failed} failed", style="red")

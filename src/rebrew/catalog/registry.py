@@ -13,7 +13,7 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig, arch_byte_order, arch_pointer_size
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import counted, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +348,14 @@ def build_function_registry(
             entry["detected_by"].append("exports")
 
     return registry
+
+
+def scan_summary(annotations: int, addresses: int, inventory: int, thunks: int) -> str:
+    """What a scan found, on one line: annotations in the source, functions in the inventory."""
+    shared = f" at {counted(addresses, 'address')}" if addresses != annotations else ""
+    listed = f"{counted(inventory, 'function')} in the inventory"
+    imports = f", {counted(thunks, 'import thunk')} among them" if thunks else ""
+    return f"{counted(annotations, 'annotation')}{shared}, {listed}{imports}"
 
 
 def count_inventory(registry: dict[int, RegistryEntry]) -> tuple[int, int]:

@@ -300,14 +300,14 @@ class TestReportCli:
     def test_cli_invocation_with_temp_cwd(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """CliRunner invocation from a temp cwd prints the out dir and page list."""
+        """CliRunner invocation from a temp cwd prints the page count, the directory and the page to open."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(app, [])
         assert result.exit_code == 0, result.output
-        assert "Report written to" in result.output
-        assert "index.html" in result.output
-        assert "graph.html" in result.output
+        output = " ".join(result.output.split())
+        assert "Wrote 4 pages to " in output
+        assert "Open " in output and output.endswith("index.html")
 
     def test_json_output_shape(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--json prints {out, pages, summary} with totals from the status report."""
@@ -711,7 +711,7 @@ class TestReportPayloadShape:
         # page carries the key that explains it.
         assert index.count("class='legend'") == 1
         assert page2.count("class='legend'") == 1
-        assert "A placeholder: the function is not written yet." in page2
+        assert "Not implemented yet." in page2
         # A reader landing on page 2 from a link gets the same count intro
         # as page 1, not just the pager line.
         assert "reversed functions." in page2

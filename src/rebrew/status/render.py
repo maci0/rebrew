@@ -429,7 +429,7 @@ def render_terminal(report: StatusReport) -> None:
     if report.embedded_data_bytes:
         summary_texts.append(
             Text(
-                f"Embedded data  {report.embedded_data_matched_bytes:,}/{byte_size(report.embedded_data_bytes)}"
+                f"Embedded data  {report.embedded_data_matched_bytes:,} of {byte_size(report.embedded_data_bytes)}"
                 " match at their raw-link addresses"
             )
         )
@@ -557,7 +557,7 @@ def render_terminal(report: StatusReport) -> None:
         rows.append(Text(library_line, style=STATUS_COLORS["LIBRARY"]))
     if status_table.row_count:
         if byte_percentages:
-            status_table.caption = "EXACT and RELOC are both byte matches."
+            status_table.caption = "RELOC: same instructions, addresses not compared."
         rows.extend([Text(""), status_table])
     rendered_data_block = data_block(report)
     if rendered_data_block:

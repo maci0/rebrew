@@ -100,12 +100,14 @@ lazy from rebrew.utils import (
     atomic_write_text,
     available_cpus,
     context_thread_pool,
+    counted,
     floor_pct,
     html_safe_text,
     parse_int_literal,
     rel_display_path,
     truncate_text,
     try_parse_int,
+    untrusted_ident,
 )
 
 # ---------------------------------------------------------------------------
@@ -2656,9 +2658,9 @@ def main(
         if json_output:
             json_print(result)
             return
-        console.print(f"[bold]decomp.dev report written to:[/bold] {result['out']}")
+        console.print(f"Wrote the decomp.dev report to {result['out']}")
         console.print(
-            f"  [dim]{result['matched_functions']}/{result['total_functions']} functions "
+            f"  [dim]{result['matched_functions']} of {result['total_functions']} functions "
             f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
             f"{result['total_code']} code bytes)[/dim]"
         )
@@ -2678,10 +2680,8 @@ def main(
         json_print(result)
         return
 
-    console.print(f"[bold]Report written to:[/bold] {output}")
-    console.print("  [dim]Open index.html to start.[/dim]")
-    for page in result["pages"]:
-        console.print(f"  [dim]{page}[/dim]")
+    console.print(f"Wrote {counted(len(result['pages']), 'page')} to {untrusted_ident(output)}")
+    console.print(f"Open {untrusted_ident(Path(output) / 'index.html')}")
 
 
 def main_entry() -> None:

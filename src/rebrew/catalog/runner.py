@@ -82,10 +82,25 @@ def run_catalog(
         console.print(
             f"{progress.matched_functions:,} of {counted(progress.total_functions, 'function')} matched"
         )
-        for st in sorted(progress.status_counts):
-            console.print(f"  {untrusted_ident(st)}: {progress.status_counts[st]}")
-        console.print(f"Library functions: {progress.library_identified:,}")
-        from rebrew.present import ratio_bar
+        from rebrew.present import count_column, ratio_bar
+        from rebrew.status_style import STATUS_COLORS, STATUS_LEGEND_ORDER
+        from rebrew.utils import TerminalTable
+
+        table = TerminalTable()
+        table.add_column("Status", no_wrap=True)
+        count_column(table, "Functions", width=9)
+        rank = {status: index for index, status in enumerate(STATUS_LEGEND_ORDER)}
+        for st in sorted(progress.status_counts, key=lambda s: (rank.get(s, len(rank)), s)):
+            color = STATUS_COLORS.get(st, "none")
+            table.add_row(
+                f"[{color}]{untrusted_ident(st)}[/{color}]", f"{progress.status_counts[st]:,}"
+            )
+        if table.row_count:
+            console.print()
+            console.print(table)
+            console.print()
+        if progress.library_identified:
+            console.print(f"{counted(progress.library_identified, 'library function')} identified")
 
         if progress.total_text_bytes > 0:
             # Same figure and words as `rebrew status`. Identified counts every
@@ -111,7 +126,8 @@ def run_catalog(
 
         console.print()
         console.print(
-            f"Function list: {counted(inventory_count, 'function')}, {counted(thunk_count, 'IAT thunk')}"
+            f"Function list: {counted(inventory_count, 'function')}"
+            + (f", {counted(thunk_count, 'IAT thunk')}" if thunk_count else "")
         )
 
     if export_ghidra_labels:

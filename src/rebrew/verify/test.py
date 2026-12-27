@@ -1061,16 +1061,16 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     if cmp.matched:
         if cmp.status == "EXACT" and relocs:
             detail = (
-                f" in the raw link ({counted(len(relocs), 'relocation')} resolved, "
-                "the object alone is RELOC)"
+                f" in the raw link, {counted(len(relocs), 'relocation')} resolved; "
+                "the object alone is RELOC"
             )
         elif relocs:
-            detail = f" ({counted(len(relocs), 'relocation')})"
+            detail = f", {counted(len(relocs), 'relocation')}"
         else:
             detail = ""
         word = "RELOC" if relocs and cmp.status != "EXACT" else "EXACT"
         console.print(
-            f"[{STATUS_COLORS[word]}]{word}[/{STATUS_COLORS[word]}]: {total}/{total} bytes{detail}"
+            f"[{STATUS_COLORS[word]}]{word}[/{STATUS_COLORS[word]}]: {total:,} of {total:,} bytes{detail}"
         )
         return
 
@@ -1087,7 +1087,7 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             f"and the compiled function has {byte_size(obj_len)}"
         )
     console.print(
-        f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: {match_count}/{total} bytes{size_hint}"
+        f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: {match_count:,} of {total:,} bytes{size_hint}"
     )
     if not obj_bytes:
         if cmp.message:
@@ -1579,7 +1579,7 @@ def _lint_preamble(
             for e in eval_errs:
                 console.print(f"[bold red]LINT ERROR:[/bold red] {untrusted_ident(e)}")
             for w in eval_warns:
-                console.print(f"[bold yellow]LINT WARNING:[/bold yellow] {untrusted_ident(w)}")
+                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(w)}")
     return lint_annos, name_to_va
 
 
@@ -1723,7 +1723,9 @@ def _run_test_impl(
         # caller or the metadata supplied.
         size_val = _inventory_size(cfg, va_str, json_output)
         if size_val is not None and not json_output:
-            console.print(f"[dim]no SIZE given: using inventory SIZE {size_val} for {va_str}[/dim]")
+            console.print(
+                f"[dim]{va_str} has no SIZE. The function list says {byte_size(size_val)}.[/dim]"
+            )
     section_va: int | None = None
     if target_bin:
         no_promote = True
@@ -1885,8 +1887,8 @@ def _run_test_impl(
         # The final SIZE/STATUS path persists this corrected size once.
         if (dry_run or no_promote) and not json_output:
             console.print(
-                f"[dim]would fix SIZE {size_val or 0} → {new_size} for "
-                f"0x{section_va:x} ({'--dry-run' if dry_run else '--no-promote'})[/dim]"
+                f"{'Dry run' if dry_run else '--no-promote'}: would change SIZE of 0x{section_va:08x} "
+                f"from {size_val or 0} to {new_size}"
             )
         total = new_size
         match_count = new_size
@@ -2146,8 +2148,8 @@ def _run_test_impl(
             # itself already ran — it is read-only). Matches verify --dry-run.
             if not json_output:
                 console.print(
-                    f"[dim]would update STATUS → {untrusted_ident(new_status)} for "
-                    f"0x{va_int_for_promote:x} ({untrusted_ident(anno_module)})[/dim]"
+                    f"Dry run: would set STATUS of 0x{va_int_for_promote:08x} "
+                    f"({untrusted_ident(anno_module)}) to {untrusted_ident(new_status)}"
                 )
         else:
             clear = clears_blocker(new_status, Path(source))
@@ -2713,11 +2715,12 @@ def _test_multi(
                 if relocs and new_status == "RELOC":
                     console.print(
                         f"[{STATUS_COLORS['RELOC']}]RELOC[/] {untrusted_ident(sym)}: "
-                        f"{total}/{byte_size(total)} ({len(relocs)} relocs)"
+                        f"{total:,} of {total:,} bytes, {counted(len(relocs), 'relocation')}"
                     )
                 else:
                     console.print(
-                        f"[bold green]EXACT[/bold green] {untrusted_ident(sym)}: {total}/{byte_size(total)}"
+                        f"[{STATUS_COLORS['EXACT']}]EXACT[/] {untrusted_ident(sym)}: "
+                        f"{total:,} of {total:,} bytes"
                     )
             else:
                 color = STATUS_COLORS.get(new_status, "red")
@@ -2729,7 +2732,7 @@ def _test_multi(
                     color = "bold yellow"
                 console.print(
                     f"[{color}]{untrusted_ident(new_status)}[/{color}] "
-                    f"{untrusted_ident(sym)}: {match_count}/{byte_size(total)}"
+                    f"{untrusted_ident(sym)}: {match_count:,} of {total:,} bytes"
                 )
 
             # Keep an unclassified status empty so the policy reserves the
@@ -2784,8 +2787,8 @@ def _test_multi(
                     # --dry-run must not write: preview (compile already ran).
                     if not json_output:
                         console.print(
-                            f"[dim]  would update STATUS → {untrusted_ident(new_status)} for "
-                            f"0x{ann.va:x} ({untrusted_ident(ann.module)})[/dim]"
+                            f"  Dry run: would set STATUS of 0x{ann.va:08x} "
+                            f"({untrusted_ident(ann.module)}) to {untrusted_ident(new_status)}"
                         )
                 else:
                     clear = clears_blocker(new_status, Path(source))
@@ -2826,7 +2829,9 @@ def _test_multi(
         for status_index, promotion_status, promotion_module, promotion_va in status_promotions:
             if status_outcomes[status_index]:
                 if not json_output:
-                    console.print(f"[dim]  STATUS → {untrusted_ident(promotion_status)}[/dim]")
+                    console.print(
+                        f"  STATUS of 0x{promotion_va:08x} set to {untrusted_ident(promotion_status)}"
+                    )
             else:
                 # Same refusal rule as the single-file path: a cache entry the
                 # store refused would outrank the metadata STATUS it never accepted.

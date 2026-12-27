@@ -35,7 +35,7 @@ from rebrew.cli import (
 lazy from rebrew.data.layout import built_data_va, built_data_vas_from_map
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.utils import numpy_module
+lazy from rebrew.utils import counted, numpy_module
 lazy from rebrew.verify.operand_report import operand_report
 
 _EPILOG = (
@@ -311,7 +311,8 @@ def main(
         )
     else:
         console.print(
-            f"symbols: {len(here)}  toml-matched: {good + bad}  correct-VA: {good}  misplaced: {bad}"
+            f"{counted(len(here), 'symbol')}, {good + bad} in the metadata: {good} at the reference "
+            f"address, {bad} at another"
         )
         for sym, exp, act in shown:
             console.print(
@@ -331,7 +332,7 @@ def main(
             for stats in drifted[:limit]:
                 console.print(
                     f"    {untrusted_ident(Path(stats['object']).name):32} "
-                    f"{stats['misplaced']}/{stats['symbols']} misplaced  "
+                    f"{stats['misplaced']} of {stats['symbols']} misplaced  "
                     f"mean delta {stats['mean_delta']:+.2f} B"
                 )
     if bad:
@@ -362,9 +363,9 @@ def _check_operands(
         )
     else:
         console.print(
-            f"functions: {report['functions']}  operands: {report['operands']}  "
-            f"variables: {report['variables']}  findings: {total}  "
-            f"accepted: {len(report['accepted'])}"
+            f"{counted(report['functions'], 'function')}, {counted(report['operands'], 'operand')}, "
+            f"{counted(report['variables'], 'variable')}: {counted(total, 'finding')}, "
+            f"{len(report['accepted'])} accepted"
         )
         for reason, count in report["skipped"].items():
             console.print(f"  [dim]skipped {count}: {reason}[/dim]")

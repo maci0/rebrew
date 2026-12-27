@@ -1825,7 +1825,7 @@ class TestRenderTerminal:
         assert ".text %" not in out
         assert "Count %" not in out
         assert "76.8%" not in out
-        assert "EXACT and RELOC are both byte matches" in out
+        assert "RELOC: same instructions, addresses not compared." in out
         library = next(
             line for line in out.splitlines() if line.replace("│", "").split()[:1] == ["LIBRARY"]
         )

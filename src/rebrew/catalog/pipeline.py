@@ -18,7 +18,7 @@ lazy from rebrew.catalog.loaders import (
     scan_reversed_dir,
     trusted_function_list,
 )
-lazy from rebrew.catalog.registry import build_function_registry, count_inventory
+lazy from rebrew.catalog.registry import build_function_registry, count_inventory, scan_summary
 lazy from rebrew.config import inventory_path_for
 lazy from rebrew.utils import console
 lazy from rebrew.workspace.status import TrustedCoverage
@@ -107,8 +107,7 @@ def build_catalog_data(
         inventory_count, thunk_count = count_inventory(registry)
         if progress:
             console.print(
-                f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-                f"inventory: {inventory_count} functions (thunks: {thunk_count})",
+                scan_summary(len(entries), len(unique_vas), inventory_count, thunk_count),
                 style="dim",
             )
         data = (

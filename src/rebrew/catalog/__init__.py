@@ -23,6 +23,7 @@ lazy from rebrew.catalog.registry import (
     count_inventory,
     is_jump_table,
     lookup_registry_entry,
+    scan_summary,
 )
 
 __all__ = [
@@ -43,4 +44,5 @@ __all__ = [
     "lookup_registry_entry",
     "parse_rizin_afl",
     "scan_reversed_dir",
+    "scan_summary",
 ]

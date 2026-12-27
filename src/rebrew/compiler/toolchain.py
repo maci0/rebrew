@@ -681,12 +681,14 @@ def unknown_toolchain(name: str, known: Iterable[str] | None = None) -> str:
     import difflib
 
     names = sorted(TOOLCHAINS if known is None else known)
-    close = difflib.get_close_matches(name, names, n=5, cutoff=0.5)
-    nearest = f" Closest: {', '.join(close)}." if close else ""
-    return (
-        f"unknown toolchain {name!r}.{nearest} "
-        f"'rebrew toolchain list' prints all {len(names):,} names."
+    # Compare families first: "nope-1.0" and "delphi-1.0" share only the version.
+    families = {known_name.partition("-")[0] for known_name in names}
+    family = difflib.get_close_matches(name.partition("-")[0], families, n=1, cutoff=0.7)
+    close = difflib.get_close_matches(
+        name, [n for n in names if n.partition("-")[0] in family], n=3, cutoff=0.5
     )
+    nearest = f" Closest: {', '.join(close)}." if close else ""
+    return f"unknown toolchain {name!r}.{nearest} Run 'rebrew toolchain list' to see all."
 
 
 def get_toolchain(name: str) -> ToolchainSpec:
@@ -1593,7 +1595,7 @@ def _restore_image(tag: str, backup: str) -> str:
         return f"; rollback status indeterminate{detail}; could not verify tag ({exc})"
     if restored:
         return f"; previous image restored{detail}"
-    return f"; previous image NOT restored{detail}; retag {backup} manually"
+    return f"; previous image not restored{detail}; retag {backup} manually"
 
 
 #: Per-tag thread locks pairing with the swap ``flock``. Two concurrent
