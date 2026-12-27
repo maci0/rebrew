@@ -354,7 +354,7 @@ def scan_summary(annotations: int, addresses: int, inventory: int, thunks: int) 
     """What a scan found, on one line: annotations in the source, functions in the inventory."""
     shared = f" at {counted(addresses, 'address')}" if addresses != annotations else ""
     listed = f"{counted(inventory, 'function')} in the inventory"
-    imports = f", {counted(thunks, 'import thunk')} among them" if thunks else ""
+    imports = f", {counted(thunks, 'IAT thunk')} among them" if thunks else ""
     return f"{counted(annotations, 'annotation')}{shared}, {listed}{imports}"
 
 

@@ -20,7 +20,7 @@ lazy from rebrew.catalog.loaders import (
 )
 lazy from rebrew.catalog.registry import build_function_registry, count_inventory, scan_summary
 lazy from rebrew.config import inventory_path_for
-lazy from rebrew.utils import console
+lazy from rebrew.utils import console, untrusted_ident
 lazy from rebrew.workspace.status import TrustedCoverage
 
 
@@ -46,7 +46,7 @@ def build_catalog_data(
     inventory_path = inventory_path_for(reversed_dir, cfg)
 
     if progress:
-        console.print(f"Scanning {reversed_dir}...", style="dim")
+        console.print(f"Scanning {untrusted_ident(reversed_dir)}", style="dim")
     entries = (
         scan_reversed_dir(
             reversed_dir,

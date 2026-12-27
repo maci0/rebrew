@@ -563,7 +563,7 @@ def _score_text(best_score: float) -> str:
     if best_score == COMPILE_FAILED_SCORE:
         return "no candidate compiled"
     if best_score == TOO_SMALL_SCORE:
-        return "every candidate is less than half of the target's size"
+        return "no candidate has half of the target's size"
     return f"best score {floor_places(best_score, 2):,.2f} (a match is 0 or less)"
 
 

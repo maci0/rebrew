@@ -985,8 +985,8 @@ def main(
         return
     console.print(
         f"{counted(len(initial), 'cluster')} before, {len(final):,} after "
-        f"{counted(len(moves), 'move')}, {counted(best, 'matched byte')}, "
-        f"{counted(compiles, 'compile')}"
+        f"{counted(len(moves), 'move')} and {counted(compiles, 'compile')}. "
+        f"{counted(best, 'byte')} matched."
     )
     if budget_exhausted:
         console.print(

@@ -995,6 +995,8 @@ def data_status(
                 "meaningful_percent": percent,
             }
         )
+    elif not total:
+        console.print(f"No data rows for {untrusted_ident(cfg.target_name)} in rebrew-data.toml.")
     else:
         console.print(
             f"{untrusted_ident(cfg.target_name)}: {meaningful:,} of {total:,} meaningful ({percent:.1f}%), "

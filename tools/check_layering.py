@@ -849,6 +849,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "config",
             "formats.binary_loader",
             "formats.coff",
+            "present",
             "toolchain_detect",
             "utils",
             "wibo",

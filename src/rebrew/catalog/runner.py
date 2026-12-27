@@ -54,8 +54,6 @@ def run_catalog(
     registry = bundle["registry"]
     text_size = bundle["text_size"]
     binary_missing = bundle["binary_missing"]
-    inventory_count = bundle["counts"]["inventory"]
-    thunk_count = bundle["counts"]["thunks"]
 
     by_va: dict[int, list[SourceBinding]] = {}
     if summary or json_output:
@@ -123,12 +121,6 @@ def run_catalog(
         console.print("Every annotated function, stubs and library code included.")
         if text_size:
             console.print(ratio_bar(covered, text_size))
-
-        console.print()
-        console.print(
-            f"Function list: {counted(inventory_count, 'function')}"
-            + (f", {counted(thunk_count, 'IAT thunk')}" if thunk_count else "")
-        )
 
     if export_ghidra_labels:
         from rebrew.utils import atomic_write_text

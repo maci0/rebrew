@@ -487,7 +487,9 @@ def _print_summary(manifest: Manifest) -> None:
     )
     table = TerminalTable()
     table.add_column("Section", justify="left")
-    for col in ("VA", "Size", "Raw size", "Characteristics"):
+    # Only a PE section carries characteristics.
+    flagged = any(s["characteristics"] for s in manifest["sections"])
+    for col in ("VA", "Size", "Raw size", *(["Characteristics"] if flagged else [])):
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(
@@ -495,7 +497,7 @@ def _print_summary(manifest: Manifest) -> None:
             f"0x{s['va']:08x}",
             byte_size(s["virtual_size"]),
             byte_size(s["raw_size"]),
-            f"0x{s['characteristics']:08x}" if s["characteristics"] else "-",
+            *([f"0x{s['characteristics']:08x}"] if flagged else []),
         )
     console.print(table)
     hist = align["histogram"]

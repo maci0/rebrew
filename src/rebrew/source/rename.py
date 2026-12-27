@@ -447,8 +447,9 @@ def _report(
         for edit in change.edits:
             console.print(f"  {shown}:{edit.line}:{edit.column} [dim]{edit.role}[/dim]")
     for row in plan.rows:
-        fields = ", ".join(f"{k} {row.old.get(k, '')!s} → {v!s}" for k, v in row.new.items())
-        console.print(f"  {row.store} row {row.module}.0x{row.va:08x}: {fields}")
+        console.print(f"  {row.store} row {row.module}.0x{row.va:08x}")
+        for key, value in row.new.items():
+            console.print(f"    {key}: {row.old.get(key, '')!s} → {value!s}")
     if plan.move is not None:
         console.print(
             f"  move {rel_display_path(plan.move[0], root)} → {rel_display_path(plan.move[1], root)}"
@@ -468,7 +469,7 @@ def _report(
     if plan.input_hashes:
         console.print(f"  input digest: {plan.input_digest}")
     if dry_run:
-        console.print(f"Dry run: would update {counted(updated, 'file')}")
+        console.print(f"{counted(updated, 'file')} would change")
     else:
         console.print(f"Updated {counted(updated, 'file')}")
 

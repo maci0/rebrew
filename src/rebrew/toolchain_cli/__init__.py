@@ -41,6 +41,7 @@ lazy from rebrew.compiler.toolchain import (
     list_toolchains,
     pull_toolchain,
 )
+lazy from rebrew.present import field_list
 lazy from rebrew.toolchain_cli import smoke, updates, vendor
 lazy from rebrew.toolchain_cli.smoke import (
     docker_build as docker_build,
@@ -153,20 +154,27 @@ def list_cmd(
         columns += ["Compiler", "Flags", "Object"]
     if show_origin:
         columns.append("Origin")
-    columns.append("Withdrawn")
+    # The shared prefix would push the image off a row of 80 columns.
+    prefix = "rebrew/" if console.is_terminal and not verbose else ""
     for col in columns:
-        table.add_column(col)
+        table.add_column(col, ratio=1 if col == "Image" and prefix else None)
     for r in rows:
-        row = [r["name"], r["image"] or "host-only", r["runtime"]]
+        image = (r["image"] or "host-only").removeprefix(prefix)
+        row = [r["name"], image, r["runtime"]]
         if verbose:
             row += [r["binary"], r["flags_style"], r["obj_ext"]]
         if show_origin:
             row.append(r.get("origin", "packaged"))
-        row.append(r["withdrawn"] or "")
         table.add_row(*row)
     console.print(table)
+    withdrawn = [(r["name"], r["withdrawn"]) for r in rows if r["withdrawn"]]
+    if withdrawn:
+        console.print("\n[bold]Withdrawn[/bold]")
+        console.print(field_list(withdrawn))
+    if prefix:
+        console.print(f"\nEvery image name starts with {prefix}.", style="dim")
     console.print(
-        f"[dim]Container runtime: {'available' if docker_available() else 'not available'}[/dim]"
+        f"Container runtime: {'available' if docker_available() else 'not available'}", style="dim"
     )
 
 
@@ -375,43 +383,31 @@ def detect_cmd(
             f"  {untrusted_ident(info.confidence)} confidence"
             f"{', from ' + untrusted_ident(info.detected_by) if info.detected_by else ''}"
         )
-    if info.arch:
-        console.print(f"  arch:      {untrusted_ident(info.arch)}")
-    if info.msvc_version:
-        console.print(f"  msvc:      {untrusted_ident(info.msvc_version)}")
-    if info.codegen:
-        console.print(f"  codegen:   {untrusted_ident(info.codegen)}")
-    if info.suggested_profiles:
+    profiles = data["compatible_profiles"]
+    crt = f"{info.crt} ({info.crt_linkage})" if info.crt else ""
+    fields = [
+        ("Architecture", info.arch),
+        ("MSVC version", info.msvc_version),
+        ("Code generation", info.codegen),
+        ("Packer", f"{info.packer or 'unknown'}, unpack before analysis" if info.packed else ""),
+        ("Flags", " ".join(info.flags)),
+        ("CRT", crt),
+        ("CRT flags", info.base_cflags if info.crt else ""),
+        *(("" if index else "Evidence", note) for index, note in enumerate(info.evidence)),
+        ("Suggested", ", ".join(info.suggested_profiles)),
+        ("Compatible", ", ".join(profiles)),
+    ]
+    console.print(field_list((label, untrusted_text(value or "")) for label, value in fields))
+    if not profiles and info.family != "unknown":
         console.print(
-            f"  suggest:   {', '.join(untrusted_ident(p) for p in info.suggested_profiles)}"
-        )
-    if info.packed:
-        console.print(
-            f"  packed:    [yellow]{untrusted_ident(info.packer or '')}[/yellow] (unpack before analysis)"
-        )
-    if info.flags:
-        console.print(f"  flags:     {' '.join(untrusted_ident(flag) for flag in info.flags)}")
-    if info.crt:
-        console.print(
-            f"  crt:       {untrusted_ident(info.crt)} ({untrusted_ident(info.crt_linkage)})"
-        )
-        if info.base_cflags:
-            console.print(f"  cflags:    {untrusted_text(info.base_cflags)}")
-    for e in info.evidence:
-        console.print(f"  evidence:  {untrusted_text(e)}")
-    compatible_profiles = data["compatible_profiles"]
-    if compatible_profiles:
-        console.print(f"  profiles:  {', '.join(untrusted_ident(p) for p in compatible_profiles)}")
-    elif info.family != "unknown":
-        console.print(
-            "  [yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
+            "[yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
         )
     if "aligned" in data:
         if data["aligned"]:
-            console.print(f"  The project's profile {untrusted_ident(data['profile'])} fits.")
+            console.print(f"The project's profile {untrusted_ident(data['profile'])} fits.")
         else:
             console.print(
-                f"[red]  The project's profile {untrusted_ident(data['profile'])} does not fit[/red] "
+                f"[red]The project's profile {untrusted_ident(data['profile'])} does not fit[/red] "
                 f"a binary built with {untrusted_ident(info.family)}."
             )
 

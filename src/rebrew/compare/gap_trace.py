@@ -35,7 +35,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import extract_bytes
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, counted, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -647,7 +647,7 @@ def main(
             shift, following = f"{ev['gap']:+d} B", _instruction(ev)
         else:
             counts = [end - start for start, end in (ev["ref_range"], ev["obj_range"])]
-            shift = f"{counts[0]} instructions became {counts[1]}"
+            shift = f"{counted(counts[0], 'instruction')} became {counts[1]}"
             following = ""
         table.add_row(shift, _offset(ev["ref_off"]), _offset(ev["obj_off"]), following)
     if table.row_count:

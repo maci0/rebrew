@@ -2975,8 +2975,6 @@ def emit_test_batch(
                 )
         return
 
-    if not json_output:
-        console.print("[bold]Testing[/bold]")
     batch = run_batch(
         cfg,
         full=True,  # test --all has no incremental verification cache

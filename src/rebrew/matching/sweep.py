@@ -979,14 +979,16 @@ def run_single_toolchain_sweep(
     table.add_column("Toolchain")
     table.add_column("Score", justify="right")
     table.add_column("Matched bytes", justify="right")
-    table.add_column("Status")
+    exact = any(matched and count == total for _score, matched, count, total, _name in results)
+    if exact:
+        table.add_column("Status")
     silent = [profile for _score, _matched, _count, total, profile in results if not total]
     for score_val, matched, count, total, profile in results:
         if not total:
             continue
         tag = "[green]EXACT[/green]" if matched and count == total else ""
-        score_text = f"{floor_places(score_val, 2):.2f}" if math.isfinite(score_val) else "n/a"
-        table.add_row(profile, score_text, f"{count:,} of {total:,}", tag)
+        score_text = f"{floor_places(score_val, 2):,.2f}" if math.isfinite(score_val) else "n/a"
+        table.add_row(profile, score_text, f"{count:,} of {total:,}", *([tag] if exact else []))
     console.print(table)
     if silent:
         console.print(
