@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 lazy import json
 lazy import os
+lazy import re
 lazy import shutil
 lazy import subprocess
 lazy from pathlib import Path
@@ -151,6 +152,11 @@ def _iter_det_values(dets: list[dict[str, object]]) -> list[dict[str, object]]:
     return out
 
 
+def _record_text(string: str) -> str:
+    """A record's ``string`` without the type Detect It Easy starts it with ("Compiler: ")."""
+    return re.sub(r"^(?:compiler|linker)\s*:\s*", "", string, flags=re.IGNORECASE)
+
+
 def diec_version_hint(dets: list[dict[str, object]]) -> str:
     """Derive a version hint from DIE's compiler/linker version strings."""
     det_values = _iter_det_values(dets)
@@ -170,7 +176,8 @@ def diec_version_hint(dets: list[dict[str, object]]) -> str:
             return f"Borland C/C++ {ver}"
         if "GNU C" in name or "MinGW" in name:
             if ver:
-                return f"GCC {ver}".strip()
+                # The .comment string of GCC names itself: "GCC: (GNU) 13-win32".
+                return f"GCC {ver.removeprefix('GCC:').strip()}".strip()
             return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
@@ -212,7 +219,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         string = str(v.get("string") or "")
         # Detect It Easy 4.0 spells the type in lowercase ("compiler", "linker").
         if vtype == "compiler":
-            info.add(f"DIE: compiler {string or name}")
+            info.add(f"DIE: {_record_text(string) or name}")
             low = name.lower()
             if "visual c/c++" in low or "visual c++" in low:
                 info.family = "msvc"
@@ -225,7 +232,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
             elif "gnu" in low or "mingw" in low or "gcc" in low:
                 info.family = "mingw"
         elif vtype == "linker":
-            info.add(f"DIE: linker {string or name}")
+            info.add(f"DIE: linker {_record_text(string) or name}")
             low = name.lower()
             if info.family == "unknown" and "turbo linker" in low and "delphi" in low:
                 info.family = "delphi"

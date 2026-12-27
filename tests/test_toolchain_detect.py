@@ -52,6 +52,12 @@ class TestDiecVersionHint:
         dets = [{"values": [{"name": "MinGW", "version": ""}]}]
         assert diec_version_hint(dets) == "MinGW GCC"
 
+    def test_gcc_version_names_the_compiler_once(self) -> None:
+        dets = [{"values": [{"name": "MinGW", "version": "GCC: (GNU) 13-win32"}]}]
+        assert diec_version_hint(dets) == "GCC (GNU) 13-win32"
+        dets = [{"values": [{"name": "MinGW", "version": "13.2.0"}]}]
+        assert diec_version_hint(dets) == "GCC 13.2.0"
+
     def test_no_compiler(self) -> None:
         assert diec_version_hint([]) == ""
 
@@ -226,6 +232,31 @@ class TestDetectWithDie:
         assert info.confidence == "high"
         assert info.version_hint == "MSVC 6.0"
         assert info.detected_by == "die"
+        assert info.evidence == [
+            "DIE: linker Microsoft Linker(5.12.8034)",
+            "DIE: Microsoft Visual C/C++(12.00.9782)[C]",
+        ]
+
+    @pytest.mark.parametrize(
+        ("string", "evidence"),
+        [
+            (
+                "Compiler: GCC((Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0)",
+                "DIE: GCC((Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0)",
+            ),
+            ("compiler: GCC(13.3.0)", "DIE: GCC(13.3.0)"),
+            ("", "DIE: GCC"),
+        ],
+    )
+    def test_compiler_evidence_drops_the_type_word(
+        self, monkeypatch, string: str, evidence: str
+    ) -> None:
+        dets = [{"values": [{"type": "compiler", "name": "GCC", "string": string}]}]
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
+        info = detect_with_die(Path("x"))
+        assert info is not None
+        assert info.evidence == [evidence]
 
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
