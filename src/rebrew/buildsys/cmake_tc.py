@@ -267,7 +267,7 @@ def _resolve_spec(name: str, *, json_mode: bool = False) -> ToolchainSpec:
     registry, _origins = toolchain.registry_snapshot()
     spec = registry.get(name)
     if spec is None:
-        error_exit(f"unknown toolchain {name!r} (known: {sorted(registry)})", json_mode=json_mode)
+        error_exit(toolchain.unknown_toolchain(name, registry), json_mode=json_mode)
     if spec.image is None:
         error_exit(
             f"toolchain {name!r} has no docker image, nothing to bridge", json_mode=json_mode
@@ -275,10 +275,8 @@ def _resolve_spec(name: str, *, json_mode: bool = False) -> ToolchainSpec:
     if spec.runtime != "wine":
         error_exit(
             f"toolchain {name!r} runs through a {spec.runtime} image ({spec.image}); "
-            "the CMake bridge drives wine-runnable CL.EXE/LINK.EXE/LIB.EXE only; "
-            f"{spec.runtime}-encapsulated images expose entrypoint wrappers, not "
-            "separate link/lib tools. Use a wine-based MSVC profile "
-            "(e.g. --toolchain msvc-6.0) for CMake builds",
+            "CMake needs an MSVC toolchain that runs under Wine, "
+            "for example --toolchain msvc-6.0",
             json_mode=json_mode,
         )
     if spec.tool_root is None:
@@ -507,7 +505,13 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
             # A half-initialized prefix makes every later compile fail with
             # confusing wine errors; fail here where the cause is visible.
             stderr = tail_text(r.stderr.decode("utf-8", errors="replace"), 400).strip()
-            error_exit(f"wineprefix init failed (rc={r.returncode}) at {prefix}: {stderr}")
+            if "No such image" in stderr:
+                error_exit(
+                    f"image {spec.image} is not built; run 'rebrew toolchain build {spec.name}'"
+                )
+            error_exit(
+                f"cannot set up the Wine prefix {prefix} (exit code {r.returncode}): {stderr}"
+            )
         # Stamp the initialized prefix while the lock is still held, so the
         # two guards above actually mean "exactly once".  Without it every
         # rebrew build driver invocation serialized on this lock behind another

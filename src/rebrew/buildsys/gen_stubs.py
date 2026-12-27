@@ -59,7 +59,14 @@ lazy from rebrew.c_syntax.parser import (
     mask_msvc_syntax,
 )
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
-lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print, print_report
+lazy from rebrew.cli import (
+    EXPECTED_DIGEST_HELP,
+    console,
+    error_exit,
+    json_print,
+    print_report,
+    stdin_is_tty,
+)
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -2232,7 +2239,7 @@ def _run_build_locked(
                 Path(cmake_backup).replace(cmake_path)
             except OSError as exc:
                 console.print(
-                    f"[red]error:[/red] could not restore {cmake_path} from "
+                    f"[red bold]error:[/red bold] could not restore {cmake_path} from "
                     f"{cmake_backup.name}: {exc}"
                 )
                 # Only fail the command when nothing else is propagating: the
@@ -2244,7 +2251,7 @@ def _run_build_locked(
                 renamed[1].rename(renamed[0])
             except OSError as exc:
                 console.print(
-                    f"[red]error:[/red] could not restore {renamed[1].name} "
+                    f"[red bold]error:[/red bold] could not restore {renamed[1].name} "
                     f"to {renamed[0].name}: {exc}"
                 )
                 if sys.exc_info()[0] is None:
@@ -2906,6 +2913,12 @@ def main(
     elif log is not None:
         linker_output = log.read_text(encoding="utf-8", errors="replace")
     else:
+        if stdin_is_tty():
+            error_exit(
+                "no linker output; pass --log FILE or --build-cmd, or pipe the output in",
+                json_mode=json_output,
+                kind="usage",
+            )
         linker_output_bytes = sys.stdin.buffer.read(_MAX_LINKER_OUTPUT_BYTES + 1)
         if len(linker_output_bytes) > _MAX_LINKER_OUTPUT_BYTES:
             error_exit(

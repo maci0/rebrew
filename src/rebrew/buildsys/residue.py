@@ -18,7 +18,6 @@ lazy from typing import Any
 
 import typer
 lazy import numpy as np
-lazy from rich.cells import cell_len
 
 from rebrew.cli import (
     TargetOption,
@@ -30,54 +29,20 @@ from rebrew.cli import (
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.pe_headers import pe_layout
 lazy from rebrew.utils import (
+    TerminalTable,
     atomic_write_text,
+    byte_size,
+    counted,
     floor_pct,
     is_json_int,
     read_json_text,
-    truncate_text,
     try_parse_int,
     untrusted_ident,
 )
 
-#: Width of the function-name column in the residue table.
-_NAME_COLUMN = 40
-
 
 class ResidueError(RebrewError, ValueError):
     """Raised when an input image is not a PE that residue can measure."""
-
-
-def _name_column(name: str) -> str:
-    """*name* truncated and padded to :data:`_NAME_COLUMN` terminal columns.
-
-    ``f"{name:40s}"`` counts code points, but a terminal lays out CJK,
-    emoji, and combining marks in two or zero columns, so a Japanese symbol
-    name pushed every figure to its right out of alignment.  Truncation uses
-    the same unit as the padding: cutting by code points would let a long CJK
-    name overflow the column instead of fitting it.  Widths do not add up across
-    a join (a trailing zero-width joiner takes the first padding space into its
-    cluster), so the padding is measured on the padded text.
-    """
-    if name.isascii() and name.isprintable():
-        if len(name) >= _NAME_COLUMN:
-            return name[:_NAME_COLUMN]
-        return f"{name:<{_NAME_COLUMN}s}"
-    out = name
-    w = cell_len(out)
-    while w > _NAME_COLUMN:
-        # Trim by grapheme, not code point: dropping one code point at a
-        # time can end the column mid-cluster: a trailing ZWJ or a lone
-        # emoji base whose width cell_len still counts as the full cluster.
-        # Every code point contributes at most 2 cells, so stepping by
-        # (w - _NAME_COLUMN) // 2 never overshoots past a grapheme boundary.
-        step = (w - _NAME_COLUMN) >> 1
-        out = truncate_text(out, len(out) - max(1, step))
-        w = cell_len(out)
-    if w < _NAME_COLUMN:
-        out += " " * (_NAME_COLUMN - w)
-        while cell_len(out) < _NAME_COLUMN:
-            out += " "
-    return out
 
 
 _EPILOG = (
@@ -107,7 +72,7 @@ def _sections(raw: bytes) -> dict[str, tuple[int, int, int, int]]:
     """
     layout = pe_layout(raw)
     if layout is None:
-        raise ResidueError(f"not a PE image: no MZ/PE header in {len(raw)} bytes")
+        raise ResidueError(f"not a PE image: no MZ/PE header in {len(raw):,} B")
     out: dict[str, tuple[int, int, int, int]] = {}
     for section in layout.sections:
         end = min(section.pointer_to_raw_data + section.size_of_raw_data, len(raw))
@@ -389,8 +354,7 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     map_total = op_tot + call_tot
     if map_total == 0:
         return (
-            "WARNING: layout package has no .text layout-map entries; "
-            "position alignment was not measured"
+            "the layout package has no .text layout-map entries, so the positions were not compared"
         )
     ok = op_ok + call_ok
     # Exact integer gate, matching postlink.check_text_alignment: a float
@@ -400,7 +364,7 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     # Floored to 2dp like other progress figures, not ``:.2f`` nearest.
     coverage_pct = floor_pct(ok, map_total, 2)
     return (
-        f"WARNING: layout-map coverage {coverage_pct:.2f}% below gate; "
+        f"layout-map coverage {coverage_pct:.2f}% is too low; "
         "fixers rewrite by fixed offset, so the output is intermediate and does not run"
     )
 
@@ -449,6 +413,7 @@ def main(
         FIXERS,
         binary_info_from_bytes,
         map_coverage,
+        report_detail,
     )
     from rebrew.formats.binary_loader import load_binary
 
@@ -463,8 +428,8 @@ def main(
             error_exit(f"cannot load layout package {layout_dir}: {exc}", json_mode=json_output)
     else:
         console.print(
-            f"WARNING: no layout package at {untrusted_ident(layout_dir)}; postlink fixers skipped "
-            "(run 'rebrew build layout')"
+            f"[yellow]warning:[/yellow] no layout package at {untrusted_ident(layout_dir)}, so no "
+            "post-link fix ran. 'rebrew build layout' writes one."
         )
     info_b = load_binary(built_path)
     original = info_b.data if type(info_b.data) is bytes else bytes(info_b.data)
@@ -474,11 +439,13 @@ def main(
         # gate silently on zero evidence.
         cover = map_coverage(original, meta, info_b) if meta else (0, 0, 0, 0)
     except ValueError as exc:
-        console.print(f"WARNING: layout-map coverage unavailable: {untrusted_ident(exc)}")
+        console.print(
+            f"[yellow]warning:[/yellow] layout-map coverage not measured: {untrusted_ident(exc)}"
+        )
     else:
-        note = layout_map_gate_note(cover)
+        note = layout_map_gate_note(cover) if meta else None
         if note:
-            console.print(note)
+            console.print(f"[yellow]warning:[/yellow] {note}")
     patched = bytearray(original)
     before = original
     before_secs: dict[str, tuple[int, int, int, int]] | None = None
@@ -534,8 +501,8 @@ def main(
             fixers.append(result)
             sections_note = ", ".join(untrusted_ident(sec) for sec in changed_sections)
             console.print(
-                f"{name:11s} changed={report.changed} {report.stats}"
-                + (f" sections={sections_note}" if sections_note else "")
+                f"{name}: {'changed' if report.changed else 'no change'}{report_detail(report)}"
+                + (f" in {sections_note}" if sections_note else "")
             )
 
     reference = Path(cfg.target_binary).read_bytes()
@@ -604,41 +571,84 @@ def main(
     if json_output:
         json_print(summary)
         return
-    for label in ("input", "postlink"):
-        if label in measurements:
-            equal = measurements[label]["whole_file_equal"]
-            console.print(f"{label} whole file: {'equal' if equal else 'different'}")
+    _print_residue(summary)
+
+
+#: A function with this many differing bytes or fewer is counted, not listed.
+_SMALL_RESIDUE = 8
+
+
+def _print_residue(summary: dict[str, Any]) -> None:
+    """The measured image against the reference: file, sections, functions, baseline."""
+    measurements = summary["measurements"]
+    fixed = summary["stage"] == "postlink"
+    equal = measurements[summary["stage"]]["whole_file_equal"]
+    after = " after the post-link fixes" if fixed else ""
+    console.print(f"The two files are {'equal' if equal else 'different'}{after}")
     console.print(
-        f".text differing {summary['text_differing']:#x} of {summary['text_size']:#x} "
+        f".text: {summary['text_differing']:,} of {summary['text_size']:,} B differ "
         f"({summary['text_percent']:.2f}%)"
     )
-    for sec, s in summary["sections"].items():
-        if s.get("status") == "missing-on-one-side":
-            console.print(f"{untrusted_ident(sec):9s} MISSING on one side")
+    table = TerminalTable()
+    table.add_column("Section", no_wrap=True)
+    for title in ("Original", "Built", *(["Before fixes"] if fixed else []), "Differing"):
+        table.add_column(title, justify="right", no_wrap=True)
+    for name, row in summary["sections"].items():
+        cells = [untrusted_ident(name)]
+        if row.get("status") == "missing-on-one-side":
+            cells += ["-", "-", *(["-"] if fixed else []), "in one file only"]
         else:
-            input_section = measurements["input"]["sections"].get(sec, {})
-            before = input_section.get("differing")
-            change = f" (input {before:#x})" if stage == "postlink" and before is not None else ""
-            console.print(
-                f"{untrusted_ident(sec):9s} raw {s['ref_raw']:#7x}/{s['built_raw']:#7x}  "
-                f"differing {s['differing']:#7x}{change}"
+            cells += [byte_size(row["ref_raw"]), byte_size(row["built_raw"])]
+            if fixed:
+                before = measurements["input"]["sections"].get(name, {}).get("differing")
+                cells.append("-" if before is None else byte_size(before))
+            cells.append(byte_size(row["differing"]))
+        table.add_row(*cells)
+    console.print(table)
+    listed = [
+        f for f in summary["functions"] if f["bytes"] > _SMALL_RESIDUE or f["name"].startswith("<")
+    ]
+    if listed:
+        functions = TerminalTable(title="Functions that differ")
+        functions.add_column("First difference", no_wrap=True)
+        functions.add_column("Differing", justify="right", no_wrap=True)
+        functions.add_column("Function")
+        for f in listed:
+            functions.add_row(
+                f"0x{int(f['first_diff_va'], 16):08x}",
+                byte_size(f["bytes"]),
+                untrusted_ident(f["name"]),
             )
-    console.print(f"\n{'function':40s} {'bytes':>6s} {'1st diff':>10s}")
-    for f in summary["functions"]:
-        if f["bytes"] > 8 or f["name"].startswith("<"):
-            console.print(
-                f"{_name_column(untrusted_ident(f['name']))} {f['bytes']:6d} {f['first_diff_va']:>10s}"
-            )
-    if "delta_vs_baseline" in summary:
-        d: dict[str, Any] = summary["delta_vs_baseline"]
-        if old_stage is None:
-            console.print("Legacy baseline: measurement stage unknown")
-        console.print(f"\n.text {d['text_before']} -> {d['text_after']} ({d['text_delta']:+d})")
-        for row in d["functions"]:
-            console.print(
-                f"  {_name_column(untrusted_ident(row['name']))} {row['before']:6d} -> "
-                f"{row['after']:6d} ({row['delta']:+d})"
-            )
+        console.print(functions)
+    if small := len(summary["functions"]) - len(listed):
+        console.print(
+            f"[dim]{counted(small, 'function')} with {_SMALL_RESIDUE} B or less: --json[/dim]"
+        )
+    if delta := summary.get("delta_vs_baseline"):
+        _print_baseline_change(delta)
+
+
+def _print_baseline_change(delta: dict[str, Any]) -> None:
+    if delta["baseline_stage"] is None:
+        console.print("The baseline does not say if it was measured before or after the fixes.")
+    table = TerminalTable(title="Change since the baseline")
+    table.add_column("Function")
+    for title in ("Before", "Now", "Change"):
+        table.add_column(title, justify="right", no_wrap=True)
+    for row in delta["functions"]:
+        table.add_row(
+            untrusted_ident(row["name"]),
+            byte_size(row["before"]),
+            byte_size(row["after"]),
+            f"{row['delta']:+,} B",
+        )
+    table.add_row(
+        ".text",
+        byte_size(delta["text_before"] or 0),
+        byte_size(delta["text_after"]),
+        f"{delta['text_delta']:+,} B",
+    )
+    console.print(table)
 
 
 def main_entry() -> None:

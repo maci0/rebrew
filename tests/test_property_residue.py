@@ -20,7 +20,6 @@ from hypothesis import strategies as st
 
 from rebrew.buildsys.residue import (
     ResidueError,
-    _name_column,
     _section_diffs,
     _sections,
     layout_map_gate_note,
@@ -245,7 +244,7 @@ def test_layout_map_gate_reports_unmeasured_for_an_empty_map() -> None:
     """
     note = layout_map_gate_note((0, 0, 0, 0))
     assert note is not None
-    assert "not measured" in note
+    assert "not compared" in note
     assert "%" not in note
 
 
@@ -253,42 +252,8 @@ def test_layout_map_gate_flags_a_real_shortfall_and_passes_a_full_map() -> None:
     """A populated map keeps the percentage gate: 50% warns, 100% is silent."""
     below = layout_map_gate_note((5, 10, 0, 0))
     assert below is not None
-    assert "50.00% below gate" in below
+    assert "50.00% is too low" in below
     assert layout_map_gate_note((10, 10, 5, 5)) is None
-
-
-@given(st.text())
-@settings(max_examples=200)
-@example("\u200d")  # a trailing zero-width joiner joins the first padding space
-def test_name_column_is_exactly_the_declared_width(text: str) -> None:  # type: ignore[misc]
-    """The name column holds ``_NAME_COLUMN`` terminal columns, whatever the text.
-
-    Padding by code points (``f"{name:40s}"``) let a CJK or emoji symbol name
-    push the byte counts to its right out of alignment, because those occupy
-    two columns per code point.
-    """
-    from rich.cells import cell_len
-
-    from rebrew.buildsys.residue import _NAME_COLUMN
-
-    assert cell_len(_name_column(text)) == _NAME_COLUMN
-
-
-def test_name_column_keeps_a_wide_name_and_cuts_a_long_one() -> None:
-    """Wide characters are not dropped, and an over-long name is still cut."""
-    from rich.cells import cell_len
-
-    assert _name_column("日本語テスト").startswith("日本語")
-    assert cell_len(_name_column("🎮" * 40)) == 40
-    assert len(_name_column("🎮" * 40)) < 40
-
-
-def test_name_column_truncation_keeps_grapheme_whole() -> None:
-    """A ZWJ sequence at the cut backs off whole, never ending on a joiner."""
-    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
-    column = _name_column("a" * 39 + family + "zzzz")
-    assert not column.rstrip().endswith("\u200d")
-    assert not column.rstrip().endswith("\U0001f468")
 
 
 def test_section_diffs_clips_span_to_available_bytes() -> None:

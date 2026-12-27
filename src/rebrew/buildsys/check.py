@@ -1446,20 +1446,24 @@ def main(
     if json_output:
         json_print(result)
     else:
-        label = {"ok": "", "drift": "error: ", "not-configured": "error: "}[result["status"]]
-        console.print(f"[red]{label}[/red]{result['message']}", highlight=False)
+        label = "" if result["status"] == "ok" else "[red bold]error:[/red bold] "
+        console.print(f"{label}{result['message']}", highlight=False)
         if result["status"] == "not-configured":
-            console.print("hint: Run 'cmake -B build' with the project's toolchain file first.")
+            console.print(
+                "[bold]hint:[/bold] Run 'cmake -B build' with the project's toolchain file first."
+            )
         if (
             result["status"] == "drift"
             and objects
             and any(row["flag"] == "STALE OBJECTS" for row in result["drift"])
         ):
-            console.print("  Rebuild the native object targets before comparing the linked image.")
+            console.print(
+                "[bold]hint:[/bold] Rebuild the native object targets before comparing the linked image."
+            )
         elif result["status"] == "drift":
             console.print(
-                "  build.make has been hand-edited. Restore with:\n"
-                "    rm -rf build && cmake -B build -S . "
+                "[bold]hint:[/bold] build.make was edited by hand. Restore it with:\n"
+                "  rm -rf build && cmake -B build -S . "
                 "--toolchain cmake/toolchain-<compiler>-docker.cmake "
                 "-DCMAKE_BUILD_TYPE=Release -DREBREW_DEBUG_INFO=OFF"
             )

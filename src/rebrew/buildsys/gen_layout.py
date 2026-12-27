@@ -289,11 +289,11 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
         raise
     if r.returncode != 0:
         log.warning(
-            "container %s exited %d listing symbols for %s: %s",
-            name,
-            r.returncode,
+            "cannot list the symbols of %s in image %s (exit code %d): %s",
             dll_stem,
-            truncate_text((r.stderr or "").strip(), 200),
+            spec.image,
+            r.returncode,
+            truncate_text((r.stderr or "").strip().partition("\n")[0], 200),
         )
         return set()
     return set(r.stdout.split())
@@ -344,11 +344,11 @@ def _import_lib_symbols_from_image_batch(dll_stems: list[str]) -> set[str]:
         raise
     if r.returncode != 0:
         log.warning(
-            "container %s exited %d listing symbols for %s: %s",
-            name,
-            r.returncode,
+            "cannot list the symbols of %s in image %s (exit code %d): %s",
             ", ".join(dll_stems),
-            truncate_text((r.stderr or "").strip(), 200),
+            spec.image,
+            r.returncode,
+            truncate_text((r.stderr or "").strip().partition("\n")[0], 200),
         )
         return set()
     return set(r.stdout.split())

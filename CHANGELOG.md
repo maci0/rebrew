@@ -7,10 +7,15 @@
 - **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
 - **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
 - **Fix:** `rebrew verify` lists the functions that are not matched by match percent, then by address. Two functions with the same reason stood together, out of that order.
+- **Changed:** `build residue` prints tables with sizes in bytes. It printed hexadecimal sizes in its own columns. `build postlink` names its counts in words and leaves out the zeros.
 - **Changed:** `toolchain check-updates` prints a table and counts the current, static and drifted toolchains. An unknown toolchain is one message in every command, with the closest names or the command that lists them all.
 - **Changed:** On a terminal an operating system error reads "nope.map: no such file or directory", without "[Errno 2]" and with the path once, and a refused option value reads "must be a valid integer".
 - **Fix:** `error:` is bold and red and `hint:` is bold in every command.
+- **Fix:** `build symbol-stubs` at a terminal asks for the linker output instead of waiting without a word.
+- **Fix:** `build residue` without a layout package does not add a second warning about the entries of that package, and `source import-splat` advises `--force` only when it can resolve a conflict.
+- **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container.
 - **Fix:** `status` lists the failures in the order of the legends, and `Class::~Class()` is not cut as a home directory.
+- **Breaking:** removed unused module-level re-exported imports `rebrew.buildsys.residue.truncate_text` and `rebrew.source.split.plural` (import them directly from `rebrew.utils`), and `rebrew.source.binding.print_report` and `rebrew.source.cflags.print_report` (import it from `rebrew.cli`).
 - **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
 - **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
 - **Fix:** EXACT and RELOC have their colors in the tables of `match-lib` and `sig-scan` and the status has its color in `binary function`. The headings and links of `skills show` have no color: they were magenta and blue.

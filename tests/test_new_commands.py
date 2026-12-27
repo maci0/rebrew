@@ -731,7 +731,7 @@ class TestCommandWiring:
         monkeypatch.chdir(tmp_path)
         r = CliRunner().invoke(app, ["--json"])
         assert r.exit_code == 2, r.exception
-        assert "layout-map coverage unavailable: layout package has no .rdata section" in r.stderr
+        assert "layout-map coverage not measured: layout package has no .rdata section" in r.stderr
         assert (
             cli_payload(r)["error"]
             == "postlink fixer data failed: layout package has no .rdata section"
