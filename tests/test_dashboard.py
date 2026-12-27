@@ -1161,7 +1161,9 @@ class TestHandle:
         # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
         assert 'id="empty-r-targets" class="link-button"' in body
         # Beside the live region: inside it, the re-assert left a word, no button.
-        assert "to record them, then</span> <button id='empty-r-sections' class='link-button'" in body
+        assert (
+            "to record them, then</span> <button id='empty-r-sections' class='link-button'" in body
+        )
         assert "function announceEmpty" in body
         # Live regions mutated while hidden can be dropped (WCAG 4.1.3):
         # announceEmpty re-asserts after the reveal, and the boot-status
@@ -3591,7 +3593,7 @@ class TestEncodingNegotiation:
         assert 'content:"Page " counter(page) " of " counter(pages)' in INDEX_HTML
         # Ten counts and more run off an upright page: the section lists them instead.
         assert "columns.length > 9" in VIEWS_JS
-        assert '@media print{#sections-rows.wide,.wide tbody{display:block}' in VIEWS_JS
+        assert "@media print{#sections-rows.wide,.wide tbody{display:block}" in VIEWS_JS
 
     def test_filter_row_keeps_the_count_beside_the_search(self) -> None:
         """At 820px the search gives way before the count moves to a line of its own."""
