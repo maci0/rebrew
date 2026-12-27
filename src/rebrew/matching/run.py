@@ -1676,7 +1676,7 @@ def run_all(
                     log.warning("Batch solution save failed", exc_info=True)
                     if not json_output:
                         console.print(
-                            f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                            f"  [yellow]warning:[/yellow] batch solution save failed: "
                             f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                         )
                 else:
@@ -1799,7 +1799,7 @@ def run_all(
             log.warning("Batch solution save failed", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
                     f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                 )
     return matched_count, failed_count
@@ -2065,7 +2065,7 @@ def _run_batch_flag_sweep(
                 log.warning("Batch solution save failed (metadata-only)", exc_info=True)
                 if not json_output:
                     console.print(
-                        f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                        f"  [yellow]warning:[/yellow] batch solution save failed: "
                         f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                     )
                 solved_entries.append(entry)
@@ -2108,7 +2108,7 @@ def _run_batch_flag_sweep(
             log.warning("Batch solution save failed (metadata-only)", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
                     f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                 )
 

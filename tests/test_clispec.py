@@ -970,7 +970,7 @@ def test_schema_unknown_path_error_follows_declared_format(
     text = _invoke(["-o", "text", "schema", "no-such-command-xyz"], tmp_path, monkeypatch)
     assert text.exit_code == 2
     assert not text.stdout
-    assert text.stderr.startswith("Usage: rebrew schema")
+    assert "\nUsage: rebrew schema" in text.stderr
     assert "Try 'rebrew schema --help' for help." in text.stderr
     assert "no command matches 'no-such-command-xyz'" in text.stderr
 

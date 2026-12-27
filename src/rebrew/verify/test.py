@@ -56,6 +56,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    error_text,
     in_json_target_sweep,
     json_print,
     option_default,
@@ -1579,7 +1580,7 @@ def _lint_preamble(
             for e in eval_errs:
                 console.print(f"[bold red]LINT ERROR:[/bold red] {untrusted_ident(e)}")
             for w in eval_warns:
-                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(w)}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(w))}")
     return lint_annos, name_to_va
 
 
@@ -2879,7 +2880,7 @@ def _test_multi(
                 )
                 if not json_output:
                     console.print(
-                        f"[yellow]warning:[/yellow] Verify-cache patch failed for "
+                        f"[yellow]warning:[/yellow] verify-cache patch failed for "
                         f"{len(cache_patches)} entries (status may be stale): "
                         f"{untrusted_ident(exc)}"
                     )

@@ -17,7 +17,14 @@ lazy from collections.abc import Callable
 
 lazy import typer
 
-lazy from rebrew.cli import EXIT_MISMATCH, error_exit, exit_missing_source, json_print, parse_va
+lazy from rebrew.cli import (
+    EXIT_MISMATCH,
+    error_exit,
+    error_text,
+    exit_missing_source,
+    json_print,
+    parse_va,
+)
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.compiler.toolchain import (
@@ -275,7 +282,7 @@ def resolve_build_params(
             for e in eval_errs:
                 console.print(f"[red]error:[/red] {e}")
             for w in eval_warns:
-                console.print(f"[yellow]warning:[/yellow] {w}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(w)}")
         if eval_errs and not ignore_lint:
             detail = "; ".join(eval_errs[:3])
             if len(eval_errs) > 3:

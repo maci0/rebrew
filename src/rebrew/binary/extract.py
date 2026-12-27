@@ -26,6 +26,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    error_text,
     option_default,
     page_truncated,
     page_window,
@@ -218,7 +219,7 @@ def cmd_batch(
                 }
             )
         else:
-            console.print(f"[red bold]error:[/red bold] {console_msg}")
+            console.print(f"[red bold]error:[/red bold] {error_text(console_msg)}")
 
     for va, size, name in batch:
         code = extract_bytes_at_va(binary_info, va, size) or b""
