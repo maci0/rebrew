@@ -261,6 +261,20 @@ class TestGapTraceHelpers:
         same = [(0, b"\xc3", "ret", "")]
         assert first_fault(same, same) is None
 
+    @pytest.mark.parametrize(
+        ("target", "built", "text"),
+        [
+            (0, 2, "+2 instructions"),
+            (1, 0, "-1 instruction"),
+            (1, 2, "1 instruction became 2"),
+            (3, 1, "3 instructions became 1"),
+        ],
+    )
+    def test_count_change_names_added_and_missing(self, target: int, built: int, text: str) -> None:
+        from rebrew.compare.gap_trace import _count_change
+
+        assert _count_change(target, built) == text
+
     def test_trace_gaps_reports_lcs_events_and_gap_shifts(self) -> None:
         """``trace_gaps`` is the length-hypothesis instrument: a gap that
         only fires on the first equal block (or never fires) hides the very

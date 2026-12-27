@@ -647,12 +647,19 @@ def main(
             shift, following = f"{ev['gap']:+d} B", _instruction(ev)
         else:
             counts = [end - start for start, end in (ev["ref_range"], ev["obj_range"])]
-            shift = f"{counted(counts[0], 'instruction')} became {counts[1]}"
+            shift = _count_change(*counts)
             following = ""
         table.add_row(shift, _offset(ev["ref_off"]), _offset(ev["obj_off"]), following)
     if table.row_count:
         console.print()
         console.print(table)
+
+
+def _count_change(target: int, built: int) -> str:
+    """How many instructions the build has in place of *target* ones."""
+    if target and built:
+        return f"{counted(target, 'instruction')} became {built}"
+    return f"{'-' if target else '+'}{counted(target or built, 'instruction')}"
 
 
 def _offset(value: int | None) -> str:

@@ -402,7 +402,7 @@ def detect_cmd(
         console.print(
             "[yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
         )
-    if "aligned" in data:
+    if "aligned" in data and info.family != "unknown":
         if data["aligned"]:
             console.print(f"The project's profile {untrusted_ident(data['profile'])} fits.")
         else:

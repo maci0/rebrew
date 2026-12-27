@@ -1287,7 +1287,7 @@ class TestCli:
         assert "msvc-1.52" in data["explanation"]
 
     def test_detect_prints_an_unidentified_compiler(self, tmp_path: Path, monkeypatch) -> None:
-        """Without a compiler family there are no profiles to list."""
+        """Without a compiler family there are no profiles to list or to compare."""
         from typer.testing import CliRunner
 
         from rebrew.app.main import app as umbrella
@@ -1295,6 +1295,10 @@ class TestCli:
 
         bin_path = tmp_path / "x.exe"
         bin_path.write_bytes(b"MZ\x90\x00")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\nname = "t"\ndefault_target = "main"\n'
+            '[targets."main"]\nbinary = "x.exe"\n[compiler]\nprofile = "msvc-6.0"\n'
+        )
         monkeypatch.chdir(tmp_path)
         info = ToolchainInfo(family="unknown", arch="x86_32")
         monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda p, **k: info)
@@ -1303,6 +1307,7 @@ class TestCli:
         assert "Compiler not identified" in result.output
         assert "Architecture  x86_32" in result.output
         assert "Compatible" not in result.output
+        assert "profile" not in result.output
 
     def test_detect_missing_binary_errors(self, tmp_path: Path, monkeypatch) -> None:
 

@@ -256,7 +256,9 @@ def hanging_text(text: Text, width: int) -> Text:
             continue
         item = _ITEM_RE.match(line.plain)
         column = item.end() if item else 0
-        if column > min(_MAX_HANG, width // 2):
+        # A label that itself holds a colon is a place in a file, `name.c:12: `.
+        place = item is not None and ":" in item.group().rstrip(": ")
+        if place or column > min(_MAX_HANG, width // 2):
             column = len(line.plain) - len(line.plain.lstrip(" ")) + 2
         head, body = line.divide([column]) if column else (Text(), line)
         for index, part in enumerate(body.divide(_breaks(body.plain, width - column))):
