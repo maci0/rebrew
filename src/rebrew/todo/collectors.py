@@ -6,6 +6,7 @@ import functools
 import logging
 from typing import TYPE_CHECKING, Any
 lazy import math
+lazy import re
 lazy import sys
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
@@ -636,15 +637,12 @@ def collect_active_functions(
                     except KeyError:
                         desc = "Needs work. Blocked: " + _blocker_text(blocker)
                         # rebrew diagnose near --fix-blocker writes the suggested GA operators
-                        # after "— try: "; expose them as structured data (and a
+                        # after "; try: " ("— try: " in older projects); expose them as structured data (and a
                         # short terminal hint) so todo consumers can act without
                         # re-running diagnose near.
-                        if "— try: " in blocker:
-                            mut_tuple = tuple(
-                                m.strip()
-                                for m in blocker.split("— try: ", 1)[1].split(",")
-                                if m.strip()
-                            )
+                        tried = re.split(r"(?:;| —) try: ", blocker, maxsplit=1)
+                        if len(tried) == 2:
+                            mut_tuple = tuple(m.strip() for m in tried[1].split(",") if m.strip())
                             if mut_tuple:
                                 mutations = list(mut_tuple)
                                 desc += f" [try: {', '.join(mut_tuple[:3])}]"

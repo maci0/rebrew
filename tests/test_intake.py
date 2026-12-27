@@ -497,6 +497,12 @@ class TestBlockers:
     def test_default_reason(self) -> None:
         assert blocker_reason("msvc", 64, "") == "Application code, not decompiled yet"
 
+    @pytest.mark.parametrize("family", ["msvc", "mingw", "zig", "delphi"])
+    @pytest.mark.parametrize("size", [4, 64])
+    def test_reason_for_a_new_source_has_no_dash(self, family: str, size: int) -> None:
+        reason = blocker_reason(family, size, "GCC (GNU) 13-win32")
+        assert "\u2014" not in reason and " -- " not in reason
+
     def test_version_hint_cannot_break_out_of_the_stub_comment(self) -> None:
         """The hint is a PDB/DIE string out of the target binary, and the reason
         lands in a ``/* ... */`` comment of a stub rebrew compiles."""

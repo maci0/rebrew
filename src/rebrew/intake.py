@@ -195,10 +195,10 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
     if family in ("mingw", "zig"):
         # The hint carries PDB/DIE strings from the binary into a ``/* ... */``
         # comment of a stub rebrew compiles.
-        hint = c_comment_safe(version_hint) if version_hint else "codegen not identifiable"
+        hint = c_comment_safe(version_hint) if version_hint else "compiler version not identified"
         return (
-            f"MinGW GCC/Zig application code ({hint}); "
-            "byte-exact matching requires the author's exact toolchain version; "
+            f"MinGW GCC/Zig application code, {hint}. "
+            "Byte-exact matching needs the author's exact toolchain version; "
             "structural matching may be viable"
         )
     return "Application code, not decompiled yet"

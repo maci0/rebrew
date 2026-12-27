@@ -2643,7 +2643,7 @@ class TestMutationFocusWeights:
         # Presence of ``mut_swap_if_else`` alone also passes a one-op map that
         # dropped every other structural suggestion named by the verdict.
         assert mutation_focus_weights(
-            "auto", "NEAR_MATCHING — STRUCTURAL (100% of delta) — try: mut_swap_if_else"
+            "auto", "NEAR_MATCHING: STRUCTURAL (100% of delta); try: mut_swap_if_else"
         ) == dict.fromkeys(mutation_suggestions("structural"), MUTATION_FOCUS_WEIGHT)
 
     def test_auto_without_blocker(self) -> None:

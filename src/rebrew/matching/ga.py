@@ -171,8 +171,8 @@ def ga_runs_dir(cfg: ProjectConfig, rel: Path | None = None) -> Path:
 _MUTATION_FOCUS_CATEGORIES = ("register", "equivalent", "structural")
 MUTATION_FOCUS_WEIGHT = 6.0
 
-#: ``NEAR_MATCHING — <category> (`` marker in a BLOCKER string.
-_NEAR_MATCHING_RE = re.compile(r"NEAR_MATCHING — (REGISTER|EQUIVALENT|STRUCTURAL) \(")
+#: ``NEAR_MATCHING: <category> (`` marker in a BLOCKER string; older projects store a dash.
+_NEAR_MATCHING_RE = re.compile(r"NEAR_MATCHING(?::| —) (REGISTER|EQUIVALENT|STRUCTURAL) \(")
 
 #: Generations between full-population checkpoint writes (an interrupted run
 #: redoes at most this many generations of deterministic work).
@@ -233,7 +233,7 @@ def mutation_focus_weights(
     *focus* is a diagnose near category (``register``/``equivalent``/``structural``)
     or ``"auto"``, which derives the category from *blocker* — the function's
     BLOCKER metadata written by ``rebrew diagnose near --fix-blocker`` (verdict text like
-    ``NEAR_MATCHING — REGISTER (57% of delta) — try: ...``).  The category's
+    ``NEAR_MATCHING: REGISTER (57% of delta); try: ...``).  The category's
     suggested operators (``rebrew.compare.near_analysis.MUTATION_SUGGESTIONS``) get
     ``MUTATION_FOCUS_WEIGHT``; unlisted operators keep weight 1.0.
 

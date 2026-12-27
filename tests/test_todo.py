@@ -900,15 +900,16 @@ class TestCollectors:
         assert items[0].match_percent == 85.0
         assert "register swap" in items[0].description
 
-    def test_active_functions_parses_mutations_from_blocker(self) -> None:
-        """A near-diag-written blocker carries '— try: mut_a, ...'; todo must
-        expose it as structured data and a terminal hint."""
+    @pytest.mark.parametrize("marks", [(":", ";"), (" —", " —")])
+    def test_active_functions_parses_mutations_from_blocker(self, marks: tuple[str, str]) -> None:
+        """A near-diag-written blocker carries '; try: mut_a, ...' ('— try:' in older
+        projects); todo must expose it as structured data and a terminal hint."""
         existing = {
             0x1000: {
                 "status": "NEAR_MATCHING",
                 "symbol": "func_a",
                 "blocker": (
-                    "NEAR_MATCHING — REGISTER (57% of delta) — try: "
+                    f"NEAR_MATCHING{marks[0]} REGISTER (57% of delta){marks[1]} try: "
                     "mut_swap_register_keywords, mut_add_register_keyword, mut_toggle_volatile"
                 ),
             }
