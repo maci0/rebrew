@@ -13,8 +13,8 @@ import pytest
 _undo_patches = pytest.MonkeyPatch.undo
 
 
-def _undo_with_copies(patch: pytest.MonkeyPatch) -> None:
-    """Undo *patch*, also in the rebrew modules that took a patched name over from its module.
+def _undo_with_copies(self: pytest.MonkeyPatch) -> None:
+    """Undo the patches, also in the rebrew modules that took a patched name over from its module.
 
     ``from rebrew.x import y``, lazy or not, binds ``y`` once. A module that does so while a test
     has ``rebrew.x.y`` patched kept the fake, because pytest restores ``rebrew.x`` only, and every
@@ -24,14 +24,14 @@ def _undo_with_copies(patch: pytest.MonkeyPatch) -> None:
     """
     real: dict[tuple[str, str], Any] = {}
     fakes: list[tuple[tuple[str, str], Any]] = []
-    for target, name, before in patch._setattr:
+    for target, name, before in self._setattr:
         if isinstance(target, ModuleType) and target.__name__.partition(".")[0] == "rebrew":
             key = (target.__name__, name)
             if key in real:
                 fakes.append((key, before))
             real.setdefault(key, before)
     fakes += [(key, vars(sys.modules[key[0]]).get(key[1])) for key in real if key[0] in sys.modules]
-    _undo_patches(patch)
+    _undo_patches(self)
     plain = (bool, int, float, str, bytes, tuple, type(None))
     for key, fake in fakes:
         if isinstance(fake, plain) or fake is real[key]:
