@@ -2917,7 +2917,7 @@ Pass a file, directory (every source under it), symbol name, or hex VA.
 `rebrew diagnose probe [OPTIONS] SOURCE`
 
 Compile the source and report the match against the reference bytes:
-`matched` (strict, both-sides reloc rule), `matched-reloc` (generous,
+`matched` (strict, both-sides reloc rule), `matched_reloc` (generous,
 either-side), `aligned_bytes` (of `aligned_bytes_total`; the gradient to climb
 on large functions where fixed-offset saturates), and COMDAT span vs trimmed
 code length. Metadata stays untouched.
@@ -6115,7 +6115,7 @@ library identified, and the code account when the section size is known) are
 `Matched functions, identified libraries, and alignment padding.` `--json`
 `identified_bytes` / `identified_pct` are the `.text` bytes claimed by any
 bound function (stubs and library code included); the terminal prints them
-as `Identified spans`, then `Inventory functions: N, IAT thunks: M` from the
+as `Identified spans`, then `Function list: N functions, M IAT thunks` from the
 one inventory the registry reads. `registry` is the inventory size. The
 document `rebrew coverage export --output snapshots/` writes stores the same
 globals: this target's catalog plus annotated globals whose data module is
@@ -7318,6 +7318,7 @@ List known toolchains and how each is invoked.
 | `--limit` | int | none | Maximum toolchains to list |
 | `--offset` | int | `0` | Skip this many toolchains |
 | `--fields` | str | none | Comma-separated JSON fields |
+| `--verbose, -v` | flag | `False` | Also show the compiler, its flag style and object type |
 | `--json` | flag | `False` | Output results as JSON |
 
 JSON has `items` (canonical collection key, as in every list command) and
