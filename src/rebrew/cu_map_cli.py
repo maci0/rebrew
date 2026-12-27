@@ -56,7 +56,7 @@ def report_cu_map(
         error_exit(f"Target binary not found: {bin_path}", json_mode=json_output)
     if not cached_function_list(cfg):
         error_exit(
-            "No function inventory (needed here); run `rebrew intake` first", json_mode=json_output
+            "No function inventory (needed here); run 'rebrew intake' first", json_mode=json_output
         )
 
     clusters, registry = cluster_target(cfg)

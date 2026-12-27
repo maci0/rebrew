@@ -108,8 +108,8 @@ def main(
         # []. Documenting nothing because the inventory could not be read would
         # report success for an unreadable target, so fail the command instead.
         error_exit(
-            "No function inventory (unreadable or absent); run `rebrew intake` or "
-            "`rebrew binary functions` first",
+            "No function inventory (unreadable or absent); run 'rebrew intake' or "
+            "'rebrew binary functions' first",
             json_mode=json_output,
         )
     src_dir = cfg.reversed_dir

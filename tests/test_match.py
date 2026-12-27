@@ -2758,8 +2758,8 @@ class TestGaCeiling:
         expected = (
             "GA_CEILING: register-only byte delta (effective match), not "
             "byte-reproducible from portable C (compiler register allocation); "
-            "GA exhausted 100 generations at best score 0.42; run `rebrew "
-            "prove` for PROVEN"
+            "GA exhausted 100 generations at best score 0.42; run 'rebrew "
+            "prove' for PROVEN"
         )
         assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
@@ -2863,7 +2863,7 @@ class TestGaCeiling:
             "GA_CEILING: encoding-only byte delta (same instructions, different "
             "opcode bytes), so byte identity needs the original compiler build's "
             "encodings, not a C change; GA exhausted 100 generations at best "
-            "score 0.42; try `rebrew match toolchains`, or `rebrew prove` for "
+            "score 0.42; try 'rebrew match toolchains', or 'rebrew prove' for "
             "PROVEN"
         )
         assert text == expected
@@ -2896,8 +2896,8 @@ class TestGaCeiling:
         expected = (
             "GA_CEILING: register-only byte delta (effective match), not "
             "byte-reproducible from portable C (compiler register allocation); "
-            "GA exhausted 100 generations at best score 0.42; run `rebrew "
-            "prove` for PROVEN"
+            "GA exhausted 100 generations at best score 0.42; run 'rebrew "
+            "prove' for PROVEN"
         )
         assert text == expected
         entry = get_entry(tmp_path, 0x10001000, "SERVER")

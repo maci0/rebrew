@@ -481,14 +481,14 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
             name="Compiler",
             status=FAIL,
             message=f"{_profile} toolchain image {_spec.image} not built",
-            fix=f"Run `rebrew toolchain build {_profile}`.",
+            fix=f"Run 'rebrew toolchain build {_profile}'.",
         )
     if _spec is not None and _spec.runtime != "native":
         return CheckResult(
             name="Compiler",
             status=FAIL,
             message=f"{_profile} has no toolchain image; host execution is unsupported",
-            fix=f"Run `rebrew toolchain build {_profile}` first.",
+            fix=f"Run 'rebrew toolchain build {_profile}' first.",
         )
 
     cmd_str = cfg.compiler_command
@@ -819,7 +819,7 @@ def check_objconv() -> CheckResult:
         message="objconv not found (needed only for 32-bit OMF objects)",
         fix=(
             "Install objconv on PATH, or in a rebrew checkout run "
-            "`make build-objconv` for the vendored copy."
+            "'make build-objconv' for the vendored copy."
         ),
     )
 
@@ -839,7 +839,7 @@ def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
             name="Toolchain",
             status=FAIL,
             message=f"{profile} is withdrawn: {spec.withdrawn}",
-            fix="Choose another [compiler] profile (`rebrew toolchain list`).",
+            fix="Choose another [compiler] profile ('rebrew toolchain list').",
         )
     if spec.image is None:
         return CheckResult(
@@ -854,7 +854,7 @@ def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
     ready = image_ok
     status = OK if ready else FAIL
     message = f"{profile}: {' + '.join(bits) if bits else 'toolchain image not built'}"
-    fix = "" if ready else f"Run `rebrew toolchain build {profile}`."
+    fix = "" if ready else f"Run 'rebrew toolchain build {profile}'."
     return CheckResult(name="Toolchain", status=status, message=message, fix=fix)
 
 
@@ -912,7 +912,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             name="Runner",
             status=WARN,
             message=f"{backend}: image {_spec.image} not built",
-            fix=f"Run `rebrew toolchain build {_profile}`.",
+            fix=f"Run 'rebrew toolchain build {_profile}'.",
         )
 
     runner = str(getattr(cfg, "compiler_runner", "")).strip()
@@ -992,7 +992,7 @@ def image_toolchain_check(cfg: ProjectConfig, name: str, what: str) -> CheckResu
         name=name,
         status=WARN,
         message=f"{profile}: toolchain image {spec.image} not built",
-        fix=f"Run `rebrew toolchain build {profile}`.",
+        fix=f"Run 'rebrew toolchain build {profile}'.",
     )
 
 
@@ -1094,8 +1094,8 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=f"Not found: {inv_path}",
             fix=(
-                "Run `rebrew intake` or `rebrew binary functions "
-                "--output src/<target>/function_structure.json`."
+                "Run 'rebrew intake' or 'rebrew binary functions "
+                "--output src/<target>/function_structure.json'."
             ),
         )
 
@@ -1110,7 +1110,7 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
                 name="Function inventory",
                 status=WARN,
                 message=f"{inv_path.name} has no parseable entries",
-                fix="Regenerate it with `rebrew binary functions`.",
+                fix="Regenerate it with 'rebrew binary functions'.",
             )
         return CheckResult(
             name="Function inventory",
@@ -1308,8 +1308,8 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             name="Shared sources",
             status=WARN,
             message=f"{len(targets)} targets but shared_dir is disabled",
-            fix="Enable with `rebrew cfg set project.shared_dir 'src/shared'` "
-            "and `rebrew source import-related --from <src> --shared` for shared functions.",
+            fix="Enable with 'rebrew cfg set project.shared_dir src/shared' "
+            "and 'rebrew source import-related --from <src> --shared' for shared functions.",
         )
     if not Path(shared).is_dir():
         return CheckResult(
@@ -1317,8 +1317,8 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=f"{len(targets)} targets sharing one codebase but {shared} is missing",
             fix=_mkdir_fix(Path(shared), prefix="Create with: ")
-            + "; then `rebrew source import-related "
-            "--from <src> --shared` stacks one address anchor per target on one file.",
+            + "; then 'rebrew source import-related "
+            "--from <src> --shared' stacks one address anchor per target on one file.",
         )
     return CheckResult(
         name="Shared sources",
@@ -1382,7 +1382,7 @@ def check_layout_package(cfg: ProjectConfig) -> CheckResult:
         name="Layout package",
         status=WARN,
         message=f"Not found: {pkg}",
-        fix=f"Run `rebrew build layout --target {cfg.target_name}`.",
+        fix=f"Run 'rebrew build layout --target {cfg.target_name}'.",
     )
 
 
@@ -1589,7 +1589,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 name="Backup readiness",
                 status=WARN,
                 message=f"Metadata database not found: {database}",
-                fix="Create it with `rebrew metadata migrate sqlite`.",
+                fix="Create it with 'rebrew metadata migrate sqlite'.",
             )
         store_label = "The SQLite database"
     else:
@@ -1599,7 +1599,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 name="Backup readiness",
                 status=WARN,
                 message=f"No managed TOML stores under {root}.{left_out_note}",
-                fix="Create them with `rebrew intake` or restore an existing backup.",
+                fix="Create them with 'rebrew intake' or restore an existing backup.",
             )
         store_label = counted(len(trees), "TOML store tree")
     try:

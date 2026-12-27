@@ -162,7 +162,7 @@ _IGNORED_OPTION_REASONS: dict[str, str] = {
     "create_c_files": "splat generates .c files from ranges; rebrew has no generator",
     "data_string_encoding": "splat's assembly emitter option",
     "disassemble_all": "splat's split path",
-    "dump_symbols": "splat's own symbols dump; use `rebrew export symbols --references`",
+    "dump_symbols": "splat's own symbols dump; use 'rebrew export symbols --references'",
     "dump_symbols_references": "splat's own symbols dump",
     "emit_subalign": "GNU ld directive (splat's linker script)",
     "elf_path": "splat's reassembly output (rebrew compiles sources directly; parsed, not read)",
@@ -207,7 +207,7 @@ _IGNORED_OPTION_REASONS: dict[str, str] = {
     "segment_symbols_style": "GNU ld symbol naming",
     "src_path": "splat's generated C output path",
     "string_encoding": "splat's assembly emitter option",
-    "subalign": "GNU ld directive (`subalign` in the generated linker script)",
+    "subalign": "GNU ld directive ('subalign' in the generated linker script)",
     "symbol_name_format": "splat's generated label naming",
     "symbol_name_format_no_rom": "splat's generated label naming",
     "vram_classes": "splat's linker script vram classes (GNU ld only)",
@@ -215,7 +215,7 @@ _IGNORED_OPTION_REASONS: dict[str, str] = {
 
 UNKNOWN_OPTION_REASON = (
     "not a splat option this importer consumes; rebrew has no equivalent "
-    "(see the rebrew repo's docs/CLI.md `rebrew source import-splat`)"
+    "(see the rebrew repo's docs/CLI.md 'rebrew source import-splat')"
 )
 
 #: Top-level keys (outside ``options``) splat writes or accepts.
@@ -272,7 +272,7 @@ _IGNORED_SUBSEGMENT_REASONS: dict[str, str] = {
     "c": "splat's C-file split range (rebrew's sources are hand-written, not "
     "generated from ranges)",
     "hasm": "splat's handwritten-asm split range",
-    "jtbl": "splat's jump-table split (rebrew decodes switches with `rebrew binary switches`)",
+    "jtbl": "splat's jump-table split (rebrew decodes switches with 'rebrew binary switches')",
     "jtbl_label": "splat's jump-table labels",
     "label": "splat's bare label marker (no bytes, no rebrew annotation)",
     "alabel": "splat's asm label marker",
@@ -758,7 +758,7 @@ def parse_splat_text(text: str, path: Path) -> SplatConfig:
             f"{path}: platform {platform!r} is not supported: rebrew seeds only "
             f"from a {SUPPORTED_PLATFORM!r} (PE) config: other platforms carry "
             "segment vocabularies and assets rebrew cannot compile "
-            "(see `rebrew source import-splat --help`)"
+            "(see 'rebrew source import-splat --help')"
         )
 
     compiler = str(options.get("compiler") or "")
@@ -1466,7 +1466,7 @@ def _plan_library_annotations(
                     (
                         f"undefined symbol at 0x{row.va:08x} lies outside the image; splat "
                         "records no bytes for it, so there is no address to annotate "
-                        "(link it with `rebrew build symbol-stubs` instead)"
+                        "(link it with 'rebrew build symbol-stubs' instead)"
                     ),
                 )
             )

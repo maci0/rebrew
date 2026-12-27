@@ -225,7 +225,7 @@ def _fenced_naked_note_cached(
         return ""
     return (
         "source is fenced naked (#ifdef REBREW_ALLOW_NAKED). "
-        "Use `rebrew build round-trip --allow-naked` to check the assembly branch."
+        "Use 'rebrew build round-trip --allow-naked' to check the assembly branch."
     )
 
 
@@ -365,7 +365,7 @@ def verify_entry(
                 hint = (
                     f" (annotation VA 0x{entry.va:x} is not a function in the "
                     "current function list: stale annotation? re-run "
-                    "`rebrew intake` or correct the metadata binding VA)"
+                    "'rebrew intake' or correct the metadata binding VA)"
                 )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             # Best-effort hint: narrow the catch so a broken cache or config
@@ -1412,7 +1412,7 @@ def main(
             console.print(
                 f"[yellow]warning:[/yellow] {counted(data_report['unplaced'], 'verified record')} {agree(data_report['unplaced'], 'is', 'are')} "
                 f"unplaced, and library archives are not cached: {', '.join(uncached)}. Run "
-                f"`rebrew library inspect <name>` to extract one so its statics can be placed."
+                f"'rebrew library inspect <name>' to extract one so its statics can be placed."
             )
         # A postlinked binary is not evidence: a postlink step copying whole
         # reference sections (rebrew's `data` fixer does) matches by

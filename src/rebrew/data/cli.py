@@ -610,7 +610,7 @@ def _execute_data(
             if skipped_unnamed:
                 console.print(
                     f"[yellow]warning:[/yellow] {skipped_unnamed} metadata entr{'y' if skipped_unnamed == 1 else 'ies'}"
-                    " skipped; no `name` field in rebrew-data.toml (the declaration"
+                    " skipped; no 'name' field in rebrew-data.toml (the declaration"
                     " names the row)"
                 )
             for f, n in sorted(per_file.items()):
@@ -620,8 +620,8 @@ def _execute_data(
     if link_map is not None and (bss or fix_bss or dispatch):
         command = "fix-bss" if fix_bss else "bss" if bss else "dispatch"
         console.print(
-            f"[yellow]warning:[/yellow] --link-map is not read by `data {command}`; "
-            "only `data list` loads library owners from a link map"
+            f"[yellow]warning:[/yellow] --link-map is not read by 'data {command}'; "
+            "only 'data list' loads library owners from a link map"
         )
 
     bin_exists = bin_path.exists()

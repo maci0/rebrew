@@ -415,10 +415,10 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
             if prev.mnemonic == "mov" and _BYTE_TABLE_FETCH_RE.search(prev.op_str):
                 return (
                     "byte-compressed switch (two-level dispatch); decode with "
-                    "`rebrew binary switches <va>`; a plain C switch may not reproduce this"
+                    "'rebrew binary switches <va>'; a plain C switch may not reproduce this"
                 )
         return (
-            "switch dispatch (jump table); decode the case table with `rebrew binary switches <va>`"
+            "switch dispatch (jump table); decode the case table with 'rebrew binary switches <va>'"
         )
 
     # `cmp reg,1; sbb reg,reg` (+ optional inc); MSVC's equality-boolean
@@ -429,7 +429,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
         prev = insns[i - 1]
         if prev.mnemonic == "cmp" and prev.op_str.split(",")[-1].strip() in ("1", "0x1"):
             return (
-                "equality-boolean idiom (cmp 1/sbb); `!x`/`x==0` lowering; "
+                "equality-boolean idiom (cmp 1/sbb); '!x'/'x==0' lowering; "
                 "plain C may compile to a different epilogue, write it in naked asm"
             )
 

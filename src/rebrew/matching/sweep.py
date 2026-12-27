@@ -320,7 +320,7 @@ def resolve_build_params(
             error_exit(
                 f"metadata TOOLCHAIN {toolchain_name!r} has no docker image; "
                 "every compile runs through its docker image; "
-                f"run `rebrew toolchain build {toolchain_name}` first",
+                f"run 'rebrew toolchain build {toolchain_name}' first",
                 json_mode=json_output,
             )
         # Route the GA compile through the overridden toolchain by pointing

@@ -594,7 +594,7 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
         # install has no ``make`` and must put objconv on PATH instead.
         raise FileNotFoundError(
             "objconv not found (needed to parse OMF objects); install objconv on PATH "
-            "(or, in a rebrew checkout, build the vendored copy with `make build-objconv`)"
+            "(or, in a rebrew checkout, build the vendored copy with 'make build-objconv')"
         )
     # run_process_group kills the whole group on timeout; plain subprocess.run
     # would leave objconv's children running after the 60s bound.

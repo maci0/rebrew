@@ -1912,7 +1912,7 @@ def _resolve_binary(spec: ToolchainSpec, *, project_root: str | Path | None = No
     # No vendored hit: fail closed.  Do not fall back to PATH.
     raise ToolchainError(
         f"toolchain {spec.name!r}: no native binary ({spec.binary}) found; "
-        "run `rebrew toolchain vendor <name>` into the recompile-toolchains "
+        "run 'rebrew toolchain vendor <name>' into the recompile-toolchains "
         "checkout",
         kind="missing",
         name=spec.name,
@@ -2594,7 +2594,7 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         elif not image_present(spec.image, **runtime_options):
             raise ToolchainError(
                 f"toolchain {spec.name!r}: docker image {spec.image} not built. "
-                f"run `rebrew toolchain build {spec.name}`",
+                f"run 'rebrew toolchain build {spec.name}'",
                 kind="missing",
                 name=spec.name,
             )
@@ -2665,7 +2665,7 @@ def backend_image_id(image: str, execution_backend: str | None) -> str:
 def host_import_hint(spec: ToolchainSpec) -> str:
     """The command that unpacks *spec*'s image for the host backend."""
     return (
-        f"run `rebrew toolchain host-import {spec.name} --runtime podman` "
+        f"run 'rebrew toolchain host-import {spec.name} --runtime podman' "
         "(or --runtime docker, --archive FILE, --registry-image REPO@sha256:...)"
     )
 
@@ -2884,7 +2884,7 @@ def run_toolchain(
     raise ToolchainError(
         f"toolchain {spec.name!r} ({spec.runtime}) has no docker image; every "
         "Windows/DOS toolchain runs only through its docker image; "
-        f"run `rebrew toolchain build {spec.name}`",
+        f"run 'rebrew toolchain build {spec.name}'",
         kind="missing",
         name=spec.name,
     )
@@ -2995,7 +2995,7 @@ def pull_toolchain(
             raise ToolchainError(
                 f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}. "
                 f"rebrew images are BUILT from pinned sources, not pushed to a "
-                f"registry; run `rebrew toolchain build {name}` instead",
+                f"registry; run 'rebrew toolchain build {name}' instead",
                 kind="invocation",
                 name=name,
                 retryable=True,

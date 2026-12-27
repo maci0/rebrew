@@ -1769,7 +1769,7 @@ def _run_test_impl(
         if inventory_size is not None:
             hint = (
                 f" (the inventory has SIZE {inventory_size} for this VA - "
-                "pass `--size`, or backfill with `rebrew coverage catalog --fix-sizes`)"
+                "pass '--size', or backfill with 'rebrew coverage catalog --fix-sizes')"
             )
         error_exit(
             "Specify either target_bin or (VA and SIZE) via args or source metadata" + hint,

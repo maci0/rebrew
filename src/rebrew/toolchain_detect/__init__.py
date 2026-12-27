@@ -343,7 +343,7 @@ def _detect_toolchain_core(
     if lz_ver is not None:
         info.packed, info.packer = True, f"lzexe 0.{lz_ver}"
         info.add(
-            f"packed with LZEXE 0.{lz_ver} (unpack it with `rebrew binary unpack-lzexe`"
+            f"packed with LZEXE 0.{lz_ver} (unpack it with 'rebrew binary unpack-lzexe'"
             " before analysis)"
         )
 
@@ -622,11 +622,11 @@ def _detect_toolchain_core(
         info.opt_level = opt_level_from_counts(o2_wrappers, o1_wrappers) or None
         if info.opt_level == "/O2":
             info.add(
-                f"{counted(o2_wrappers, 'load-first wrapper call')} (`mov eax,[esp+4]; push eax`) -> /O2-style"
+                f"{counted(o2_wrappers, 'load-first wrapper call')} ('mov eax,[esp+4]; push eax') -> /O2-style"
             )
         elif info.opt_level == "/O1":
             info.add(
-                f"{counted(o1_wrappers, 'push-[mem] wrapper call')} (`push dword [esp+4]`) -> /O1-style"
+                f"{counted(o1_wrappers, 'push-[mem] wrapper call')} ('push dword [esp+4]') -> /O1-style"
             )
         elif info.opt_level is not None and info.opt_level.startswith("mixed"):
             info.add(

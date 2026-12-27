@@ -861,12 +861,12 @@ def select_signature_files(
     if stale:
         console.print(
             f"Skipped {counted(len(stale), 'withdrawn signature file')}; run "
-            "`rebrew library init-signatures` to replace or remove them"
+            "'rebrew library init-signatures' to replace or remove them"
         )
     if dropped:
         console.print(
             f"Skipped {counted(len(dropped), 'signature file')} the checkout's index no longer lists; "
-            "`rebrew library init-signatures` removes them"
+            "'rebrew library init-signatures' removes them"
         )
     selected: list[tuple[Path, str]] = []
     other_arch = 0

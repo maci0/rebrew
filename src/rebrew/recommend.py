@@ -1366,7 +1366,7 @@ def main(
     funcs = cached_function_list(cfg)
     if not funcs:
         error_exit(
-            "No function inventory (needed here); run `rebrew intake` first",
+            "No function inventory (needed here); run 'rebrew intake' first",
             json_mode=json_output,
         )
     info = load_binary(bin_path)

@@ -1177,7 +1177,7 @@ def main(
         )
         console.print(f"Wrote {untrusted_ident(output)}")
         if fn_dossier is not None:
-            console.print(f"Included function drill for 0x{fn_dossier['va']:08x}")
+            console.print(f"The report has a section on the function at 0x{fn_dossier['va']:08x}")
         return
 
     meta = dossier["meta"]

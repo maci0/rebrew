@@ -941,15 +941,15 @@ _CEILING_TEXTS: dict[str, str] = {
     "register": (
         "register-only byte delta (effective match), not byte-reproducible "
         "from portable C (compiler register allocation); GA exhausted "
-        "{generations} generations at best score {score}; run `rebrew "
-        "prove` for PROVEN"
+        "{generations} generations at best score {score}; run 'rebrew "
+        "prove' for PROVEN"
     ),
     "encoding": (
         "encoding-only byte delta (same instructions, different opcode "
         "bytes), so byte identity needs the original compiler build's "
         "encodings, not a C change; GA exhausted {generations} generations at "
-        "best score {score}; try `rebrew match toolchains`, "
-        "or `rebrew prove` for PROVEN"
+        "best score {score}; try 'rebrew match toolchains', "
+        "or 'rebrew prove' for PROVEN"
     ),
 }
 

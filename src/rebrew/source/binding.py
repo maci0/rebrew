@@ -304,9 +304,9 @@ def _rename_first_hint(cfg: ProjectConfig, name: str) -> str:
     """The command that clears a name refusal: rename the replacement definition, then rebind."""
     target = f" --target {shell_quote(cfg.target_name)}" if getattr(cfg, "target_name", "") else ""
     return (
-        f"rename the replacement definition first: `rebrew source rename {name} <new name>{target}"
-        " --dry-run` (rows of other targets bound to that definition follow the rename), then"
-        " repeat the rebind with `--name <new name>`"
+        f"rename the replacement definition first: 'rebrew source rename {name} <new name>{target}"
+        " --dry-run' (rows of other targets bound to that definition follow the rename), then"
+        " repeat the rebind with '--name <new name>'"
     )
 
 
@@ -422,7 +422,7 @@ def _refuse_conflicting_prototype(
             compatible = _call_layout(key) == _call_layout(other)
         if other is not None and not compatible:
             raise ValueError(
-                f"{name} is already declared as `{line.strip()}` in "
+                f"{name} is already declared as '{line.strip()}' in "
                 f"{identity_file(path, cfg.root)}; {_rename_first_hint(cfg, name)}"
             )
 

@@ -70,8 +70,8 @@ def load_functions(cfg: ProjectConfig) -> list[dict[str, int | str]]:
     inv = inventory_path_for(cfg.reversed_dir, cfg)
     if not inv.exists():
         raise FileNotFoundError(
-            f"No function inventory at {inv}; run `rebrew intake` or "
-            "`rebrew binary functions` first"
+            f"No function inventory at {inv}; run 'rebrew intake' or "
+            "'rebrew binary functions' first"
         )
     functions: list[dict[str, int | str]] = []
     append = functions.append

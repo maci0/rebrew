@@ -680,15 +680,17 @@ def identify_compiler(config: WorkerConfig, req: BinaryFile) -> dict[str, Any]:
     """The toolchain ``rebrew intake`` and ``rebrew doctor`` detect, and the profile it suggests.
 
     The detection fields (family, version_hint, confidence, evidence, flags,
-    detected_by, ...) are ``ToolchainInfo``'s; ``profile`` is the suggested
-    rebrew compiler profile, null when no profile fits.  An unreadable or
+    detected_by, ...) are ``ToolchainInfo``'s without ``format``; ``profile`` is the
+    suggested rebrew compiler profile, null when no profile fits.  An unreadable or
     unrecognized binary answers family ``unknown``.
     """
     from rebrew.toolchain_detect import detect_toolchain, suggest_profile
 
     with _scan_binary(config, req) as path:
         info = detect_toolchain(path)
-        return {**dataclasses.asdict(info), "profile": suggest_profile(info, path)}
+        fields = dataclasses.asdict(info)
+        del fields["format"]
+        return {**fields, "profile": suggest_profile(info, path)}
 
 
 def library_functions(config: WorkerConfig, req: StoredFile) -> dict[str, Any]:
@@ -1408,7 +1410,7 @@ def _import_settings_refusal(raw: dict[str, Any]) -> None:
     if routes != (("toml",), ("toml",)):
         raise import_refused(
             "rebrew-project.toml selects a metadata backend other than TOML; export the project"
-            " with `rebrew metadata migrate toml` first"
+            " with 'rebrew metadata migrate toml' first"
         )
 
 

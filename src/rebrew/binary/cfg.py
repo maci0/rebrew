@@ -1110,8 +1110,8 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     if _is_secret_key(final_key) and value:
         error_exit(
             f"refusing to set {key} via CLI (secret would appear in argv/history); "
-            "set REBREW_LLM_API_KEY in the environment, or clear with "
-            f"`rebrew cfg set {key} ''`",
+            "set REBREW_LLM_API_KEY in the environment. To clear the field: "
+            f"rebrew cfg set {key} ''",
             code=EXIT_ERROR,
             json_mode=json_mode,
         )

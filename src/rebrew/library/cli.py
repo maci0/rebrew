@@ -914,7 +914,7 @@ def adopt_cmd(
         if object_label.endswith(".c.obj") or ":" not in object_label:
             error_exit(
                 f"0x{address:x} matched a project-built object ({object_label}); bind its source "
-                "with `rebrew library bind-source`",
+                "with 'rebrew library bind-source'",
                 json_mode=json_output,
             )
         family = _library_family(object_label)

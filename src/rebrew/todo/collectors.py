@@ -1087,7 +1087,7 @@ def collect_new_functions(
         elif cached is not None and cached.exists():
             console.print(
                 f"[yellow]warning:[/yellow] ignoring incomplete stock archive {cached}; "
-                "run `rebrew library match --stock-lib LIBCMT.LIB` to refresh it"
+                "run 'rebrew library match --stock-lib LIBCMT.LIB' to refresh it"
             )
 
     lib_probe_warned = False

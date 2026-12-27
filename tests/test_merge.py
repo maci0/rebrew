@@ -134,7 +134,7 @@ class TestMergeBasic:
 
         assert result.exit_code == 2, result.output
         message = json.loads(result.output.strip().splitlines()[-1])["error"]["message"]
-        assert message.startswith(f"a.c:4: top-level `{construct.strip()}` is neither")
+        assert message.startswith(f"a.c:4: top-level '{construct.strip()}' is neither")
         assert not output.exists()
         assert {path: path.read_bytes() for path in before} == before
 

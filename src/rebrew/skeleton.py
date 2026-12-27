@@ -328,7 +328,7 @@ def _convention_stub(
             f"#ifdef REBREW_ALLOW_NAKED\n__declspec(naked) {sig}\n#else\n{sig}\n#endif",
             (
                 f"thiscall + {counted(n, 'stack arg')}; MSVC 5.0 has no __thiscall; "
-                f"write the body as inline asm (this in ecx) and end with `ret {retn}`"
+                f"write the body as inline asm (this in ecx) and end with 'ret {retn}'"
             ),
         )
     if conv == "stdcall":
@@ -879,8 +879,8 @@ def _stale_size_note(
     if extent is not None and size < extent:
         return (
             f"declared size {byte_size(size)} is stale; code continues to at least {byte_size(extent)}; "
-            "run `rebrew binary asm show --size <extent>` to see the real function, or "
-            "`rebrew test --fix-sizes` once the body is written"
+            "run 'rebrew binary asm show --size <extent>' to see the real function, or "
+            "'rebrew test --fix-sizes' once the body is written"
         )
     return None
 

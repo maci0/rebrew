@@ -2628,7 +2628,7 @@ def compile_to_obj(
                 backend_errors,
                 f"per-function toolchain {toolchain!r} has no docker image - "
                 "all compiles run through their docker images; "
-                f"run `rebrew toolchain build {toolchain}` first",
+                f"run 'rebrew toolchain build {toolchain}' first",
                 kind="missing",
                 name=active,
             )
@@ -3032,7 +3032,7 @@ def compile_to_obj(
         backend_errors,
         f"profile {profile!r} is not a docker/native toolchain - every compile "
         "runs through the standardized runner; "
-        "run `rebrew toolchain list` for the available profiles",
+        "run 'rebrew toolchain list' for the available profiles",
         kind="unknown",
         name=active,
     )

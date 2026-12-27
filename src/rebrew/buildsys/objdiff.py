@@ -590,7 +590,7 @@ def main(
     )
     console.print(
         "[dim]Open objdiff.json in the objdiff GUI; it rebuilds base objects "
-        "via `rebrew build objdiff-driver` on demand.[/dim]"
+        "via 'rebrew build objdiff-driver' on demand.[/dim]"
     )
 
 

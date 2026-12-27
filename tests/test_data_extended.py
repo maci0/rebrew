@@ -1072,7 +1072,7 @@ class TestDataCli:
         result = self._invoke(tmp_path, monkeypatch, ["bss", "--link-map", str(link_map), "--json"])
         assert result.exit_code == 0, result.output
         assert cli_payload(result)["bss_size"] == 0x100
-        assert "--link-map is not read by `data bss`" in result.stderr
+        assert "--link-map is not read by 'data bss'" in result.stderr
 
     def test_fix_bss_writes_padding(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)

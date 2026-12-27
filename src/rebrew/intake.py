@@ -169,7 +169,7 @@ def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
         else:
             profile = "msvc-6.0"
             notes.append(
-                "compiler family not identified, defaulting to msvc-6.0 (check `rebrew doctor`)"
+                "compiler family not identified, defaulting to msvc-6.0 (check 'rebrew doctor')"
             )
     elif family == "borlandc":
         notes.append(

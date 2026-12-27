@@ -862,7 +862,7 @@ def main(
         error_exit(f"Target binary not found: {cfg.target_binary}", json_mode=json_output)
     funcs = cached_function_list(cfg)
     if not funcs:
-        error_exit("No function inventory; run `rebrew intake` first", json_mode=json_output)
+        error_exit("No function inventory; run 'rebrew intake' first", json_mode=json_output)
     info = load_binary(cfg.target_binary)
     registry = build_function_registry(funcs, cfg, bin_path=cfg.target_binary)
     if not registry:

@@ -601,8 +601,8 @@ def _scan_all(
     funcs = cached_function_list(cfg)
     if not funcs:
         error_exit(
-            "No function inventory (needed for --all); run `rebrew intake` or "
-            "`rebrew binary functions` first",
+            "No function inventory (needed for --all); run 'rebrew intake' or "
+            "'rebrew binary functions' first",
             json_mode=json_output,
         )
 

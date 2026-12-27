@@ -416,7 +416,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         suggestion = (
             "Most of the delta sits at relocation sites, but "
             f"{counted(non_match - counts['reloc'], 'real byte')} {agree(non_match - counts['reloc'], 'differs', 'differ')} (instruction-"
-            "granular; compare `rebrew test` for the masked byte delta), so the "
+            "granular; compare 'rebrew test' for the masked byte delta), so the "
             "match is NEAR_MATCHING-level, not RELOC: inspect the structural "
             "spans (likely a wrong call target or global address)."
         )
