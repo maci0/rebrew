@@ -51,6 +51,9 @@ STORE_KINDS = {
 #: The function registry document a carry takes from the target.
 _REGISTRY = "rebrew-functions.toml"
 
+#: The documents a carry takes from the capture, with the rows edits published.
+_EDITED = ("rebrew-data.toml", "rebrew-types.toml")
+
 _SQLITE_SIDECARS = ("-journal", "-wal", "-shm")
 
 
@@ -437,12 +440,29 @@ def _merged_registry(path: str, published: bytes, fresh: bytes) -> bytes:
     return tomlkit.dumps(merged).encode("utf-8")
 
 
+def _merged_edits(path: str, published: bytes, fresh: bytes | None) -> bytes:
+    """The fresh document with the published rows an edit wrote.
+
+    A row that ``intake`` wrote stays the capture's: only a new analysis changes it.
+    """
+    if fresh is None:
+        return published
+    merged = tomlkit.parse(fresh.decode("utf-8"))
+    edited = False
+    for keys, value in metadata_records(tomlkit.parse(published.decode("utf-8")), Path(path)):
+        if isinstance(value, dict) and value.get("updated_by") != "intake":
+            _set_record(merged, keys, value)
+            edited = True
+    return tomlkit.dumps(merged).encode("utf-8") if edited else fresh
+
+
 def carry_metadata(capture: Path, target: Path, into: Path) -> None:
     """Write into *into* a target's metadata carried onto a fresh capture of its binary.
 
     *into* gets the target's ``rebrew-project.toml`` and the capture's logical
     documents, each function registry the target published merged per record
-    (``_merged_registry``). A SQLite capture is imported through the reviewed migration
+    (``_merged_registry``) and the published data and type rows an edit wrote
+    (``_merged_edits``). A SQLite capture is imported through the reviewed migration
     (preview, then apply with its expected digest), which selects SQLite in the
     config; the result must hold exactly the documents written.
     """
@@ -454,9 +474,11 @@ def carry_metadata(capture: Path, target: Path, into: Path) -> None:
     published = _document_texts(target, published_backend(target))
     documents = dict(captured)
     for relative, text in published.items():
+        fresh = captured.get(relative)
         if Path(relative).name == _REGISTRY:
-            fresh = captured.get(relative)
             documents[relative] = text if fresh is None else _merged_registry(relative, text, fresh)
+        elif Path(relative).name in _EDITED:
+            documents[relative] = _merged_edits(relative, text, fresh)
     if not any(Path(path).name == _REGISTRY for path in documents):
         raise MetadataSetError(f"carried metadata holds no {_REGISTRY}")
     config = tomlkit.parse(read_toml_text(target / "rebrew-project.toml"))

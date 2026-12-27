@@ -142,6 +142,8 @@ registry per record:
   is renamed.
 
 Data, types, libraries and replication documents come from the fresh capture.
+A published data or type row that an edit wrote (its `updated_by` is not `intake`)
+is kept whole.
 The result passes the reviewed `metadata migrate` preview and apply, and its
 logical documents are checked against the merged inputs. The reply's `files` are
 to publish in the target's source tree (`{path, size, digest, data}`: the config,

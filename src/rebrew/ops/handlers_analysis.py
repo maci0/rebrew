@@ -1847,7 +1847,7 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
     The result keeps published function rows and adds newly discovered rows
     from the capture. New rows with conflicting names get address-derived
     placeholders. Other documents come from the capture, whose backend is
-    used for the result. With no published metadata, the target reads the
+    used for the result, with the published data and type rows an edit wrote. With no published metadata, the target reads the
     capture's own metadata.
     """
     from rebrew.metadata_sets import carry_metadata, describe_metadata, published_backend
