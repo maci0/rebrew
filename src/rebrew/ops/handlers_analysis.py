@@ -972,10 +972,25 @@ def _binary_project(config: WorkerConfig, project_id: str, sha256: str) -> str:
     return relative
 
 
+def _project_target(project: Path, name: str) -> str:
+    """The target of the analysis project at *project*, or the one *name* gives a new project.
+
+    A project keeps the target of its first analysis or of its import: the file can have
+    another name by now, and ``intake`` refuses a target the project does not have.
+    """
+    from rebrew.workspace import default_target, read_config
+
+    try:
+        return default_target(read_config(project)) or target_name(name)
+    except RebrewError:  # intake reports the configuration it cannot read
+        return target_name(name)
+
+
 def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
     """Onboard a stored binary into its project-scoped workspace and report its coverage.
 
-    A second run re-discovers into the same project.  ``intake`` is the onboarding report;
+    A second run re-discovers into the same project, under the target that project has.
+    ``intake`` is the onboarding report;
     ``discovery_rule`` is :data:`rebrew.binary.discover.DISCOVERY_RULE`, the rule the functions
     were discovered under.
     """
@@ -994,7 +1009,7 @@ def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
         if inside_dir(workspace, relative, "analysis project") != project:
             raise invalid_request("analysis project must not traverse symlinks")
         intake_fn = ops_binding("run_intake", run_intake)
-        target_id = target_name(req.name)
+        target_id = _project_target(project, req.name)
         intake = (
             run_intake(binary, project, target_id)
             if intake_fn is run_intake

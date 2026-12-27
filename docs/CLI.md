@@ -8181,7 +8181,8 @@ Binaries are referenced, never sent:
   without `project_id`; a nonempty `project_id` (at most 256 UTF-8 bytes, no
   NUL) selects
   `<workspace>/projects/scopes/<sha256-of-UTF-8-project-id>/<binary-sha256>`,
-  reused for the same ID and binary, isolated across IDs. For a one-target
+  reused for the same ID and binary, isolated across IDs. A project that exists
+  keeps its default target, whatever `name` the request has. For a one-target
   binary the `analysis_capture` holds the analysis report at its `report_path`,
   `.relumea/analysis-report.json` (`rebrew.ops.ANALYSIS_REPORT_PATH`):
   `{version, binary_sha256, target, functions: [{va, name, size}], stubs: [{va,
