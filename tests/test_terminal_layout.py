@@ -102,12 +102,12 @@ class TestTerminalTable:
         table.add_column("VA", no_wrap=True)
         table.add_column("Reason")
         table.add_column("Source")
-        table.add_row("0x00401000", "register order differs", "src/game/actor_update.c")
-        lines = _render(table, 34).splitlines()
+        table.add_row("0x00401000", "register order differs", "src/game/actor_move.c")
+        lines = _render(table, 32).splitlines()
         assert lines[1] == "0x00401000"
         assert lines[2:] == [
             "  Reason  register order differs",
-            "  Source  src/game/actor_update.c",
+            "  Source  src/game/actor_move.c",
         ]
 
     def test_empty_table_keeps_headers_and_footer(self) -> None:
@@ -294,3 +294,49 @@ class TestSectionSpacing:
         monkeypatch.setattr("sys.stderr", StringIO())
         shared.print("[bold]Three[/bold]")
         assert sys.stderr.getvalue() == "Three\n"  # ty: ignore[unresolved-attribute]
+
+
+class TestHangingText:
+    @staticmethod
+    def _lines(text: str, width: int) -> list[str]:
+        from rich.text import Text
+
+        from rebrew.utils_runtime import hanging_text
+
+        return hanging_text(Text.from_markup(text), width).plain.split("\n")
+
+    @pytest.mark.parametrize(
+        ("text", "lines"),
+        [
+            ("  flags:  -O1 -O2, -fno-builtin", ["  flags:  -O1 -O2,", " " * 10 + "-fno-builtin"]),
+            (
+                "  note: compiler family not identified",
+                ["  note: compiler family", "        not identified"],
+            ),
+            ("  No match  _f: best score 58", ["  No match  _f: best", "            score 58"]),
+            ("  a long line without any label", ["  a long line without any", "  label"]),
+            ("a paragraph at the left edge wraps", ["a paragraph at the left", "edge wraps"]),
+        ],
+    )
+    def test_item_goes_on_below_its_text(self, text: str, lines: list[str]) -> None:
+        assert self._lines(text, 25) == lines
+
+    def test_path_breaks_after_a_slash(self) -> None:
+        path = "/demo/proj/.rebrew/source-backups/fcn_00401290.c.orig"
+        lines = self._lines(f"Copy: {path}", 30)
+        assert lines == ["Copy: /demo/proj/.rebrew/", "source-backups/", "fcn_00401290.c.orig"]
+
+    def test_name_longer_than_a_line_is_not_lost(self) -> None:
+        lines = self._lines("  " + "x" * 50, 20)
+        assert all(len(line) <= 20 for line in lines)
+        assert "".join(line.strip() for line in lines) == "x" * 50
+
+    def test_styles_survive_the_wrap(self) -> None:
+        from rich.text import Text
+
+        from rebrew.utils_runtime import hanging_text
+
+        wrapped = hanging_text(Text.from_markup("  note: one two [red]three four[/red]"), 17)
+        assert wrapped.plain == "  note: one two\n        three\n        four"
+        styled = {wrapped.plain[span.start : span.end].strip() for span in wrapped.spans}
+        assert styled == {"three", "four"}

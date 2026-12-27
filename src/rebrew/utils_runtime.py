@@ -11,6 +11,7 @@ import re
 from typing import Any, override
 lazy from collections.abc import Callable
 
+from rich.cells import cell_len
 from rich.segment import Segment
 from rich.table import Table
 lazy from rich.console import Console, ConsoleOptions, RenderResult
@@ -236,6 +237,55 @@ class TerminalTable(Table):
                 yield from _labeled(console, options, label, label_width, column.footer, indent=0)
         if self.caption is not None:
             yield _styled(self.caption, "dim")
+
+
+#: An indented item: its bullet and its label, up to the column where its text starts.
+_ITEM_RE = re.compile(r" +(?:- )?(?:\S+(?: \S+){0,2}?(?:: +| {2,}))?")
+_MAX_HANG = 24
+
+
+def hanging_text(text: Text, width: int) -> Text:
+    """*text* wrapped to *width*: an indented item goes on below its own text.
+
+    A word that fits on no line breaks after a ``/``, so a path stays readable.
+    """
+    lines: list[Text] = []
+    for line in text.split("\n", allow_blank=True):
+        if line.cell_len <= width:
+            lines.append(line)
+            continue
+        item = _ITEM_RE.match(line.plain)
+        column = item.end() if item else 0
+        if column > min(_MAX_HANG, width // 2):
+            column = len(line.plain) - len(line.plain.lstrip(" ")) + 2
+        head, body = line.divide([column]) if column else (Text(), line)
+        for index, part in enumerate(body.divide(_breaks(body.plain, width - column))):
+            part.rstrip()
+            lines.append((head if not index else Text(" " * column)) + part)
+    return Text("\n").join(lines)
+
+
+def _breaks(plain: str, width: int) -> list[int]:
+    """Where to break *plain* so that every line has at most *width* cells."""
+    breaks: list[int] = []
+    used = 0
+    for word in re.finditer(r"\S+\s*|\s+", plain):
+        fits = cell_len(word.group().rstrip()) <= width
+        pieces = [word] if fits else re.finditer(r"[^/]*/|[^/]+", word.group())
+        offset = 0 if fits else word.start()
+        for piece in pieces:
+            start, shown = offset + piece.start(), piece.group()
+            if used and used + cell_len(shown.rstrip()) > width:
+                breaks.append(start)
+                used = 0
+            # One name longer than a line; a wide character takes two cells.
+            step = width if shown.isascii() else max(1, width // 2)
+            while cell_len(shown.rstrip()) > width:
+                start += step
+                shown = shown[step:]
+                breaks.append(start)
+            used += cell_len(shown)
+    return breaks
 
 
 def _plain_text(cell: Any) -> str:

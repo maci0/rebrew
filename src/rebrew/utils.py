@@ -95,6 +95,7 @@ lazy from rebrew.errors import ConfigError
 lazy from rebrew.theme import RICH_STYLES
 lazy from rebrew.utils_runtime import (
     ContextThreadPoolExecutor,
+    hanging_text,
 )
 lazy from rebrew.utils_runtime import (
     TerminalTable as TerminalTable,
@@ -801,6 +802,19 @@ def _get_target_safe_console_cls() -> type[Any]:
                 """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
                 self._color_system = self._detect_color_system()  # rich internal
 
+            def _hang(self, objects: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, ...]:
+                """A string wider than the terminal, wrapped below its own text column."""
+                if (
+                    len(objects) != 1
+                    or not isinstance(objects[0], str)
+                    or not self.is_terminal
+                    or kwargs.keys() - {"style", "markup", "highlight", "emoji", "end"}
+                    or max(map(len, objects[0].split("\n"))) <= self.width
+                ):
+                    return objects
+                shown = {k: kwargs[k] for k in ("markup", "highlight", "emoji") if k in kwargs}
+                return (hanging_text(self.render_str(objects[0], **shown), self.width),)
+
             @override
             def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
                 spacing = self.__dict__.setdefault("_spacing", _Spacing())
@@ -813,7 +827,7 @@ def _get_target_safe_console_cls() -> type[Any]:
                     untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects
                 )
                 try:
-                    super().print(*scrubbed, **kwargs)
+                    super().print(*self._hang(scrubbed, kwargs), **kwargs)
                 except MarkupError:
                     # The offending markup is a hostile (or malformed) tag inside the
                     # data, not rebrew's own styling. Re-emit without markup: the tags
