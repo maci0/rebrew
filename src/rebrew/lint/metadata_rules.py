@@ -31,6 +31,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     console,
     counted,
+    error_text,
     file_bytes_equal,
     preset_module_key,
     read_source_text,
@@ -143,14 +144,21 @@ class LintResult:
 
     def display_lines(self, quiet: bool = False) -> list[str]:
         """Formatted error/warning lines; callers batch them into one print."""
+
+        def shown(msg: str) -> str:
+            """*msg* after ``W001:``, behind the ``[MODULE 0x...]`` of a file with more functions."""
+            context = re.match(r"\[\S+ \S+\] ", msg)
+            start = context.end() if context else 0
+            return untrusted_ident(msg[:start]) + error_text(untrusted_ident(msg[start:]))
+
         rel = untrusted_ident(self.filepath.name)
         lines = [
-            f"  [bold]{rel}[/bold]:{line}: [red]{code}[/red]: {untrusted_ident(msg)}"
+            f"  [bold]{rel}[/bold]:{line}: [red]{code}[/red]: {shown(msg)}"
             for line, code, msg in self.errors
         ]
         if not quiet:
             lines += [
-                f"  [bold]{rel}[/bold]:{line}: [yellow]{code}[/yellow]: {untrusted_ident(msg)}"
+                f"  [bold]{rel}[/bold]:{line}: [yellow]{code}[/yellow]: {shown(msg)}"
                 for line, code, msg in self.warnings
             ]
         return lines

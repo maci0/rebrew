@@ -53,6 +53,7 @@ lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     TerminalTable,
     counted,
+    error_text,
     md5_file,
     plural,
     read_json_text,
@@ -1008,7 +1009,7 @@ def render_doctor(report: DoctorReport) -> None:
 
     for check in report.checks:
         style = _STATUS_STYLES.get(check.status, "")
-        finding = Text(check.message)
+        finding = Text(error_text(check.message))
         if check.fix:
             finding.append(f"\nfix: {check.fix}", style="dim")
         table.add_row(

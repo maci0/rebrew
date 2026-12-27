@@ -92,6 +92,7 @@ lazy from rebrew.help_layout import (
     order_options,
     render_help,
     summary_row,
+    usage_text,
 )
 lazy from rebrew.metadata.bindings import (
     BindingConflictError,
@@ -1128,7 +1129,10 @@ def _print_usage_error(exc: Any) -> None:
     if hint := _usage_hint(exc):
         lines.append(f"[bold]hint:[/bold] {untrusted_text(hint)}")
     if ctx is not None:
-        lines.append(untrusted_text(ctx.get_usage()))
+        usage = ctx.get_usage()
+        if console.is_terminal:
+            usage = usage_text(usage, console.width)
+        lines.append(untrusted_text(usage))
         if ctx.command.get_help_option(ctx) is not None:
             lines.append(
                 untrusted_text(f"Try '{ctx.command_path} {ctx.help_option_names[0]}' for help.")

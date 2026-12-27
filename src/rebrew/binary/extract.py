@@ -188,6 +188,7 @@ def cmd_extract(
 
 def _shown(asm_text: str) -> str:
     """Disassembly with its addresses written as in ``binary asm show``."""
+    asm_text = re.sub(r"(?m) +$", "", asm_text)
     return re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
 
 

@@ -579,3 +579,24 @@ class TestInspectionArtifacts:
         }
         assert result.stdout == ""
         assert blocked.read_text() == "Keep this file\n"
+
+    @pytest.mark.parametrize("terminal", [False, True])
+    def test_only_a_terminal_gets_lines_without_padding(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool
+    ) -> None:
+        cfg = _project(tmp_path, monkeypatch)
+        cfg.target_binary.write_bytes(_CODE)
+        cfg.capstone_arch = capstone.CS_ARCH_X86
+        cfg.capstone_mode = capstone.CS_MODE_32
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.function_extent_from_disasm", lambda *a, **kw: None
+        )
+        monkeypatch.setattr("rebrew.binary.asm.next_function_va", lambda *a: None)
+        stdout = SimpleNamespace(isatty=lambda: terminal)
+        monkeypatch.setattr("rebrew.binary.asm.sys", SimpleNamespace(stdout=stdout))
+        args = ["show", "1000", "--size", str(len(_CODE)), "--format", "hex", "--no-annotate"]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        last = result.stdout.splitlines()[-1]
+        assert last.rstrip().endswith("ret")
+        assert (last == last.rstrip()) is terminal

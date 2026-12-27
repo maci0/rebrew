@@ -282,6 +282,13 @@ def wrap_tokens(tokens: Sequence[_Token], width: int) -> list[list[_Token]]:
     return lines
 
 
+def usage_text(usage: str, width: int) -> str:
+    """Click's usage without color, wrapped as on the help page."""
+    lines = wrap_tokens(_words(usage.removeprefix("Usage: ")), max(20, width - 7))
+    joined = (" ".join(word for word, _ in line) for line in lines)
+    return "Usage: " + ("\n" + " " * 7).join(joined)
+
+
 class _Painter:
     """Writes tokens, with escapes only when the page may carry them."""
 
@@ -334,7 +341,10 @@ class _Painter:
             self.lines.append(lead)
             return
         body = wrap_tokens(tokens, room)
-        if len(label) > column:
+        if row.meta and _INDENT + len(label) > width:
+            self.lines.append(" " * _INDENT + self.paint(row.flags, "bold"))
+            self.lines.append(" " * (_INDENT + column + _GAP) + self.paint(row.meta, "gray"))
+        elif len(label) > column:
             self.lines.append(lead)
         else:
             self.lines.append(lead + " " * (column - len(label) + _GAP) + self.join(body.pop(0)))

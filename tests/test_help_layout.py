@@ -15,6 +15,7 @@ from rebrew.help_layout import (
     help_width,
     option_row,
     render_help,
+    usage_text,
 )
 
 _ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
@@ -56,6 +57,7 @@ class TestRenderHelp:
         rows = [
             option_row(["--binary"], meta="path", text="Reference binary " * 8),
             option_row(["--a-long-option-that-takes-a-line"], text="Value"),
+            option_row(["--expected-digest"], meta="TEXT", text="Digest"),
         ]
         epilog = (
             "[bold]Examples:[/bold]\n\n"
@@ -64,6 +66,14 @@ class TestRenderHelp:
         )
         text = render_help(_page(epilog, rows), width, color=False)
         assert max(len(line) for line in text.splitlines()) <= width, text
+
+    def test_the_usage_of_an_error_wraps_as_on_the_page(self) -> None:
+        usage = "Usage: rebrew build driver [OPTIONS] {mode} [args]..."
+        assert usage_text(usage, 80) == usage
+        assert usage_text(usage, 40).splitlines() == [
+            "Usage: rebrew build driver [OPTIONS]",
+            "       {mode} [args]...",
+        ]
 
     def test_a_cut_example_still_pastes(self) -> None:
         command = 'rebrew demo src/game/file.c --binary original/game.exe --note "a b" --json'

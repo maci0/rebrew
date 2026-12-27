@@ -217,7 +217,7 @@ def main(
             raise typer.Exit(code=EXIT_MISMATCH)
         return
 
-    for message in sync_health_messages(health):
+    for message in sync_health_messages(health, in_diff=True):
         console.print(message, markup=False)
     if health["blocked"] or health["pending"]["deletion_required"]:
         console.print("Resolve these first; --json lists them under health.items.")

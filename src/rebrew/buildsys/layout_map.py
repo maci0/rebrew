@@ -504,7 +504,7 @@ def _print_summary(manifest: Manifest) -> None:
     hist = align["histogram"]
     starts = ", ".join(f"{hist[rest]} at {rest}" for rest in (0, 4, 8, 12))
     gap_kinds = ", ".join(
-        f"{gaps['histogram'][cls]} {cls.replace('_', ' ')}"
+        f"{gaps['histogram'][cls]} {cls.replace('_', ' ').replace('nonpadding', 'non-padding')}"
         for cls in _GAP_CLASSES
         if gaps["histogram"][cls]
     )

@@ -1052,6 +1052,20 @@ def _disasm_extent(cfg: ProjectConfig, va: int) -> int | None:
         return None
 
 
+def _hex_rows(target: bytes, built: bytes) -> str:
+    """The bytes of both sides; a terminal gets long ones wrapped under their column."""
+    sizes = [byte_size(len(target)), byte_size(len(built))]
+    align = max(map(len, sizes)) if console.is_terminal else 0
+    rows = []
+    for label, size, data in zip(("Target", "Built "), sizes, (target, built), strict=True):
+        lead = f"{label}  {size:>{align}}  "
+        text = data.hex()
+        room = max(console.width - len(lead), 16) // 2 * 2 if console.is_terminal else len(text)
+        lines = [text[at : at + room] for at in range(0, len(text), room or 1)]
+        rows.append(lead + f"\n{' ' * len(lead)}".join(lines))
+    return "\n".join(rows)
+
+
 def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     """Human-readable single-function compare output."""
     relocs = cmp.reloc_offsets or []
@@ -1094,10 +1108,8 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         if cmp.message:
             console.print(untrusted_ident(cmp.message))
         return
-    console.print(f"\nTarget  {byte_size(len(target_bytes))}  {target_bytes.hex()}")
     # ``obj_bytes`` is cut to the common length when the sizes differ.
-    built = cmp.full_obj_bytes or obj_bytes
-    console.print(f"Built   {byte_size(len(built))}  {built.hex()}")
+    console.print("\n" + _hex_rows(target_bytes, cmp.full_obj_bytes or obj_bytes))
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))

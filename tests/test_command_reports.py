@@ -199,6 +199,54 @@ class TestBindingReport:
         assert buffer.getvalue() == "error: 0x00401290: two definitions\n"
 
 
+class TestSmoke:
+    def test_verdicts_have_the_color_and_line_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import toolchain_cli
+
+        results = {
+            "gcc-12.3.0": "OK",
+            "msvc-6.0-sp5-crt": "MISMATCH (ffca6b67c892…)",
+            "msvc-7.0": "FAIL (compile exited 1: [cl] no input)",
+            "gcc-2.95": "skip (withdrawn: license)",
+        }
+        plain = _screen(monkeypatch, toolchain_cli)
+        toolchain_cli._print_smoke_results(results)
+        assert plain.getvalue().splitlines() == [
+            "  gcc-12.3.0        OK",
+            "  msvc-6.0-sp5-crt  MISMATCH (ffca6b67c892…)",
+            "  msvc-7.0          FAIL (compile exited 1: [cl] no input)",
+            "  gcc-2.95          skip (withdrawn: license)",
+        ]
+
+
+class TestLintAndDoctor:
+    def test_a_finding_starts_in_lower_case(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import utils
+        from rebrew.lint.metadata_rules import LintResult
+
+        _screen(monkeypatch, utils)
+        result = LintResult(Path("a.c"))
+        result.error(1, "E001", "Missing function metadata binding")
+        result.error(2, "E002", "[GAME 0x00401000] Invalid VA format: x")
+        result.warning(3, "W031", "TOML store unreadable")
+        lines = [re.sub(r"\[/?(?:bold|red|yellow)\]", "", line) for line in result.display_lines()]
+        assert [line.partition(": ")[2] for line in lines] == [
+            "E001: missing function metadata binding",
+            "E002: [GAME 0x00401000] invalid VA format: x",
+            "W031: TOML store unreadable",
+        ]
+
+    def test_a_check_starts_in_lower_case(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import utils
+        from rebrew.doctor import integrations
+        from rebrew.doctor.checks import OK, CheckResult, DoctorReport
+
+        buffer = _screen(monkeypatch, utils, integrations)
+        checks = [CheckResult(name="Source files", status=OK, message="Parsed successfully")]
+        integrations.render_doctor(DoctorReport(checks=checks, target="game"))
+        assert "Source files  parsed successfully" in buffer.getvalue()
+
+
 class TestBinSync:
     def test_state_issues_are_sentences(self) -> None:
         from rebrew.binsync import state
@@ -211,6 +259,15 @@ class TestBinSync:
         assert lines == (
             "The project changed since the last export.\n28 verification records out of date"
         )
+
+    def test_diff_does_not_point_to_itself(self) -> None:
+        from rebrew.binsync import state
+
+        health = {"pending": {"push": 1}}
+        assert state.sync_health_messages(health) == [
+            "Pending: 1 push. 'rebrew binsync diff' lists them."
+        ]
+        assert state.sync_health_messages(health, in_diff=True) == ["Pending: 1 push"]
 
     def test_overlay_without_a_match_prints_no_empty_table(
         self, monkeypatch: pytest.MonkeyPatch
@@ -267,6 +324,7 @@ def test_extract_writes_addresses_with_their_prefix() -> None:
     assert _shown("  00401610  4883ec08  sub    rsp, 8") == (
         "  0x00401610:  4883ec08  sub    rsp, 8"
     )
+    assert _shown("  00401618  c3  ret    ") == "  0x00401618:  c3  ret"
 
 
 class TestResidue:

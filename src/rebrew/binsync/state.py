@@ -1590,8 +1590,11 @@ _SYNC_ISSUES = {
 }
 
 
-def sync_health_messages(health: dict[str, Any]) -> list[str]:
-    """Plain summaries shared by the human push, pull and diff output paths."""
+def sync_health_messages(health: dict[str, Any], *, in_diff: bool = False) -> list[str]:
+    """Plain summaries shared by the human push, pull and diff output paths.
+
+    *in_diff* leaves out the pointer to ``binsync diff``, whose table follows.
+    """
     messages = [
         _SYNC_ISSUES.get(issue, issue.replace("_", " ")) for issue in health.get("issues", [])
     ]
@@ -1601,7 +1604,8 @@ def sync_health_messages(health: dict[str, Any]) -> list[str]:
         if count
     )
     if pending:
-        messages.append(f"Pending: {pending}. 'rebrew binsync diff' lists them.")
+        pointer = "" if in_diff else ". 'rebrew binsync diff' lists them."
+        messages.append(f"Pending: {pending}{pointer}")
     unresolved = [
         item
         for item in health.get("items", [])

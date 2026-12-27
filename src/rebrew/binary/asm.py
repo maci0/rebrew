@@ -43,6 +43,7 @@ lazy import bisect
 lazy import json
 lazy import shutil
 lazy import subprocess
+lazy import sys
 lazy import tempfile
 lazy import time
 
@@ -1250,6 +1251,9 @@ def _run_hex_mode(
     if view.conv != "unknown":
         console.print(f"Calling convention: {view.conv}")
     console.print()
+    if sys.stdout.isatty():
+        # Padding after a mnemonic without operands would wrap to an empty line.
+        text = re.sub(r"(?m) +$", "", text)
     print(text, end="")
 
 

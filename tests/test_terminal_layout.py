@@ -109,6 +109,27 @@ class TestTerminalTable:
             "  Source  src/game/actor_move.c",
         ]
 
+    def test_narrow_list_of_fields_has_no_column_names(self) -> None:
+        from rebrew.present import field_list
+
+        fields = field_list([("Rich header hash", "0123456789abcdef" * 4), ("Size", "9 B")])
+        assert _render(fields, 100).splitlines()[1] == "Size              9 B"
+        assert _render(fields, 40).splitlines() == [
+            "Rich header hash",
+            "  0123456789abcdef0123456789abcdef012345",
+            "  6789abcdef0123456789abcdef",
+            "Size",
+            "  9 B",
+        ]
+
+    def test_a_stacked_label_is_not_cut_inside_a_word(self) -> None:
+        table = TerminalTable()
+        table.add_column("Section")
+        for head in ("VA", "Size", "Raw size", "Characteristics"):
+            table.add_column(head, justify="right")
+        table.add_row(".eh_frame", "0x00401000", "29,572 B", "29,696 B", "0x60000060")
+        assert _render(table, 40).splitlines()[-1] == "Characteristics  0x60000060"
+
     def test_empty_table_keeps_headers_and_footer(self) -> None:
         table = TerminalTable(show_footer=True)
         table.add_column("Symbol", width=80, footer="Total")
@@ -414,6 +435,22 @@ class TestReportLines:
             b"\x91\xc3",
         )
         assert "Target  2 B  91c3\nBuilt   3 B  90c3cc\n" in buffer.getvalue()
+
+    def test_long_bytes_wrap_under_their_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.verify import test as verify_test
+
+        screen = Console(file=StringIO(), force_terminal=True, width=41, height=40)
+        monkeypatch.setattr(verify_test, "console", screen)
+        assert verify_test._hex_rows(bytes(range(14)), b"\xc3").splitlines() == [
+            "Target  14 B  000102030405060708090a0b0c",
+            "              0d",
+            "Built    1 B  c3",
+        ]
+        monkeypatch.setattr(verify_test, "console", Console(file=StringIO(), width=41))
+        assert verify_test._hex_rows(bytes(range(14)), b"\xc3").splitlines() == [
+            "Target  14 B  000102030405060708090a0b0c0d",
+            "Built   1 B  c3",
+        ]
 
     def test_failures_stand_in_one_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.metadata.bindings import SourceBinding

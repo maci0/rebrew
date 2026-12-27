@@ -37,7 +37,8 @@ class TerminalTable(Table):
     row, with a label when there are several, so a row keeps its address, name, status and numbers
     side by side. Only a row whose remaining columns still do not fit is stacked
     field by field. A column with a ``ratio`` stays in its row and wraps in the
-    width that is left. No value is cut at any width.
+    width that is left. A table without a head keeps its fixed columns in one line
+    and puts the text below. No value is cut at any width.
     """
 
     def __init__(
@@ -60,6 +61,14 @@ class TerminalTable(Table):
         everything = list(range(len(self.columns)))
         if self._required(console, options, everything) <= options.max_width:
             yield from self._table(console, options, everything)
+            return
+        fixed = [index for index in everything if self.columns[index].no_wrap]
+        if (
+            fixed
+            and not self.show_header
+            and self._required(console, options, fixed) <= options.max_width
+        ):
+            yield from self._headless(console, options, fixed)
             return
         kept = [index for index in everything if index == 0 or self._states_a_value(index)]
         moved: list[int] = []
@@ -214,15 +223,36 @@ class TerminalTable(Table):
             yield from _rstrip(parts)
             yield Segment.line()
 
+    def _headless(
+        self, console: Console, options: ConsoleOptions, fixed: list[int]
+    ) -> RenderResult:
+        """The *fixed* columns of a row in one line, its other values indented below."""
+        if self.title is not None:
+            yield _styled(self.title, "bold")
+        wide = options.update(width=10_000)
+        widths = {index: self._widths(console, wide, index)[1] for index in fixed}
+        cells = [list(column.cells) for column in self.columns]
+        for row_index, row in enumerate(self.rows):
+            values = [column[row_index] for column in cells]
+            yield from self._line(console, options, widths, values, row.style or "")
+            for index, value in enumerate(values):
+                if index not in fixed and _plain_text(value).strip() not in _NO_VALUE:
+                    yield from _labeled(console, options, None, 0, value)
+        if self.caption is not None:
+            yield _styled(self.caption, "dim")
+
     def _stacked(self, console: Console, options: ConsoleOptions) -> RenderResult:
         """Every stated field of a row on its own labeled line."""
         if self.title is not None:
             yield _styled(self.title, "bold")
         columns = self.columns
         labels = [_styled(column.header, "dim") for column in columns]
+        sizes = [console.measure(label) for label in labels]
+        # A label wraps between its words, inside a third of the width when they fit.
         label_width = min(
-            max((console.measure(label).maximum for label in labels), default=0),
-            max(1, options.max_width // 3),
+            max((size.maximum for size in sizes), default=0),
+            max(options.max_width // 3, max((size.minimum for size in sizes), default=0)),
+            max(1, options.max_width // 2),
         )
         cells = [list(column.cells) for column in columns]
         for row_index in range(len(self.rows)):

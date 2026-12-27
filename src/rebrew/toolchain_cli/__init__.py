@@ -685,6 +685,16 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
         console.print(f"Vendored {src.host_dir} -> {probe}")
 
 
+def _print_smoke_results(results: dict[str, str]) -> None:
+    """One line per toolchain: a colored verdict and its reason, or the golden hash."""
+    width = max(map(len, results), default=0)
+    for tool, status in results.items():
+        verdict, _, detail = status.partition(" ")
+        style = {"FAIL": "red bold", "MISMATCH": "red bold", "skip": "dim"}.get(verdict, "none")
+        name, reason = f"{untrusted_ident(tool):<{width}}", untrusted_text(detail)
+        console.print(f"  {name}  [{style}]{verdict}[/] {reason}".rstrip())
+
+
 @app.command(
     "smoke",
     epilog=("[bold]Examples:[/bold]\n\n  rebrew toolchain smoke --json"),
@@ -858,12 +868,9 @@ def smoke_cmd(
                 if print_goldens
                 else {"results": results, "passed": infra_ok and reproducible}
             )
-        elif print_goldens:
-            for tool, h in results.items():
-                console.print(f"  {tool:12s} {h}")
         else:
-            for tool, status in results.items():
-                console.print(f"  [{'none' if status == 'OK' else 'red'}]{tool:12s}[/] {status}")
+            _print_smoke_results(results)
+        if not json_output and not print_goldens:
             if code == EXIT_OK:
                 passed = sum(status == "OK" for status in results.values())
                 console.print(f"{counted(passed, 'toolchain')} reproduced the recorded object")
