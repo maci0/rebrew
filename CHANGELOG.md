@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.191.0] - 2026-12-27
+
 - **Changed:** `rebrew coverage report` opens with a map of one cell per function, one line of counts and a table on the page's own left edge. Addresses, sizes and statuses never wrap, sizes align right with thousands separators, long names break between words, and a column that would say one thing in every row is said once above the table. Below 1024 px a row is a block, so no page scrolls sideways. A PROVEN cell is two bars, so it reads apart from EXACT without color. Printed pages repeat the table's head and carry the target's name and the page number; a table with CFLAGS and blockers prints on a landscape sheet.
 - **Changed:** `graph.html` lists callers and callees in a table instead of opening with Mermaid source, which moves to a disclosure.
 - **Fix:** A list of references, callers or callees in the report fills its lines. A long one could have a gap in the middle.
