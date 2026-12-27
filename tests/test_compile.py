@@ -2719,7 +2719,7 @@ class TestPinnedImageExecution:
         def edit(header: Path) -> None:
             # Runs once for the cache key and once while staging. Each run
             # changes the size: two equal writes can share one clock tick.
-            header.write_text(header.read_text() + "new\n", encoding="utf-8")
+            header.write_text(header.read_text(encoding="utf-8") + "new\n", encoding="utf-8")
 
         header, cfg, entries = self._batch_staging_case(tmp_path, monkeypatch, edit)
         assert precompile_batch(cfg, entries, cache=_RejectingCache()) == {}

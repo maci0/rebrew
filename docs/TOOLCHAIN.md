@@ -965,7 +965,10 @@ constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 
 The alignment check fails when the detected family has no compatible profile
 and passes with a warning for families that may only match
-structurally (Zig under `mingw-16.2.0`). It is **arch-aware**: a 16-bit
+structurally (Zig under `mingw-16.2.0`). GCC is the family `mingw` on a PE file
+and `gcc` on an ELF file. The `gcc` profiles of the table build for x86-64; for
+another architecture rebrew suggests none, and the check passes for a GCC
+profile outside the table, such as `gcc-2.95.2-ps1`. It is **arch-aware**: a 16-bit
 NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry
 `bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
 wcc386 is 32-bit). `msvc-6.0` on an NE project passes the family check but

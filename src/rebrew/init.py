@@ -194,6 +194,13 @@ def _scaffold_lock_path(cwd: Path) -> Path:
     return cwd / ".agents" / ".rebrew-scaffold.lock"
 
 
+def _compiler_named(tc: ToolchainInfo) -> str:
+    """The detected family and version hint; a hint such as "MSVC 6.0" already names the family."""
+    hint = getattr(tc, "version_hint", "") or ""
+    named = hint if hint.lower().startswith(tc.family.lower()) else f"{tc.family} {hint}"
+    return named.strip()
+
+
 def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
     """Warn when a high-confidence compiler-family detection contradicts the
     chosen profile: a Zig-built DLL with an ``msvc-6.0`` profile can never
@@ -204,12 +211,13 @@ def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
         return
     if getattr(tc, "confidence", "") != "high":
         return
-    hint = getattr(tc, "version_hint", "") or ""
-    alt = FAMILY_COUNTERPART.get(family)
+    from rebrew.toolchain_detect import suggest_profile
+
+    alt = FAMILY_COUNTERPART.get(family) or suggest_profile(tc)
     alt_msg = f"; use --toolchain {alt}" if alt else ""
     console.print(
-        f"[yellow]warning:[/yellow] binary looks like {family}"
-        f"{' ' + hint if hint else ''} (high confidence) but profile is "
+        f"[yellow]warning:[/yellow] binary looks like {_compiler_named(tc)} "
+        "(high confidence) but profile is "
         f"'{profile}'{alt_msg}; byte matching will not converge"
     )
 
@@ -785,10 +793,7 @@ def _suggested_profile(
     if tc.family in ("", "unknown"):
         summary += "compiler unknown"
     else:
-        hint = tc.version_hint
-        # "MSVC (dynamic CRT)" already names the family.
-        named = hint if hint.lower().startswith(tc.family.lower()) else f"{tc.family} {hint}"
-        summary += f"built with {named.strip()}, {tc.confidence} confidence"
+        summary += f"built with {_compiler_named(tc)}, {tc.confidence} confidence"
     return _guess_compiler_profile(tc, binary_path), summary, detected
 
 
@@ -1557,10 +1562,7 @@ def main(
             )
         if guess != compiler_profile:
             if not json_output:
-                console.print(
-                    f"guessed compiler {guess} "
-                    f"(detected {guess_tc.family} {guess_tc.version_hint or ''})"
-                )
+                console.print(f"guessed compiler {guess} (detected {_compiler_named(guess_tc)})")
             compiler_profile = guess
 
     # Look up compiler defaults for the profile (registry-merged, so every

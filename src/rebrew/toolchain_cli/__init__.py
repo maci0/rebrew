@@ -306,8 +306,8 @@ def detect_cmd(
 ) -> None:
     """Detect which compiler/toolchain built a binary; check profile alignment."""
     from rebrew.toolchain_detect import (
+        compatible_profiles,
         detect_toolchain,
-        detection_tables,
         profile_matches_detection,
     )
 
@@ -322,7 +322,9 @@ def detect_cmd(
         from rebrew.config import load_config
 
         cfg = load_config(target=target)
-    except (FileNotFoundError, KeyError, ValueError) as exc:
+    except FileNotFoundError:
+        cfg = None  # outside a project there are no library bands
+    except (KeyError, ValueError) as exc:
         # Without cfg the library bands are never excluded, so the family and
         # era signals get measured over the project's own static libraries.
         logging.getLogger(__name__).warning(
@@ -337,10 +339,8 @@ def detect_cmd(
     except Exception as exc:  # detection is best-effort
         error_exit(f"Detection failed: {exc}", json_mode=json_output, code=EXIT_ERROR)
 
-    # The plugin-merged table, the same one profile_matches_detection
-    # reads: the packaged-only table would report a plugin family as
-    # unmatchable while the alignment check right below calls it aligned.
-    compat: set[str] | None = detection_tables().profile_compat.get(info.family)
+    # The same set profile_matches_detection reads, plugin profiles included.
+    compat = compatible_profiles(info)
     data: dict[str, Any] = {
         "binary": str(binary_path),
         "family": info.family,
@@ -398,7 +398,13 @@ def detect_cmd(
         ("Compatible", ", ".join(profiles)),
     ]
     console.print(field_list((label, untrusted_text(value or "")) for label, value in fields))
-    if not profiles and info.family != "unknown":
+    if not profiles and info.family == "gcc":
+        console.print(
+            f"[yellow]warning:[/yellow] rebrew suggests no profile for GCC on "
+            f"{untrusted_ident(info.arch or 'this architecture')}. "
+            "'rebrew toolchain list' prints every profile."
+        )
+    elif not profiles and info.family != "unknown":
         console.print(
             "[yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
         )

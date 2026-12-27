@@ -494,6 +494,11 @@ class TestBlockers:
     def test_mingw_reason(self) -> None:
         assert "MinGW" in blocker_reason("mingw", 64, "pre-8 GCC style")
 
+    def test_gcc_reason_does_not_name_mingw(self) -> None:
+        reason = blocker_reason("gcc", 64, "GCC (Debian 12.2.0-14) 12.2.0")
+        assert reason.startswith("GCC application code, GCC (Debian 12.2.0-14) 12.2.0. ")
+        assert "MinGW" not in reason
+
     def test_default_reason(self) -> None:
         assert blocker_reason("msvc", 64, "") == "Application code, not decompiled yet"
 
@@ -541,6 +546,20 @@ class TestSuggestProfile:
         profile, family, hint, notes = _suggest_profile(Path("x.exe"))
         assert profile == "mingw-16.2.0"
         assert family == "mingw"
+
+    @pytest.mark.parametrize(
+        ("arch", "expected"), [("x86_64", "gcc-14.2.0"), ("arm32", "msvc-6.0")]
+    )
+    def test_gcc_on_elf(self, monkeypatch, arch: str, expected: str) -> None:
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        info = ToolchainInfo(family="gcc", confidence="high", arch=arch)
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda path: info)
+        profile, family, _hint, notes = _suggest_profile(Path("x"))
+        assert (profile, family) == (expected, "gcc")
+        assert any("no profile is suggested for gcc on arm32" in n for n in notes) == (
+            arch != "x86_64"
+        )
 
 
 class TestSuggestProfile16Bit:

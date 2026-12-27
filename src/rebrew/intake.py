@@ -158,6 +158,13 @@ def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
                 "compiler family not identified, using gcc-14.2.0 as a provisional "
                 "ELF x86-64 compatible profile, not a compiler identification"
             )
+        elif family != "unknown":
+            profile = "msvc-6.0"
+            notes.append(
+                f"no profile is suggested for {info.family} on {info.arch or 'this architecture'}. "
+                "The project gets the default msvc-6.0, which cannot match this binary; pass "
+                "--toolchain with a fitting profile ('rebrew toolchain list' prints every profile)"
+            )
         else:
             profile = "msvc-6.0"
             notes.append(
@@ -192,12 +199,12 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "Borland Delphi application code; compare the whole-program NE build "
             "span; setting up Pascal sources is pending"
         )
-    if family in ("mingw", "zig"):
+    if family in ("mingw", "zig", "gcc"):
         # The hint carries PDB/DIE strings from the binary into a ``/* ... */``
         # comment of a stub rebrew compiles.
         hint = c_comment_safe(version_hint) if version_hint else "compiler version not identified"
         return (
-            f"MinGW GCC/Zig application code, {hint}. "
+            f"{'GCC' if family == 'gcc' else 'MinGW GCC/Zig'} application code, {hint}. "
             "Byte-exact matching needs the author's exact toolchain version; "
             "structural matching may be viable"
         )

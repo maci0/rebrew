@@ -7358,8 +7358,8 @@ image-less toolchain; `null` if neither or the probe failed), `resolved_host`
 
 Detect which compiler/toolchain built a binary; check profile alignment.
 
-`--json` prints `binary`, `family` (`msvc`, `mingw`, `zig`, `delphi`, a plugin family,
-`unknown`), `version_hint`, `confidence` (`low`, `medium`, `high`),
+`--json` prints `binary`, `family` (`msvc`, `mingw` for GCC on PE, `gcc` for GCC on ELF,
+`zig`, `delphi`, a plugin family, `unknown`), `version_hint`, `confidence` (`low`, `medium`, `high`),
 `detected_by` (the backend), `arch`, `flags`, `evidence`, `crt`, `crt_linkage`
 (`dynamic`, `static`, or `null` when unknown), `base_cflags_hint` (suggested
 `base_cflags` when the imports identify a CRT), `packed`, `packer`, `codegen`,

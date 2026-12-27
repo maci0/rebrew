@@ -825,8 +825,8 @@ PROFILE_FAMILIES: dict[str, frozenset[str]] = {
     "delphi-1.0": frozenset({"delphi"}),
     "watcom-2.0-win16": frozenset({"watcom"}),
     "watcom-2.0-win32": frozenset({"watcom"}),
-    "mingw-16.2.0": frozenset({"zig", "gcc", "clang", "mingw"}),
-    "mingw-14.2.0": frozenset({"zig", "gcc", "clang", "mingw"}),
+    "mingw-16.2.0": frozenset({"zig", "clang", "mingw"}),
+    "mingw-14.2.0": frozenset({"zig", "clang", "mingw"}),
     "gcc-14.2.0": frozenset({"gcc", "clang", "icc"}),
     "gcc-12.3.0": frozenset({"gcc", "clang", "icc"}),
     "clang-18.1.8": frozenset({"gcc", "clang", "icc"}),
@@ -888,7 +888,6 @@ def profile_families() -> dict[str, frozenset[str]]:
 #: Opposite profile to suggest when the detection contradicts the choice.
 FAMILY_COUNTERPART: dict[str, str] = {
     "zig": "mingw-16.2.0",
-    "gcc": "mingw-16.2.0",
     "clang": "mingw-16.2.0",
     "mingw": "mingw-16.2.0",
     "msvc": "msvc-6.0",
