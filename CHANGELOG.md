@@ -63,6 +63,7 @@
 - **Fix:** Toolchain detection names a compiler once: `DIE: compiler GCC (Ubuntu 13.3.0) 13.3.0` and `GCC (GNU) 13-win32`, where it printed `DIE: compiler Compiler: GCC((Ubuntu 13.3.0) 13.3.0)` and `GCC GCC: (GNU) 13-win32`. The JSON fields `evidence` and `version_hint` carry the same text.
 - **Fix:** The comment and blocker that `intake` writes into a new source have no em dash and no nested brackets. Existing files keep theirs.
 - **Fix:** Errors print `hint:` before the next step, and `~~` in a diff legend or a compiler's underline is no longer taken for a home directory.
+- **Tests:** Four tests that rewrite a file wait until the clock that stamps files has moved. On a kernel that stamps files every 4 ms, two writes got the same times and the tests failed at random.
 
 ## [6.190.0] - 2026-12-25
 
@@ -70,6 +71,9 @@
 - **Tests:** Mocked `unshare_image_id` in `test_missing_image_does_not_probe_unshare` and skipped `test_every_image_spec_has_dockerfile_in_checkout` when the sibling `recompile-toolchains` checkout does not match the vendored release hash.
 
 ## [6.189.0] - 2026-12-25
+
+> Never tagged (`v6.189.0` does not exist). Its entries ship in the tagged
+> `6.190.0` release.
 
 - **Feature:** `rebrew layout` rebuilds the native layout of an MSVC 6 image. `layout predict` models where CL and LINK place every function, variable and literal and lists each contradiction with the target; it never links. `layout check` does the same for single sources or objects. `layout solve` plans the edits (merge, move, define, order, rename) that lead to the native layout, for several targets together. `layout apply` merges the files of one unit, several or all, moves their variables, compiles the result for every target and leaves out every unit in which a function loses its match or whose names would not link.
 - **Breaking:** `rebrew.app.builtins.BUILTIN_COMPONENTS` (and re-export `rebrew.app.main.BUILTIN_COMPONENTS`) adds `layout`.
