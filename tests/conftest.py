@@ -4,8 +4,44 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import sys
+from types import ModuleType
+from typing import Any
 
 import pytest
+
+_undo_patches = pytest.MonkeyPatch.undo
+
+
+def _undo_with_copies(patch: pytest.MonkeyPatch) -> None:
+    """Undo *patch*, also in the rebrew modules that took a patched name over from its module.
+
+    ``from rebrew.x import y``, lazy or not, binds ``y`` once. A module that does so while a test
+    has ``rebrew.x.y`` patched kept the fake, because pytest restores ``rebrew.x`` only, and every
+    later test of the process met it. Which tests those are depends on how
+    ``tools/coverage_shards.py`` splits the files. A patched number or text is not followed: a
+    module may have an equal one of its own.
+    """
+    real: dict[tuple[str, str], Any] = {}
+    fakes: list[tuple[tuple[str, str], Any]] = []
+    for target, name, before in patch._setattr:
+        if isinstance(target, ModuleType) and target.__name__.partition(".")[0] == "rebrew":
+            key = (target.__name__, name)
+            if key in real:
+                fakes.append((key, before))
+            real.setdefault(key, before)
+    fakes += [(key, vars(sys.modules[key[0]]).get(key[1])) for key in real if key[0] in sys.modules]
+    _undo_patches(patch)
+    plain = (bool, int, float, str, bytes, tuple, type(None))
+    for key, fake in fakes:
+        if isinstance(fake, plain) or fake is real[key]:
+            continue
+        for module_name, module in list(sys.modules.items()):
+            if module_name.partition(".")[0] == "rebrew" and vars(module).get(key[1]) is fake:
+                setattr(module, key[1], real[key])
+
+
+pytest.MonkeyPatch.undo = _undo_with_copies
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -46,7 +45,6 @@ def test_flag_search_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
         binary_key="binary",
     )
     worker = ops.WorkerConfig(filestore=tmp_path, workspace=tmp_path)
-    monkeypatch.setattr("rebrew.config.load_config", lambda *_, **__: SimpleNamespace())
     monkeypatch.setattr(ops, "retained_compile_refusal", lambda *_: None)
 
     seen: list[tuple[list[str], int, bool]] = []
