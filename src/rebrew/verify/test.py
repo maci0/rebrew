@@ -115,7 +115,9 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
 lazy from rebrew.utils import (
+    TerminalTable,
     byte_size,
+    bytes_differ,
     counted,
     floor_pct,
     is_json_int,
@@ -1058,24 +1060,21 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
 
     if cmp.matched:
         if cmp.status == "EXACT" and relocs:
-            console.print(
-                f"EXACT MATCH: {total}/{total} bytes in the raw link "
-                f"({len(relocs)} relocations resolved; object compare is RELOC)"
+            detail = (
+                f" in the raw link ({counted(len(relocs), 'relocation')} resolved, "
+                "the object alone is RELOC)"
             )
         elif relocs:
-            console.print(
-                f"RELOC-NORMALIZED MATCH: {total}/{total} bytes ({len(relocs)} relocations)"
-            )
+            detail = f" ({counted(len(relocs), 'relocation')})"
         else:
-            console.print(f"EXACT MATCH: {total}/{total} bytes")
+            detail = ""
+        word = "RELOC" if relocs and cmp.status != "EXACT" else "EXACT"
+        console.print(
+            f"[{STATUS_COLORS[word]}]{word}[/{STATUS_COLORS[word]}]: {total}/{total} bytes{detail}"
+        )
         return
 
     color = STATUS_COLORS.get(cmp.status, "red")
-    near_hint = (
-        "; run 'rebrew match flags <file>' to try flag variants"
-        if cmp.status == "NEAR_MATCHING"
-        else ""
-    )
     size_hint = ""
     # Integer gate, not ``isclose(match_percent, 100)``: at 10M bytes one
     # mismatched byte is 99.99999%, inside a 1e-7 relative tolerance, so the
@@ -1084,20 +1083,18 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     if cmp.status == "SIZE_MISMATCH" and common_len and match_count == common_len:
         # A matching prefix is a reason to check whether SIZE can be repaired.
         size_hint = (
-            f"; all common bytes match; the SIZE annotation is off "
-            f"(compiled {byte_size(obj_len)} vs annotation {byte_size(len(target_bytes))}); "
-            f"re-run with --fix-sizes to correct it"
+            f"; all common bytes match, SIZE says {byte_size(len(target_bytes))} "
+            f"and the compiled function has {byte_size(obj_len)}"
         )
     console.print(
-        f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: "
-        f"{match_count}/{total} bytes{near_hint}{size_hint}"
+        f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: {match_count}/{total} bytes{size_hint}"
     )
     if not obj_bytes:
         if cmp.message:
             console.print(untrusted_ident(cmp.message))
         return
-    console.print(f"\nTarget ({byte_size(len(target_bytes))}): {target_bytes.hex()}")
-    console.print(f"Output ({byte_size(len(obj_bytes))}): {obj_bytes.hex()}")
+    console.print(f"\nTarget  {byte_size(len(target_bytes))}  {target_bytes.hex()}")
+    console.print(f"Built   {byte_size(len(obj_bytes))}  {obj_bytes.hex()}")
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
@@ -1127,19 +1124,24 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
                         mask[i] = False
             for idx in np.flatnonzero(mask):
                 i = int(idx)
-                diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
+                diff.append(f"  {i:#06x}  {target_bytes[i]:02x} -> {obj_bytes[i]:02x}")
                 if len(diff) == 20:
                     break
         else:
             for i in range(n):
                 if (target_bytes[i] != obj_bytes[i] or i in inv_reloc_set) and i not in reloc_set:
-                    diff.append(f"  [{i:3d}] target={target_bytes[i]:02x} got={obj_bytes[i]:02x}")
+                    diff.append(f"  {i:#06x}  {target_bytes[i]:02x} -> {obj_bytes[i]:02x}")
                     if len(diff) == 20:
                         break
         if diff:
-            console.print("Diffs (non-reloc):")
+            limited = ", the first 20" if len(diff) == 20 else ""
+            console.print(f"\nOffset, target and built byte, without relocations{limited}:")
             for d in diff:
                 console.print(d)
+    if size_hint:
+        console.print("\nhint: --fix-sizes writes the compiled size.")
+    elif cmp.status == "NEAR_MATCHING":
+        console.print("\nhint: 'rebrew match flags FILE' tries other compiler flags.")
 
 
 def _status_skip_for_source(cfg: ProjectConfig, source: str, no_promote: bool) -> tuple[bool, str]:
@@ -2571,20 +2573,15 @@ def _test_multi(
                 total = new_size
                 match_count = new_size
             # Same classifier as compile_and_compare / verify.
-            va_hint = f"0x{ann.va:08x}" if getattr(ann, "va", None) else "<source>"
             if size_mismatch:
                 size_hint = ""
                 if total > 0 and total - match_count == 0:
                     # A matching prefix is a reason to check the recorded SIZE.
-                    size_hint = (
-                        f"; ALL {total} common bytes match: the SIZE annotation is off; "
-                        f"compiled size is {byte_size(len(obj_bytes))} (annotation says {ann.size}); "
-                        f"re-run with --fix-sizes to correct it"
-                    )
+                    size_hint = "; all common bytes match, --fix-sizes writes the compiled size"
                 msg = (
-                    f"SIZE_MISMATCH: Size {byte_size(len(obj_bytes))} vs {byte_size(len(target_bytes))} "
-                    f"({total - match_count} byte diffs in common prefix){size_hint}; "
-                    f"run 'rebrew diff {va_hint}' to see the byte differences"
+                    f"SIZE_MISMATCH: {byte_size(len(obj_bytes))}, the original has "
+                    f"{byte_size(len(target_bytes))}; {bytes_differ(total - match_count)} "
+                    f"in the first {byte_size(total)}{size_hint}"
                 )
             else:
                 msg = (
@@ -2593,7 +2590,7 @@ def _test_multi(
                     else (
                         "EXACT MATCH"
                         if matched
-                        else f"{UNCLASSIFIED_DIFF}: {total - match_count} byte diffs"
+                        else f"{UNCLASSIFIED_DIFF}: {bytes_differ(total - match_count)}"
                     )
                 )
             cmp = classify_compare_result(
@@ -2963,7 +2960,7 @@ def emit_test_batch(
             )
         else:
             if not unique_entries:
-                console.print("[yellow]No testable source files found[/yellow]")
+                console.print("No testable source files found")
                 return
             console.print(f"[bold]Batch test candidates ({total} functions):[/bold]")
             for e in unique_entries:
@@ -2974,7 +2971,7 @@ def emit_test_batch(
         return
 
     if not json_output:
-        console.print("\n[bold]Batch testing…[/bold]\n")
+        console.print("[bold]Testing[/bold]")
     batch = run_batch(
         cfg,
         full=True,  # test --all has no incremental verification cache
@@ -3006,7 +3003,7 @@ def emit_test_batch(
                 )
             )
         else:
-            console.print("[yellow]No testable source files found[/yellow]")
+            console.print("No testable source files found")
         return
     # Sync the verify cache so status/todo don't keep reporting stale
     # pre-batch statuses (the single-file path patches per function).
@@ -3057,9 +3054,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
         else:
             transitions.append((old_status, old_status))
     if not transitions:
-        console.print(
-            f"\n[bold]Batch complete.[/bold] Tested {counted(total_files, 'file')}, 0 functions compared."
-        )
+        console.print(f"\n{counted(total_files, 'file')} read, no function compared.")
         return
     result_counts: dict[str, int] = {}
     for _old, new in transitions:
@@ -3068,46 +3063,48 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
     for old, new in transitions:
         if old != new:
             transition_counts[old, new] = transition_counts.get((old, new), 0) + 1
-    console.print()
-    console.print("[bold]Batch Summary[/bold]")
-    console.print()
     console.print(
-        f"  [bold]{len(transitions)}[/bold] functions tested across {counted(total_files, 'file')}"
+        f"\n[bold]{counted(len(transitions), 'function')}[/bold] in {counted(total_files, 'file')}"
     )
-    console.print()
     print_batch_status_rows(result_counts, len(transitions))
-    for status in sorted(set(result_counts) - set(DISPLAY_STATUSES)):
-        console.print(f"  [dim]{untrusted_ident(status):12s}  {result_counts[status]:4d}[/dim]")
     if transition_counts:
         console.print()
-        console.print("  [bold]Status changes:[/bold]")
+        console.print("[bold]Status changes[/bold]")
         for (old, new), count in sorted(transition_counts.items(), key=lambda x: -x[1]):
             # An unclassified function (no STATUS yet) has no name to print.
             old_label = old or "NEW"
             console.print(
-                f"    [{STATUS_COLORS.get(old, 'dim')}]{untrusted_ident(old_label)}"
+                f"  [{STATUS_COLORS.get(old, 'dim')}]{untrusted_ident(old_label)}"
                 f"[/{STATUS_COLORS.get(old, 'dim')}] → "
                 f"[{STATUS_COLORS.get(new, 'dim')}]{untrusted_ident(new)}"
-                f"[/{STATUS_COLORS.get(new, 'dim')}]  ×{count}"
+                f"[/{STATUS_COLORS.get(new, 'dim')}]  {count:,}"
             )
     else:
-        console.print()
-        console.print("  [dim]No status changes.[/dim]")
-    console.print()
+        console.print("\nNo status changes.")
 
 
 def print_batch_status_rows(result_counts: dict[str, int], total: int) -> None:
-    """Print one 40-cell bar per status, as that status's share of *total*."""
-    for status in DISPLAY_STATUSES:
+    """Print one row and one 40-cell bar per status, as that status's share of *total*."""
+    if total <= 0:
+        return
+    table = TerminalTable()
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Functions", justify="right", no_wrap=True)
+    table.add_column("Share", justify="right", no_wrap=True)
+    table.add_column("", no_wrap=True)
+    others = sorted(set(result_counts) - set(DISPLAY_STATUSES))
+    for status in (*DISPLAY_STATUSES, *others):
         count = result_counts.get(status, 0)
-        if count == 0 or total <= 0:
+        if count == 0:
             continue
-        color = STATUS_COLORS.get(status, "white")
-        pct = floor_pct(count, total)
-        bar = bar_plain(count, total)
-        console.print(
-            f"  [{color}]{untrusted_ident(status):12s}  {count:4d}  ({pct:5.1f}%)  {bar}[/{color}]"
+        color = STATUS_COLORS.get(status, "dim")
+        table.add_row(
+            f"[{color}]{untrusted_ident(status)}[/{color}]",
+            f"{count:,}",
+            f"{floor_pct(count, total):.1f}%",
+            f"[{color}]{bar_plain(count, total)}[/{color}]",
         )
+    console.print(table)
 
 
 def main_entry() -> None:

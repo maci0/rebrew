@@ -1988,15 +1988,15 @@ class TestSizeMismatchMatchPercentNone:
         out = capsys.readouterr().err
         reloc_set = _expand_reloc_offsets(list(relocs), n)
         want = [
-            f"  [{i:3d}] target={target[i]:02x} got={obj[i]:02x}"
+            f"  0x{i:04x}  {target[i]:02x} -> {obj[i]:02x}"
             for i in range(n)
             if target[i] != obj[i] and i not in reloc_set
         ][:20]
         assert len(want) == 20
         for line in want:
             assert line in out
-        assert "[  5]" not in out
-        assert "[200]" not in out
+        assert "  0x0005  " not in out
+        assert "  0x00c8  " not in out
 
     def test_diff_listing_forced_vector_and_fallback_match_scalar(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -2044,11 +2044,11 @@ class TestSizeMismatchMatchPercentNone:
             )
             _print_compare_result(cmp, bytes(target))
             out = capsys.readouterr().err
-            lines = [line for line in out.splitlines() if line.startswith("  [")]
+            lines = [line for line in out.splitlines() if line.startswith("  0x")]
             reloc_set = _expand_reloc_offsets(list(cmp.reloc_offsets or []), n)
             inv_set = _expand_reloc_offsets(list(cmp.inv_reloc_offsets or []), n)
             want = [
-                f"  [{i:3d}] target={target[i]:02x} got={obj[i]:02x}"
+                f"  0x{i:04x}  {target[i]:02x} -> {obj[i]:02x}"
                 for i in range(n)
                 if (target[i] != obj[i] or i in inv_set) and i not in reloc_set
             ][:20]
@@ -2090,7 +2090,7 @@ class TestSizeMismatchMatchPercentNone:
         )
         _print_compare_result(cmp, b"\x90\x90\x90\x90")
         out = capsys.readouterr().err
-        assert "all common bytes match; the SIZE annotation is off" in out
+        assert "all common bytes match, SIZE says 4 B and the compiled function has 2 B" in out
 
     def test_size_mismatch_one_mismatch_in_large_prefix_no_hint(
         self, capsys: pytest.CaptureFixture[str]

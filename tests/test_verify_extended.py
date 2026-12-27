@@ -1456,7 +1456,7 @@ class TestVerifyCli:
         assert result.exit_code == 0
         assert "Verification summary" in result.output
         assert "EXACT" in result.output
-        assert "1/1 passed" in result.output
+        assert "1 of 1 function passed" in result.output
 
     def test_compare_regression_exits_mismatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2026,7 +2026,7 @@ class TestPrintResults:
 
     def test_plain(self, monkeypatch: pytest.MonkeyPatch) -> None:
         out = self._call(monkeypatch)
-        assert "Verification: 1/1 passed" in out
+        assert out == "\n1 of 1 function passed\n"
 
     def test_diff_sections(self, monkeypatch: pytest.MonkeyPatch) -> None:
         diff = {
@@ -3378,7 +3378,7 @@ class TestLibraryAttributedPasses:
                 262,
                 2,
                 2,
-                "262/262 passed",
+                "262 of 262 functions passed",
                 "Functions: 260/260 passed; compiled libraries: 2/2 passed",
             ),
             (
@@ -3386,7 +3386,7 @@ class TestLibraryAttributedPasses:
                 277,
                 18,
                 18,
-                "277/281 passed, 4 failed",
+                "277 of 281 functions passed, 4 failed",
                 "Functions: 259/263 passed, 4 failed; compiled libraries: 18/18 passed",
             ),
             (
@@ -3394,7 +3394,7 @@ class TestLibraryAttributedPasses:
                 261,
                 2,
                 1,
-                "261/262 passed, 1 failed",
+                "261 of 262 functions passed, 1 failed",
                 "Functions: 260/260 passed; compiled libraries: 1/2 passed, 1 failed",
             ),
             (
@@ -3402,11 +3402,18 @@ class TestLibraryAttributedPasses:
                 259,
                 2,
                 1,
-                "259/262 passed, 3 failed",
+                "259 of 262 functions passed, 3 failed",
                 "Functions: 258/260 passed, 2 failed; compiled libraries: 1/2 passed, 1 failed",
             ),
-            (2, 2, 2, 2, "2/2 passed", "Functions: 0/0 passed; compiled libraries: 2/2 passed"),
-            (260, 260, 0, 0, "260/260 passed", None),
+            (
+                2,
+                2,
+                2,
+                2,
+                "2 of 2 functions passed",
+                "Functions: 0/0 passed; compiled libraries: 2/2 passed",
+            ),
+            (260, 260, 0, 0, "260 of 260 functions passed", None),
         ],
     )
     def test_summary_total_matches_progress_and_report(
@@ -3446,7 +3453,7 @@ class TestLibraryAttributedPasses:
             library_total=library_total,
         )
         out = buf.getvalue()
-        assert f"Verification: {headline}" in out
+        assert f"\n{headline}\n" in out
         if breakdown is None:
             assert "Game:" not in out
             assert "compiled libraries:" not in out

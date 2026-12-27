@@ -32,6 +32,7 @@ lazy import copy
 lazy import json
 lazy import math
 lazy import os
+lazy import re
 lazy from collections.abc import Mapping
 lazy from collections.abc import Set as AbstractSet
 lazy from datetime import UTC, datetime
@@ -1236,7 +1237,7 @@ def main(
             if json_output:
                 json_print({"skipped": True, "reason": msg, "arch": "x86_16"})
             else:
-                console.print(f"[yellow]{untrusted_ident(msg)}[/yellow]")
+                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
             # A skip that verifies zero functions must not read as success —
             # CI would green on skipped work.  EXIT_ERROR (2): the project
             # cannot verify this target as configured (usage/config error),
@@ -2192,9 +2193,9 @@ def _save_report(
         report["sizes_protected"] = protected_fixes
         if protected_fixes and not json_output:
             console.print(
-                f"[yellow]Kept {counted(len(protected_fixes), 'annotation size')}: already "
+                f"Kept {counted(len(protected_fixes), 'annotation size')}: already "
                 f"EXACT/RELOC at that size, so the annotation is evidence and the "
-                f"canonical size is the unreliable side.[/yellow]"
+                f"canonical size is the unreliable side."
             )
             for d in protected_fixes:
                 console.print(
@@ -3687,13 +3688,15 @@ def run_verification(
         try:
             with Progress(
                 TextColumn("[bold]Verifying"),
-                BarColumn(),
+                BarColumn(complete_style="none", finished_style="none"),
                 MofNCompleteColumn(),
                 TextColumn("[dim]{task.description}"),
                 console=console,
                 # Rich redraws in place; on a pipe or dumb terminal that is a
                 # stream of control bytes a screen reader cannot follow.
                 disable=json_output or not console.is_terminal or console.is_dumb_terminal,
+                # The report below has the total; a full bar would stay above it.
+                transient=True,
             ) as progress:
                 task = progress.add_task("functions", total=total)
                 if cached_count > 0:
@@ -4213,11 +4216,10 @@ def _print_results(
     result_text = Text()
     # The headline uses the progress bar and JSON report's combined total.
     # Separate game and library results below it to keep reversing progress clear.
-    result_text.append("\nVerification: ")
-    result_text.append(f"{passed}/{total} passed", style="bold")
+    result_text.append(f"\n{passed:,} of {counted(total, 'function')} passed", style="bold")
     if failed:
         result_text.append(", ")
-        result_text.append(f"{failed} failed", style="red")
+        result_text.append(f"{failed:,} failed", style="red")
     if library_total:
         library_failed = library_total - library_passed
         game_failed = failed - library_failed
@@ -4297,6 +4299,19 @@ def _percent(value: object) -> str:
     return f"{floor_pct(value, 100):.1f}%"
 
 
+def _reason(status: str, message: str) -> str:
+    """The cause without the status word beside it; compiler output as its first error."""
+    text = message.strip().removeprefix(f"{status}:").strip()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) < 2:
+        return text
+    errors = [line for line in lines if re.search(r"\berror\b", line, re.IGNORECASE)]
+    if not errors:
+        return lines[0]
+    more = f" ({counted(len(errors) - 1, 'more error')})" if len(errors) > 1 else ""
+    return errors[0] + more
+
+
 def _print_failures(
     fail_details: list[tuple[SourceBinding, str]], rows: dict[int, dict[str, Any]]
 ) -> None:
@@ -4312,7 +4327,7 @@ def _print_failures(
     for entry, msg in ordered:
         row = rows.get(entry.va)
         status = str(row["status"]) if row else "FAIL"
-        groups.setdefault((status, msg.strip()), []).append(entry)
+        groups.setdefault((status, _reason(status, msg)), []).append(entry)
 
     table = TerminalTable(title="Not matched")
     table.add_column("VA", no_wrap=True)
@@ -4341,6 +4356,7 @@ def _print_failures(
     if table.row_count:
         console.print()
         console.print(table)
+        console.print("\n[dim]rebrew diff VA shows the bytes or the whole compiler output.[/dim]")
     for (status, msg), entries in groups.items():
         if len(entries) < _SHARED_REASON:
             continue

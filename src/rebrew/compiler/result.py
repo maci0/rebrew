@@ -299,6 +299,7 @@ NEAR_MATCH_DEN = 5
 #: Message prefix a compare step writes before classification decides the status.
 UNCLASSIFIED_DIFF = "NEAR_MATCHING/STUB"
 
+
 #: A body this small against a target more than twice as large is an unimplemented skeleton stub.
 _STUB_BODY_MAX_BYTES = 8
 
@@ -646,10 +647,7 @@ def classify_compare_result(
         status: CompareStatus
         if obj_bytes is not None and orig_cand <= _STUB_BODY_MAX_BYTES and orig_tgt > orig_cand * 2:
             status = "STUB"
-            msg = (
-                f"candidate is a minimal {byte_size(orig_cand)} stub body - the target is "
-                f"{byte_size(orig_tgt)}; the skeleton default was never implemented"
-            )
+            msg = f"stub of {byte_size(orig_cand)}, the original has {byte_size(orig_tgt)}"
         else:
             status = "SIZE_MISMATCH"
     else:

@@ -79,7 +79,7 @@ class TestCompareNeFunction:
         built = _ne(BODY.replace(b"\x5d\xcb", b"\x5d\xc3"))
         result = compare_ne_function(built, _ne(), FUNCTION_VA, len(BODY))
         assert not result.matched
-        assert "1 byte diffs" in result.message
+        assert "1 byte differs" in result.message
 
     def test_build_segment_ending_inside_the_function_is_a_size_mismatch(self) -> None:
         built = _ne(BODY[:-1])

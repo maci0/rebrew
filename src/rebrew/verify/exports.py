@@ -97,7 +97,7 @@ def main(
             f"({result['original_count']} exports)"
         )
         console.print(
-            f"[bold]Recomp:[/bold]   {untrusted_ident(result['recompiled'])} "
+            f"[bold]Built:[/bold]    {untrusted_ident(result['recompiled'])} "
             f"({result['recompiled_count']} exports)"
         )
         for name in result["missing"][:_PRINT_LIMIT]:
