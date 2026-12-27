@@ -61,8 +61,15 @@ _ExtentIndex = tuple[list[int], list[int], list[int]]
 
 
 def _section_extent_index(info: Any) -> _ExtentIndex:
-    """Sorted section starts, ends, and prefix-max ends for O(log S) containment checks."""
-    ordered = sorted((s.va, s.va + (s.size or s.raw_size)) for s in info.sections.values())
+    """Sorted section starts, ends, and prefix-max ends for O(log S) containment checks.
+
+    An ELF section at address 0 is not mapped (``.comment``, ``.symtab``).
+    """
+    ordered = sorted(
+        (s.va, s.va + (s.size or s.raw_size))
+        for s in info.sections.values()
+        if s.va or getattr(info, "format", "") != "elf"
+    )
     extent_starts = [lo for lo, _hi in ordered]
     extent_ends = [hi for _lo, hi in ordered]
     prefix_max_ends: list[int] = []
