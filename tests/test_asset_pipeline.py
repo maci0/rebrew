@@ -2349,10 +2349,8 @@ class TestHtmlReferences:
 
     def test_readme_hero_references_match_shipped_files(self) -> None:
         # The root README hero is served from raw.githubusercontent URLs
-        # naming these exact files; the <img> width reserves the layout
-        # box. The URL file, the reserved width and the shipped pixels
-        # must agree, or the hero distorts (or 404s) while every local
-        # check passes. Height follows the same aspect as the file.
+        # naming these exact files. The URL file and the shipped pixels
+        # must agree, or the hero 404s while every local check passes.
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         picture = re.search(r"<picture>(.*?)</picture>", text, re.DOTALL)
         assert picture, "README hero <picture> not found"
@@ -2374,18 +2372,13 @@ class TestHtmlReferences:
         rel = src.group(1).split("/main/", 1)[1]
         width_attr = re.search(r'\bwidth="(\d+)"', tag)
         height_attr = re.search(r'\bheight="(\d+)"', tag)
-        assert width_attr and height_attr, "README hero img reserves no width/height"
+        assert width_attr, "README hero img declares no width"
+        # GitHub caps an image at the column's width and leaves a declared
+        # height as it is, which stretches the logo on a phone.
+        assert not height_attr, "README hero img declares a height; GitHub stretches it on a phone"
         (file_w, file_h), _, _ = _png_info((ROOT / rel).read_bytes())
-        # The declared box is the displayed size of the 1390x320 hero
-        # (695x160, the file at half scale): pinning both dimensions
-        # reserves the aspect before the PNG arrives instead of shifting
-        # the first heading down when it loads.
-        assert int(width_attr.group(1)) * file_h == int(height_attr.group(1)) * file_w, (
-            f"README hero reserves {width_attr.group(1)}x{height_attr.group(1)} "
-            f"for a {file_w}x{file_h} file"
-        )
-        assert int(width_attr.group(1)) <= file_w, (
-            f"README hero reserves {width_attr.group(1)}px for a {file_w}px file"
+        assert int(width_attr.group(1)) * 2 == file_w, (
+            f"README hero is {width_attr.group(1)}px wide for a {file_w}px file, not half of it"
         )
         assert file_w == 1390 and file_h == 320, f"{rel}: hero is {file_w}x{file_h}, not 1390x320"
         # The hero is the page's largest content image: high priority so
