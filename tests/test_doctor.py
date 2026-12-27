@@ -985,6 +985,23 @@ class TestCrtLinkage:
         res = self.check(cfg)
         assert res.status == "skip"
 
+    def test_a_crt_dll_of_another_compiler_is_no_msvc_flag(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        import rebrew.toolchain_detect as td
+
+        monkeypatch.setattr(
+            td,
+            "detect_toolchain",
+            lambda *a, **k: SimpleNamespace(
+                crt="msvcrt.dll", crt_linkage="dynamic", base_cflags=""
+            ),
+        )
+        cfg = self._cfg(tmp_path)
+        res = self.check(cfg)
+        assert res.status == "skip"
+        assert res.message == "msvcrt.dll (dynamic): the binary is not from MSVC"
+
 
 class TestOptLevel:
     """doctor must warn when the project optimization flag disagrees with the

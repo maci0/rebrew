@@ -268,7 +268,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         info.confidence = "high"
         hint_fn = resolve_pkg_hook(diec_version_hint, _ORIG_DIEC_VERSION_HINT, "diec_version_hint")
         info.version_hint = hint_fn(dets)
-        if info.family == "gcc" and gcc_version:
+        if info.family in ("gcc", "mingw") and gcc_version:
             info.version_hint = f"GCC {gcc_version}"
     else:
         # DIE found no compiler/linker signature (e.g. MinGW GCC PE builds):

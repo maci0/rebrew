@@ -706,6 +706,8 @@ def _detect_toolchain_core(
     # --- decide the family (only if a better backend hasn't) ---
     if info.family != "unknown":
         # higher backends won; keep their decision but append era hints
+        if info.family != "msvc":
+            info.base_cflags = ""
         if info.family == "mingw" and not info.version_hint:
             info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
         return info
@@ -781,6 +783,9 @@ def _detect_toolchain_core(
     else:
         info.family, info.confidence = "unknown", "low"
     info.detected_by = info.detected_by or "heuristics"
+    if info.family != "msvc":
+        # MinGW, Borland and Watcom programs import msvcrt.dll too, and /MD is a flag of cl.
+        info.base_cflags = ""
 
     return info
 

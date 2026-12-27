@@ -285,6 +285,25 @@ class TestDetectWithDie:
         assert info is not None
         assert (info.family, info.version_hint) == ("gcc", hint)
 
+    @pytest.mark.parametrize("name", ["GCC", "MinGW"])
+    def test_gcc_for_windows_keeps_its_version(self, monkeypatch, name: str) -> None:
+        """The report of a MinGW program read "GCC GCC: (GNU) 13-win32"."""
+        value = {
+            "type": "compiler",
+            "name": name,
+            "version": "GCC: (GNU) 13-win32",
+            "string": f"Compiler: {name} (13-win32)",
+        }
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.diec._is_pe", lambda path: True)
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.run_diec", lambda *a, **k: [{"values": [value]}]
+        )
+        info = detect_with_die(Path("x.exe"))
+        assert info is not None
+        assert (info.family, info.version_hint) == ("mingw", "GCC 13-win32")
+        assert info.evidence == [f"DIE: compiler {name} (13-win32)"]
+
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
             {
@@ -742,6 +761,33 @@ class TestCrtLinkage:
         assert info.crt == "crtdll.dll"
         assert info.crt_linkage == "dynamic"
         assert info.base_cflags == "/MD"
+
+    @pytest.mark.parametrize("dll", ["msvcrt.dll", "crtdll.dll"])
+    @pytest.mark.parametrize(
+        ("name", "family"),
+        [("MinGW", "mingw"), ("Borland C++", "borlandc"), ("Watcom C/C++", "watcom")],
+    )
+    def test_only_msvc_gets_the_crt_flag(
+        self, monkeypatch, tmp_path: Path, name: str, family: str, dll: str
+    ) -> None:
+        """MinGW links msvcrt.dll as well; /MD is a flag of cl."""
+        dets = [{"values": [{"type": "compiler", "name": name, "version": "13"}]}]
+        monkeypatch.setattr(self, "_MSVC_DETS", dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.diec._is_pe", lambda path: True)
+        info = self._detect(monkeypatch, tmp_path, [dll, "KERNEL32.dll"])
+        assert info.family == family
+        assert (info.crt, info.crt_linkage, info.base_cflags) == (dll, "dynamic", "")
+
+    def test_heuristics_give_mingw_no_crt_flag(self, monkeypatch, tmp_path: Path) -> None:
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.load_binary",
+            lambda *a, **k: _fake_binary([".text", ".buildid"], dlls=["msvcrt.dll"]),
+        )
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
+        info = detect_toolchain(tmp_path / "prog.exe")
+        assert (info.family, info.crt, info.base_cflags) == ("mingw", "msvcrt.dll", "")
 
     def test_static_crt_provider_is_unknown(self, monkeypatch, tmp_path: Path) -> None:
         info = self._detect(monkeypatch, tmp_path, ["KERNEL32.dll", "USER32.dll"])

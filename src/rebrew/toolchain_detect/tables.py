@@ -271,7 +271,9 @@ class ToolchainInfo:
     format: str = ""  # the loader's format ("pe", "elf", "macho"); "" when it cannot read the file
     crt: str = ""  # CRT provider name when identifiable
     crt_linkage: str = ""  # "dynamic" | "static" | "" (unknown)
-    base_cflags: str = ""  # suggested base_cflags when the imports identify a CRT
+    base_cflags: str = (
+        ""  # suggested base_cflags when the imports of an MSVC program identify a CRT
+    )
     opt_level: str | None = None  # "/O1", "/O2" or "mixed ..." (MSVC codegen fingerprint)
     # Wrapper-call sites that produced opt_level, already outside exclude_ranges.
     # Doctor uses them to set aside a statically linked CRT built at the other level.

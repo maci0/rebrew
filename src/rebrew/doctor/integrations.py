@@ -556,7 +556,13 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
             message="no CRT DLL import; cannot distinguish static LIBC from LIBCMT",
         )
     if not info.base_cflags:
-        return CheckResult(name="CRT linkage", status=SKIP, message="CRT linkage not identifiable")
+        return CheckResult(
+            name="CRT linkage",
+            status=SKIP,
+            message=f"{info.crt} ({info.crt_linkage}): the binary is not from MSVC"
+            if info.crt
+            else "CRT linkage not identifiable",
+        )
 
     detected = info.base_cflags
     # Match whole tokens so release and debug runtime flags stay distinct.

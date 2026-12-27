@@ -7376,7 +7376,7 @@ ELF and Mach-O, `zig`, `delphi`, a plugin family, `unknown`), `version_hint`,
 `confidence` (`low`, `medium`, `high`),
 `detected_by` (the backend), `arch`, `flags`, `evidence`, `crt`, `crt_linkage`
 (`dynamic`, `static`, or `null` when unknown), `base_cflags_hint` (suggested
-`base_cflags` when the imports identify a CRT), `packed`, `packer`, `codegen`,
+`base_cflags` when an MSVC program imports a CRT DLL), `packed`, `packer`, `codegen`,
 `msvc_version` (the exact compiler version from PE metadata),
 `suggested_profiles` (version-exact profiles) and `compatible_profiles` (every
 profile that can match the detected family); `null` = undetermined. Inside a
