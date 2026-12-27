@@ -540,6 +540,7 @@ def _flirt_candidates(
     *,
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
+    quiet: bool = False,
 ) -> list[LibCandidate]:
     """FLIRT hits over the project's signature roots, the files a scan selects.
 
@@ -591,11 +592,13 @@ def _flirt_candidates(
     info = load_binary(cfg.target_binary)
     regions = code_regions(info)
     arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-    selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
+    selected = select_signature_files(
+        signature_roots(cfg.root), arch, unstated=unstated, quiet=quiet
+    )
     if not include_unknown_architecture and unknown_architecture is not None:
         unknown_architecture.extend(key for _base, key in unstated)
 
-    failed = UnreadableFiles()
+    failed = UnreadableFiles(quiet=quiet)
 
     def parsed(base: Path, key: str) -> list[Any]:
         try:
@@ -842,6 +845,7 @@ def collect_candidates(
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
     imports_only: bool = False,
+    quiet: bool = False,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
@@ -852,7 +856,8 @@ def collect_candidates(
     signature file whose architecture the index does not state is left out and its
     key goes to *unknown_architecture*, unless *include_unknown_architecture*:
     then a candidate one of whose names rests on it names the file
-    (``signature_file``) and is not written.
+    (``signature_file``) and is not written.  The files it skips are printed,
+    unless *quiet*.
     """
     if not default_module:
         # ``library_modules`` is a set: sort so the default module is stable
@@ -876,6 +881,7 @@ def collect_candidates(
                 same_name,
                 include_unknown_architecture=include_unknown_architecture,
                 unknown_architecture=unknown_architecture,
+                quiet=quiet,
             )
             + _import_candidates(cfg, default_module)
         )

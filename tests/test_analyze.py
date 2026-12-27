@@ -270,6 +270,17 @@ class TestBuildDossier:
         assert d["flirt"] is None
         assert d["meta"]["format"] == "pe"
 
+    def test_an_unreadable_signature_file_is_named_once(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Two parts of the dossier read the same signature files."""
+        (tmp_path / "flirt_sigs").mkdir()
+        (tmp_path / "flirt_sigs" / "junk.sig").write_bytes(b"junk")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=FIXTURES / "mini_pe.exe")
+        d = build_dossier(cfg, FIXTURES / "mini_pe.exe")
+        assert d["flirt"] is None and "library" in d
+        assert capsys.readouterr().err.count("unreadable signature") == 1
+
     def test_elf_dossier(self) -> None:
         d = build_dossier(_cfg(), FIXTURES / "mini.elf")
         assert d["meta"]["format"] == "elf"

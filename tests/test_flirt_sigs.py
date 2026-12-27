@@ -191,6 +191,32 @@ def test_a_checkout_without_its_files_names_the_first_and_counts_the_rest(
     assert "warning: unreadable signature files: 1,200, the first 5 named above" in printed
 
 
+def test_a_load_of_many_files_prints_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path, {**_BOTH, "gcc/x86/more.pat": "x86", "gcc/x86/gone.pat": "x86"})
+    _pat(repo / "sigs" / "gcc" / "x86" / "more.pat", 1)
+    assert len(flirt.load_signatures_for([repo], "x86")) == 2
+    printed = " ".join(capsys.readouterr().err.split())
+    assert printed.count("Loaded ") == 1
+    assert "Loaded 2 signatures from 2 signature files" in printed
+    assert len(flirt.load_signatures_for([repo], "arm")) == 2
+    assert "Loaded 2 signatures from lib.pat" in capsys.readouterr().err
+
+
+def test_a_quiet_selection_prints_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path, _BOTH)
+    assert len(flirt.select_signature_files([repo], "x86", quiet=True)) == 1
+    failed = flirt.UnreadableFiles(quiet=True)
+    for index in range(flirt.NAMED_UNREADABLE + 1):
+        failed.add(f"gone{index}.pat", OSError("gone"))
+    failed.close()
+    assert capsys.readouterr().err == ""
+    assert failed.count == flirt.NAMED_UNREADABLE + 1
+
+
 #: Files the walk-guard checkout lists: a load answered from its index costs the same few stats at any count.
 _LISTED = 40
 
