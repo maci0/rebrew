@@ -1116,6 +1116,41 @@ def _configure_rich_utils() -> None:
             _ru.__dict__["rich_format_error"] = rich_show
 
 
+#: Names that keep their capital at the start of an error or a warning.
+_PROPER_NAMES = frozenset(
+    {
+        "Borland",
+        "C",
+        "Capstone",
+        "Delphi",
+        "Detect",
+        "Docker",
+        "Ghidra",
+        "Git",
+        "Kuna",
+        "Linux",
+        "Python",
+        "Qt",
+        "Rich",
+        "Rizin",
+        "Unicorn",
+        "Visual",
+        "Watcom",
+        "Windows",
+        "Wine",
+        "Xtensa",
+    }
+)
+
+
+def error_text(text: str) -> str:
+    """*text* as it follows ``error:`` or ``warning:`` on a terminal, an ordinary first word in lower case."""
+    word = re.match(r"[A-Z][a-z]*(?=[ ,:])", text)
+    if word is None or word[0] in _PROPER_NAMES or not console.is_terminal:
+        return text
+    return text[0].lower() + text[1:]
+
+
 def _print_usage_error(exc: Any) -> None:
     """Report one Click error: the problem, the command's usage, then where to look."""
     # Help already went to stdout; the exception only carries the exit code.
@@ -1123,7 +1158,7 @@ def _print_usage_error(exc: Any) -> None:
         return
     ctx = getattr(exc, "ctx", None)
     message = untrusted_text(redact_log_personal_data(exc.format_message())).rstrip("\n")
-    lines = [f"[red bold]error:[/red bold] {message}"]
+    lines = [f"[red bold]error:[/red bold] {error_text(message)}"]
     if hint := _usage_hint(exc):
         lines.append(f"[bold]hint:[/bold] {untrusted_text(hint)}")
     if ctx is not None:
@@ -1294,7 +1329,8 @@ def _emit_outcome(message: str, *, json_mode: bool) -> None:
         json_print({"outcome": "mismatch", "message": message})
         return
     console.print(
-        f"[red bold]error:[/red bold] {untrusted_text(message)}", soft_wrap=not console.is_terminal
+        f"[red bold]error:[/red bold] {error_text(untrusted_text(message))}",
+        soft_wrap=not console.is_terminal,
     )
 
 
@@ -1364,7 +1400,8 @@ def error_exit(
         safe = untrusted_text(msg).rstrip("\n").removeprefix("Config error: ")
         suffix = f"\n[bold]hint:[/bold] {untrusted_text(hint)}" if hint else ""
         console.print(
-            f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
+            f"[red bold]error:[/red bold] {error_text(safe)}{suffix}",
+            soft_wrap=not console.is_terminal,
         )
     raise CommandExit(code, kind=kind, message=msg)
 
@@ -3412,6 +3449,7 @@ __all__ = [
     "effective_log_level",
     "ensure_watch_terminal",
     "error_exit",
+    "error_text",
     "exit_130_on_interrupt",
     "exit_missing_source",
     "honor_force_color_off",

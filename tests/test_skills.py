@@ -192,7 +192,8 @@ class TestCLISkillsShow:
         # Exact exit: ``!= 0`` also passes any other failure (bad CLI
         # spelling, crash rendering) when the not-found path regresses.
         assert result.exit_code == 2, result.output
-        assert "Skill 'no-such-skill-xyz' not found" in result.output
+        # A terminal prints the message in lower case after ``error:``.
+        assert "skill 'no-such-skill-xyz' not found" in result.output.lower()
         assert "rebrew-workflow" in result.output
 
     def test_show_unknown_skill_json_error_envelope(self) -> None:

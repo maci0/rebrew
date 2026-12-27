@@ -74,6 +74,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    error_text,
     json_print,
     option_default,
     require_config,
@@ -1238,7 +1239,7 @@ def main(
             if json_output:
                 json_print({"skipped": True, "reason": msg, "arch": "x86_16"})
             else:
-                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(msg))}")
             # A skip that verifies zero functions must not read as success —
             # CI would green on skipped work.  EXIT_ERROR (2): the project
             # cannot verify this target as configured (usage/config error),
@@ -1263,7 +1264,7 @@ def main(
 
         previous_report, diff_warning = load_baseline(cfg)
         if diff_warning and not json_output:
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(diff_warning)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(diff_warning))}")
 
     orphans_pruned = 0
     # The prune block's store snapshot, reused by the text block below so
@@ -3225,7 +3226,7 @@ def _prepare_entries(
                 f"dropping {dropped_fp or '<unknown>'} from this run"
             )
             log.warning("prepare_entries: %s", msg)
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(msg))}")
         if json_output:
             console.print(
                 "[yellow]warning:[/yellow] "
@@ -4198,7 +4199,7 @@ def _print_results(
 
         if diff_warning:
             console.print()
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(diff_warning)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(diff_warning))}")
 
         if regressions:
             console.print()

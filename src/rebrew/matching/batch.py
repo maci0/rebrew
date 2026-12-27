@@ -181,7 +181,7 @@ def _dedup_and_sort(
             if key in seen:
                 if warn_duplicates:
                     dup_warnings.append(
-                        f"  [yellow]warning:[/yellow] Duplicate VA {info.va} found in {rel_name} "
+                        f"  [yellow]warning:[/yellow] duplicate VA {info.va} found in {rel_name} "
                         f"(already in {seen[key]}), skipping"
                     )
                 continue

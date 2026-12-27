@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fix:** A scan that loads FLIRT signatures prints one line for all of them ("Loaded 7,102,296 signatures from 43,379 signature files"). It printed one line per file, more than 40,000 with a recondb checkout. `rebrew binary analyze` reads the files for two of its parts and names the ones it skips once instead of twice.
+- **Changed:** On a terminal the text after `error:` and `warning:` starts in lower case. About 40 percent of the errors and a few warnings had a capital. A pipe and `--json` get the errors as before. `rebrew schema` prints a usage error in the order of every other command.
 - **Changed:** `rebrew match flags` prints scores with thousands separators, as `rebrew match toolchains` does.
 - **Fix:** Undoing a patch in the test suite also restores the modules that copied the patched name while it was in place. They kept the fake, so a later test in the same process could fail, depending on how the coverage shards split the files. The CI run of 6.191.0 failed this way (`decompile_snapshot`, `security_scan_snapshot`); 13 test files left such a fake behind.
 - **Breaking:** The sibling `resembl` checkout pin moved from `v8.0.1` to `v9.0.0` (`RESEMBL_REF`/`RESEMBL_SHA` in the Makefile, `resembl>=9.0.0,<10` in the `similarity` dependency group): `make clone-resembl` fetches the new pin and `make setup` rejects a checkout at the old version. A checkout that pins the old sibling must be cloned again at `v9.0.0`.
