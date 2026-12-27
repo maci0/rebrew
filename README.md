@@ -33,7 +33,7 @@ the FlashForge Adventurer 5M 3D printer from source. In its touchscreen applicat
 addresses. Seven firmware images match byte for byte. No rebuilt image has been
 booted on a printer.
 
-## Quick Start
+## Quick start
 
 Install [uv](https://github.com/astral-sh/uv/releases/tag/0.14.0) (exactly
 `0.14.0`; the floating latest installer drifts from the CI pin and fails
