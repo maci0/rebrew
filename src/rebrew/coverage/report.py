@@ -805,7 +805,7 @@ def _page_chrome(target_esc: str, active: str, css: str) -> tuple[str, str, str]
         "style-src 'unsafe-inline'; img-src 'self' file:; frame-ancestors 'none'; "
         "form-action 'none'; base-uri 'none';\">"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
-        f"<meta name='theme-color' content='{TOKENS['ink']}'>"
+        f"<meta name='theme-color' content='{TOKENS['band']}'>"
         f"<meta name='description' content='{target_esc} - Rebrew report: byte-matched function verdicts.'>"
         f"<link rel='icon' href='favicon.svg?v={_favicon_version()}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
         "<title>"

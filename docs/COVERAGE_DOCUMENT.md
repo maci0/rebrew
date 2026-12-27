@@ -258,12 +258,12 @@ apart.
 | State | Description | Bucket | Mark in the report |
 |-------|-------------|--------|-------------------|
 | `none` | Uncovered / unmatched region | `none` | none (count only) |
-| `exact` | Byte-identical match (a function, or a data symbol the link map places at its reference VA) | `exact` | EXACT `#0f7a42` |
+| `exact` | Byte-identical match (a function, or a data symbol the link map places at its reference VA) | `exact` | EXACT `#0c7040` |
 | `verified` | Data verdict `VERIFIED` (`rebrew verify --data`) | `exact` | none (count only) |
 | `reloc` | Match after relocation normalization | `reloc` | RELOC `#00686e` |
 | `near_matching` / `near_match` | Byte-similar, not byte-identical; semantics unproven | `near_match` | NEAR_MATCHING `#445b99` |
 | `proven` | PROVEN status (semantic equivalence, bytes differ) | `proven` | PROVEN `#265937` |
-| `size_mismatch` | SIZE_MISMATCH status | `size_mismatch` | SIZE_MISMATCH `#5a0220` |
+| `size_mismatch` | SIZE_MISMATCH status | `size_mismatch` | SIZE_MISMATCH `#a32318` |
 | `stub` | Stub implementation (placeholder) | `stub` | STUB `#5f6673` |
 | `padding` | NOP/INT3 alignment padding | `padding` | none (count only) |
 | `data` | Non-code data in .text (residual switch tables, etc.) | `data` | none (count only) |

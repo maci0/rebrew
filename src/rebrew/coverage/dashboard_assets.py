@@ -13,7 +13,7 @@ lazy from pathlib import Path
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
 from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
-from rebrew.theme import TOKENS, inline, squeeze_css
+from rebrew.theme import TOKENS, inline, paint, squeeze_css
 lazy from rebrew.compression import WireEncoding, precompress
 
 FAVICON_PATH = "/favicon.svg"
@@ -87,7 +87,7 @@ INDEX_HTML = """<!doctype html>
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="any" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
-  :root { color-scheme: light; }
+  :root { color-scheme: light dark; }
   html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -112,7 +112,7 @@ INDEX_HTML = """<!doctype html>
   h1 :focus-visible { outline-color: var(--rb-accent-soft); }
   h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
-    background: var(--rb-ink); color: var(--rb-surface); }
+    background: var(--rb-band); color: var(--rb-on-band); }
   h1 img { vertical-align: middle; }
   h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
@@ -145,7 +145,7 @@ __STATUS_CSS__
   .table-scroll[aria-busy="true"]::after {
     content: "Loading…"; position: fixed; inset: auto 1rem 1rem auto; padding: .5rem 1rem;
     border-radius: var(--rb-radius); background: var(--rb-veil);
-    font-size: var(--rb-size-note); color: var(--rb-surface); font-weight: 600;
+    font-size: var(--rb-size-note); color: var(--rb-on-band); font-weight: 600;
   }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -788,7 +788,7 @@ VIEWS_JS = Path(__file__).with_name("dashboard_views.mjs").read_text(encoding="u
 VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
-    .replace("__FAINT_COLOR__", TOKENS["faint"])
+    .replace("__FAINT_COLOR__", paint("faint"))
     .replace("__SIZE_NOTE__", TOKENS["size-note"])
     # Single-quote family names: double quotes would end the enclosing JS string.
     .replace(
@@ -850,7 +850,7 @@ INDEX_HTML = (
     .replace("__BOOT_GUARD_JS__", _BOOT_GUARD_JS_WIRE)
     .replace("__FAVICON__", FAVICON_URL)
     # Browser chrome follows the ``ink`` token, like the report head and favicon chip.
-    .replace("__THEME_COLOR__", TOKENS["ink"])
+    .replace("__THEME_COLOR__", TOKENS["band"])
 )
 _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")

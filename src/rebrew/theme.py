@@ -4,18 +4,24 @@ and the exported call graph.
 Plain tool chrome: a sans body stack with mono for addresses, one
 link/focus blue (kept >50 deltaE from every status mark, so a copper
 link cannot read as WARN/FAIL), brass/mint only where a role paints on
-the espresso ``ink`` band, one 2px radius. Deliberately not a component-library
+the espresso ``band``, one 2px radius. Deliberately not a component-library
 palette, and small on purpose: these surfaces are read for addresses and
 bytes, so nothing here competes with the data. A role named here renders
 the same way on every surface that uses it, so the report, dashboard and
 call graph read as one tool. Display sizes step at 1.5625 above the 16px
 body step (25 / 18.75 / 15px): headings sit a step above card
 values, and name cells carry body size, so no level reads as a framework
-default. ``ink`` on ``surface`` is the title band both HTML surfaces open
-with (the report's ``header``, the dashboard's heading, same padding).
+default. ``on-band`` on ``band`` is the title band both HTML surfaces open
+with (the report's ``header``, the dashboard's heading, same padding); it is
+espresso in both color schemes.
 
-Status marks follow the approved Relumea palette in ``LIGHT`` (terminal
-roles: ``TERMINAL``); related green shades retain explicit status labels,
+Both HTML surfaces follow the reader's color scheme: ``TOKENS_DARK`` holds
+the dark value of each role that changes, and :func:`paint` writes the pair
+as ``light-dark(light, dark)``. Print keeps the light half. The figures and
+graphs that leave Rebrew as files (Mermaid, DOT) stay light.
+
+Status marks follow the Relumea brand palette in ``LIGHT`` and ``DARK``
+(terminal roles: ``TERMINAL``); related green shades retain explicit status labels,
 and links stay underlined. ``tests/test_theme.py`` holds every text pair
 to 4.5:1 and every border/focus pair to 3:1 against the resting, hover
 and pressed backgrounds, and checks the shared palette and neutral
@@ -45,6 +51,9 @@ TOKENS = MappingProxyType(
         "ink": "#251814",
         "muted": "#3b322b",
         "faint": "#544940",
+        # The title band and what is painted on it: the same in both schemes.
+        "band": "#251814",
+        "on-band": "#fff",
         "nav": "#cdc6bd",
         "note-ink": "#9a3412",
         # surfaces
@@ -63,11 +72,11 @@ TOKENS = MappingProxyType(
         # interaction
         "accent": "#005fcc",
         "accent-hi": "#003e85",
-        # On-``ink`` focus only: documented brand brass (assets/README.md),
+        # On-``band`` focus only: documented brand brass (assets/README.md),
         # not a tint of the link blue, so the dark band speaks espresso.
         "accent-soft": "#ffc15b",
         "ring": "rgba(0,95,204,.25)",
-        # mark: documented brand mint (assets/README.md) on ``ink``.
+        # mark: documented brand mint (assets/README.md) on ``band``.
         "mark": "#40e89c",
         # type
         # Body prose in a real sans stack; addresses, symbols and the ``0x``
@@ -96,14 +105,38 @@ TOKENS = MappingProxyType(
     }
 )
 
-#: Status palette (relumea-brand): LIGHT mirrors web word tokens; TERMINAL balances black/white grounds. Keep verdicts, origin, activity, warnings semantically separate.
+#: Dark value of each chrome role that changes with the reader's color scheme.
+#: A role without an entry (the title band, type, shape) is the same in both.
+TOKENS_DARK = MappingProxyType(
+    {
+        "ink": "#f3ece2",
+        "muted": "#cfc4b8",
+        "faint": "#b3a79b",
+        "note-ink": "#ffb38a",
+        "surface": "#1f1613",
+        "sunken": "#17100d",
+        "hover": "#29201b",
+        "pressed": "#332821",
+        "note-bg": "#3a2015",
+        "line": "#8a7b70",
+        "line-hi": "#c9bdb1",
+        "accent": "#7db4ff",
+        "accent-hi": "#a9ccff",
+        "ring": "rgba(125,180,255,.35)",
+    }
+)
+
+#: Status palette (Relumea brand): ``LIGHT`` and ``DARK`` are the web word tokens
+#: of the two color schemes; ``TERMINAL`` balances black/white grounds. Keep
+#: verdicts, origin, activity, warnings semantically separate. SIZE_MISMATCH
+#: shares ``fail`` with the machine errors, as the brand sets it.
 LIGHT = MappingProxyType(
     {
-        "exact": "#0f7a42",
+        "exact": "#0c7040",
         "reloc": "#00686e",
         "proven": "#265937",
-        "library": "#943a77",
-        "thunk": "#5b3fa8",
+        "library": "#7a3b4f",
+        "thunk": "#8a4a2b",
         "near": "#445b99",
         "warn": "#8a5a00",
         "stub": "#5f6673",
@@ -113,9 +146,24 @@ LIGHT = MappingProxyType(
         "unknown": "#636a73",
         "live": "#0b5c8a",
         "fail": "#a32318",
-        # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
-        # the function map's legend lists it apart from "Compile error".
-        "size": "#5a0220",
+    }
+)
+
+DARK = MappingProxyType(
+    {
+        "exact": "#4cc98b",
+        "reloc": "#33b6c4",
+        "proven": "#8ae1af",
+        "library": "#d492a8",
+        "thunk": "#d99a70",
+        "near": "#a8b8ed",
+        "warn": "#e3b65c",
+        # The ladder steps toward the ground here too, so it runs darker.
+        "stub": "#a4a4ac",
+        "skip": "#9c9ca5",
+        "unknown": "#95959e",
+        "live": "#6cb4e4",
+        "fail": "#f08a80",
     }
 )
 
@@ -124,16 +172,42 @@ TERMINAL = MappingProxyType(
         "exact": "#1e864f",
         "reloc": "#02828b",
         "proven": "#547f67",
-        "library": "#a65d89",
-        "thunk": "#7c68be",
+        "library": "#af5a75",
+        "thunk": "#b15f37",
         "near": "#6173ac",
         "stub": "#717581",
         "skip": "#71767f",
         "unknown": "#74767a",
         "live": "#397ba8",
         "fail": "#bf544c",
-        "size": "#e6036c",
         "warn": "#9a6d20",
+    }
+)
+
+#: Flat fills of the same verdicts for map blocks and bar segments (the brand's
+#: ``cell`` tokens, light and dark). Words use ``LIGHT``/``DARK``.
+CELL = MappingProxyType(
+    {
+        "exact": "#187a42",
+        "reloc": "#258b93",
+        "proven": "#2f5f41",
+        "library": "#9e5f75",
+        "thunk": "#a8734e",
+        "near": "#6f7fa7",
+        "stub": "#7b7f87",
+        "fail": "#ae6e68",
+    }
+)
+CELL_DARK = MappingProxyType(
+    {
+        "exact": "#2fa566",
+        "reloc": "#3f9299",
+        "proven": "#a3d9b6",
+        "library": "#b87a90",
+        "thunk": "#c99a7a",
+        "near": "#7486b1",
+        "stub": "#86868f",
+        "fail": "#ba746a",
     }
 )
 
@@ -157,8 +231,10 @@ RICH_STYLES = MappingProxyType(
     }
 )
 
-# Keep the vector paths in sync with assets/mark.svg (checked by test_theme).
-_ESPRESSO = (
+#: The espresso mark on its chip, 16x16, for the tab icon, the share card and the
+#: figures. Keep the paths in sync with assets/mark.svg (checked by test_theme).
+MARK = (
+    f'<rect width="16" height="16" rx="{TOKENS["radius"][:-2]}" fill="{TOKENS["band"]}"/>'
     '<path fill="#251814" stroke="#251814" stroke-width="1.5" stroke-linejoin="round" d="M3 2H10L9 4H14V6H11V8H15V12L14 15H2V4H4Z"/>'
     '<path fill="#40e89c" d="M3 2H10L9 4H4Z"/>'
     '<path fill="#ffc15b" d="M2 1H11V2H2ZM2 4H14V6H5V14H14V15H2Z"/>'
@@ -173,8 +249,7 @@ _ESPRESSO = (
 FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="Rebrew espresso machine with 0x cup">'
     "<title>Rebrew espresso machine with 0x cup</title>"
-    f'<rect width="16" height="16" rx="{TOKENS["radius"][:-2]}" fill="{TOKENS["ink"]}"/>'
-    f"{_ESPRESSO}</svg>"
+    f"{MARK}</svg>"
 )
 
 #: The share card: the title band at card size, painted by the same tokens.
@@ -187,12 +262,12 @@ SOCIAL_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Rebrew coverage">'
     "<title>Rebrew coverage</title>"
     "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
-    f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
-    f'<g transform="translate(96 90) scale(12)">{_ESPRESSO}</g>'
+    f'<rect width="1200" height="630" fill="{TOKENS["band"]}"/>'
+    f'<g transform="translate(96 90) scale(12)">{MARK}</g>'
     f'<text x="315" y="227" font-family="monospace" font-size="110" font-weight="bold"'
     f' fill="{TOKENS["mark"]}">0x</text>'
     f'<text x="96" y="420" font-family="monospace" font-size="96" font-weight="bold"'
-    f' letter-spacing="-0.02em" fill="{TOKENS["surface"]}">Rebrew coverage</text>'
+    f' letter-spacing="-0.02em" fill="{TOKENS["on-band"]}">Rebrew coverage</text>'
     f'<text x="96" y="510" font-family="monospace" font-size="40"'
     f' fill="{TOKENS["nav"]}">Byte-matched function verdicts per target.</text>'
     "</svg>"
@@ -245,6 +320,16 @@ def squeeze_css(css: str) -> str:
     return "".join(squeezed).strip()
 
 
+def scheme(light: str, dark: str) -> str:
+    """CSS color that is *light* or *dark* with the reader's color scheme."""
+    return light if light == dark else f"light-dark({light},{dark})"
+
+
+def paint(name: str) -> str:
+    """CSS value of token *name* in both color schemes."""
+    return scheme(TOKENS[name], TOKENS_DARK.get(name, TOKENS[name]))
+
+
 def inline(css: str) -> str:
     """Resolve every ``var(--rb-<name>)`` in *css* to its token value."""
-    return _VAR.sub(lambda m: TOKENS[m[1]], css)
+    return _VAR.sub(lambda m: paint(m[1]), css)

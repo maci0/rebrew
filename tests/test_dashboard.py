@@ -61,6 +61,7 @@ from rebrew.coverage.toml import (
     snapshot_from_document,
 )
 from rebrew.status_style import STATUS_HEX
+from rebrew.theme import paint
 
 #: Access/error log stamp shape; compile once for the UTC-stamp contract test.
 _UTC_LOG_STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) UTC")
@@ -1210,7 +1211,7 @@ class TestHandle:
         assert loaded, "viewLoaded object literal not found"
         assert views == sorted(re.findall(r"(\w+):", loaded.group(1)))
         assert (
-            "border:1px solid #6f6259" in body
+            f"border:1px solid {paint('line')}" in body
         )  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
@@ -3428,7 +3429,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11746), ("br", 10436), ("gzip", None)],
+        [("zstd", 11936), ("br", 10622), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3566,7 +3567,7 @@ class TestEncodingNegotiation:
     def test_shell_pins_native_controls_and_selection_to_the_chrome(self) -> None:
         """UA defaults must not paint a second palette over the tokens.
 
-        Without ``color-scheme: light``, scrollbars and the search cancel control
+        Without a ``color-scheme``, scrollbars and the search cancel control
         take the OS dark palette against the warm ``sunken`` ground; without
         ``::selection``, selections use platform blue, not the link accent.
         Both rules read shared tokens, so shell and report cannot drift.
@@ -3574,12 +3575,12 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light}" in INDEX_HTML
+        assert ":root{color-scheme:light dark}" in INDEX_HTML
         assert "scroll-behavior" not in INDEX_HTML  # UA default is auto
-        assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
+        assert f"::selection{{background:{paint('accent')};color:{paint('surface')}}}" in (
             INDEX_HTML
         )
-        # The Reload button sits on the ink h1 band, where the brass accent
+        # The Reload button sits on the h1 band, where the brass accent
         # alone is 2.88:1 (WCAG 1.4.11); the band needs the brass-soft ring.
         assert f"h1 :focus-visible{{outline-color:{TOKENS['accent-soft']}}}" in INDEX_HTML
 

@@ -12,7 +12,7 @@ from typing import NamedTuple
 lazy from collections.abc import Mapping
 
 from rebrew.status_style import STATUS_COLORS, STATUS_HEX
-from rebrew.theme import LIGHT, TERMINAL, TOKENS
+from rebrew.theme import DARK, LIGHT, TERMINAL, TOKENS, TOKENS_DARK
 
 #: WCAG 2.2 contrast floors: 1.4.3 for text, 1.4.11 for a boundary or state
 #: indicator that carries meaning without words.
@@ -30,9 +30,9 @@ _TEXT_ROLES = {
     "faint": ("surface", "sunken", "hover", "pressed"),
     "accent": ("surface", "sunken", "hover", "pressed"),
     "accent-hi": ("surface", "sunken", "hover", "pressed"),
-    "surface": ("ink",),
-    "nav": ("ink",),
-    "mark": ("ink",),
+    "on-band": ("band",),
+    "nav": ("band",),
+    "mark": ("band",),
     "note-ink": ("note-bg",),
 }
 
@@ -43,8 +43,11 @@ _NONTEXT_ROLES = {
     "line": ("surface", "sunken", "hover", "pressed"),
     "line-hi": ("surface", "sunken"),
     "accent": ("surface", "sunken"),
-    "accent-soft": ("ink",),
+    "accent-soft": ("band",),
 }
+
+#: The chrome tokens a page paints with, per color scheme.
+_SCHEMES = {"light": dict(TOKENS), "dark": {**TOKENS, **TOKENS_DARK}}
 
 
 class _Pair(NamedTuple):
@@ -75,7 +78,8 @@ def _contrast(foreground: str, background: str) -> float:
 
 def _pairs(roles: Mapping[str, tuple[str, ...]]) -> list[_Pair]:
     return [
-        _Pair(role, on, TOKENS[role], TOKENS[on])
+        _Pair(f"{scheme} {role}", on, tokens[role], tokens[on])
+        for scheme, tokens in _SCHEMES.items()
         for role, backgrounds in roles.items()
         for on in backgrounds
     ]
@@ -109,8 +113,13 @@ class TestTokenContrast:
         from decimal import ROUND_HALF_UP, Decimal
 
         alpha = Decimal(match[4])
-        for ground in ("surface", "sunken", "hover", "pressed"):
-            digits = TOKENS[ground].lstrip("#")
+        grounds = [
+            tokens[role]
+            for tokens in _SCHEMES.values()
+            for role in ("surface", "sunken", "hover", "pressed")
+        ]
+        for ground in grounds:
+            digits = ground.lstrip("#")
             if len(digits) == 3:
                 digits = "".join(d * 2 for d in digits)
             behind = tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4))
@@ -210,7 +219,7 @@ class TestSocialCard:
         """No blank or auto-generated preview: the tokens paint the card."""
         from rebrew.theme import SOCIAL_SVG
 
-        for token in ("ink", "mark", "surface", "nav"):
+        for token in ("band", "mark", "on-band", "nav"):
             assert TOKENS[token] in SOCIAL_SVG
         assert 'width="1200" height="630"' in SOCIAL_SVG
         assert "0x" in SOCIAL_SVG and "Rebrew coverage" in SOCIAL_SVG
@@ -221,12 +230,12 @@ class TestSocialCard:
 class TestFavicon:
     """The mark is a standalone SVG document both surfaces serve as a file."""
 
-    def test_is_a_complete_svg_document_using_the_ink_token(self) -> None:
+    def test_is_a_complete_svg_document_using_the_band_token(self) -> None:
         from rebrew.theme import FAVICON_SVG
 
         assert FAVICON_SVG.startswith("<svg ") and FAVICON_SVG.endswith("</svg>")
         assert 'role="img" aria-label="Rebrew espresso machine with 0x cup"' in FAVICON_SVG
-        assert f'fill="{TOKENS["ink"]}"' in FAVICON_SVG
+        assert f'fill="{TOKENS["band"]}"' in FAVICON_SVG
         mark = (Path(__file__).parents[1] / "assets/mark.svg").read_text(encoding="utf-8")
         assert "".join(mark.splitlines()[1:-1]) in FAVICON_SVG
         # The chip takes the shared 2px radius token, not a one-off corner.
@@ -240,9 +249,9 @@ class TestSurfaceTokenDrift:
         """Browser chrome and the title band cannot drift on a retune.
 
         The dashboard ``theme-color`` was the one hex literal in the HTML
-        surfaces: retuning ``ink`` moved the band and the favicon chip but
+        surfaces: retuning the band moved the band and the favicon chip but
         left the tab painted in the old brown. The shell now resolves
-        ``__THEME_COLOR__`` from ``TOKENS["ink"]`` like the report head, so
+        ``__THEME_COLOR__`` from ``TOKENS["band"]`` like the report head, so
         the source carries no colour literal at all — mirroring the report
         templates, which likewise name only tokens.
         """
@@ -255,7 +264,7 @@ class TestSurfaceTokenDrift:
             "dashboard_assets hex literal: paint from rebrew.theme TOKENS"
         )
         assert "__THEME_COLOR__" in source
-        assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in assets.INDEX_HTML
+        assert f'<meta name="theme-color" content="{TOKENS["band"]}">' in assets.INDEX_HTML
         assert "__THEME_COLOR__" not in assets.INDEX_HTML
 
     def test_lazy_views_hint_size_rides_the_note_token(self) -> None:
@@ -289,17 +298,14 @@ class TestTokenSeparation:
         row it has nothing to do with. DISPATCH is excluded because it is
         *defined* as the ink token: a jump table is structure, not a verdict.
         """
-        statuses = {color.lower() for name, color in STATUS_HEX.items() if name != "DISPATCH"}
-        chrome = {
-            role: value
-            for role, value in TOKENS.items()
-            if re.fullmatch(r"#[0-9a-fA-F]{3,8}", value)
-        }
-        collisions = {role: value for role, value in chrome.items() if value.lower() in statuses}
-        assert not collisions, f"chrome reuses a status colour: {collisions}"
+        for tokens, palette in ((_SCHEMES["light"], LIGHT), (_SCHEMES["dark"], DARK)):
+            collisions = {
+                role: value for role, value in tokens.items() if value in palette.values()
+            }
+            assert not collisions, f"chrome reuses a status colour: {collisions}"
 
-    def test_on_ink_roles_take_the_documented_brand_colours(self) -> None:
-        """Roles painted only on ``ink`` follow ``assets/README.md``.
+    def test_on_band_roles_take_the_documented_brand_colours(self) -> None:
+        """Roles painted only on ``band`` follow ``assets/README.md``.
 
         ``accent-soft`` (dark-band focus) is brand brass and ``mark``
         (active nav / ``0x`` chip) is brand mint, so the espresso band
@@ -310,17 +316,16 @@ class TestTokenSeparation:
         assert TOKENS["accent-soft"] == "#ffc15b"  # brass
         assert TOKENS["mark"] == "#40e89c"  # mint
         assert TOKENS["accent-soft"] != TOKENS["accent"]
-        assert _contrast(TOKENS["accent-soft"], TOKENS["ink"]) >= TEXT_FLOOR
-        assert _contrast(TOKENS["mark"], TOKENS["ink"]) >= TEXT_FLOOR
+        assert _contrast(TOKENS["accent-soft"], TOKENS["band"]) >= TEXT_FLOOR
+        assert _contrast(TOKENS["mark"], TOKENS["band"]) >= TEXT_FLOOR
 
     def test_hover_states_step_further_from_the_surface(self) -> None:
         """A hover reads as the same role, one step louder."""
-        surface = _luminance(TOKENS["surface"])
-        for role, hover in (("accent", "accent-hi"), ("line", "line-hi")):
-            assert _luminance(TOKENS[hover]) < _luminance(TOKENS[role]), (
-                f"{hover} is not darker than {role}"
-            )
-            assert _luminance(TOKENS[role]) <= surface
+        for name, tokens in _SCHEMES.items():
+            for role, hover in (("accent", "accent-hi"), ("line", "line-hi")):
+                assert _contrast(tokens[hover], tokens["surface"]) > _contrast(
+                    tokens[role], tokens["surface"]
+                ), f"{hover} is not louder than {role} in {name}"
 
 
 class TestRootHelpTokens:
@@ -383,8 +388,10 @@ class TestTokenCoverage:
 #: not). Steps apart, not hue-distinct, so the separation gate skips them.
 _STATUS_LADDER = ("STUB", "SKIP", "UNKNOWN")
 
-#: CIE76 distance under which two loud marks read as the same swatch.
-STATUS_SEPARATION_FLOOR = 18.0
+#: CIE76 distance under which two loud marks read as the same swatch. The
+#: brand's EXACT and PROVEN words are the closest pair (15.6): both are
+#: verified, and a status is always printed as its word.
+STATUS_SEPARATION_FLOOR = 15.0
 
 #: Minimum distance from the accent (reserved for links and focus rings).
 #: Before the retune RELOC was a sky blue 35 away: indistinguishable to a reader.
@@ -431,7 +438,7 @@ class TestStatusMarks:
             "LIBRARY": "library",
             "NEAR_MATCHING": "near",
             "STUB": "stub",
-            "SIZE_MISMATCH": "size",
+            "SIZE_MISMATCH": "fail",
             "COMPILE_ERROR": "fail",
         }
         for status, role in roles.items():
@@ -440,6 +447,25 @@ class TestStatusMarks:
             assert color is not None
             assert color.get_truecolor().hex == TERMINAL[role]
         assert "LIVE" not in STATUS_HEX
+
+    def test_the_palette_is_the_brand_word_palette(self) -> None:
+        """The verdict words of the Relumea brand, light and dark.
+
+        A copy, because this repository ships alone: change it with the brand.
+        """
+        brand = {
+            "exact": ("#0c7040", "#4cc98b"),
+            "reloc": ("#00686e", "#33b6c4"),
+            "proven": ("#265937", "#8ae1af"),
+            "library": ("#7a3b4f", "#d492a8"),
+            "thunk": ("#8a4a2b", "#d99a70"),
+            "near": ("#445b99", "#a8b8ed"),
+            "stub": ("#5f6673", "#a4a4ac"),
+            "live": ("#0b5c8a", "#6cb4e4"),
+            "fail": ("#a32318", "#f08a80"),
+            "warn": ("#8a5a00", "#e3b65c"),
+        }
+        assert {role: (LIGHT[role], DARK[role]) for role in brand} == brand
 
     def test_marks_clear_the_text_floor_on_every_painted_surface(self) -> None:
         """A mark is body text in the report table and the dashboard cards.
@@ -450,12 +476,14 @@ class TestStatusMarks:
         resting surfaces lost the floor the moment the row was touched
         (NEAR_MATCHING at 4.36:1 on ``pressed``, UNKNOWN at 4.28:1).
         """
-        for name, color in STATUS_HEX.items():
-            for role in ("surface", "sunken", "hover", "pressed"):
-                ratio = _contrast(color, TOKENS[role])
-                assert ratio >= TEXT_FLOOR, (
-                    f"{name} on {role} ({color} / {TOKENS[role]}) is {ratio:.2f}:1"
-                )
+        for scheme, palette in (("light", LIGHT), ("dark", DARK)):
+            for name, color in palette.items():
+                for role in ("surface", "sunken", "hover", "pressed"):
+                    ground = _SCHEMES[scheme][role]
+                    ratio = _contrast(color, ground)
+                    assert ratio >= TEXT_FLOOR, (
+                        f"{scheme} {name} on {role} ({color} / {ground}) is {ratio:.2f}:1"
+                    )
 
     def test_white_on_a_fill_clears_the_text_floor(self) -> None:
         """The call graph writes its label in white on the mark."""
@@ -471,16 +499,13 @@ class TestStatusMarks:
         Compared per distinct colour, not per status: the six machine verdicts
         share the error red on purpose, and the stylesheets group them.
         """
-        loud = {
-            color
-            for name, color in STATUS_HEX.items()
-            if name not in _STATUS_LADDER and name != "DISPATCH"
-        }
-        for left, right in itertools.combinations(sorted(loud), 2):
-            distance = _delta_e(left, right)
-            assert distance >= STATUS_SEPARATION_FLOOR, (
-                f"{left} and {right} sit {distance:.1f} deltaE apart"
-            )
+        loud = ("exact", "reloc", "proven", "library", "near", "fail")
+        for palette in (LIGHT, DARK):
+            for left, right in itertools.combinations(loud, 2):
+                distance = _delta_e(palette[left], palette[right])
+                assert distance >= STATUS_SEPARATION_FLOOR, (
+                    f"{left} and {right} sit {distance:.1f} deltaE apart"
+                )
 
     def test_no_mark_lands_in_the_accent_hue(self) -> None:
         """A verdict in the link blue reads as something to click."""
@@ -501,10 +526,24 @@ class TestStatusMarks:
                 f"{lighter} ({STATUS_HEX[lighter]})"
             )
             assert _luminance(TERMINAL[darker.lower()]) < _luminance(TERMINAL[lighter.lower()])
+            # On a dark ground the ladder fades the other way.
+            assert _luminance(DARK[darker.lower()]) > _luminance(DARK[lighter.lower()])
 
-    def test_light_and_terminal_name_the_same_roles(self) -> None:
-        """A role painted on one surface has its mark on the other."""
-        assert LIGHT.keys() == TERMINAL.keys()
+    def test_every_palette_names_the_same_roles(self) -> None:
+        """A role painted on one surface has its mark on the others."""
+        assert LIGHT.keys() == DARK.keys() == TERMINAL.keys()
+
+    def test_a_role_is_painted_for_both_color_schemes(self) -> None:
+        from rebrew.status_style import status_text_css
+        from rebrew.theme import inline, paint
+
+        assert paint("ink") == f"light-dark({TOKENS['ink']},{TOKENS_DARK['ink']})"
+        assert paint("band") == TOKENS["band"]
+        assert inline("a{color:var(--rb-ink)}") == f"a{{color:{paint('ink')}}}"
+        assert set(TOKENS_DARK) <= set(TOKENS)
+        assert f".s-EXACT {{ color: light-dark({LIGHT['exact']},{DARK['exact']});" in (
+            status_text_css()
+        )
 
     def test_the_ladder_marks_are_neutral_not_hued(self) -> None:
         """Inactive rows follow the approved neutral gray family."""

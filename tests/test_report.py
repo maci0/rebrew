@@ -20,6 +20,7 @@ from rebrew.status_style import (
     STATUS_SUMMARIES,
     status_legend_rows,
 )
+from rebrew.theme import paint
 from rebrew.workspace.status import COVERAGE_DB_STATUSES
 
 runner = CliRunner()
@@ -167,7 +168,7 @@ class TestReportCli:
         assert "#94a3b8" not in index
         assert "min-height:2.75rem" in index  # nav link touch target (WCAG 2.5.8)
         assert (
-            "border:1px solid #6f6259" in index
+            f"border:1px solid {paint('line')}" in index
         )  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "var(--rb-" not in index  # theme.TOKENS resolved at build time
         assert "#e2e8f0" not in index
@@ -1217,7 +1218,7 @@ class TestStatusLegend:
         assert len(grouped) == len(set(grouped)), "a status in two groups would get two colours"
         for statuses, color in groups:
             for status in statuses:
-                assert STATUS_HEX[status] == color
+                assert color.startswith(f"light-dark({STATUS_HEX[status]},")
         assert len({color for _, color in groups}) == len(groups)
 
     def test_mark_groups_collapse_the_error_red_family(self) -> None:
@@ -1226,10 +1227,10 @@ class TestStatusLegend:
         error_group = next(
             statuses
             for statuses, color in status_mark_groups()
-            if color == STATUS_HEX["COMPILE_ERROR"]
+            if color.startswith(f"light-dark({STATUS_HEX['COMPILE_ERROR']},")
         )
-        # SIZE_MISMATCH compiled: it keeps its own mark, apart from the machine errors.
         assert set(error_group) == {
+            "SIZE_MISMATCH",
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
@@ -1567,9 +1568,9 @@ class TestChromeTokens:
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.status_style import STATUS_HEX
-        from rebrew.theme import TOKENS
+        from rebrew.theme import DARK, TOKENS, TOKENS_DARK
 
-        allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
+        allowed = {*TOKENS.values(), *TOKENS_DARK.values(), *STATUS_HEX.values(), *DARK.values()}
         for name, shell in (("report", _stylesheet()), ("dashboard", INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
                 re.findall(r"font-size:([0-9][0-9a-z.]*)", shell)

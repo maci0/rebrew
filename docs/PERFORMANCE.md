@@ -3113,7 +3113,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11746 bytes zstd / 10436 br / 12047 gzip, excluding the lazy
+totaled 11936 bytes zstd / 10622 br / 12242 gzip, excluding the lazy
 `/views.js` chunk (4386 zstd / 3853 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters

@@ -13,65 +13,47 @@ toolkit or the analysis engine that produced the status.
 
 from __future__ import annotations
 
-from rebrew.theme import LIGHT, TERMINAL, TOKENS
+from rebrew.theme import DARK, LIGHT, TERMINAL, TOKENS, scheme
 from rebrew.workspace.status import MATCHED_STATUSES
+
+#: Palette role of each status. LIBRARY is origin attribution, not a comparison
+#: verdict. SIZE_MISMATCH and the machine errors share the failure color, as the
+#: Relumea brand sets it. UNKNOWN (a catalog row without a source) sits one step
+#: past STUB on the neutral ladder, so "not started" never reads as an error.
+_STATUS_ROLES: dict[str, str] = {
+    "LIBRARY": "library",
+    "EXACT": "exact",
+    "RELOC": "reloc",
+    "PROVEN": "proven",
+    "NEAR_MATCHING": "near",
+    "SIZE_MISMATCH": "fail",
+    "STUB": "stub",
+    "COMPILE_ERROR": "fail",
+    "EXTRACT_ERROR": "fail",
+    "MISSING_FILE": "fail",
+    "MISSING_SIZE": "fail",
+    "INVALID_VA": "fail",
+    "INTERNAL_ERROR": "fail",
+    "NOT_RUN": "fail",
+    "SKIP": "skip",
+    "UNKNOWN": "unknown",
+}
 
 # Canonical Rich colour tags for status strings, used across CLI tools for
 # consistent output formatting. Every verdict is bold: in a monochrome or
 # colour-blind terminal the weight is the second channel beside hue, and the
 # status token itself is always printed as text (WCAG 1.4.1).
 STATUS_COLORS: dict[str, str] = {
-    "LIBRARY": f"bold {TERMINAL['library']}",
-    "EXACT": f"bold {TERMINAL['exact']}",
-    "RELOC": f"bold {TERMINAL['reloc']}",
-    "PROVEN": f"bold {TERMINAL['proven']}",
-    "NEAR_MATCHING": f"bold {TERMINAL['near']}",
-    "SIZE_MISMATCH": f"bold {TERMINAL['size']}",
-    "STUB": f"bold {TERMINAL['stub']}",
-    "COMPILE_ERROR": f"bold {TERMINAL['fail']}",
-    "EXTRACT_ERROR": f"bold {TERMINAL['fail']}",
-    "MISSING_FILE": f"bold {TERMINAL['fail']}",
-    "MISSING_SIZE": f"bold {TERMINAL['fail']}",
-    "INVALID_VA": f"bold {TERMINAL['fail']}",
-    "INTERNAL_ERROR": f"bold {TERMINAL['fail']}",
-    "NOT_RUN": f"bold {TERMINAL['fail']}",
-    "SKIP": f"bold {TERMINAL['skip']}",
-    # UNKNOWN is in COVERAGE_DB_STATUSES (catalog row, no source) and has a
-    # STATUS_HEX ladder mark; it needs a terminal mark too, or status tables
-    # fall back to red and read "not started" as a machine error. One ladder
-    # step lighter than STUB's grey; clears 4.5:1 on black and white
-    # (tests/test_theme.py pins TERMINAL roles).
-    "UNKNOWN": f"bold {TERMINAL['unknown']}",
+    status: f"bold {TERMINAL[role]}" for status, role in _STATUS_ROLES.items()
 }
 
-# Web words follow the approved brand palette. Graphs use the same words as
-# fills with white labels; all marks clear AA on the report's warm surfaces.
-# Related green/blue families carry explicit status labels, and links stay
-# underlined. LIBRARY is origin attribution, not a comparison status.
+# Web words follow the brand palette. Graphs use the same words as fills with
+# white labels; all marks clear AA on the report's warm surfaces. Related
+# green/blue families carry explicit status labels, and links stay underlined.
 STATUS_HEX: dict[str, str] = {
-    "LIBRARY": LIGHT["library"],
-    "EXACT": LIGHT["exact"],
-    "RELOC": LIGHT["reloc"],
-    "PROVEN": LIGHT["proven"],
-    "NEAR_MATCHING": LIGHT["near"],
-    "SIZE_MISMATCH": LIGHT["size"],
-    "STUB": LIGHT["stub"],
-    "COMPILE_ERROR": LIGHT["fail"],
-    "EXTRACT_ERROR": LIGHT["fail"],
-    "MISSING_FILE": LIGHT["fail"],
-    "MISSING_SIZE": LIGHT["fail"],
-    "INVALID_VA": LIGHT["fail"],
-    "INTERNAL_ERROR": LIGHT["fail"],
-    "NOT_RUN": LIGHT["fail"],
-    "SKIP": LIGHT["skip"],
-    "UNKNOWN": LIGHT["unknown"],
+    **{status: LIGHT[role] for status, role in _STATUS_ROLES.items()},
     "DISPATCH": TOKENS["ink"],
 }
-
-#: Brand purple for whole-function assembly thunks: no status mark, so the
-#: SVG surfaces read the thunk role here instead of reaching into
-#: ``theme`` directly.
-THUNK_HEX = LIGHT["thunk"]
 
 # User-visible classification statuses, in canonical display order: the
 # byte-matched ones, then PROVEN (semantically equivalent, bytes differ),
@@ -134,30 +116,32 @@ def status_legend_rows(statuses: set[str]) -> list[tuple[str, str]]:
 
 
 _STATUS_MARK_GROUPS: tuple[tuple[tuple[str, ...], str], ...] = tuple(
-    (tuple(s for s, c in STATUS_HEX.items() if c == color and s != "DISPATCH"), color)
-    for color in dict.fromkeys(c for s, c in STATUS_HEX.items() if s != "DISPATCH")
+    (
+        tuple(status for status, name in _STATUS_ROLES.items() if name == role),
+        scheme(LIGHT[role], DARK[role]),
+    )
+    for role in dict.fromkeys(_STATUS_ROLES.values())
 )
 
 
 def status_mark_groups() -> list[tuple[tuple[str, ...], str]]:
-    """Return ``STATUS_HEX`` text marks grouped by colour, in table order.
+    """Return the CSS text marks grouped by colour, in table order.
 
     Each entry is ``(statuses, color)`` listing every status that shares one
-    mark.  The report stylesheet, the dashboard shell and their forced-colors
-    override all iterate this, so the six machine verdicts on the error red
-    cost one rule instead of six.  DISPATCH is left out: it is a graph fill,
+    mark, with *color* a CSS value for both color schemes.  The report
+    stylesheet, the dashboard shell and their forced-colors override all
+    iterate this, so the failure verdicts cost one rule instead of eight.  DISPATCH is left out: it is a graph fill,
     never body text.
     """
-    # STATUS_HEX is a module constant, so group once at import; the fresh
-    # list below keeps a mutating caller from poisoning later pages.
+    # Grouped once at import; the fresh list below keeps a mutating caller from poisoning later pages.
     return list(_STATUS_MARK_GROUPS)
 
 
 def status_text_css(indent: str = "") -> str:
     """CSS rules colouring every status mark, grouped by mark.
 
-    One rule per mark, not per status, so the six machine verdicts on the
-    error red cost one rule instead of six.  UNKNOWN stays at regular weight;
+    One rule per mark, not per status, so the failure verdicts cost one rule
+    instead of eight.  UNKNOWN stays at regular weight;
     every other mark is semibold.  The report and dashboard stylesheets share
     this generator and differ only in their indentation.  Each emits the
     result after its equally specific ``.label`` rule, so one rule colours
@@ -191,7 +175,6 @@ __all__ = [
     "STATUS_HEX",
     "STATUS_LEGEND_ORDER",
     "STATUS_SUMMARIES",
-    "THUNK_HEX",
     "status_legend_rows",
     "status_mark_groups",
     "status_text_css",
