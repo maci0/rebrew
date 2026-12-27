@@ -883,7 +883,7 @@ def sync_twins_main(
                 f"0x{t.from_va:08x}",
                 f"0x{t.to_va:08x}",
                 byte_size(t.size),
-                t.match_kind,
+                f"[{STATUS_COLORS[t.match_kind]}]{t.match_kind}[/]",
                 t.name,
             )
         console.print(table)

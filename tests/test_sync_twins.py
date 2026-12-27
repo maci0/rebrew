@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import struct
 import types
+from io import StringIO
 lazy from pathlib import Path
 
+from rich.console import Console
+from rich.style import Style
 from typer.testing import CliRunner
 lazy import pytest
 
 from rebrew.metadata.functions import load_metadata, update_statuses_batch
+from rebrew.status_style import STATUS_COLORS
 from rebrew.twins import (
     BinaryFunction,
     find_twins,
@@ -231,6 +235,38 @@ class TestCliSyncTwinsAndSigPack:
         assert meta[("EBOARD", 0x2000)]["file"] == "src/keep.c"
         assert meta[("EBOARD", 0x2020)]["name"] == "fn_new"
         assert meta[("EBOARD", 0x2020)]["status"] == "EXACT"
+
+    def test_table_colors_the_match_like_every_status(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = bytes(range(16))
+        monkeypatch.setattr(
+            "rebrew.twins.require_config",
+            lambda target=None, **_kw: types.SimpleNamespace(
+                metadata_dir=tmp_path, module=target, arch="arm32-thumb"
+            ),
+        )
+        monkeypatch.setattr(
+            "rebrew.twins.load_binary_functions",
+            lambda cfg, verified_only=False: [
+                BinaryFunction(va=0x1000, size=16, name="fn", raw_bytes=code, status="EXACT")
+            ],
+        )
+        output = StringIO()
+        monkeypatch.setattr(
+            "rebrew.twins.console",
+            Console(
+                file=output,
+                force_terminal=True,
+                color_system="truecolor",
+                no_color=False,
+                width=100,
+            ),
+        )
+        result = CliRunner().invoke(sync_twins_app, ["--from", "A", "--to", "B"])
+        assert result.exit_code == 0, result.output
+        styled = Style.parse(STATUS_COLORS["EXACT"]).render("EXACT")
+        assert styled in output.getvalue()
 
     def test_sig_build_and_sig_scan_round_trip(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

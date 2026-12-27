@@ -41,6 +41,7 @@ lazy from rebrew.source.c_rename import ORDINARY_ROLES, ParsedSource, definition
 lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix, iter_sources
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     agree,
     counted,
@@ -1094,8 +1095,14 @@ def _print_binding(item: dict[str, Any]) -> None:
     console.print(f"{lead} {va} in {untrusted_ident(item['module'])}")
 
     def claim(row: dict[str, Any]) -> str:
-        parts = (row.get("name") or row.get("symbol"), row.get("file"), row.get("status"))
-        return ", ".join(untrusted_ident(part) for part in parts if part) or "no source"
+        parts = [
+            untrusted_ident(part)
+            for part in (row.get("name") or row.get("symbol"), row.get("file"))
+            if part
+        ]
+        if status := row.get("status"):
+            parts.append(f"[{STATUS_COLORS.get(status, 'none')}]{untrusted_ident(status)}[/]")
+        return ", ".join(parts) or "no source"
 
     rows = [("From", claim(previous)), ("To", claim(replacement) if replacement else "no source")]
     rows.append(("Reason", untrusted_ident(item.get("reason") or "")))

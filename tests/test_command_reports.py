@@ -10,6 +10,7 @@ lazy from pathlib import Path
 
 import pytest
 from rich.console import Console
+from rich.style import Style
 
 
 def _screen(monkeypatch: pytest.MonkeyPatch, *modules: Any) -> StringIO:
@@ -173,6 +174,22 @@ class TestBindingReport:
             "  Reason    wrong function",
             "  Named in  src/hit.c, lines 3, 9",
         ]
+
+    def test_the_status_of_a_claim_has_its_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.source import binding
+        from rebrew.status_style import STATUS_COLORS
+
+        buffer = StringIO()
+        screen = Console(
+            file=buffer, force_terminal=True, color_system="truecolor", no_color=False, width=120
+        )
+        monkeypatch.setattr(binding, "console", screen)
+        previous = {"name": "hit", "file": "src/hit.c", "status": "NEAR_MATCHING"}
+        binding._print_binding(
+            {"action": "retire", "va": "0x401290", "module": "GAME", "previous": previous}
+        )
+        styled = Style.parse(STATUS_COLORS["NEAR_MATCHING"]).render("NEAR_MATCHING")
+        assert f"hit, src/hit.c, {styled}" in buffer.getvalue()
 
     def test_refused_item_of_a_batch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.source import binding
