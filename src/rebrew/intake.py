@@ -68,6 +68,7 @@ lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.source.rename_ops import is_valid_new_name
 lazy from rebrew.utils import (
+    counted,
     preset_module_key,
     replace_lone_surrogates,
     untrusted_ident,
@@ -78,12 +79,12 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew intake mini.exe --dry-run  # Plan the onboarding, write nothing\n\n"
     "  rebrew intake mini.exe --toolchain msvc-6.0  # Pin the toolchain profile\n\n"
-    "  rebrew intake mini.exe --json  # Machine-readable intake summary\n"
+    "  rebrew intake mini.exe --json\n"
 )
 
 
 app = typer.Typer(
-    help="One-shot binary onboarding: init + detect + functions + document.",
+    help="Set up a project from a binary: find its compiler, list its functions, write stubs.",
     epilog=_EPILOG,
 )
 
@@ -137,34 +138,34 @@ def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
     profile = suggest_profile(info, binary)
     if family == "msvc" and info.arch == "x86_16":
         notes.append(
-            "binary is 16-bit NE (x86_16) — using the msvc-1.52 profile "
+            "binary is 16-bit NE (x86_16), using the msvc-1.52 profile "
             "(DOSBox CL.EXE, 16-bit OMF objects)"
         )
     elif family == "watcom":
         notes.append(
-            "binary looks Watcom C/C++ — byte matching works via the watcom-2.0-win32 "
+            "binary looks Watcom C/C++; byte matching works via the watcom-2.0-win32 "
             "profile (OMF objects, see the rebrew repo's docs/OMF_NOTES.md)"
         )
     elif family == "delphi":
         notes.append(
-            "binary looks Borland Delphi — using the delphi-1.0 profile "
+            "binary looks Borland Delphi, using the delphi-1.0 profile "
             "(whole-program NE builds; verdicts compare each function's span)"
         )
     if profile is None:
         if family == "unknown" and _native_format_and_arch(binary) == ("elf", "x86_64"):
             profile = "gcc-14.2.0"
             notes.append(
-                "compiler family not identified — using gcc-14.2.0 as a provisional "
+                "compiler family not identified, using gcc-14.2.0 as a provisional "
                 "ELF x86-64 compatible profile, not a compiler identification"
             )
         else:
             profile = "msvc-6.0"
             notes.append(
-                "compiler family not identified — defaulting to msvc-6.0 (check `rebrew doctor`)"
+                "compiler family not identified, defaulting to msvc-6.0 (check `rebrew doctor`)"
             )
     elif family == "borlandc":
         notes.append(
-            f"binary looks Borland C/C++ — using the {profile} profile "
+            f"binary looks Borland C/C++, using the {profile} profile "
             "(Turbo C++ 3.1 / bcc32 objects, see the rebrew repo's docs/TOOLCHAIN.md)"
         )
     return profile, family, hint, notes
@@ -185,10 +186,10 @@ def _enumerate_functions(binary: Path) -> list[tuple[int, int, str]]:
 def blocker_reason(family: str, size: int, version_hint: str) -> str:
     """Describe pending native review or a known compiler-family limitation."""
     if size <= 8:
-        return "Short body or unknown size — pending native review and decompilation"
+        return "Short body or unknown size, pending native review and decompilation"
     if family == "delphi":
         return (
-            "Borland Delphi application code — compare the whole-program NE build "
+            "Borland Delphi application code; compare the whole-program NE build "
             "span; setting up Pascal sources is pending"
         )
     if family in ("mingw", "zig"):
@@ -196,11 +197,11 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
         # comment of a stub rebrew compiles.
         hint = c_comment_safe(version_hint) if version_hint else "codegen not identifiable"
         return (
-            f"MinGW GCC/Zig application code ({hint}) — "
+            f"MinGW GCC/Zig application code ({hint}); "
             "byte-exact matching requires the author's exact toolchain version; "
             "structural matching may be viable"
         )
-    return "Application code — pending per-function decompilation"
+    return "Application code, pending per-function decompilation"
 
 
 #: A definition name an address anchor can bind, optionally ``::``- or ``.``-qualified
@@ -598,9 +599,9 @@ def prune_stale_stubs(
         return 0
     if previous is not None and len(funcs) < len(previous):
         logger.warning(
-            "discovery returned %d function(s) but the previous inventory had %d; "
+            "discovery returned %s but the previous inventory had %d; "
             "skipping the stale-stub prune so a degraded discovery cannot delete live stubs",
-            len(funcs),
+            counted(len(funcs), "function"),
             len(previous),
         )
         return 0
@@ -869,7 +870,7 @@ def _warn_explicit_toolchain(binary: Path, profile: str, notes: list[str]) -> No
             warn_profile_mismatch(profile, "pe", resolved_arch)
     warn_profile_family_mismatch(profile, tc)
     notes.append(
-        f"explicit --toolchain {profile} — alignment with the detected "
+        f"explicit --toolchain {profile}: alignment with the detected "
         f"{tc.family or 'unknown'} toolchain checked (see warnings above)"
     )
 
@@ -941,7 +942,7 @@ def main(
             # yields a function), so a missing rizin is not previewed as a
             # successful zero-function onboarding.
             error_exit(
-                "no functions discovered — install rizin (or register another "
+                "no functions discovered; install rizin (or register another "
                 "rebrew.discoverers plugin) and re-run intake",
                 json_mode=json_output,
                 kind=NO_FUNCTIONS_KIND,
@@ -967,10 +968,10 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            console.print("[cyan]dry-run:[/cyan] would onboard this binary:")
+            console.print("[bold]dry-run:[/bold] would onboard this binary:")
             console.print(
                 f"  target={target_name} profile={profile} family={family}"
-                f" — {preview_count} function(s) would be enumerated"
+                f"; {counted(preview_count, 'function')} would be enumerated"
             )
             for note in notes:
                 console.print(f"  [yellow]note:[/yellow] {note}")
@@ -983,7 +984,7 @@ def main(
     runner = CliRunner()
     bin_filename = f"{target_name}{bin_path.suffix}" if bin_path.suffix else target_name
     if project_existed:
-        notes.append("project already exists — re-running intake (re-discovery)")
+        notes.append("project already exists: re-running intake (re-discovery)")
     else:
         init_result = runner.invoke(
             init_app,
@@ -999,13 +1000,13 @@ def main(
     fmt, arch = _probe_format_and_arch(bin_path)
     if fmt == "ne":
         _set_target_arch(project, target_name, "x86_16", fmt="ne")
-        notes.append("16-bit NE target — target arch set to x86_16 (CS_MODE_16)")
+        notes.append("16-bit NE target: target arch set to x86_16 (CS_MODE_16)")
     elif fmt == "mz":
         _set_target_arch(project, target_name, "x86_16", fmt="mz")
-        notes.append("plain DOS MZ target — target arch set to x86_16 (CS_MODE_16)")
+        notes.append("plain DOS MZ target; target arch set to x86_16 (CS_MODE_16)")
     elif fmt is not None and arch is not None and (fmt, arch) != ("pe", "x86_32"):
         _set_target_arch(project, target_name, arch, fmt=fmt)
-        notes.append(f"{fmt} {arch} target — target format and arch set from the header")
+        notes.append(f"{fmt} {arch} target: target format and arch set from the header")
 
     original_dir = project / "original"
     original_dir.mkdir(exist_ok=True)
@@ -1031,7 +1032,7 @@ def main(
     if not funcs:
         # No discoverer found functions: fail loudly, not "Intake complete: 0".
         msg = (
-            "no functions discovered — install rizin (or register another "
+            "no functions discovered; install rizin (or register another "
             "rebrew.discoverers plugin) and re-run intake; the project "
             "scaffold was still created"
         )
@@ -1080,7 +1081,7 @@ def main(
             prior_inventory=prior_inventory,
         )
         if pruned:
-            notes.append(f"pruned {pruned} stale auto-stub(s) from the previous discovery")
+            notes.append(f"pruned {counted(pruned, 'stale auto-stub')} from the previous discovery")
         elif isinstance(prior_inventory, _UnreadableInventory):
             notes.append("stale-stub prune skipped: the previous function inventory was unreadable")
 
@@ -1111,7 +1112,7 @@ def main(
         )
     else:
         console.print(
-            f"[green]Intake complete:[/green] {untrusted_ident(result.target)}"
+            f"[bold]Intake complete:[/bold] {untrusted_ident(result.target)}"
             f" ({untrusted_ident(result.profile)})"
         )
         console.print(
@@ -1132,12 +1133,12 @@ def main(
                 backend = getattr(cfg, "execution_backend", "") or container_runtime()
                 console.print(
                     f"  toolchain: {profile} runs through the {backend} image "
-                    f"{spec.image} — run 'rebrew toolchain build {profile}' "
+                    f"{spec.image}; run 'rebrew toolchain build {profile}' "
                     "if the image is missing"
                 )
             elif spec is None or spec.image is None:
                 console.print(
-                    f"[yellow]  toolchain: not found in {REPO_TOOLS or 'the rebrew install'} — symlink "
+                    f"[yellow]  toolchain: not found in {REPO_TOOLS or 'the rebrew install'}: symlink "
                     "tools/ yourself or run rebrew doctor[/yellow]"
                 )
         for note in notes:

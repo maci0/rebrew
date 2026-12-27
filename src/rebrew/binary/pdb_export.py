@@ -60,7 +60,13 @@ lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.pe_symbols import KIND_FUNC, pe_symbols
 lazy from rebrew.symbol_addrs import SymbolRow, function_symbol_rows, merge_pe_symbols
-lazy from rebrew.utils import argv_operand, run_process_group, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    argv_operand,
+    counted,
+    run_process_group,
+    try_parse_int,
+    untrusted_ident,
+)
 
 app = typer.Typer(
     help="Write a synthetic PDB for the target binary from rebrew's symbols.",
@@ -71,7 +77,7 @@ app = typer.Typer(
         "  # Also IAT slots, exports, TLS callbacks, ...\n"
         "  rebrew export pdb --pe-symbols\n\n"
         "  rebrew export pdb --unmatched -o x.pdb  # Target has no CodeView record\n\n"
-        "[dim]Needs llvm-pdbutil on PATH.  The PDB is stamped with the GUID/age (RSDS) or signature/age (NB10) from the target's debug directory.[/dim]"
+        "[dim]Needs llvm-pdbutil on PATH. The PDB is stamped with the GUID/age (RSDS) or signature/age (NB10) from the target's debug directory.[/dim]"
     ),
 )
 
@@ -1019,14 +1025,14 @@ def main(
         console.print(f"[yellow]symbol dropped:[/yellow] {untrusted_ident(collision)}")
     if plan.outside_sections:
         console.print(
-            f"[yellow]{len(plan.outside_sections)} symbol(s) outside every section dropped:"
+            f"[yellow]{counted(len(plan.outside_sections), 'symbol')} outside every section dropped:"
             f"[/yellow] " + ", ".join(untrusted_ident(s) for s in plan.outside_sections[:8])
         )
     for warning in warnings:
         console.print(f"[yellow]warning:[/yellow] {warning}")
     console.print(
-        f"[green]Wrote {untrusted_ident(out_path)}[/green]: {plan.functions} function(s) "
-        f"({plan.procedures} sized), {plan.data} data symbol(s) ({plan.typed_data} typed); "
+        f"Wrote {untrusted_ident(out_path)}: {counted(plan.functions, 'function')} "
+        f"({plan.procedures} sized), {counted(plan.data, 'data symbol')} ({plan.typed_data} typed); "
         f"{identity.kind.upper()} {identity.guid} age {identity.age}"
     )
 

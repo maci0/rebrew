@@ -960,7 +960,7 @@ def main(
         f"{total_bytes} bytes)"
     )
     if grid_results:
-        console.print(f"Winning cflags: [cyan]{winning_cflags}[/cyan]")
+        console.print(f"Winning cflags: {winning_cflags}")
     if verbose and compile_errors:
         for src_path, diag in compile_errors:
             console.print(
@@ -968,15 +968,15 @@ def main(
             )
     if apply and not dry_run:
         console.print(
-            f"Applied [green]{applied}[/green] LIBRARY entries to rebrew-functions.toml "
+            f"Applied {applied} LIBRARY entries to rebrew-functions.toml "
             f"(skipped {skipped_existing} existing)."
         )
     elif matches:
         console.print("[dim]Dry-run: pass --apply to record LIBRARY entries.[/dim]")
 
     if matches:
-        table = TerminalTable(show_header=True, header_style="bold")
-        table.add_column("VA", style="cyan")
+        table = TerminalTable()
+        table.add_column("VA")
         table.add_column("Size", justify="right")
         table.add_column("Status")
         table.add_column("Mode", style="dim")
@@ -984,7 +984,7 @@ def main(
         table.add_column("Member", style="dim")
         for m in matches[:100]:
             table.add_row(
-                f"0x{m.va:08X}",
+                f"0x{m.va:08x}",
                 str(m.size),
                 m.status,
                 m.match_mode,

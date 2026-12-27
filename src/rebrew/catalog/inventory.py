@@ -280,7 +280,7 @@ def repair_inventory_extents(
     if merge_list and any(head in updates for head, _tail in merge_list):
         raise ValueError("a row cannot be both merged and resized in one review")
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-        raise ValueError("extent repair reason must contain 1–2000 characters")
+        raise ValueError("extent repair reason must contain 1 to 2,000 characters")
     retire_list.sort()
     reason_clean = reason.strip()
     if not isinstance(add_missing, bool):

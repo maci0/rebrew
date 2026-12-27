@@ -409,7 +409,7 @@ class TestDiffFunctionsEdges:
         cand = b"\x57\x89\xe5\xc3"
         diff_functions(target, cand, reloc_offsets=[0], invalid_relocs=[0])
         out = capsys.readouterr().out
-        assert re.search(r"(?:MS\s+|[│|]\s*)XX(?:\s|[│|])", out)
+        assert re.search(r"\sXX\s", out)
         result = diff_functions(target, cand, reloc_offsets=[0], invalid_relocs=[0], as_dict=True)
         assert result is not None
         # All three instructions overlap the invalid four-byte window.
@@ -424,8 +424,8 @@ class TestDiffFunctionsEdges:
         cand = b"\x57\x89\xe5\xc3"
         diff_functions(target, cand, reloc_offsets=[0], invalid_relocs=None)
         out = capsys.readouterr().out
-        assert not re.search(r"(?:MS\s+|[│|]\s*)XX(?:\s|[│|])", out)
-        assert re.search(r"(?:MS\s+|[│|]\s*)~~(?:\s|[│|])", out)
+        assert not re.search(r"\sXX\s", out)
+        assert re.search(r"\s~~\s", out)
 
     def test_invalid_reloc_outside_code_still_normalized(self, capsys) -> None:
         """An invalid reloc entirely beyond the code does not mark any byte XX;
@@ -436,8 +436,8 @@ class TestDiffFunctionsEdges:
         cand = b"\x57\x89\xe5\xc3"
         diff_functions(target, cand, reloc_offsets=[0], invalid_relocs=[100])
         out = capsys.readouterr().out
-        assert not re.search(r"(?:MS\s+|[│|]\s*)XX(?:\s|[│|])", out)
-        assert re.search(r"(?:MS\s+|[│|]\s*)~~(?:\s|[│|])", out)
+        assert not re.search(r"\sXX\s", out)
+        assert re.search(r"\s~~\s", out)
 
     def test_build_invalid_reloc_mask_boundaries(self) -> None:
         from rebrew.matcher.scoring import _build_invalid_reloc_mask
@@ -469,7 +469,7 @@ class TestDiffFunctionsEdges:
         out = capsys.readouterr().out
         assert "Target" in out
         assert "== : exact match" in out
-        assert "2 exact match(es)" in out
+        assert "2 exact matches" in out
 
     def test_mismatches_only_filters(self, capsys) -> None:
         from rebrew.matcher.scoring import diff_functions

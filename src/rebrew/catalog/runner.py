@@ -16,7 +16,7 @@ lazy from rebrew.catalog.grid import covered_bytes
 lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding
-lazy from rebrew.utils import console, floor_pct, try_parse_int, untrusted_ident
+lazy from rebrew.utils import byte_size, console, floor_pct, try_parse_int, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -80,9 +80,7 @@ def run_catalog(
         progress = collect_status(cfg)
         console.print()
         console.print("\n=== Progress (rebrew status) ===")
-        console.print(
-            f"Byte-matched: {progress.matched_functions}/{progress.total_functions} functions"
-        )
+        console.print(f"Matched: {progress.matched_functions}/{progress.total_functions} functions")
         for st in sorted(progress.status_counts):
             console.print(f"  {untrusted_ident(st)}: {progress.status_counts[st]}")
         console.print(f"Library identified: {progress.library_identified}")
@@ -192,7 +190,7 @@ def run_catalog(
                 display = rel_display_path(cfile, reversed_dir)
                 console.print(
                     f"  {untrusted_ident(display)}: SIZE {ann.size} → {canonical} "
-                    f"(+{diff}B, {untrusted_ident(reason)})"
+                    f"(+{byte_size(diff)}, {untrusted_ident(reason)})"
                 )
                 updated += 1
             else:
@@ -203,7 +201,7 @@ def run_catalog(
                     f"SIZE not written (no module key, or metadata already at {canonical})"
                 )
                 skipped += 1
-        console.print(f"[green]Updated {updated} SIZE annotations[/] ({skipped} skipped)")
+        console.print(f"Updated {updated} SIZE annotations ({skipped} skipped)")
 
     payload: dict[str, Any] = {
         "target": target,
@@ -215,5 +213,5 @@ def run_catalog(
         "identified_pct": identified_pct,
     }
     if binary_missing:
-        payload["warning"] = f"target binary missing ({bin_path}) — text_size=0, identified is 0%"
+        payload["warning"] = f"target binary missing ({bin_path}); text_size=0, identified is 0%"
     return payload

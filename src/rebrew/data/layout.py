@@ -145,7 +145,7 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
         if objs:
             return objs
     raise FileNotFoundError(
-        "no build/CMakeFiles/*/objects*.rsp or out|build/*.obj found — build the project first"
+        "no build/CMakeFiles/*/objects*.rsp or out|build/*.obj found; build the project first"
     )
 
 
@@ -2607,7 +2607,7 @@ def converge_layout(
     dll = root / "build" / resolved_target
     toml = data_symbols(metadata, module=_target_module(root, dll.name))
     if not dll.exists():
-        raise FileNotFoundError(f"build output not found: {dll} — build the project first")
+        raise FileNotFoundError(f"build output not found: {dll}; build the project first")
 
     changes: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}

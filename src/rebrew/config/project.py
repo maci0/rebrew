@@ -1454,7 +1454,7 @@ def load_config(
         target = unicodedata.normalize("NFC", target)
     if target not in targets_dict:
         raise ConfigKeyError(
-            f"Target '{target}' not found in rebrew-project.toml.  Available targets: {all_target_names}"
+            f"Target '{target}' not found in rebrew-project.toml. Available targets: {all_target_names}"
         )
     tgt = targets_dict[target]
     target_compiler = as_table(tgt.get("compiler", {}), f"targets.{target}.compiler")
@@ -1893,7 +1893,7 @@ def load_config(
         # A typo'd/missing binary path silently leaves image_base/text_va at 0,
         # which surfaces later as baffling byte-offset math.  Warn at load time.
         config_warn(
-            f"target binary not found: {cfg.target_binary} — "
+            f"target binary not found: {cfg.target_binary}; "
             "image_base/text_va auto-detection skipped"
         )
 
@@ -1936,7 +1936,7 @@ def load_config(
         # pe_headers.PATCHABLE, which parity iterates, excludes it): warn.
         if cfg.link.file_align is not None:
             config_warn(
-                "link.file_align is informational only — FileAlignment cannot be "
+                "link.file_align is informational only; FileAlignment cannot be "
                 "patched into the header (it needs a relink) and is not applied by "
                 "round-trip --fix-headers"
             )
@@ -1983,7 +1983,7 @@ def load_config(
     )
     if toml_api_key:
         config_warn(
-            "[llm].api_key is set in rebrew-project.toml — prefer "
+            "[llm].api_key is set in rebrew-project.toml; prefer "
             "REBREW_LLM_API_KEY in the environment so the key is not committed"
         )
     if "REBREW_LLM_API_KEY" in os.environ:
@@ -2006,7 +2006,7 @@ def load_config(
     if cfg.llm_api_key:
         if not cfg.llm_endpoint:
             config_warn(
-                "[llm].api_key is set but [llm].endpoint is empty — "
+                "[llm].api_key is set but [llm].endpoint is empty; "
                 "set endpoint (or REBREW_LLM_ENDPOINT) or LLM seeding stays disabled"
             )
         elif not is_key_safe_endpoint(cfg.llm_endpoint):

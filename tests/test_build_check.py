@@ -251,7 +251,7 @@ def test_cli_exits_zero_on_a_clean_tree(tmp_path):
     assert payload["status"] == "ok"
     assert payload["checked"] == 2
     assert payload["drift"] == []
-    assert payload["message"] == "build.make agrees with flags.make (2 object(s) checked)"
+    assert payload["message"] == "build.make agrees with flags.make (2 objects checked)"
 
 
 def test_cli_reads_a_target_of_any_name(tmp_path):

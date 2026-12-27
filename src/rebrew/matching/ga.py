@@ -43,7 +43,9 @@ lazy from rebrew.matcher.mutator import (
 lazy from rebrew.matcher.scoring import score_candidate
 lazy from rebrew.utils import (
     atomic_write_text,
+    byte_size,
     clamp_finite_float,
+    counted,
     file_lock,
     filename_component,
     floor_places,
@@ -557,7 +559,7 @@ class BinaryMatchingGA:
             if not in_rebrew:
                 log.warning(
                     "--collect-pairs path %s is outside .rebrew/; "
-                    "rebrew metadata backup will not carry it — "
+                    "rebrew metadata backup will not carry it; "
                     "keep the corpus at .rebrew/<name>.jsonl or back it up separately",
                     collect_pairs_path,
                 )
@@ -880,7 +882,7 @@ class BinaryMatchingGA:
                 _spec = TOOLCHAINS.get(self.profile)
                 if _spec is not None and _spec.image is not None:
                     raise ValueError(
-                        f"linked-exe GA ({self.profile}) needs a host-run compiler — every "
+                        f"linked-exe GA ({self.profile}) needs a host-run compiler; every "
                         "shipped profile is docker-only; use object comparison (default) instead"
                     )
             res = compile_seam.build_candidate(
@@ -965,7 +967,9 @@ class BinaryMatchingGA:
         # the half no longer lands on a whole byte.
         target_len = len(self.target_bytes)
         if target_len > 0 and len(obj_bytes) * 2 < target_len:
-            _log(f"[{src_hash[:8]}] Too small: {len(obj_bytes)}B < 50% of target {target_len}B")
+            _log(
+                f"[{src_hash[:8]}] Too small: {byte_size(len(obj_bytes))} < 50% of target {byte_size(target_len)}"
+            )
             return 5000000.0
 
         # Oversized candidates: score the overlap normally plus a penalty
@@ -973,7 +977,7 @@ class BinaryMatchingGA:
         excess = max(0, len(obj_bytes) - target_len)
         if excess > 0:
             _log(
-                f"[{src_hash[:8]}] Candidate {len(obj_bytes)}B > target {target_len}B (+{excess}B excess)"
+                f"[{src_hash[:8]}] Candidate {byte_size(len(obj_bytes))} > target {byte_size(target_len)} (+{byte_size(excess)} excess)"
             )
         score_bytes = obj_bytes[:target_len]
         offsets: dict[int, str] | list[int] | None = snapshot_reloc_offsets
@@ -1555,8 +1559,8 @@ class BinaryMatchingGA:
                         immigrants = self._reseed(next_pop)
                         if self.verbose:
                             console.print(
-                                f"  restart #{self.restarts}: {immigrants} fresh "
-                                f"immigrant(s) after {restart_after}+ flat generations"
+                                f"  restart #{self.restarts}: "
+                                f"{counted(immigrants, 'fresh immigrant')} after {restart_after}+ flat generations"
                             )
 
                     mutation_prob = self._effective_mutation_prob()
@@ -1668,7 +1672,7 @@ class BinaryMatchingGA:
                     self._checkpoint_warned = True
             if first_failure:
                 log.warning(
-                    "Checkpoint save failed for %s — --resume unavailable",
+                    "Checkpoint save failed for %s; --resume unavailable",
                     self.symbol,
                     exc_info=True,
                 )
@@ -1803,5 +1807,5 @@ def read_ga_checkpoint(out_dir: Path, symbol: str) -> GACheckpoint | None:
             raise ValueError("checkpoint must be a JSON object")
         return GACheckpoint.from_dict(data)
     except OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError:
-        log.warning("Checkpoint %s is unreadable — GA restarts %s from scratch", ckpt, symbol)
+        log.warning("Checkpoint %s is unreadable; GA restarts %s from scratch", ckpt, symbol)
         return None

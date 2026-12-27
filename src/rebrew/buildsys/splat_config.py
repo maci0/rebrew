@@ -99,6 +99,7 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_bytes,
     atomic_write_text,
+    counted,
     files_equal,
     library_header_name,
     parse_int_literal,
@@ -384,7 +385,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew source import-splat splat.yaml  # Dry run: what would be written\n\n"
         "  rebrew source import-splat splat.yaml --apply  # Apply\n\n"
-        "  rebrew source import-splat splat.yaml --json  # Machine-readable plan\n\n"
+        "  rebrew source import-splat splat.yaml --json\n\n"
         "[dim]Reads the config surface rebrew consumes (target_path, platform, "
         "compiler, segments/subsegments, symbol_addrs, undefined_* lists).\n"
         "Ignored keys are reported by name with the reason, never dropped "
@@ -1144,9 +1145,9 @@ def _layout_sections(
             # content length, not the file span the segment describes).
             if section.virtual_address != rva or section.size_of_raw_data != raw:
                 notes.append(
-                    f"segment {segment.name!r} says va=0x{rva:X} raw=0x{raw:X}, the "
-                    f"binary says va=0x{section.virtual_address:X} "
-                    f"raw=0x{section.size_of_raw_data:X}; using the binary's"
+                    f"segment {segment.name!r} says va=0x{rva:x} raw=0x{raw:x}, the "
+                    f"binary says va=0x{section.virtual_address:x} "
+                    f"raw=0x{section.size_of_raw_data:x}; using the binary's"
                 )
             sections.append(
                 SectionMeta(
@@ -1261,13 +1262,13 @@ def _plan_annotations(
             continue
         if row.va < image_base:
             skipped.append(
-                (row.name, f"address 0x{row.va:08X} is below the image base 0x{image_base:08X}")
+                (row.name, f"address 0x{row.va:08x} is below the image base 0x{image_base:08x}")
             )
             continue
         where = _locate(cfg_splat, row.va)
         if where is None:
             skipped.append(
-                (row.name, f"address 0x{row.va:08X} falls outside every code segment of the config")
+                (row.name, f"address 0x{row.va:08x} falls outside every code segment of the config")
             )
             continue
         section, section_kind = where
@@ -1275,7 +1276,7 @@ def _plan_annotations(
         library_module = _import_module(row.detail)
         if section_kind != "text" and is_func:
             skipped.append(
-                (row.name, f"splat types it {FUNC_TYPE} but 0x{row.va:08X} lies in {section}")
+                (row.name, f"splat types it {FUNC_TYPE} but 0x{row.va:08x} lies in {section}")
             )
             continue
         if section_kind != "text" and row.kind not in _DATA_C_TYPES:
@@ -1289,7 +1290,7 @@ def _plan_annotations(
             skipped.append(
                 (
                     row.name,
-                    f"another symbol of this name is already planned at 0x{seen_names[name]:08X}",
+                    f"another symbol of this name is already planned at 0x{seen_names[name]:08x}",
                 )
             )
             continue
@@ -1392,19 +1393,19 @@ def _annotation_state(
             note = (
                 ""
                 if _same_name(description, name)
-                else f"{rel} already annotates 0x{va:08X} as {description}, left as is"
+                else f"{rel} already annotates 0x{va:08x} as {description}, left as is"
             )
             return "unchanged", note, False
         return (
             "conflict",
             (
-                f"0x{va:08X}: the project already annotates it as {description} in "
+                f"0x{va:08x}: the project already annotates it as {description} in "
                 f"{claimed_rel}; remove or rename that annotation first"
             ),
             False,
         )
     if path is not None and path.exists() and va not in _file_annotated_vas(path, annotated_vas):
-        return ("conflict", f"{rel} already exists and does not annotate 0x{va:08X}", True)
+        return ("conflict", f"{rel} already exists and does not annotate 0x{va:08x}", True)
     return "create", "", False
 
 
@@ -1456,14 +1457,14 @@ def _plan_library_annotations(
             skipped.append((row.name, "undefined symbol has no address"))
             continue
         if row.va in planned_vas:
-            skipped.append((row.name, f"0x{row.va:08X} is already planned from the symbol table"))
+            skipped.append((row.name, f"0x{row.va:08x} is already planned from the symbol table"))
             continue
         if _locate(cfg_splat, row.va) is None:
             skipped.append(
                 (
                     row.name,
                     (
-                        f"undefined symbol at 0x{row.va:08X} lies outside the image; splat "
+                        f"undefined symbol at 0x{row.va:08x} lies outside the image; splat "
                         "records no bytes for it, so there is no address to annotate "
                         "(link it with `rebrew build symbol-stubs` instead)"
                     ),
@@ -2094,35 +2095,35 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
     )
     console.print(
         f"  project format={plan.format} arch={plan.arch} "
-        f"profile={untrusted_ident(plan.profile)} image_base=0x{plan.image_base:08X}"
+        f"profile={untrusted_ident(plan.profile)} image_base=0x{plan.image_base:08x}"
     )
     for note in plan.notes:
         console.print(f"  [yellow]note:[/yellow] {untrusted_ident(note)}")
 
     if plan.sections:
-        table = TerminalTable(title="layout sections", header_style="bold")
-        for col in ("section", "rva", "virtual", "raw", "raw ptr"):
+        table = TerminalTable(title="Layout sections")
+        for col in ("Section", "RVA", "Virtual size", "Raw size", "File offset"):
             table.add_column(col)
         for section in plan.sections:
             table.add_row(
                 untrusted_ident(section.name),
-                f"0x{section.va:X}",
-                f"0x{section.vs:X}",
-                f"0x{section.raw:X}",
-                f"0x{section.raw_ptr:X}",
+                f"0x{section.va:x}",
+                f"0x{section.vs:x}",
+                f"0x{section.raw:x}",
+                f"0x{section.raw_ptr:x}",
             )
         console.print(table)
 
     if plan.annotations:
-        table = TerminalTable(title="annotations", header_style="bold")
-        for col in ("kind", "va", "name", "size", "file", "state"):
+        table = TerminalTable(title="Annotations")
+        for col in ("Kind", "VA", "Name", "Size", "File", "State"):
             table.add_column(col)
         for ann in plan.annotations:
             table.add_row(
                 ann.kind,
-                f"0x{ann.va:08X}",
+                f"0x{ann.va:08x}",
                 untrusted_ident(ann.name),
-                f"0x{ann.size:X}" if ann.size else "-",
+                f"0x{ann.size:x}" if ann.size else "-",
                 untrusted_ident(ann.display_path(plan.reversed_display)),
                 untrusted_ident(ann.state),
             )
@@ -2143,25 +2144,23 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         console.print(f"[dim]skipped {untrusted_ident(name)}: {untrusted_ident(reason)}[/dim]")
 
     if plan.splat.ignored:
-        ignored = TerminalTable(
-            title="ignored config keys", header_style="bold dim", title_style="dim"
-        )
-        ignored.add_column("key", style="dim")
-        ignored.add_column("why rebrew does not read it", style="dim")
+        ignored = TerminalTable(title="Ignored config keys")
+        ignored.add_column("Key", style="dim")
+        ignored.add_column("Why it is ignored", style="dim")
         for item in plan.splat.ignored:
             ignored.add_row(untrusted_ident(item.key), untrusted_ident(item.reason))
         console.print(ignored)
 
     if written:
-        console.print(f"[green]wrote {len(result['written'])} file(s)[/green]")
+        console.print(f"wrote {counted(len(result['written']), 'file')}")
         for path in result["written"]:
             console.print(f"  {untrusted_ident(path)}")
         if result["unchanged"]:
-            console.print(f"  ({result['unchanged']} annotation(s) already present)")
+            console.print(f"  ({counted(result['unchanged'], 'annotation')} already present)")
     else:
         console.print(
-            f"[cyan]dry run:[/cyan] {len(plan.annotations)} annotation(s), "
-            f"{len(plan.sections)} layout section(s); re-run with --apply to apply"
+            f"[bold]dry run:[/bold] {counted(len(plan.annotations), 'annotation')}, "
+            f"{counted(len(plan.sections), 'layout section')}; re-run with --apply to apply"
         )
     if plan.conflicts and not written:
         console.print(

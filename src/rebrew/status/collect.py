@@ -22,6 +22,7 @@ lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     MERGED_SPAN_NP_THRESHOLD,
+    byte_size,
     floor_pct,
     last_change_ns,
     merged_span_bytes,
@@ -122,7 +123,10 @@ def ordered_data_sections(sections: dict[str, dict[str, int]]) -> list[str]:
 
 def code_account_parts(pct: float, accounted: int, total: int) -> tuple[str, str]:
     """Label and byte line for the code account of a known virtual ``.text``."""
-    return (f"Code account  {pct}% of virtual .text", f"    {accounted:,}B / {total:,}B")
+    return (
+        f"Code account  {pct}% of virtual .text",
+        f"    {byte_size(accounted)} / {byte_size(total)}",
+    )
 
 
 def code_account_headline(pct: float, accounted: int, total: int) -> str:

@@ -61,6 +61,7 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_places,
     last_change_ns,
     read_source_text,
@@ -118,15 +119,15 @@ _W028_VA_RE = re.compile(r"0x[0-9a-fA-F]+")
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew recommend  # Project advice: TU layout, hygiene, next steps\n\n"
-    "  rebrew recommend --category hygiene --json  # Machine-readable advice\n\n"
+    "  rebrew recommend\n\n"
+    "  rebrew recommend --category hygiene --json\n\n"
     "  rebrew recommend --offset 20 --limit 10 --json\n\n"
     "  rebrew recommend --apply --dry-run  # Show what --apply would change\n"
 )
 
 
 app = typer.Typer(
-    help="Deterministic project advice: TU layout, hygiene, next steps.",
+    help="List problems in source layout and metadata, each with a command to run.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -318,7 +319,7 @@ def flag_conflicts(
             continue
         flags = {va_flags.get(va, "") for va in rec.functions}
         if len(flags) > 1:
-            rec.evidence.append(f"divergent CFLAGS {sorted(flags)} — reconcile first")
+            rec.evidence.append(f"divergent CFLAGS {sorted(flags)}: reconcile first")
             rec.command = ""
     return recs
 
@@ -462,7 +463,7 @@ def recommend_flag_split(
         recs.append(
             _rec(
                 "flag-split",
-                [f"mixed flag sets — {'; '.join(parts)}"],
+                [f"mixed flag sets: {'; '.join(parts)}"],
                 f"rebrew source split {name}",
                 functions=sorted(va for vs in groups.values() for va in vs),
                 files=[name],
@@ -501,7 +502,7 @@ def recommend_lint_errors(
     return [
         _rec(
             "lint-errors",
-            [f"{len(codes)} error(s): {sorted(set(codes))}"],
+            [f"{counted(len(codes), 'error')}: {sorted(set(codes))}"],
             f"rebrew lint {name}",
             files=[name],
         )
@@ -518,7 +519,7 @@ def recommend_foreign_sources(
         return None
     return _rec(
         "foreign-sources",
-        [f"{len(foreign)} files carry no {target_module_name} binding — excluded from build"],
+        [f"{len(foreign)} files carry no {target_module_name} binding; excluded from build"],
         "rebrew build cmake-sources --json",
         files=sorted(foreign),
     )
@@ -631,7 +632,7 @@ def recommend_build_check(
     )
     return _rec(
         "build-check",
-        [f"{len(drift)} unrecorded flag token(s) in build.make (first: {first})"],
+        [f"{counted(len(drift), 'unrecorded flag token')} in build.make (first: {first})"],
         "rebrew build check",
     )
 
@@ -702,7 +703,7 @@ def recommend_missing_externs(
     return [
         _rec(
             "missing-externs",
-            [f"declared by {len(callers)} file(s): {sorted(callers)[:3]}"],
+            [f"declared by {counted(len(callers), 'file')}: {sorted(callers)[:3]}"],
             f"rebrew skeleton <va> --name {callee}",
         )
         for callee, callers in sorted(by_callee.items())
@@ -775,7 +776,7 @@ def recommend_stale_addresses(
     return [
         _rec(
             "stale-addresses",
-            [f"{len(vas)} stale address(es): {sorted(vas)[:3]}"],
+            [f"{counted(len(vas), 'stale address')}: {sorted(vas)[:3]}"],
             f"rebrew lint {name}",
             files=[name],
         )
@@ -1311,7 +1312,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Deterministic project advice: TU layout, hygiene, next steps."""
+    """List problems in source layout and metadata, each with a command to run."""
     # Reject a non-finite/confidence-out-of-range cut here, as a usage
     # error: ``_confidence_hundredths`` maps nan/inf silently to 0, so
     # `--min-confidence nan` admitted every cluster instead of refusing
@@ -1365,7 +1366,7 @@ def main(
     funcs = cached_function_list(cfg)
     if not funcs:
         error_exit(
-            "No function inventory (needed here) — run `rebrew intake` first",
+            "No function inventory (needed here); run `rebrew intake` first",
             json_mode=json_output,
         )
     info = load_binary(bin_path)
@@ -1454,21 +1455,21 @@ def main(
         return
 
     if total == 0:
-        console.print("Nothing to recommend — layout and hygiene look clean.")
+        console.print("Nothing to recommend: layout and hygiene look clean.")
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("Kind", style="cyan")
+    table = TerminalTable()
+    table.add_column("Kind")
     table.add_column("Detail")
-    table.add_column("Conf", justify="right")
-    table.add_column("Command", style="yellow")
+    table.add_column("Confidence", justify="right")
+    table.add_column("Command")
     for rec in paged:
         detail = "\n".join(untrusted_ident(f) for f in rec.files) if rec.files else rec.kind
         if rec.kind in ("merge", "move"):
             detail += "\n" + ", ".join(f"0x{va:08x}" for va in rec.functions)
         if rec.evidence:
             detail += "\n[dim]" + "; ".join(untrusted_ident(e) for e in rec.evidence) + "[/dim]"
-        command = rec.command or "—"
+        command = rec.command or "-"
         if command.startswith(_DRY_RUN_TAG):
             command = _DRY_RUN_TAG + untrusted_ident(command[len(_DRY_RUN_TAG) :])
         else:
@@ -1588,14 +1589,17 @@ def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool)
     elif failed:
         if applied:
             console.print(
-                f"Applied {len(applied)} fix(es): " + ", ".join(untrusted_ident(a) for a in applied)
+                f"Applied {counted(len(applied), 'fix')}: "
+                + ", ".join(untrusted_ident(a) for a in applied)
             )
         console.print(
-            f"Failed {len(failed)} fix(es): " + ", ".join(untrusted_ident(a) for a in failed)
+            f"Failed {counted(len(failed), 'fix')}: "
+            + ", ".join(untrusted_ident(a) for a in failed)
         )
     else:
         console.print(
-            f"Applied {len(applied)} fix(es): " + ", ".join(untrusted_ident(a) for a in applied)
+            f"Applied {counted(len(applied), 'fix')}: "
+            + ", ".join(untrusted_ident(a) for a in applied)
         )
     if failed:
         raise typer.Exit(code=worst)

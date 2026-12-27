@@ -15,11 +15,11 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import json_print
-lazy from rebrew.utils import TerminalTable, console, split_source_lines
+lazy from rebrew.utils import TerminalTable, console, counted, split_source_lines
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew dev refactor  # Suggest refactoring opportunities\n\n"
+    "  rebrew dev refactor\n\n"
     "  # Only large files, machine-readable\n"
     "  rebrew dev refactor --min-lines 400 --json\n\n"
     "  rebrew dev refactor --repository ../rebrew  # Point at a different tree\n"
@@ -27,7 +27,7 @@ _EPILOG = (
 
 
 app = typer.Typer(
-    help="Analyze the rebrew source tree and suggest refactoring opportunities.",
+    help="List long files and functions in the rebrew source tree.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -134,7 +134,7 @@ def _make_suggestions(
         suggestions.append("Consider splitting this module into smaller, focused files.")
     if todos:
         suggestions.append(
-            f"Address {todos} TODO comment(s) – they often indicate unfinished refactoring."
+            f"Address {counted(todos, 'TODO comment')} – they often indicate unfinished refactoring."
         )
     if missing_typing:
         suggestions.append("Add type hints to functions and variables.")
@@ -187,7 +187,7 @@ def main(
         json_print({"files": results})
         return
 
-    table = TerminalTable(show_header=True, header_style="bold magenta")
+    table = TerminalTable()
     table.add_column("File", style="dim", width=40)
     table.add_column("Lines", justify="right")
     table.add_column("Suggestions")

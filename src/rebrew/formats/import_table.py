@@ -28,7 +28,13 @@ lazy from rebrew.formats.binary_loader import (
     lief,
     persistent_pe_caches,
 )
-lazy from rebrew.utils import atomic_write_bytes, resolved_path, try_parse_int, xdg_cache_home
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    counted,
+    resolved_path,
+    try_parse_int,
+    xdg_cache_home,
+)
 
 log = logging.getLogger(__name__)
 
@@ -407,9 +413,9 @@ def _parse_imports(binary_path: Path, *, image: bytes | None = None) -> list[dic
         # toolchain detector trust it and parse_imports memoize it. Fail the
         # read so callers degrade to "unknown" and a later call retries.
         log.warning(
-            "PE import enumeration of %s failed after %d record(s): %s: %s",
+            "PE import enumeration of %s failed after %s: %s: %s",
             binary_path,
-            len(out),
+            counted(len(out), "record"),
             type(exc).__name__,
             exc,
         )

@@ -41,7 +41,6 @@ _EPILOG = (
     "  # Trace the gap between streams\n"
     "  rebrew diagnose gap src/game_dll/my_func.c\n\n"
     "  rebrew diagnose gap f.c --va 0x10009310 --size 42  # Override VA and size\n\n"
-    "  # Machine-readable gap report\n"
     '  rebrew diagnose gap f.c --cflags "/O1 /Gd" --json\n'
 )
 
@@ -577,7 +576,7 @@ def main(
     elif real and size != real:
         console.print(
             f"  NOTE: size {size} passed but the next function starts {real} bytes on "
-            f"({real - size:+d}); the reference real body is {real}.  Omit size to use it."
+            f"({real - size:+d}); the reference real body is {real}. Omit size to use it."
         )
 
     info = load_binary(cfg.target_binary)

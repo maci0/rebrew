@@ -1143,9 +1143,7 @@ def _counts(pe: Any) -> dict[str, int]:
 
 def _print_human(info: dict[str, object], binary: Path) -> None:
     """Render the payload as Rich tables on stderr."""
-    identity = TerminalTable(
-        title=f"PE info: {untrusted_ident(binary.name)}", expand=False, pad_edge=False
-    )
+    identity = TerminalTable(title=f"PE info: {untrusted_ident(binary.name)}")
     identity.add_column("Field", style="bold")
     identity.add_column("Value", overflow="fold")
     for key, value in info.items():
@@ -1164,11 +1162,11 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         table = TerminalTable(title="Sections")
         table.add_column("Name")
         table.add_column("VA", justify="right")
-        table.add_column("VSize", justify="right")
-        table.add_column("RawSize", justify="right")
-        table.add_column("RawOff", justify="right")
+        table.add_column("Virtual size", justify="right")
+        table.add_column("Raw size", justify="right")
+        table.add_column("File offset", justify="right")
         table.add_column("Entropy", justify="right")
-        table.add_column("Prot")
+        table.add_column("Protection")
         table.add_column("Characteristics", overflow="fold")
         for section in sections:
             if not isinstance(section, dict):
@@ -1205,7 +1203,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             else:
                 table.add_row(
                     untrusted_ident(key),
-                    "[green]yes[/green]" if value else "[dim]no[/dim]",
+                    "yes" if value else "[dim]no[/dim]",
                 )
         console.print(table)
         summary = info.get("flags_summary")
@@ -1227,7 +1225,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             if not isinstance(item, dict):
                 continue
             enabled = item.get("enabled")
-            state = "[green]yes[/green]" if enabled else "[dim]no[/dim]"
+            state = "yes" if enabled else "[dim]no[/dim]"
             if enabled is None:
                 state = "[yellow]unknown[/yellow]"
             name = item.get("flag_name")
@@ -1312,7 +1310,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         entries = rich.get("entries")
         if isinstance(entries, list):
             table = TerminalTable(title="Rich header")
-            table.add_column("Id", justify="right")
+            table.add_column("ID", justify="right")
             table.add_column("Build", justify="right")
             table.add_column("Count", justify="right")
             for entry in entries:
@@ -1385,7 +1383,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pe  # Dump the project's target binary\n\n"
         "  rebrew binary pe game.exe  # Dump a specific binary\n\n"
-        "  rebrew binary pe game.exe --json  # Machine-readable payload\n\n"
+        "  rebrew binary pe game.exe --json\n\n"
         "[dim]Also reports identity for ELF, Mach-O, NE and DOS MZ inputs.[/dim]"
     ),
 )

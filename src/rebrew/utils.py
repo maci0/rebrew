@@ -468,8 +468,8 @@ def _log_home_path_re() -> re.Pattern[str]:
         r"(?<![\w.~/-])(?:[A-Za-z]:)?/+(?:home|Users|users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
         r"|(?<![\w.~/-])~/home(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
-        r"|(?<![\w.~/-])~[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
-        r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])~(?!~)[^/\s'\"\\]+((?:[\\/][^\s'\"]*)?)"
+        r"|(?<![\w.~/^-])~(?!~)((?:[\\/][^\s'\"]*)?)"
         r"|(?<![\w.~/-])/[^/\s'\"]+/+(?:home|Users)(?:/\.?)+[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
         r"|\\+(?:home|Users|users)(?:\\\.?)+[^\\\s'\"]+((?:\\[^\s'\"]*)?)",
         re.IGNORECASE,
@@ -1040,6 +1040,48 @@ def clone_plain(value: Any) -> Any:
     if kind in _PLAIN_SCALARS or kind in _TOML_TIME_TYPES:
         return value
     return copy.deepcopy(value)
+
+
+def plural(count: int, noun: str) -> str:
+    """*noun* in the number *count* takes: ``file``/``files``, ``match``/``matches``."""
+    if count == 1:
+        return noun
+    if noun.endswith(("s", "x", "ch", "sh")):
+        return f"{noun}es"
+    if noun.endswith("y") and noun[-2:-1] not in set("aeiou"):
+        return f"{noun[:-1]}ies"
+    return f"{noun}s"
+
+
+def when(stamp: str) -> str:
+    """An ISO 8601 *stamp* as ``2026-12-27 14:03 UTC``; any other text unchanged."""
+    from datetime import UTC, datetime
+
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if moment.tzinfo is None:
+        return f"{moment:%Y-%m-%d %H:%M}"
+    return f"{moment.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+
+
+def counted(count: int, noun: str) -> str:
+    """*count* with its noun, as a reader would write it: ``1 file``, ``1,391 files``."""
+    return f"{count:,} {plural(count, noun)}"
+
+
+def agree(count: int, one: str, many: str) -> str:
+    """The verb form *count* takes: ``agree(n, "has", "have")``."""
+    return one if count == 1 else many
+
+
+def byte_size(count: object) -> str:
+    """*count* bytes in the one spelling reports use: ``17 B``, ``1,391 B``.
+
+    A value that is no integer (an unknown ``?``) keeps its own text.
+    """
+    return f"{count:,} B" if isinstance(count, int) else f"{count} B"
 
 
 def truncate_text(text: str, max_chars: int) -> str:
@@ -3216,7 +3258,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             # file lands locked again.
             if not make_writable_for_replace(filepath):
                 raise PermissionError(
-                    f"{exc}: cannot write next to {filepath} (directory is read-only?) — "
+                    f"{exc}: cannot write next to {filepath} (directory is read-only?); "
                     "pass an explicit output path"
                 ) from exc
             try:
@@ -3224,7 +3266,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
             except PermissionError as retry_exc:
                 raise PermissionError(
                     f"{retry_exc}: cannot write next to {filepath} "
-                    "(directory is read-only?) — pass an explicit output path"
+                    "(directory is read-only?); pass an explicit output path"
                 ) from retry_exc
     except BaseException:
         try:
@@ -5096,7 +5138,7 @@ def watch_files(
 
     last = _stat_keys()
     console.print(
-        f"[dim]Watching {len(last)} file(s) — re-run on every save (Ctrl+C to stop)...[/dim]"
+        f"[dim]Watching {counted(len(last), 'file')}; re-run on every save (Ctrl+C to stop)...[/dim]"
     )
     try:
         while True:
@@ -5111,7 +5153,7 @@ def watch_files(
                 if isinstance(exc, KeyboardInterrupt):
                     raise
                 console.print(
-                    f"[dim]Run failed ({exc.__class__.__name__}) — waiting for a fix...[/dim]"
+                    f"[dim]Run failed ({exc.__class__.__name__}), waiting for a fix...[/dim]"
                 )
     except KeyboardInterrupt:
         console.print("[dim]Watch stopped.[/dim]")

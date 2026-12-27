@@ -379,7 +379,7 @@ class TestRound3Lanes:
         )
         assert len(recs) == 1
         assert recs[0].command == "rebrew skeleton <va> --name helper"
-        assert "2 file(s)" in recs[0].evidence[0]
+        assert "2 files" in recs[0].evidence[0]
 
     def test_missing_externs_silent_when_defined(self) -> None:
         assert recommend_missing_externs([("a.c", "helper")], {"helper", "_helper"}) == []
@@ -477,7 +477,7 @@ class TestRound4Lanes:
         assert len(recs) == 1
         assert recs[0].command == "rebrew lint a.c"
         assert recs[0].files == ["a.c"]
-        assert recs[0].evidence == ["2 stale address(es): ['0x1000', '0x1100']"]
+        assert recs[0].evidence == ["2 stale addresses: ['0x1000', '0x1100']"]
 
     def test_stale_markers_empty_is_silent(self) -> None:
         assert recommend_stale_addresses([]) == []

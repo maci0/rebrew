@@ -394,7 +394,7 @@ class TestDetectFunctionPattern:
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
         # Exact string: substring "import thunk" also passes for a mislabelled
         # switch/forwarder string that merely mentions the words.
-        assert p == "import thunk (jmp [IAT]) — linker glue, not a decomp target"
+        assert p == "import thunk (jmp [IAT]); linker glue, not a decomp target"
 
     def test_eh_ctor(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern
@@ -405,7 +405,7 @@ class TestDetectFunctionPattern:
             lambda p, va, n: bytes.fromhex("b8 1e 3d 03 01 e8 ce 74 02 00"),
         )
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
-        assert p == "EH-ctor prolog (__eh_ctor) — not C-reproducible"
+        assert p == "EH-ctor prolog (__eh_ctor); not C-reproducible"
 
     def test_iat_forwarder(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern
@@ -415,7 +415,7 @@ class TestDetectFunctionPattern:
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda p, va, n: code)
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
         # 3 pushes: exact arg count, not substring "forwarder" (any count passes).
-        assert p == "IAT forwarder (3-arg) — stdcall callee; the forwarder is cdecl"
+        assert p == "IAT forwarder (3-arg): stdcall callee; the forwarder is cdecl"
 
     def test_iat_forwarder_eight_args_beyond_twelve(self, tmp_path: Path, monkeypatch) -> None:
         # Eight mov+push pairs need 16 lookback slots; the 12-slot window
@@ -426,7 +426,7 @@ class TestDetectFunctionPattern:
         code = bytes.fromhex("8b 44 24 10 50 " * 8 + "ff 15 5c 12 00 01 c3")
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda p, va, n: code)
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
-        assert p == "IAT forwarder (8-arg) — stdcall callee; the forwarder is cdecl"
+        assert p == "IAT forwarder (8-arg): stdcall callee; the forwarder is cdecl"
 
     def test_plain_code_none(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern

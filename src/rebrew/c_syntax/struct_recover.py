@@ -86,6 +86,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     available_cpus,
     context_thread_pool,
+    counted,
     fold_ident,
     parse_int_literal,
     read_source_text,
@@ -313,7 +314,7 @@ def _member_offset_cap(cfg: Any) -> int:
     except (OSError, ValueError) as exc:
         console.print(
             f"[yellow]warning:[/yellow] cannot read {cfg.target_binary} ({exc}); "
-            f"using the {_MAX_MEMBER_OFFSET:#x} member-offset cap — absolute "
+            f"using the {_MAX_MEMBER_OFFSET:#x} member-offset cap; absolute "
             "addresses below it may appear as struct members"
         )
     return _MAX_MEMBER_OFFSET
@@ -1386,7 +1387,9 @@ def recover_project_structs(
     decompilations: list[tuple[int, str, str]] = []
     skipped = 0
     if not json_output:
-        console.print(f"[bold]Decompiling {len(funcs)} function(s) via {decompiler}...[/bold]")
+        console.print(
+            f"[bold]Decompiling {counted(len(funcs), 'function')} via {decompiler}...[/bold]"
+        )
 
     def _fetch_one(item: tuple[int, str]) -> tuple[int, str, str | None]:
         va, name = item
@@ -1422,7 +1425,7 @@ def recover_project_structs(
 
     if not decompilations:
         raise NoDecompilationError(
-            f"no decompilation obtained via '{decompiler}' ({skipped} function(s) skipped) — "
+            f"no decompilation obtained via '{decompiler}' ({counted(skipped, 'function')} skipped): "
             "install the backend (kuna: github.com/Noelo-Lab/kuna; r2ghidra needs the "
             "ghidra plugin in rizin)"
         )
@@ -1473,7 +1476,7 @@ def recover_project_structs(
             # UnicodeDecodeError instead of appending the typedef.
             previous, encoding = read_source_text(output) if output.is_file() else ("", "utf-8")
             atomic_write_text(output, previous + "\n" + block, encoding=encoding)
-            console.print(f"[green]Appended {len(to_write)} struct(s) to {output}[/green]")
+            console.print(f"Appended {counted(len(to_write), 'struct')} to {output}")
             applied = str(output)
         else:
             applied = None
@@ -1553,35 +1556,35 @@ def main(
     results = payload["structs"]
     new_structs = [r for r in results if r["new"] and not r["anonymous"]]
     console.print(
-        f"\n[bold]{len(results)} recoverable struct(s)[/bold] "
-        f"(from {payload['decompiled']} decompiled function(s), {payload['skipped']} skipped):\n"
+        f"\n[bold]{counted(len(results), 'recoverable struct')}[/bold] "
+        f"(from {counted(payload['decompiled'], 'decompiled function')}, {payload['skipped']} skipped):\n"
     )
     for r in results:
         if r["anonymous"]:
             hint = (
-                "synthesized from var name — rename in Ghidra to stabilize"
+                "synthesized from var name; rename in Ghidra to stabilize"
                 if r["semantic"]
-                else "unnamed pointer — name the type in Ghidra, then re-run to synthesize"
+                else "unnamed pointer; name the type in Ghidra, then re-run to synthesize"
             )
             console.print(
-                f"[yellow]ANON[/yellow] {r['name']} (var {r['var']}) — "
-                f"{len(r['offsets'])} offset(s), {r['evidence']} evidence, "
-                f"{r['functions']} function(s)"
+                f"[yellow]ANON[/yellow] {r['name']} (var {r['var']}): "
+                f"{counted(len(r['offsets']), 'offset')}, {r['evidence']} evidence, "
+                f"{counted(r['functions'], 'function')}"
             )
             console.print(f"[dim]  {hint}[/dim]")
             console.print(r["definition"])
             continue
-        tag = "[green]NEW[/green]" if r["new"] else "[dim]existing[/dim]"
+        tag = "NEW" if r["new"] else "[dim]existing[/dim]"
         console.print(
-            f"{tag} {r['name']} — {len(r['offsets'])} offset(s), {r['evidence']} evidence"
+            f"{tag} {r['name']}: {counted(len(r['offsets']), 'offset')}, {r['evidence']} evidence"
         )
         console.print(r["definition"])
     if dry_run and new_structs:
         console.print(
-            f"[dim]--dry-run: {len(new_structs)} new struct(s) would be appended to {output}[/dim]"
+            f"[dim]--dry-run: {counted(len(new_structs), 'new struct')} would be appended to {output}[/dim]"
         )
     if not new_structs and results and not any(r["anonymous"] for r in results):
-        console.print("[dim]No NEW structs — the recovered layouts are already declared.[/dim]")
+        console.print("[dim]No NEW structs; the recovered layouts are already declared.[/dim]")
 
 
 def main_entry() -> None:

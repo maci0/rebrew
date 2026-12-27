@@ -37,7 +37,7 @@ lazy from rebrew.data.ownership import (
     cached_parse_link_map,
     is_compiler_literal,
 )
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, counted
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -144,7 +144,7 @@ def tu_data_shapes(symbols: list[LinkSymbol]) -> list[dict[str, Any]]:
 def _describe(issue: dict[str, Any]) -> str:
     if issue["kind"] == "data_after_literals":
         return f"TU boundary before {untrusted_ident(issue['symbol'])} at {issue['va']}"
-    return f"{issue['count']} trailing named string(s)"
+    return f"{counted(issue['count'], 'trailing named string')}"
 
 
 app = typer.Typer(
@@ -202,7 +202,7 @@ def main(
                     "; ".join(_describe(issue) for issue in row["issues"]),
                 )
             console.print(table)
-        console.print(f"checked {len(rows)} object section(s), {len(flagged)} flagged")
+        console.print(f"checked {counted(len(rows), 'object section')}, {len(flagged)} flagged")
     if flagged:
         raise typer.Exit(code=EXIT_MISMATCH)
 

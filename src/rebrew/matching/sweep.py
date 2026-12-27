@@ -254,7 +254,7 @@ def resolve_build_params(
             # same rule as test/prove/diagnose near).  An explicit --symbol is a
             # deliberate override and still allowed.
             error_exit(
-                f"No annotation for VA {target_va} in {seed_c} — the resolved "
+                f"No annotation for VA {target_va} in {seed_c}; the resolved "
                 "file covers different functions (pass --symbol to override)",
                 json_mode=json_output,
             )
@@ -308,7 +308,7 @@ def resolve_build_params(
         tc_spec = TOOLCHAINS.get(toolchain_name)
         if tc_spec is None or tc_spec.image is None:
             error_exit(
-                f"metadata TOOLCHAIN {toolchain_name!r} has no docker image — "
+                f"metadata TOOLCHAIN {toolchain_name!r} has no docker image; "
                 "every compile runs through its docker image; "
                 f"run `rebrew toolchain build {toolchain_name}` first",
                 json_mode=json_output,
@@ -978,7 +978,7 @@ def run_single_toolchain_sweep(
         best = results[0]
         if best[1] and best[2] == best[3]:
             console.print(
-                f"[green]Full match with {best[4]} — switch the project profile or set per-function CFLAGS.[/green]"
+                f"[green]Full match with {best[4]}; switch the project profile or set per-function CFLAGS.[/green]"
             )
 
 
@@ -1093,6 +1093,6 @@ def run_single_toolchain_flag_sweep(
         )
     if rows and rows[0]["exact"]:
         console.print(
-            f"[green]Full match with {rows[0]['toolchain']} — switch the project profile "
+            f"[green]Full match with {rows[0]['toolchain']}: switch the project profile "
             "or set per-function CFLAGS.[/green]"
         )

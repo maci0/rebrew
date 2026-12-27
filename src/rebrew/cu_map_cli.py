@@ -56,7 +56,7 @@ def report_cu_map(
         error_exit(f"Target binary not found: {bin_path}", json_mode=json_output)
     if not cached_function_list(cfg):
         error_exit(
-            "No function inventory (needed here) — run `rebrew intake` first", json_mode=json_output
+            "No function inventory (needed here); run `rebrew intake` first", json_mode=json_output
         )
 
     clusters, registry = cluster_target(cfg)
@@ -104,13 +104,13 @@ def report_cu_map(
     )
     print_truncated_if(truncated, len(paged), total_clusters, offset, limit)
 
-    table = TerminalTable(show_header=True, header_style="bold")
+    table = TerminalTable()
     table.add_column("Cluster", justify="right", style="dim")
-    table.add_column("VA Range", style="cyan")
-    table.add_column("Funcs", justify="right")
+    table.add_column("VA range")
+    table.add_column("Functions", justify="right")
     table.add_column("Bytes", justify="right")
-    table.add_column("Conf", justify="right")
-    table.add_column("Boundary", style="yellow")
+    table.add_column("Confidence", justify="right")
+    table.add_column("Boundary")
 
     for cluster in paged:
         va_start = cluster.functions[0]
@@ -120,7 +120,7 @@ def report_cu_map(
         va_end = va_end_va + last_size
 
         total_bytes = va_end - va_start
-        boundary = ", ".join(cluster.evidence) if cluster.evidence else "—"
+        boundary = ", ".join(cluster.evidence) if cluster.evidence else "-"
 
         table.add_row(
             str(cluster.cluster_id),

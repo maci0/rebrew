@@ -29,7 +29,7 @@ import typer
 from rebrew.cli import TargetOption
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, json_print, require_config
-lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_text
+lazy from rebrew.utils import atomic_write_text, counted, read_source_text, untrusted_text
 
 #: First line of the ``--compile-check`` failure banner written into the
 #: output. A rerun whose input is the previous output (``source_file ==
@@ -73,13 +73,13 @@ _EPILOG = (
     "  rebrew source fix raw.c --dry-run  # Report the fixes without writing\n\n"
     "  # Write elsewhere and compile it\n"
     "  rebrew source fix raw.c --output cleaned.c --compile-check\n\n"
-    "  rebrew source fix raw.c --json  # Machine-readable report\n\n"
+    "  rebrew source fix raw.c --json\n\n"
     "Use --compile-check to validate the result. A failed check can still write annotated output."
 )
 
 
 app = typer.Typer(
-    help="Make raw decompiler output compilable (DecBench-style fixup).",
+    help="Fix the parts of decompiler output that a C compiler rejects.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -192,7 +192,7 @@ def main(
         if compile_error:
             console.print(f"[red]error:[/red] fixed source still does not compile: {compile_error}")
         else:
-            console.print("  [green]compile check passed[/green]")
+            console.print("  compile check passed")
 
     if dry_run:
         console.print("\n[bold]Fixed source:[/bold]")
@@ -202,7 +202,7 @@ def main(
         return
     dest = out or source_file.with_suffix(source_file.suffix + ".fixed.c")
     atomic_write_text(dest, result.source, encoding=encoding, lenient=True)
-    console.print(f"\n[green]Wrote {dest}[/green] ({len(result.changes)} fix(es))")
+    console.print(f"\nWrote {dest} ({counted(len(result.changes), 'fix')})")
     if compile_error:
         raise typer.Exit(code=EXIT_ERROR)
 

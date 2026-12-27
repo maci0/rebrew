@@ -135,11 +135,11 @@ for (const staleFailure of [false, true]) {
 	);
 	assert.match(
 		element("cards").innerHTML,
-		/<div class=card><span class=value>1<\/span> <span class=label>Functions<\/span><span class=card-hint>Functions — total for this target \(cards below filter the Functions view\)<\/span><\/div>/,
+		/<div class=card><span class=value>1<\/span> <span class=label>Functions<\/span><span class=card-hint>Functions: total for this target \(cards below filter the Functions view\)<\/span><\/div>/,
 	);
 	assert.match(
 		element("cards").innerHTML,
-		/<span class=card-hint>Matched coverage — share of \.text bytes/,
+		/<span class=card-hint>Matched coverage: share of \.text bytes/,
 	);
 	const options = element("status").innerHTML;
 	const cards = element("cards").innerHTML;

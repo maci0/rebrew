@@ -43,18 +43,12 @@ app = typer.Typer(
         "  rebrew cache stats\n\n"
         "  rebrew cache clear\n\n"
         "  rebrew cache clear --force\n\n"
-        "[dim]Cached objects avoid compiler startup when source, flags, and compiler inputs agree. clear prompts before deletion; --force skips that prompt. The \\[cache] backend is configurable; the default store is .rebrew/compile_cache/ under the project root.[/dim]\n\n"
+        "A compile with the same source, flags and compiler is read from the cache. The \\[cache] table of rebrew-project.toml sets where it lives.\n\n"
     ),
 )
 
 
-@app.command(
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cache stats --json\n\n"
-        "Cache entries are compiler results keyed by source, flags, and compiler identity."
-    )
-)
+@app.command(epilog=("[bold]Examples:[/bold]\n\n  rebrew cache stats --json"))
 def stats(
     root: Path | None = RootOption,
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
@@ -111,13 +105,13 @@ def stats(
         if not store_open:
             console.print(
                 "Compile cache store is disabled (open failed); "
-                "entries/volume/session figures decide nothing about disk hits — "
+                "entries/volume/session figures decide nothing about disk hits; "
                 "delete .rebrew/compile_cache/ to reset a corrupted store"
             )
         elif figures_decide_nothing:
             console.print(
                 "Compile cache volume/count read failed; "
-                "entries/volume figures decide nothing about disk usage — "
+                "entries/volume figures decide nothing about disk usage; "
                 "delete .rebrew/compile_cache/ to reset a corrupted store"
             )
         if json_output:
@@ -165,13 +159,7 @@ def stats(
         cache.close()
 
 
-@app.command(
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew cache clear --force\n\n"
-        "Cache entries are compiler results keyed by source, flags, and compiler identity."
-    )
-)
+@app.command(epilog=("[bold]Examples:[/bold]\n\n  rebrew cache clear --force"))
 def clear(
     force: bool = typer.Option(False, "--force", help="Skip confirmation prompt"),
     root: Path | None = RootOption,

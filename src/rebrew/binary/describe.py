@@ -30,7 +30,6 @@ lazy from collections.abc import Callable
 lazy from operator import attrgetter
 
 import typer
-lazy from rich.panel import Panel
 
 from rebrew.cli import (
     TargetOption,
@@ -62,9 +61,10 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import read_imports
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_metadata
+lazy from rebrew.present import field_list
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import TerminalTable, try_parse_int
+lazy from rebrew.utils import TerminalTable, byte_size, try_parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -659,7 +659,7 @@ def _print_section(
     if not rows:
         console.print(f"[dim]{title}: none[/]")
         return
-    table = TerminalTable(title=title, show_header=True, header_style="bold")
+    table = TerminalTable(title=title)
     for column in columns:
         table.add_column(column)
     for row in rows:
@@ -668,27 +668,24 @@ def _print_section(
 
 
 def _print_terminal(dossier: dict[str, Any]) -> None:
-    """Render the dossier as rich panel/tables on stderr."""
+    """Print the function's fields, then one table per section, on stderr."""
     va = try_parse_int(dossier["va"])
     if va is None:
         va = 0
-    identity = [
-        f"  VA:     [cyan]0x{va:08x}[/]",
-        f"  Name:   [bold]{untrusted_ident(dossier['name'])}[/]",
-    ]
-    if dossier.get("status"):
-        identity.append(f"  Status: {untrusted_ident(dossier['status'])}")
-    if dossier.get("size") is not None:
-        identity.append(f"  Size:   {dossier['size']} bytes")
-    else:
-        identity.append("  Size:   [dim]unknown[/]")
-    if dossier.get("cflags"):
-        identity.append(f"  CFLAGS: {untrusted_ident(dossier['cflags'])}")
-    if dossier.get("blocker"):
-        identity.append(f"  BLOCKER: {untrusted_ident(dossier['blocker'])}")
-    if dossier.get("note"):
-        identity.append(f"  NOTE:   {untrusted_ident(dossier['note'])}")
-    console.print(Panel("\n".join(identity), title="Function", border_style="cyan"))
+    size = dossier.get("size")
+    console.print(f"[bold]{untrusted_ident(dossier['name'])}[/]")
+    console.print(
+        field_list(
+            (
+                ("VA", f"0x{va:08x}"),
+                ("Status", untrusted_ident(dossier.get("status") or "")),
+                ("Size", byte_size(size) if size is not None else "unknown"),
+                ("CFLAGS", untrusted_ident(dossier.get("cflags") or "")),
+                ("Blocker", untrusted_ident(dossier.get("blocker") or "")),
+                ("Note", untrusted_ident(dossier.get("note") or "")),
+            )
+        )
+    )
     console.print()
 
     def rows(name: str, row: Callable[[dict[str, Any]], tuple[Any, ...]]) -> Any:
@@ -697,12 +694,12 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
 
     _print_section(
         "Callers",
-        ("from", "name"),
+        ("From VA", "Name"),
         rows("callers", lambda c: (f"0x{c['from_va']:08x}", untrusted_ident(c["name"]))),
     )
     _print_section(
         "Callees",
-        ("target", "name", "kind"),
+        ("Target VA", "Name", "Kind"),
         rows(
             "callees",
             lambda c: (f"0x{c['to_va']:08x}", untrusted_ident(c["name"] or "-"), c["kind"]),
@@ -710,15 +707,15 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
     )
     _print_section(
         "Strings",
-        ("va", "text"),
+        ("VA", "Text"),
         rows("strings", lambda s: (f"0x{s['va']:08x}", untrusted_ident(s["text"]))),
     )
     _print_section(
-        "Globals", ("va", "kind"), rows("globals", lambda g: (f"0x{g['va']:08x}", g["kind"]))
+        "Globals", ("VA", "Kind"), rows("globals", lambda g: (f"0x{g['va']:08x}", g["kind"]))
     )
     _print_section(
         "Imports",
-        ("slot", "name"),
+        ("Slot VA", "Name"),
         rows("imports", lambda i: (f"0x{i['slot']:08x}", untrusted_ident(i["name"]))),
     )
 
@@ -729,13 +726,12 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew binary function 0x401000  # Recon dossier for one function\n\n"
-    "  rebrew binary function 0x401000 --json  # Machine-readable dossier\n\n"
-    "[dim]Scans binary cross-references and merges source metadata to build the dossier.[/dim]"
+    "  rebrew binary function 0x401000\n\n"
+    "  rebrew binary function 0x401000 --json  # Machine-readable dossier"
 )
 
 app = typer.Typer(
-    help="Per-function recon dossier: callers, callees, strings, globals, imports.",
+    help="Print a function's callers, callees, strings, globals and imports.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )

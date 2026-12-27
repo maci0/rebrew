@@ -1454,8 +1454,7 @@ class TestVerifyCli:
         )
         result = CliRunner().invoke(app, ["--summary"])
         assert result.exit_code == 0
-        assert "Verification Summary" in result.output
-        assert "STATUS Breakdown" in result.output
+        assert "Verification summary" in result.output
         assert "EXACT" in result.output
         assert "1/1 passed" in result.output
 
@@ -2039,11 +2038,9 @@ class TestPrintResults:
             "removed": [{"name": "d", "status": "STUB"}],
         }
         out = self._call(monkeypatch, diff=diff, warning="no prev", diff_mode=True)
-        assert "1 regressions detected" in out
-        assert "EXACT -> STUB" in out
-        assert "1 improvements" in out
-        assert "1 new" in out
-        assert "1 removed" in out
+        assert "1 regression, 1 improvement, 1 new, 1 removed" in out
+        regressed = next(line for line in out.splitlines() if line.startswith("regressed"))
+        assert regressed.split() == ["regressed", "a", "EXACT", "STUB", "4", "B"], out
         assert "warning: no prev" in out
 
     def test_summary_table(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2074,11 +2071,11 @@ class TestPrintResults:
             },
         ]
         out = self._call(monkeypatch, summary=True, results=results)
-        assert "Verification Summary" in out
+        assert "Verification summary" in out
         assert "EXACT" in out
         assert "STUB" in out
         assert "PROVEN" in out
-        assert "PROVEN" in out.split("STATUS Breakdown", 1)[1]
+        assert "PROVEN" in out.rsplit("Functions", 1)[1]
 
     def test_fail_details_render(self, monkeypatch: pytest.MonkeyPatch) -> None:
         results = [
@@ -2106,8 +2103,23 @@ class TestPrintResults:
         out = self._call(monkeypatch, results=results, fail_details=fail_details)
         assert "9B diff" in out
         assert "cl crashed" in out
-        assert "[COMPILE_ERROR]" in out
+        assert "COMPILE_ERROR" in out
         assert "80.0%" in out
+
+    def test_one_shared_reason_is_printed_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Three functions with one cause are one problem; a single failure keeps its row."""
+        fail_details = [(_ann(0x1000 + 16 * i), "cl: file not found") for i in range(3)]
+        fail_details.append((_ann(0x2000), "9 B differ"))
+        results = [
+            {"va": f"0x{va:08x}", "name": "f", "size": 8, "status": "COMPILE_ERROR"}
+            for va in (0x1000, 0x1010, 0x1020)
+        ]
+        results.append({"va": "0x00002000", "name": "g", "size": 8, "status": "STUB"})
+        out = self._call(monkeypatch, results=results, fail_details=fail_details)
+        assert out.count("cl: file not found") == 1
+        assert "COMPILE_ERROR in 3 functions" in out
+        assert all(f"0x{va:08x}" in out for va in (0x1000, 0x1010, 0x1020))
+        assert out.count("9 B differ") == 1
 
 
 class TestVerifyWatch:
@@ -3367,7 +3379,7 @@ class TestLibraryAttributedPasses:
                 2,
                 2,
                 "262/262 passed",
-                "Game: 260/260 passed; compiled libraries: 2/2 passed",
+                "Functions: 260/260 passed; compiled libraries: 2/2 passed",
             ),
             (
                 281,
@@ -3375,7 +3387,7 @@ class TestLibraryAttributedPasses:
                 18,
                 18,
                 "277/281 passed, 4 failed",
-                "Game: 259/263 passed, 4 failed; compiled libraries: 18/18 passed",
+                "Functions: 259/263 passed, 4 failed; compiled libraries: 18/18 passed",
             ),
             (
                 262,
@@ -3383,7 +3395,7 @@ class TestLibraryAttributedPasses:
                 2,
                 1,
                 "261/262 passed, 1 failed",
-                "Game: 260/260 passed; compiled libraries: 1/2 passed, 1 failed",
+                "Functions: 260/260 passed; compiled libraries: 1/2 passed, 1 failed",
             ),
             (
                 262,
@@ -3391,9 +3403,9 @@ class TestLibraryAttributedPasses:
                 2,
                 1,
                 "259/262 passed, 3 failed",
-                "Game: 258/260 passed, 2 failed; compiled libraries: 1/2 passed, 1 failed",
+                "Functions: 258/260 passed, 2 failed; compiled libraries: 1/2 passed, 1 failed",
             ),
-            (2, 2, 2, 2, "2/2 passed", "Game: 0/0 passed; compiled libraries: 2/2 passed"),
+            (2, 2, 2, 2, "2/2 passed", "Functions: 0/0 passed; compiled libraries: 2/2 passed"),
             (260, 260, 0, 0, "260/260 passed", None),
         ],
     )

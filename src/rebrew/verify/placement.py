@@ -44,7 +44,6 @@ _EPILOG = (
     "  rebrew build check-data-placement\n\n"
     "  # Score candidate size shifts after this VA\n"
     "  rebrew build check-data-placement --cut 0x100273e0\n\n"
-    "  # Machine-readable result\n"
     "  rebrew build check-data-placement --target win16 --json\n\n"
     "  # Find matched code that reads other data in the link than in the target\n"
     "  rebrew build check-data-placement --operands --built build/game.exe\n\n"
@@ -184,7 +183,7 @@ def main(
     dll = built if built.is_absolute() else root / built
     if not dll.exists():
         error_exit(
-            f"{dll} not found — build the project first (or pass --built <path>)",
+            f"{dll} not found; build the project first (or pass --built <path>)",
             json_mode=json_output,
         )
     if operands:
@@ -333,7 +332,7 @@ def main(
                 console.print(
                     f"    {untrusted_ident(Path(stats['object']).name):32} "
                     f"{stats['misplaced']}/{stats['symbols']} misplaced  "
-                    f"mean delta {stats['mean_delta']:+.2f}B"
+                    f"mean delta {stats['mean_delta']:+.2f} B"
                 )
     if bad:
         raise typer.Exit(code=EXIT_MISMATCH)

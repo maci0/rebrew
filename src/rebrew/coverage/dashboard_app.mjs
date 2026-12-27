@@ -587,11 +587,11 @@ function renderSummary(s) {
   };
   const cards = [
     ["Functions", s.function_stats.total, null,
-      "Functions — total for this target (cards below filter the Functions view)"],
+      "Functions: total for this target (cards below filter the Functions view)"],
     ["Matched coverage", coverageText(s.coverage_pct), null,
-      "Matched coverage — share of .text bytes in byte-matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
+      "Matched coverage: share of .text bytes in matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
     ["Identified coverage", coverageText(s.identified_pct), null,
-      "Identified coverage — share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
+      "Identified coverage: share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
   ];
   // Same order as the Status select.
   for (const k of Object.keys(byStatus).sort()) cards.push([k, byStatus[k], k, "Filter Functions by " + k]);

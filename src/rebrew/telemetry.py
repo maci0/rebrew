@@ -677,7 +677,7 @@ def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Call
         or parts.username
         or parts.password
     ):
-        raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
+        raise ValueError(f"{ENDPOINT_ENV} must be an http or https URL without credentials")
     if parts.scheme == "http" and not is_loopback_host(parts.hostname):
         # Spans carry op names, sizes and trace ids; like the LLM and recompile
         # gates, plain http is allowed only to loopback or when opted in.

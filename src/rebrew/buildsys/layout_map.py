@@ -41,7 +41,7 @@ _EPILOG = (
     "  rebrew build layout-map  # Dump sections, gaps, IAT, and exports\n\n"
     "  # Write measurement text files into a directory\n"
     "  rebrew build layout-map --output output/layout/\n\n"
-    "  rebrew build layout-map --target win16 --json  # Machine-readable output\n"
+    "  rebrew build layout-map --target win16 --json\n"
 )
 
 
@@ -478,9 +478,9 @@ def _print_summary(manifest: Manifest) -> None:
         f"({manifest['format']}/{manifest['arch']}) "
         f"{len(manifest['sections'])} sections, {manifest['functions']} functions"
     )
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("section", justify="left")
-    for col in ("va", "vsize", "raw", "chars"):
+    table = TerminalTable()
+    table.add_column("Section", justify="left")
+    for col in ("VA", "Virtual size", "Raw size", "Characteristics"):
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(

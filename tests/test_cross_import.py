@@ -4327,5 +4327,5 @@ class TestSameVaPreviewChunkSeams:
                 cast("Any", cfg_src), cast("Any", cfg_dst), [0x401000]
             )
             assert rows[0]["verdict"] == "differ"
-            assert rows[0]["message"] == f"{want}/{size} byte(s) differ at the same VA"
+            assert rows[0]["message"] == f"{want} of {size} bytes differ at the same VA"
             assert rows[0]["message"] != f"{want - 1}/{size} byte(s) differ at the same VA"

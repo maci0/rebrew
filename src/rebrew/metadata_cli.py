@@ -18,7 +18,7 @@ from rebrew.cli import (
 )
 from rebrew.verify.checkpoint import VERIFY_TIMEOUT_SECONDS
 lazy from rebrew.metadata_transfer import migrate_metadata
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import counted, untrusted_ident
 
 app = typer.Typer(
     help="Manage metadata storage and preview backend transfers.",
@@ -216,7 +216,7 @@ def backup_cmd(
         if not json_output and dest_dir.is_relative_to(Path(cfg.root).resolve()):
             console.print(
                 f"[yellow]warning: backup destination {dest_dir} is inside the project tree; "
-                "it shares the tree's failure domain — copy the bundle off-tree "
+                "it shares the tree's failure domain: copy the bundle off-tree "
                 "for a real backup[/yellow]"
             )
         backend = getattr(cfg, "metadata_backend", "toml")
@@ -238,7 +238,7 @@ def backup_cmd(
         # disk-full, not a missed-schedule signal anyone is watching.
         console.print(
             "[yellow]warning: no --keep given; backup generations in "
-            f"{dest_dir} accumulate without bound — pass --keep N to retain "
+            f"{dest_dir} accumulate without bound; pass --keep N to retain "
             "only the newest N[/yellow]"
         )
     if json_output:
@@ -247,9 +247,9 @@ def backup_cmd(
             report["pruned"] = [str(path) for path in pruned]
         json_print(report)
     else:
-        console.print(f"[green]backed up metadata to {dest}[/green]")
+        console.print(f"backed up metadata to {dest}")
         if pruned:
-            console.print(f"pruned {len(pruned)} older backup generation(s)")
+            console.print(f"pruned {counted(len(pruned), 'older backup generation')}")
 
 
 @app.command(
@@ -286,11 +286,11 @@ def verify_backup_cmd(
         detail = (
             f"{report['documents']} documents"
             if report["backend"] == "sqlite"
-            else f"{report['stores']} store(s)"
+            else f"{counted(report['stores'], 'store')}"
         )
         console.print(
-            f"[green]verified {report['backend']} backup: {report['files']} file(s), "
-            f"{detail}; restorable[/green]"
+            f"verified {report['backend']} backup: {counted(report['files'], 'file')}, "
+            f"{detail}; restorable"
         )
 
 
@@ -326,7 +326,7 @@ def restore_cmd(
     if json_output:
         json_print({"ok": True, "file": dest, "action": "restore"})
     else:
-        console.print(f"[green]restored metadata to {dest}[/green]")
+        console.print(f"restored metadata to {dest}")
 
 
 def main_entry() -> None:

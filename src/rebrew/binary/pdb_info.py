@@ -128,9 +128,7 @@ def inspect_pdb(
                 f"/ backend {untrusted_ident(info.backend)}"
             )
         if info.flags:
-            console.print(
-                f"  flags: [green]{untrusted_ident(' '.join(info.flags))}[/green] (candidate CFLAGS)"
-            )
+            console.print(f"  flags: {untrusted_ident(' '.join(info.flags))} (candidate CFLAGS)")
         console.print(f"  functions: {len(info.functions)}")
         for fn in info.functions[:10]:
             console.print(f"    - {untrusted_ident(fn['name'])}")
@@ -145,7 +143,7 @@ def inspect_pdb(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pdb show original/game.exe --json\n\n"
-        "Reads the binary and its sibling PDB to report compiler and function evidence."
+        "The PDB must be beside the binary."
     ),
 )
 def show(
@@ -164,7 +162,7 @@ def show(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pdb import-cflags original/game.exe --dry-run --json\n\n"
-        "Preview candidate flags before writing [compiler].cflags in rebrew-project.toml."
+        "The flags go to [compiler].cflags."
     ),
 )
 def import_cflags(
@@ -175,7 +173,7 @@ def import_cflags(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Import candidate command-line flags from PDB evidence."""
+    """Write the compiler flags found in the PDB to rebrew-project.toml."""
     inspect_pdb(binary=binary, dry_run=dry_run, json_output=json_output, write_cflags=True)
 
 

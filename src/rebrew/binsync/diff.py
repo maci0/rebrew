@@ -45,12 +45,10 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew binsync diff ./binsync_state  # Show divergences\n\n"
-        "  rebrew binsync diff ./state --json  # Machine-readable report\n\n"
+        "  rebrew binsync diff ./binsync_state\n\n"
+        "  rebrew binsync diff ./state --json\n\n"
         "  rebrew binsync diff ./state --module SERVER  # One module only\n\n"
-        "[dim]Read-only: never writes. Exits 1 when any divergence exists (CI-friendly). "
-        "Compares functions and globals with the selection rules of rebrew binsync "
-        "import --dry-run; types and comments are previewed there.[/dim]"
+        "[dim]Exits 1 when anything differs. Compares functions and globals with the selection rules of rebrew binsync import --dry-run; types and comments are previewed there.[/dim]"
     ),
 )
 
@@ -62,7 +60,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Show where rebrew and a BinSync state diverge (read-only, no writes)."""
+    """Show where rebrew and a BinSync state differ."""
     try:
         require_declib()
     except DeclibUnavailable as exc:
@@ -225,11 +223,11 @@ def main(
         console.print("[yellow]Sync requires resolution; see --json health.items.[/yellow]")
         raise typer.Exit(code=EXIT_MISMATCH)
     if not divergences:
-        console.print("[green]No divergences — rebrew and BinSync are in sync.[/green]")
+        console.print("No divergences: rebrew and BinSync are in sync.")
         return
 
-    table = TerminalTable(title=f"BinSync divergences ({len(divergences)})", show_lines=False)
-    table.add_column("VA", style="cyan", no_wrap=True)
+    table = TerminalTable(title=f"BinSync divergences ({len(divergences)})")
+    table.add_column("VA", no_wrap=True)
     table.add_column("Field")
     table.add_column("Local", overflow="fold")
     table.add_column("BinSync", style="bold", overflow="fold")

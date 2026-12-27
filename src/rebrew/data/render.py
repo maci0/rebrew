@@ -9,16 +9,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-lazy from rich.console import Console, Group
-lazy from rich.panel import Panel
-lazy from rich.syntax import Syntax
+lazy from rich.console import Console
 lazy from rich.text import Text
 
-lazy from rebrew.present import bar_plain, count_column, ratio_bar
+lazy from rebrew.present import count_column, ratio_bar
 lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
+    agree,
+    byte_size,
     clamped_nonneg_int,
+    counted,
     floor_pct,
     merged_span_bytes,
     try_parse_int,
@@ -39,22 +40,18 @@ def render_dispatch(console: Console, tables: list[DispatchTable]) -> None:
     total_entries = sum(t.num_entries for t in tables)
     total_resolved = sum(t.resolved for t in tables)
     coverage_str = f"({floor_pct(total_resolved, total_entries, 0):.0f}%)" if total_entries else ""
-    summary_body = (
-        f"[bold]{len(tables)}[/] dispatch tables, "
-        f"[bold]{total_entries}[/] total entries, "
-        f"[bold]{total_resolved}[/] resolved {coverage_str}"
+    console.print(
+        f"[bold]{counted(len(tables), 'dispatch table')}[/], "
+        f"{total_resolved} of {counted(total_entries, 'entry')} resolved {coverage_str}".rstrip()
     )
     if total_entries:
-        summary_body += "\n" + bar_plain(total_resolved, total_entries)
-    console.print(Panel(summary_body, title="Dispatch Tables"))
+        console.print(ratio_bar(total_resolved, total_entries))
+    console.print()
 
     for tbl in tables:
         t = TerminalTable(
-            title=(
-                f"0x{tbl.va:08x} ({untrusted_text(tbl.section)}) — {tbl.num_entries} entries, "
-                f"{floor_pct(tbl.resolved, tbl.num_entries, 0):.0f}% resolved"
-            ),
-            show_lines=False,
+            title=f"0x{tbl.va:08x} ({untrusted_text(tbl.section)}): {counted(tbl.num_entries, 'entry')}, "
+            f"{floor_pct(tbl.resolved, tbl.num_entries, 0):.0f}% resolved"
         )
         t.add_column("#", style="dim", width=4)
         t.add_column("Target VA", width=12)
@@ -64,11 +61,11 @@ def render_dispatch(console: Console, tables: list[DispatchTable]) -> None:
         for idx, entry in enumerate(tbl.entries):
             status_color = STATUS_COLORS.get(entry.status, "dim")
 
-            name_str = untrusted_text(entry.name) if entry.name else "[dim]???[/]"
+            name_str = untrusted_text(entry.name) if entry.name else "[dim]unknown[/]"
             status_str = (
                 f"[{status_color}]{untrusted_text(entry.status)}[/{status_color}]"
                 if entry.status
-                else "[dim]—[/]"
+                else "[dim]-[/]"
             )
 
             t.add_row(
@@ -88,21 +85,18 @@ def render_bss(console: Console, report: BssReport) -> None:
         return
 
     console.print(
-        Panel(
-            f"BSS at [bold]0x{report.bss_va:08x}[/], size [bold]{report.bss_size:,}[/] bytes\n"
-            f"Known globals: [bold]{len(report.known_entries)}[/], "
-            f"coverage: [bold]{report.coverage_pct:.1f}%[/] of .bss "
-            f"({report.coverage_bytes:,}B of {report.bss_size:,}B)\n"
-            f"{bar_plain(report.coverage_bytes, report.bss_size)}\n"
-            f"Gaps detected: [bold]{('[red]' + str(len(report.gaps)) + '[/red]') if report.gaps else '[green]0[/green]'}[/]",
-            title="[bold]BSS Layout Verification[/]",
-            border_style="blue",
-        )
+        f"[bold].bss at 0x{report.bss_va:08x}[/]  "
+        f"{counted(len(report.known_entries), 'known global')} "
+        f"{agree(len(report.known_entries), 'fills', 'fill')} "
+        f"{byte_size(report.coverage_bytes)} of {byte_size(report.bss_size)} "
+        f"({report.coverage_pct:.1f}%)"
     )
+    console.print(ratio_bar(report.coverage_bytes, report.bss_size))
+    console.print()
 
     if report.known_entries:
-        tbl = TerminalTable(show_header=True, header_style="bold", border_style="dim")
-        tbl.add_column("VA", style="cyan", no_wrap=True)
+        tbl = TerminalTable()
+        tbl.add_column("VA", no_wrap=True)
         tbl.add_column("Name")
         tbl.add_column("Size", justify="right")
         tbl.add_column("Source", style="dim")
@@ -111,32 +105,27 @@ def render_bss(console: Console, report: BssReport) -> None:
             tbl.add_row(
                 f"0x{entry.va:08x}",
                 untrusted_text(entry.name),
-                f"{entry.size_hint}B",
+                f"{byte_size(entry.size_hint)}",
                 untrusted_text(entry.source_file),
             )
         console.print(tbl)
         console.print()
 
     if report.gaps:
-        gap_tbl = TerminalTable(
-            title="[bold red]BSS Gaps (potential missing globals)[/]",
-            show_header=True,
-            header_style="bold",
-            border_style="red",
-        )
-        gap_tbl.add_column("Offset", style="cyan", no_wrap=True)
+        gap_tbl = TerminalTable(title="BSS gaps (possible missing globals)")
+        gap_tbl.add_column("Offset", no_wrap=True)
         gap_tbl.add_column("Size", justify="right")
         gap_tbl.add_column("Between")
 
         for gap in report.gaps:
             gap_tbl.add_row(
                 f"0x{gap.offset:08x}",
-                f"{gap.size}B",
+                f"{byte_size(gap.size)}",
                 f"{untrusted_text(gap.before)} → {untrusted_text(gap.after)}",
             )
         console.print(gap_tbl)
     else:
-        console.print("  [green]No gaps detected in BSS layout[/]")
+        console.print("No gaps between the known globals.")
 
 
 # ---------------------------------------------------------------------------
@@ -183,8 +172,8 @@ def render_globals(
         paged = paged[:limit]
     print_truncated_if(page_truncated(total, offset, len(paged)), len(paged), total, offset, limit)
 
-    tbl = TerminalTable(show_header=True, header_style="bold", border_style="dim")
-    tbl.add_column("VA", style="cyan", no_wrap=True)
+    tbl = TerminalTable(title="Type conflicts" if conflicts_only else "Globals")
+    tbl.add_column("VA", no_wrap=True)
     tbl.add_column("Name")
     tbl.add_column("Type")
     tbl.add_column("Section", style="dim")
@@ -196,16 +185,14 @@ def render_globals(
         shown = ", ".join(untrusted_text(name) for name in names[:3])
         if len(names) > 3:
             shown += f" (+{len(names) - 3})"
-        return shown or "—"
+        return shown or "-"
 
     for entry in paged:
-        va_str = f"0x{entry.va:08x}" if entry.has_address else "—"
+        va_str = f"0x{entry.va:08x}" if entry.has_address else "-"
         type_literal = untrusted_literal(entry.type_str)
-        type_cell = Syntax(type_literal, "c", theme="ansi_dark").highlight(type_literal)
-        type_cell.rstrip()
-        type_cell.no_wrap = False
+        type_cell = Text(type_literal)
         if entry.conflict:
-            type_cell.append(" ! CONFLICT", style="bold red")
+            type_cell.append(" conflict", style="bold red")
         owners = (
             entry.defined_in
             + entry.generated_owners
@@ -216,7 +203,7 @@ def render_globals(
             va_str,
             untrusted_text(entry.name),
             type_cell,
-            untrusted_text(entry.section) if entry.section else "—",
+            untrusted_text(entry.section) if entry.section else "-",
             paths(owners)
             if owners
             else (
@@ -226,19 +213,18 @@ def render_globals(
                 if entry.storage_kind == "literal"
                 else f"view of {untrusted_text(entry.backing)}"
                 if entry.backing
-                else "—"
+                else "-"
             ),
             paths(entry.referenced_in),
             paths(entry.declared_in),
             style=style,
         )
 
-    title = "[bold]Type Conflicts[/]" if conflicts_only else "[bold]Global Data Inventory[/]"
-    console.print(Panel(tbl, title=title, border_style="blue"))
+    console.print(tbl)
     console.print(
         "[dim]Owner is a source definition or library:object with link-map evidence. "
         "Views identify their backing allocation; layout spans have no separate owner. "
-        "Import pointers are linker-owned. — means none established. "
+        "Import pointers are linker-owned. An empty owner means none is established. "
         "Users are syntactic references; declarations alone "
         "are not users.[/]"
     )
@@ -468,55 +454,38 @@ def render_summary(console: Console, scan: ScanResult, sections: dict[str, dict[
     """Print section-level summary."""
     rows = section_summary(scan, sections)
 
-    tbl = TerminalTable(
-        show_header=True,
-        header_style="bold",
-        box=None,
-        padding=(0, 1),
-        pad_edge=False,
-        expand=False,
-    )
+    tbl = TerminalTable(title="Data sections")
     tbl.add_column("Section", no_wrap=True)
     count_column(tbl, "Globals", width=8)
     count_column(tbl, "Annotated", width=10)
     count_column(tbl, "Bytes", width=28)
-    count_column(tbl, "Annotated %", width=12)
+    count_column(tbl, "Share", width=12)
+    tbl.add_column("Of the section", no_wrap=True)
 
-    bars: list[Text] = []
     for row in rows:
         sec_name = row["name"]
         # Same clamp as section_summary: a hand-built or stale negative
         # section_size must not print "-NB" or feed ratio_bar a back-facing whole.
         size = clamped_nonneg_int(row.get("section_size", 0))
-        size_str = f"{size:,}B" if size else "—"
-        coverage_str = f"{row['coverage_pct']}%" if size else "—"
+        size_str = f"{byte_size(size)}" if size else "-"
+        coverage_str = f"{row['coverage_pct']}%" if size else "-"
         tbl.add_row(
             sec_name,
             str(row["globals"]),
             str(row["annotated"]),
-            f"{row['annotated_bytes']:,}B / {size_str}",
+            f"{byte_size(row['annotated_bytes'])} / {size_str}",
             coverage_str,
-        )
-        if size:
             # Each section is its own whole, so the bar is that section's ratio.
-            label = Text()
-            label.append(f"{sec_name}  {coverage_str} of section", style="dim")
-            bars.append(label)
-            bars.append(ratio_bar(row["annotated_bytes"], size))
+            ratio_bar(row["annotated_bytes"], size, 20) if size else "",
+        )
 
     annotated = sum(1 for g in scan.globals.values() if g.annotated)
     total = len(scan.globals)
     conflicts = len(scan.type_conflicts)
 
-    subtitle = f"{total} globals ({annotated} annotated, {total - annotated} extern-only)"
+    summary = f"{counted(total, 'global')} ({annotated} annotated, {total - annotated} extern-only)"
     if conflicts:
-        subtitle += f" — [red]{conflicts} type conflicts[/]"
+        summary += f"; [red]{counted(conflicts, 'type conflict')}[/]"
 
-    console.print(
-        Panel(
-            Group(tbl, *bars),
-            title="[bold]Data Section Summary[/]",
-            subtitle=subtitle,
-            border_style="green",
-        )
-    )
+    console.print(tbl)
+    console.print(f"\n{summary}")

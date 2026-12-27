@@ -74,7 +74,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.formats.binary_loader import lief, load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
-lazy from rebrew.utils import atomic_write_bytes, file_bytes_equal
+lazy from rebrew.utils import atomic_write_bytes, counted, file_bytes_equal
 lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
@@ -294,7 +294,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             if _only_b or _only_r:
                 _entry_diff[_d] = (f"built-only={_only_b}", f"ref-only={_only_r}")
         raise ValueError(
-            f"import sets differ — refusing to copy bookkeeping (entries={_entry_diff})"
+            f"import sets differ, refusing to copy bookkeeping (entries={_entry_diff})"
         )
 
     def data_dir(pe: lief.PE.Binary, kind: lief.PE.DataDirectory.TYPES) -> tuple[int, int]:
@@ -386,19 +386,19 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             # message still said "check the debug directory".
             raise ValueError(
                 "built .rdata prefix size does not match the reference: built "
-                f"{prefix_hi - prefix_lo} byte(s) between the IAT "
+                f"{counted(prefix_hi - prefix_lo, 'byte')} between the IAT "
                 f"({iat_rva:#x}, size {iat_size:#x}) and the import directory "
                 f"({imp_rva:#x}); the reference has {len(meta.prefix)}. "
                 "Exactly 0x1c short means the /debug directory is present -- "
                 "/debug adds a 0x1c-byte entry that shifts the import "
-                "directory.  Any other value means the built .rdata is itself a "
+                "directory. Any other value means the built .rdata is itself a "
                 "different length: compare its VirtualSize against the "
                 "reference's and find what added or dropped those bytes."
             )
         if memoryview(built)[prefix_lo:prefix_hi] != meta.prefix:
             raise ValueError(
                 "built .rdata prefix between the IAT and the import directory "
-                "does not match the reference — refusing to copy the import "
+                "does not match the reference, refusing to copy the import "
                 "bookkeeping (check the debug directory: builds with /debug "
                 "carry an extra 0x1c-byte directory that shifts everything)"
             )
@@ -863,7 +863,7 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     text_b = _built_section(info_b, ".text")
     text_m = _meta_section(meta, ".text")
     raise ValueError(
-        "built .text is not position-aligned with the reference — "
+        "built .text is not position-aligned with the reference; "
         f"only {ok}/{total} layout-map entries validate ({coverage_pct:.1f}%, "
         f"minimum {minimum_pct:.0f}%). "
         f".text VirtualSize built 0x{text_b.size:x} vs reference 0x{text_m.vs:x}. "
@@ -1041,7 +1041,7 @@ def main(
         if not layout.exists() or not layout.is_dir():
             error_exit(
                 f"layout package not found: {layout} (expected layout/<target>/ "
-                "with header.hex, data.hex, ... — run 'rebrew build layout')",
+                "with header.hex, data.hex, ...; run 'rebrew build layout')",
                 json_mode=json_output,
                 code=EXIT_ERROR,
             )
@@ -1060,14 +1060,14 @@ def main(
         # empty iterable as "all fixers", so without this the user asking for no
         # fixer would get every fixer run.
         error_exit(
-            f"no fixer selected — choose from {_FIX_CHOICES}",
+            f"no fixer selected; choose from {_FIX_CHOICES}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
     unknown = [f for f in fixers if f != "all" and f not in FIXERS]
     if unknown:
         error_exit(
-            f"unknown fixer(s): {unknown} — choose from {_FIX_CHOICES}",
+            f"unknown fixers: {unknown}; choose from {_FIX_CHOICES}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
@@ -1123,7 +1123,7 @@ def main(
             console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
             continue
         console.print(
-            f"[green]{report.name}:[/] {'changed' if report.changed else 'no change'}{detail}"
+            f"[bold]{report.name}:[/bold] {'changed' if report.changed else 'no change'}{detail}"
         )
         for msg in report.messages:
             console.print(f"  {msg}")

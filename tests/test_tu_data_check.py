@@ -113,8 +113,8 @@ class TestCheckTuData:
         assert result.exit_code == 1
         output = " ".join(result.output.replace("│", " ").split())
         assert "TU boundary before _g_next at 0x10003018" in output
-        assert "1 trailing named string(s)" in result.output
-        assert "checked 4 object section(s), 3 flagged" in result.output
+        assert "1 trailing named string" in result.output
+        assert "checked 4 object sections, 3 flagged" in result.output
 
     def test_clean_map_exits_zero(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         root = _project(tmp_path)

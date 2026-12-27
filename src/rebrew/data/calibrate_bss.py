@@ -106,7 +106,7 @@ def find_link_cmd(
     hits = sorted((root / "build/CMakeFiles").glob("*/link.txt"))
     if not hits:
         error_exit(
-            "no build/CMakeFiles/*/link.txt found — build the project first",
+            "no build/CMakeFiles/*/link.txt found; build the project first",
             json_mode=json_mode,
         )
     link_txt = hits[0]
@@ -233,7 +233,7 @@ def main(
             )
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
+                f"[bold]dry-run:[/bold] would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
                 f"to .data VS=0x{target_vs_int:x}"
             )
         return
@@ -290,7 +290,7 @@ def main(
             new_tail = int(m.group(1), 16) + delta
             if new_tail <= 0:
                 error_exit(
-                    f"tail would go non-positive ({new_tail:#x}) — manual fix needed",
+                    f"tail would go non-positive ({new_tail:#x}); manual fix needed",
                     json_mode=json_output,
                 )
             atomic_write_text(

@@ -390,7 +390,7 @@ class TestCatalogCliSummary:
         assert "RELOC: 1" in result.output
         assert "NEAR_MATCHING: 1" in result.output
         assert "STUB: 1" in result.output
-        assert "Byte-matched: 2/4 functions" in result.output
+        assert "Matched: 2/4 functions" in result.output
         assert "Inventory functions: 4, IAT thunks: 1" in result.output
 
     def test_summary_over_one_inventory_reports_one_source(
@@ -505,7 +505,7 @@ class TestRunCatalog:
         payload = run_catalog(cfg, summary=True)
 
         err = capsys.readouterr().err
-        assert "Byte-matched: 1/1 functions" in err
+        assert "Matched: 1/1 functions" in err
         assert "Library identified: 1" in err
         assert "Identified spans:" in err
         assert "Coverage:" not in err

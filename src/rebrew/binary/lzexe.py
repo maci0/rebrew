@@ -30,8 +30,8 @@ app = typer.Typer(
         "  rebrew binary unpack-lzexe packed.exe  # Unpack to packed.exe.unpacked.exe\n\n"
         "  # Write to a specific path\n"
         "  rebrew binary unpack-lzexe packed.exe --output original.exe\n\n"
-        "  rebrew binary unpack-lzexe packed.exe --json  # Machine-readable result\n\n"
-        "[dim]LZEXE (Fabrice Bellard, 1989-91) compressed many DOS games; the format is documented only by its own decompressor stub.  Detection matches the stub byte-for-byte, so merely patching the 'LZ91' magic does not fool it.[/dim]"
+        "  rebrew binary unpack-lzexe packed.exe --json\n\n"
+        "A file counts as LZEXE when its decompressor stub matches byte for byte."
     ),
 )
 
@@ -73,10 +73,7 @@ def main(
     if json_output:
         json_print(result)
     else:
-        console.print(
-            f"[green]unpacked[/green] LZEXE 0.{version}: [bold]{out}[/bold] "
-            f"({result['size']} bytes)"
-        )
+        console.print(f"unpacked LZEXE 0.{version}: [bold]{out}[/bold] ({result['size']} bytes)")
 
 
 def main_entry() -> None:

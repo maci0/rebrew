@@ -536,7 +536,7 @@ class TestCompileSource:
         assert "retrying in 0.25s" in lines[0] and "retrying in 0.50s" in lines[1]
         # The exhausted run closes with its own record; otherwise a run that
         # gave up looks like one still waiting for the announced retry.
-        assert "gave up after 3 attempt(s)" in lines[2]
+        assert "gave up after 3 attempts" in lines[2]
         assert "http 502" in lines[2]
 
     def test_a_terminal_failure_is_logged_without_any_retry(
@@ -559,7 +559,7 @@ class TestCompileSource:
             compile_source("http://svc/", "msvc-6.0", "int f(void){}", ["/c"])
         lines = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
         assert len(lines) == 1
-        assert "gave up after 1 attempt(s)" in lines[0]
+        assert "gave up after 1 attempt" in lines[0]
         assert "http://svc" in lines[0]
         assert "http 500" in lines[0]
 
@@ -960,15 +960,17 @@ class TestRecompileUrl:
             monkeypatch.setenv("REBREW_RECOMPILE_URL", url)
             cfg.recompile_url = "http://cfg"
             label = "REBREW_RECOMPILE_URL"
-        with pytest.raises(ValueError, match=rf"{label} must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=rf"{label} must be an http or https URL"):
             recompile_url(cfg)
 
     def test_invalid_url_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
-        with pytest.raises(ValueError, match=r"compiler\.recompile_url must be an http\(s\) URL"):
+        with pytest.raises(
+            ValueError, match=r"compiler\.recompile_url must be an http or https URL"
+        ):
             recompile_url(SimpleNamespace(recompile_url="not-a-url"))
         monkeypatch.setenv("REBREW_RECOMPILE_URL", "ftp://evil")
-        with pytest.raises(ValueError, match=r"REBREW_RECOMPILE_URL must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=r"REBREW_RECOMPILE_URL must be an http or https URL"):
             recompile_url(SimpleNamespace(recompile_url="http://cfg"))
 
 

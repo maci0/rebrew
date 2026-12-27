@@ -38,7 +38,7 @@ lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.metadata.bindings import read_function_fields, read_source_bindings
-lazy from rebrew.utils import TerminalTable, try_parse_int, untrusted_ident
+lazy from rebrew.utils import TerminalTable, counted, try_parse_int, untrusted_ident
 
 # Module-form registration (empty ``attr`` in app/builtins.py) resolves BOTH a
 # ``main`` callable and a module-level ``app``. A module exposing only ``main``
@@ -52,7 +52,7 @@ app = typer.Typer(
         "  rebrew diagnose drift src/f.c  # VA and size from metadata\n\n"
         "  # Explicit geometry\n"
         "  rebrew diagnose drift --va 0x401000 --size 512 src/f.c\n\n"
-        "  rebrew diagnose drift --json src/f.c  # Machine-readable windows\n\n"
+        "  rebrew diagnose drift --json src/f.c\n\n"
         "Compares same-length branch encodings at the same offset. Different targets indicate where the layout drifted."
     ),
 )
@@ -61,19 +61,19 @@ app = typer.Typer(
 def _emit_text(windows: list[DriftWindow], derived: list[DerivedRegion]) -> None:
     if not windows:
         console.print(
-            "[yellow]no aligned branch pairs with differing targets[/yellow] — "
+            "[yellow]no aligned branch pairs with differing targets[/yellow]; "
             "every same-sized branch agrees on its target, so this function has "
             "no drift this method can measure."
         )
         return
 
-    table = TerminalTable(title=f"{len(windows)} branch pair(s) measuring drift")
-    table.add_column("at", justify="right")
-    table.add_column("ref →", justify="right")
-    table.add_column("ours →", justify="right")
-    table.add_column("drift", justify="right")
-    table.add_column("span")
-    table.add_column("width", justify="right")
+    table = TerminalTable(title=f"{counted(len(windows), 'branch pair')} measuring drift")
+    table.add_column("At", justify="right")
+    table.add_column("Reference →", justify="right")
+    table.add_column("Built →", justify="right")
+    table.add_column("Drift", justify="right")
+    table.add_column("Span")
+    table.add_column("Width", justify="right")
     for w in windows:
         table.add_row(
             f"+{w.jump:#06x}",

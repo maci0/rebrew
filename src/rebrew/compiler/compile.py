@@ -221,6 +221,7 @@ lazy from rebrew.source.discovery import contained_path, is_folded_suffix, sourc
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     atomic_write_bytes,
+    byte_size,
     file_bytes_equal,
     fold_ident,
     interruptible_pool,
@@ -4317,7 +4318,7 @@ def _extract_and_compare(
         result = classify_compare_result(
             False,
             (
-                f"SIZE_MISMATCH: Size {orig_obj_len}B vs {orig_tgt_len}B "
+                f"SIZE_MISMATCH: Size {byte_size(orig_obj_len)} vs {byte_size(orig_tgt_len)} "
                 f"({_total - _match_count} byte diffs in common prefix) - "
                 f"run 'rebrew diff {va_hint}' to see the byte differences"
             ),

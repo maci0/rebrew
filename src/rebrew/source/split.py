@@ -77,6 +77,8 @@ lazy from rebrew.source.paths import rebase_includes
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    counted,
+    plural,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -317,7 +319,7 @@ def _split_definitions(
                 )
             if not 1 <= occurrence <= len(found):
                 error_exit(
-                    f"--occurrence {occurrence} is outside the {len(found)} definition(s) "
+                    f"--occurrence {occurrence} is outside the {counted(len(found), 'definition')} "
                     f"for VA 0x{target_va:08x} in {source_path.name}",
                     json_mode=json_output,
                     kind="usage",
@@ -452,7 +454,7 @@ def _split_definitions(
     if conflicts:
         error_exit(
             f"Output file already exists: {conflicts[0]} "
-            f"({len(conflicts)} conflict(s) total, nothing was written; "
+            f"({counted(len(conflicts), 'conflict')} total, nothing was written; "
             "re-run with --force to overwrite)",
             json_mode=json_output,
             kind="usage",
@@ -527,7 +529,7 @@ def _split_definitions(
                 hint="Pass --force to skip the prompt.",
             )
         confirm_abort(
-            f"Split will remove {len(selected)} function(s) from {source_path.name}. Continue?"
+            f"Split will remove {counted(len(selected), 'function')} from {source_path.name}. Continue?"
         )
 
     if not dry_run:
@@ -559,7 +561,7 @@ def _split_definitions(
                 if locked_conflicts:
                     error_exit(
                         f"Output file already exists: {locked_conflicts[0]} "
-                        f"({len(locked_conflicts)} conflict(s) total, nothing was written; "
+                        f"({counted(len(locked_conflicts), 'conflict')} total, nothing was written; "
                         "re-run with --force to overwrite)",
                         json_mode=json_output,
                         kind="usage",
@@ -683,12 +685,10 @@ def _split_definitions(
 
     action = "Would split" if dry_run else "Split"
     console.print(
-        f"[bold green]{action}[/] [bold]{len(rendered)}[/] function(s) from {source_path.name}"
+        f"[bold]{action}[/bold] [bold]{len(rendered):,}[/] {plural(len(rendered), 'function')} from {source_path.name}"
     )
     for item in files_json:
-        console.print(
-            f"  {item['output']} ← [cyan]{item['va']}[/] {untrusted_ident(item['symbol'])}"
-        )
+        console.print(f"  {item['output']} ← {item['va']} {untrusted_ident(item['symbol'])}")
 
 
 def _already_split_va(
@@ -920,7 +920,7 @@ def main(
                 )
             else:
                 console.print(
-                    f"[green]Already split[/] {len(files)} function(s) "
+                    f"Already split {counted(len(files), 'function')} "
                     f"from {source_path.name} (no changes)"
                 )
             return
@@ -948,8 +948,7 @@ def main(
             )
         else:
             console.print(
-                f"[green]Already split[/] {symbol} "
-                f"from {source_path.name} → {out_path.name} (no changes)"
+                f"Already split {symbol} from {source_path.name} → {out_path.name} (no changes)"
             )
         return
     if not source_path.is_file():
@@ -960,7 +959,7 @@ def main(
     # documented), so the explicit-file check must too.
     if fold_suffix(source_path.suffix) not in {fold_suffix(e) for e in expected_exts}:
         error_exit(
-            f"Source must match configured extension(s) '{','.join(sorted(expected_exts))}': {source_path.name}",
+            f"Source must match configured extensions '{','.join(sorted(expected_exts))}': {source_path.name}",
             json_mode=json_output,
             kind="usage",
         )

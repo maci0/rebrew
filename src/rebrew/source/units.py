@@ -38,7 +38,7 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import counted, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -339,8 +339,8 @@ def main(
                 markup=False,
             )
     console.print(
-        f"{len(result['conflicts'])} path conflict(s); {len(result['refused'])} unbounded function(s); "
-        f"{len(result['unattributed_references'])} reference(s) without a confirmed function owner"
+        f"{counted(len(result['conflicts']), 'path conflict')}; {counted(len(result['refused']), 'unbounded function')}; "
+        f"{counted(len(result['unattributed_references']), 'reference')} without a confirmed function owner"
     )
 
 

@@ -276,7 +276,7 @@ def require_toolchains_repo() -> Path:
     repo = toolchains_repo()
     if not repo.is_dir():
         raise ToolchainError(
-            f"recompile-toolchains checkout not found at {repo} — the docker "
+            f"recompile-toolchains checkout not found at {repo}; the docker "
             f"build source lives there now (clone {TOOLCHAINS_REPO_URL} "
             "into ../recompile-toolchains, or set REBREW_TOOLCHAINS_DIR=<path>)",
             kind="missing",
@@ -320,7 +320,7 @@ def require_toolchains_repo() -> Path:
         if not pinned or pinned != head:
             raise ToolchainError(
                 f"recompile-toolchains checkout at {repo} is not at release v{TOOLCHAINS_RELEASE} "
-                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}) — "
+                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}): "
                 f"check out {tag} (git -C {repo} checkout {tag}) or point "
                 "REBREW_TOOLCHAINS_DIR at a checkout of it",
                 kind="validation",
@@ -347,7 +347,7 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
     unknown = set(table) - known
     if unknown:
         raise RegistryError(
-            f"bad toolchain {name!r} in {source}: unknown field(s) {sorted(unknown)}",
+            f"bad toolchain {name!r} in {source}: unknown fields {sorted(unknown)}",
             group="rebrew.toolchains",
             name=name,
             origin=source,
@@ -1896,7 +1896,7 @@ def _resolve_binary(spec: ToolchainSpec, *, project_root: str | Path | None = No
         return str(hit)
     # No vendored hit: fail closed.  Do not fall back to PATH.
     raise ToolchainError(
-        f"toolchain {spec.name!r}: no native binary ({spec.binary}) found — "
+        f"toolchain {spec.name!r}: no native binary ({spec.binary}) found; "
         "run `rebrew toolchain vendor <name>` into the recompile-toolchains "
         "checkout",
         kind="missing",
@@ -2867,7 +2867,7 @@ def run_toolchain(
         return _run_native_compiler(run)
 
     raise ToolchainError(
-        f"toolchain {spec.name!r} ({spec.runtime}) has no docker image — every "
+        f"toolchain {spec.name!r} ({spec.runtime}) has no docker image; every "
         "Windows/DOS toolchain runs only through its docker image; "
         f"run `rebrew toolchain build {spec.name}`",
         kind="missing",
@@ -2947,7 +2947,7 @@ def pull_toolchain(
             raise ToolchainError(str(exc), kind="invocation", name=name) from exc
     if not docker_available():
         raise ToolchainError(
-            "docker is not available — cannot pull images",
+            "docker is not available; cannot pull images",
             kind="docker",
             name=name,
             retryable=True,
@@ -2978,9 +2978,9 @@ def pull_toolchain(
             ) from exc
         if r.returncode != 0:
             raise ToolchainError(
-                f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}.  "
+                f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}. "
                 f"rebrew images are BUILT from pinned sources, not pushed to a "
-                f"registry — run `rebrew toolchain build {name}` instead",
+                f"registry; run `rebrew toolchain build {name}` instead",
                 kind="invocation",
                 name=name,
                 retryable=True,

@@ -50,7 +50,7 @@ lazy from rebrew.formats.binary_loader import decode_binary_name, lief
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.formats.omf16 import Omf16Error, is_omf16, omf_imports, omf_symbols
 lazy from rebrew.library.gen_flirt_pat import parse_coff_aliases
-lazy from rebrew.utils import container_runtime, fold_ident, try_parse_int
+lazy from rebrew.utils import container_runtime, counted, fold_ident, try_parse_int
 
 # IMAGE_FILE_HEADER is 20 bytes; a short import header starts with Sig1=0, Sig2=0xFFFF.
 _IMPORT_SIGNATURE = b"\x00\x00\xff\xff"
@@ -79,8 +79,9 @@ _EPILOG = (
 
 app = typer.Typer(
     help=(
-        "List OMF modules or COFF archive members: sections (size, alignment, COMDAT), defined, "
-        "COMMON, and undefined symbols, and short import members."
+        "List the members of a library archive with their sections, symbols and imports.\n\n"
+        "Reads OMF and COFF archives. Sections show size, alignment and COMDAT; symbols are "
+        "defined, COMMON or undefined."
     ),
     rich_markup_mode="rich",
     epilog=_EPILOG,
@@ -438,7 +439,7 @@ def main(
         extra: dict[str, Any],
         members: Any,
         render: Any,
-        summary: str | None,
+        summary: tuple[str, str] | None,
     ) -> None:
         paged, total, truncated = _page(items)
         if json_output:
@@ -458,7 +459,7 @@ def main(
         for item in paged:
             render(item)
         if summary is not None:
-            _say(summary.format(total=total))
+            _say(f"{counted(total, summary[0])} {summary[1]}")
 
     def _ref_members(paged: list[Any]) -> Any:
         return (
@@ -481,7 +482,7 @@ def main(
             extra={"refs": refs},
             members=_ref_members,
             render=_say,
-            summary="{total} member(s) reference " + refs,
+            summary=("member", f"reference {refs}"),
         )
         return
 
@@ -494,7 +495,7 @@ def main(
             extra={"defines": defines},
             members=_row_members,
             render=lambda hit: _say(f"{hit['member']}  {hit['how']}"),
-            summary="{total} definition(s) of " + defines,
+            summary=("definition", f"of {defines}"),
         )
         return
 

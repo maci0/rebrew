@@ -14,6 +14,7 @@ lazy from collections.abc import Iterator
 
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.ne_loader import segment_file_ranges
+lazy from rebrew.utils import counted
 
 _PACK_I8 = struct.Struct("<b").pack
 _PACK_I16 = struct.Struct("<h").pack
@@ -495,7 +496,7 @@ def parse_forms(data: bytes) -> list[tuple[int, Component, int]]:
     forms, errors = scan_forms(data)
     if errors:
         raise DfmError(
-            f"{len(errors)} form candidate(s) could not be decoded: {errors[0]['error']}"
+            f"{counted(len(errors), 'form candidate')} could not be decoded: {errors[0]['error']}"
         )
     return forms
 

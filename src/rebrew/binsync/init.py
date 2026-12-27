@@ -108,8 +108,7 @@ def _report(
         )
     else:
         console.print(
-            f"[green]Initialized[/green] BinSync repo at {directory} "
-            f"(root {ROOT_BRANCH}, user [cyan]{branch}[/cyan])"
+            f"Initialized BinSync repo at {directory} (root {ROOT_BRANCH}, user {branch})"
         )
 
 
@@ -118,7 +117,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew binsync init ./binsync_state  # Initialize\n\n"
+        "  rebrew binsync init ./binsync_state\n\n"
         "  rebrew binsync init ./binsync_state --user alice\n\n"
         "  rebrew binsync init ./binsync_state --dry-run --json  # Preview\n\n"
         "[dim]Creates the git envelope upstream BinSync requires: the binsync/__root__ root commit (.gitignore + binary_hash) and a binsync/<user> branch created from it.[/dim]"

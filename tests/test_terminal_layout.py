@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from io import StringIO
 
 import pytest
 from rich.cells import cell_len
 from rich.console import Console
 from rich.panel import Panel
-from rich.table import Table
 
 from rebrew.utils import TerminalTable
 
@@ -49,15 +49,53 @@ class TestTerminalTable:
             assert value in output
         assert "…" not in output
 
-    def test_fitting_table_keeps_rich_layout(self) -> None:
-        tables = []
-        for cls in (Table, TerminalTable):
-            table = cls(title="Results")
-            table.add_column("Status")
-            table.add_column("Count", justify="right")
-            table.add_row("EXACT", "123")
-            tables.append(table)
-        assert _render(tables[0], 80) == _render(tables[1], 80)
+    def test_piped_table_is_plain_columns(self) -> None:
+        """No rule and no trailing spaces, so a pipe can cut the columns."""
+        table = TerminalTable(title="Results")
+        table.add_column("Status")
+        table.add_column("Count", justify="right")
+        table.add_row("EXACT", "123")
+        assert _render(table, 80) == "Results\nStatus  Count\nEXACT     123\n"
+
+    def test_terminal_table_rules_its_head(self) -> None:
+        table = TerminalTable()
+        table.add_column("Status")
+        table.add_column("Count")
+        table.add_row("EXACT", "123")
+        buffer = StringIO()
+        Console(file=buffer, width=80, force_terminal=True, no_color=True).print(table)
+        lines = re.sub(r"\x1b\[[0-9;]*m", "", buffer.getvalue()).splitlines()
+        assert lines == ["Status  Count", "─" * 13, "EXACT     123"]
+
+    def test_title_does_not_wrap_to_the_table(self) -> None:
+        table = TerminalTable(title="Compiled library functions by provider")
+        table.add_column("A")
+        table.add_row("1")
+        assert _render(table, 80).splitlines()[0] == "Compiled library functions by provider"
+
+    def test_numbers_align_right_and_addresses_left(self) -> None:
+        table = TerminalTable()
+        for name in ("Address here", "Bytes here", "Name"):
+            table.add_column(name)
+        table.add_row("0x00401000", "8 B", "a")
+        table.add_row("0x00402000", "1,024 B", "b")
+        _, first, second = _render(table, 80).splitlines()
+        assert first == "0x00401000           8 B  a"
+        assert second == "0x00402000       1,024 B  b"
+
+    def test_narrow_table_moves_text_under_its_row(self) -> None:
+        table = TerminalTable()
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Status", no_wrap=True)
+        table.add_column("Reason")
+        table.add_column("Note")
+        table.add_row("0x00401000", "NEAR_MATCHING", "the register order differs in two places", "")
+        lines = _render(table, 44).splitlines()
+        assert lines[1] == "0x00401000  NEAR_MATCHING"
+        assert " ".join(" ".join(lines[2:]).split()) == (
+            "Reason the register order differs in two places"
+        )
+        assert "Note" not in "\n".join(lines)
 
     def test_empty_table_keeps_headers_and_footer(self) -> None:
         table = TerminalTable(show_footer=True)
@@ -113,7 +151,7 @@ class TestReports:
             cli.error_exit("Could not load " + "/long-directory" * 12, hint=hint)
         output = buffer.getvalue()
         assert all(cell_len(line) <= width for line in output.splitlines())
-        assert output.splitlines()[-1] == hint
+        assert output.splitlines()[-1] == f"hint: {hint}"
         assert output.count("/") == 12
 
     @pytest.mark.parametrize("width", [60, 80, 100, 120])
@@ -141,7 +179,7 @@ class TestReports:
         )
         output = buffer.getvalue()
         assert all(cell_len(line) <= width for line in output.splitlines())
-        for value in ("0x00401000", "123456B", "NEAR_MATCHING", "99.9%", "12345B", "98.7%"):
+        for value in ("0x00401000", "123,456 B", "NEAR_MATCHING", "99.9%", "12,345 B", "98.7%"):
             assert value in output
 
     @pytest.mark.parametrize("width", [60, 80, 100, 120])

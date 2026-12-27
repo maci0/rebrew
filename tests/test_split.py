@@ -187,7 +187,7 @@ class TestSplitExtensionHandling:
         # Input suffix is preserved (.C stays .C); acceptance is the contract.
         assert (tmp_path / "func_a.C").exists()
         assert (tmp_path / "func_b.C").exists()
-        assert "Split 2 function(s)" in result.output
+        assert "Split 2 functions" in result.output
 
 
 class TestSplitBasic:

@@ -81,6 +81,7 @@ lazy from rebrew.cross_import import (
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_places,
     fold_ident,
     preset_module_key,
@@ -137,7 +138,7 @@ def _parse_fields(raw: str, *, json_mode: bool) -> set[str]:
     unknown = requested - set(_VALID_FIELDS)
     if unknown:
         error_exit(
-            f"unknown --fields value(s): {', '.join(sorted(unknown))} "
+            f"unknown --fields values: {', '.join(sorted(unknown))} "
             f"(valid: {', '.join(_VALID_FIELDS)})",
             json_mode=json_mode,
         )
@@ -856,10 +857,8 @@ def overlay_state(
 
 def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
     """Render the Rich table plus the one-line summary."""
-    table = TerminalTable(
-        title=f"binsync-overlay {result['from_target']} -> {result['target']}", header_style="bold"
-    )
-    for col in ("Dest VA", "Src VA", "Score", "Fields"):
+    table = TerminalTable(title=f"BinSync overlay, {result['from_target']} to {result['target']}")
+    for col in ("VA", "Source VA", "Score", "Fields"):
         table.add_column(col)
     for row in result.get("rows") or []:
         table.add_row(
@@ -877,18 +876,18 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
         )
     verb = "Would apply" if result["dry_run"] else "Applied"
     console.print(
-        f"[green]{verb}[/green] {result['applied_names']} name(s), "
-        f"{result['applied_prototypes']} prototype(s), {result['applied_notes']} note(s), "
-        f"{result['applied_globals']} global(s), {result['applied_structs']} struct(s), "
-        f"{result['applied_enums']} enum(s), {result['applied_typedefs']} typedef(s), "
-        f"{result['applied_locals']} locals, {result['applied_comments']} comment(s), "
+        f"{verb} {counted(result['applied_names'], 'name')}, "
+        f"{counted(result['applied_prototypes'], 'prototype')}, {counted(result['applied_notes'], 'note')}, "
+        f"{counted(result['applied_globals'], 'global')}, {counted(result['applied_structs'], 'struct')}, "
+        f"{counted(result['applied_enums'], 'enum')}, {counted(result['applied_typedefs'], 'typedef')}, "
+        f"{result['applied_locals']} locals, {counted(result['applied_comments'], 'comment')}, "
         f"{result['applied_ghidra']} ghidra provenance "
-        f"from [cyan]{result['from_target']}[/cyan]"
+        f"from {result['from_target']}"
     )
     if result["conflicts"] and not resolved:
         console.print(
-            f"[yellow]{len(result['conflicts'])} conflict(s)[/yellow], re-run with "
-            "[cyan]--accept-binsync[/cyan] or [cyan]--accept-local[/cyan] to resolve"
+            f"[yellow]{counted(len(result['conflicts']), 'conflict')}[/yellow], re-run with "
+            "--accept-binsync or --accept-local to resolve"
         )
 
 

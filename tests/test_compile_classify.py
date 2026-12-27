@@ -462,7 +462,7 @@ class TestClassifyCompareResult:
         )
         assert r.status == "STUB"
         assert "stub body" in r.message
-        assert "42B" in r.message
+        assert "42 B" in r.message
 
     def test_absolute_size_delta_does_not_invent_a_stub(self) -> None:
         """size_delta is an absolute gap. Both truncated views are the short

@@ -261,7 +261,7 @@ def collect_str(
             )
             if dropped_single:
                 notes.append(
-                    f"{Path(src_str).relative_to(cfg.root)}: define(s) "
+                    f"{Path(src_str).relative_to(cfg.root)}: defines "
                     f"{' '.join(sorted(dropped_single))} not emitted (the shipped "
                     f"build does not define them)"
                 )
@@ -300,7 +300,7 @@ def collect_str(
                     dropped.update(extract_defines(f))
         if dropped:
             notes.append(
-                f"{Path(src_str).relative_to(cfg.root)}: define(s) "
+                f"{Path(src_str).relative_to(cfg.root)}: defines "
                 f"{' '.join(sorted(dropped))} not emitted (the shipped "
                 f"build does not define them)"
             )
@@ -371,7 +371,7 @@ def collect_str(
                     cached = _resolve_flags(parent_str, tc_in, cflags_in, module)
                 if cached[1]:
                     notes.append(
-                        f"{Path(src_str).relative_to(cfg.root)}: define(s) "
+                        f"{Path(src_str).relative_to(cfg.root)}: defines "
                         f"{' '.join(sorted(cached[1]))} not emitted (the shipped "
                         f"build does not define them)"
                     )

@@ -17,7 +17,7 @@ output directory with four pages:
   ``import-stubs.html``) once they pass the same row budget as the index.
 - ``graph.html``   — the function call graph as embedded Mermaid source
   (from :mod:`rebrew.depgraph`).  The plain-text adjacency list ships as a
-  sibling ``adjacency.txt``.  A Mermaid source over 32 KB ships as
+  sibling ``adjacency.txt``.  A Mermaid source over 32 KiB ships as
   ``callgraph.mmd`` and the HTML page keeps the opening lines, so the
   document can paint before the rest of the graph is read.
 
@@ -806,7 +806,7 @@ def _page_chrome(target_esc: str, active: str, css: str) -> tuple[str, str, str]
         "form-action 'none'; base-uri 'none';\">"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
         f"<meta name='theme-color' content='{TOKENS['ink']}'>"
-        f"<meta name='description' content='{target_esc} - Rebrew report: byte-matched function verdicts.'>"
+        f"<meta name='description' content='{target_esc} - Rebrew report: function verdicts.'>"
         f"<link rel='icon' href='favicon.svg?v={_favicon_version()}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
         "<title>"
     )
@@ -1220,7 +1220,7 @@ def _render_index(
     """Render index.html (+ ``index-pN.html`` when the table exceeds one page)."""
     sc = report.status_counts
     # One percentage: the code-account card's share of a known .text size
-    # (Byte-matched is then a count), else Byte-matched's function share
+    # (Matched is then a count), else Matched's function share
     # (the code-account card says the size was not measured).
     over_text: dict[str, Any] | None = None
     if report.total_text_bytes > 0:
@@ -1245,7 +1245,7 @@ def _render_index(
     cards: list[tuple[str, str]] = [
         ("Total functions", str(report.total_functions)),
         ("With source", f"{report.covered_functions}/{report.total_functions}"),
-        ("Byte-matched", matched_card),
+        ("Matched", matched_card),
         ("PROVEN", str(sc.get("PROVEN", 0))),
         ("NEAR_MATCHING", str(sc.get("NEAR_MATCHING", 0))),
         ("STUB", str(sc.get("STUB", 0))),
@@ -2622,18 +2622,14 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew coverage report  # Write site to <output_dir>/report\n\n"
     "  rebrew coverage report --output site  # Write site to ./site\n\n"
-    "  rebrew coverage report --decomp-dev report.json  # Write an objdiff-format\n"
-    "                                            report.json for decomp.dev\n\n"
-    "  rebrew coverage report --json  # Machine-readable summary\n\n"
-    "[dim]Generates a self-contained static HTML site (function index, strings, "
-    "imports, call graph) with all styling inlined, no external assets.  "
-    "Long tables paginate; a call graph over 32 KB of Mermaid moves to "
-    "callgraph.mmd.  `--decomp-dev` instead emits the objdiff report v2 JSON "
-    "the decomp.dev progress hub ingests from a GitHub Actions artifact.[/dim]"
+    "  # Report for decomp.dev\n"
+    "  rebrew coverage report --decomp-dev report.json\n\n"
+    "  rebrew coverage report --json\n\n"
+    "The report has a function index, strings, imports and a call graph, and loads nothing from the network. A call graph over 32 KiB goes to callgraph.mmd. --decomp-dev writes the objdiff report v2 JSON that decomp.dev reads."
 )
 
 app = typer.Typer(
-    help="Generate a static HTML documentation site for a decomp project.",
+    help="Write a static HTML report of the project.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -2652,7 +2648,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Generate a static HTML documentation site for a decomp project."""
+    """Write a static HTML report of the project."""
     cfg = require_config(target=target, json_mode=json_output)
 
     if decomp_dev is not None:
@@ -2660,7 +2656,7 @@ def main(
         if json_output:
             json_print(result)
             return
-        console.print(f"[bold green]decomp.dev report written to:[/bold green] {result['out']}")
+        console.print(f"[bold]decomp.dev report written to:[/bold] {result['out']}")
         console.print(
             f"  [dim]{result['matched_functions']}/{result['total_functions']} functions "
             f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
@@ -2682,7 +2678,7 @@ def main(
         json_print(result)
         return
 
-    console.print(f"[bold green]Report written to:[/bold green] {output}")
+    console.print(f"[bold]Report written to:[/bold] {output}")
     console.print("  [dim]Open index.html to start.[/dim]")
     for page in result["pages"]:
         console.print(f"  [dim]{page}[/dim]")

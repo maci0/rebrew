@@ -1606,7 +1606,7 @@ class TestIncrementalVerify:
         monkeypatch.setattr(status_render, "console", Console(file=buf, width=120))
         render_terminal(StatusReport(total_functions=2, verify_info=info))
         out = buf.getvalue()
-        assert "Verify cache  1/2 byte-matched, 1 failed" in out
+        assert "Last verify  1 of 2 matched, 1 failed" in out
         assert "this run" not in out
 
     def test_changing_native_symbol_invalidates_cached_body(

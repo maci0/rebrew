@@ -30,7 +30,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.compare.near_analysis import analyze, blocker_text, catalog_markdown
 lazy from rebrew.metadata.bindings import find_source_binding_by_symbol
-lazy from rebrew.utils import TerminalTable, resolved_path, truncate_text, untrusted_ident
+lazy from rebrew.utils import TerminalTable, counted, resolved_path, truncate_text, untrusted_ident
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -348,7 +348,9 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         return
 
     if not json_output:
-        console.print(f"\n[bold]Diagnosing {len(candidates)} candidate function(s)[/bold]\n")
+        console.print(
+            f"\n[bold]Diagnosing {counted(len(candidates), 'candidate function')}[/bold]\n"
+        )
 
     from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
     from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir
@@ -406,7 +408,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
             classified += 1
             if not json_output:
                 console.print(
-                    f"  [bold]{result['verdict']}[/bold] — {untrusted_ident(truncate_text(result['suggestion'], 60))}"
+                    f"  [bold]{result['verdict']}[/bold]: {untrusted_ident(truncate_text(result['suggestion'], 60))}"
                 )
                 _print_first_mismatch(console, result.get("first_mismatch"), indent="    ")
                 if result.get("mutations"):
@@ -454,7 +456,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     console.print()
     if skipped_files:
         console.print(
-            f"[yellow]  {len(skipped_files)} source file(s) skipped (unparseable):[/yellow]"
+            f"[yellow]  {counted(len(skipped_files), 'source file')} skipped (unparseable):[/yellow]"
         )
         for skip in skipped_files[:5]:
             console.print(f"    {untrusted_ident(skip)}")
@@ -465,7 +467,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     if fix_blocker:
         written = sum(1 for r in results if r["blocker_written"])
         verb = "would write" if dry_run else "written"
-        console.print(f"  [green bold]{written}[/green bold] BLOCKER metadata {verb}")
+        console.print(f"  [bold]{written}[/bold] BLOCKER metadata {verb}")
 
 
 app = typer.Typer(
@@ -474,11 +476,11 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew diagnose near src/game/func.c  # Classify the delta\n\n"
-        "  rebrew diagnose near src/game/func.c --json  # Machine-readable\n\n"
+        "  rebrew diagnose near src/game/func.c --json\n\n"
         "  # Document NEAR_MATCHING and SIZE_MISMATCH functions with known sizes\n"
         "  rebrew diagnose near --all --fix-blocker\n\n"
         "--all checks known-size functions in NEAR_MATCHING or SIZE_MISMATCH.\n\n"
-        "[dim]Categories include register allocation, instruction encoding, equivalent instruction selection, relocation masks, and structural differences. The verdict suggests what to try next.[/dim]"
+        "[dim]Categories include register allocation, instruction encoding, equivalent instruction selection, relocation masks, and structural differences.[/dim]"
     ),
 )
 
@@ -585,14 +587,14 @@ def main(
             break
     if not matched_annotation and not va_from_flag:
         error_exit(
-            f"No annotation for VA 0x{va_int:08x} in {source_path.name} — "
+            f"No annotation for VA 0x{va_int:08x} in {source_path.name}; "
             "the resolved file covers different functions",
             json_mode=json_output,
         )
     size_val = size or ann.size
     if va_int is None or not size_val:
         error_exit(
-            "Cannot determine target VA/size — pass --va and --size or add them to the annotation",
+            "Cannot determine target VA/size; pass --va and --size or add them to the annotation",
             json_mode=json_output,
         )
 
@@ -608,10 +610,10 @@ def main(
         json_print(result)
         return
 
-    table = TerminalTable(title=f"Delta classification for 0x{va_int:08x}", show_header=True)
+    table = TerminalTable(title=f"Delta classification for 0x{va_int:08x}")
     table.add_column("Category", style="bold")
     table.add_column("Bytes", justify="right")
-    table.add_column("% of total", justify="right")
+    table.add_column("Share", justify="right")
     for cat, data in result["categories"].items():
         if data["bytes"]:
             table.add_row(cat, str(data["bytes"]), f"{data['percent']:.1f}")
@@ -642,9 +644,7 @@ def main(
         # the write), so the wording must follow the mode — the batch path in
         # this module already prints "would write".
         verb = "would write BLOCKER metadata:" if dry_run else "Wrote BLOCKER metadata:"
-        console.print(
-            f"[green]{verb}[/green] {untrusted_ident(truncate_text(blocker_text(result), 80))}..."
-        )
+        console.print(f"{verb} {untrusted_ident(truncate_text(blocker_text(result), 80))}...")
 
 
 def main_entry() -> None:

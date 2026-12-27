@@ -108,7 +108,7 @@ class TestIntake:
         assert other["file"] == "src/game/fcn_00401020.c"
         assert (
             other["blocker"]
-            == "Short body or unknown size — pending native review and decompilation"
+            == "Short body or unknown size, pending native review and decompilation"
         )
         # metadata has blocker + STUB
         meta = (tmp_path / "rebrew-functions.toml").read_text()
@@ -490,7 +490,7 @@ class TestBlockers:
     @pytest.mark.parametrize("size", [0, 1, 6, 8])
     def test_small_size_does_not_establish_import_origin(self, size: int) -> None:
         assert blocker_reason("msvc", size, "") == (
-            "Short body or unknown size — pending native review and decompilation"
+            "Short body or unknown size, pending native review and decompilation"
         )
 
     def test_delphi_reason(self) -> None:

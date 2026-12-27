@@ -30,7 +30,13 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import is_racy_stat, read_json_text, resolved_path, run_process_group
+lazy from rebrew.utils import (
+    counted,
+    is_racy_stat,
+    read_json_text,
+    resolved_path,
+    run_process_group,
+)
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +133,7 @@ def _missing_sources_result(
         "checked": 0,
         "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
         "message": (
-            f"{len(absent)} source(s) in {recorded_in} no longer exist (first: {first}) -- "
+            f"{counted(len(absent), 'source')} in {recorded_in} no longer exist (first: {first}) -- "
             f"{build_dir} is stale; re-run the configure step"
         ),
     }
@@ -769,7 +775,10 @@ def _check_result(
 def _drift_result(checked: int, drift: list[dict[str, str]], where: str) -> dict[str, Any]:
     first = ", ".join(f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4])
     return _check_result(
-        "drift", checked, f"{len(drift)} unrecorded flag token(s) {where} (first: {first})", drift
+        "drift",
+        checked,
+        f"{counted(len(drift), 'unrecorded flag token')} {where} (first: {first})",
+        drift,
     )
 
 
@@ -1080,7 +1089,9 @@ def _check_file_api(
         if stale is not None:
             return stale
     return _check_result(
-        "ok", checked, f"CMake File API agrees with build tree ({checked} object(s) checked)"
+        "ok",
+        checked,
+        f"CMake File API agrees with build tree ({counted(checked, 'object')} checked)",
     )
 
 
@@ -1146,13 +1157,13 @@ def _check_compile_commands(
         return _check_result(
             "ok",
             checked,
-            f"build.ninja agrees with compile_commands.json ({checked} object(s) checked)",
+            f"build.ninja agrees with compile_commands.json ({counted(checked, 'object')} checked)",
         )
 
     return _check_result(
         "ok",
         len(entries),
-        f"compile_commands.json sources verified ({len(entries)} object(s) checked)",
+        f"compile_commands.json sources verified ({counted(len(entries), 'object')} checked)",
     )
 
 
@@ -1237,7 +1248,7 @@ def _makefile_objects_stale(
         checked,
         tool="make",
         tool_label="Make",
-        timeout_desc=f"make -q over {len(compile_lines)} target(s) in {build_make}",
+        timeout_desc=f"make -q over {counted(len(compile_lines), 'target')} in {build_make}",
     )
     if isinstance(result, dict):
         return result
@@ -1394,7 +1405,7 @@ def check(
                 if stale is not None:
                     return stale
     return _check_result(
-        "ok", checked, f"build.make agrees with flags.make ({checked} object(s) checked)"
+        "ok", checked, f"build.make agrees with flags.make ({counted(checked, 'object')} checked)"
     )
 
 
@@ -1407,10 +1418,10 @@ app = typer.Typer(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew build check  # Inspect the default build/ tree\n\n"
-        "  rebrew build check --json  # Machine-readable result\n\n"
+        "  rebrew build check --json\n\n"
         "  rebrew build check --build-dir out/x64  # Check a non-default tree\n\n"
         "[dim]Checks generated compile rules against CMake's records and verifies that their sources exist. Use --objects to check object and header freshness with Make or Ninja.[/dim]\n\n"
-        "Exit codes: 0 in sync; 1 drift; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+        "Exit codes: 0 in sync; 1 drift; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -1435,7 +1446,7 @@ def main(
     if json_output:
         json_print(result)
     else:
-        style = {"ok": "green", "drift": "red", "not-configured": "yellow"}[result["status"]]
+        style = {"ok": "none", "drift": "red", "not-configured": "yellow"}[result["status"]]
         console.print(f"[{style}]build-check:[/] {result['message']}")
         if (
             result["status"] == "drift"
@@ -1445,7 +1456,7 @@ def main(
             console.print("  Rebuild the native object targets before comparing the linked image.")
         elif result["status"] == "drift":
             console.print(
-                "  build.make has been hand-edited.  Restore with:\n"
+                "  build.make has been hand-edited. Restore with:\n"
                 "    rm -rf build && cmake -B build -S . "
                 "--toolchain cmake/toolchain-<compiler>-docker.cmake "
                 "-DCMAKE_BUILD_TYPE=Release -DREBREW_DEBUG_INFO=OFF"

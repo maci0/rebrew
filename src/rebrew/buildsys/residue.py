@@ -401,7 +401,7 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     coverage_pct = floor_pct(ok, map_total, 2)
     return (
         f"WARNING: layout-map coverage {coverage_pct:.2f}% below gate; "
-        "fixers rewrite by fixed offset — output is intermediate, not runnable."
+        "fixers rewrite by fixed offset, so the output is intermediate and does not run"
     )
 
 

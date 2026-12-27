@@ -73,7 +73,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew source rename old_func new_func  # Rename function\n\n"
+        "  rebrew source rename old_func new_func\n\n"
         "  rebrew source rename SERVER.0x10003da0 new_func  # Rename one identity\n\n"
         "  # Bound shared rows\n"
         "  rebrew source rename GOLD.0x405000 new_func --shared-definition\n\n"
@@ -467,7 +467,6 @@ def _report(
         console.print(f"[dim]Would update {updated} files.[/dim]")
     else:
         console.print(f"Updated {updated} files.")
-        console.print("[green]Done![/green]")
 
 
 def _parse_reference_owners(
@@ -923,7 +922,7 @@ def _plan_data(
     old_name = str(row.get("name") or "")
     if not old_name:
         error_exit(
-            f"DATA/GLOBAL 0x{va:x} has no name in rebrew-data.toml — name it first "
+            f"DATA/GLOBAL 0x{va:x} has no name in rebrew-data.toml; name it first "
             "(rebrew data list --json), then rename.",
             json_mode=json_output,
             kind="usage",

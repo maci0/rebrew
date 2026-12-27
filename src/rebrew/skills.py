@@ -180,7 +180,7 @@ def user_skills_dir() -> Path | None:
             if _missing_dir_warned != env:
                 _missing_dir_warned = env
                 logger.warning(
-                    "%s=%s is not a directory — community skills are disabled until it exists",
+                    "%s=%s is not a directory; community skills are disabled until it exists",
                     REBREW_SKILLS_DIR_ENV,
                     env,
                 )
@@ -278,11 +278,7 @@ app = typer.Typer(
 
 @app.command(
     "list",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew skills list --json\n\n"
-        "Packaged skills are the source of generated project guidance; user skills merge by name."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew skills list --json"),
 )
 def list_skills(
     limit: int | None = typer.Option(None, "--limit", help="Maximum skills to list"),
@@ -290,7 +286,7 @@ def list_skills(
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """List all available agent skills with a short description."""
+    """List the agent skills and what each is for."""
     available = ("name", "description", "origin")
     selected = select_output_fields(fields, available, json_mode=json_output) or available
     offset = require_non_negative(offset, "--offset", json_mode=json_output)
@@ -316,8 +312,8 @@ def list_skills(
         return
 
     print_truncated_if(truncated, len(page), len(skills), offset, limit)
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("Name", style="cyan", no_wrap=True)
+    table = TerminalTable()
+    table.add_column("Name", no_wrap=True)
     table.add_column("Description")
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
@@ -327,17 +323,13 @@ def list_skills(
 
 @app.command(
     "show",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew skills show rebrew-workflow --json\n\n"
-        "Packaged skills are the source of generated project guidance; user skills merge by name."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew skills show rebrew-workflow --json"),
 )
 def show_skill(
     name: str = typer.Argument(..., help="Skill name (e.g. 'rebrew-workflow')"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Pretty-print the SKILL.md for the named skill."""
+    """Print the guide of one skill."""
     # One tree walk serves lookup and the not-found available-names list;
     # the previous path walked every SKILL.md twice on a miss.
     skills = _list_skills()

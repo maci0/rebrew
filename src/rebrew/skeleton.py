@@ -65,7 +65,9 @@ lazy from rebrew.naming import (
 lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
     atomic_write_text,
+    byte_size,
     c_comment_safe,
+    counted,
     read_source_text,
     rel_display_path,
     source_backup,
@@ -307,7 +309,9 @@ def _convention_stub(
             keyword = "pascal" if profile_family(profile) == "borland" else "__stdcall"
             return (
                 f"int {keyword} {func_name}({args or 'void'})",
-                None if keyword == "pascal" else f"{n} word arg(s) popped by callee (__stdcall)",
+                None
+                if keyword == "pascal"
+                else f"{counted(n, 'word arg')} popped by callee (__stdcall)",
             )
         return None, None
 
@@ -325,7 +329,7 @@ def _convention_stub(
         return (
             f"#ifdef REBREW_ALLOW_NAKED\n__declspec(naked) {sig}\n#else\n{sig}\n#endif",
             (
-                f"thiscall + {n} stack arg(s) — MSVC 5.0 has no __thiscall; "
+                f"thiscall + {counted(n, 'stack arg')}; MSVC 5.0 has no __thiscall; "
                 f"write the body as inline asm (this in ecx) and end with `ret {retn}`"
             ),
         )
@@ -353,17 +357,17 @@ def _convention_stub(
             args = ", ".join(f"int a{i}" for i in range(1, forwarded + 1))
             return (
                 f"int __stdcall {func_name}({args or 'void'})",
-                f"ends in a tail call to {callee} ({forwarded} stack arg(s) forwarded)",
+                f"ends in a tail call to {callee} ({counted(forwarded, 'stack arg')} forwarded)",
             )
         return (
             None,
             (
-                "ends in a tail call — write the body; match the callee's "
+                "ends in a tail call; write the body; match the callee's "
                 "signature if it takes args (forwarding pattern)"
             ),
         )
     if conv in ("thiscall (ctor thunk)", "thiscall (EH-guard thunk)", "tail-call thunk"):
-        return None, f"{conv} — implement as a naked asm tail-jump"
+        return None, f"{conv}: implement as a naked asm tail-jump"
     return None, None
 
 
@@ -810,8 +814,8 @@ def _stale_size_note(
             epilogues = ret_addrs - jcc_targets
             if len(epilogues) >= 2:
                 return (
-                    f"declared size {size}B spans multiple functions "
-                    f"({len(epilogues)} ret-terminated epilogues) — a merged discovery "
+                    f"declared size {byte_size(size)} spans multiple functions "
+                    f"({len(epilogues)} ret-terminated epilogues); a merged discovery "
                     "entry; split into per-function files (each has its own VA/size)"
                 )
     except Exception:  # best-effort advisory
@@ -876,7 +880,7 @@ def _stale_size_note(
         return None
     if extent is not None and size < extent:
         return (
-            f"declared size {size}B is stale — code continues to at least {extent}B; "
+            f"declared size {byte_size(size)} is stale; code continues to at least {byte_size(extent)}; "
             "run `rebrew binary asm show --size <extent>` to see the real function, or "
             "`rebrew test --fix-sizes` once the body is written"
         )
@@ -1210,11 +1214,11 @@ _EPILOG = (
     "  rebrew skeleton 0x10003da0 --name my_func\n\n"
     "  rebrew skeleton 0x10003da0 --append src/crt_env.c\n\n"
     "  rebrew skeleton --batch 10\n\n"
-    "[dim]Creates a .c placeholder with an ADDRESS anchor, then records file/symbol/name/kind and missing SIZE in rebrew-functions.toml. --append adds the definition to an existing file. STATUS is earned by test/verify. Uses the function inventory and source bindings to find uncovered functions; rebrew todo helps select work.[/dim]\n\n"
+    "[dim]Creates a .c placeholder with an ADDRESS anchor, then records file/symbol/name/kind and missing SIZE in rebrew-functions.toml. --append adds the definition to an existing file. STATUS is earned by test/verify. Uses the function inventory and source bindings to find uncovered functions.[/dim]"
 )
 
 app = typer.Typer(
-    help="Generate .c skeleton files for uncovered functions in the target binary.",
+    help="Write a .c skeleton for functions that have no source.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -1428,7 +1432,9 @@ def _run_batch_mode(
             "replaced_backup": None,
         }
         if dry_run:
-            console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({size_val}B)")
+            console.print(
+                f"[dim]Would create[/dim] {untrusted_ident(rel_path)} ({byte_size(size_val)})"
+            )
             created.append(record)
             console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
             if size_warning:
@@ -1488,7 +1494,7 @@ def _run_batch_mode(
             if backup:
                 item["replaced_backup"] = backup
             console.print(
-                f"[bold green]CREATED[/] {untrusted_ident(item['file'])} ({item['size']}B)"
+                f"[bold]CREATED[/bold] {untrusted_ident(item['file'])} ({byte_size(item['size'])})"
             )
             if backup:
                 console.print(f"  [dim]replaced source kept at: {untrusted_ident(backup)}[/dim]")
@@ -1666,7 +1672,7 @@ def _run_append_mode(
         rel_path_val = rel_display_path(append_path, root)
         console.print(
             f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
-            f"(VA [cyan]0x{va_int:08x}[/]); nothing was written"
+            f"(VA 0x{va_int:08x}); nothing was written"
         )
         if json_output:
             json_print(
@@ -1705,7 +1711,7 @@ def _run_append_mode(
                 _emit_already_present(existing.name)
                 return
         error_exit(
-            f"VA 0x{va_int:08x} already in {append_path.name} — re-run with --force to replace its definition (nothing was written)",
+            f"VA 0x{va_int:08x} already in {append_path.name}; re-run with --force to replace its definition (nothing was written)",
             json_mode=json_output,
         )
     if existing is not None and name and sanitize_name(name) != existing.name:
@@ -1822,15 +1828,15 @@ def _run_append_mode(
     symbol_val = "_" + sanitize_name(generated_name)
     if not dry_run:
         console.print(
-            f"[bold green]{completed_action.upper()}[/] to {untrusted_ident(rel_path_val)}:"
+            f"[bold]{completed_action.upper()}[/bold] to {untrusted_ident(rel_path_val)}:"
         )
     if overwrite_backup is not None:
         console.print(
             f"  [dim]replaced source kept at: {untrusted_ident(str(overwrite_backup))}[/dim]"
         )
-    console.print(f"  VA:     [cyan]0x{va_int:08x}[/]")
-    console.print(f"  Size:   {size}B")
-    console.print(f"  Symbol: [magenta]{untrusted_ident(symbol_val)}[/]")
+    console.print(f"  VA:     0x{va_int:08x}")
+    console.print(f"  Size:   {byte_size(size)}")
+    console.print(f"  Symbol: {untrusted_ident(symbol_val)}")
     console.print()
     console.print("Test all functions in this file:")
     console.print(f"  [dim]rebrew test {untrusted_ident(rel_path_val)}[/]")
@@ -1920,7 +1926,7 @@ def _run_single_va_mode(
                 # the operator to overwrite a file whose bytes were never
                 # inspected. Name the read failure instead.
                 error_exit(
-                    f"{rel_path_val} already exists but could not be read ({exc}) — "
+                    f"{rel_path_val} already exists but could not be read ({exc}); "
                     "fix the read failure or re-run with --force to overwrite",
                     json_mode=json_output,
                 )
@@ -1968,7 +1974,7 @@ def _run_single_va_mode(
             console.print(f"[dim]Would skip[/dim] {untrusted_ident(rel_path_val)} (already exists)")
             return True
         error_exit(
-            f"{rel_path_val} already exists — re-run with --force to overwrite "
+            f"{rel_path_val} already exists; re-run with --force to overwrite "
             "(nothing was written)",
             json_mode=json_output,
         )
@@ -2023,17 +2029,17 @@ def _run_single_va_mode(
     else:
         size_warning = _stale_size_note(cfg, va_int, size)
         if not dry_run:
-            console.print(f"[bold green]Created:[/] {untrusted_ident(rel_path_val)}")
+            console.print(f"[bold]Created:[/bold] {untrusted_ident(rel_path_val)}")
             if overwrite_backup is not None:
                 console.print(
                     f"  [dim]replaced source kept at: "
                     f"{untrusted_ident(str(overwrite_backup))}[/dim]"
                 )
-        console.print(f"  VA:     [cyan]0x{va_int:08x}[/]")
-        console.print(f"  Size:   {size}B")
+        console.print(f"  VA:     0x{va_int:08x}")
+        console.print(f"  Size:   {byte_size(size)}")
         if size_warning:
             console.print(f"  [yellow]warning:[/yellow] {size_warning}")
-        console.print(f"  Symbol: [magenta]{untrusted_ident(symbol_val)}[/]")
+        console.print(f"  Symbol: {untrusted_ident(symbol_val)}")
         console.print()
         console.print("[bold]Test command:[/]")
         console.print(f"  [dim]{untrusted_ident(test_cmd)}[/]")
@@ -2042,7 +2048,7 @@ def _run_single_va_mode(
         console.print(f"  [dim]{untrusted_ident(diff_cmd)}[/]")
         console.print()
         console.print("[bold]Next steps:[/]")
-        console.print(f"  1. Get Ghidra decompilation for [cyan]0x{va_int:08x}[/]")
+        console.print(f"  1. Get Ghidra decompilation for 0x{va_int:08x}")
         console.print("  2. Replace the TODO placeholder with actual C89 code")
         console.print(
             "  3. Ensure C89 compliance: vars at block top, no // comments in body, no for(int ...)"
@@ -2277,7 +2283,7 @@ def main(
             )
         else:
             console.print(f"Already covered by: {untrusted_ident(covered_by)}")
-            console.print("Use [cyan]--force[/] to overwrite.")
+            console.print("Use --force to overwrite.")
         raise typer.Exit(code=EXIT_OK)
 
     module_val = cfg.module

@@ -39,6 +39,7 @@ lazy from rebrew.utils import (
     clamped_nonneg_int,
     console,
     context_thread_pool,
+    counted,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -607,10 +608,12 @@ def pull_data(
         console.print("[yellow]No data declarations generated from Ghidra symbols.[/yellow]")
         if failed:
             console.print(
-                f"[yellow]warning:[/yellow] all {failed} symbol(s) failed to pull; "
-                f"no data labels were written"
+                f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull "
+                f"and none succeeded; no data labels were written"
             )
-        _report(error=f"All {failed} symbols failed to pull" if failed else None)
+        _report(
+            error=f"{counted(failed, 'symbol')} failed to pull, none succeeded" if failed else None
+        )
         return
 
     rows.sort(key=itemgetter("va"))
@@ -626,7 +629,7 @@ def pull_data(
 
     dup_count = len(rows) - len(deduped)
     if dup_count:
-        console.print(f"  Deduplicated {dup_count} duplicate address(es)")
+        console.print(f"  Deduplicated {counted(dup_count, 'duplicate address')}")
     rows = deduped
 
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -705,7 +708,7 @@ def pull_data(
         # The header is what the data layout and the compiler read, so a
         # subset is a real loss, not a cosmetic one.
         console.print(
-            f"[yellow]warning:[/yellow] {failed} symbol(s) failed to pull; "
+            f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull; "
             f"{out_file.name} holds {len(rows)} of {len(rows) + failed} data labels"
         )
     console.print(f"Pulled {len(rows)} data labels from Ghidra, wrote {out_file.name}")

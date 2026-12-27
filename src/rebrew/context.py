@@ -35,7 +35,7 @@ lazy from rebrew.c_syntax.struct_parser import definition_blocks_from_bytes
 lazy from rebrew.cli import console, require_config
 lazy from rebrew.fact_cache import FactCache
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import atomic_write_text, detect_source_encoding
+lazy from rebrew.utils import atomic_write_text, counted, detect_source_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +165,7 @@ def main(
         )
         return
     console.print(
-        f"[green]Wrote {len(blocks)} declaration block(s) from {file_count} file(s) to {output}[/green]"
+        f"Wrote {counted(len(blocks), 'declaration block')} from {counted(file_count, 'file')} to {output}"
     )
 
 

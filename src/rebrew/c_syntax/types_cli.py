@@ -20,7 +20,7 @@ lazy from rebrew.cli import (
     print_report,
     require_config,
 )
-lazy from rebrew.utils import detect_source_encoding, read_source_text
+lazy from rebrew.utils import counted, detect_source_encoding, read_source_text
 
 app = typer.Typer(
     help="Manage types, audit contracts, reconcile headers, and check layouts.",
@@ -382,7 +382,9 @@ def migrate_context(
     if json_output:
         json_print({"migrated": migrated, "dry_run": dry_run})
     else:
-        console.print(f"{'Would migrate' if dry_run else 'Migrated'} {len(migrated)} type row(s)")
+        console.print(
+            f"{'Would migrate' if dry_run else 'Migrated'} {counted(len(migrated), 'type row')}"
+        )
 
 
 def main_entry() -> None:
@@ -395,9 +397,7 @@ def main_entry() -> None:
 @app.command(
     "apply",
     epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew types apply 0x401000 --param 0 --type int --dry-run\n\n"
-        "Preview the parameter type edit, then test affected functions."
+        "[bold]Examples:[/bold]\n\n  rebrew types apply 0x401000 --param 0 --type int --dry-run"
     ),
 )
 def apply_type(
@@ -437,7 +437,7 @@ def apply_type(
     rewritten = rewrite_param_type(text, func_name, param, type_name)
     if rewritten is None:
         error_exit(
-            f"Cannot rewrite param {param} of {func_name} — function or index not found",
+            f"Cannot rewrite param {param} of {func_name}; function or index not found",
             json_mode=json_output,
         )
     # Re-applying the same type is a converged no-op, not an error.
@@ -462,7 +462,7 @@ def apply_type(
     elif dry_run:
         console.print(f"  [dim]Would rewrite[/dim] {where} → {type_name}")
     else:
-        console.print(f"[green]Rewrote:[/green] {where} → {type_name}")
+        console.print(f"[bold]Rewrote:[/bold] {where} → {type_name}")
 
 
 def _named_function(cfg: Any, source_path: Path, target_ident: str, names: list[str]) -> str:

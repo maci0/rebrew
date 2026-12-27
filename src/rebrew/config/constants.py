@@ -414,7 +414,7 @@ class LinkConfig:
             return maj, mn
         except ValueError:
             config_warn(
-                f"link.{label} = {ver!r} is not a valid 'N.N' version — "
+                f"link.{label} = {ver!r} is not a valid 'N.N' version: "
                 "the header patch for it will be skipped"
             )
             return None

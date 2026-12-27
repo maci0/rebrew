@@ -38,7 +38,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
-lazy from rebrew.utils import preset_module_key, read_toml_text, try_parse_int
+lazy from rebrew.utils import counted, preset_module_key, read_toml_text, try_parse_int
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 #: Pruning holds back :data:`EARNED_STATUSES` blocks (a byte match or a
@@ -218,7 +218,7 @@ def find_orphans(
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise OrphanInventoryError(
             f"Cannot read function inventory {structure_path.name}: {exc}. "
-            "Refusing to classify orphans — a corrupt inventory would make "
+            "Refusing to classify orphans; a corrupt inventory would make "
             "every unreversed function look like an orphan and pruning "
             "would delete earned STATUS."
         ) from exc
@@ -437,7 +437,7 @@ def find_orphans(
                     # live rows would classify as orphans and be pruned.
                     raise OrphanInventoryError(
                         f"Cannot read source {path}: {exc}. Refusing to classify "
-                        "orphans — its ADDRESS anchors cannot be checked, so a "
+                        "orphans: its ADDRESS anchors cannot be checked, so a "
                         "live row would look orphaned and pruning would delete it."
                     ) from exc
                 if b"ADDRESS:" not in raw:
@@ -464,7 +464,7 @@ def find_orphans(
                 except OSError as exc:
                     raise OrphanInventoryError(
                         f"Cannot read source {path}: {exc}. Refusing to classify "
-                        "orphans — its ADDRESS anchors cannot be checked, so a "
+                        "orphans: its ADDRESS anchors cannot be checked, so a "
                         "live row would look orphaned and pruning would delete it."
                     ) from exc
                 syntax = address_comments_for_file(path, project_root=cfg.root)
@@ -657,7 +657,7 @@ def manage_orphans(
         if inventory_note is not None:
             console.print(f"[yellow]warning:[/yellow] {inventory_note}")
         if total == 0 and not support:
-            console.print("[green]No orphaned metadata blocks.[/green]")
+            console.print("No orphaned metadata blocks.")
             return
         print_truncated_if(truncated, len(paged), total, offset, limit)
         for o in paged:
@@ -666,7 +666,7 @@ def manage_orphans(
         for s in support:
             console.print(f"  [yellow]orphan support file[/yellow] {s['file']} ({s['module']})")
         console.print(
-            f"\n{total} orphaned block(s), {len(support)} support file purpose(s) — "
+            f"\n{counted(total, 'orphaned block')}, {counted(len(support), 'support file purpose')}; "
             "re-run with [bold]rebrew orphans prune[/bold] to delete them"
         )
         return
@@ -704,13 +704,13 @@ def manage_orphans(
                 f" ({held_count} earned held back)" if held_count and not include_matched else ""
             )
             console.print(
-                f"\n[yellow]Dry run:[/yellow] {len(doomed)} orphaned block(s) and "
-                f"{len(support)} support file purpose(s) would be deleted{suffix}"
+                f"\n[yellow]Dry run:[/yellow] {counted(len(doomed), 'orphaned block')} and "
+                f"{counted(len(support), 'support file purpose')} would be deleted{suffix}"
             )
         else:
             console.print(
-                f"\n[green]Pruned:[/green] deleted {pruned_count} orphaned block(s) and "
-                f"{pruned_support_count} support file purpose(s)"
+                f"\n[bold]Pruned:[/bold] deleted {counted(pruned_count, 'orphaned block')} and "
+                f"{counted(pruned_support_count, 'support file purpose')}"
             )
 
     if dry_run:
@@ -718,8 +718,8 @@ def manage_orphans(
         return
     if held_count and not include_matched and not json_output:
         console.print(
-            f"[yellow]Holding back {held_count} earned orphan(s)[/yellow] "
-            "(EXACT/RELOC/PROVEN with no source binding — restore the binding or pass "
+            f"[yellow]Holding back {counted(held_count, 'earned orphan')}[/yellow] "
+            "(EXACT/RELOC/PROVEN with no source binding; restore the binding or pass "
             "[bold]--include-matched[/bold])"
         )
 
@@ -750,8 +750,7 @@ def manage_orphans(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew orphans list --json\n\n"
-        "  rebrew orphans list --offset 20 --limit 10 --json\n\n"
-        "Read-only inventory. Preview removals with rebrew orphans prune --dry-run."
+        "  rebrew orphans list --offset 20 --limit 10 --json"
     ),
 )
 def list_orphans(
@@ -779,11 +778,7 @@ def list_orphans(
 
 @app.command(
     "prune",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew orphans prune --dry-run --json\n\n"
-        "Inspect orphaned records before pruning; --dry-run previews removals."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew orphans prune --dry-run --json"),
 )
 def prune(
     include_matched: bool = typer.Option(
@@ -890,7 +885,7 @@ def drop(
         # block was stored; a mistyped VA must not report success.
         if not _block_was_stored(cfg, module, va_int):
             error_exit(
-                f"No metadata block for {module} 0x{va_int:x} — nothing to drop",
+                f"No metadata block for {module} 0x{va_int:x}, nothing to drop",
                 json_mode=json_output,
             )
         _emit_drop(
@@ -914,7 +909,7 @@ def drop(
     dropped = (delete_entries_batch(cfg.metadata_dir, [(module, va_int)]) if fn_hit else 0) + (
         delete_data_entries_batch(cfg.metadata_dir, [(module, va_int)]) if data_hit else 0
     )
-    _emit_drop(stores, dropped, f"[green]Dropped:[/green] {module} 0x{va_int:x} block ({stores})")
+    _emit_drop(stores, dropped, f"[bold]Dropped:[/bold] {module} 0x{va_int:x} block ({stores})")
 
 
 def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> None:
@@ -937,7 +932,7 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
         # Same retry contract as the VA drop above.
         if not _support_was_stored(cfg, stored, module):
             error_exit(
-                f"No support-file purpose for {stored} in {module} — nothing to drop",
+                f"No support-file purpose for {stored} in {module}, nothing to drop",
                 json_mode=json_output,
             )
         if json_output:
@@ -976,7 +971,7 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
             }
         )
     else:
-        verb = "  [dim]Would drop[/dim]" if dry_run else "[green]Dropped:[/green]"
+        verb = "  [dim]Would drop[/dim]" if dry_run else "[bold]Dropped:[/bold]"
         console.print(f"{verb} support file {record.file} ({record.module})")
 
 

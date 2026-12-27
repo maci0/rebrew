@@ -55,7 +55,6 @@ _DEFAULT_LIMIT = 50
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew binary relocs  # Missing/extra sites vs build/<target>\n\n"
-    "  # Machine-readable site lists\n"
     "  rebrew binary relocs --built build/game.dll --json\n\n"
     "  # Reference vs built targets in a range\n"
     "  rebrew binary relocs --pairs 0x10035498:0x10035878\n"

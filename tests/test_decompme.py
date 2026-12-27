@@ -847,7 +847,7 @@ class TestCli:
         )
         r = runner.invoke(decompme.app, ["--dry-run", "--size", "32", str(src)])
         assert r.exit_code == 0
-        assert "(32B)" in r.output
+        assert "(32 B)" in r.output
 
     def test_none_toolchain_falls_back_to_project_profile(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

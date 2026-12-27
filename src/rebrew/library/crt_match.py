@@ -1,4 +1,4 @@
-"""CRT source cross-reference matcher.
+"""Match functions of the binary to C runtime source files.
 
 Searches configured reference source directories (CRT, zlib, etc.) for
 functions matching reversed binary functions. Uses name matching, function
@@ -718,12 +718,12 @@ def best_matches_by_va(matches: list[CrtMatch]) -> dict[int, CrtMatch]:
 
 
 def _render_index_table(entries: list[CrtSourceEntry]) -> None:
-    table = TerminalTable(title="CRT Source Index")
+    table = TerminalTable(title="CRT source index")
     table.add_column("Module")
     table.add_column("Name")
     table.add_column("File")
     table.add_column("Line", justify="right")
-    table.add_column("ASM", justify="center")
+    table.add_column("Assembly", justify="center")
 
     for entry in entries:
         table.add_row(
@@ -734,7 +734,7 @@ def _render_index_table(entries: list[CrtSourceEntry]) -> None:
 
 
 def _render_match_table(matches: list[CrtMatch]) -> None:
-    table = TerminalTable(title="CRT Match Results")
+    table = TerminalTable(title="CRT matches")
     table.add_column("VA")
     table.add_column("Binary")
     table.add_column("Module")
@@ -768,7 +768,9 @@ _EPILOG = (
 )
 
 app = typer.Typer(
-    help="CRT source cross-reference matcher.", rich_markup_mode="rich", epilog=_EPILOG
+    help="Match functions of the binary to C runtime source files.",
+    rich_markup_mode="rich",
+    epilog=_EPILOG,
 )
 
 
@@ -793,7 +795,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """CRT source cross-reference matcher."""
+    """Match functions of the binary to C runtime source files."""
     selected = select_output_fields(
         fields, ("module", "name", "file", "line", "is_asm"), json_mode=json_output
     )

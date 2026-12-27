@@ -2531,7 +2531,9 @@ class TestTodoCli:
         )
         assert result.exit_code == 0
         assert "Coverage" in result.output
-        assert "EXACT: 1" in result.output
+        assert "1 of 1 function (100.0%)" in result.output
+        row = next(line for line in result.output.splitlines() if line.startswith("EXACT"))
+        assert row.split() == ["EXACT", "1"]
 
     def test_pct_matched_never_exceeds_100(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2714,7 +2716,7 @@ class TestTodoCli:
             args=[],
         )
         assert result.exit_code == 0
-        assert "No action items found" in result.output
+        assert "No actions left" in result.output
 
     def test_load_failure_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = self._invoke(tmp_path, monkeypatch, load_raises=OSError("no project data"))
@@ -3134,9 +3136,7 @@ class TestCallerBoost:
         assert caller_boost("other", counts) == 0.0
         assert caller_boost("helper", None) == 0.0
         assert caller_boost("helper", {"helper": 10}) == 15.0
-        assert "declared by 2 unfinished source file(s)" in caller_suffix(
-            "do work", "helper", counts
-        )
+        assert "declared by 2 unfinished source files" in caller_suffix("do work", "helper", counts)
         assert caller_suffix("do work", "other", counts) == "do work"
 
     def test_underscore_symbol_matches(self, tmp_path: Path) -> None:
@@ -3463,7 +3463,7 @@ def test_todo_table_prints_names_and_descriptions_literally() -> None:
     from rich.console import Console
 
     from rebrew.todo import CAT_COMPILE_ERROR, TodoItem
-    from rebrew.todo.render import render_todo_panel
+    from rebrew.todo.render import render_todo_list
 
     item = TodoItem(
         category=CAT_COMPILE_ERROR,
@@ -3476,7 +3476,7 @@ def test_todo_table_prints_names_and_descriptions_literally() -> None:
         command="rebrew verify",
     )
     console = Console(record=True, width=240, force_terminal=True)
-    render_todo_panel([item], [item], {}, "0%", 0, out_console=console)
+    render_todo_list([item], [item], 0, out_console=console)
     text = console.export_text()
     assert "[bold red]evil[/bold red]" in text
     assert "[link=https://example.invalid]click[/link]" in text

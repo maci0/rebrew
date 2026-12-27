@@ -114,7 +114,15 @@ lazy from rebrew.metadata.functions import (
 )
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.utils import floor_pct, is_json_int, resolved_path, truncate_text, untrusted_ident
+lazy from rebrew.utils import (
+    byte_size,
+    counted,
+    floor_pct,
+    is_json_int,
+    resolved_path,
+    truncate_text,
+    untrusted_ident,
+)
 lazy from rebrew.verify.hash import comparison_inputs, comparison_inputs_current
 
 log = logging.getLogger(__name__)
@@ -252,14 +260,13 @@ _EPILOG = (
     "  rebrew test src/game/my_func.c --no-promote --json\n\n"
     "  rebrew test --all --dry-run\n\n"
     "  rebrew test --all --dir src/game/\n\n"
-    "[dim]Compiles and compares function bytes with the reference. Resolves identity, SIZE, and CFLAGS from the C definition and dedicated metadata/configuration. By default, records the byte verdict in STATUS. On EXACT/RELOC, clears BLOCKER when the source is readable and has no inline assembly. --no-promote measures without metadata writes; files outside the project are not promoted.[/dim]\n\n"
-    "[bold]Batch verification:[/bold]\n\n"
+    "Resolves identity, SIZE, and CFLAGS from the C definition and dedicated metadata/configuration. By default, records the byte verdict in STATUS. On EXACT/RELOC, clears BLOCKER when the source is readable and has no inline assembly. --no-promote measures without metadata writes; files outside the project are not promoted.\n\n"
     "  rebrew test --all  # Recheck all, ignoring saved verdicts\n\n"
-    "Exit codes: 0 byte match; 1 byte mismatch; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
+    "Exit codes: 0 byte match; 1 byte mismatch; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
 )
 
 app = typer.Typer(
-    help="Compile-and-compare for reversed functions (auto-updates STATUS by default).",
+    help="Compile a function, compare its bytes with the binary and record the verdict.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -660,7 +667,7 @@ def main(
         )
     if linked and fix_sizes:
         error_exit(
-            "--linked and --fix-sizes are mutually exclusive — the linked compare "
+            "--linked and --fix-sizes are mutually exclusive; the linked compare "
             "has no relocation masking to reclassify",
             json_mode=json_output,
             code=EXIT_ERROR,
@@ -684,7 +691,7 @@ def main(
             )
         if fix_sizes:
             error_exit(
-                "--fix-sizes is file-scoped — batch size repair is 'rebrew verify --fix-sizes'",
+                "--fix-sizes is file-scoped: batch size repair is 'rebrew verify --fix-sizes'",
                 json_mode=json_output,
                 code=EXIT_ERROR,
                 kind="usage",
@@ -758,13 +765,13 @@ def main(
         if len(annotations) > 1:
             if target_bin:
                 error_exit(
-                    "--target-bin needs a single function — use --va or --symbol to select one",
+                    "--target-bin needs a single function; use --va or --symbol to select one",
                     json_mode=json_output,
                     code=EXIT_ERROR,
                 )
             if linked:
                 error_exit(
-                    "--linked needs a single annotated function — use --va to select one",
+                    "--linked needs a single annotated function; use --va to select one",
                     json_mode=json_output,
                     code=EXIT_ERROR,
                 )
@@ -777,7 +784,7 @@ def main(
                 )
             if instructions:
                 error_exit(
-                    "--instructions needs a single annotated function — use --va to select one",
+                    "--instructions needs a single annotated function; use --va to select one",
                     json_mode=json_output,
                     code=EXIT_ERROR,
                 )
@@ -1065,7 +1072,7 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
 
     color = STATUS_COLORS.get(cmp.status, "red")
     near_hint = (
-        " — run 'rebrew match flags <file>' to try flag variants"
+        "; run 'rebrew match flags <file>' to try flag variants"
         if cmp.status == "NEAR_MATCHING"
         else ""
     )
@@ -1077,8 +1084,8 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     if cmp.status == "SIZE_MISMATCH" and common_len and match_count == common_len:
         # A matching prefix is a reason to check whether SIZE can be repaired.
         size_hint = (
-            f" — all common bytes match; the SIZE annotation is off "
-            f"(compiled {obj_len}B vs annotation {len(target_bytes)}B) — "
+            f"; all common bytes match; the SIZE annotation is off "
+            f"(compiled {byte_size(obj_len)} vs annotation {byte_size(len(target_bytes))}); "
             f"re-run with --fix-sizes to correct it"
         )
     console.print(
@@ -1089,8 +1096,8 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         if cmp.message:
             console.print(untrusted_ident(cmp.message))
         return
-    console.print(f"\nTarget ({len(target_bytes)}B): {target_bytes.hex()}")
-    console.print(f"Output ({len(obj_bytes)}B): {obj_bytes.hex()}")
+    console.print(f"\nTarget ({byte_size(len(target_bytes))}): {target_bytes.hex()}")
+    console.print(f"Output ({byte_size(len(obj_bytes))}): {obj_bytes.hex()}")
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
@@ -1727,7 +1734,7 @@ def _run_test_impl(
             )
         if linked:
             error_exit(
-                "--linked needs the target binary's section geometry — use --va/--size, "
+                "--linked needs the target binary's section geometry; use --va/--size, "
                 "not --target-bin",
                 json_mode=json_output,
                 code=EXIT_ERROR,
@@ -2024,7 +2031,7 @@ def _run_test_impl(
         ):
             error_exit(
                 f"{source} is CMake-pinned (flags: {cm_pin_flags!r}); --cflags"
-                " would be recorded but never shipped — refuse to write it. "
+                " would be recorded but never shipped; refuse to write it. "
                 "Edit the CMakeLists.txt pin instead.",
                 json_mode=json_output,
             )
@@ -2424,7 +2431,7 @@ def _test_multi(
                     ann,
                     status,
                     error,
-                    f"[red]{status}[/red] {untrusted_ident(sym or f'0x{ann.va:08X}')}: {untrusted_ident(message)}",
+                    f"[red]{status}[/red] {untrusted_ident(sym or f'0x{ann.va:08x}')}: {untrusted_ident(message)}",
                     mark_error=True,
                     extra={"message": message},
                 )
@@ -2436,7 +2443,7 @@ def _test_multi(
                     ann,
                     "SKIPPED",
                     "No symbol (missing C function definition)",
-                    f"[yellow]SKIP[/yellow] 0x{ann.va:08X} — no symbol",
+                    f"[yellow]SKIP[/yellow] 0x{ann.va:08x}; no symbol",
                 )
                 continue
 
@@ -2446,7 +2453,7 @@ def _test_multi(
                     ann,
                     "SKIPPED",
                     "No SIZE annotation",
-                    f"[yellow]SKIP[/yellow] {untrusted_ident(sym)} — no SIZE",
+                    f"[yellow]SKIP[/yellow] {untrusted_ident(sym)}; no SIZE",
                     size_override=0,
                 )
                 continue
@@ -2454,7 +2461,7 @@ def _test_multi(
             target_bytes = extract_raw_bytes(cfg.target_binary, ann.va, ann.size)
             if not target_bytes:
                 _record_extract_error(
-                    sym, ann, "Cannot extract target bytes", f"{sym} — cannot extract target bytes"
+                    sym, ann, "Cannot extract target bytes", f"{sym}; cannot extract target bytes"
                 )
                 continue
             try:
@@ -2471,7 +2478,7 @@ def _test_multi(
                         sym,
                         ann,
                         "Symbol not found in .obj",
-                        f"{untrusted_ident(sym)} — not found in .obj",
+                        f"{untrusted_ident(sym)}; not found in .obj",
                     )
                     continue
 
@@ -2516,7 +2523,7 @@ def _test_multi(
                     sym,
                     ann,
                     truncate_text(str(exc), 200),
-                    f"{untrusted_ident(sym)} — {untrusted_ident(exc)}",
+                    f"{untrusted_ident(sym)}: {untrusted_ident(exc)}",
                 )
                 continue
             # A matching prefix makes the row eligible for SIZE repair. Confirm
@@ -2570,13 +2577,13 @@ def _test_multi(
                 if total > 0 and total - match_count == 0:
                     # A matching prefix is a reason to check the recorded SIZE.
                     size_hint = (
-                        f" — ALL {total} common bytes match: the SIZE annotation is off; "
-                        f"compiled size is {len(obj_bytes)}B (annotation says {ann.size}) — "
+                        f"; ALL {total} common bytes match: the SIZE annotation is off; "
+                        f"compiled size is {byte_size(len(obj_bytes))} (annotation says {ann.size}); "
                         f"re-run with --fix-sizes to correct it"
                     )
                 msg = (
-                    f"SIZE_MISMATCH: Size {len(obj_bytes)}B vs {len(target_bytes)}B "
-                    f"({total - match_count} byte diffs in common prefix){size_hint} — "
+                    f"SIZE_MISMATCH: Size {byte_size(len(obj_bytes))} vs {byte_size(len(target_bytes))} "
+                    f"({total - match_count} byte diffs in common prefix){size_hint}; "
                     f"run 'rebrew diff {va_hint}' to see the byte differences"
                 )
             else:
@@ -2708,12 +2715,12 @@ def _test_multi(
             elif matched:
                 if relocs and new_status == "RELOC":
                     console.print(
-                        f"[green]RELOC[/green] {untrusted_ident(sym)} — "
-                        f"{total}/{total}B ({len(relocs)} relocs)"
+                        f"[{STATUS_COLORS['RELOC']}]RELOC[/] {untrusted_ident(sym)}: "
+                        f"{total}/{byte_size(total)} ({len(relocs)} relocs)"
                     )
                 else:
                     console.print(
-                        f"[bold green]EXACT[/bold green] {untrusted_ident(sym)} — {total}/{total}B"
+                        f"[bold green]EXACT[/bold green] {untrusted_ident(sym)}: {total}/{byte_size(total)}"
                     )
             else:
                 color = STATUS_COLORS.get(new_status, "red")
@@ -2725,7 +2732,7 @@ def _test_multi(
                     color = "bold yellow"
                 console.print(
                     f"[{color}]{untrusted_ident(new_status)}[/{color}] "
-                    f"{untrusted_ident(sym)} — {match_count}/{total}B"
+                    f"{untrusted_ident(sym)}: {match_count}/{byte_size(total)}"
                 )
 
             # Keep an unclassified status empty so the policy reserves the
@@ -2844,14 +2851,14 @@ def _test_multi(
                 # already persisted, so this exit cannot unsay it — it only
                 # stops the SIZE failure from reading as a clean run.
                 log.warning(
-                    "Could not persist %d fixed SIZE value(s): %s (the .c still claims "
+                    "Could not persist %s: %s (the .c still claims "
                     "the stale size; STATUS writes above already recorded verdicts "
                     "against it)",
-                    len(size_updates),
+                    counted(len(size_updates), "fixed SIZE value"),
                     exc,
                 )
                 error_exit(
-                    f"Could not persist {len(size_updates)} fixed SIZE value(s): {exc} "
+                    f"Could not persist {counted(len(size_updates), 'fixed SIZE value')}: {exc} "
                     "(the .c still claims the stale size; STATUS writes above "
                     "already recorded verdicts against it)",
                     json_mode=json_output,
@@ -2961,7 +2968,7 @@ def emit_test_batch(
             console.print(f"[bold]Batch test candidates ({total} functions):[/bold]")
             for e in unique_entries:
                 console.print(
-                    f"  0x{e.va:08X} {untrusted_ident(e.name)} "
+                    f"  0x{e.va:08x} {untrusted_ident(e.name)} "
                     f"({untrusted_ident(getattr(e, 'filepath', ''))})"
                 )
         return
@@ -3051,7 +3058,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
             transitions.append((old_status, old_status))
     if not transitions:
         console.print(
-            f"\n[bold]Batch complete.[/bold] Tested {total_files} file(s), 0 functions compared."
+            f"\n[bold]Batch complete.[/bold] Tested {counted(total_files, 'file')}, 0 functions compared."
         )
         return
     result_counts: dict[str, int] = {}
@@ -3065,7 +3072,7 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
     console.print("[bold]Batch Summary[/bold]")
     console.print()
     console.print(
-        f"  [bold]{len(transitions)}[/bold] functions tested across {total_files} file(s)"
+        f"  [bold]{len(transitions)}[/bold] functions tested across {counted(total_files, 'file')}"
     )
     console.print()
     print_batch_status_rows(result_counts, len(transitions))

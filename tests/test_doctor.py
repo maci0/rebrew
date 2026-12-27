@@ -636,7 +636,7 @@ class TestCheckFlirtSigs:
         (sig_dir / "broken.pat").write_text("this is not a pat file", encoding="utf-8")
         result = check_flirt_sigs(self._cfg(tmp_path))
         assert result.status == WARN
-        assert "problem file(s)" in result.message
+        assert "problem file" in result.message
         assert "broken.pat" in result.fix
         assert "rebrew library signatures" in result.fix
 
@@ -1224,7 +1224,7 @@ class TestBackupReadiness:
         (snap / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         (snap / "rebrew-functions.toml.1").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path, "pgsql"))
-        assert "2 before-transfer snapshot(s)" in result.message, result.message
+        assert "2 before-transfer snapshots" in result.message, result.message
         # No bundle carries them: `rebrew metadata backup` refuses pgsql,
         # so doctor must not claim a bundle carries the snapshots.
         assert "snapshot(s) carried by" not in result.message, result.message
@@ -1357,7 +1357,7 @@ class TestBackupReadiness:
         (tmp_path / "src").rmdir()
         result = check_backup_readiness(cfg)
         assert result.status == OK, result.message
-        assert "Last backup recorded" in result.message
+        assert "Last backup: 0.0 hours ago" in result.message
 
     def test_fresh_receipt_with_deleted_bundle_warns(self, tmp_path: Path) -> None:
         # A fresh receipt proves a bundle published once, not that it
@@ -1432,7 +1432,7 @@ class TestBackupReadiness:
         )
         result = check_backup_readiness(self._cfg(tmp_path))
         assert result.status == WARN, result.message
-        assert "day(s) old" in result.message
+        assert "30.0 days old" in result.message
 
     def test_unreadable_config_warns_instead_of_raising(self, tmp_path: Path, monkeypatch) -> None:
         # A config unreadable after load is a WARN naming the failure, not a

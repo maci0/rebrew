@@ -28,15 +28,15 @@ lazy from rebrew.cli import (
 lazy from rebrew.utils import TerminalTable, floor_places, untrusted_text
 
 app = typer.Typer(
-    help="Query the GA solutions database (winning fingerprints + run history).",
+    help="List saved matches and the runs that found them.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew match solutions  # List winning solutions\n\n"
+        "  rebrew match solutions\n\n"
         "  rebrew match solutions --symbol malloc  # Filter by symbol\n\n"
         "  rebrew match solutions --best --json  # Best GA score per function\n\n"
         "  rebrew match solutions --offset 20 --limit 10 --json\n\n"
-        "[dim]Reads .rebrew/ga_runs.jsonl (wins + run history).[/dim]"
+        "[dim]Reads .rebrew/ga_runs.jsonl.[/dim]"
     ),
 )
 
@@ -185,7 +185,7 @@ def main(
         if json_output:
             json_print({"ok": True, "file": str(dest), "action": "backup" if backup else "restore"})
         else:
-            console.print(f"[green]{message}[/green]")
+            console.print(f"{message}")
         return
 
     if best:
@@ -238,9 +238,7 @@ def main(
         console.print("[dim]No solutions found.[/dim]")
         return
 
-    table = TerminalTable(
-        title="Best GA outcome per function" if best else "Winning solutions", box=None
-    )
+    table = TerminalTable(title="Best GA outcome per function" if best else "Winning solutions")
     if best:
         table.add_column("Target")
         table.add_column("VA")

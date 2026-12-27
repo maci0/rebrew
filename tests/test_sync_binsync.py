@@ -304,7 +304,7 @@ class TestSyncCli:
             ["create-functions", "--endpoint", "not-a-url"],
         )
         assert r.exit_code != 0
-        assert "--endpoint must be an http(s) URL" in r.output
+        assert "--endpoint must be an http or https URL" in r.output
 
     def test_pull_routes_to_import_state(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -438,7 +438,7 @@ class TestSyncCli:
         r = runner.invoke(sync_cli.app, ["create-functions", "--dry-run"])
         assert r.exit_code == 0
         assert applied == []
-        assert "Would apply 1 operation(s)" in r.output
+        assert "Would apply 1 operation" in r.output
 
     def test_bookmarks_dry_run_does_not_apply(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -464,7 +464,7 @@ class TestSyncCli:
         r = runner.invoke(sync_cli.app, ["bookmarks", "--dry-run"])
         assert r.exit_code == 0
         assert applied == []
-        assert "Would apply 1 operation(s)" in r.output
+        assert "Would apply 1 operation" in r.output
 
     def test_bookmarks_dry_run_json_reports_zero_operations(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

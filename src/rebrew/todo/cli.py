@@ -38,7 +38,7 @@ from rebrew.todo.models import (
     coverage_counts,
     coverage_json_payload,
 )
-from rebrew.todo.render import CATEGORY_COLORS, render_stats_header, render_todo_panel
+from rebrew.todo.render import CATEGORY_COLORS, render_stats_header, render_todo_list
 from rebrew.utils import floor_pct
 from rebrew.workspace.status import PARTIAL_COMPARISON_STATUSES
 
@@ -50,38 +50,31 @@ _EPILOG = (
     "  rebrew todo --category fix-delta\n\n"
     "  # Filter to functions needing general work\n"
     "  rebrew todo --category improve-match\n\n"
-    "  rebrew todo --json  # Machine-readable JSON output\n\n"
+    "  rebrew todo --json\n\n"
     "  rebrew todo --json --fields category,va,command  # Select item fields\n\n"
-    "[bold]Categories (ranked by affected bytes, then estimated effort):[/bold]\n\n"
-    "  setup · · · · · · · · · Project setup steps (fresh projects)\n\n"
-    "  compile-error · · · · · Failed verify syntax/includes\n\n"
-    "  extract-error · · · · · Symbol not found in .obj: binding/symbol/implementation issue\n\n"
-    "  fix-delta · · · · · · · Known tiny byte diffs (<= 20B): flag sweeps, padding, GA\n\n"
-    "  improve-match · · · · · Functions in-progress without a known small delta\n\n"
-    "  start-function · · · ·  The 50 largest uncovered functions, ranked by affected extent\n\n"
-    "  missing-annotation · ·  Found in Ghidra but missing C body or SIZE metadata\n\n"
-    "  identify-library · · ·  Uncovered library-origin functions\n\n"
-    "  run-prover · · · · · ·  Small nearly-matching functions (angr equivalence)\n\n"
-    "  documented · · · · · ·  IAT thunks / non-reproducible code. Audit only, hidden from the default list\n\n"
-    "  naked-reconstruction ·  Byte-exact assembly reconstructions awaiting a matching C body\n\n"
-    "  data-drift · · · · · ·  Data symbol differs from reference bytes. Run `rebrew verify --data`\n\n"
-    "  start-data · · · · · ·  Data symbol never verified. Run `rebrew verify --data`\n\n"
-    "  exact-only · · · · · ·  RELOC matches: identical only with relocations masked, not straight out of the toolchain\n\n"
-    "  postlink-mangled · · ·  Functions whose shipped bytes a postlink fixer rewrote (needs `raw_link` configured)\n\n"
-    "[dim]Reads from function_structure.json, source files, and the selected verify cache "
-    "(.rebrew/verify_cache.toml, or its per-target file under .rebrew/targets/).[/dim]"
+    "[bold]Categories:[/bold]\n\n"
+    "  setup  A new project that needs its first files\n\n"
+    "  compile-error  The source does not compile\n\n"
+    "  extract-error  The object file has no such symbol\n\n"
+    "  fix-delta  At most 20 B differ: try flags, padding or rebrew match\n\n"
+    "  improve-match  Source exists and more than 20 B differ, or the difference is unknown\n\n"
+    "  start-function  The 50 largest functions without source\n\n"
+    "  missing-annotation  Known to Ghidra, without a C body or a SIZE\n\n"
+    "  identify-library  Library functions without a LIBRARY row\n\n"
+    "  run-prover  Small near matches that rebrew prove may settle\n\n"
+    "  documented  Import thunks and code no compiler reproduces. Listed only with --category\n\n"
+    "  naked-reconstruction  Matches as assembly and needs a C body\n\n"
+    "  data-drift  Data that differs from the binary\n\n"
+    "  start-data  Data that was never compared\n\n"
+    "  exact-only  RELOC matches that are not yet EXACT\n\n"
+    "  postlink-mangled  Matches only after a postlink fix (needs raw_link)"
 )
 
 
-_CATEGORY_HELP = (
-    "Filter by category (setup, compile-error, extract-error, fix-delta, "
-    "improve-match, start-function, missing-annotation, identify-library, "
-    "run-prover, documented, naked-reconstruction, data-drift, start-data, "
-    "exact-only, postlink-mangled)"
-)
+_CATEGORY_HELP = "Show one category"
 
 app = typer.Typer(
-    help="Prioritized actions by overall impact, then estimated effort.",
+    help="List the functions to work on next, most affected bytes first.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -239,10 +232,6 @@ def main(
         # Function ratio. PROVEN bytes still differ from the target. This is
         # `StatusReport.matched_pct`, not the code account.
         pct = floor_pct(exact + reloc, denominator)
-        if byte_coverage_pct is not None:
-            pct_label = f"{byte_coverage_pct}% of .text"
-        else:
-            pct_label = f"{pct}% of functions"
 
         if category:
             all_items = [i for i in all_items if i.category == category]
@@ -304,12 +293,14 @@ def main(
             )
 
         if not display_items:
-            console.print("No action items found.")
+            console.print(
+                f"\nNo {category} actions. Run rebrew todo for every kind."
+                if category
+                else "\nNo actions left. Run rebrew verify to compile and compare every function."
+            )
             return
 
-        render_todo_panel(
-            display_items, all_items, status_counts, pct_label, offset, out_console=console
-        )
+        render_todo_list(display_items, all_items, offset, out_console=console)
 
 
 def main_entry() -> None:

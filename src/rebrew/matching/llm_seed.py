@@ -117,6 +117,7 @@ from rebrew.config import (
 lazy from rebrew import telemetry
 lazy from rebrew.c_syntax.parser import normalize_function_prototype
 lazy from rebrew.utils import (
+    counted,
     declared_length_over_limit,
     fold_ident,
     never_sent,
@@ -372,8 +373,8 @@ class SeedUsage:
                 tokens = f"{tokens} (split sums to {self.prompt_tokens + self.completion_tokens})"
             if self.unreported:
                 # A sum that silently omits a billed request understates spend.
-                tokens = f"{tokens} +{self.unreported} request(s) unreported"
-        yield_summary = f", {self.seeds} seed(s) kept"
+                tokens = f"{tokens} +{counted(self.unreported, 'request')} unreported"
+        yield_summary = f", {counted(self.seeds, 'seed')} kept"
         if self.rejected:
             yield_summary += f", {self.rejected} rejected by the C gate"
         # ``_clean_duration`` guards every producer, but a hand-built record
@@ -1573,10 +1574,10 @@ def _request(
         # checked count is reported beside the total because the attempt cap
         # can leave blocks unread, and "none of them" would overclaim.
         logger.warning(
-            "LLM seeding: response had %d fenced block(s), %d checked, none a valid %s "
+            "LLM seeding: response had %s, %d checked, none a valid %s "
             "(empty, refused, truncated, or name/prototype/C gate failed); "
             "GA continues without seeds",
-            len(blocks),
+            counted(len(blocks), "fenced block"),
             len(checked),
             sanitize_log_value(expect_name),
         )
@@ -1714,7 +1715,7 @@ def request_seeds(
         # into Wine compiles. The text quotes the value, so it is sanitized
         # like provider-controlled strings.
         logger.warning(
-            "LLM seeding misconfigured: %s — GA continues without seeds", sanitize_log_value(exc)
+            "LLM seeding misconfigured: %s; GA continues without seeds", sanitize_log_value(exc)
         )
         return []
     if conf is None:
@@ -1746,7 +1747,9 @@ def request_seeds(
                     seeds.append(seed)
             # Cached seeds make no request, use no slot, and add no cost
             # record. The run total covers only paid requests.
-            logger.debug("LLM seeding: %d cached seed(s) for an identical prompt", len(seeds))
+            logger.debug(
+                "LLM seeding: %s for an identical prompt", counted(len(seeds), "cached seed")
+            )
             return seeds
         # Singleflight: an identical request already in flight is paid for
         # once.  False means a terminal outcome is cached; None means this
@@ -1792,10 +1795,10 @@ def _request_seed_answer(
     billed_ceiling = _request_token_ceiling(source, count, sanitized=sanitized)
     if not _reserve_token_budget(billed_ceiling):
         logger.warning(
-            "LLM seeding token budget exhausted (%s token(s) billed this process, "
+            "LLM seeding token budget exhausted (%s billed this process, "
             "one more request can cost %s; raise [llm] max_tokens or "
-            "REBREW_LLM_MAX_TOKENS) — GA continues without seeds",
-            spent_tokens(),
+            "REBREW_LLM_MAX_TOKENS): GA continues without seeds",
+            counted(spent_tokens(), "token"),
             billed_ceiling,
         )
         return []
@@ -1805,7 +1808,7 @@ def _request_seed_answer(
         _release_token_budget(billed_ceiling)
         logger.warning(
             "LLM seeding request budget exhausted (%s calls this process; "
-            "raise [llm] max_requests or REBREW_LLM_MAX_REQUESTS) — "
+            "raise [llm] max_requests or REBREW_LLM_MAX_REQUESTS); "
             "GA continues without seeds",
             _max_requests(),
         )
@@ -1849,7 +1852,7 @@ def _request_seed_answer(
         detail = sanitize_log_value(exc, secrets=(conf.get("api_key", ""),))
         if status in _NO_RETRY_HTTP:
             logger.warning(
-                "LLM seeding HTTP %s (rate-limit/overload); not retrying — "
+                "LLM seeding HTTP %s (rate-limit/overload); not retrying; "
                 "GA continues without seeds: %s",
                 status,
                 detail,

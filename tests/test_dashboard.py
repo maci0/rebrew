@@ -1121,7 +1121,7 @@ class TestHandle:
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
         # No description/og/twitter block: a loopback shell has no crawler or link preview.
         assert 'name="description"' not in html
-        assert "byte-matched function verdicts per target" not in html
+        assert "function verdicts per target" not in html
         assert 'property="og:' not in html
         assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
@@ -1311,7 +1311,7 @@ class TestHandle:
         assert body.index("id='history-results'") < body.index("id='history-show-more-wrap'")
         assert 'clear-filters").disabled' in body
         assert (
-            "share of .text bytes in byte-matched functions and identified libraries "
+            "share of .text bytes in matched functions and identified libraries "
             "(cards below filter the Functions view). Alignment padding is not included."
         ) in body
         assert "Retry sections" in body
@@ -3428,7 +3428,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11746), ("br", 10436), ("gzip", None)],
+        [("zstd", 11733), ("br", 10435), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(

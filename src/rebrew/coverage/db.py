@@ -28,7 +28,7 @@ lazy from rebrew.cli import (
     json_print,
 )
 lazy from rebrew.config import load_config
-lazy from rebrew.utils import console, parse_int_literal
+lazy from rebrew.utils import console, counted, parse_int_literal, plural
 
 log = logging.getLogger(__name__)
 
@@ -338,7 +338,7 @@ def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) ->
         state = _canonical_cell_state(raw_state)
     if state is None:
         log.warning(
-            "build_db: cell state %r not in known set — coercing to "
+            "build_db: cell state %r not in known set, coercing to "
             "'unknown' (check the generator or hand-edited JSON); known: %s",
             raw_state,
             ", ".join(sorted(KNOWN_CELL_STATES)),
@@ -396,12 +396,12 @@ def dedupe_cell_rows(
     dropped = len(rows) - len(by_start)
     if dropped:
         log.warning(
-            "build_db: %s %s: dropped %d duplicate cell row(s) sharing the "
+            "build_db: %s %s: dropped %s sharing the "
             "same start after normalization (UNIQUE target/section/start); "
             "last wins",
             target_name,
             sec_name,
-            dropped,
+            counted(dropped, "duplicate cell row"),
         )
     return sorted(by_start.values(), key=itemgetter(2))
 
@@ -414,11 +414,10 @@ def dedupe_by_va(
     dropped = len(rows) - len(by_va)
     if dropped:
         log.warning(
-            "build_db: %s: dropped %d duplicate %s row(s) sharing a VA "
-            "(PRIMARY KEY target/va); last wins",
+            "build_db: %s: dropped %d duplicate %s sharing a VA (PRIMARY KEY target/va); last wins",
             target_name,
             dropped,
-            table,
+            f"{table} {plural(dropped, 'row')}",
         )
     return list(by_va.values())
 
@@ -441,7 +440,7 @@ def load_coverage_datasets(
     # Generate each target once, in first-seen order.
     if len(set(targets)) != len(targets):
         log.warning(
-            "build_db: duplicate target(s) in all_targets: %s; building each once",
+            "build_db: duplicate targets in all_targets: %s; building each once",
             ", ".join(sorted(set(targets))),
         )
         targets = list(dict.fromkeys(targets))
@@ -484,7 +483,7 @@ def write_coverage(
         )
     else:
         for path in written:
-            console.print(f"[green]Wrote {path}[/green]")
+            console.print(f"Wrote {path}")
     return written
 
 

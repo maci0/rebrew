@@ -106,7 +106,7 @@ def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> 
             for h in comparison["hints"]:
                 console.print(f"  [yellow]hint:[/yellow] {h}")
         else:
-            console.print("  [green]frames match[/green]")
+            console.print("  frames match")
 
     if not comparison["frame_match"]:
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -116,9 +116,9 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew diagnose stack src/game/my_func.c  # Compare frame vs target\n\n"
     "  rebrew diagnose stack 0x10009310  # Resolve VA to its source\n\n"
-    "  rebrew diagnose stack src/game/my_func.c --json  # JSON output\n\n"
+    "  rebrew diagnose stack src/game/my_func.c --json\n\n"
     "[dim]Derives x86 16/32/64-bit frames from disassembly on both sides (no PDB needed; works for MSVC 6.0 classic PDBs llvm-pdbutil cannot read). A frame delta suggests experiments with /Oy, /O1 vs /O2, /Gs and calling convention.[/dim]\n\n"
-    "Exit codes: 0 frames match; 1 frame mismatch; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+    "Exit codes: 0 frames match; 1 frame mismatch; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
 )
 
 app = typer.Typer(

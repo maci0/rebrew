@@ -60,6 +60,8 @@ lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.storage import metadata_write_lock
 lazy from rebrew.utils import (
     atomic_write_text,
+    byte_size,
+    counted,
     filename_component,
     floor_pct,
     floor_places,
@@ -227,14 +229,14 @@ def run_single_ga(
             if conf is None:
                 console.print(
                     "[yellow]warning:[/yellow] --seed-llm set but no LLM endpoint configured "
-                    "(set \\[llm] endpoint or REBREW_LLM_ENDPOINT) — running without LLM seeds"
+                    "(set \\[llm] endpoint or REBREW_LLM_ENDPOINT), running without LLM seeds"
                 )
                 # --dry-run promised "preview, no GA": without an endpoint there
                 # is nothing to preview and the GA must NOT run (falling through
                 # would burn hours of Wine compiles despite --dry-run).
                 if dry_run:
                     console.print(
-                        "\n[bold]Dry run:[/bold] --seed-llm with no LLM endpoint — "
+                        "\n[bold]Dry run:[/bold] --seed-llm with no LLM endpoint; "
                         "nothing to preview; skipping the GA run."
                     )
                     return
@@ -248,13 +250,14 @@ def run_single_ga(
                 console.print(
                     untrusted_literal(build_prompt(p.seed_src)), markup=False, highlight=False
                 )
-                console.print("\n[dim]Dry run: prompt only — no LLM request and no GA run.[/dim]")
+                console.print("\n[dim]Dry run: prompt only; no LLM request and no GA run.[/dim]")
                 return
             llm_snippets = request_seeds(p.cfg, p.seed_src, clock=clock)
             if llm_snippets:
                 console.print(
-                    f"[dim]LLM seeding:[/dim] {len(llm_snippets)} valid alternative "
-                    "implementation(s) added to the initial population"
+                    f"[dim]LLM seeding:[/dim] "
+                    f"{counted(len(llm_snippets), 'valid alternative implementation')} "
+                    "added to the initial population"
                 )
                 loaded_seeds.extend(llm_snippets)
             # Report potentially billed requests accumulated on this thread.
@@ -316,7 +319,7 @@ def run_single_ga(
                 )
             if dry_run:
                 console.print(
-                    "\n[bold]Dry run:[/bold] no kuna seed available — "
+                    "\n[bold]Dry run:[/bold] no kuna seed available; "
                     "nothing to preview; skipping the GA run."
                 )
                 return
@@ -401,7 +404,7 @@ def run_single_ga(
 
     if collect_pairs and ga.pairs_count > 0:
         console.print(
-            f"[bold green]Collected {ga.pairs_count} source-binary pairs[/] "
+            f"[bold]Collected {ga.pairs_count} source-binary pairs[/bold] "
             f"→ {untrusted_ident(collect_pairs)}"
         )
 
@@ -455,7 +458,7 @@ def run_single_ga(
         console.print(
             "\n[yellow]No match found.[/yellow] If the delta is register/structural "
             "class, `rebrew prove` can often establish semantic equivalence "
-            "(smygb: 7/7 NEAR_MATCHING promoted) — or run "
+            "(smygb: 7/7 NEAR_MATCHING promoted); or run "
             "`rebrew diagnose near --fix-blocker` to classify + document."
         )
         if ceiling_blocker:
@@ -737,7 +740,7 @@ def _run_one_stub_ga(
                         if not confirmed:
                             log.warning(
                                 "GA match for %s not confirmed by reloc validation "
-                                "(%s: %s) — not promoting",
+                                "(%s: %s); not promoting",
                                 stub.symbol,
                                 cmp_res.status,
                                 truncate_text(cmp_res.message, 120),
@@ -1128,7 +1131,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         f"  Total runs: {total}   Matched: {matched} ({summary['matched_pct']:.1f}% of runs)"
     )
     if total:
-        console.print(ratio_bar(matched, total))
+        console.print(ratio_bar(matched, total, verified=True))
     if scored_count:
         avg_score = summary["avg_score"]
         best = summary["best_score"]
@@ -1210,7 +1213,7 @@ def _filter_recently_run(
     kept = [s for s in stubs if s.va not in recent_vas]
     skipped = len(stubs) - len(kept)
     if skipped and not json_output:
-        console.print(f"[dim]Skipping {skipped} stub(s) run in the last {hours}h[/dim]")
+        console.print(f"[dim]Skipping {counted(skipped, 'stub')} run in the last {hours}h[/dim]")
     return kept
 
 
@@ -1304,13 +1307,13 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        console.print(f"\nFound [bold]{len(stubs)}[/] {mode_label} function(s) to process:\n")
+        console.print(f"\nFound {counted(len(stubs), f'{mode_label} function')} to process:\n")
         for i, stub in enumerate(stubs, 1):
-            delta_str = f"  Δ{stub.delta}B" if stub.delta != NO_DELTA else ""
+            delta_str = f"  Δ{byte_size(stub.delta)}" if stub.delta != NO_DELTA else ""
             display = rel_display_path(stub.filepath, reversed_dir)
             console.print(
-                f"  {i:3d}. [magenta]{untrusted_ident(display):45s}[/]  {stub.size:4d}B  "
-                f"[cyan]{stub.va}[/]  {untrusted_ident(stub.symbol):30s}  "
+                f"  {i:3d}. {untrusted_ident(display):45s}  {byte_size(stub.size):>7}  "
+                f"{stub.va}  {untrusted_ident(stub.symbol):30s}  "
                 f"[dim]{untrusted_ident(stub.cflags)}{delta_str}[/]"
             )
         console.print()
@@ -1320,7 +1323,7 @@ def run_all(
             items = [_stub_row(stub, cflags=stub.cflags) for stub in stubs]
             json_print({"mode": mode_label, "dry_run": True, "count": len(stubs), "items": items})
         else:
-            console.print("Dry run — exiting.")
+            console.print("Dry run, exiting.")
         return 0, 0
 
     if not stubs:
@@ -1378,12 +1381,14 @@ def run_all(
         if not json_output:
             console.print(f"\n[bold]{'=' * 60}[/]")
             console.print(
-                f"\\[{i}/{len(stubs)}] [magenta]{untrusted_ident(display)}[/] ({stub.size}B) "
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)}) "
                 f"symbol={untrusted_ident(stub.symbol)}"
             )
             console.print(f"[bold]{'=' * 60}[/]")
         else:
-            console.print(f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({stub.size}B)")
+            console.print(
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
+            )
 
     # Precompute cross-function seeding (read-only; main thread, so the
     # dim "Seeding from solved" lines stay deterministic).  Load the
@@ -1413,7 +1418,7 @@ def run_all(
             # Seeding is a batch-time enhancement, but a failed load silently
             # disables --seed-solved for the whole batch, so warn at
             # WARNING so the user knows the run was not seed-informed.
-            log.warning("Solution list load failed — cross-project seeding disabled", exc_info=True)
+            log.warning("Solution list load failed; cross-project seeding disabled", exc_info=True)
 
     stub_seeds: list[list[str]] = []
     stub_seed_cflags: list[str | None] = []
@@ -1446,7 +1451,7 @@ def run_all(
                         if not json_output:
                             console.print(
                                 f"  [dim]Seeding from solved:[/] {untrusted_ident(sol.symbol)} "
-                                f"({sol.size}B)"
+                                f"({byte_size(sol.size)})"
                             )
                     elif seed_cflags is None and sol.cflags:
                         # Cross-project: the source file lives in another
@@ -1457,7 +1462,7 @@ def run_all(
                             console.print(
                                 f"  [dim]Seeding cflags from solved:[/] "
                                 f"{untrusted_ident(sol.symbol)} "
-                                f"({sol.size}B, {untrusted_ident(sol.cflags)})"
+                                f"({byte_size(sol.size)}, {untrusted_ident(sol.cflags)})"
                             )
                     # The winning run's mutation operators transfer too: bias
                     # this GA toward what solved the lookalike.  First usable
@@ -1565,7 +1570,7 @@ def run_all(
                 # DEBUG), so the user can tell the result was not
                 # sweep-informed.
                 log.warning(
-                    "Flag sweep failed for %s — GA will run with stub cflags",
+                    "Flag sweep failed for %s; GA will run with stub cflags",
                     stub.symbol,
                     exc_info=True,
                 )
@@ -1842,7 +1847,7 @@ def _run_batch_flag_sweep(
     # one final retry.
     solved_entries: list[SolutionEntry] = []
     console.print(
-        f"\n[bold green]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers...[/bold green]"
+        f"\n[bold]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers[/bold]"
     )
     improved_count = 0
     exact_count = 0
@@ -1853,13 +1858,15 @@ def _run_batch_flag_sweep(
         if not json_output:
             console.print(f"\n[bold]{'=' * 60}[/]")
             console.print(
-                f"\\[{i}/{len(stubs)}] [magenta]{untrusted_ident(display)}[/] ({stub.size}B) "
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)}) "
                 f"symbol={untrusted_ident(stub.symbol)}"
             )
             console.print(f"  Current flags: [dim]{untrusted_ident(stub.cflags)}[/]")
             console.print(f"[bold]{'=' * 60}[/]")
         else:
-            console.print(f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({stub.size}B)")
+            console.print(
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
+            )
 
         # Bound the sweep itself. Nonpositive budgets are unbounded,
         # as in the single-function sweep and GA paths.
@@ -1976,10 +1983,10 @@ def _run_batch_flag_sweep(
                             f"  [yellow]sweep exact not confirmed:[/] "
                             f"{untrusted_ident(stub.symbol)} "
                             f"({untrusted_ident(cmp_res.status)}: "
-                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}) — not promoting"
+                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}); not promoting"
                         )
             except Exception as exc:  # validation is best-effort
-                log.warning("Match validation failed for %s — not promoting: %s", stub.symbol, exc)
+                log.warning("Match validation failed for %s; not promoting: %s", stub.symbol, exc)
         # The report's `exact` field is the sweep's score-based finding and is
         # NEVER downgraded: the console marks every row scoring below
         # EXACT_SCORE_THRESHOLD as EXACT, so the JSON must agree.  Promotion is the
@@ -2017,7 +2024,7 @@ def _run_batch_flag_sweep(
                     now=now() if now is not None else None,
                 )
             except (OSError, ValueError) as exc:
-                log.warning("STATUS write failed for %s — not promoting: %s", stub.symbol, exc)
+                log.warning("STATUS write failed for %s; not promoting: %s", stub.symbol, exc)
                 recorded = False
             if not recorded:
                 # The promotion policy refused (parked SKIP):
@@ -2027,7 +2034,7 @@ def _run_batch_flag_sweep(
                 # not land.
                 result_entry["promoted"] = False
                 log.warning(
-                    "promotion policy refused %s for %s — the function is parked",
+                    "promotion policy refused %s for %s; the function is parked",
                     verdict,
                     stub.symbol,
                 )
@@ -2076,10 +2083,10 @@ def _run_batch_flag_sweep(
                     if cflags_updated:
                         console.print(f"  [bold]Updated CFLAGS → {untrusted_ident(best_flags)}[/]")
                     elif confirmed:
-                        console.print("  [dim](flags unchanged — already exact)[/dim]")
+                        console.print("  [dim](flags unchanged: already exact)[/dim]")
                     else:
                         console.print(
-                            "  [dim](not promoted — unconfirmed or --fix-cflags not set)[/dim]"
+                            "  [dim](not promoted: unconfirmed or --fix-cflags not set)[/dim]"
                         )
 
         sweep_results.append(result_entry)
@@ -2112,7 +2119,7 @@ def _run_batch_flag_sweep(
     else:
         console.print(f"\n[bold]{'=' * 60}[/]")
         console.print(
-            f"Flag sweep results: [green]{exact_count} exact[/], "
+            f"Flag sweep results: {exact_count} exact, "
             f"{improved_count} compilable, {len(stubs)} total (tier={tier})"
         )
         console.print(f"[bold]{'=' * 60}[/]")

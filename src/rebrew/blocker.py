@@ -75,7 +75,7 @@ def resolve_function(
         module = target_module(cfg)
         if not module:
             error_exit(
-                "Cannot determine module for bare VA — pass a file path or set a marker",
+                "Cannot determine module for bare VA; pass a file path or set a marker",
                 json_mode=json_mode,
             )
         # The floor is per-target: 16-bit targets address code from segment 0,
@@ -106,7 +106,7 @@ def resolve_function(
         if len(annos) > 1:
             vas = ", ".join(f"0x{a.va:08x}" for a in annos)
             error_exit(
-                f"{source_path.name} covers {len(annos)} functions ({vas}) — "
+                f"{source_path.name} covers {len(annos)} functions ({vas}); "
                 "pass --va 0x… to pick one",
                 json_mode=json_mode,
             )
@@ -151,7 +151,7 @@ def blocker_set(
     if not blocker.strip():
         error_exit("BLOCKER text must be non-empty", json_mode=json_output)
     if not within_char_limit(blocker, 2000):
-        error_exit("BLOCKER text too long (max 2000 chars)", json_mode=json_output)
+        error_exit("BLOCKER text too long (at most 2,000 characters)", json_mode=json_output)
     if "\n" in blocker or "\r" in blocker:
         error_exit("BLOCKER text must be a single line", json_mode=json_output)
     delta_int: int | None = None
@@ -210,7 +210,7 @@ def blocker_set(
         msg = f"Set BLOCKER for {module} 0x{va_int:08x}"
         if delta_int is not None:
             msg += f" (delta {delta_int})"
-        console.print(f"[green]{msg}[/green]")
+        console.print(f"{msg}")
 
 
 @app.command(
@@ -260,7 +260,7 @@ def blocker_clear(
             {"module": module, "va": f"0x{va_int:08x}", "cleared": cleared, "dry_run": False}
         )
     elif cleared:
-        console.print(f"[green]Cleared BLOCKER for {module} 0x{va_int:08x}[/green]")
+        console.print(f"Cleared BLOCKER for {module} 0x{va_int:08x}")
     else:
         console.print(f"[dim]No BLOCKER to clear for {module} 0x{va_int:08x}[/dim]")
 

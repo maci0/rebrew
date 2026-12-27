@@ -25,7 +25,14 @@ from rebrew.config import (
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import process_env_snapshot, resolved_path, shell_quote, try_parse_int
+lazy from rebrew.utils import (
+    agree,
+    counted,
+    process_env_snapshot,
+    resolved_path,
+    shell_quote,
+    try_parse_int,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +227,8 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
             status=OK,
             message=(
                 f"Loaded {cfg.binary_format.upper()} "
-                f"(base=0x{info.image_base:X}, "
-                f".text=0x{info.text_va:X}, "
+                f"(base=0x{info.image_base:x}, "
+                f".text=0x{info.text_va:x}, "
                 f"{sections} sections)"
             ),
         )
@@ -451,7 +458,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Compiler",
             status=WARN,
-            message="16-bit target — configure a 16-bit compiler profile for "
+            message="16-bit target; configure a 16-bit compiler profile for "
             f"byte matching (e.g. '{hint}')",
             fix=f'Set compiler.profile = "{hint}"; analysis/docs work either way.',
         )
@@ -480,7 +487,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Compiler",
             status=FAIL,
-            message=f"{_profile} has no toolchain image — host execution is unsupported",
+            message=f"{_profile} has no toolchain image; host execution is unsupported",
             fix=f"Run `rebrew toolchain build {_profile}` first.",
         )
 
@@ -667,10 +674,10 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                 note = ""
                 if exe == "wine":
                     if shutil.which("Xvfb") is not None:
-                        note = " — headless (Xvfb)"
+                        note = "; headless (Xvfb)"
                     else:
                         note = (
-                            " — a virtual-desktop window may pop; install xvfb "
+                            "; a virtual-desktop window may pop; install xvfb "
                             "for headless, or use wibo (rebrew init --install-wibo)"
                         )
                 return CheckResult(
@@ -875,7 +882,7 @@ def check_cache_backend(cfg: ProjectConfig) -> CheckResult:
         status=FAIL,
         message=f"[cache] backend = {backend!r} is not a registered backend",
         fix=(
-            f"Known backends: {', '.join(known)} — set [cache] backend in "
+            f"Known backends: {', '.join(known)}; set [cache] backend in "
             "rebrew-project.toml or install the plugin that provides it"
         ),
     )
@@ -955,7 +962,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
                 status=OK,
                 message=(
                     "Wine (checked by compiler check); wibo also available in "
-                    "tools/ — wibo is faster but fails on some tools, wine "
+                    "tools/: wibo is faster but fails on some tools, wine "
                     "remains the default"
                 ),
             )
@@ -1042,7 +1049,7 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Include path",
             status=WARN,
-            message="16-bit NE target — configure a 16-bit profile for includes",
+            message="16-bit NE target; configure a 16-bit profile for includes",
             fix="Set compiler.profile to one of "
             + ", ".join(profiles_16)
             + " (its vendored INCLUDE is staged as C:\\INCLUDE in the sandbox).",
@@ -1182,7 +1189,7 @@ def check_source_files(cfg: ProjectConfig, *, scanned: Sequence[Path] | None = N
     return CheckResult(
         name="Source files",
         status=OK,
-        message=f"{len(sources)} source file(s) in {reversed_dir}",
+        message=f"{counted(len(sources), 'source file')} in {reversed_dir}",
     )
 
 
@@ -1225,7 +1232,7 @@ def check_function_bindings(
         name=name,
         status=WARN,
         message=(
-            f"{len(keys)} function record(s) disagree with their source's address anchor and "
+            f"{counted(len(keys), 'function record')} {agree(len(keys), 'disagrees', 'disagree')} with their source's address anchor and "
             f"are skipped by every read: {shown}{f', and {more} more' if more > 0 else ''}"
         ),
         fix=(
@@ -1293,7 +1300,7 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Shared sources",
             status=SKIP,
-            message="Single-target project — no shared sources needed",
+            message="Single-target project; no shared sources needed",
         )
     shared = getattr(cfg, "shared_dir", None)
     if shared is None:
@@ -1310,7 +1317,7 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=f"{len(targets)} targets sharing one codebase but {shared} is missing",
             fix=_mkdir_fix(Path(shared), prefix="Create with: ")
-            + " — then `rebrew source import-related "
+            + "; then `rebrew source import-related "
             "--from <src> --shared` stacks one address anchor per target on one file.",
         )
     return CheckResult(
@@ -1349,7 +1356,7 @@ def check_external_libs(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="External libraries",
             status=WARN,
-            message=f"{len(libs)} flagged module(s); archive(s) not found: {', '.join(missing)}",
+            message=f"{counted(len(libs), 'flagged module')}; archives not found: {', '.join(missing)}",
             fix="Point each external_libs spec at the archive to link "
             '(or "" for identified-only modules).',
         )
@@ -1357,7 +1364,7 @@ def check_external_libs(cfg: ProjectConfig) -> CheckResult:
     return CheckResult(
         name="External libraries",
         status=OK,
-        message=f"{len(libs)} flagged module(s); {linked} link as stock archives",
+        message=f"{counted(len(libs), 'flagged module')}; {linked} linked as stock archives",
     )
 
 
@@ -1436,7 +1443,7 @@ def _backup_notes(
     if binary is not None and Path(binary).exists():
         if Path(binary) in carried_binary:
             binary_note = (
-                f" Target binary {Path(binary).name} is not regenerable — "
+                f" Target binary {Path(binary).name} is not regenerable; "
                 f"it rides in the {bundle} backup bundle; copy the bundle off-tree."
             )
         elif not _in_tree(root, Path(binary)) and not _named_as_skipped(
@@ -1444,7 +1451,7 @@ def _backup_notes(
         ):
             binary_note = (
                 f" Target binary {Path(binary).name} is not regenerable and outside "
-                "the project tree — the backup bundle skips it; back it up separately."
+                "the project tree; the backup bundle skips it; back it up separately."
             )
             binary_fix = (
                 "Back up the target binary separately (absolute/parent-relative paths are skipped)."
@@ -1460,7 +1467,7 @@ def _backup_notes(
             root, skipped_sync, Path(binsync_dir)
         ):
             binsync_note = (
-                f" + BinSync state dir {binsync_dir} (outside the project tree — "
+                f" + BinSync state dir {binsync_dir} (outside the project tree; "
                 "the backup bundle skips it; back it up separately)"
             )
             binsync_fix = "Back up the BinSync state dir separately."
@@ -1524,7 +1531,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             else 0
         )
         snapshot_note = (
-            f" + {snapshot_count} before-transfer snapshot(s) — only copy of "
+            f" + {counted(snapshot_count, 'before-transfer snapshot')}; only copy of "
             "what a migrate replaced; include them in the manual project-file "
             "copy (no metadata backup bundle carries them)"
             if snapshot_is_dir
@@ -1534,27 +1541,27 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             [
                 *(
                     f"Target binary {p} is not regenerable and is not carried by any "
-                    "metadata backup (absolute or parent-relative path) — back it up separately."
+                    "metadata backup (absolute or parent-relative path); back it up separately."
                     for p in skipped_binaries
                 ),
                 *(
                     f"BinSync state {p} is outside the project tree and is not carried by any "
-                    "metadata backup — back it up separately."
+                    "metadata backup: back it up separately."
                     for p in skipped_sync
                 ),
                 *(
                     f"GA output dir {p} is outside the project tree and its ga_runs "
-                    "checkpoints are not carried by any metadata backup — back it up separately."
+                    "checkpoints are not carried by any metadata backup; back it up separately."
                     for p in skipped_ga
                 ),
                 *(
                     f"Source tree {p} is not carried by the metadata backup bundle "
-                    "— the bundle alone does not recover the project; back it up separately."
+                    "the bundle alone does not recover the project; back it up separately."
                     for p in skipped_sources
                 ),
                 *(
                     f"Coverage export dir {p} is outside the project tree and is "
-                    "not carried by any metadata backup — back it up separately."
+                    "not carried by any metadata backup; back it up separately."
                     for p in off_tree_coverage_exports(root)
                 ),
             ]
@@ -1567,7 +1574,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=message,
             fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
-            "the project-file copy is a manual tree copy, not `rebrew metadata backup` — "
+            "the project-file copy is a manual tree copy, not `rebrew metadata backup`; "
             "include the `.rebrew/` extras (ga_runs log, journal, "
             "pgsql-before-transfer/ and prune snapshots) in that copy. "
             "Back up the target binary, any out-of-tree BinSync state and the "
@@ -1604,14 +1611,14 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             from rebrew.utils import floor_places
 
             receipt_note = (
-                f" Last recorded backup is {floor_places(_age / 86400, 1):.1f} day(s) old "
-                f"(.rebrew/backup-receipt.json); RPO is bounded by that age."
+                f" The last recorded backup is {floor_places(_age / 86400, 1):.1f} days old "
+                f"(.rebrew/backup-receipt.json); work since then is not covered."
             )
             receipt_stale = True
         else:
             from rebrew.utils import floor_places
 
-            receipt_note = f" Last backup recorded {floor_places(_age / 3600, 1):.1f} hour(s) ago."
+            receipt_note = f" Last backup: {floor_places(_age / 3600, 1):.1f} hours ago."
         # A fresh receipt proves a bundle published once, not that it
         # still exists intact: verify the recorded bundle's manifest.
         recorded_bundle = backup_receipt_bundle(root)
@@ -1633,28 +1640,28 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         [
             *(
                 f"Target binary {p} is not regenerable and is not carried by the backup "
-                "bundle (absolute or parent-relative path) — back it up separately."
+                "bundle (absolute or parent-relative path); back it up separately."
                 for p in skipped_binaries
             ),
             *(
                 f"BinSync state dir {p} is not carried by the backup bundle "
-                "(absolute or parent-relative path) — back it up separately."
+                "(absolute or parent-relative path); back it up separately."
                 for p in skipped_sync
             ),
             *(
                 f"GA output dir {p} is not carried by the backup bundle "
                 "(absolute or parent-relative output_dir; ga_runs checkpoints "
-                "would be lost) — back it up separately."
+                "would be lost): back it up separately."
                 for p in skipped_ga
             ),
             *(
                 f"Source tree {p} is not carried by the backup bundle "
-                "— the bundle alone does not recover the project; back it up separately."
+                "the bundle alone does not recover the project; back it up separately."
                 for p in skipped_sources
             ),
             *(
                 f"Coverage export dir {p} is outside the project tree and is "
-                "not carried by the backup bundle — back it up separately."
+                "not carried by the backup bundle; back it up separately."
                 for p in off_tree_coverage_exports(root)
             ),
         ]
@@ -1691,7 +1698,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 + (f" {skipped_note}" if skipped_note else ""),
                 fix="Create them with `rebrew intake` or restore an existing backup.",
             )
-        store_label = f"{len(trees)} TOML store tree(s)"
+        store_label = f"{counted(len(trees), 'TOML store tree')}"
     try:
         extras = _extras_count()
     except _BackupConfigUnreadable as exc:
@@ -1705,13 +1712,13 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     if skipped_note:
         fix_parts.insert(
             0,
-            "Back up the skipped reference(s) separately, or make their paths "
+            "Back up the skipped references separately, or make their paths "
             "project-relative so the bundle carries them.",
         )
     return CheckResult(
         name="Backup readiness",
         status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
-        message=f"{store_label} + {extras} .rebrew/ extra(s) back up with "
+        message=f"{store_label} + {counted(extras, '.rebrew/ extra')} back up with "
         f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
         + binary_note
         + receipt_note

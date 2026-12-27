@@ -893,7 +893,7 @@ class TestDataCli:
         assert result.exit_code == 0
         assert "Global" in result.output
         # Annotated type-sized spans of the section, not stored data verdicts.
-        assert "Annotated %" in result.output
+        assert "Of the section" in result.output
         assert "% Coverage" not in result.output
 
     def test_summary_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -925,7 +925,7 @@ class TestDataCli:
         )
         result = self._invoke(tmp_path, monkeypatch, ["list", "--conflicts"])
         assert result.exit_code == 0
-        assert "Type Conflicts" in result.output
+        assert "Type conflicts" in result.output
         assert "g_x" in result.output
 
     def test_backing_is_shown_literally(
@@ -1327,10 +1327,9 @@ class TestRenderDispatchAndBss:
         )
         render_dispatch(_console(buf), [tbl])  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert "Dispatch Tables" in out
+        assert "1 dispatch table, 1 of 2 entries resolved (50%)" in out
         assert "0x00004000 (.rdata)" in out
         assert "fn_a" in out
-        assert "1 resolved (50%)" in out
 
     def testrender_dispatch_near_total_floors_below_100(self) -> None:
         """199 of 200 resolved is 99.5%: it must not render as "100%"."""
@@ -1347,7 +1346,7 @@ class TestRenderDispatchAndBss:
         tbl = DispatchTable(va=0x4000, section=".rdata", entries=entries)
         render_dispatch(_console(buf), [tbl])  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert "199 resolved (99%)" in out
+        assert "199 of 200 entries resolved (99%)" in out
         assert "100%" not in out
         assert tbl.to_dict()["coverage"] == "99%"
 
@@ -1364,10 +1363,9 @@ class TestRenderDispatchAndBss:
         )
         render_bss(_console(buf), report)  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert "BSS Layout" in out
-        assert "BSS at 0x00005000, size 256 bytes" in out
+        assert ".bss at 0x00005000  1 known global fills 4 B of 256 B (1.5%)" in out
         assert "g_a" in out
-        assert "Gaps detected: 1" in out
+        assert "BSS gaps" in out
         assert "0x00005004" in out
 
     def testrender_bss_no_gaps(self) -> None:
@@ -1382,8 +1380,8 @@ class TestRenderDispatchAndBss:
         )
         render_bss(_console(buf), report)  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert "BSS Layout" in out
-        assert "Gaps detected" in out
+        assert "No gaps between the known globals." in out
+        assert "BSS gaps" not in out
 
     def testrender_globals_many_files(self, tmp_path: Path) -> None:
         from io import StringIO
@@ -1395,7 +1393,7 @@ class TestRenderDispatchAndBss:
         buf = StringIO()
         render_globals(_console(buf), scan)  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert "Global Data Inventory" in out
+        assert out.startswith("Globals\n")
         assert "g_x" in out
         assert "f0.c" in out
         assert "(+1)" in out  # f0..f2 shown, f3 collapsed into (+1)
@@ -1417,7 +1415,7 @@ class TestRenderDispatchAndBss:
         render_summary(_console(buf), scan, sections)  # type: ignore[arg-type]
         out = buf.getvalue()
         # One annotated int (4B) of a 256B .data section → 1.5625, floored.
-        assert "4B / 256B" in out
+        assert "4 B / 256 B" in out
         assert "1.5%" in out
         assert "unknown" not in out
 
@@ -1497,9 +1495,8 @@ class TestDataMoreBranches:
         buf = StringIO()
         render_summary(_console(buf), scan, {".data": {"va": 0x1000, "size": 0x100}})  # type: ignore[arg-type]
         out = buf.getvalue()
-        # Fails if the render drops or miscounts the conflicts subtitle.
-        assert "1 type conflicts" in out
-        assert "1 globals (1 annotated, 0 extern-only)" in out
+        # Fails if the render drops or miscounts the conflicts.
+        assert "1 global (1 annotated, 0 extern-only); 1 type conflict\n" in out
 
     def test_scan_globals_unreadable_skipped(self, tmp_path: Path) -> None:
         cfg = _cfg(tmp_path)

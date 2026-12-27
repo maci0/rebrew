@@ -1466,7 +1466,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".obj",
         tool_root="/opt/msvc4.0/BIN",
         host_path=_vendored("msvc/4.0-win32"),
-        description="MSVC 4.0 (32-bit PE, C89) — docker image (wine inside)",
+        description="MSVC 4.0 (32-bit PE, C89), docker image (wine inside)",
     ),
     "msvc-4.2": ToolchainSpec(
         name="msvc-4.2",
@@ -1477,7 +1477,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".obj",
         tool_root="/opt/msvc4.2/bin",
         host_path=_vendored("msvc/4.2-win32"),
-        description="MSVC 4.2 (32-bit PE, C89) — docker image (wine inside)",
+        description="MSVC 4.2 (32-bit PE, C89), docker image (wine inside)",
     ),
     "msvc-5.0": ToolchainSpec(
         name="msvc-5.0",
@@ -1488,7 +1488,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".obj",
         tool_root="/opt/msvc5.0/bin",
         host_path=_vendored("msvc/5.0-win32"),
-        description="MSVC 5.0 (32-bit PE, C89) — docker image (wine inside)",
+        description="MSVC 5.0 (32-bit PE, C89), docker image (wine inside)",
     ),
     "msvc-6.0": ToolchainSpec(
         name="msvc-6.0",
@@ -1499,7 +1499,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".obj",
         tool_root="/opt/msvc6.0/VC98/Bin",
         host_path=_vendored("msvc/6.0-win32"),
-        description="MSVC 6.0 (32-bit PE, C89) — docker image (wine inside)",
+        description="MSVC 6.0 (32-bit PE, C89), docker image (wine inside)",
     ),
     "delphi-1.0": ToolchainSpec(
         name="delphi-1.0",
@@ -1510,7 +1510,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="msvc",
         obj_ext=".exe",  # DCC emits a linked NE, not an object
         host_path=_vendored("delphi/1.0-win16"),
-        description="Borland Delphi 1.0 (16-bit NE) — DOSBox",
+        description="Borland Delphi 1.0 (16-bit NE), DOSBox",
     ),
     "mingw-16.2.0": ToolchainSpec(
         name="mingw-16.2.0",
@@ -1519,7 +1519,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="wine",  # the mingw-builds driver is a Windows PE binary
         flags_style="posix",
         obj_ext=".obj",  # PE/COFF object for the i686-w64-mingw32 target
-        description="MinGW-w64 GCC 16.2.0 (PE/x86_32) — docker image (wine inside)",
+        description="MinGW-w64 GCC 16.2.0 (PE/x86_32), docker image (wine inside)",
     ),
     "mingw-14.2.0": ToolchainSpec(
         name="mingw-14.2.0",
@@ -1528,7 +1528,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="wine",  # the mingw-builds driver is a Windows PE binary
         flags_style="posix",
         obj_ext=".obj",  # PE/COFF object for the i686-w64-mingw32 target
-        description="MinGW-w64 GCC 14.2.0 (PE/x86_32) — docker image (wine inside)",
+        description="MinGW-w64 GCC 14.2.0 (PE/x86_32), docker image (wine inside)",
     ),
     "gcc-14.2.0": ToolchainSpec(
         name="gcc-14.2.0",
@@ -1537,7 +1537,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # the compiler runs natively in the image
         flags_style="posix",
         obj_ext=".o",  # ELF x86_64 object
-        description="GCC 14.2.0 (ELF/x86_64) — docker image (native, built from source)",
+        description="GCC 14.2.0 (ELF/x86_64), docker image (native, built from source)",
     ),
     "gcc-12.3.0": ToolchainSpec(
         name="gcc-12.3.0",
@@ -1546,7 +1546,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # the compiler runs natively in the image
         flags_style="posix",
         obj_ext=".o",  # ELF x86_64 object
-        description="GCC 12.3.0 (ELF/x86_64) — docker image (native, built from source)",
+        description="GCC 12.3.0 (ELF/x86_64), docker image (native, built from source)",
     ),
     "clang-18.1.8": ToolchainSpec(
         name="clang-18.1.8",
@@ -1555,7 +1555,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # the compiler runs natively in the image
         flags_style="posix",
         obj_ext=".o",  # ELF x86_64 object
-        description="Clang 18.1.8 (ELF/x86_64) — docker image (native, LLVM release build)",
+        description="Clang 18.1.8 (ELF/x86_64), docker image (native, LLVM release build)",
     ),
     "clang-16.0.4": ToolchainSpec(
         name="clang-16.0.4",
@@ -1564,7 +1564,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # the compiler runs natively in the image
         flags_style="posix",
         obj_ext=".o",  # ELF x86_64 object
-        description="Clang 16.0.4 (ELF/x86_64) — docker image (native, LLVM release build)",
+        description="Clang 16.0.4 (ELF/x86_64), docker image (native, LLVM release build)",
     ),
     "ido-5.3": ToolchainSpec(
         name="ido-5.3",
@@ -1573,7 +1573,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # ido-static-recomp binaries run natively on Linux
         flags_style="posix",
         obj_ext=".o",  # ELF MIPS object
-        description="IDO 5.3 reimplementation (MIPS-II BE, N64) — docker image (native Linux)",
+        description="IDO 5.3 reimplementation (MIPS-II BE, N64), docker image (native Linux)",
     ),
     "ido-7.1": ToolchainSpec(
         name="ido-7.1",
@@ -1582,7 +1582,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         runtime="native",  # ido-static-recomp binaries run natively on Linux
         flags_style="posix",
         obj_ext=".o",  # ELF MIPS object
-        description="IDO 7.1 reimplementation (MIPS-II BE, N64) — docker image (native Linux)",
+        description="IDO 7.1 reimplementation (MIPS-II BE, N64), docker image (native Linux)",
     ),
     "watcom-2.0-win32": ToolchainSpec(
         name="watcom-2.0-win32",
@@ -1594,7 +1594,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",  # wcc386 emits OMF (8086 relocatable) — see OMF note
         host_path=_vendored("watcom/2.0-win32"),
         host_bin="binl",
-        description="Open Watcom 2.0 (x86 32-bit) — docker image (native Linux wcc386)",
+        description="Open Watcom 2.0 (x86 32-bit), docker image (native Linux wcc386)",
     ),
     "msvc-1.52": ToolchainSpec(
         name="msvc-1.52",
@@ -1616,7 +1616,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc2.0/bin",
                 "msvc/2.0-win32",
                 "bin",
-                "MSVC 2.0 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 2.0 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-2.1",
@@ -1624,7 +1624,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc2.1/bin",
                 "msvc/2.1-win32",
                 "bin",
-                "MSVC 2.1 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 2.1 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-4.1",
@@ -1632,7 +1632,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc4.1/bin",
                 "msvc/4.1-win32",
                 "bin",
-                "MSVC 4.1 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 4.1 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-5.0-sp1",
@@ -1640,7 +1640,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc5.0-sp1/bin",
                 "msvc/5.0-sp1-win32",
                 "bin",
-                "MSVC 5.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 5.0 SP1 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-5.0-sp2",
@@ -1648,7 +1648,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc5.0-sp2/bin",
                 "msvc/5.0-sp2-win32",
                 "bin",
-                "MSVC 5.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 5.0 SP2 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-5.0-sp3",
@@ -1656,7 +1656,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc5.0-sp3/bin",
                 "msvc/5.0-sp3-win32",
                 "bin",
-                "MSVC 5.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 5.0 SP3 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp3",
@@ -1664,7 +1664,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp3/VC98/Bin",
                 "msvc/6.0-sp3-win32",
                 "Bin",
-                "MSVC 6.0 SP3 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP3 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp1",
@@ -1672,7 +1672,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp1/VC98/bin",
                 "msvc/6.0-sp1-win32",
                 "Bin",
-                "MSVC 6.0 SP1 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP1 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp2",
@@ -1680,7 +1680,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp2/VC98/bin",
                 "msvc/6.0-sp2-win32",
                 "Bin",
-                "MSVC 6.0 SP2 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP2 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp4",
@@ -1688,7 +1688,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp4/VC98/bin",
                 "msvc/6.0-sp4-win32",
                 "Bin",
-                "MSVC 6.0 SP4 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP4 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp5",
@@ -1696,7 +1696,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp5/VC98/Bin",
                 "msvc/6.0-sp5-win32",
                 "Bin",
-                "MSVC 6.0 SP5 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP5 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-win9x",
@@ -1704,7 +1704,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-win9x/Bin",
                 "msvc/6.0-win9x-win32",
                 "Bin",
-                "MSVC 6.0 win9x-hosted tree (32-bit PE, C89) -- docker image (wine inside). A NINTH distinct 6.0 code generator: C2.DLL md5 3c21de2c matches none of the other eight, CL 12.00.8168.  Registered so service-pack sweeps can reach it from the CLI instead of docker-by-hand.",
+                "MSVC 6.0 win9x-hosted tree (32-bit PE, C89) -- docker image (wine inside). A NINTH distinct 6.0 code generator: C2.DLL md5 3c21de2c matches none of the other eight, CL 12.00.8168. Registered so service-pack sweeps can reach it from the CLI instead of docker-by-hand.",
             ),
             (
                 "msvc-6.0-sp5-pp",
@@ -1712,7 +1712,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp5-pp/VC98/Bin",
                 "msvc/6.0-sp5-pp-win32",
                 "Bin",
-                "MSVC 6.0 SP5 + VC6 Processor Pack (32-bit PE, C89, SSE/SSE2 intrinsics) — docker image (wine inside)",
+                "MSVC 6.0 SP5 + VC6 Processor Pack (32-bit PE, C89, SSE/SSE2 intrinsics), docker image (wine inside)",
             ),
             (
                 "msvc-6.0-sp6",
@@ -1720,7 +1720,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc6.0-sp6/VC98/Bin",
                 "msvc/6.0-sp6-win32",
                 "Bin",
-                "MSVC 6.0 SP6 (32-bit PE, C89) — docker image (wine inside)",
+                "MSVC 6.0 SP6 (32-bit PE, C89), docker image (wine inside)",
             ),
             (
                 "msvc-7.0",
@@ -1728,7 +1728,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc7.0/Vc7/bin",
                 "msvc/7.0-win32",
                 "Bin",
-                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466), docker image (wine inside)",
             ),
             (
                 "msvc-7.0-rtm",
@@ -1736,7 +1736,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc7.0-rtm/Vc7/bin",
                 "msvc/7.0-rtm-win32",
                 "bin",
-                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+                "MSVC 7.0 RTM (32-bit PE, C89, 13.00.9466), docker image (wine inside)",
             ),
             (
                 "msvc-7.0-sp1",
@@ -1744,7 +1744,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc7.0-sp1/Vc7/bin",
                 "msvc/7.0-sp1-win32",
                 "bin",
-                "MSVC 7.0 SP1 (32-bit PE, C89, 13.00.9466) — docker image (wine inside)",
+                "MSVC 7.0 SP1 (32-bit PE, C89, 13.00.9466), docker image (wine inside)",
             ),
             (
                 "msvc-7.1",
@@ -1752,7 +1752,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc7.1/Vc7/bin",
                 "msvc/7.1-win32",
                 "bin",
-                "MSVC 7.1 (32-bit PE, C89, 13.10.3077) — docker image (wine inside)",
+                "MSVC 7.1 (32-bit PE, C89, 13.10.3077), docker image (wine inside)",
             ),
             (
                 "msvc-7.1-sp1",
@@ -1760,7 +1760,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc7.1-sp1/Vc7/bin",
                 "msvc/7.1-sp1-win32",
                 "bin",
-                "MSVC 7.1 SP1 (32-bit PE, C89, 13.10.6030) — docker image (wine inside)",
+                "MSVC 7.1 SP1 (32-bit PE, C89, 13.10.6030), docker image (wine inside)",
             ),
             (
                 "msvc-8.0",
@@ -1768,7 +1768,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc8.0/VC/bin",
                 "msvc/8.0-win32",
                 "bin",
-                "MSVC 8.0 (32-bit PE, C89, 14.00.50727) — docker image (wine inside)",
+                "MSVC 8.0 (32-bit PE, C89, 14.00.50727), docker image (wine inside)",
             ),
             (
                 "msvc-8.0-sp1",
@@ -1776,7 +1776,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc8.0-sp1/VC/bin",
                 "msvc/8.0-sp1-win32",
                 "bin",
-                "MSVC 8.0 SP1 (32-bit PE, C89, 14.00.50727.762) — docker image (wine inside)",
+                "MSVC 8.0 SP1 (32-bit PE, C89, 14.00.50727.762), docker image (wine inside)",
             ),
             (
                 "msvc-9.0",
@@ -1784,7 +1784,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc9.0/VC/bin",
                 "msvc/9.0-win32",
                 "bin",
-                "MSVC 9.0 (32-bit PE, C89, 15.00.21022) — docker image (wine inside)",
+                "MSVC 9.0 (32-bit PE, C89, 15.00.21022), docker image (wine inside)",
             ),
         )
     ),
@@ -1798,7 +1798,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         tool_root="/opt/msvc9.0-sp1/VC/bin",
         host_path=_vendored("msvc/9.0-sp1-win32"),
         host_bin="bin",
-        description="MSVC 9.0 SP1 (32-bit PE, C89, 15.00.30729) — docker image (wine inside)",
+        description="MSVC 9.0 SP1 (32-bit PE, C89, 15.00.30729), docker image (wine inside)",
         # The manifest row's `withdrawn`, which tests/test_toolchain.py holds it to.
         withdrawn=(
             "its compiler targets Itanium, not x86: `VC/bin/cl.exe` reports "
@@ -1815,7 +1815,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc11.0/VC/bin",
                 "msvc/11.0-win32",
                 "bin",
-                "MSVC 11.0 (32-bit PE, C++, 17.00.50522) — docker image (wine inside)",
+                "MSVC 11.0 (32-bit PE, C++, 17.00.50522), docker image (wine inside)",
             ),
             (
                 "msvc-10.0",
@@ -1823,7 +1823,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc10.0/VC/bin",
                 "msvc/10.0-win32",
                 "bin",
-                "MSVC 10.0 (32-bit PE, C89, 16.00.30319) — docker image (wine inside)",
+                "MSVC 10.0 (32-bit PE, C89, 16.00.30319), docker image (wine inside)",
             ),
             (
                 "msvc-10.0-sp1",
@@ -1831,7 +1831,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
                 "/opt/msvc10.0-sp1/VC/bin",
                 "msvc/10.0-sp1-win32",
                 "bin",
-                "MSVC 10.0 SP1 (32-bit PE, C89, 16.00.40219) — docker image (wine inside)",
+                "MSVC 10.0 SP1 (32-bit PE, C89, 16.00.40219), docker image (wine inside)",
             ),
         )
     ),
@@ -1897,7 +1897,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".obj",
         tool_root="/opt/bcc55/Bin",
         host_path=_vendored("borland/5.5-win32"),
-        description="Borland C++ 5.5 (32-bit PE, C89) — docker image (wine inside) (free command-line tools)",
+        description="Borland C++ 5.5 (32-bit PE, C89), docker image (wine inside) (free command-line tools)",
     ),
     "watcom-2.0-win16": ToolchainSpec(
         name="watcom-2.0-win16",
@@ -1908,7 +1908,7 @@ _BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         flags_style="posix",
         arg_style="watcom",
         obj_ext=".obj",  # 16-bit OMF — parses via omf16/objconv
-        description="Open Watcom 2.0 wcc (16-bit DOS, OMF) — docker image (native Linux)",
+        description="Open Watcom 2.0 wcc (16-bit DOS, OMF), docker image (native Linux)",
     ),
     "watcom-10.5-win16": ToolchainSpec(
         name="watcom-10.5-win16",

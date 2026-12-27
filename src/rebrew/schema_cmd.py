@@ -11,8 +11,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew schema\n\n"
         "  rebrew schema skills list\n\n"
-        "  rebrew schema test verify\n\n"
-        "The document is JSON on stdout. It does not read a project, a credential, or the network.\n"
+        "  rebrew schema test verify"
     ),
 )
 

@@ -53,6 +53,7 @@ lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
     console,
+    counted,
     file_lock,
     floor_pct,
     shell_join,
@@ -410,8 +411,8 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
         )
     if bad_va:
         console.print(
-            f"[yellow]warning:[/yellow] {target_name}: skipped {bad_va} "
-            "function row(s) with unparseable VA (no valid key or vaStart)"
+            f"[yellow]warning:[/yellow] {target_name}: skipped "
+            f"{counted(bad_va, 'function row')} without a readable VA (no valid key or vaStart)"
         )
     return rows
 
@@ -451,7 +452,7 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
     if bad_va:
         console.print(
             f"[yellow]warning:[/yellow] {target_name}: skipped "
-            f"{bad_va} global row(s) with unparseable VA "
+            f"{counted(bad_va, 'global row')} without a readable VA "
             "(no valid key or va field)"
         )
     return rows
@@ -1186,7 +1187,7 @@ def write_coverage_toml(
     if not db_directory.is_relative_to(Path(root_dir).resolve()):
         log.warning(
             "coverage export directory %s is outside the project tree; "
-            "rebrew metadata backup will not carry these snapshots — "
+            "rebrew metadata backup will not carry these snapshots; "
             "back them up separately or export inside the tree",
             db_directory,
         )
@@ -1568,7 +1569,7 @@ def _check_unknown_keys(
     unknown = sorted(set(row) - allowed)
     if unknown:
         where = f"{what}[{index}]" if index is not None else what
-        raise CoverageTomlError(f"{path}: {where} has unknown key(s) {', '.join(unknown)}")
+        raise CoverageTomlError(f"{path}: {where} has unknown keys {', '.join(unknown)}")
 
 
 def _required_int(row: dict[str, Any], key: str, what: str, path: Path) -> int:

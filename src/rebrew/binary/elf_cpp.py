@@ -37,6 +37,7 @@ lazy from rebrew.formats.elf_cpp import (
     extract_tus,
 )
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.utils import counted
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -211,7 +212,7 @@ def tus_cmd(
         written = emit_tu_skeletons(tus, emit_skeletons, module=module or proj_mod)
         if not json_output:
             console.print(
-                f"Wrote {written} TU skeleton file(s) to {untrusted_ident(str(emit_skeletons))}"
+                f"Wrote {counted(written, 'TU skeleton file')} to {untrusted_ident(str(emit_skeletons))}"
             )
 
     if json_output:
@@ -272,7 +273,7 @@ def classes_cmd(
         written = emit_class_headers(classes, emit_headers, qt_metas=qt_map)
         if not json_output:
             console.print(
-                f"Wrote {written} C++ header scaffold(s) to {untrusted_ident(str(emit_headers))}"
+                f"Wrote {counted(written, 'C++ header scaffold')} to {untrusted_ident(str(emit_headers))}"
             )
 
     if json_output:
@@ -368,7 +369,9 @@ def dwarf_cmd(
     if emit_header is not None:
         count = emit_dwarf_header(dw, emit_header)
         if not json_output:
-            console.print(f"Wrote {count} DWARF struct(s) to {untrusted_ident(str(emit_header))}")
+            console.print(
+                f"Wrote {counted(count, 'DWARF struct')} to {untrusted_ident(str(emit_header))}"
+            )
 
     if json_output:
         json_print(

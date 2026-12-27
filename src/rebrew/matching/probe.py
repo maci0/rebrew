@@ -42,7 +42,6 @@ _EPILOG = (
     "  rebrew diagnose probe src/game_dll/my_func.c\n\n"
     "  # Override VA and size\n"
     "  rebrew diagnose probe f.c --va 0x10009310 --size 42\n\n"
-    "  # Machine-readable measurements\n"
     '  rebrew diagnose probe f.c --cflags "/O1 /Gd" --json\n'
 )
 

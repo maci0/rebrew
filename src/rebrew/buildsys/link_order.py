@@ -32,6 +32,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     join_under,
     preset_module_key,
     read_source_text,
@@ -629,26 +630,23 @@ def main(
         elif not in_sync:
             _print_drift(diff)
         else:
-            console.print(
-                f"[green]{_CMAKE_LISTS} SOURCES match VA order ({len(computed)} files)[/green]"
-            )
+            console.print(f"{_CMAKE_LISTS} SOURCES match VA order ({len(computed)} files)")
         if not in_sync:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
 
     if apply and not dry_run:
         if in_sync:
-            console.print(f"[green]{_CMAKE_LISTS} SOURCES already in VA order[/green]")
+            console.print(f"{_CMAKE_LISTS} SOURCES already in VA order")
         else:
             atomic_write_text(cmake, render_block(text, block, computed), encoding=cmake_encoding)
             console.print(
-                f"[green]rewrote {block.label} in {cmake.name}: "
-                f"{len(computed)} sources in VA order[/green]"
+                f"rewrote {block.label} in {cmake.name}: {len(computed)} sources in VA order"
             )
             if dropped:
                 names = ", ".join(dropped)
                 console.print(
-                    f"[yellow]dropped {len(dropped)} listed file(s) "
+                    f"[yellow]dropped {counted(len(dropped), 'listed file')} "
                     f"not built by this target: {names}[/yellow]"
                 )
         if json_output:
@@ -665,7 +663,7 @@ def main(
     if not in_sync:
         console.print(
             f"[yellow]{_CMAKE_LISTS} SOURCES differ from VA order "
-            "— re-run with --apply to enforce[/yellow]"
+            "re-run with --apply to enforce[/yellow]"
         )
 
 

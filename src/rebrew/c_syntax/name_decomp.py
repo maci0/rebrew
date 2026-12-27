@@ -70,6 +70,7 @@ lazy from rebrew.c_syntax.struct_recover import (
 lazy from rebrew.c_syntax.types import parse_structs, rewrite_param_type, type_size
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     parse_int_literal,
     try_parse_int,
 )
@@ -821,7 +822,7 @@ def _elem_type(elem_width: int) -> str:
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew decompile 0x10009310  # Decompile one function\n\n"
+    "  rebrew decompile 0x10009310\n\n"
     "  rebrew decompile 0x10009310 --named  # Apply known struct and field names\n\n"
     "  # Pick a backend, machine-readable\n"
     "  rebrew decompile 0x10009310 --decompiler ghidra --json"
@@ -916,7 +917,7 @@ def main(
         if not json_output:
             for a in applied:
                 console.print(
-                    f"[dim]named {a['var']} → {a['struct']} ({len(a['offsets'])} offset(s))[/dim]"
+                    f"[dim]named {a['var']} → {a['struct']} ({counted(len(a['offsets']), 'offset')})[/dim]"
                 )
 
     if json_output:

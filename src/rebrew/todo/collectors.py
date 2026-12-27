@@ -26,7 +26,7 @@ lazy from rebrew.naming import (
     parse_byte_delta,
 )
 lazy from rebrew.status.collect import copied_span_index, find_built_image
-lazy from rebrew.utils import console, shell_quote, truncate_text, try_parse_int
+lazy from rebrew.utils import byte_size, console, counted, shell_quote, truncate_text, try_parse_int
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
@@ -242,14 +242,15 @@ def collect_active_functions(
             for _k, _c in _totals.items():
                 if _c > 0:
                     _b = 15.0 if _c >= 3 else 5.0 * _c
-                    _caller_by_name[_k] = (_b, f" — declared by {_c} unfinished source file(s)")
+                    _caller_by_name[_k] = (
+                        _b,
+                        f", declared by {counted(_c, 'unfinished source file')}",
+                    )
             caller_by_name = _caller_by_name
 
-    reloc_desc = (
-        "RELOC — identical only with relocations masked; the toolchain output itself still differs"
-    )
+    reloc_desc = "Identical only with relocations masked; the toolchain output itself still differs"
     naked_desc = (
-        "Byte-exact via generated naked asm — implement the "
+        "Byte-exact via generated naked asm; implement the "
         "real C body and drop the REBREW_ALLOW_NAKED fence"
     )
     _todo_item = TodoItem
@@ -436,7 +437,7 @@ def collect_active_functions(
                 obj.name = name
                 obj.size = size
                 obj.filename = filename
-                obj.description = "Documented non-target — " + b_short
+                obj.description = "Documented non-target: " + b_short
                 obj.command = ""
                 obj.byte_delta = None
                 obj.difficulty = 0
@@ -504,7 +505,7 @@ def collect_active_functions(
 
         if status == "COMPILE_ERROR":
             category = CAT_COMPILE_ERROR
-            desc = "Compile error — fix syntax/includes"
+            desc = "Compile error: fix the syntax or the includes"
             score = 200.0
             cmd = "rebrew test " + va_hex
         elif status == "EXTRACT_ERROR":
@@ -512,7 +513,7 @@ def collect_active_functions(
             # STUB whose decorated name differs). delta is 0, so it would read
             # as a "0B diff" fix-delta quick-win; a flag sweep cannot fix it.
             category = CAT_EXTRACT_ERROR
-            desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
+            desc = "Symbol not found in .obj: check STUB/FUNCTION binding, symbol name, or implementation"
             score = 150.0  # High priority: nothing else can proceed until resolved
             cmd = "rebrew test " + va_hex
         else:
@@ -571,11 +572,11 @@ def collect_active_functions(
                 # No SIZE in binding or metadata: rebrew test refuses the entry and
                 # byte extraction is vacuous. verify --fix-sizes backfills the binary-derived size.
                 category = CAT_MISSING_ANNOTATION
-                desc = "Missing SIZE annotation — backfill with rebrew verify --fix-sizes"
+                desc = "Missing SIZE annotation: backfill with rebrew verify --fix-sizes"
                 cmd = "rebrew verify --fix-sizes"
             elif zero_delta:
                 category = CAT_IMPROVE_MATCH
-                desc = "Zero delta without a byte-match verdict — rerun rebrew test"
+                desc = "Zero delta without a byte-match verdict; rerun rebrew test"
                 cmd = "rebrew test " + va_hex
             elif status == "PROVEN":
                 # Semantic equivalence is established but the bytes still differ:
@@ -591,7 +592,7 @@ def collect_active_functions(
                         if b_short is None:
                             b_short = _truncate(blocker, 50)
                             trunc_cache[tk] = b_short
-                    desc = "PROVEN, bytes still differ — Blocked: " + b_short
+                    desc = "PROVEN, bytes still differ. Blocked: " + b_short
                 else:
                     desc = "PROVEN, bytes still differ"
                 cmd = "rebrew diff " + va_hex
@@ -602,15 +603,13 @@ def collect_active_functions(
                     prover_available = probe_angr()
                 if prover_available:
                     category = CAT_RUN_PROVER
-                    desc = (
-                        "GA ceiling (register-only delta) — prove semantic equivalence for PROVEN"
-                    )
+                    desc = "GA ceiling (register-only delta); prove semantic equivalence for PROVEN"
                     score += 10.0
                     cmd = "rebrew prove " + va_hex
                 else:
                     category = CAT_IMPROVE_MATCH
                     desc = (
-                        "GA ceiling (register-only delta) — angr unavailable, "
+                        "GA ceiling (register-only delta); angr unavailable, "
                         "no prover to run; try match variants or diagnose near"
                     )
                     cmd = "rebrew diagnose near " + va_hex
@@ -629,11 +628,11 @@ def collect_active_functions(
                         if b_short is None:
                             b_short = _truncate(blocker, 70)
                             trunc_cache[tk] = b_short
-                    desc = "Needs implementation/fixing — Blocked: " + b_short
+                    desc = "Needs work. Blocked: " + b_short
                     cmd = "rebrew diff " + va_hex
                 else:
                     category = CAT_FIX_DELTA
-                    desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
+                    desc = f"{byte_size(calc_delta)} diff: try a flag sweep, GA, or padding adjustments"
                     if blocker:
                         if len(blocker) <= 60:
                             b_short = blocker
@@ -643,7 +642,7 @@ def collect_active_functions(
                             if b_short is None:
                                 b_short = _truncate(blocker, 60)
                                 trunc_cache[tk] = b_short
-                        desc += " — Blocked: " + b_short
+                        desc += ". Blocked: " + b_short
                     cmd = (
                         "rebrew diff " + va_hex
                         if calc_delta <= 4
@@ -665,7 +664,7 @@ def collect_active_functions(
                             if b_short is None:
                                 b_short = _truncate(blocker, 50)
                                 trunc_cache[tk] = b_short
-                        desc = "Needs implementation/fixing — Blocked: " + b_short
+                        desc = "Needs work. Blocked: " + b_short
                         # rebrew diagnose near --fix-blocker writes the suggested GA operators
                         # after "— try: "; expose them as structured data (and a
                         # short terminal hint) so todo consumers can act without
@@ -704,7 +703,7 @@ def collect_active_functions(
                 callers = caller_count(name, caller_counts_map)
                 boost = caller_boost_for_count(callers)
             if callers > 0:
-                desc = f"{desc} — declared by {callers} unfinished source file(s)"
+                desc = f"{desc}, declared by {counted(callers, 'unfinished source file')}"
         else:
             boost = 0.0
         obj = _obj_new(_todo_item)
@@ -778,12 +777,12 @@ def collect_active_functions(
                 v_match = None
             if status == "COMPILE_ERROR":
                 category = CAT_COMPILE_ERROR
-                desc = "Compile error — fix syntax/includes"
+                desc = "Compile error: fix the syntax or the includes"
                 score = 200.0
                 cmd = "rebrew test " + va_hex
             elif status == "EXTRACT_ERROR":
                 category = CAT_EXTRACT_ERROR
-                desc = "Symbol not found in .obj — check STUB/FUNCTION binding, symbol name, or implementation"
+                desc = "Symbol not found in .obj: check STUB/FUNCTION binding, symbol name, or implementation"
                 score = 150.0
                 cmd = "rebrew test " + va_hex
             else:
@@ -836,11 +835,11 @@ def collect_active_functions(
                     cmd = "rebrew skeleton " + va_hex
                 elif v_status == "MISSING_SIZE":
                     category = CAT_MISSING_ANNOTATION
-                    desc = "Missing SIZE annotation — backfill with rebrew verify --fix-sizes"
+                    desc = "Missing SIZE annotation: backfill with rebrew verify --fix-sizes"
                     cmd = "rebrew verify --fix-sizes"
                 elif zero_delta:
                     category = CAT_IMPROVE_MATCH
-                    desc = "Zero delta without a byte-match verdict — rerun rebrew test"
+                    desc = "Zero delta without a byte-match verdict; rerun rebrew test"
                     cmd = "rebrew test " + va_hex
                 elif status == "PROVEN":
                     category = CAT_IMPROVE_MATCH
@@ -848,7 +847,7 @@ def collect_active_functions(
                     cmd = "rebrew diff " + va_hex
                 elif calc_delta is not None and calc_delta <= 20:
                     category = CAT_FIX_DELTA
-                    desc = f"{calc_delta}B diff — try flag sweep, GA, or padding adjustments"
+                    desc = f"{byte_size(calc_delta)} diff: try a flag sweep, GA, or padding adjustments"
                     cmd = (
                         "rebrew diff " + va_hex
                         if calc_delta <= 4
@@ -874,7 +873,7 @@ def collect_active_functions(
                     callers = caller_count(name, caller_counts_map)
                     boost = caller_boost_for_count(callers)
                 if callers > 0:
-                    desc = f"{desc} — declared by {callers} unfinished source file(s)"
+                    desc = f"{desc}, declared by {counted(callers, 'unfinished source file')}"
             else:
                 boost = 0.0
             obj = _obj_new(_todo_item)
@@ -1021,7 +1020,7 @@ def collect_prover_candidates(
                 name=info.get("symbol", ""),
                 size=size,
                 filename=filename,
-                description="NEAR_MATCHING + small — prove semantic equivalence",
+                description="Small and nearly matching: prove semantic equivalence",
                 command=f"rebrew prove 0x{va:08x}",
                 status=reported,
                 match_percent=match_pct,
@@ -1319,7 +1318,7 @@ def collect_library_candidates(
                 name=name,
                 size=size,
                 filename="",
-                description=f"{module or 'library'} function — check reference sources or FLIRT",
+                description=f"{module or 'library'} function: check reference sources or FLIRT",
                 command=f"rebrew library scan-signatures --va 0x{va:08x}",
             )
         )
@@ -1699,7 +1698,7 @@ def collect_postlink_rewritten(
                 size=size,
                 filename=str(info.get("filename", "")),
                 description=(
-                    "postlink rewrote these bytes — the raw link does not "
+                    "postlink rewrote these bytes; the raw link does not "
                     "produce them, so the build is not toolchain-identical"
                 ),
                 command=f"rebrew test 0x{va:08x} --linked",

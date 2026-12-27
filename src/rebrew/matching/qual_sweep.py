@@ -51,6 +51,7 @@ lazy from rebrew.matching.climb import function_span as climb_function_span
 lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
     atomic_write_text,
+    counted,
     filename_component,
     interruptible_pool,
     read_source_text,
@@ -62,7 +63,7 @@ lazy from rebrew.utils import (
 )
 
 app = typer.Typer(
-    help="Sweep declaration qualifiers over one function, keeping winners.",
+    help="Try const, volatile and other qualifiers in one function and keep what helps.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
@@ -71,9 +72,8 @@ app = typer.Typer(
         "  rebrew match qualifiers src/f.c --rounds 5\n\n"
         "  # List declaration candidates without compiling\n"
         "  rebrew match qualifiers src/f.c --dry-run\n\n"
-        "  # Machine-readable winner table to stdout\n"
         "  rebrew match qualifiers src/f.c --json\n\n"
-        "Exit codes: 0 sweep completed; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+        "Exit codes: 0 sweep completed; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -519,7 +519,7 @@ def main(
         return
     console.print(
         f"{untrusted_ident(sym)}: final {base[0]} matched, object size {base[1]} "
-        f"({len(moves)} move(s))"
+        f"({counted(len(moves), 'move')})"
     )
 
 

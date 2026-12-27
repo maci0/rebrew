@@ -50,7 +50,6 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  # Trace toolchain, flags, and library overrides\n"
         "  rebrew diagnose config src/f.c\n\n"
-        "  # Machine-readable resolution steps to stdout\n"
         "  rebrew diagnose config src/f.c --json\n\n"
         "  # Trace a specific target's resolution\n"
         "  rebrew diagnose config src/f.c -t mygame\n\n"
@@ -103,7 +102,7 @@ def _warnings_for(
             if expected and resolved and resolved != expected:
                 warnings.append(
                     f"library preset {preset!r} expects toolchain {expected!r} but the "
-                    f"resolved toolchain is {resolved!r} — the preset's flags may not be "
+                    f"resolved toolchain is {resolved!r}; the preset's flags may not be "
                     f"valid for it (conflicting declarations)"
                 )
 
@@ -113,7 +112,7 @@ def _warnings_for(
         if fspec is not None and lspec is not None and fspec.family != lspec.family:
             warnings.append(
                 f"function pinned to {func_tc!r} (family {fspec.family}) inside a "
-                f"library declaring {lib_tc!r} (family {lspec.family}) — possible drift"
+                f"library declaring {lib_tc!r} (family {lspec.family}); possible drift"
             )
     return warnings
 
@@ -212,7 +211,7 @@ def _print_trace(entry: dict[str, Any]) -> None:
     console.print(f"[bold]{untrusted_ident(entry['source'])}[/bold]")
     for fn in entry["functions"]:
         if fn["va"] is not None:
-            console.print(f"  [cyan]0x{fn['va']:08x}[/cyan]  ({untrusted_ident(fn['module'])})")
+            console.print(f"  0x{fn['va']:08x}  ({untrusted_ident(fn['module'])})")
         for step in fn["steps"]:
             if step["source"] == "function":
                 tc = step["toolchain"] or "(inherit)"
@@ -264,7 +263,7 @@ def _print_trace(entry: dict[str, Any]) -> None:
         for warn in fn["warnings"]:
             console.print(f"    [yellow]warning:[/yellow] {untrusted_ident(warn)}")
         if not fn["warnings"]:
-            console.print("    [green]declarations consistent[/green]")
+            console.print("    declarations consistent")
 
 
 @app.callback(invoke_without_command=True)

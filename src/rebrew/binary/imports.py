@@ -32,7 +32,14 @@ from rebrew.cli import (
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports, read_imports
 lazy from rebrew.source.c_rename import c_name_from_symbol
-lazy from rebrew.utils import pe_name_token, read_source_text, untrusted_ident, untrusted_text
+lazy from rebrew.utils import (
+    agree,
+    counted,
+    pe_name_token,
+    read_source_text,
+    untrusted_ident,
+    untrusted_text,
+)
 
 
 def _build_imports_payload(
@@ -160,7 +167,7 @@ def mark_import_stubs(
     new_vas = [va for va in sorted_stubs if va not in annotated and va not in retired_set]
     if retired and not rebind_retired:
         raise ValueError(
-            f"{len(retired)} import stub(s) carry a retired source binding; pass "
+            f"{counted(len(retired), 'import stub')} {agree(len(retired), 'carries', 'carry')} a retired source binding; pass "
             "--rebind-retired to replace each retirement with its LIBRARY identity"
         )
     if not new_vas and not retired:
@@ -169,17 +176,17 @@ def mark_import_stubs(
 
     if dry_run:
         console.print(
-            f"[dim]Dry run:[/dim] would record {len(new_vas)} LIBRARY row(s) for {out_file.name}:"
+            f"[dim]Dry run:[/dim] would record {counted(len(new_vas), 'LIBRARY row')} for {out_file.name}:"
         )
         for va in new_vas:
-            console.print(f"  [dim]0x{va:08X} {pe_name_token(stubs[va])}[/]")
+            console.print(f"  [dim]0x{va:08x} {pe_name_token(stubs[va])}[/]")
         if retired:
             console.print(
-                f"[dim]Dry run:[/dim] would rebind {len(retired)} retired row(s) to "
+                f"[dim]Dry run:[/dim] would rebind {counted(len(retired), 'retired row')} to "
                 f"LIBRARY identities in {out_file.name}:"
             )
             for va in retired:
-                console.print(f"  [dim]0x{va:08X} {pe_name_token(stubs[va])}[/]")
+                console.print(f"  [dim]0x{va:08x} {pe_name_token(stubs[va])}[/]")
         return len(new_vas) + len(retired)
 
     with metadata_write_lock(Path(metadata_dir), METADATA_FILENAME):
@@ -237,9 +244,8 @@ def mark_import_stubs(
                 project_root=Path(cfg.root),
             )
     console.print(
-        f"[green]Recorded {len(new_vas)} import stub(s) in {out_file.name}"
-        + (f", rebound {len(retired)} retired row(s)" if retired else "")
-        + "[/green]"
+        f"Recorded {counted(len(new_vas), 'import stub')} in {out_file.name}"
+        + (f", rebound {counted(len(retired), 'retired row')}" if retired else "")
     )
     return len(new_vas) + len(retired)
 
@@ -252,7 +258,7 @@ app = typer.Typer(
         "  rebrew binary imports list\n\n"
         "  rebrew binary imports list original/game.exe --json\n\n"
         "  rebrew binary imports mark --dry-run\n\n"
-        "[dim]list reports imported APIs, import slots, and forwarding stubs. mark records detected stubs through metadata writers. Pair with rebrew library scan-signatures to identify statically linked libraries.[/dim]\n\n"
+        "[dim]list reports imported APIs, import slots, and forwarding stubs. mark records detected stubs through metadata writers.[/dim]"
     ),
 )
 

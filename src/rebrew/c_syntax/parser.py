@@ -126,7 +126,7 @@ def _get_parser() -> tuple[Any, Any]:
                 # Core dependencies: ``uv pip install`` never reaches a
                 # ``uv tool`` venv. Pinned like README's install.
                 raise ImportError(
-                    "tree-sitter and tree-sitter-c are required.  "
+                    "tree-sitter and tree-sitter-c are required. "
                     "Reinstall rebrew so its core dependencies install: "
                     f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
                 ) from exc

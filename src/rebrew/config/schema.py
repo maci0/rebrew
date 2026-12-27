@@ -481,7 +481,7 @@ def parse_optional_int(value: Any, field_name: str) -> int | None:
     if parsed < 0 or parsed > _PE_U32_MAX:
         raise ConfigError(
             f"rebrew-project.toml {field_name} = {value!r} is outside "
-            f"0..0x{_PE_U32_MAX:X} (PE optional-header fields are unsigned 32-bit; "
+            f"0..0x{_PE_U32_MAX:x} (PE optional-header fields are unsigned 32-bit; "
             "a wider value would be truncated when the header is patched)"
         )
     return parsed
@@ -512,7 +512,7 @@ def parse_str_dict(value: Any, field_name: str) -> dict[str, str]:
 
 
 def parse_source_ext(value: Any) -> str:
-    """Parse and normalize the configured source extension(s).
+    """Parse and normalize the configured source extensions.
 
     Accepts a single extension (``".c"``) or a comma-separated list
     (``".c,.cpp"``) so projects with mixed C/C++ sources can declare both.

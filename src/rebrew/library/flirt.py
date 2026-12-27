@@ -45,6 +45,8 @@ lazy from rebrew.utils import (
     SOURCE_CHECKOUT,
     atomic_write_bytes,
     atomic_write_text,
+    byte_size,
+    counted,
     file_lock,
     portable_path_parts,
     read_json_text,
@@ -256,7 +258,7 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
             }
         )
         return
-    console.print(f"[green]flirt_sigs/: {copied} copied, {total} total[/green]")
+    console.print(f"flirt_sigs/: {copied} copied, {total} total")
     for entry in replaced:
         console.print(
             untrusted_text(f"Replaced withdrawn {entry['old']} with {entry['replacement']}")
@@ -667,7 +669,7 @@ def compile_signatures(sigs: list[Any]) -> Any:
 def _parse_sig_files(files: list[Path]) -> list[Any]:
     """Parse each FLIRT signature file, warning (not aborting) on bad ones."""
     if flirt is None:
-        warnings.warn("python-flirt not installed — skipping signature scan", stacklevel=2)
+        warnings.warn("python-flirt not installed, skipping signature scan", stacklevel=2)
         return []
     sigs: list[Any] = []
     for filepath in files:
@@ -858,12 +860,12 @@ def select_signature_files(
                 recorded.setdefault(key, str(record.get("arch", "")))
     if stale:
         console.print(
-            f"Skipped {len(stale)} withdrawn signature file(s); run "
+            f"Skipped {counted(len(stale), 'withdrawn signature file')}; run "
             "`rebrew library init-signatures` to replace or remove them"
         )
     if dropped:
         console.print(
-            f"Skipped {len(dropped)} signature file(s) the checkout's index no longer lists; "
+            f"Skipped {counted(len(dropped), 'signature file')} the checkout's index no longer lists; "
             "`rebrew library init-signatures` removes them"
         )
     selected: list[tuple[Path, str]] = []
@@ -879,7 +881,7 @@ def select_signature_files(
             other_arch += 1
     if other_arch:
         console.print(
-            f"Architecture {arch or 'unknown'}: skipped {other_arch} signature file(s) "
+            f"Architecture {arch or 'unknown'}: skipped {counted(other_arch, 'signature file')} "
             "that cannot match"
         )
     return selected
@@ -1453,18 +1455,16 @@ def matches_at(
 
 
 app = typer.Typer(
-    help="FLIRT signature scanner for binaries.",
+    help="Find known library functions in the binary by FLIRT signature.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library scan-signatures  # Scan with default .sig files\n\n"
         "  rebrew library scan-signatures sigs/  # Use custom signature directory\n\n"
-        "  rebrew library scan-signatures --json  # Output matches as JSON\n\n"
+        "  rebrew library scan-signatures --json\n\n"
         "  # Only report functions ≥32 bytes\n"
         "  rebrew library scan-signatures --min-size 32\n\n"
-        "[bold]How it works:[/bold]\n\n"
-        "  Scans the target binary using FLIRT (Fast Library Identification and Recognition Technology) signatures to identify known library functions (MSVCRT, DirectX, Zlib, etc.).\n\n"
-        "[dim]Signatures load from the project's flirt_sigs/ and the shared directory configured by REBREW_FLIRT_SIGS_DIR; or pass a SIG_DIR argument. Reads target binary path from rebrew-project.toml.[/dim]"
+        "Signatures come from SIG_DIR, or from flirt_sigs/ in the project and the directory in REBREW_FLIRT_SIGS_DIR."
     ),
 )
 
@@ -1498,7 +1498,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """FLIRT signature scanner for binaries."""
+    """Find known library functions in the binary by FLIRT signature."""
     cfg = require_config(target=target, json_mode=json_output)
 
     final_exe = binary or cfg.target_binary
@@ -1525,7 +1525,7 @@ def main(
     skipped_unknown_architecture = 0 if include_unknown_architecture else len(unstated)
     if skipped_unknown_architecture:
         console.print(
-            f"Left out {skipped_unknown_architecture} signature file(s) whose architecture "
+            f"Left out {counted(skipped_unknown_architecture, 'signature file')} whose architecture "
             "the index does not state; --with-unknown-arch loads them"
         )
     if not sigs and not (include_unknown_architecture and unstated):
@@ -1558,12 +1558,12 @@ def main(
     if len(regions) == 1:
         console.print(
             f"Searching for signature matches in {total_code} bytes "
-            f"(min function size: {min_size}B)..."
+            f"(min function size: {byte_size(min_size)})..."
         )
     else:
         console.print(
             f"Searching for signature matches in {total_code} bytes across "
-            f"{len(regions)} executable sections (min function size: {min_size}B)..."
+            f"{len(regions)} executable sections (min function size: {byte_size(min_size)})..."
         )
 
     found = 0
@@ -1637,7 +1637,9 @@ def main(
                     shown = ", ".join(names[:_MAX_AMBIGUOUS_REPORT])
                     if len(names) > _MAX_AMBIGUOUS_REPORT:
                         shown += ", ..."
-                    console.print(f"[dim]~ 0x{va:08x} ({func_size:4d}B): ambiguous: {shown}[/dim]")
+                    console.print(
+                        f"[dim]~ 0x{va:08x} ({byte_size(func_size):>7}): ambiguous: {shown}[/dim]"
+                    )
             return
         func_size = find_func_size(code_data, offset, native_arch, native_endian, _cache=size_cache)
         if not force and func_size < min_size:
@@ -1652,7 +1654,7 @@ def main(
             )
         else:
             marked = f" (architecture not stated: {source})" if source else ""
-            console.print(f"[+] 0x{va:08x} ({func_size:4d}B): {', '.join(names)}{marked}")
+            console.print(f"[+] 0x{va:08x} ({byte_size(func_size):>7}): {', '.join(names)}{marked}")
         found += 1
 
     if va_filter:

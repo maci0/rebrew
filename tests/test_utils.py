@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from rebrew import utils
 from rebrew.compiler import temp_dirs
 from rebrew.utils import (
     RETRY_LOG_MESSAGE_CHARS,
@@ -4721,3 +4722,49 @@ class TestProcessEnvSnapshot:
             stop.set()
             join_all(threads, timeout=5)
         assert not errors, errors
+
+
+class TestReportWording:
+    """One spelling for counts, sizes and times in every report."""
+
+    @pytest.mark.parametrize(
+        ("count", "noun", "text"),
+        [
+            (0, "file", "0 files"),
+            (1, "file", "1 file"),
+            (1391, "function", "1,391 functions"),
+            (2, "match", "2 matches"),
+            (2, "address", "2 addresses"),
+            (2, "entry", "2 entries"),
+            (2, "key", "2 keys"),
+        ],
+    )
+    def test_counted(self, count: int, noun: str, text: str) -> None:
+        assert utils.counted(count, noun) == text
+
+    def test_agree(self) -> None:
+        assert [utils.agree(n, "has", "have") for n in (0, 1, 2)] == ["have", "has", "have"]
+
+    def test_byte_size(self) -> None:
+        assert utils.byte_size(1391) == "1,391 B"
+        assert utils.byte_size("?") == "? B"
+
+    @pytest.mark.parametrize(
+        ("stamp", "text"),
+        [
+            ("2026-12-27T14:03:59+00:00", "2026-12-27 14:03 UTC"),
+            ("2026-12-27T15:03:59+01:00", "2026-12-27 14:03 UTC"),
+            ("2026-12-27T14:03:59.123Z", "2026-12-27 14:03 UTC"),
+            ("2026-12-27 14:03", "2026-12-27 14:03"),
+            ("never", "never"),
+        ],
+    )
+    def test_when(self, stamp: str, text: str) -> None:
+        assert utils.when(stamp) == text
+
+
+@pytest.mark.parametrize("text", ["~~ : relocation differs", "    ^~~~~~", "    ~~~~^~~~"])
+def test_redaction_keeps_tildes_that_name_no_home(text: str) -> None:
+    """The diff legend and a compiler's underline are not home paths."""
+    assert utils.redact_log_personal_data(text) == text
+    assert "alice" not in utils.redact_log_personal_data("~alice/src/f.c")

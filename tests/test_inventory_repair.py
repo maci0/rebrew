@@ -120,7 +120,7 @@ class TestInventoryRepair:
         before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         repair_inventory_extents(cfg, {0x401000: 16}, reason="e\u0301" * 2000, dry_run=True)
         assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
-        with pytest.raises(ValueError, match="1–2000 characters"):
+        with pytest.raises(ValueError, match="1 to 2,000 characters"):
             repair_inventory_extents(cfg, {0x401000: 16}, reason="e\u0301" * 2001, dry_run=True)
 
     @pytest.mark.parametrize(

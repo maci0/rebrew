@@ -222,7 +222,7 @@ class TestDescribeCli:
         result = self._invoke(tmp_path, monkeypatch, "0x401016")
         assert result.exit_code == 0, result.output
         assert "fcn_00401016" in result.output
-        assert "8 bytes" in result.output
+        assert "8 B" in result.output
 
     def test_native_only_metadata_names_without_source_claim(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -392,7 +392,7 @@ class TestDescribeCli:
         assert result.exit_code == 0, result.output
         assert "my_func" in result.output
         assert "EXACT" in result.output
-        assert "22 bytes" in result.output
+        assert "22 B" in result.output
         assert "caller_fn" in result.output
         assert "helper_fn" in result.output
         assert "HeapCreate" in result.output

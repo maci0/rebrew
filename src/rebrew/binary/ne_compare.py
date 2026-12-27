@@ -25,7 +25,7 @@ lazy from rebrew.formats.ne_analysis import (
     score_region,
 )
 lazy from rebrew.formats.ne_loader import NeParseError
-lazy from rebrew.utils import parse_int_literal, same_byte_count
+lazy from rebrew.utils import byte_size, parse_int_literal, same_byte_count
 
 app = typer.Typer(
     help="Compare NE file/segment bytes and report separate content overlap.",
@@ -162,7 +162,7 @@ def main(
         )
         for row in report["segments"]:
             console.print(
-                f"Segment {row['segment']}: exact={row['exact']}, content={row['content_bytes']:,}B"
+                f"Segment {row['segment']}: exact={row['exact']}, content={byte_size(row['content_bytes'])}"
             )
         for region in report.get("regions", ()):
             console.print(

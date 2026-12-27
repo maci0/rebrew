@@ -27,6 +27,8 @@ from rebrew.utils import floor_places
 lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.utils import (
     TerminalTable,
+    byte_size,
+    counted,
     numpy_module,
 )
 lazy from rebrew.utils import (
@@ -3711,15 +3713,15 @@ def print_diff_summary(
     exact_count = s.get("exact", 0)
     invalid_reloc_count = s.get("invalid", 0)
     write(
-        f"\nTarget ({summary.get('target_size', '?')}B) vs Candidate ({summary.get('candidate_size', '?')}B)"
+        f"\nTarget ({byte_size(summary.get('target_size', '?'))}) vs Candidate ({byte_size(summary.get('candidate_size', '?'))})"
     )
     if mismatches_only:
         write("Showing ** and XX lines only (structural and invalid-relocation mismatches)")
-    table = TerminalTable(pad_edge=False)
+    table = TerminalTable()
     for label in (
         "Target bytes",
         "Target disassembly",
-        "MS",
+        "Match",
         "Candidate bytes",
         "Candidate disassembly",
     ):
@@ -3751,10 +3753,10 @@ def print_diff_summary(
             write("RR : register encoding difference")
         write("** : structural difference")
     write(
-        f"Summary: {mismatch_count} structural diff(s), "
-        f"{reg_count} register diff(s), "
-        f"{reloc_count} reloc diff(s), {invalid_reloc_count} invalid reloc(s), "
-        f"{exact_count} exact match(es)"
+        f"Summary: {counted(mismatch_count, 'structural diff')}, "
+        f"{counted(reg_count, 'register diff')}, "
+        f"{counted(reloc_count, 'reloc diff')}, {counted(invalid_reloc_count, 'invalid reloc')}, "
+        f"{counted(exact_count, 'exact match')}"
     )
 
 
@@ -3791,7 +3793,7 @@ def structural_similarity(
         )
     if summary is None:
         raise RuntimeError(
-            "diff_functions(as_dict=True) returned None — indicates a bug in the scoring pipeline"
+            "diff_functions(as_dict=True) returned None; indicates a bug in the scoring pipeline"
         )
 
     s = summary["summary"]

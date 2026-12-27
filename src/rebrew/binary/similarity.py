@@ -44,7 +44,7 @@ lazy from typing import TYPE_CHECKING, Any
 
 import typer
 
-lazy from rebrew.utils import TerminalTable, try_parse_int, untrusted_ident
+lazy from rebrew.utils import TerminalTable, byte_size, try_parse_int, untrusted_ident
 
 if TYPE_CHECKING:
     import numpy as np
@@ -863,7 +863,7 @@ def run_binary_similarity(
         error_exit(f"other function list not found: {other_list}", json_mode=json_output)
     if other_list is None:
         error_exit(
-            "a function inventory for the other binary is required — pass --other-list "
+            "a function inventory for the other binary is required; pass --other-list "
             "(function_structure.json: [{va, size, name}]) or use --other-target to pick a "
             "configured target",
             json_mode=json_output,
@@ -914,11 +914,11 @@ def run_binary_similarity(
         f"  [bold]overall (byte-weighted): {result['overall']:.1f}%[/bold]  "
         f"mean {result['mean']:.1f} · median {result['median']:.1f}"
     )
-    table = TerminalTable(show_header=True, header_style="bold", pad_edge=False)
+    table = TerminalTable()
     table.add_column("Bucket")
     table.add_column("Count", justify="right")
     table.add_column("Bytes", justify="right")
-    table.add_column("% of A", justify="right")
+    table.add_column("Share of A", justify="right")
     for b in result["buckets"]:
         table.add_row(
             b["label"],
@@ -933,12 +933,12 @@ def run_binary_similarity(
             m = item["matches"]
             console.print(
                 f"  {item['score']:6.1f}  {item['va']} {untrusted_ident(item['name'] or '?')} "
-                f"({item['size']}B) → {m['va']} {untrusted_ident(m['name'] or '?')}"
+                f"({byte_size(item['size'])}) → {m['va']} {untrusted_ident(m['name'] or '?')}"
             )
 
 
 app = typer.Typer(
-    help="Whole-binary structural similarity between the target and another binary.",
+    help="Compare the structure of two binaries, function by function.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"

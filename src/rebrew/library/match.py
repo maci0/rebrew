@@ -91,6 +91,7 @@ lazy from rebrew.library.gen_flirt_pat import (
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    counted,
     file_lock,
     read_json_text,
     run_process_group,
@@ -1787,9 +1788,7 @@ def main(
         if json_output:
             json_print({"va": f"0x{va_int:08x}", "library": False, **resolution})
         else:
-            console.print(
-                f"[green]0x{va_int:08x} is not in the given libraries.[/green] Safe to reverse."
-            )
+            console.print(f"0x{va_int:08x} is not in the given libraries. Safe to reverse.")
         raise typer.Exit(code=EXIT_OK)
 
     found, unchecked = _findings(cfg, index, load_allowlist(allow, json_mode=json_output))
@@ -1802,7 +1801,7 @@ def main(
             }
         )
     elif not found and not unchecked:
-        console.print("[green]No reversed function matches a linked library.[/green]")
+        console.print("No reversed function matches a linked library.")
     elif found:
         console.print("Reversed functions whose bytes come from a linked library:\n")
         for f in found:
@@ -1814,7 +1813,7 @@ def main(
             if f["symbol"] is None:
                 console.print("              Masked bytes do not resolve a unique symbol.")
         console.print(
-            f"\n{len(found)} function(s). These do not need reversing: the linker supplies "
+            f"\n{counted(len(found), 'function')}. These do not need reversing: the linker supplies "
             "them. Delete the source, or add the VA to the --allow file with a reason "
             "if the file must stay for link reasons."
         )

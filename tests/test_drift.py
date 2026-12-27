@@ -283,7 +283,7 @@ class TestDriftCommand:
 
         assert result.exit_code == 0, result.output
         assert "object 9 (+2)" in result.output
-        assert "1 branch pair(s) measuring drift" in result.output
+        assert "1 branch pair measuring drift" in result.output
 
     def test_fractional_size_metadata_is_refused(self, tmp_path, monkeypatch) -> None:
         # bare int("12.9") fails; bare int(12.9) would truncate to 12 and

@@ -680,7 +680,7 @@ def main(
             json_print(result)
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would write {len(exports)} exports, "
+                f"[bold]dry-run:[/bold] would write {len(exports)} exports, "
                 f"{len(imports)} imports scaffolding under {out_dir} "
                 f"and layout/{cfg.target_name}/"
             )

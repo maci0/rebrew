@@ -316,8 +316,8 @@ class TestAnalyzeVerdict:
         assert result["categories"]["register"]["bytes"] == 2
         assert result["categories"]["structural"]["bytes"] == 2
         assert result["suggestion"] == (
-            "Register allocation differs — try reordering expressions, swapping "
-            "loop counters, or splitting/merging statements.  Register gaps are "
+            "Register allocation differs; try reordering expressions, swapping "
+            "loop counters, or splitting/merging statements. Register gaps are "
             "usually PROVEN-able: run 'rebrew prove' to establish semantic "
             "equivalence without byte changes. Also: control flow / block layout "
             "differs."
@@ -497,7 +497,7 @@ class TestRelocVerdictHonesty:
         assert "RELOC" in label
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes" in suggestion
 
     def test_reloc_without_real_bytes_stays_reloc_level(self) -> None:
         _, suggestion = self._verdict(
@@ -522,7 +522,7 @@ class TestRelocVerdictHonesty:
         )
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes" in suggestion
 
 
 class TestNonX86ArchGate:

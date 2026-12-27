@@ -377,7 +377,7 @@ def _require_module(module: str) -> None:
         raise ValueError("metadata writes require a non-empty module")
 
 
-_SET_STATUS_ERROR = "Use update_source_status() for STATUS changes — it enforces promotion rules"
+_SET_STATUS_ERROR = "Use update_source_status() for STATUS changes; it enforces promotion rules"
 _BATCH_STATUS_ERROR = "Use update_statuses_batch() for STATUS changes"
 _DELETE_STATUS_ERROR = "Cannot delete STATUS directly"
 
@@ -2592,7 +2592,7 @@ def validate_library_document(path: Path, raw: dict[str, Any]) -> None:
             )
     if problems:
         logger.warning(
-            "%s: %s — the fields rebrew understands still apply", path, "; ".join(problems)
+            "%s: %s; the fields rebrew understands still apply", path, "; ".join(problems)
         )
 
 

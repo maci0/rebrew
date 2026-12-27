@@ -10,9 +10,12 @@ are the ones that may grow.
 from __future__ import annotations
 
 lazy import math
+lazy from collections.abc import Iterable
 
 lazy from rich.table import Table
 lazy from rich.text import Text
+
+lazy from rebrew.utils import TerminalTable
 
 # Same width as the rebrew status .text bar.
 BAR_WIDTH = 40
@@ -93,12 +96,12 @@ def bar_plain(part: float, whole: float, width: int = BAR_WIDTH) -> str:
     return "█" * filled + "░" * (w - filled)
 
 
-def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH) -> Text:
-    """Rich bar. Filled cells are green, the remainder dim."""
+def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH, *, verified: bool = False) -> Text:
+    """Rich bar, the remainder dim. Green cells are kept for *verified* byte equality."""
     w = _bar_width(width)
     filled = filled_cells(part, whole, w)
     bar = Text()
-    bar.append("█" * filled, style="green")
+    bar.append("█" * filled, style="green" if verified else None)
     bar.append("░" * (w - filled), style="dim")
     return bar
 
@@ -106,3 +109,14 @@ def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH) -> Text:
 def count_column(table: Table, header: str, *, width: int = 8) -> None:
     """Right-aligned numeric column that does not grow on a wide terminal."""
     table.add_column(header, justify="right", width=width, no_wrap=True, overflow="ellipsis")
+
+
+def field_list(fields: Iterable[tuple[str, str | Text | None]]) -> TerminalTable:
+    """Labels and values in two columns; a field with no value is left out."""
+    table = TerminalTable(show_header=False)
+    table.add_column("Field", style="dim", no_wrap=True)
+    table.add_column("Value")
+    for label, value in fields:
+        if value:
+            table.add_row(label, value)
+    return table

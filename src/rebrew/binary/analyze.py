@@ -37,7 +37,9 @@ lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import is_ne
 lazy from rebrew.utils import (
     TerminalTable,
+    byte_size,
     clamped_nonneg_int,
+    counted,
     floor_places,
     truncate_text,
     try_parse_int,
@@ -46,18 +48,14 @@ lazy from rebrew.utils import (
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(
-    help="One-shot intelligence dossier for a target binary.",
+    help="Print a binary's sections, compiler, strings, imports, coverage and library functions.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary analyze  # Analyze the project target\n\n"
         "  rebrew binary analyze other.exe  # Analyze a specific binary\n\n"
-        "  rebrew binary analyze --json  # Machine-readable dossier\n\n"
-        "[bold]Sections:[/bold]\n\n"
-        "  Binary layout (format/sections) · toolchain detection\n"
-        "  Strings + references · imports + IAT stubs · reference profile\n"
-        "  Reversed-function coverage · dispatch tables · FLIRT (when sigs exist)\n\n"
-        "[dim]Best-effort: a missing PDB, diec, or flirt_sigs/ only skips that section.[/dim]"
+        "  rebrew binary analyze --json\n\n"
+        "Without a PDB, diec or flirt_sigs/ the part that needs it is left out."
     ),
 )
 
@@ -709,7 +707,7 @@ _DRILL_SECTIONS: tuple[tuple[str, str], ...] = (
 def _render_function_terminal(fn: dict[str, Any]) -> None:
     """Render the --function drill as rich terminal output."""
     console.print(
-        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} ([cyan]0x{fn['va']:08x}[/cyan], "
+        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} (0x{fn['va']:08x}, "
         f"{fn['size'] or '?'} bytes, {untrusted_ident(fn['status'] or 'no status')})"
     )
     if fn.get("cflags"):
@@ -734,7 +732,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
     """Render the full dossier as a Markdown report (for --output)."""
     meta = dossier["meta"]
     out: list[str] = [
-        f"# Rebrew Analysis — `{dossier['binary']}`",
+        f"# Rebrew Analysis: `{dossier['binary']}`",
         "",
         f"- Format: `{meta['format']}`, image base `0x{meta['image_base']:x}`",
         f"- .text: `0x{meta['text_va']:x}` ({meta['text_size']} bytes)",
@@ -806,14 +804,14 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## NEAR_MATCHING", ""]
         for nm in near_match:
             blocker = nm["blocker"] or "(no blocker documented)"
-            out.append(f"- `{nm['va']}` — {truncate_text(blocker, 100)}")
+            out.append(f"- `{nm['va']}`: {truncate_text(blocker, 100)}")
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
         out += ["", "## Dispatch tables", ""]
         for t in dispatch:
             out.append(
-                f"- `{t['va']}` ({t['section']}) — {t['entries']} entries, {t['resolved']} resolved"
+                f"- `{t['va']}` ({t['section']}): {t['entries']} entries, {t['resolved']} resolved"
             )
 
     library = dossier.get("library") or []
@@ -821,7 +819,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## Library functions", ""]
         for lib in library:
             out.append(
-                f"- `{lib['va']}` — {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
+                f"- `{lib['va']}`: {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
                 f"conf {floor_places(lib['confidence'], 2):.2f})"
             )
 
@@ -829,17 +827,19 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
     out += ["", "## FLIRT"]
     if flirt_result is not None:
         out.append(
-            f"{len(flirt_result['matches'])} library function(s) from {flirt_result['signature_count']} signatures."
+            f"{counted(len(flirt_result['matches']), 'library function')} from {flirt_result['signature_count']} signatures."
         )
         if flirt_result["skipped_zero_fill"]:
-            out.append(f"{flirt_result['skipped_zero_fill']} match(es) on zero fill skipped.")
+            out.append(
+                f"{counted(flirt_result['skipped_zero_fill'], 'match')} on zero fill skipped."
+            )
         if flirt_result["skipped_same_name_overlap"]:
             out.append(
-                f"{flirt_result['skipped_same_name_overlap']} match(es) of a name "
+                f"{counted(flirt_result['skipped_same_name_overlap'], 'match')} of a name "
                 "matched just before skipped."
             )
         for m in flirt_result["matches"][:50]:
-            out.append(f"- `{m['va']}` — {_match_label(m)} ({m['size']}B)")
+            out.append(f"- `{m['va']}`: {_match_label(m)} ({byte_size(m['size'])})")
     elif "flirt" not in unread:
         out.append("Skipped (no `flirt_sigs/` in project).")
 
@@ -851,7 +851,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
             "",
             "## Function drill",
             "",
-            f"### `{fn['name']}` — `0x{fn['va']:08x}` ({fn['size'] or '?'}B, {fn['status'] or 'no status'})",
+            f"### `{fn['name']}`: `0x{fn['va']:08x}` ({byte_size(fn['size'] or '?')}, {fn['status'] or 'no status'})",
         ]
         if fn.get("cflags"):
             out.append(f"- cflags: `{fn['cflags']}`")
@@ -904,7 +904,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """One-shot intelligence dossier for a target binary."""
+    """Print a binary's sections, compiler, strings, imports, coverage and library functions."""
     from rebrew.cli import error_exit, option_default, require_non_negative
 
     top_strings = require_non_negative(
@@ -989,18 +989,18 @@ def main(
         from rebrew.utils import atomic_write_text
 
         atomic_write_text(output, _render_markdown(dossier, fn_dossier), encoding="utf-8")
-        console.print(f"[green]Wrote {untrusted_ident(output)}[/green]")
+        console.print(f"Wrote {untrusted_ident(output)}")
         if fn_dossier is not None:
-            console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")
+            console.print(f"Included function drill for 0x{fn_dossier['va']:08x}")
         return
 
     meta = dossier["meta"]
     console.print(
-        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ([cyan]{meta['format']}[/cyan], "
-        f"image base [cyan]0x{meta['image_base']:x}[/cyan])"
+        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format']}, "
+        f"image base 0x{meta['image_base']:x})"
     )
 
-    table = TerminalTable(title="Sections", box=None)
+    table = TerminalTable(title="Sections")
     table.add_column("Name")
     table.add_column("VA", justify="right")
     table.add_column("Size", justify="right")
@@ -1057,7 +1057,7 @@ def main(
 
     near_match = dossier.get("near_match") or []
     if near_match:
-        console.print(f"[bold]NEAR_MATCHING:[/bold] {len(near_match)} function(s)")
+        console.print(f"[bold]NEAR_MATCHING:[/bold] {counted(len(near_match), 'function')}")
         for nm in near_match[:10]:
             console.print(
                 f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70))}"
@@ -1086,7 +1086,7 @@ def main(
     flirt_result = dossier["flirt"]
     if flirt_result is not None:
         console.print(
-            f"[bold]FLIRT:[/bold] {len(flirt_result['matches'])} library function(s) "
+            f"[bold]FLIRT:[/bold] {counted(len(flirt_result['matches']), 'library function')} "
             f"identified from {flirt_result['signature_count']} signatures"
         )
         for match in flirt_result["matches"]:

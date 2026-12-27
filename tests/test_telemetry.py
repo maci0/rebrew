@@ -527,7 +527,7 @@ def test_serve_refuses_an_invalid_endpoint_at_start(
         ],
     )
     assert result.exit_code == 2, result.output
-    assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in result.output
+    assert "REBREW_OTLP_ENDPOINT must be an http or https URL" in result.output
 
 
 class TestServePlainHttpCollector:

@@ -210,7 +210,7 @@ class TestReportCli:
         # crawler "welcome". No og/twitter block: its relative og:image was
         # ignored by scrapers, so it was dead weight on every page.
         assert "<meta name='description' content='server " in index
-        assert "byte-matched function verdicts" in index
+        assert "function verdicts" in index
         assert "property='og:" not in index
         assert "name='twitter:" not in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
@@ -1116,7 +1116,7 @@ class TestSummaryCards:
         )
         page = _render_index("T", known, [])[0][1]
         assert "<dt class='label'>Code account</dt><dd class='value'>30.0%</dd>" in page
-        assert "<dt class='label'>Byte-matched</dt><dd class='value'>2/4</dd>" in page
+        assert "<dt class='label'>Matched</dt><dd class='value'>2/4</dd>" in page
         assert "Of .text" not in page
 
         unknown = StatusReport(
@@ -1228,8 +1228,9 @@ class TestStatusLegend:
             for statuses, color in status_mark_groups()
             if color == STATUS_HEX["COMPILE_ERROR"]
         )
-        # SIZE_MISMATCH compiled: it keeps its own mark, apart from the machine errors.
+        # SIZE_MISMATCH takes the failure color in the shared palette.
         assert set(error_group) == {
+            "SIZE_MISMATCH",
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",

@@ -291,20 +291,20 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
             f"0x{compiled['frame_size']:x}"
         )
         hints.append(
-            "local layout differs — /O1 vs /O2, a missing/extra local, or a "
+            "local layout differs: /O1 vs /O2, a missing/extra local, or a "
             "/Gs stack probe; compare the [ebp±N] slots below"
         )
     if target["frame_pointer"] != compiled["frame_pointer"]:
         t_side = "ebp frame" if target["frame_pointer"] else "esp-based (/Oy)"
         c_side = "ebp frame" if compiled["frame_pointer"] else "esp-based (/Oy)"
         diffs.append(f"frame pointer: target {t_side} vs compiled {c_side}")
-        hints.append("frame-pointer omission mismatch — /Oy on one side only")
+        hints.append("frame-pointer omission mismatch; /Oy on one side only")
     if target["ret_popping"] != compiled["ret_popping"]:
         diffs.append(
             f"ret-popping: target {target['ret_popping']} vs compiled {compiled['ret_popping']}"
         )
         hints.append(
-            "calling-convention mismatch — __stdcall/__thiscall vs __cdecl "
+            "calling-convention mismatch; __stdcall/__thiscall vs __cdecl "
             "(ret N pops N bytes of arguments)"
         )
 
@@ -319,7 +319,7 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
             )
             if not any("local layout" in h for h in hints):
                 hints.append(
-                    "different [ebp±N] slots — the C declares a different "
+                    "different [ebp±N] slots; the C declares a different "
                     "local-variable layout than the original"
                 )
 

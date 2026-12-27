@@ -36,6 +36,7 @@ lazy import msgspec
 from rebrew.utils import BoundedLRU
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    counted,
     file_bytes_equal,
     file_lock,
     floor_places,
@@ -321,7 +322,7 @@ def _wins_from_records(path: Path) -> list[SolutionEntry]:
     try:
         fh = path.open("rb")
     except OSError:
-        log.warning("Cannot read GA run log %s — solution seeding disabled", path, exc_info=True)
+        log.warning("Cannot read GA run log %s; solution seeding disabled", path, exc_info=True)
         return []
     decoder, probe_decoder = _json_decoders()
     wins: dict[tuple[str, str], SolutionEntry] = {}
@@ -359,8 +360,8 @@ def _wins_from_records(path: Path) -> list[SolutionEntry]:
                     wins[entry.target, entry.symbol] = entry
     if bad_lines:
         log.warning(
-            "Skipped %d malformed line(s) in GA run log %s — check for truncated writes",
-            bad_lines,
+            "Skipped %s in GA run log %s; check for truncated writes",
+            counted(bad_lines, "malformed line"),
             path,
         )
     return sorted(wins.values(), key=lambda e: (e.target, e.symbol))
@@ -386,7 +387,7 @@ def _iter_run_records(path: Path) -> Generator[dict[str, Any]]:
     try:
         fh = path.open("rb")
     except OSError:
-        log.warning("Cannot read GA run log %s — solution seeding disabled", path, exc_info=True)
+        log.warning("Cannot read GA run log %s; solution seeding disabled", path, exc_info=True)
         return
     decoder, _ = _json_decoders()
     bad_lines = 0
@@ -409,8 +410,8 @@ def _iter_run_records(path: Path) -> Generator[dict[str, Any]]:
         # One corrupt line must not kill seeding, but zero signal would hide
         # a truncated write that drops every subsequent win record.
         log.warning(
-            "Skipped %d malformed line(s) in GA run log %s — check for truncated writes",
-            bad_lines,
+            "Skipped %s in GA run log %s; check for truncated writes",
+            counted(bad_lines, "malformed line"),
             path,
         )
 
@@ -1502,10 +1503,9 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
             bad_lines += 1
     if bad_lines:
         log.warning(
-            "GA run log backup %s carries %d malformed line(s); installed as-is "
-            "(readers skip them)",
+            "GA run log backup %s carries %s; installed as-is (readers skip them)",
             backup,
-            bad_lines,
+            counted(bad_lines, "malformed line"),
         )
     dest = _runs_path(project_root)
     dest.parent.mkdir(parents=True, exist_ok=True)

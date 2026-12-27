@@ -57,7 +57,6 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Compare exports against the target\n"
     "  rebrew build check-exports build/recomp.dll\n\n"
-    "  # Structured result\n"
     "  rebrew build check-exports build/recomp.dll --target win16 --json\n"
 )
 
@@ -106,7 +105,7 @@ def main(
         for name in result["added"][:_PRINT_LIMIT]:
             console.print(f"  [yellow]added:[/yellow] {untrusted_ident(name)}")
         if result["match"]:
-            console.print("[green]Export tables match.[/green]")
+            console.print("Export tables match.")
         else:
             console.print("[red]Export tables differ.[/red]")
     if not result["match"]:

@@ -95,7 +95,7 @@ app = typer.Typer(
         "  # Write the flag table\n"
         "  rebrew build cmake-flags -o build/rebrew-cflags.cmake\n\n"
         "  rebrew build cmake-flags --dry-run  # Print the table without writing\n\n"
-        "  rebrew build cmake-flags --json  # Machine-readable result\n\n"
+        "  rebrew build cmake-flags --json\n\n"
         "  rebrew build cmake-flags --target server  # Flags for one target\n\n"
         "[dim]From CMakeLists.txt:[/dim]\n\n"
         "  set(flags_file ${CMAKE_BINARY_DIR}/rebrew-cflags.cmake)\n"
@@ -196,7 +196,7 @@ def main(
         for line in problems:
             console.print(
                 f"[red]error:[/] functions in one file resolve to different "
-                f"flags — split the file or align the metadata:\n  {line}"
+                f"flags: split the file or align the metadata:\n  {line}"
             )
 
     text = _render_cmake_flags(emit, cfg.defines, cmake_target=cmake_target)
@@ -220,7 +220,7 @@ def main(
         # annotated-only map.
         _emit_json(written, emit, problems, notes, cfg.defines, cmake_target)
     elif not dry_run:
-        console.print(f"[green]cmake-flags:[/] wrote {output} ({len(emit)} source files)")
+        console.print(f"[bold]cmake-flags:[/bold] wrote {output} ({len(emit)} source files)")
 
 
 def main_entry() -> None:

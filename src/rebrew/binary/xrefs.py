@@ -305,7 +305,7 @@ app = typer.Typer(
         "  rebrew binary xrefs 0x401000  # Who references 0x00401000\n\n"
         "  rebrew binary xrefs 0x401000 --kind call  # Only direct calls\n\n"
         "  rebrew binary xrefs 0x401000 --offset 20 --limit 10 --json\n\n"
-        "  rebrew binary xrefs 0x401000 --json  # Machine-readable output\n"
+        "  rebrew binary xrefs 0x401000 --json\n"
     ),
 )
 
@@ -355,9 +355,9 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            table = TerminalTable(title=f"calls from {target_va:#x} ({calls_from} bytes)")
-            table.add_column("callee")
-            table.add_column("count", justify="right")
+            table = TerminalTable(title=f"Calls from {target_va:#x} ({calls_from} bytes)")
+            table.add_column("Callee")
+            table.add_column("Count", justify="right")
             for row in payload["callees"]:
                 table.add_row(untrusted_ident(row["name"]), str(row["count"]))
             console.print(table)
@@ -385,11 +385,11 @@ def main(
         return
 
     if total == 0:
-        console.print(f"no references to 0x{target_va:08X}")
+        console.print(f"no references to 0x{target_va:08x}")
         return
 
     print_truncated_if(truncated, len(refs), total, offset_val, limit_val)
-    console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08X}[/]:")
+    console.print(f"[bold]{total}[/] references to [bold]0x{target_va:08x}[/]:")
     import_name = payload["import_name"]
     if import_name is not None:
         console.print(f"[bold]target is import:[/bold] {untrusted_ident(import_name)}")
@@ -402,13 +402,13 @@ def main(
         )
     for ref_kind in sorted(counts):
         console.print(f"  [bold]{ref_kind}[/]: {counts[ref_kind]}")
-    table = TerminalTable(title=f"xrefs to 0x{target_va:08X}")
-    table.add_column("from_va", justify="right")
-    table.add_column("kind")
-    table.add_column("instruction")
+    table = TerminalTable(title=f"References to 0x{target_va:08x}")
+    table.add_column("From VA", justify="right")
+    table.add_column("Kind")
+    table.add_column("Instruction")
     for ref in refs:  # build_xrefs_payload keeps scan_references' (from_va, to_va) order
         table.add_row(
-            f"0x{ref['from_va']:08X}",
+            f"0x{ref['from_va']:08x}",
             ref["kind"],
             untrusted_ident(ref["instruction"] or ""),
         )

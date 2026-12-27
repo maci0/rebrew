@@ -63,6 +63,7 @@ lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_prin
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
@@ -1784,7 +1785,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
         raise ValueError(f"{path}: {exc}") from exc
     unknown = sorted(set(doc) - _SPECIALS_KEYS)
     if unknown:
-        raise ValueError(f"{path}: unknown key(s) {unknown}")
+        raise ValueError(f"{path}: unknown keys {unknown}")
     if "bss_tail_size" in doc and not _is_count(doc["bss_tail_size"]):
         raise bad("bss_tail_size", "a non-negative integer")
     arrays = doc.get("bss_arrays", [])
@@ -1810,7 +1811,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
             raise bad(where, "a table")
         unknown = sorted(set(entry) - _SPECIAL_ENTRY_KEYS)
         if unknown:
-            raise ValueError(f"{path}: {where} has unknown key(s) {unknown}")
+            raise ValueError(f"{path}: {where} has unknown keys {unknown}")
         if not isinstance(entry.get("impl"), str):
             raise bad(f"{where}.impl", "a string")
         for key in ("decl", "kind"):
@@ -2915,7 +2916,7 @@ def main(
     unresolved = parse_unresolved_symbols(linker_output)
     if not unresolved:
         error_exit(
-            "no unresolved symbols found — is the build configured without "
+            "no unresolved symbols found; is the build configured without "
             "the stub TU? (see --build-cmd/--exclude-file/--cmake-stub-var)",
             json_mode=json_output,
         )
@@ -2983,7 +2984,7 @@ def main(
         dropped = sorted(old_symbols - _defined_symbols(content))
         if dropped and not json_output:
             console.print(
-                f"[yellow]warning:[/] {len(dropped)} symbol(s) defined in "
+                f"[yellow]warning:[/] {counted(len(dropped), 'symbol')} defined in "
                 f"{target.name} are not reproduced by this run and will be dropped: "
                 + ", ".join(dropped[:8])
                 + (" …" if len(dropped) > 8 else "")
@@ -3008,7 +3009,7 @@ def main(
     if dry_run:
         print(content)
         return
-    console.print(f"[green]build symbol-stubs:[/] wrote {target} ({len(unresolved)} symbols)")
+    console.print(f"[bold]build symbol-stubs:[/bold] wrote {target} ({len(unresolved)} symbols)")
 
 
 def main_entry() -> None:
