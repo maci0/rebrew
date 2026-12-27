@@ -24,7 +24,7 @@ lazy from rebrew.cli import (
 # cli resolves them via the package module so patches take effect.
 # Seam names resolve through ``_ci`` (the package) at call time; see module docstring.
 lazy from rebrew.cross_import import matching as _matching
-lazy from rebrew.utils import TerminalTable, agree, counted, floor_places, try_parse_int
+lazy from rebrew.utils import TerminalTable, agree, byte_size, counted, floor_places, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -238,7 +238,7 @@ def main(
             table.add_row(
                 row["dst_va"],
                 row.get("src_va") or "-",
-                str(row["size"]) if row.get("size") is not None else "-",
+                byte_size(row["size"]) if row.get("size") is not None else "-",
                 row["verdict"],
                 row["message"],
             )

@@ -1095,7 +1095,9 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             console.print(untrusted_ident(cmp.message))
         return
     console.print(f"\nTarget  {byte_size(len(target_bytes))}  {target_bytes.hex()}")
-    console.print(f"Built   {byte_size(len(obj_bytes))}  {obj_bytes.hex()}")
+    # ``obj_bytes`` is cut to the common length when the sizes differ.
+    built = cmp.full_obj_bytes or obj_bytes
+    console.print(f"Built   {byte_size(len(built))}  {built.hex()}")
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))

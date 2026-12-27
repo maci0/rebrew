@@ -64,6 +64,7 @@ lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_meta
 lazy from rebrew.present import field_list
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import TerminalTable, byte_size, try_parse_int
 
 logger = logging.getLogger(__name__)
@@ -650,22 +651,29 @@ def build_dossier(
 
 
 def _print_section(
-    title: str, columns: tuple[str, ...], rows: list[tuple[Any, ...]] | None
-) -> None:
-    """Print one dossier section as a rich table (or a dim "none" / "not read" line)."""
-    if rows is None:
-        console.print(f"[yellow]{title}:[/yellow] not read (scan failed)")
-        return
+    title: str,
+    columns: tuple[str, ...],
+    rows: list[tuple[Any, ...]] | None,
+    *,
+    after_table: bool,
+) -> bool:
+    """Print one dossier section: a table, or a "none" or "not read" line. True for a table."""
+    if rows or after_table:
+        console.print()
     if not rows:
-        console.print(f"[dim]{title}: none[/]")
-        return
-    console.print()
+        console.print(
+            f"[yellow]{title}:[/yellow] not read (scan failed)"
+            if rows is None
+            else f"[dim]{title}: none[/]"
+        )
+        return False
     table = TerminalTable(title=title)
     for column in columns:
         table.add_column(column)
     for row in rows:
         table.add_row(*(str(cell) for cell in row))
     console.print(table)
+    return True
 
 
 def _print_terminal(dossier: dict[str, Any]) -> None:
@@ -674,12 +682,13 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
     if va is None:
         va = 0
     size = dossier.get("size")
+    status = untrusted_ident(dossier.get("status") or "")
     console.print(f"[bold]{untrusted_ident(dossier['name'])}[/]")
     console.print(
         field_list(
             (
                 ("VA", f"0x{va:08x}"),
-                ("Status", untrusted_ident(dossier.get("status") or "")),
+                ("Status", f"[{STATUS_COLORS.get(status, 'none')}]{status}[/]" if status else ""),
                 ("Size", byte_size(size) if size is not None else "unknown"),
                 ("CFLAGS", untrusted_ident(dossier.get("cflags") or "")),
                 ("Blocker", untrusted_ident(dossier.get("blocker") or "")),
@@ -687,38 +696,40 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
             )
         )
     )
-    console.print()
 
     def rows(name: str, row: Callable[[dict[str, Any]], tuple[Any, ...]]) -> Any:
         section = dossier[name]
         return None if section is None else [row(entry) for entry in section]
 
-    _print_section(
-        "Callers",
-        ("From VA", "Name"),
-        rows("callers", lambda c: (f"0x{c['from_va']:08x}", untrusted_ident(c["name"]))),
-    )
-    _print_section(
-        "Callees",
-        ("Target VA", "Name", "Kind"),
-        rows(
-            "callees",
-            lambda c: (f"0x{c['to_va']:08x}", untrusted_ident(c["name"] or "-"), c["kind"]),
+    sections: tuple[tuple[str, tuple[str, ...], list[tuple[Any, ...]] | None], ...] = (
+        (
+            "Callers",
+            ("From VA", "Name"),
+            rows("callers", lambda c: (f"0x{c['from_va']:08x}", untrusted_ident(c["name"]))),
+        ),
+        (
+            "Callees",
+            ("Target VA", "Name", "Kind"),
+            rows(
+                "callees",
+                lambda c: (f"0x{c['to_va']:08x}", untrusted_ident(c["name"] or "-"), c["kind"]),
+            ),
+        ),
+        (
+            "Strings",
+            ("VA", "Text"),
+            rows("strings", lambda s: (f"0x{s['va']:08x}", untrusted_ident(s["text"]))),
+        ),
+        ("Globals", ("VA", "Kind"), rows("globals", lambda g: (f"0x{g['va']:08x}", g["kind"]))),
+        (
+            "Imports",
+            ("Slot VA", "Name"),
+            rows("imports", lambda i: (f"0x{i['slot']:08x}", untrusted_ident(i["name"]))),
         ),
     )
-    _print_section(
-        "Strings",
-        ("VA", "Text"),
-        rows("strings", lambda s: (f"0x{s['va']:08x}", untrusted_ident(s["text"]))),
-    )
-    _print_section(
-        "Globals", ("VA", "Kind"), rows("globals", lambda g: (f"0x{g['va']:08x}", g["kind"]))
-    )
-    _print_section(
-        "Imports",
-        ("Slot VA", "Name"),
-        rows("imports", lambda i: (f"0x{i['slot']:08x}", untrusted_ident(i["name"]))),
-    )
+    after_table = True
+    for title, columns, entries in sections:
+        after_table = _print_section(title, columns, entries, after_table=after_table)
 
 
 # ---------------------------------------------------------------------------

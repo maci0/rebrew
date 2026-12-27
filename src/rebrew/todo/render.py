@@ -76,9 +76,9 @@ def render_matched_headline(
     if text_bytes > 0:
         headline_fn = code_account_headline_fn or _default_code_account_headline
         pct = floor_pct(accounted_bytes, text_bytes)
-        target_console.print(f"[bold]{headline_fn(pct, accounted_bytes, text_bytes)}[/bold]")
-        target_console.print(f"[dim]{code_account_caption}[/dim]")
+        target_console.print(headline_fn(pct, accounted_bytes, text_bytes))
         target_console.print(ratio_bar(accounted_bytes, text_bytes))
+        target_console.print(f"[dim]{code_account_caption}[/dim]")
         if total > 0:
             target_console.print(f"{matched:,} of {counted(total, 'function')} matched")
         return

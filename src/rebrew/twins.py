@@ -35,6 +35,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import TerminalTable, byte_size, counted
 
 SIGPACK_FORMAT = "rebrew-sigpack-v1"
@@ -869,8 +870,6 @@ def sync_twins_main(
         console.print(
             f"Applied {applied} rows to {cfg_to.module} (skipped {skipped_existing} existing)."
         )
-    elif twins:
-        console.print("Dry run: --apply records these as twin entries.")
 
     if twins:
         table = TerminalTable()
@@ -883,13 +882,15 @@ def sync_twins_main(
             table.add_row(
                 f"0x{t.from_va:08x}",
                 f"0x{t.to_va:08x}",
-                str(t.size),
+                byte_size(t.size),
                 t.match_kind,
                 t.name,
             )
         console.print(table)
         if len(twins) > 100:
-            console.print(f"[dim]... and {len(twins) - 100} more (use --json for full list).[/dim]")
+            console.print(f"{len(twins) - 100:,} more rows. --json prints all.")
+        if not apply or dry_run:
+            console.print("Dry run: --apply records these as twin entries.")
 
 
 @sig_build_app.callback(invoke_without_command=True)
@@ -1022,8 +1023,6 @@ def sig_scan_main(
     )
     if apply and not dry_run:
         console.print(f"Applied {applied} LIBRARY entries (skipped {skipped_existing} existing).")
-    elif matches:
-        console.print("Dry run: --apply records these as LIBRARY entries.")
 
     if matches:
         table = TerminalTable()
@@ -1033,5 +1032,15 @@ def sig_scan_main(
         table.add_column("Symbol")
         table.add_column("Library", style="dim")
         for m in matches[:100]:
-            table.add_row(f"0x{m.va:08x}", str(m.size), m.status, m.symbol, m.library)
+            table.add_row(
+                f"0x{m.va:08x}",
+                byte_size(m.size),
+                f"[{STATUS_COLORS[m.status]}]{m.status}[/]",
+                m.symbol,
+                m.library,
+            )
         console.print(table)
+        if len(matches) > 100:
+            console.print(f"{len(matches) - 100:,} more rows. --json prints all.")
+        if not apply or dry_run:
+            console.print("Dry run: --apply records these as LIBRARY entries.")

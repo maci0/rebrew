@@ -47,7 +47,14 @@ lazy from rebrew.matcher.scoring import (
     X86_32_ONE_BYTE_MNEMS,
     get_cs,
 )
-lazy from rebrew.utils import TerminalTable, counted, floor_places, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    byte_size,
+    counted,
+    floor_places,
+    try_parse_int,
+    untrusted_ident,
+)
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
 MIN_CLUSTER_SIZE = 2
@@ -1270,7 +1277,7 @@ def main(
         console.print("No similar functions found.")
         return
 
-    table = TerminalTable(title=f"Functions similar to {untrusted_ident(va)}")
+    table = TerminalTable(title=f"Functions similar to 0x{query_va:08x}")
     table.add_column("Rank", justify="right")
     table.add_column("VA")
     table.add_column("Score", justify="right")
@@ -1283,7 +1290,7 @@ def main(
             str(i),
             r["va"],
             f"{floor_places(r['score'], 1):.1f}",
-            str(r["size"]),
+            byte_size(r["size"]),
             untrusted_ident(r["name"]),
         )
     console.print(table)
@@ -1328,7 +1335,7 @@ def _print_clusters(report: dict[str, Any]) -> None:
         return
     table = TerminalTable()
     table.add_column("Group", justify="right")
-    table.add_column("Size", justify="right")
+    table.add_column("Functions", justify="right")
     table.add_column("Instructions", justify="right")
     table.add_column("Signature", style="dim")
     table.add_column("Representative")

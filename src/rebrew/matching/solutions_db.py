@@ -25,7 +25,7 @@ lazy from rebrew.cli import (
     require_config,
     select_output_fields,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_text
+lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_text
 
 app = typer.Typer(
     help="List saved matches and the runs that found them.",
@@ -252,7 +252,7 @@ def main(
                 str(r.get("va", "")),
                 untrusted_text(r.get("symbol", "")),
                 "yes" if r.get("matched") else "no",
-                f"{r.get('score', '')}" if r.get("score") is not None else "-",
+                f"{floor_places(r['score'], 2):,.2f}" if r.get("score") is not None else "-",
                 str(r.get("ts", "")),
             )
     else:
@@ -266,11 +266,11 @@ def main(
             table.add_row(
                 untrusted_text(r["target"] or "-"),
                 untrusted_text(r["symbol"]),
-                str(r["size"]),
+                byte_size(r["size"]),
                 untrusted_text(r["cflags"]),
                 # A hand-edited log score floors for display, never nearest:
                 # 0.09997 must not read as the exact-threshold 0.10.
-                f"{floor_places(r['score'], 2):.2f}" if r["score"] is not None else "-",
+                f"{floor_places(r['score'], 2):,.2f}" if r["score"] is not None else "-",
                 r["solved_at"],
             )
     console.print(table)

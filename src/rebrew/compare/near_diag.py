@@ -251,17 +251,17 @@ def _print_first_mismatch(
     """
     if not first:
         return
-    offset = f"0x{first['offset']:x}"
+    offset = f"0x{first['offset']:08x}"
     cat = first["category"]
     if first["compiled"]:
         console.print(
-            f"{indent}[dim]first mismatch:[/dim] {offset} [{cat}] "
+            f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
             f"target: {untrusted_ident(first['target'])}  "
             f"vs  compiled: {untrusted_ident(first['compiled'])}"
         )
     else:
         console.print(
-            f"{indent}[dim]first mismatch:[/dim] {offset} [{cat}] "
+            f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
             f"target has extra instruction: {untrusted_ident(first['target'])}"
         )
 

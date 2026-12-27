@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import re
 lazy from operator import itemgetter
 lazy from pathlib import Path
 
@@ -25,8 +26,8 @@ from rebrew.cli import (
     TargetOption,
     console,
     error_exit,
-    json_print,
     error_text,
+    json_print,
     option_default,
     page_truncated,
     page_window,
@@ -175,7 +176,8 @@ def cmd_extract(
             )
             console.print(f"Hex: {code.hex()}")
             console.print()
-            console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
+            shown = re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
+            console.print(shown, markup=False, highlight=False, soft_wrap=True)
             console.print(f"\nWrote {untrusted_ident(bin_path)}")
             return
     error_exit(

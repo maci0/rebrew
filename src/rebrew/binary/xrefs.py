@@ -404,7 +404,7 @@ def main(
             "[dim]indexed_mem is a base with an index register, not a resolved address.[/dim]"
         )
     table = TerminalTable()
-    table.add_column("From VA", justify="right")
+    table.add_column("From VA")
     table.add_column("Kind")
     table.add_column("Instruction")
     for ref in refs:  # build_xrefs_payload keeps scan_references' (from_va, to_va) order

@@ -1,8 +1,14 @@
 ## [Unreleased]
 
 - **Fix:** A scan that loads FLIRT signatures prints one line for all of them ("Loaded 7,102,296 signatures from 43,379 signature files"). It printed one line per file, more than 40,000 with a recondb checkout. `rebrew binary analyze` reads the files for two of its parts and names the ones it skips once instead of twice.
+- **Changed:** Every score has thousands separators, in `match run`, `match flags`, `match toolchains`, `match history` and `match solutions`. A function size has its unit in the tables of `binary strings`, `similarity function`, `match-lib`, `sync-twins`, `sig-scan` and `match solutions` ("23 B").
 - **Changed:** On a terminal the text after `error:` and `warning:` starts in lower case. About 40 percent of the errors and a few warnings had a capital. A pipe and `--json` get the errors as before. `rebrew schema` prints a usage error in the order of every other command.
-- **Changed:** `rebrew match flags` prints scores with thousands separators, as `rebrew match toolchains` does.
+- **Changed:** `rebrew todo` and `rebrew coverage catalog` print the note of a share below its bar, as `rebrew status` does.
+- **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
+- **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
+- **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
+- **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
+- **Fix:** EXACT and RELOC have their colors in the tables of `match-lib` and `sig-scan` and the status has its color in `binary function`. The headings and links of `skills show` have no color: they were magenta and blue.
 - **Fix:** Undoing a patch in the test suite also restores the modules that copied the patched name while it was in place. They kept the fake, so a later test in the same process could fail, depending on how the coverage shards split the files. The CI run of 6.191.0 failed this way (`decompile_snapshot`, `security_scan_snapshot`); 13 test files left such a fake behind.
 - **Breaking:** The sibling `resembl` checkout pin moved from `v8.0.1` to `v9.0.0` (`RESEMBL_REF`/`RESEMBL_SHA` in the Makefile, `resembl>=9.0.0,<10` in the `similarity` dependency group): `make clone-resembl` fetches the new pin and `make setup` rejects a checkout at the old version. A checkout that pins the old sibling must be cloned again at `v9.0.0`.
 - **Fix:** `rebrew.metadata_carry` keeps the data and type rows that an edit published. A new analysis of the binary dropped the names and types a person had given to globals.

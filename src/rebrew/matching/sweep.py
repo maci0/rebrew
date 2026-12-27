@@ -1111,7 +1111,7 @@ def run_single_toolchain_flag_sweep(
     table.add_column("Flags")
     table.add_column("Status")
     for r in rows:
-        score = f"{r['best_score']:.2f}" if r["best_score"] is not None else "n/a"
+        score = f"{floor_places(r['best_score'], 2):,.2f}" if r["best_score"] is not None else "n/a"
         table.add_row(
             r["toolchain"],
             score,

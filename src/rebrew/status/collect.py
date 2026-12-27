@@ -130,9 +130,9 @@ def code_account_parts(pct: float, accounted: int, total: int) -> tuple[str, str
 
 
 def code_account_headline(pct: float, accounted: int, total: int) -> str:
-    """The code-account sentence, one line, shared by every progress surface."""
+    """The code-account line as console markup, shared by every progress surface."""
     label, amounts = code_account_parts(pct, accounted, total)
-    return f"{label}{amounts}"
+    return f"[bold]{label}[/bold][dim]{amounts}[/dim]"
 
 
 # ---------------------------------------------------------------------------

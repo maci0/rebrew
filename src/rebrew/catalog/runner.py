@@ -112,15 +112,15 @@ def run_catalog(
                     progress.byte_coverage_pct, accounted, progress.total_text_bytes
                 )
             )
-            console.print(CODE_ACCOUNT_CAPTION)
             console.print(ratio_bar(accounted, progress.total_text_bytes))
+            console.print(f"[dim]{CODE_ACCOUNT_CAPTION}[/dim]")
         console.print(
-            f"Identified spans  {identified_pct:.1f}% of .text    "
-            f"{byte_size(covered)} / {byte_size(text_size)}"
+            f"[bold]Identified spans  {identified_pct:.1f}% of .text[/bold]"
+            f"[dim]    {byte_size(covered)} / {byte_size(text_size)}[/dim]"
         )
-        console.print("Every annotated function, stubs and library code included.")
         if text_size:
             console.print(ratio_bar(covered, text_size))
+        console.print("[dim]Every annotated function, stubs and library code included.[/dim]")
 
     if export_ghidra_labels:
         from rebrew.utils import atomic_write_text

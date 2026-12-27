@@ -46,7 +46,7 @@ class TestSimilarCli:
         r = runner.invoke(rebrew.app.main.app, ["similarity", "function", "0x1000"])
         assert r.exit_code == 0
         # The table must render the actual result row, not just an empty frame.
-        assert "Functions similar to 0x1000" in r.output
+        assert "Functions similar to 0x00001000" in r.output
         assert "_twin" in r.output
         assert "0x00002000" in r.output
 
