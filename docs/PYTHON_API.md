@@ -199,7 +199,7 @@ it (`close_response` probes for it). The decomp.me reply protocol requires
 ## Retained snapshots and worker servers
 
 `target_name(display_name: str) -> str` returns the project target key that
-`analyse` derives from an uploaded file's display name. The name is normalized
+`analyse` derives from an uploaded file's display name for a new project. The name is normalized
 to NFC, its final extension is removed, and characters outside
 `[A-Za-z0-9_]` become underscores. Leading and trailing
 underscores are stripped, an empty result becomes `target`, and a leading

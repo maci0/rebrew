@@ -195,7 +195,8 @@ def diec_version_hint(dets: list[dict[str, object]]) -> str:
         if "GNU C" in name or "MinGW" in name:
             if ver:
                 # The .comment string of GCC names itself: "GCC: (GNU) 13-win32".
-                return f"GCC {ver.removeprefix('GCC:').strip()}".strip()
+                ver = ver.removeprefix("GCC:").strip().removeprefix("(GNU)").strip()
+                return f"GCC {ver}".strip()
             return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
