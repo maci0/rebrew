@@ -415,7 +415,7 @@ def detect_cmd(
         else:
             console.print(
                 f"[red]The project's profile {untrusted_ident(data['profile'])} does not fit[/red] "
-                f"a binary built with {untrusted_ident(info.family)}."
+                f"a binary built with {untrusted_text(compiler_name(info.family, info.version_hint))}."
             )
 
 

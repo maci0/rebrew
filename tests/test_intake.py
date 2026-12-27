@@ -496,7 +496,7 @@ class TestBlockers:
 
     def test_gcc_reason_does_not_name_mingw(self) -> None:
         reason = blocker_reason("gcc", 64, "GCC (Debian 12.2.0-14) 12.2.0")
-        assert reason.startswith("GCC application code, GCC (Debian 12.2.0-14) 12.2.0. ")
+        assert reason.startswith("Application code built with GCC (Debian 12.2.0-14) 12.2.0. ")
         assert "MinGW" not in reason
 
     def test_default_reason(self) -> None:
@@ -505,7 +505,7 @@ class TestBlockers:
     @pytest.mark.parametrize("family", ["msvc", "mingw", "zig", "delphi"])
     @pytest.mark.parametrize("size", [4, 64])
     def test_reason_for_a_new_source_has_no_dash(self, family: str, size: int) -> None:
-        reason = blocker_reason(family, size, "GCC (GNU) 13-win32")
+        reason = blocker_reason(family, size, "GCC 13-win32")
         assert "\u2014" not in reason and " -- " not in reason
 
     def test_version_hint_cannot_break_out_of_the_stub_comment(self) -> None:

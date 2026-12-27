@@ -268,6 +268,23 @@ class TestDetectWithDie:
         assert info is not None
         assert info.evidence == [evidence]
 
+    @pytest.mark.parametrize(
+        ("version", "hint"),
+        [
+            ("(GNU) 4.8.5", "GCC 4.8.5"),
+            ("(Debian 12.2.0-14) 12.2.0", "GCC (Debian 12.2.0-14) 12.2.0"),
+        ],
+    )
+    def test_a_gcc_version_outside_pe_has_no_gnu(
+        self, monkeypatch, version: str, hint: str
+    ) -> None:
+        dets = [{"values": [{"type": "compiler", "name": "GCC", "version": version}]}]
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
+        info = detect_with_die(Path("x"))
+        assert info is not None
+        assert (info.family, info.version_hint) == ("gcc", hint)
+
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
             {

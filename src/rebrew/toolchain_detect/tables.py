@@ -339,11 +339,45 @@ def backend_display_name(detected_by: str) -> str:
     return BACKEND_DISPLAY.get(detected_by, detected_by)
 
 
+#: The compiler of each detected family, as text names it.
+_COMPILER_NAMES = {
+    "borlandc": "Borland C/C++",
+    "delphi": "Borland Delphi",
+    "gcc": "GCC",
+    "icc": "Intel C++",
+    "mingw": "MinGW GCC",
+    "msvc": "MSVC",
+    "symantec": "Symantec C++",
+    "watcom": "Watcom C/C++",
+    "zig": "Zig",
+    "zortech": "Zortech C++",
+}
+
+#: How a version hint starts that names its compiler ("GCC 13-win32", "Borland Delphi 1.0").
+_NAMED_HINTS = (
+    "borland",
+    "delphi",
+    "gcc",
+    "gnu c",
+    "intel",
+    "mingw",
+    "msvc",
+    "symantec",
+    "watcom",
+    "zig",
+    "zortech",
+)
+
+
 def compiler_name(family: str, version_hint: str) -> str:
-    """The detected family and version; a version such as "MSVC 6.0" already names the family."""
-    if version_hint.lower().startswith(family.lower()):
+    """The detected compiler and its version in words, the compiler named once."""
+    if version_hint.lower().startswith((*_NAMED_HINTS, family.lower())):
         return version_hint
-    return f"{family} {version_hint}".strip()
+    name = _COMPILER_NAMES.get(family, family)
+    if not version_hint:
+        return name
+    # A hint without a name is a version ("13.3.0") or a trait ("classic MSVC CRT").
+    return f"{name}{' ' if version_hint[0].isdigit() else ', '}{version_hint}"
 
 
 # ---------------------------------------------------------------------------

@@ -1556,7 +1556,7 @@ def main(
         if guess is None:
             error_exit(
                 f"cannot guess a compiler profile for {binary_path} "
-                f"(detected family {guess_tc.family!r}). Pass --toolchain "
+                f"(detected compiler: {_compiler_named(guess_tc)}). Pass --toolchain "
                 f"<profile>.\n{profile_hint('')}",
                 json_mode=json_output,
             )

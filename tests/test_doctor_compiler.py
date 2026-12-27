@@ -620,7 +620,7 @@ class TestCheckToolchainAlignment:
         )
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
         assert result.status == FAIL
-        assert "mingw" in result.message
+        assert "GCC 8" in result.message
         assert "does not align" in (result.fix or "")
 
     def test_delphi_mismatch_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -637,7 +637,7 @@ class TestCheckToolchainAlignment:
         )
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
         assert result.status == FAIL
-        assert "delphi" in result.message
+        assert "Borland Delphi 2" in result.message
         assert "delphi-1.0" in (result.fix or "")
 
     def test_aligned_passes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

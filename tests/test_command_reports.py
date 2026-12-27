@@ -346,8 +346,13 @@ def test_field_labels_are_words() -> None:
     ("family", "hint", "named"),
     [
         ("msvc", "MSVC (dynamic CRT)", "MSVC (dynamic CRT)"),
-        ("gcc", "13.3.0", "gcc 13.3.0"),
-        ("watcom", "", "watcom"),
+        ("mingw", "GCC 13-win32", "GCC 13-win32"),
+        ("gcc", "13.3.0", "GCC 13.3.0"),
+        ("delphi", "Borland Delphi 1.0", "Borland Delphi 1.0"),
+        ("borlandc", "Borland C/C++ 5.5", "Borland C/C++ 5.5"),
+        ("mingw", "pre-8 GCC style", "MinGW GCC, pre-8 GCC style"),
+        ("watcom", "", "Watcom C/C++"),
+        ("acme", "2.0", "acme 2.0"),
     ],
 )
 def test_a_compiler_is_named_once(family: str, hint: str, named: str) -> None:

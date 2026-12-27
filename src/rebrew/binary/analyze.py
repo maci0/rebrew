@@ -879,11 +879,10 @@ def _render_markdown(
     if "toolchain" not in unread:
         out += ["", "## Toolchain", ""]
         if tc and tc["family"] != "unknown":
-            from rebrew.toolchain_detect import backend_display_name
+            from rebrew.toolchain_detect import backend_display_name, compiler_name
 
-            out.append(f"- Family: {_md_code(tc['family'])}, {tc['confidence']} confidence")
-            if tc["version_hint"]:
-                out.append(f"- Version: {_md_text(tc['version_hint'])}")
+            compiler = compiler_name(tc["family"], tc["version_hint"])
+            out.append(f"- Compiler: {_md_text(compiler)} ({tc['confidence']} confidence)")
             if tc["flags"]:
                 out.append(f"- Flags: {_md_code(' '.join(tc['flags']))}")
             if tc.get("opt_level"):
@@ -1214,8 +1213,8 @@ def main(
         from rebrew.toolchain_detect import compiler_name
 
         console.print(
-            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])}, "
-            f"{tc['confidence']} confidence"
+            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])} "
+            f"({tc['confidence']} confidence)"
             + (f", flags: {' '.join(tc['flags'])}" if tc["flags"] else "")
             + (f", opt: {tc['opt_level']}" if tc.get("opt_level") else "")
         )

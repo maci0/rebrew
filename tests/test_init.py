@@ -865,7 +865,7 @@ class TestFamilyMismatchWarning:
             assert "use --toolchain gcc-14.2.0;" in " ".join(capsys.readouterr().err.split())
         warn_profile_family_mismatch("msvc-6.0", replace(info, arch="arm32"))
         err = capsys.readouterr().err
-        assert "looks like gcc" in err
+        assert "looks like GCC" in err
         assert "--toolchain" not in err
 
     def test_matching_family_silent(self, capsys: pytest.CaptureFixture[str]) -> None:

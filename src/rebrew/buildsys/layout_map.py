@@ -515,8 +515,8 @@ def _print_summary(manifest: Manifest) -> None:
         detected_by = toolchain["detected_by"]
         source = f", from {backend_display_name(detected_by)}" if detected_by else ""
         toolchain_text = (
-            f"{compiler_name(toolchain['family'], toolchain['version_hint'])}, "
-            f"{toolchain['confidence']} confidence{source}"
+            f"{compiler_name(toolchain['family'], toolchain['version_hint'])} "
+            f"({toolchain['confidence']} confidence{source})"
         )
     fields = [
         ("Function starts mod 16", starts),

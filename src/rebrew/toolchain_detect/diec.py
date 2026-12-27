@@ -175,6 +175,11 @@ def _is_pe(path: Path) -> bool:
         return False
 
 
+def _gcc_version(version: str) -> str:
+    """The version in the ident string of GCC: "GCC: (GNU) 13-win32" is 13-win32."""
+    return version.removeprefix("GCC:").strip().removeprefix("(GNU)").strip()
+
+
 def diec_version_hint(dets: list[dict[str, object]]) -> str:
     """Derive a version hint from DIE's compiler/linker version strings."""
     det_values = _iter_det_values(dets)
@@ -194,9 +199,7 @@ def diec_version_hint(dets: list[dict[str, object]]) -> str:
             return f"Borland C/C++ {ver}"
         if "GNU C" in name or "MinGW" in name:
             if ver:
-                # The .comment string of GCC names itself: "GCC: (GNU) 13-win32".
-                ver = ver.removeprefix("GCC:").strip().removeprefix("(GNU)").strip()
-                return f"GCC {ver}".strip()
+                return f"GCC {_gcc_version(ver)}".strip()
             return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
@@ -252,7 +255,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
             elif "gnu" in low or "mingw" in low or "gcc" in low:
                 # MinGW is GCC for Windows; any other format came from a GCC for its own system.
                 info.family = "mingw" if _is_pe(path) else "gcc"
-                gcc_version = str(v.get("version") or "").removeprefix("GCC:").strip()
+                gcc_version = _gcc_version(str(v.get("version") or ""))
         elif vtype == "linker":
             info.add(f"DIE: linker {_record_text(string) or name}")
             low = name.lower()

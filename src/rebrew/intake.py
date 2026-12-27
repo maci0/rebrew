@@ -201,11 +201,14 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "span; setting up Pascal sources is pending"
         )
     if family in ("mingw", "zig", "gcc"):
+        from rebrew.toolchain_detect import compiler_name
+
         # The hint carries PDB/DIE strings from the binary into a ``/* ... */``
         # comment of a stub rebrew compiles.
-        hint = c_comment_safe(version_hint) if version_hint else "compiler version not identified"
+        compiler = c_comment_safe(compiler_name(family, version_hint))
+        version = "" if version_hint else " (version not identified)"
         return (
-            f"{'GCC' if family == 'gcc' else 'MinGW GCC/Zig'} application code, {hint}. "
+            f"Application code built with {compiler}{version}. "
             "Byte-exact matching needs the author's exact toolchain version; "
             "structural matching may be viable"
         )
@@ -1121,10 +1124,9 @@ def main(
         )
         family = "not identified"
         if result.family and result.family != "unknown":
-            hint = result.version_hint or ""
-            # "MSVC (dynamic CRT)" already names the family.
-            named = hint.lower().startswith(result.family.lower())
-            family = untrusted_text(hint if named else f"{result.family} {hint}".strip())
+            from rebrew.toolchain_detect import compiler_name
+
+            family = untrusted_text(compiler_name(result.family, result.version_hint or ""))
         console.print(f"  detected compiler: {family}")
         console.print(f"  functions: {result.function_count:,}, documented: {result.documented:,}")
         if linked:
