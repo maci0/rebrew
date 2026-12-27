@@ -68,7 +68,7 @@ process; `rebrew coverage export --output snapshots/` writes it as
   functions` or a Ghidra export) and configured DLL exports, joined with the
   source-bound canonical rows (`rebrew-functions.toml`).
 - Canonical size comes from the inventory (catalog beats annotation).
-  `--summary` prints `Function list: N functions, M IAT thunks`.
+  The scan line prints `N annotations, N functions in the inventory`.
 - Output modes, combinable:
   - Default: scan + validate, print the summary table. `catalog` writes no
     coverage export (derived caches under `.rebrew/` may refresh) and leaves

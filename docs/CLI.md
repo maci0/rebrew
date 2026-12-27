@@ -6115,8 +6115,8 @@ library identified, and the code account when the section size is known) are
 `Matched functions, identified libraries, and alignment padding.` `--json`
 `identified_bytes` / `identified_pct` are the `.text` bytes claimed by any
 bound function (stubs and library code included); the terminal prints them
-as `Identified spans`, then `Function list: N functions, M IAT thunks` from the
-one inventory the registry reads. `registry` is the inventory size. The
+as `Identified spans`. The scan line above them counts the annotations and the
+functions of the one inventory the registry reads. `registry` is the inventory size. The
 document `rebrew coverage export --output snapshots/` writes stores the same
 globals: this target's catalog plus annotated globals whose data module is
 visible to the target (the active module and modules no other target owns).

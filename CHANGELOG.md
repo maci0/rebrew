@@ -16,10 +16,16 @@
 - **Changed:** `diff` prints an equal instruction once where the two sides do not fit next to each other, and a different one as a target line and a candidate line. `toolchain list` prints one line per toolchain; `--verbose` adds the compiler, its flag style and object type. `skills show` prints the name and description as text, bold headings and plain code.
 - **Changed:** Reports without a layout of their own (`source register`, `source anchors`, `source review`, `types contracts`, `cfg effective` and others) start each entry with one dash, align its fields, write addresses in hex and stop after 20 entries with a pointer to `--json`.
 - **Changed:** A heading has one blank line above it, unless it opens the output. A preview starts with `Dry run:`.
+- **Changed:** On a terminal, an indented line that wraps continues under its own text, and a path breaks after a slash.
+- **Changed:** `diagnose near --fix-blocker` writes `NEAR_MATCHING: REGISTER (57% of delta); try: ...`. `todo` and `match run --mutation-focus auto` read this form and the older one with dashes.
+- **Changed:** `match batch` says why no candidate has a score: none compiled, or none has half of the target's size.
+- **Changed:** `toolchain list` prints a withdrawn toolchain and its reason below the table, and drops the common `rebrew/` prefix of the images on a terminal. `toolchain detect` prints one field per line.
 - **Fix:** `status` called RELOC a byte match. RELOC means the same instructions with addresses not compared, and the report and dashboard legends say so.
 - **Changed:** Help and messages lost lines that repeated the command, the heading or the result above them.
 - **Fix:** A missing rizin is one warning that names the sources left. It was two log lines with a timestamp and a Python list. On a terminal, library warnings print as `warning: ...`; redirected output keeps the timestamp and logger name.
 - **Fix:** An address that no source file holds, a malformed address and a misspelled toolchain name end with a `hint:` line. A library warning that repeats prints once on a terminal.
+- **Fix:** Toolchain detection names a compiler once: `DIE: GCC (...)` and `GCC (GNU) 13-win32`, where it printed `DIE: compiler Compiler: GCC (...)` and `GCC GCC: (GNU) 13-win32`. The JSON fields `evidence` and `version_hint` carry the same text.
+- **Fix:** The comment and blocker that `intake` writes into a new source have no em dash and no nested brackets. Existing files keep theirs.
 - **Fix:** Errors print `hint:` before the next step, and `~~` in a diff legend or a compiler's underline is no longer taken for a home directory.
 
 ## [6.190.0] - 2026-12-25
