@@ -57,7 +57,9 @@ class TestDiecVersionHint:
 
     def test_gcc_version_names_the_compiler_once(self) -> None:
         dets = [{"values": [{"name": "MinGW", "version": "GCC: (GNU) 13-win32"}]}]
-        assert diec_version_hint(dets) == "GCC (GNU) 13-win32"
+        assert diec_version_hint(dets) == "GCC 13-win32"
+        dets = [{"values": [{"name": "GNU C", "version": "(Ubuntu 13.3.0) 13.3.0"}]}]
+        assert diec_version_hint(dets) == "GCC (Ubuntu 13.3.0) 13.3.0"
         dets = [{"values": [{"name": "MinGW", "version": "13.2.0"}]}]
         assert diec_version_hint(dets) == "GCC 13.2.0"
 
