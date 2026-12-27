@@ -50,7 +50,7 @@ await loadApp([]);
 const el = (id) => document.getElementById(id);
 for (
 	let i = 0;
-	i < 50 && (functionRequests.length < 1 || el("dashboard-error").hidden);
+	i < 50 && (functionRequests.length < 1 || el("error").hidden);
 	i++
 ) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
@@ -66,10 +66,13 @@ assert.doesNotMatch(
 	/module=/,
 	"the unavailable module was not applied",
 );
-assert.match(el("dashboard-error").textContent, /Retry summary/);
+assert.match(
+	el("dashboard-error").textContent,
+	/Could not load the coverage summary/,
+);
 
 failSummary = false;
-await el("retry-summary").onclick();
+await el("retry").onclick();
 assert.equal(
 	el("status").value,
 	"EXACT",

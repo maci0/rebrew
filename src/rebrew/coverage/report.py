@@ -3,23 +3,22 @@
 Generates a self-contained (no external JS/CSS/CDN) static site into an
 output directory with four pages:
 
-- ``index.html``   — summary cards + function table (name, VA, file, status,
-  size, cflags, blocker), sorted by VA.  A closed "Status reference"
-  disclosure under the cards gives one line per status the page names.
-  Large tables split across
+- ``index.html``   — a map with one cell per function, one line of counts and
+  the function table (name, address, bytes, status, file, and CFLAGS and blocker
+  where they say something), sorted by address.  A closed disclosure under the
+  counts gives one line per status the page names.  Large tables split across
   ``index-pN.html`` so the first paint stays within a few hundred rows.
 - ``strings.html`` — printable strings extracted from the binary's data
   sections (via :mod:`rebrew.binary.analysis`) with per-string reference counts;
   likewise paginated when the list is long. A multi-page function or
   strings pager names the address span of its rows.
-- ``imports.html`` — PE import table (dll, API, IAT slot) and detected
+- ``imports.html`` — PE import table (DLL, function, IAT slot) and detected
   ``jmp [IAT]`` import stubs.  Both tables paginate (``imports-pN.html``,
   ``import-stubs.html``) once they pass the same row budget as the index.
-- ``graph.html``   — the function call graph as embedded Mermaid source
-  (from :mod:`rebrew.depgraph`).  The plain-text adjacency list ships as a
-  sibling ``adjacency.txt``.  A Mermaid source over 32 KiB ships as
-  ``callgraph.mmd`` and the HTML page keeps the opening lines, so the
-  document can paint before the rest of the graph is read.
+- ``graph.html``   — the call graph (from :mod:`rebrew.depgraph`) as a table of
+  callers and callees, with its Mermaid source in a disclosure.  The plain-text
+  adjacency list ships as a sibling ``adjacency.txt``.  A Mermaid source over
+  32 KiB ships as ``callgraph.mmd`` alone.
 
 Each output declares its data kinds (:data:`SiteDataKind`) for consumers
 that enforce publication policies. The summary maps every output, including
@@ -40,6 +39,7 @@ Usage:
 """
 
 import re
+from collections import Counter
 from functools import lru_cache
 lazy import hashlib
 lazy import json
@@ -48,6 +48,7 @@ lazy import math
 lazy import unicodedata
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from fractions import Fraction
+lazy from html import unescape as html_unescape
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -62,14 +63,23 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.status_style import (
-    DISPLAY_STATUSES,
+    CELL_SHAPES,
     STATUS_HEX,
-    STATUS_SUMMARIES,
+    STATUS_LEGEND_ORDER,
+    status_cell_css,
     status_legend_rows,
     status_text_css,
 )
-lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
+lazy from rebrew.binary.analysis import (
+    STRING_KIND_NAMES,
+    StringEntry,
+    Xref,
+    iter_strings,
+    string_refs,
+)
 lazy from rebrew.catalog.loaders import (
+    cached_function_by_va,
+    function_size,
     scan_reversed_dir,
     trusted_function_list,
     trusted_function_sizes,
@@ -93,8 +103,6 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status.collect import StatusReport, collect_status
 lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
-
-# Aliased: tests patch this seam to cap the write pool; keep it local.
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -110,13 +118,16 @@ lazy from rebrew.utils import (
     untrusted_ident,
 )
 
+# Aliased: tests patch this seam to cap the write pool; keep it local.
+lazy from rebrew.workspace.status import MATCHED_STATUSES, PENDING_BLOCKERS
+
 # ---------------------------------------------------------------------------
 # Shared HTML skeleton
 # ---------------------------------------------------------------------------
 
 # (href, nav label) for every page of the report site, in nav order.
 _PAGES: list[tuple[str, str]] = [
-    ("index.html", "Index"),
+    ("index.html", "Functions"),
     ("strings.html", "Strings"),
     ("imports.html", "Imports"),
     ("graph.html", "Call graph"),
@@ -144,8 +155,10 @@ def _total_pages(total: int) -> int:
 # Strings-table cells longer than these collapse into a <details> disclosure.
 _STRING_CELL_CHARS = 80
 _REFS_CELL_COUNT = 5
+#: Callers or callees listed in a cell of the call table before the rest folds.
+_CALLS_CELL_COUNT = 6
 # Mermaid past this stays out of graph.html (a few thousand functions is
-# hundreds of KB); the page keeps the opening lines and links the file.
+# hundreds of KB); the page links the file.
 _MERMAID_INLINE_MAX = 32 * 1024
 # Files this command owns inside the output directory (plus .gz / .br / .zst / .deflate sidecars).
 # Anything else in --output is left alone.
@@ -225,84 +238,87 @@ def _scrub_html_context(value: Any) -> Any:
 #: inlined in every page head (721 B raw / 422 B gzip at last measurement).
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 
-#: Selector prefixes only a paged table page can match, dropped from
-#: ``graph.html`` by :func:`_stylesheet`'s ``graph_only`` path (~1.3 KB raw,
-#: ~0.5 KB gzip per load). The graph body renders no table, card, legend,
-#: pager, ``h3``, ``.note`` or ``code`` (its failure placeholder takes the
-#: note stylesheet), so both halves of ``td.mono,code`` drop.
-_TABLE_CSS_PREFIXES: tuple[str, ...] = (
+#: Selector prefixes by the part of a page they style. A variant drops the
+#: parts its body does not have (:func:`_stylesheet`).
+_SUMMARY_CSS: tuple[str, ...] = (".map", ".c-", ".counts")
+_LEGEND_CSS: tuple[str, ...] = (".legend",)
+_STATUS_CSS: tuple[str, ...] = (".s-", ".st", "td.st", "th.st", ".rows .st")
+_NOTE_CSS: tuple[str, ...] = (".note",)
+_NAME_CSS: tuple[str, ...] = ("td.name", "td.long", "th.name")
+_FUNCTION_CSS: tuple[str, ...] = ("td.blocker", "th.file", ".functions")
+_FOLD_CSS: tuple[str, ...] = ("td details", "td summary", ".more")
+_STRINGS_CSS: tuple[str, ...] = (".strings",)
+_IMPORTS_CSS: tuple[str, ...] = (".pair",)
+_GRAPH_CSS: tuple[str, ...] = (".calls", ".callers", ".aside", ".source", ".graph")
+_PAGER_CSS: tuple[str, ...] = (".pager",)
+_TABLE_CSS: tuple[str, ...] = (
     ".table-scroll",
     "table",
-    "th,td",
     "th",
-    "tbody",
-    "caption",
-    "tr:last-child",
     "td",
-    ".pager",
+    "tr",
+    "tbody",
+    ".rows",
     ".visually-hidden",
 )
 
-_TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
-    ".cards",
-    ".card",
-    *_TABLE_CSS_PREFIXES,
-    "code",
-    ".note",
-    ".legend",
-    ".s-",
-    ".st",
-)
-
-#: Selector prefixes strings/imports tables never match: cards, status legend,
-#: status marks (429 gzip B; full 1733 vs plain-table 1304 gzip) and the
-#: index-only ``td.file`` / ``td.blocker`` (19 gzip B). Dropped comma-aware by
-#: :func:`_stylesheet`'s ``plain_table`` path; index pages keep them.
-_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (
-    ".cards",
-    ".card",
-    ".legend",
-    ".s-",
-    ".st",
-    "h3",
-    "td.file",
-    "td.blocker",
-)
-
-#: Selector prefixes a heading-plus-note page never matches (810 gzip B;
-#: note-only 923 vs full 1733 gzip). A note page with a stub table
-#: (``extra``) takes the plain-table variant instead.
-_NOTE_DROP_PREFIXES: tuple[str, ...] = (*_PLAIN_TABLE_DROP_PREFIXES, *_TABLE_CSS_PREFIXES)
-
-#: Selector prefixes only the strings table matches: its cells collapse
-#: into ``<details>`` disclosures (``string_rows.html.j2``), so every other
-#: variant drops the disclosure rules (145 raw B; gzip 1730 -> 1709 full,
-#: 1266 -> 1224 plain). The legend's own ``<details>`` is never inside a
-#: ``td``, so ``td details`` / ``td summary`` match nothing on index,
-#: imports, or stub pages.
-_STRINGS_ONLY_CSS_PREFIXES: tuple[str, ...] = ("td details", "td summary")
-
-#: Selector prefixes index pages 2+ never match: cards (99 gzip B), the
-#: over-account and empty ``.note`` paragraphs and the NE-cards ``h3``
-#: (256 raw B more) ride page 1 only (``index_body.html.j2``). Legend and
-#: status marks stay.
-_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (
-    ".cards",
-    ".card",
-    ".note",
-    "h3",
-    *_STRINGS_ONLY_CSS_PREFIXES,
-)
-
-#: Extra drops for imports/stub pages (``_paginate_rows``): the disclosure
-#: rules above, plus the ``code`` alternative of ``td.mono,code`` (import
-#: and stub rows render no ``<code>``). The imports page keeps ``h3``: its
-#: inline stub section sits under the page ``h2``.
-_IMPORTS_DROP_PREFIXES: tuple[str, ...] = (*_STRINGS_ONLY_CSS_PREFIXES, "code")
-_IMPORTS_TABLE_DROP_PREFIXES: tuple[str, ...] = (
-    tuple(prefix for prefix in _PLAIN_TABLE_DROP_PREFIXES if prefix != "h3")
-    + _IMPORTS_DROP_PREFIXES
-)
+#: What each stylesheet variant drops. ``index`` is the first page of the
+#: function table and ``continuation`` the ones after it; a note page has a
+#: heading and one note, or a note and a stub table (``imports``).
+_VARIANT_DROPS: dict[str, tuple[str, ...]] = {
+    "index": (*_FOLD_CSS, *_STRINGS_CSS, *_IMPORTS_CSS, *_GRAPH_CSS),
+    "continuation": (
+        *_SUMMARY_CSS,
+        *_NOTE_CSS,
+        *_FOLD_CSS,
+        *_STRINGS_CSS,
+        *_IMPORTS_CSS,
+        *_GRAPH_CSS,
+    ),
+    "strings": (
+        *_SUMMARY_CSS,
+        *_LEGEND_CSS,
+        *_STATUS_CSS,
+        *_NAME_CSS,
+        *_FUNCTION_CSS,
+        *_IMPORTS_CSS,
+        *_GRAPH_CSS,
+    ),
+    "imports": (
+        *_SUMMARY_CSS,
+        *_LEGEND_CSS,
+        *_STATUS_CSS,
+        *_NAME_CSS,
+        *_FUNCTION_CSS,
+        *_FOLD_CSS,
+        *_STRINGS_CSS,
+        *_GRAPH_CSS,
+        ".rows",
+        "code",
+    ),
+    "note": (
+        *_SUMMARY_CSS,
+        *_LEGEND_CSS,
+        *_STATUS_CSS,
+        *_NAME_CSS,
+        *_FUNCTION_CSS,
+        *_FOLD_CSS,
+        *_STRINGS_CSS,
+        *_IMPORTS_CSS,
+        *_GRAPH_CSS,
+        *_PAGER_CSS,
+        *_TABLE_CSS,
+    ),
+    "graph": (
+        *_SUMMARY_CSS,
+        *_LEGEND_CSS,
+        *_NOTE_CSS,
+        *_STRINGS_CSS,
+        *_IMPORTS_CSS,
+        *_PAGER_CSS,
+        *_FUNCTION_CSS,
+    ),
+}
 
 #: Selector fragments only ``graph.html`` matches (364 B raw, 42 B gzip /
 #: 41 B zstd at last measurement), dropped elsewhere by :func:`_reduce_css`.
@@ -318,13 +334,20 @@ _GRAPH_ONLY_CSS_MARKERS: tuple[str, ...] = (".mermaid-scroll", "pre.mermaid")
 def _drop_prefix_rules(css: str, prefixes: tuple[str, ...]) -> str:
     """Drop rules whose selector starts with a dropped prefix, comma-aware.
 
+    A prefix ends at a whole name (``.st`` leaves ``.strings`` alone) unless it
+    ends in a hyphen itself.
+
     A comma list keeps its surviving alternatives (``td.mono,code`` keeps
     ``code`` when ``td.`` drops), and a rule with none left drops whole.
     Works on the squeezed stylesheet like :func:`_reduce_rules`.
     """
 
+    dropped = re.compile(
+        "|".join(re.escape(p) + ("" if p.endswith("-") else r"(?![\w-])") for p in prefixes)
+    )
+
     def _keep(selector: str) -> str | None:
-        kept = [part for part in selector.split(",") if not part.startswith(prefixes)]
+        kept = [part for part in selector.split(",") if not dropped.match(part)]
         return ",".join(kept) if kept else None
 
     return _reduce_rules(css, _keep)
@@ -357,7 +380,7 @@ def _css_selectors(css: str) -> set[str]:
             # Unbalanced tail (like _reduce_rules' truncated rule): stop
             # rather than index past the end looking for a close brace.
             return selectors
-        if header.startswith("@media"):
+        if header.startswith(("@media", "@supports")):
             selectors |= _css_selectors(css[open_at + 1 : close_at - 1])
         elif header:
             selectors.update(part.strip() for part in header.split(",") if part.strip())
@@ -400,6 +423,7 @@ def _squeezed_stylesheet() -> str:
         _render_template(
             "report.css.j2",
             favicon_version=_favicon_version(),
+            status_cell_css=status_cell_css(),
             status_text_css=status_text_css(),
             status_forced="  .st",
         )
@@ -409,52 +433,21 @@ def _squeezed_stylesheet() -> str:
 
 
 @lru_cache(maxsize=16)
-def _stylesheet(
-    *,
-    graph_only: bool = False,
-    plain_table: bool = False,
-    note_only: bool = False,
-    continuation: bool = False,
-    imports_only: bool = False,
-) -> str:
+def _stylesheet(variant: str = "index") -> str:
     """The inlined report stylesheet with comments and line breaks stripped.
 
     The template keeps its comments for editors; the copy in every page head
     drops them, like ``dashboard_assets.script_for_wire`` for JS. Lines join
-    on one space so descendant combinators keep their whitespace.
-
-    ``plain_table`` drops the card/legend/status rules no strings or
-    imports table matches; ``imports_only`` additionally drops the
-    strings-only disclosure rules and the ``code`` alternative no
-    imports/stub row matches; ``note_only`` additionally drops the table
-    and pager rules a heading-plus-note page matches none of.
+    on one space so descendant combinators keep their whitespace. *variant*
+    names the page kind in :data:`_VARIANT_DROPS`.
     """
-    squeezed = _squeezed_stylesheet()
-    if note_only or plain_table or continuation or imports_only:
-        reduced = _reduce_css(squeezed)
-        prefixes = (
-            _NOTE_DROP_PREFIXES
-            if note_only
-            else _IMPORTS_TABLE_DROP_PREFIXES
-            if imports_only
-            else _PLAIN_TABLE_DROP_PREFIXES
-            if plain_table
-            else _INDEX_CONTINUATION_DROP_PREFIXES
-        )
-        variant = _drop_prefix_rules(reduced, prefixes)
-        _require_stylesheet_covers(reduced, variant, prefixes)
-        return variant
-    if not graph_only:
-        reduced = _reduce_css(squeezed)
-        variant = _drop_prefix_rules(reduced, _STRINGS_ONLY_CSS_PREFIXES)
-        _require_stylesheet_covers(reduced, variant, _STRINGS_ONLY_CSS_PREFIXES)
-        return variant
-    # graph.html: drop table/card/legend/pager rules. A media block keeps its
-    # surviving inner rules and drops when none survive (reduced-motion has
-    # no table rule and always survives).
-    variant = _drop_prefix_rules(squeezed, _TABLE_ONLY_CSS_PREFIXES)
-    _require_stylesheet_covers(squeezed, variant, _TABLE_ONLY_CSS_PREFIXES)
-    return variant
+    dropped = _VARIANT_DROPS[variant]
+    source = _squeezed_stylesheet()
+    if variant != "graph":
+        source = _reduce_css(source)
+    css = _drop_prefix_rules(source, dropped)
+    _require_stylesheet_covers(source, css, dropped)
+    return css
 
 
 def _reduce_css(css: str) -> str:
@@ -480,7 +473,7 @@ def _reduce_rules(css: str, keep: Callable[[str], str | None]) -> str:
 
     ``keep`` maps a selector to the one to serve, or ``None`` to drop the
     rule. Expects the squeezed stylesheet (``selector{body}``, nesting only in
-    ``@media``); a media block drops when none of its rules survive.
+    ``@media`` and ``@supports``); such a block drops when none of its rules survive.
     """
     out: list[str] = []
     i = 0
@@ -489,7 +482,7 @@ def _reduce_rules(css: str, keep: Callable[[str], str | None]) -> str:
         if brace < 0:
             break
         selector = css[i:brace]
-        if selector.startswith("@media"):
+        if selector.startswith(("@media", "@supports")):
             # Find the matching close brace, counting nested rules.
             depth = 1
             j = brace + 1
@@ -530,11 +523,55 @@ def _paged_href(stem: str, page: int) -> str:
 
 def _count_phrase(count: int, singular: str, plural: str) -> str:
     """``"1 function"`` / ``"12 functions"`` for a one-line table intro."""
-    return f"{count} {singular if count == 1 else plural}"
+    return f"{count:,} {singular if count == 1 else plural}"
+
+
+def _percent(part: int, percent: float) -> str:
+    """*percent* as text; the share of a *part* that is there is never written as 0.0%."""
+    return "<0.1%" if part and percent < 0.1 else f"{percent}%"
+
+
+def _share(part: int, whole: int, percent: float) -> str:
+    """``"34 of 67 (50.7%)"``."""
+    return f"{part:,} of {whole:,} ({_percent(part, percent)})"
+
+
+#: A place where a long name or path may break: after a separator, or before a word with a
+#: capital. A leading ``_``, ``@4`` and a last ``W`` stay with the word beside them.
+_BREAK_RE = re.compile(
+    r"(?<=.[_/\\:$])(?=[^_/\\:@$])|(?<=@)(?=[^_/\\:@$\d])|(?<=[a-z0-9])(?=[A-Z]\w)"
+)
+#: Names up to this length stay on one line in every layout.
+_WHOLE_NAME_CHARS = 24
+#: Names up to this length stay on one line on a wide screen; the name column grows with them.
+_ONE_LINE_NAME_CHARS = 44
+#: A name past this may break in a list of calls: its column on paper is about this wide.
+_WHOLE_CALL_CHARS = 20
+#: CFLAGS up to this length stay on one line of their column.
+_WHOLE_FLAGS_CHARS = 40
+#: ``_WHOLE_NAME_CHARS`` characters in a row without a separator; an HTML entity is one.
+_LONG_RUN_RE = re.compile(rf"(?:&#?\w+;|[^&<>]){{{_WHOLE_NAME_CHARS}}}(?=[^<>])")
+
+
+def _breakable(escaped: str, whole: int = _WHOLE_NAME_CHARS) -> str:
+    """*escaped* HTML text with ``<wbr>`` between the words of a name over *whole* characters.
+
+    A run without a word end gets one every ``_WHOLE_NAME_CHARS`` characters,
+    so a mangled name cannot push the table past the page.
+    """
+    if len(escaped) <= whole:
+        return escaped
+    return "<wbr>".join(_LONG_RUN_RE.sub(r"\g<0><wbr>", word) for word in _BREAK_RE.split(escaped))
+
+
+def _name_cell(escaped: str) -> str:
+    """The name cell of a function row; ``long`` marks a name that may break at any width."""
+    kind = "name long" if len(html_unescape(escaped)) > _ONE_LINE_NAME_CHARS else "name"
+    return f"<td class='{kind}'>{_breakable(escaped)}</td>"
 
 
 def _page_va_span(vas: list[int]) -> str:
-    """``0xlo`` or ``0xlo–0xhi`` for the addresses on one report page."""
+    """``0xlo`` or ``0xlo to 0xhi`` for the addresses on one report page."""
     if not vas:
         return ""
     lo = min(vas)
@@ -542,7 +579,7 @@ def _page_va_span(vas: list[int]) -> str:
     start = f"0x{lo:08x}"
     if lo == hi:
         return start
-    return start + "\u2013" + f"0x{hi:08x}"
+    return f"{start} to 0x{hi:08x}"
 
 
 def _escape_html(value: str, cache: dict[str, str] | None = None) -> str:
@@ -582,7 +619,7 @@ def _pager_nav(
 ) -> str:
     """No-JS first/prev/next/last pager for multi-page report tables.
 
-    *span* is this page's address range (``0x10001000–0x10003f70``) for
+    *span* is this page's address range (``0x10001000 to 0x10003f70``) for
     finding an address. Numbered links reach nearby pages; First and Last
     reach the ends.
 
@@ -595,12 +632,12 @@ def _pager_nav(
     stem_esc = _escape_html(stem)
     noun_esc = _escape_html(noun)
     label_esc = _escape_html(label)
-    span_part = f" ({_escape_html(span)})" if span else ""
+    span_part = f", <span>{_escape_html(span)}</span>" if span else ""
     parts: list[str] = []
 
-    def _link(target_page: int, aria: str, text: str) -> str:
+    def _link(target_page: int, aria: str, text: str, cls: str = "") -> str:
         href = f"{stem_esc}.html" if target_page <= 1 else f"{stem_esc}-p{target_page}.html"
-        return f"<a href='{href}' aria-label='{aria}'>{text}</a>"
+        return f"<a{cls} href='{href}' aria-label='{aria}'>{text}</a>"
 
     if page > 2:
         parts.append(_link(1, f"First page of {noun_esc}", "First"))
@@ -608,7 +645,7 @@ def _pager_nav(
         parts.append(_link(page - 1, f"Previous page of {noun_esc}", "Previous"))
     # Two pages either side (wider wraps to a second nav row). First/Last
     # already link the ends, so those numbers are not repeated. An ellipsis
-    # marks each skipped run, so "Previous · 3" on page 5 of 10 does not
+    # marks each skipped run, so "Previous 3" on page 5 of 10 does not
     # read as consecutive.
     win_start = max(1, page - 2)
     win_end = min(total_pages, page + 2)
@@ -623,7 +660,12 @@ def _pager_nav(
             )
         else:
             parts.append(
-                _link(number, f"Page {number} of {total_pages} of {noun_esc}", str(number))
+                _link(
+                    number,
+                    f"Page {number} of {total_pages} of {noun_esc}",
+                    str(number),
+                    " class='number'",
+                )
             )
     if win_end < total_pages - 1:
         parts.append("<span class='gap'><span class='visually-hidden'>more pages, </span>…</span>")
@@ -634,8 +676,8 @@ def _pager_nav(
     cls = "pager pager-end" if bottom else "pager"
     return _ScrubbedStr(
         f"<div class='{cls}' aria-label='{label_esc}' role='group'>"
-        f"Showing {start}–{end} of {total_rows} {noun_esc}{span_part}. "
-        f"{' · '.join(parts)}</div>"
+        f"<p>{start:,} to {end:,} of {total_rows:,} {noun_esc}{span_part}</p>"
+        f"{''.join(parts)}</div>"
     )
 
 
@@ -723,58 +765,181 @@ def _prune_stale_report_files(out: Path, written: set[str]) -> None:
             continue
 
 
-def _cards(pairs: list[tuple[str, str]]) -> str:
-    """Render (label, value) summary cards as a description list."""
-    return _render_template("cards.html.j2", pairs=pairs)
+def _status_class(status: str) -> str:
+    """Classes of a status word beside its cell: text color, cell color, cell shape."""
+    if status not in _STATUS_CLASSES:
+        return "st"
+    shape = CELL_SHAPES.get(status, "")
+    return f"{_STATUS_CLASSES[status]} c-{status}{' ' + shape if shape else ''}"
 
 
-def _data_table(caption: str, headers: list[str], rows_html: str) -> str:
-    """Build a captioned data table with column scopes and a scroll region."""
+def _counts(states: Mapping[str, int], facts: Sequence[tuple[str, str]], *, flags: str = "") -> str:
+    """Two lines of counts: each state that occurs with its cell, and *facts*.
+
+    *flags* is the CFLAGS value every function of the index was built with.
+    """
+    ordered = [status for status in STATUS_LEGEND_ORDER if states.get(status)]
+    ordered += sorted(status for status, n in states.items() if n and status not in ordered)
+    return _render_template(
+        "counts.html.j2",
+        states=[(status, _status_class(status), f"{states[status]:,}") for status in ordered],
+        facts=facts,
+        flags=flags,
+    )
+
+
+#: ``(columns, gap)`` of the function map, largest cell first, the gap in cells.
+#: The next one is tried when the map would stand taller than ``_MAP_HEIGHT``.
+#: The page is 1392px wide at 1440px, and 358px on a phone.
+_MAP_GRIDS: dict[str, tuple[int, tuple[tuple[int, float], ...]]] = {
+    "wide": (1392, ((48, 0.1), (64, 0.12), (88, 0.13), (116, 0.17), (174, 0.2), (232, 0.25))),
+    "narrow": (
+        358,
+        ((16, 0.12), (22, 0.13), (32, 0.18), (44, 0.2), (60, 0.25), (90, 0.25), (120, 0.3)),
+    ),
+}
+_MAP_HEIGHT = 140
+#: Below this many pixels per cell a shape inside the cell is lost.
+_MAP_SHAPE_PITCH = 8
+
+
+def _map_svg(states: Sequence[str], kind: str) -> str:
+    """One drawing of the function map: a dashed line per run of one state.
+
+    A cell is a dash, so a run of any length costs one path command, and the
+    drawing scales with the page without a script.
+    """
+    width, grids = _MAP_GRIDS[kind]
+    columns, gap = next(
+        (grid for grid in grids if -(-len(states) // grid[0]) * width <= _MAP_HEIGHT * grid[0]),
+        grids[-1],
+    )
+    side = 1 - gap
+    runs: dict[str, list[tuple[int, int, int]]] = {}
+    for start in range(0, len(states), columns):
+        row = states[start : start + columns]
+        at = 0
+        while at < len(row):
+            end = at
+            while end < len(row) and row[end] == row[at]:
+                end += 1
+            runs.setdefault(row[at], []).append((at, start // columns, end - at))
+            at = end
+
+    def _path(cls: str, items: list[tuple[int, int, int]], inset: float) -> str:
+        dash = side - 2 * inset
+        drawn = "".join(
+            f"M{x + inset:.3g} {y + side / 2:.4g}h{n - gap - 2 * inset:.4g}" for x, y, n in items
+        )
+        return (
+            f"<path class='{cls}' stroke-width='{dash:.3g}' "
+            f"stroke-dasharray='{dash:.3g} {1 - dash:.3g}' d='{drawn}'/>"
+        )
+
+    parts: list[str] = []
+    shaped = width / columns >= _MAP_SHAPE_PITCH
+    for status in sorted(runs):
+        cls = f"c-{status}" if status in _STATUS_CLASSES else "c-UNKNOWN"
+        shape = CELL_SHAPES.get(status, "") if shaped else ""
+        parts.append(_path(cls, runs[status], side * 0.3 if shape == "dot" else 0))
+        if shape == "ring":
+            parts.append(_path("hole", runs[status], side * 0.25))
+        elif shape == "bars":
+            drawn = "".join(f"M{x} {y + side / 2:.4g}h{n}" for x, y, n in runs[status])
+            parts.append(f"<path class='hole' stroke-width='{side * 0.28:.3g}' d='{drawn}'/>")
+    rows = -(-len(states) // columns)
+    return (
+        f"<svg class='{kind}' viewBox='0 0 {columns - gap:.4g} {rows - gap:.4g}' "
+        f"aria-hidden='true' focusable='false'>{''.join(parts)}</svg>"
+    )
+
+
+def _function_map(states: Sequence[str]) -> str:
+    """The map of *states* in address order; the counts under it are its key."""
+    return _ScrubbedStr(
+        "<div class='map' role='img' aria-label='Function map in address order, "
+        "1 cell per function. The counts follow.'>"
+        f"{_map_svg(states, 'wide')}{_map_svg(states, 'narrow')}</div>"
+    )
+
+
+#: A column head: its label, or the label and the classes of the column.
+type _Head = str | tuple[str, str]
+
+
+def _data_table(caption: str, headers: Sequence[_Head], rows_html: str, kind: str = "") -> str:
+    """Build a captioned data table with column scopes and a scroll region.
+
+    *kind* names the table for the rules that stack its rows on a phone.
+    """
     cap = _escape_html(caption)
-    ths = "".join(f"<th scope='col'>{_escape_html(h)}</th>" for h in headers)
+    ths = "".join(
+        f"<th scope='col'>{_escape_html(head)}</th>"
+        if isinstance(head, str)
+        else f"<th scope='col' class='{head[1]}'>{_escape_html(head[0])}</th>"
+        for head in headers
+    )
+    cls = f" class='rows {kind}'" if kind else ""
     return _ScrubbedStr(
         f"<div class='table-scroll' tabindex='0' role='region' aria-label='{cap}'>"
-        f"<table><caption class='visually-hidden'>{cap}</caption>"
+        f"<table{cls}><caption class='visually-hidden'>{cap}</caption>"
         f"<thead><tr>{ths}</tr></thead><tbody>{rows_html}</tbody></table></div>"
     )
 
 
-def _no_functions_note(reversed_dir: Path | None) -> Markup:
+def _lead(heading: str, note: str | Markup = "") -> str:
+    """The page heading, and one short line at the other end of its row."""
+    text = str(note) if isinstance(note, Markup) else _escape_html(note)
+    aside = f"<p>{text}</p>" if text else ""
+    return _ScrubbedStr(f"<div class='lead'><h2>{_escape_html(heading)}</h2>{aside}</div>")
+
+
+def _no_functions_note(reversed_dir: Path | None, root: Path | None = None) -> Markup:
     """Why the index and the call graph are empty, naming the directory read.
 
     The path actually read tells an empty directory from the wrong one; the
-    config key name alone does not.
+    config key name alone does not. It is written from the project *root*: a
+    published report does not name the directories above it.
     """
     if reversed_dir is None:
         return Markup(
-            "No reversed functions found. Set <code>reversed_dir</code> in "
-            "rebrew-project.toml, run <code>rebrew test</code> or "
-            "<code>rebrew verify</code> to record verdicts, then regenerate "
-            "this report with <code>rebrew coverage report</code>."
+            "No functions recorded for this target yet. Set <code>reversed_dir</code> in "
+            "rebrew-project.toml, register sources with <code>rebrew source register</code>, "
+            "run <code>rebrew verify</code>, then regenerate this report with "
+            "<code>rebrew coverage report</code>."
         )
     return Markup(
-        "No reversed functions found. Add annotated sources under "
-        "<code>{}</code>, run <code>rebrew test</code> or <code>rebrew verify</code> "
-        "to record verdicts, then regenerate this report with "
-        "<code>rebrew coverage report</code>."
-    ).format(html_safe_text(str(reversed_dir)))
+        "No functions recorded under <code>{}</code> yet. Register sources with "
+        "<code>rebrew source register</code>, run <code>rebrew verify</code>, then "
+        "regenerate this report with <code>rebrew coverage report</code>."
+    ).format(
+        html_safe_text(
+            str(reversed_dir) if root is None else rel_display_path(Path(reversed_dir), root)
+        )
+    )
 
 
-def _status_legend(statuses: set[str]) -> str:
-    """A disclosure naming every status the page shows, one line each.
+#: The shares a page prints, in the words of the dashboard.
+_SHARE_MEANINGS = (
+    (
+        "Matched code",
+        "Bytes of .text in matched functions and identified libraries, without alignment fill.",
+    ),
+)
 
-    Cards and table print bare tokens, and a static page cannot link to the
+
+def _status_legend(statuses: set[str], shares: Sequence[tuple[str, str]] = ()) -> str:
+    """A disclosure with one line per status the page shows, then one per share.
+
+    Key and table print bare tokens, and a static page cannot link to the
     generating machine's ``docs/MATCH_TYPES.md``. Closed by default so it
     does not push a long table off screen.
     """
-    rows = status_legend_rows(statuses)
-    if not rows:
-        return ""
-    # Rows without STATUS print the classifier's UNKNOWN, which needs a line.
-    if "UNKNOWN" in statuses and all(status != "UNKNOWN" for status, _ in rows):
-        rows = [*rows, ("UNKNOWN", STATUS_SUMMARIES["UNKNOWN"])]
-    styled_rows = [(status, _STATUS_CLASSES.get(status, "st"), meaning) for status, meaning in rows]
-    return _render_template("status_legend.html.j2", rows=styled_rows)
+    rows = [
+        (status, _STATUS_CLASSES.get(status, "st"), meaning)
+        for status, meaning in status_legend_rows(statuses)
+    ]
+    return _render_template("status_legend.html.j2", rows=rows, shares=shares) if rows else ""
 
 
 @lru_cache(maxsize=1)
@@ -788,17 +953,42 @@ def _favicon_version() -> str:
     return hashlib.sha256(FAVICON_SVG.encode("utf-8")).hexdigest()[:16]
 
 
-@lru_cache(maxsize=32)
-def _page_chrome(target_esc: str, active: str, css: str) -> tuple[str, str, str]:
-    """Pre-built ``base.html.j2`` skeleton split around ``title`` and ``body``.
+def _css_string(value: str) -> str:
+    """*value* as a quoted CSS string that is inert inside ``<style>``."""
+    return (
+        '"'
+        + "".join(
+            char if char.isascii() and (char.isalnum() or char in " ._-") else f"\\{ord(char):x} "
+            for char in html_safe_text(value)
+        )
+        + '"'
+    )
 
-    Inter-tag line breaks are already stripped, so paginated pages share the
-    exact same head/nav/footer strings without re-running Jinja2 or regexes.
+
+def _print_margins(target: str, landscape: bool) -> str:
+    """The foot of each printed page: the target's name and the page number."""
+    font = f"{TOKENS['size-caption']} {TOKENS['sans']}"
+    ink = TOKENS["muted"]
+    return squeeze_css(
+        f"@page {{ {'size: landscape; ' if landscape else ''}margin: 14mm 14mm 18mm; "
+        f"@bottom-left {{ content: {_css_string(target + ', Rebrew report')}; font: {font}; color: {ink}; }} "
+        f'@bottom-right {{ content: "Page " counter(page) " of " counter(pages); font: {font}; color: {ink}; }} }}'
+    )
+
+
+@lru_cache(maxsize=32)
+def _page_chrome(
+    target: str, active: str, css: str, landscape: bool = False
+) -> tuple[str, str, str]:
+    """The page skeleton split around ``title`` and ``body``.
+
+    Paginated pages share the same head, nav and footer strings.
     """
+    target_esc = _escape_html(target)
     nav = "".join(
-        f"<a href='{href}' class='active' aria-current='page'>{label}</a>"
+        f"<a href='{href}' data-label='{label}' class='active' aria-current='page'>{label}</a>"
         if href == active
-        else f"<a href='{href}'>{label}</a>"
+        else f"<a href='{href}' data-label='{label}'>{label}</a>"
         for href, label in _PAGES
     )
     prefix = (
@@ -806,16 +996,17 @@ def _page_chrome(target_esc: str, active: str, css: str) -> tuple[str, str, str]
         "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
         "style-src 'unsafe-inline'; img-src 'self' file:; frame-ancestors 'none'; "
         "form-action 'none'; base-uri 'none';\">"
-        "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
-        f"<meta name='theme-color' content='{TOKENS['ink']}'>"
-        f"<meta name='description' content='{target_esc} - Rebrew report: function verdicts.'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        "<meta name='color-scheme' content='light dark'>"
+        f"<meta name='theme-color' content='{TOKENS['band']}'>"
+        f"<meta name='description' content='Rebrew report of {target_esc}: a byte-match verdict per function.'>"
         f"<link rel='icon' href='favicon.svg?v={_favicon_version()}' type='image/svg+xml' sizes='any' fetchpriority='low'>"
         "<title>"
     )
     mid = (
-        f" - {target_esc}</title><style>{css}</style></head>"
+        f" | {target_esc}</title><style>{css}{_print_margins(target, landscape)}</style></head>"
         f"<body><a class='skip-link' href='#main'>Skip to content</a>"
-        f"<header><h1>{target_esc} - Rebrew report</h1>"
+        f"<header><h1>{target_esc} <span>Rebrew report</span></h1>"
         f"<nav aria-label='Report pages'>{nav}</nav></header>"
         "<main id='main' tabindex='-1'>"
     )
@@ -829,29 +1020,16 @@ def _page(
     active: str,
     body: str,
     *,
-    graph: bool = False,
-    plain_table: bool = False,
-    note_only: bool = False,
-    continuation: bool = False,
-    imports_only: bool = False,
+    variant: str = "index",
+    landscape: bool = False,
 ) -> str:
     """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
 
-    Stylesheet variants drop rules the body cannot match: ``graph``
-    (``graph.html``: table, card, legend, pager), ``plain_table``
-    (strings: card/legend/status), ``imports_only`` (imports/stubs: those
-    plus the strings-only disclosures), ``note_only`` (heading plus note:
-    those plus table and pager), ``continuation`` (index pages 2+: page-1-only
-    card rules).
+    *variant* names the page kind, which picks the stylesheet
+    (:data:`_VARIANT_DROPS`). *landscape* turns the paper for a table too wide
+    for an upright sheet.
     """
-    css = _stylesheet(
-        graph_only=graph,
-        plain_table=plain_table,
-        note_only=note_only,
-        continuation=continuation,
-        imports_only=imports_only,
-    )
-    prefix, mid, suffix = _page_chrome(_escape_html(target), active, css)
+    prefix, mid, suffix = _page_chrome(target, active, _stylesheet(variant), landscape)
     title_esc = _escape_html(title)
     # Drop inter-tag line breaks (whitespace between ``>`` and ``<`` only,
     # never text) from every served page and sidecar; templates stay readable.
@@ -939,13 +1117,31 @@ def _trusted_row(
     ann: SourceBinding,
     sizes: dict[int, int],
     status_by_va: Mapping[int, str] | None = None,
+    *,
+    default: str = "STUB",
 ) -> tuple[str, int]:
+    """``(status, size)`` of one row; *default* is the status of a row without a verdict.
+
+    A function with a source defaults to STUB like ``rebrew status``.
+    """
     if trusted is None:
-        return ann.status or "UNKNOWN", ann.size
+        status = ann.status or default
+        return status, function_size(
+            ann.size,
+            sizes.get(ann.va, 0),
+            matched=status in MATCHED_STATUSES,
+            library=ann.kind == "LIBRARY",
+        )
     if status_by_va is not None:
         return status_by_va.get(ann.va, "UNKNOWN"), sizes[ann.va]
     verdict = trusted.verdict(cfg.root, path, ann.va)
     return (verdict.status if verdict else "UNKNOWN"), sizes[ann.va]
+
+
+def _blocker_text(blocker: object) -> str:
+    """The blocker as the table shows it: intake's "nobody started yet" is what STUB says."""
+    text = str(blocker or "")
+    return "" if text in PENDING_BLOCKERS else text
 
 
 def _collect_functions(
@@ -982,6 +1178,8 @@ def _collect_functions(
             inventory,
         )
         sizes = trusted_function_sizes(inventory)
+    else:
+        sizes = {va: row["size"] for va, row in cached_function_by_va(cfg).items()}
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
     if function_entries is not None:
@@ -1084,7 +1282,7 @@ def _collect_functions(
                     "cflags": ann.cflags,
                     "module": ann.module,
                     "file": rel_file,
-                    "blocker": str(md.get("blocker", "")),
+                    "blocker": _blocker_text(md.get("blocker")),
                 }
             )
     # library_*.h entries (rebrew library identify / crt-match --fix-source)
@@ -1097,9 +1295,14 @@ def _collect_functions(
                     continue
                 if trusted is not None and ann.va not in sizes:
                     continue
-                status, size = _trusted_row(trusted, cfg, header, ann, sizes, status_by_va)
+                status, size = _trusted_row(
+                    trusted, cfg, header, ann, sizes, status_by_va, default="UNKNOWN"
+                )
                 functions.append(
                     {
+                        # A header entry without a verdict names an address; it is not a function
+                        # of the count.
+                        "name_only": status == "UNKNOWN",
                         "name": ann.symbol or ann.name or f"func_{ann.va:08x}",
                         "va": ann.va,
                         "status": status,
@@ -1108,10 +1311,8 @@ def _collect_functions(
                         "module": ann.module,
                         "file": header_rel,
                         # rebrew-functions.toml is authoritative; the binding holds a loaded copy.
-                        "blocker": str(
-                            entries.get((ann.module, ann.va), {}).get("blocker")
-                            or ann.blocker
-                            or ""
+                        "blocker": _blocker_text(
+                            entries.get((ann.module, ann.va), {}).get("blocker") or ann.blocker
                         ),
                     }
                 )
@@ -1162,9 +1363,18 @@ def _ne_summary(cfg: ProjectConfig, *, binary_info: Any | None = None) -> dict[s
 
 
 def _function_rows_html(
-    functions: list[dict[str, Any]], *, esc_cache: dict[str, str] | None = None
+    functions: list[dict[str, Any]],
+    *,
+    esc_cache: dict[str, str] | None = None,
+    flags: str | None = "mono",
+    blockers: bool = True,
 ) -> str:
-    """Render ``<tr>…</tr>`` rows for a slice of the function index table."""
+    """Render ``<tr>…</tr>`` rows for a slice of the function index table.
+
+    *flags* is the class of the CFLAGS cells, ``None`` for a table without that
+    column, and *blockers* says whether it has the blocker column. A size of 0
+    is one nobody recorded, so its cell stays empty.
+    """
     from markupsafe import escape as html_escape
 
     status_classes = _STATUS_CLASSES
@@ -1200,13 +1410,14 @@ def _function_rows_html(
     status_get = status_classes.get
     return _ScrubbedStr(
         "".join(
-            f"<tr><td class='mono'>{_esc_name(fn['name'])}</td>"
-            f"<td class='mono'>0x{fn['va']:08x}</td>"
-            f"<td class='file'>{_esc(fn['file'])}</td>"
+            f"<tr>{_name_cell(_esc_name(fn['name']))}"
+            f"<td class='va'>0x{fn['va']:08x}</td>"
+            f"<td class='num size'>{format(fn['size'], ',') if fn['size'] else ''}</td>"
             f"<td class='{status_get(fn['status'], 'st')}'>{_esc(fn['status'])}</td>"
-            f"<td class='mono'>{fn['size']}</td>"
-            f"<td class='mono'>{_esc(fn['cflags'])}</td>"
-            f"<td class='blocker'>{_esc(b) if (b := fn['blocker']) else ''}</td></tr>"
+            f"<td class='file'>{_breakable(_esc(fn['file']))}</td>"
+            + (f"<td class='{flags}'>{_esc(fn['cflags'])}</td>" if flags else "")
+            + (f"<td class='blocker'>{_esc(fn['blocker'] or '')}</td>" if blockers else "")
+            + "</tr>"
             for fn in functions
         )
     )
@@ -1218,106 +1429,115 @@ def _render_index(
     functions: list[dict[str, Any]],
     ne: dict[str, Any] | None = None,
     reversed_dir: Path | None = None,
+    root: Path | None = None,
 ) -> list[tuple[str, str]]:
-    """Render index.html (+ ``index-pN.html`` when the table exceeds one page)."""
-    sc = report.status_counts
-    # One percentage: the code-account card's share of a known .text size
-    # (Matched is then a count), else Matched's function share
-    # (the code-account card says the size was not measured).
-    over_text: dict[str, Any] | None = None
-    if report.total_text_bytes > 0:
-        matched_card = f"{report.matched_functions}/{report.total_functions}"
-        # Accounted bytes (matched plus alignment fill) can exceed .text when a
-        # span lies outside it; show "100%+" instead of e.g. 102.4%, with the
-        # byte counts in the note.
-        if report.accounted_text_bytes > report.total_text_bytes:
-            counted = f"{report.matched_bytes} bytes of matched functions and identified libraries"
-            if report.padding_bytes:
-                counted += f" plus {report.padding_bytes} bytes of alignment fill"
-            text_card = "100%+"
-            over_text = {"counted": counted, "total_text_bytes": report.total_text_bytes}
-        else:
-            text_card = f"{report.byte_coverage_pct}%"
+    """Render index.html (+ ``index-pN.html`` when the table exceeds one page).
+
+    The map and its key show the rows of the table, less the library-header
+    names that no count includes; a report without rows has the counts alone.
+    """
+    total = len(functions)
+    cells = [fn["status"] for fn in functions if not fn.get("name_only")]
+    states = Counter(cells) or Counter(report.status_counts)
+    whole = report.total_functions
+    facts: list[tuple[str, str]] = []
+    if report.covered_functions != whole:
+        facts.append(("With source", f"{report.covered_functions:,} of {whole:,}"))
+    if whole:
+        facts.append(("Matched", _share(report.matched_functions, whole, report.matched_pct)))
+    over_text: dict[str, str] | None = None
+    accounted, text = report.accounted_text_bytes, report.total_text_bytes
+    if not text:
+        facts.append(("Matched code", "not measured"))
     else:
-        matched_card = (
-            f"{report.matched_functions}/{report.total_functions}"
-            f" ({report.matched_pct}% of functions)"
+        matched = report.matched_bytes
+        share = "100%+" if matched > text else _percent(matched, floor_pct(matched, text))
+        facts.append(("Matched code", f"{matched:,} of {text:,} bytes ({share})"))
+        rest = (
+            ("alignment fill", report.padding_bytes),
+            ("embedded data", report.embedded_data_matched_bytes),
         )
-        text_card = "n/a"
-    cards: list[tuple[str, str]] = [
-        ("Total functions", str(report.total_functions)),
-        ("With source", f"{report.covered_functions}/{report.total_functions}"),
-        ("Matched", matched_card),
-        ("PROVEN", str(sc.get("PROVEN", 0))),
-        ("NEAR_MATCHING", str(sc.get("NEAR_MATCHING", 0))),
-        ("STUB", str(sc.get("STUB", 0))),
-        ("Code account", text_card),
-    ]
-    standard = set(DISPLAY_STATUSES)
-    cards.extend(
-        (status, str(count)) for status, count in sorted(sc.items()) if status not in standard
+        if named := " and ".join(name for name, count in rest if count):
+            share = "100%+" if accounted > text else _percent(accounted, report.byte_coverage_pct)
+            count = _count_phrase(accounted, "byte", "bytes")
+            facts.append((f"With {named}", f"{count} ({share})"))
+        if accounted > text:
+            # Matched bytes plus alignment fill pass .text when a span lies outside it.
+            counted = f"{matched:,} bytes of matched functions and identified libraries"
+            if report.padding_bytes:
+                counted += f" plus {report.padding_bytes:,} bytes of alignment fill"
+            over_text = {"counted": counted, "text": f"{text:,}"}
+    if names := total - len(cells):
+        facts.append(("Names from library headers", f"{names:,}"))
+
+    # A flag every function was built with is said once; a column nobody filled is left out.
+    used_flags = {str(fn["cflags"] or "") for fn in functions}
+    flags_column = len(used_flags) > 1
+    flags_class = (
+        "mono fit" if max(map(len, used_flags), default=0) <= _WHOLE_FLAGS_CHARS else "mono"
     )
-
-    card_html = _cards(cards)
-    # The legend explains the card tokens; DISPLAY_STATUSES always have cards.
-    shown = set(sc) | set(DISPLAY_STATUSES)
-    # Rows without STATUS print the classifier's UNKNOWN, which needs a line.
-    if any(fn["status"] == "UNKNOWN" for fn in functions):
-        shown.add("UNKNOWN")
-    legend_html = _status_legend(shown)
-    if legend_html and "\n" in legend_html:
-        legend_html = _INTER_TAG_WS_RE.sub("><", legend_html).strip()
-
-    ne_cards_html: str | None = None
-    if ne:
-        ne_cards_html = _cards(
+    blocker_column = any(fn["blocker"] for fn in functions)
+    summary = _counts(states, facts, flags="" if flags_column else "".join(used_flags))
+    legend_html = _status_legend(
+        {fn["status"] for fn in functions} or set(states), _SHARE_MEANINGS if text else ()
+    )
+    ne_html = (
+        _counts(
+            {},
             [
                 ("Format", "16-bit NE"),
-                (
-                    "Segments",
-                    f"{ne['code_segments']} code / {ne['segments'] - ne['code_segments']} data",
-                ),
-                ("Functions", str(ne["functions"])),
-                ("VMTs", str(ne["vmt_tables"])),
-            ]
+                ("Code segments", f"{ne['code_segments']:,}"),
+                ("Data segments", f"{ne['segments'] - ne['code_segments']:,}"),
+                ("Functions in the binary", f"{ne['functions']:,}"),
+                ("Virtual method tables", f"{ne['vmt_tables']:,}"),
+            ],
         )
-
+        if ne
+        else ""
+    )
+    heading = _count_phrase(whole, "function", "functions") if whole or total else "Functions"
     if not functions:
         body = _render_template(
             "index_body.html.j2",
-            heading="Function index",
-            page_num=1,
-            card_html=card_html,
-            legend_html=legend_html,
+            lead=_lead(heading),
+            map="",
+            summary=summary,
+            ne=ne_html,
+            legend=legend_html,
             over_text=over_text,
-            ne_cards_html=ne_cards_html,
-            empty_note=_no_functions_note(reversed_dir),
-            intro="",
-            pager="",
+            empty_note=_no_functions_note(reversed_dir, root),
             table="",
-            pager_end="",
         )
-        return [("index.html", _page("Function index", target, "index.html", body))]
+        return [("index.html", _page("Functions", target, "index.html", body))]
 
-    total = len(functions)
     total_pages = _total_pages(total)
-    # Open with a count like strings/imports; a single-page table has no pager total.
-    intro = _count_phrase(total, "reversed function", "reversed functions")
+    scale = "function" if len(cells) == whole else "row of the table"
     pages: list[tuple[str, str]] = []
     esc_cache: dict[str, str] = {"": ""}
-    index_headers = ["Name", "VA", "File", "Status", "Size", "CFLAGS", "Blocker"]
-    cont_prefix = (
-        f"<h2>Function index (continued)</h2>"
-        f"<p><a href='index.html'>Back to Function index page 1 (summary cards)</a>.</p>"
-        f"{legend_html}<p>{intro}.</p>"
-    )
+    headers: list[_Head] = [
+        ("Name", "name"),
+        ("Address", "va"),
+        ("Bytes", "num"),
+        ("Status", "st"),
+        ("File", "file"),
+    ]
+    if flags_column:
+        headers.append(("CFLAGS", flags_class))
+    if blocker_column:
+        headers.append("Blocker")
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = functions[start : start + _TABLE_PAGE_SIZE]
         table = _data_table(
-            "Reversed functions",
-            index_headers,
-            _function_rows_html(chunk, esc_cache=esc_cache),
+            "Functions",
+            headers,
+            _function_rows_html(
+                chunk,
+                esc_cache=esc_cache,
+                flags=flags_class if flags_column else None,
+                blockers=blocker_column,
+            ),
+            kind="functions",
         )
         vas: list[int] = []
         for fn in chunk:
@@ -1328,29 +1548,32 @@ def _render_index(
                 vas.append(parsed_va)
         span = _page_va_span(vas)
         pager, pager_end = _pager_pair("index", page_num, total_pages, total, "functions", span)
+        title = "Functions" if page_num == 1 else f"Functions, page {page_num} of {total_pages}"
         if page_num == 1:
             body = _render_template(
                 "index_body.html.j2",
-                heading="Function index",
-                page_num=1,
-                card_html=card_html,
-                legend_html=legend_html,
+                lead=_lead(heading, f"1 cell per {scale}, in address order"),
+                map=_function_map(cells) if cells else "",
+                summary=summary,
+                ne=ne_html,
+                legend=legend_html,
                 over_text=over_text,
-                ne_cards_html=ne_cards_html,
                 empty_note=None,
-                intro=intro,
-                pager=pager,
-                table=table,
-                pager_end=pager_end,
+                table=_ScrubbedStr(f"{pager}{table}{pager_end}"),
             )
-            title = "Function index"
         else:
-            body = f"{cont_prefix}{pager}{table}{pager_end}"
-            title = f"Function index ({page_num}/{total_pages})"
+            body = f"{_lead(heading)}{legend_html}{pager}{table}{pager_end}"
         pages.append(
             (
                 _paged_href("index", page_num),
-                _page(title, target, "index.html", body, continuation=page_num > 1),
+                _page(
+                    title,
+                    target,
+                    "index.html",
+                    body,
+                    variant="index" if page_num == 1 else "continuation",
+                    landscape=flags_column and blocker_column,
+                ),
             )
         )
     return pages
@@ -1366,8 +1589,8 @@ def _note_page(
 ) -> str:
     """Render a full page whose body is a heading plus a single explanatory note.
 
-    A table in ``extra`` selects the plain-table stylesheet; a bare note the
-    note-only one.
+    A table in ``extra`` selects the stylesheet of the imports page; a bare
+    note the one without tables.
     """
     body = _render_template(
         "note_body.html.j2",
@@ -1375,7 +1598,7 @@ def _note_page(
         note=note,
         extra=extra,
     )
-    return _page(title, target, active, body, plain_table=bool(extra), note_only=not extra)
+    return _page(title, target, active, body, variant="imports" if extra else "note")
 
 
 def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> list[tuple[str, str]]:
@@ -1406,15 +1629,15 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
         data_sections = [n for n in (".rdata", ".data", ".rodata") if n in info.sections]
         if not data_sections:
             note = (
-                "The target binary has no data sections (.rdata/.data/.rodata); "
-                "nothing to report. Check the target binary path in "
-                "rebrew-project.toml, then regenerate this report."
+                "The target binary has no .rdata, .data or .rodata section. "
+                "Check the target binary path in rebrew-project.toml, then "
+                "regenerate this report."
             )
         else:
             note = (
-                f"No printable strings (at least 4 characters) found in {', '.join(data_sections)}. "
-                "Check the target binary path in rebrew-project.toml points at the "
-                "intended PE binary, then regenerate this report."
+                f"No printable strings of at least 4 characters in {', '.join(data_sections)}. "
+                "Check that the target binary path in rebrew-project.toml points at the "
+                "intended binary, then regenerate this report."
             )
         return [("strings.html", _note_page("Strings", target, "strings.html", "Strings", note))]
 
@@ -1423,58 +1646,105 @@ def _render_strings(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
         refs = string_refs(info, strings)
     except (OSError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).warning(
-            "string reference scan failed for %s (Refs columns will be n/a): %s", binary, exc
+            "string reference scan failed for %s (the page has no reference columns): %s",
+            binary,
+            exc,
         )
         refs = None
 
     total = len(strings)
     total_pages = _total_pages(total)
     pages: list[tuple[str, str]] = []
-    # Count intro, like index and imports: a single-page table has no pager.
-    intro = (
-        f"{_count_phrase(total, 'string', 'strings')} extracted from the binary's "
-        "data sections (at least 4 printable characters)."
-    )
-    refs_note = (
-        "<p class='note'>Code references to these strings could not be scanned; "
-        "the Refs columns read n/a.</p>"
-        if refs is None
-        else ""
-    )
-    intro_esc = _escape_html(intro)
-    first_prefix = f"<h2>Strings</h2><p>{intro_esc}</p>{refs_note}"
-    cont_prefix = f"<h2>Strings (continued)</h2><p>{intro_esc}</p>{refs_note}"
-    string_headers = ["VA", "Section", "Kind", "Text", "Refs", "Referenced from"]
+    # What every row would say is said once, at the head of the page.
+    sections = list(dict.fromkeys(s.section for s in strings))
+    kinds = {s.kind for s in strings}
+    named = " and ".join(filter(None, [", ".join(sections[:-1]), sections[-1]]))
+    kind_named = f"{_string_kind(kinds.pop())} " if len(kinds) == 1 else ""
+    note = f"At least 4 printable {kind_named}characters, from {named}"
+    headers: list[_Head] = [("Address", "va")]
+    if not kind_named:
+        headers.append(("Kind", "fit"))
+    headers.append(("Text", "text"))
+    if len(sections) > 1:
+        headers.append(("Section", "fit"))
+    referenced = refs is not None and any(refs.get(s.va) for s in strings)
+    if referenced:
+        headers += [("References", "num"), "Referenced from"]
+    elif refs is not None:
+        note += ", no code reference found"
+    lead = _lead(_count_phrase(total, "string", "strings"), note)
+    if refs is None:
+        # Every page of the table says why its reference columns are missing.
+        lead += "<p class='note'>The code references to these strings could not be read.</p>"
     esc_cache: dict[str, str] = {"": ""}
-    # Refs/Referenced-from read n/a on every page, so every page carries the note why.
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = strings[start : start + _TABLE_PAGE_SIZE]
         rows = _string_rows_html(
-            ((s, None if refs is None else refs.get(s.va, [])) for s in chunk),
+            ((s, refs.get(s.va, []) if refs is not None and referenced else None) for s in chunk),
             esc_cache=esc_cache,
+            kinds=not kind_named,
+            sections=len(sections) > 1,
         )
-        table = _data_table("Strings from data sections", string_headers, rows)
+        table = _data_table("Strings", headers, rows, kind="strings")
         span = _page_va_span([s.va for s in chunk])
         pager, pager_end = _pager_pair("strings", page_num, total_pages, total, "strings", span)
-        title = "Strings" if page_num == 1 else f"Strings ({page_num}/{total_pages})"
-        prefix = first_prefix if page_num == 1 else cont_prefix
-        body = f"{prefix}{pager}{table}{pager_end}"
+        title = "Strings" if page_num == 1 else f"Strings, page {page_num} of {total_pages}"
         pages.append(
             (
                 _paged_href("strings", page_num),
-                _page(title, target, "strings.html", body, plain_table=True),
+                _page(
+                    title,
+                    target,
+                    "strings.html",
+                    f"{lead}{pager}{table}{pager_end}",
+                    variant="strings",
+                ),
             )
         )
     return pages
+
+
+def _string_kind(kind: str) -> str:
+    return STRING_KIND_NAMES.get(kind, kind)
+
+
+def _folded(items: Sequence[str], keep: int, noun: str, *, whole: bool = False) -> str:
+    """Return *items* as a list, with those past *keep* in a disclosure.
+
+    One item is never folded: "and 1 more" takes the room of the item. *noun*
+    completes the control's name for a screen reader. *whole* puts each item
+    and its comma in a ``<span>``, which the stylesheet keeps on one line.
+    """
+
+    def _listed(part: Sequence[str], end: str = "") -> str:
+        if not whole:
+            return ", ".join(part) + end
+        spans = [f"<span>{item},</span>" for item in part[:-1]]
+        return " ".join([*spans, f"<span>{part[-1]}{end}</span>"]) if part else ""
+
+    if len(items) <= keep + 1:
+        return _listed(items)
+    shown = _listed(items[:keep], "<span class='sep'>,</span>")
+    return (
+        f"<details><summary>{shown} <span class='more'>and {len(items) - keep:,} more"
+        f"<span class='visually-hidden'> {noun}</span></span></summary>"
+        f"{_listed(items[keep:])}</details>"
+    )
 
 
 def _string_rows_html(
     rows: Iterable[tuple[StringEntry, list[Xref] | None]],
     *,
     esc_cache: dict[str, str] | None = None,
+    kinds: bool = True,
+    sections: bool = True,
 ) -> str:
-    """Render one page of string rows matching ``string_rows.html.j2``."""
+    """Render one page of string rows.
+
+    *kinds* and *sections* say whether the table has those columns; ``None``
+    references leave their two cells out.
+    """
     from markupsafe import escape as html_escape
 
     cache = esc_cache if esc_cache is not None else {"": ""}
@@ -1516,7 +1786,7 @@ def _string_rows_html(
     for s, xrefs in rows:
         va_hex = f"0x{s.va:08x}"
         sec_esc = _esc_cached(s.section)
-        kind_esc = _esc_cached(s.kind)
+        kind_esc = _esc_cached(_string_kind(s.kind))
         raw_text = s.text
         text_full = _esc_text(raw_text)
         if len(raw_text) > _STRING_CELL_CHARS:
@@ -1528,54 +1798,68 @@ def _string_rows_html(
         else:
             text_cell = text_full
         if xrefs is None:
-            count = "n/a"
-            refs_cell = "n/a"
-        elif not xrefs:
-            count = "0"
-            refs_cell = "none"
-        elif len(xrefs) > _REFS_CELL_COUNT:
-            n_xrefs = len(xrefs)
-            count = str(n_xrefs)
-            ref_list = [f"0x{x.from_va:08x}" for x in xrefs]
-            refs_full = ", ".join(ref_list)
-            first = ", ".join(ref_list[:_REFS_CELL_COUNT])
-            refs_cell = (
-                f"<details><summary><span class='visually-hidden'>Show all {count} references "
-                f"to string at {va_hex}: </span>{first} (+{n_xrefs - _REFS_CELL_COUNT} more)"
-                f"</summary>{refs_full}</details>"
-            )
+            refs_cells = ""
         else:
-            count = str(len(xrefs))
-            refs_cell = ", ".join(f"0x{x.from_va:08x}" for x in xrefs)
+            shown = _folded(
+                [f"0x{x.from_va:08x}" for x in xrefs],
+                _REFS_CELL_COUNT,
+                f"references to the string at {va_hex}",
+            )
+            refs_cells = f"<td class='num'>{len(xrefs):,}</td><td class='mono from'>{shown}</td>"
         append(
-            f"<tr><td class='mono'>{va_hex}</td><td>{sec_esc}</td><td>{kind_esc}</td>"
-            f"<td class='mono'>{text_cell}</td><td>{count}</td>"
-            f"<td class='mono'>{refs_cell}</td></tr>"
+            f"<tr><td class='va'>{va_hex}</td>"
+            + (f"<td class='fit kind'>{kind_esc}</td>" if kinds else "")
+            + f"<td class='mono text'>{text_cell}</td>"
+            + (f"<td class='fit section'>{sec_esc}</td>" if sections else "")
+            + f"{refs_cells}</tr>"
         )
     return _ScrubbedStr("".join(out))
 
 
+#: An import name past this may break: its column on a phone is about this wide.
+_WHOLE_IMPORT_CHARS = 14
+
+
+def _import_name(name: str, esc_cache: dict[str, str]) -> str:
+    plain = name.isascii() and name.isidentifier()
+    return _breakable(name if plain else _escape_html(name, esc_cache), _WHOLE_IMPORT_CHARS)
+
+
 def _import_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
-    """Render import table rows matching ``import_rows.html.j2``."""
+    """Rows of the import table: ``(slot address, DLL, function)``."""
     return _ScrubbedStr(
         "".join(
-            f"<tr><td>{_escape_html(dll, esc_cache)}</td>"
-            f"<td class='mono'>{name if (name.isascii() and name.isidentifier()) else _escape_html(name, esc_cache)}</td>"
-            f"<td class='mono'>0x{va:08x}</td></tr>"
+            f"<tr><td class='va'>0x{va:08x}</td>"
+            f"<td class='mono fit'>{_escape_html(dll, esc_cache)}</td>"
+            f"<td class='mono'>{_import_name(name, esc_cache)}</td></tr>"
             for va, dll, name in rows
         )
     )
 
 
-def _stub_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
-    """Render import-stub table rows matching ``stub_rows.html.j2``."""
+def _module_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
+    """Rows of an import table that names modules only, as a 16-bit NE file does."""
     return _ScrubbedStr(
         "".join(
-            f"<tr><td class='mono'>0x{va:08x}</td>"
-            f"<td class='mono'>{name if (name.isascii() and name.isidentifier()) else _escape_html(name, esc_cache)}</td></tr>"
+            f"<tr><td class='mono'>{_escape_html(dll, esc_cache)}</td></tr>"
+            for _va, dll, _name in rows
+        )
+    )
+
+
+def _stub_rows_html(rows: Sequence[Any], *, esc_cache: dict[str, str]) -> str:
+    """Rows of the import-stub table: ``(address, function)``."""
+    return _ScrubbedStr(
+        "".join(
+            f"<tr><td class='va'>0x{va:08x}</td>"
+            f"<td class='mono'>{_import_name(name, esc_cache)}</td></tr>"
             for va, name in rows
         )
     )
+
+
+_IMPORT_HEADS: tuple[_Head, ...] = (("Import slot", "va"), ("DLL", "fit"), "Function")
+_STUB_HEADS: tuple[_Head, ...] = (("Address", "va"), "Function")
 
 
 def _paginate_rows(
@@ -1585,20 +1869,18 @@ def _paginate_rows(
     target: str,
     title: str,
     rows: Sequence[tuple[int, str] | tuple[int, str, str]],
-    row_template: str,
-    caption: str,
-    headers: list[str],
-    first_heading: str,
-    first_intro: str | Markup,
-    continued_heading: str,
-    extra_first: str = "",
-    extra_all: str = "",
+    render_rows: Callable[..., str],
+    headers: Sequence[_Head],
+    heading: str,
+    note: str | Markup = "",
+    beside: str = "",
     active: str | None = None,
 ) -> list[tuple[str, str]]:
     """One HTML page per ``_TABLE_PAGE_SIZE`` chunk of import or stub rows.
 
-    *extra_first* goes on page 1, *extra_all* (a link to a table that did not
-    fit) on every page. Each row starts with its address for the pager.
+    *note* is the short line at the end of the heading row, a link to the
+    other table when it has its own pages. *beside* is that other table when
+    both fit on one page. Each row starts with its address for the pager.
     *active* is the top-nav href marked current; it defaults to the section
     page (``<stem>.html``) so continuation pages of one table read as that
     table, not as a new section. Stub pages pass ``import-stubs.html``: that
@@ -1610,36 +1892,22 @@ def _paginate_rows(
     total_pages = _total_pages(total)
     pages: list[tuple[str, str]] = []
     esc_cache: dict[str, str] = {"": ""}
-    intro_html = str(first_intro) if isinstance(first_intro, Markup) else _escape_html(first_intro)
-    first_prefix = f"<h2>{_escape_html(first_heading)}</h2><p>{intro_html}</p>"
-    cont_prefix = f"<h2>{_escape_html(continued_heading)}</h2><p>{intro_html}</p>"
+    lead = _lead(heading, note)
     nav_active = active if active is not None else f"{stem}.html"
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = rows[start : start + _TABLE_PAGE_SIZE]
-        if row_template == "import_rows.html.j2":
-            rows_html = _import_rows_html(chunk, esc_cache=esc_cache)
-        elif row_template == "stub_rows.html.j2":
-            rows_html = _stub_rows_html(chunk, esc_cache=esc_cache)
-        else:
-            rows_html = _render_template(row_template, rows=chunk)
-        table = _data_table(caption, headers, rows_html)
-        span = _page_va_span([row[0] for row in chunk])
+        table = _data_table(title, headers, render_rows(chunk, esc_cache=esc_cache))
+        span = _page_va_span([row[0] for row in chunk if row[0]])
         pager, pager_end = _pager_pair(stem, page_num, total_pages, total, noun, span)
-        page_title = title if page_num == 1 else f"{title} ({page_num}/{total_pages})"
-        prefix = first_prefix if page_num == 1 else cont_prefix
-        ef = extra_first if page_num == 1 else ""
-        body = f"{prefix}{pager}{table}{pager_end}{ef}{extra_all}"
+        page_title = title if page_num == 1 else f"{title}, page {page_num} of {total_pages}"
+        body = f"{lead}{pager}{table}{pager_end}"
+        if beside:
+            body = f"<div class='pair'><div>{body}</div><div>{beside}</div></div>"
         pages.append(
             (
                 _paged_href(stem, page_num),
-                _page(
-                    page_title,
-                    target,
-                    nav_active,
-                    body,
-                    imports_only=True,
-                ),
+                _page(page_title, target, nav_active, body, variant="imports"),
             )
         )
     return pages
@@ -1696,7 +1964,7 @@ def _render_imports(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
     if not imports and not stubs:
         return _imports_note(
             target,
-            "No import table found in the target binary; nothing to report. "
+            "No import table found in the target binary. "
             "Confirm the target binary path in rebrew-project.toml points at "
             "the intended PE binary, then regenerate this report.",
         )
@@ -1713,122 +1981,165 @@ def _render_imports(cfg: ProjectConfig, *, binary_info: Any | None = None) -> li
         and len(import_rows) <= _TABLE_PAGE_SIZE
         and len(stub_rows) <= _TABLE_PAGE_SIZE
     )
-    extra_first = ""
-    extra_all = ""
+    stubs_heading = _count_phrase(len(stub_rows), "import stub", "import stubs")
+    # An NE file names the modules it loads and no function or slot.
+    modules_only = not any(va or name for va, _dll, name in import_rows)
+    noun = "imported module" if modules_only else "imported function"
+    imports_heading = _count_phrase(len(import_rows), noun, f"{noun}s")
+    stub_table = ""
     stub_pages: list[tuple[str, str]] = []
     if stubs_inline:
-        extra_first = "<h3>Import stubs (jmp [IAT])</h3>" + _data_table(
-            "Import stubs (jmp [IAT])",
-            ["VA", "API"],
-            _render_template("stub_rows.html.j2", rows=stub_rows),
+        stub_table = _lead(stubs_heading) + _data_table(
+            "Import stubs", _STUB_HEADS, _stub_rows_html(stub_rows, esc_cache={"": ""})
         )
     elif stub_rows:
-        extra_all = str(
-            Markup(
-                "<p><a href='import-stubs.html'>Import stubs (jmp [IAT])</a> are listed on their "
-                "own pages ({}).</p>"
-            ).format(_count_phrase(len(stub_rows), "stub", "stubs"))
-        )
         stub_pages = _paginate_rows(
             stem="import-stubs",
             noun="import stubs",
             target=target,
             title="Import stubs",
             rows=stub_rows,
-            row_template="stub_rows.html.j2",
-            caption="Import stubs (jmp [IAT])",
-            headers=["VA", "API"],
-            first_heading="Import stubs (jmp [IAT])",
-            first_intro=Markup("{}. <a href='imports.html'>Back to imported APIs</a>.").format(
-                _count_phrase(len(stub_rows), "jmp [IAT] stub", "jmp [IAT] stubs")
+            render_rows=_stub_rows_html,
+            headers=_STUB_HEADS,
+            heading=stubs_heading,
+            note=Markup("<a href='imports.html'>{}</a>").format(
+                imports_heading if import_rows else "Imports"
             ),
-            continued_heading="Import stubs (continued)",
-            extra_all="<p><a href='imports.html'>Back to imported APIs</a>.</p>",
             active="import-stubs.html",
         )
+    stubs_link = Markup("<a href='import-stubs.html'>{}</a>").format(stubs_heading)
 
     if not import_rows:
         # ``parse_imports`` and ``find_import_stubs`` use different parsers, so
-        # stubs may exist without import rows; keep ``extra_first`` (the stub
-        # table), the page's only import list. ``extra_all`` links the stub
-        # pages; in the long-stub shape it is the only content, else the
-        # table already covers it.
-        if stub_rows:
-            note = (
-                "No import table found in the target binary; the "
-                "jmp [IAT] stubs found in the same binary are listed below."
-            )
-            extra = extra_first + extra_all
-        else:
-            note = (
-                "No import table found in the target binary. Confirm the target "
-                "binary path in rebrew-project.toml points at the intended PE binary, "
-                "then regenerate this report."
-            )
-            extra = extra_first
+        # stubs may exist without import rows: the page then has the note and
+        # the stub table, or the link to the stub pages. Stubs prove the binary
+        # path right, so the note does not send the reader to check it.
         page = _note_page(
             "Imports",
             target,
             "imports.html",
             "Imports",
-            note,
-            extra=extra,
+            "No import table found in the target binary."
+            if stub_rows
+            else "No import table found in the target binary. Confirm the target "
+            "binary path in rebrew-project.toml points at the intended PE binary, "
+            "then regenerate this report.",
+            extra=f"<div class='pair'><div>{stub_table}</div></div>"
+            if stub_table
+            else f"<p>{stubs_link}</p>"
+            if stub_rows
+            else "",
         )
         return [("imports.html", page), *stub_pages]
 
     pages = _paginate_rows(
         stem="imports",
-        noun="imported APIs",
+        noun=f"{noun}s",
         target=target,
         title="Imports",
         rows=import_rows,
-        row_template="import_rows.html.j2",
-        caption="Imported APIs",
-        headers=["DLL", "Function", "IAT slot"],
-        first_heading="Imports",
-        first_intro=f"{_count_phrase(len(import_rows), 'imported API', 'imported APIs')}.",
-        continued_heading="Imports (continued)",
-        extra_first=extra_first,
-        extra_all=extra_all,
+        render_rows=_module_rows_html if modules_only else _import_rows_html,
+        headers=("Module",) if modules_only else _IMPORT_HEADS,
+        heading=imports_heading,
+        note=stubs_link if stub_pages else "",
+        beside=stub_table,
     )
     return pages + stub_pages
 
 
-def _mermaid_preview(mermaid: str) -> str:
-    """Opening lines of *mermaid*, capped so the preview cannot itself be the page."""
-    kept: list[str] = []
-    size = 0
-    for line in mermaid.splitlines()[:40]:
-        if kept and size + len(line) + 1 > 4000:
-            break
-        kept.append(line)
-        size += len(line) + 1
-    preview = "\n".join(kept)
-    if preview != mermaid:
-        preview += "\n\u2026"
-    return preview
+def _graph_rows_html(
+    nodes: Mapping[str, NodeInfo],
+    edges: Sequence[tuple[str, str]],
+    dispatch_edges: Sequence[tuple[str, str]],
+) -> tuple[str, int, int]:
+    """``(rows, rows shown, functions with an edge)`` of the call table.
+
+    The functions with the most edges come first, so a graph past the page
+    budget keeps the ones a reader looks for; ``adjacency.txt`` has them all.
+    """
+    calls: dict[str, dict[str, bool]] = {}
+    callers: dict[str, dict[str, bool]] = {}
+    for pairs, dispatched in ((edges, False), (dispatch_edges, True)):
+        for source, callee in pairs:
+            calls.setdefault(source, {}).setdefault(callee, dispatched)
+            callers.setdefault(callee, {}).setdefault(source, dispatched)
+
+    def _name(key: str) -> str:
+        info = nodes.get(key)
+        return _escape_html((info.get("symbol", "") if info else "") or key)
+
+    def _names(found: Mapping[str, bool], verb: str) -> str:
+        items = [
+            f"{_breakable(name, _WHOLE_CALL_CHARS)}{' (dispatch)' if dispatched else ''}"
+            for name, dispatched in sorted((_name(key), flag) for key, flag in found.items())
+        ]
+        return _folded(items, _CALLS_CELL_COUNT, verb, whole=True)
+
+    linked = sorted(
+        (key for key in nodes if key in calls or key in callers),
+        key=lambda key: (
+            -len(calls.get(key, {})) - len(callers.get(key, {})),
+            nodes[key].get("va") or 0,
+            key,
+        ),
+    )
+    out: list[str] = []
+    for key in linked[:_TABLE_PAGE_SIZE]:
+        info = nodes[key]
+        va = info.get("va")
+        status = str(info.get("status", "") or "")
+        out.append(
+            f"<tr>{_name_cell(_name(key))}"
+            f"<td class='va'>{'' if va is None else f'0x{va:08x}'}</td>"
+            f"<td class='{_STATUS_CLASSES.get(status, 'st')}'>{_escape_html(status)}</td>"
+            f"<td class='mono calls'>{_names(calls.get(key, {}), 'called')}</td>"
+            f"<td class='mono callers'>{_names(callers.get(key, {}), 'calling')}</td></tr>"
+        )
+    return _ScrubbedStr("".join(out)), len(out), len(linked)
 
 
-def _graph_body(mermaid: str, *, spilled: bool, nodes: int, edges: int, dispatch: int) -> str:
-    """graph.html body.  Small sources stay inline; large ones link the file.
+def _graph_body(
+    mermaid: str,
+    *,
+    spilled: bool,
+    nodes: Mapping[str, NodeInfo],
+    edges: Sequence[tuple[str, str]],
+    dispatch_edges: Sequence[tuple[str, str]],
+) -> str:
+    """graph.html body: the call table, and the Mermaid source or a link to its file.
 
     ``<div role='region'>``, not ``<pre>`` (a generic text block to screen
-    readers, swallowing the label), keeps the heading/description and scroll
-    region explicit.
+    readers, swallowing the label), keeps the label and the scroll region
+    explicit.
     """
-    counts = ", ".join(
-        (
-            _count_phrase(nodes, "node", "nodes"),
-            _count_phrase(edges, "direct edge", "direct edges"),
-            _count_phrase(dispatch, "dispatch edge", "dispatch edges"),
+    rows, shown, linked = _graph_rows_html(nodes, edges, dispatch_edges)
+    heading = _count_phrase(len(edges), "call edge", "call edges") if linked else "No call edges"
+    if dispatch_edges:
+        heading += f" and {_count_phrase(len(dispatch_edges), 'dispatch edge', 'dispatch edges')}"
+    if linked:
+        # One function alone calls itself.
+        heading += (
+            f" {'between' if linked > 1 else 'in'} {_count_phrase(linked, 'function', 'functions')}"
         )
-    )
+    files = Markup("<a href='adjacency.txt'>adjacency.txt</a>")
+    if spilled:
+        files += Markup(", <a href='callgraph.mmd'>callgraph.mmd</a> (Mermaid, {} kB)").format(
+            f"{len(mermaid.encode('utf-8')) / 1000:,.0f}"
+        )
     return _render_template(
         "graph_body.html.j2",
-        spilled=spilled,
-        counts=counts,
-        nbytes=len(mermaid.encode("utf-8")),
-        mermaid_text=_mermaid_preview(mermaid) if spilled else mermaid,
+        lead=_lead(heading, files),
+        shown=f"{shown:,}",
+        linked=f"{linked:,}" if linked > shown else "",
+        table=_data_table(
+            "Calls between functions",
+            [("Function", "name"), ("Address", "va"), ("Status", "st"), "Calls", "Called by"],
+            rows,
+            kind="graph",
+        )
+        if rows
+        else "",
+        mermaid_text="" if spilled else mermaid,
     )
 
 
@@ -1902,7 +2213,7 @@ def _render_graph(
                 node["status"] = status_by_va.get(va, "UNKNOWN")
                 node["size"] = sizes.get(va, 0) if va is not None else 0
         if not nodes:
-            return _graph_note(_no_functions_note(Path(reversed_dir)))
+            return _graph_note(_no_functions_note(Path(reversed_dir), getattr(cfg, "root", None)))
         # Stub-only projects (e.g. an intake'd NE target) have no source
         # edges; use the binary call graph when the target binary exists.
         if not edges:
@@ -1943,7 +2254,7 @@ def _render_graph(
                 "Call graph generation failed. The other pages of this report are complete. "
                 "Check the reversed sources and bindings named in the generation "
                 "output, then regenerate this report. Meanwhile, the "
-                "<a href='index.html'>function index</a> lists every reversed function."
+                "<a href='index.html'>function index</a> lists every function."
             )
         )
 
@@ -1951,12 +2262,12 @@ def _render_graph(
     body = _graph_body(
         mermaid,
         spilled=spilled,
-        nodes=len(nodes),
-        edges=len(edges),
-        dispatch=len(dispatch_edges),
+        nodes=nodes,
+        edges=edges,
+        dispatch_edges=dispatch_edges,
     )
     return (
-        _page("Call graph", target, "graph.html", body, graph=True),
+        _page("Call graph", target, "graph.html", body, variant="graph"),
         adjacency,
         mermaid if spilled else None,
     )
@@ -2175,6 +2486,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             functions,
             ne=_ne_summary(cfg, binary_info=report_binary_info),
             reversed_dir=reversed_dir,
+            root=getattr(cfg, "root", None),
         )
     )
     page_files.extend(
@@ -2315,7 +2627,7 @@ def decomp_dev_report(
     Returns the document and the machine-readable summary dict.
     """
     from rebrew.binary.sections import get_text_section_size
-    from rebrew.workspace.status import FUZZY_STATUSES, MATCHED_STATUSES
+    from rebrew.workspace.status import FUZZY_STATUSES
 
     sizes: dict[int, int] = {}
     # One tree walk and trusted bind serve the units and collect_status.

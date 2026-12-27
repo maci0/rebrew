@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-dark.png">
-    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-light.png" alt="Rebrew, a Doberman brewing espresso into a 0x cup" width="695" height="160" decoding="async" fetchpriority="high" />
+    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/illustrated-logo-light.png" alt="Rebrew, a Doberman brewing espresso into a 0x cup" width="695" decoding="async" fetchpriority="high" />
   </picture>
 </p>
 
-# `0x` Rebrew
+# Rebrew
 
-Rebrew matches decompiled game functions by compiling C with the target's compiler and comparing each function against the original binary.
+Rebrew compiles decompiled C with the target's compiler and compares each function with the original binary.
 
 Use `rebrew` for function discovery, byte diffs, flag sweeps, genetic search,
 library identification, progress, data layout checks, Ghidra, BinSync and
@@ -16,7 +16,24 @@ symbol exports. See the
 
 [Watch the 10-second cartoon](https://github.com/maci0/rebrew/tree/main/promo#cartoon) · [Video with sound](https://github.com/maci0/rebrew/blob/main/promo/espresso-cartoon.mp4) · [Brand assets](https://github.com/maci0/rebrew/tree/main/assets)
 
-## Quick Start
+## AD5M firmware
+
+<p>
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-narrow-dark.png">
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-narrow-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-dark.png">
+    <img src="https://raw.githubusercontent.com/maci0/rebrew/main/assets/ad5m-light.png" width="1246" alt="FlashForge Adventurer 5M touchscreen application: 18,706 of 18,989 functions matched, 1 cell per function in address order. EXACT 4,130, RELOC 14,576 with addresses not compared, not matched 283. Independent project, not affiliated with FlashForge.">
+  </picture>
+</p>
+
+[ad5m-decomp](https://github.com/maci0/ad5m-decomp) rebuilds the stock firmware of
+the FlashForge Adventurer 5M 3D printer from source. In its touchscreen application
+98.51% of the functions match, 81.21% of the code by size. `RELOC` does not compare
+addresses. Seven firmware images match byte for byte. No rebuilt image has been
+booted on a printer.
+
+## Quick start
 
 Install [uv](https://github.com/astral-sh/uv/releases/tag/0.14.0) (exactly
 `0.14.0`; the floating latest installer drifts from the CI pin and fails
@@ -24,17 +41,7 @@ Install [uv](https://github.com/astral-sh/uv/releases/tag/0.14.0) (exactly
 x86_64 with Docker. To use Podman, set `REBREW_CONTAINER_RUNTIME=podman` in
 the environment that runs Rebrew. See
 [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
-
-`python-flirt` has no PyPI release; Rebrew pins the
-[binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
-by sha256. Qualified CPython 3.15 hosts (Linux x86_64/aarch64 with glibc 2.28+,
-macOS ARM64, Windows AMD64) install the prebuilt wheel; other hosts build
-the pinned sdist (needs Rust: `cargo`, `rustc`). Markers cannot express the
-libc, so Linux musl and glibc <2.28 hosts select the manylinux wheel, then
-reject it. Override with the pinned sdist
-(`python_flirt-0.10.2+relumea.1.tar.gz`, sha256 in `pyproject.toml`) via
-`tool.uv.override-dependencies`, or `--overrides` / `UV_OVERRIDE` with
-`uv tool install`. Use the same override to force any other artifact.
+Hosts without a [prebuilt `python-flirt`](#python-flirt-builds) also need Rust.
 
 Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases)
 and install it from its download directory.
@@ -86,6 +93,23 @@ Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. See
 
 Install `rebrew[pgsql]` and system `libpq` for the
 [PostgreSQL metadata backend](https://github.com/maci0/rebrew/blob/main/docs/METADATA.md#postgresql).
+
+### python-flirt builds
+
+Rebrew does not use the `python-flirt` of PyPI. It pins
+[its own build of 0.10.2](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
+by SHA-256.
+
+| Host | What installs |
+| --- | --- |
+| CPython 3.15 on Linux x86_64 or aarch64 with glibc 2.28+, macOS ARM64, Windows AMD64 | The prebuilt wheel |
+| Any other host | The pinned source archive, which needs Rust (`cargo`, `rustc`) |
+
+Markers cannot express the libc, so Linux hosts with musl or a glibc before 2.28
+select the manylinux wheel, then reject it. Override it there with the source
+archive (`python_flirt-0.10.2+relumea.1.tar.gz`, SHA-256 in `pyproject.toml`):
+`tool.uv.override-dependencies` in a project, `--overrides` or `UV_OVERRIDE` with
+`uv tool install`. The same override forces any other artifact.
 
 ## Development
 

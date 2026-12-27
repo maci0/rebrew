@@ -119,7 +119,7 @@ a section's `va` and `fileOffset` and a function's optional numbers come back as
 | `va` | integer | Virtual address, from the catalog key, falling back to `vaStart`. |
 | `name` | string | Function name. |
 | `vaStart` | string | Hex spelling of the VA (`0x10001000`). |
-| `size` | integer or `""` | Byte size. |
+| `size` | integer or `""` | Bytes of the function: its stored `SIZE`, or the inventory's extent ([SIZE precedence](METADATA.md)). The cells of a function can cover more, such as its switch tables. |
 | `fileOffset` | integer or `""` | Offset in the original binary. |
 | `status` | string | Canonical STATUS (`EXACT`, `RELOC`, `PROVEN`, `STUB`, …); `UNKNOWN` when unset or outside the vocabulary. |
 | `module` | string | Origin module (`GAME`, `ZLIB`, …), `""` when unset. |
@@ -137,7 +137,7 @@ a section's `va` and `fileOffset` and a function's optional numbers come back as
 | `textOffset` | integer or `""` | Offset within the containing section. |
 | `blocker` | string | Blocker text, `""` when none. |
 | `blockerDelta` | integer or `""` | Bytes from the target while blocked. |
-| `size_reason` | string | `list` when the inventory sized the row, `none` otherwise. |
+| `size_reason` | string | `list` when the inventory has a size for the row, `none` otherwise. |
 | `similarity` | float or `""` | Structural similarity in `[0, 1]`; `""` when never scored. |
 | `updated_by` | string | Tool tag of the last ordinary metadata change. |
 | `updated_at` | string | UTC stamp of the last ordinary metadata change. |
@@ -302,7 +302,7 @@ Nothing below is stored.  The writer writes facts, and
 | `Section.covered_bytes` | `buckets` | Every byte not in a `none` cell. |
 | `Section.coverage_pct` | `covered_bytes` over the section's cell bytes | Floored to 2 places, never rounded up; `0.0` for a section with no cells. |
 | `Section.cell_count` | the section's cells | Number of cells. |
-| `Section.bucket_counts` | the section's cells | Cell count per served bucket, `total_cells` and the `other` catch-all included. |
+| `Section.bucket_counts` | the section's cells | Cell count per served bucket, `total_cells` and the `other` catch-all included. A function or global that continues in the next row of the grid counts once. |
 | `CoverageSnapshot.function_stats` | the stored code rows (`FUNCTION` / `LIBRARY` / `STUB`) and the `.text` size | `total`, `covered_bytes`, `matched_bytes`, `total_bytes`, `by_status`, `by_module_counts`. |
 | `CoverageSnapshot.functions_by_va` | the `functions` array | VA to function index. |
 

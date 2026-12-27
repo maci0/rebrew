@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -134,6 +136,7 @@ class TestCollectFunctions:
         out = _collect_functions(cfg)
         assert out["covered"] == 2
         assert out["covered"] <= out["total"]
+        assert out["unlisted"] == 1
 
     def test_inventory_fallback(self, tmp_path: Path) -> None:
         """Without a Ghidra export, functions.total comes from the discovery
@@ -219,6 +222,23 @@ class TestBuildDossier:
         nm = d["near_match"]
         assert nm and nm[0]["va"] == "0x10002000"
         assert nm[0]["blocker"] == "legacy alias"
+
+    def test_near_match_lists_the_target_alone(self, tmp_path: Path) -> None:
+        """The metadata file is shared: another target's functions came along."""
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["GAME.0x10002000"]\nstatus = "NEAR_MATCHING"\n'
+            '["SERVER.0x10003000"]\nstatus = "NEAR_MATCHING"\n',
+            encoding="utf-8",
+        )
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            target_binary=FIXTURES / "mini_pe.exe",
+            metadata_dir=tmp_path,
+            module="game",
+        )
+        d = build_dossier(cfg, FIXTURES / "mini_pe.exe")
+        assert [row["va"] for row in d["near_match"]] == ["0x10002000"]
 
     def test_near_match_none_without_metadata(self) -> None:
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
@@ -358,7 +378,9 @@ class TestAnalyzeCli:
         )
         assert result.exit_code == 0, result.output
         assert out.exists()
-        assert "# Rebrew Analysis" in out.read_text(encoding="utf-8")
+        text = out.read_text(encoding="utf-8")
+        assert text.startswith("# mini_pe.exe\n")
+        assert str(FIXTURES) not in text
         assert "warning:" not in result.stderr
 
     def test_standalone_requires_binary(
@@ -385,7 +407,9 @@ class TestAnalyzeV2:
         result = CliRunner().invoke(app, ["binary", "analyze", "--output", str(report)])
         assert result.exit_code == 0, result.output
         text = report.read_text(encoding="utf-8")
-        assert text.startswith("# Rebrew Analysis")
+        # The report leaves the machine: a path starts at the project root.
+        assert text.startswith("# mini_pe.exe\n\n- File: `original/mini_pe.exe`\n")
+        assert str(root) not in text
         for heading in ("## Sections", "## Toolchain", "## Strings", "## Imports"):
             assert heading in text
         assert ".text" in text
@@ -398,9 +422,11 @@ class TestAnalyzeV2:
         )
         assert result.exit_code == 0, result.output
         text = report.read_text(encoding="utf-8")
-        assert "## Function drill" in text
-        assert "0x00401000" in text
-        assert "### Callers" in text
+        drill = text.split("\n## Function ", 1)[1]
+        assert "- Address: `0x00401000`" in drill
+        # Rows are cells with hex addresses; they were Python dicts with decimal ones.
+        assert "{'" not in drill
+        assert re.search(r"This function has no [a-z ]+\.", drill)
 
     def test_output_conflicts_with_json(self, tmp_path: Path, monkeypatch) -> None:
         root = self._project(tmp_path, monkeypatch)
@@ -533,9 +559,9 @@ class TestLibrarySection:
             "flirt": None,
         }
         for conf, shown in (
-            (0.8499, "confidence 0.84"),
-            (float("inf"), "confidence 0.00"),
-            (10**400, "confidence 0.00"),
+            (0.8499, "| 0.84 |"),
+            (float("inf"), "| 0.00 |"),
+            (10**400, "| 0.00 |"),
         ):
             dossier = {
                 **base,
@@ -549,7 +575,171 @@ class TestLibrarySection:
                     }
                 ],
             }
-            assert shown in _render_markdown(dossier, None)
+            # One row: every column stays in the table.
+            assert shown in re.sub(r" +", " ", _render_markdown(dossier, None))
+
+
+class TestMarkdownReport:
+    """`_render_markdown` on the values a binary can hold."""
+
+    @staticmethod
+    def _dossier(**parts: Any) -> dict[str, Any]:
+        return {
+            "binary": "/work/proj/bin/app.exe",
+            "meta": {
+                "format": "pe",
+                "image_base": 0x400000,
+                "text_va": 0x401000,
+                "text_size": 71948,
+                "sections": [],
+            },
+            "toolchain": None,
+            "unread": [],
+            "strings": None,
+            "imports": None,
+            "references": None,
+            "functions": None,
+            "dispatch_tables": [],
+            "flirt": None,
+            **parts,
+        }
+
+    @staticmethod
+    def _cells(line: str) -> list[str]:
+        """The cells GitHub reads: an escaped pipe does not end one."""
+        return [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+
+    def test_names_cannot_break_a_table_or_start_markup(self) -> None:
+        from rebrew.binary.analyze import _render_markdown
+
+        texts = ["a|b", "tick ` tick", "two\nlines", "<img src=x>", "`", " lead"]
+        md = _render_markdown(
+            self._dossier(
+                strings={
+                    "count": 6,
+                    "top": [
+                        {"va": "0x00402000", "size": 3, "kind": "ascii", "refs": 1, "text": text}
+                        for text in texts
+                    ],
+                },
+                near_match=[{"va": "0x00401000", "blocker": "a|b <b>x</b> [t](http://x) *y*"}],
+                library=[
+                    {
+                        "va": "0x00401000",
+                        "name": "f|g",
+                        "module": "M|N",
+                        "kind": "crt",
+                        "confidence": 0.5,
+                    }
+                ],
+            ),
+            None,
+        )
+        tables = re.findall(r"(?:^\|.*\n)+", md, re.MULTILINE)
+        assert tables
+        for table in tables:
+            assert len({len(self._cells(line)) for line in table.splitlines()}) == 1, table
+        cells = [self._cells(line)[-1] for line in md.splitlines() if "`0x00402000`" in line]
+        assert cells == [
+            r"`a\|b`",
+            "``tick ` tick``",
+            r"`two\x0alines`",
+            "`<img src=x>`",
+            "`` ` ``",
+            "`  lead `",
+        ]
+        assert r"a\|b \<b>x\</b> [t]\(http://x) \*y\*" in md
+
+    def test_an_encoding_has_its_name(self) -> None:
+        """The table had the JSON values ``ascii`` and ``utf16``."""
+        from rebrew.binary.analyze import _render_markdown
+
+        rows = [
+            {"va": f"0x0040{n}000", "size": 8, "kind": kind, "refs": n, "text": "Text"}
+            for n, kind in ((1, "ascii"), (2, "utf16"))
+        ]
+        md = _render_markdown(self._dossier(strings={"count": 2, "top": rows}), None)
+        cells = [self._cells(line)[2] for line in md.splitlines() if "`Text`" in line]
+        assert cells == ["ASCII", "UTF-16"]
+        md = _render_markdown(self._dossier(strings={"count": 1, "top": rows[:1] * 2}), None)
+        assert "Encoding: ASCII." in md
+
+    def test_numbers_align_right_and_a_constant_is_said_once(self) -> None:
+        from rebrew.binary.analyze import _render_markdown
+
+        rows = [
+            {
+                "va": f"0x0040{n}000",
+                "name": f"f{n}",
+                "module": lib,
+                "kind": "import",
+                "confidence": 0.3,
+            }
+            for n, lib in ((1, "USER32"), (2, "GDI32"))
+        ]
+        md = _render_markdown(
+            self._dossier(
+                library=rows,
+                imports={"count": 1234, "dlls": [{"dll": "A.dll", "count": 1234}], "iat_stubs": 1},
+            ),
+            None,
+        )
+        assert "\n2 functions. Kind: import. Confidence: 0.30.\n" in md
+        assert "| Address      | Name | Library |\n" in md
+        assert "\n1,234 functions and 1 import stub.\n" in md
+        assert "| DLL     | Functions |\n|:--------|----------:|\n| `A.dll` |     1,234 |\n" in md
+        assert "- Code: 71,948 bytes at `0x00401000`" in md
+
+    def test_a_failed_scan_is_named_once(self) -> None:
+        from rebrew.binary.analyze import _render_markdown
+
+        md = _render_markdown(
+            self._dossier(unread=[{"section": "strings", "reason": "scan-failed"}]), None
+        )
+        assert "## Strings" not in md
+        assert md.count("`strings`") == 1
+        assert md.endswith("## Not read\n\nThe scans of these parts failed:\n\n- `strings`\n")
+
+    def test_sources_without_a_function_list_are_no_share(self) -> None:
+        """137 sources and no list read ``137/0 covered (0 bytes)``."""
+        from rebrew.binary.analyze import _render_markdown
+
+        md = _render_markdown(
+            self._dossier(functions={"covered": 137, "total": 0, "total_bytes": 0}), None
+        )
+        assert "- With source: 137. The project has no function list." in md
+        md = _render_markdown(
+            self._dossier(functions={"covered": 154, "total": 1170, "total_bytes": 61336}), None
+        )
+        assert "- Function list: 1,170 functions, 61,336 bytes\n- With source: 154 of 1,170\n" in md
+
+    def test_sources_outside_the_function_list_are_named(self) -> None:
+        """The dossier said 66 functions where the report and the dashboard said 67."""
+        from rebrew.binary.analyze import _render_markdown
+
+        functions = {"covered": 66, "total": 66, "unlisted": 1, "total_bytes": 18280}
+        md = _render_markdown(self._dossier(functions=functions), None)
+        assert "- With source: 66 of 66, and 1 function outside the list\n" in md
+
+    def test_terminal_drill_prints_cells(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from rebrew.binary.analyze import _render_function_terminal
+
+        _render_function_terminal(
+            {
+                "va": 0x401000,
+                "name": "f",
+                "size": 87,
+                "status": "RELOC",
+                "callers": [{"from_va": 0x407833, "name": "main"}],
+                "callees": None,
+                "unread": [{"section": "callees", "reason": "scan-failed"}],
+            }
+        )
+        shown = capsys.readouterr().err
+        assert "  0x00407833  main\n" in shown
+        assert "from_va" not in shown
+        assert "Callees:\n  not read (its scan failed)\n" in shown
+        assert "Strings:\n  none\n" in shown
 
 
 class TestFarCalls:

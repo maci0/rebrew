@@ -78,6 +78,6 @@ views.onpointerover(ev(functionsTab));
 await new Promise((resolve) => setTimeout(resolve, 50));
 assert.match(
 	document.getElementById("rows").innerHTML,
-	/WinMain/,
+	/Win<wbr>Main/,
 	"Functions keeps working after warm attempts",
 );

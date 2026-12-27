@@ -142,16 +142,16 @@ class TestCodegenEvidence:
 
     def test_sse2_evidence_and_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("f2 0f 58 c0"))
-        assert any("SSE2 FP ops" in e for e in info.evidence)
+        assert any("1 SSE2 FP op (" in e for e in info.evidence)
         assert "VC 11.0+" in info.version_hint
 
     def test_x87_evidence(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("dd 44 24 04"))
-        assert any("x87 FPU loads" in e for e in info.evidence)
+        assert any("1 x87 FPU load (" in e for e in info.evidence)
 
     def test_fp_prologue_evidence(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("55 8b ec"))
-        assert any("frame-pointer prologues" in e for e in info.evidence)
+        assert any("1 frame-pointer prologue " in e for e in info.evidence)
 
     def test_mov_edi_edi_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("8b ff 8b ff"))
@@ -161,7 +161,7 @@ class TestCodegenEvidence:
 
     def test_rep_ret_evidence_on_mingw(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("f3 c3"), family="mingw")
-        assert any("rep-ret idioms" in e for e in info.evidence)
+        assert any("1 rep-ret idiom (" in e for e in info.evidence)
 
     def test_no_patterns_no_new_evidence(self, monkeypatch: pytest.MonkeyPatch) -> None:
         info = _run(monkeypatch, bytes.fromhex("c3 c3 c3"))

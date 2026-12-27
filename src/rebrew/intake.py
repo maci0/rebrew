@@ -74,6 +74,7 @@ lazy from rebrew.utils import (
     untrusted_ident,
     untrusted_text,
 )
+lazy from rebrew.workspace.status import PENDING_BLOCKERS
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -208,7 +209,7 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "Byte-exact matching needs the author's exact toolchain version; "
             "structural matching may be viable"
         )
-    return "Application code, not decompiled yet"
+    return PENDING_BLOCKERS[0]
 
 
 #: A definition name an address anchor can bind, optionally ``::``- or ``.``-qualified

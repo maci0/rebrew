@@ -27,10 +27,10 @@ const withoutBoot = appSource.replace(
 );
 vm.runInThisContext(withoutBoot, { filename: "app.js" });
 
-assert.equal(
-	globalThis.PAGE_STEP,
-	25,
-	"PAGE_STEP published for the module chunk",
+assert.deepEqual(
+	globalThis.moreStep,
+	{},
+	"moreStep published for the module chunk",
 );
 assert.equal(
 	globalThis.PAGE_LIMIT,
@@ -85,12 +85,12 @@ assert.ok(
 	"chunk assigned STATUS_REFERENCE",
 );
 
-// A loader body that closes over PAGE_STEP/$ must resolve them on globalThis.
+// A loader body that closes over PAGE_LIMIT/$ must resolve them on globalThis.
 document.getElementById("target").value = "t.exe";
 const params = new URLSearchParams({
 	target: "t.exe",
-	limit: String(globalThis.PAGE_STEP),
+	limit: String(globalThis.PAGE_LIMIT),
 	offset: "0",
 });
-assert.equal(params.get("limit"), "25");
+assert.equal(params.get("limit"), "100");
 assert.equal(globalThis.$("target").value, "t.exe");

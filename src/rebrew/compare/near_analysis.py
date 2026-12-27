@@ -505,27 +505,32 @@ def catalog_markdown() -> str:
     operators most likely to help. Generated from the same registry the verdict
     logic uses, so it cannot drift.
     """
-    rows: list[str] = []
+    parts = [
+        "# Symptoms of a near match",
+        (
+            "`rebrew diagnose near` names one of these categories: what differs in most of the "
+            "bytes that do not match. The mutations are the GA operators most likely to close "
+            "the gap."
+        ),
+    ]
     for category in ("register", "encoding", "equivalent", "structural", "reloc"):
-        suggestion = _VERDICT_SUGGESTIONS.get(category, "")
-        ops = mutation_suggestions(category)
-        ops_text = ", ".join(f"`{op}`" for op in ops) if ops else "none helps"
-        rows.append(f"| `{category}` | {suggestion} | {ops_text} |")
-    rows.append(
-        "| `effective` | Same instructions, different registers (not "
-        "byte-identical): `rebrew prove` for PROVEN, or register-nudging C "
-        "tweaks | " + ", ".join(f"`{op}`" for op in mutation_suggestions("register")) + " |"
-    )
-    rows.append("| `match` | Bytes are identical | none |")
-    return (
-        "# diagnose near symptom index\n\n"
-        "Generated from the verdict registry (`rebrew diagnose near --catalog`). "
-        "When a function is NEAR_MATCHING, the verdict names the dominant "
-        "delta category. The row below suggests a next step and "
-        "the GA mutation operators most likely to close the gap.\n\n"
-        "| Symptom (verdict category) | What it means / what to do | GA mutations to try |\n"
-        "|---|---|---|\n" + "\n".join(rows) + "\n"
-    )
+        # The terminal has no code spans, so the registry quotes a command.
+        text = _VERDICT_SUGGESTIONS[category].replace("'rebrew prove'", "`rebrew prove`")
+        parts += [f"## `{category}`", text]
+        if ops := mutation_suggestions(category):
+            parts += ["Mutations:", "\n".join(f"- `{op}`" for op in ops)]
+        else:
+            parts.append("No mutation helps.")
+    parts += [
+        "## `effective`",
+        (
+            "Same instructions, different registers; the bytes differ. Run `rebrew prove` for "
+            "PROVEN, or try the mutations of `register`."
+        ),
+        "## `match`",
+        "Bytes are identical.",
+    ]
+    return "\n\n".join(parts) + "\n"
 
 
 def blocker_text(result: dict[str, Any]) -> str:

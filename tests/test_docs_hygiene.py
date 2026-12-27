@@ -1271,7 +1271,7 @@ def test_rule_files_name_real_cli_commands() -> None:
 class TestStatusReferenceLines:
     """``status_style.STATUS_SUMMARIES`` condenses ``docs/MATCH_TYPES.md``.
 
-    The report's "Status reference" disclosure ships the one-liners, so a
+    The report's "What the states mean" disclosure ships the one-liners, so a
     status added to the vocabulary without a line there, or a line for a
     status the vocabulary dropped, is a reference that is wrong in one of the
     two places.  Pin the overlap: the human-classification statuses have their

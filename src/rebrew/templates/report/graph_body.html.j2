@@ -1,6 +1,10 @@
-<h2>Call graph</h2>
-{%- if not spilled -%}
-<p>Call graph over reversed functions ({{ counts }}). The Mermaid source below can be rendered in a Mermaid viewer.</p><h3 id='mermaid-heading'>Mermaid source</h3><p id='mermaid-alt'>This is Mermaid source, not a rendered diagram. Read the <a href='adjacency.txt'>plain-text adjacency list</a>.</p><div class='mermaid-scroll' tabindex='0' role='region' aria-labelledby='mermaid-heading' aria-describedby='mermaid-alt'><pre class='mermaid'>{{ mermaid_text }}</pre></div>
-{%- else -%}
-<p>Call graph over reversed functions ({{ counts }}). The full Mermaid source is {{ nbytes }} bytes in <a href='callgraph.mmd'>callgraph.mmd</a>. This page shows the opening lines to keep the page small.</p><h3 id='mermaid-heading'>Mermaid source (opening lines)</h3><p id='mermaid-alt'>This is Mermaid source, not a rendered diagram. Read the <a href='adjacency.txt'>plain-text adjacency list</a> or the <a href='callgraph.mmd'>full Mermaid source</a>.</p><div class='mermaid-scroll' tabindex='0' role='region' aria-labelledby='mermaid-heading' aria-describedby='mermaid-alt'><pre class='mermaid'>{{ mermaid_text }}</pre></div><p><a href='callgraph.mmd'>Full Mermaid source (callgraph.mmd)</a></p>
+{{ lead|safe }}{{ table|safe }}
+{%- if not table -%}
+<p class='aside'>An edge appears when the source of one function calls another.</p>
+{%- endif -%}
+{%- if linked -%}
+<p class='aside'>The {{ shown }} functions with the most edges, of {{ linked }}. <a href='adjacency.txt'>adjacency.txt</a> lists all.</p>
+{%- endif -%}
+{%- if mermaid_text -%}
+<details class='source'><summary>Mermaid source</summary><div class='mermaid-scroll' tabindex='0' role='region' aria-label='Mermaid source'><pre class='mermaid'>{{ mermaid_text }}</pre></div></details>
 {%- endif -%}

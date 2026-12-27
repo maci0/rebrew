@@ -62,6 +62,6 @@ assert.equal(el("q").value, "", "Escape clears the search box");
 await new Promise((resolve) => setTimeout(resolve, 50));
 assert.equal(
 	el("results-status").textContent,
-	"1 function shown",
+	"1 function",
 	"the live region carries the reloaded count, never an interim zero",
 );

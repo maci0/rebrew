@@ -685,7 +685,7 @@ See [the CLI contract](CLI.md#rebrew-source-document-assembly).
 | Fact | Canonical store | Derived/cached copies |
 |---|---|---|
 | Function **identity** (which VAs are functions) | registry (`catalog/registry.py`: the discovery inventory `function_structure.json` + exports, minus IAT slots) | the coverage document's `functions` array (the grid is built in-process by `catalog/grid.py` and has no file of its own) |
-| Function **size** | registry `canonical_size` (`+ size_reason`): the compile contract is stored metadata `SIZE` | the coverage document's `functions[].size` |
+| Function **size** | stored metadata `SIZE`, the bytes `test` and `verify` compare; the registry's `canonical_size` (`+ size_reason`) is the extent in the inventory | the coverage document's `functions[].size` and the report's table, both through `catalog.loaders.function_size` (precedence rule 4 below) |
 | Function **name** | C definition name (or the row's `name` / catalog fallback). The `MODULE.0xVA` key is the address | the coverage document's `functions[].name`, plus `list_name` (the inventory name; `ghidra_name` is kept empty) |
 | Match **STATUS** | `rebrew-functions.toml`, through `update_source_status` or `update_statuses_batch` in `rebrew.metadata.functions`. See the writer and verdict rules below. | `functions[].status` and `history[]` in coverage, plus the selected verify-cache overlay in status and todo |
 | **BLOCKER / BLOCKER_DELTA** | `rebrew-functions.toml`, through `update_field` and `remove_field` in `rebrew.metadata.functions`. See the CLI writers below. | `functions[].blocker` and `blockerDelta` in coverage, status/todo counts, lint W005 for a STUB without a blocker |
@@ -831,8 +831,11 @@ reports stale measurement evidence independently.
 3. **Per-function > per-library > per-module preset > project** for CFLAGS;
    toolchain resolves per-function > per-library > project
    (`resolve_compile_overrides`).
-4. **SIZE precedence**: compile contract = stored metadata `SIZE`;
-   coverage = registry canonical size.
+4. **SIZE precedence**: compile contract = stored metadata `SIZE`.
+   Coverage and the HTML report use it too: for a matched function always,
+   for any other one when the inventory's extent is not shorter. The
+   inventory sizes a row without a stored `SIZE`. A library function takes
+   the larger of the two.
 5. **Shared-tree scoping**: one `rebrew-functions.toml` holds qualified rows
    for every target at a metadata root. Shared C definitions may bind one row
    per target (optional stacked ADDRESS anchors). Library headers carry no

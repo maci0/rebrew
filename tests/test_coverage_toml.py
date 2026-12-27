@@ -1079,6 +1079,34 @@ class TestDerivedAtLoad:
         assert section.coverage_pct == floor_pct(expected_covered, expected_total, 2) == 50.0
         assert section.cell_count == len(section.cells) == 3
 
+    @pytest.mark.parametrize("short_row", [False, True])
+    def test_a_function_that_wraps_to_the_next_row_counts_once(
+        self,
+        write: Callable[[dict[str, Any]], list[Path]],
+        data: dict[str, Any],
+        tmp_path: Path,
+        short_row: bool,
+    ) -> None:
+        """The grid cuts a cell at the end of a row: 21 stubs read as 25."""
+        name = "0x10001000"
+        data["sections"][".text"]["cells"] = [
+            {"start": 0, "end": 64, "span": 1, "state": "stub", "functions": [name]},
+            {"start": 64, "end": 96, "span": 1, "state": "stub", "functions": [name]},
+            {"start": 96, "end": 128, "span": 1, "state": "stub", "functions": ["0x10001060"]},
+            {"start": 128, "end": 192, "span": 1, "state": "none", "functions": []},
+            {"start": 192, "end": 256, "span": 1, "state": "none", "functions": []},
+        ]
+        [path] = write(data)
+        if short_row:
+            # A row without its empty columns takes the reader's other path.
+            text = path.read_text(encoding="utf-8")
+            row = next(line for line in text.splitlines() if 'state = "none"' in line)
+            path.write_text(text.replace(row, row.replace(', parent_function = ""', "")), "utf-8")
+        section = load_coverage_from(tmp_path / "db", TARGET).sections[".text"]
+        counts = section.bucket_counts
+        assert (counts["stub"], counts["none"], counts["total_cells"]) == (2, 2, 4)
+        assert section.cell_count == 5
+
     def test_pct_floors_instead_of_rounding_up_to_a_full_section(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
@@ -1109,6 +1137,21 @@ class TestDerivedAtLoad:
         assert section.cells == ()
         assert dict(section.buckets) == {}
         assert (section.covered_bytes, section.coverage_pct, section.cell_count) == (0, 0.0, 0)
+
+    def test_statuses_count_in_canonical_order(self) -> None:
+        """Readers print ``by_status`` as it comes; an unknown state goes last."""
+        from rebrew.coverage.toml import _status_rank
+
+        names = ["ZZZ", "STUB", "NEAR_MATCHING", "AAA", "PROVEN", "RELOC", "EXACT"]
+        assert sorted(names, key=_status_rank) == [
+            "EXACT",
+            "RELOC",
+            "PROVEN",
+            "NEAR_MATCHING",
+            "STUB",
+            "AAA",
+            "ZZZ",
+        ]
 
     def test_function_stats_are_hand_derived_from_the_rows(
         self,

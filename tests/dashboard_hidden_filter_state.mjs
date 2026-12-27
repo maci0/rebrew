@@ -36,8 +36,8 @@ const el = (id) => document.getElementById(id);
 assert.equal(el("view-globals").hidden, false, "the saved tab is active");
 assert.match(
 	el("empty-state").textContent,
-	/No functions match this search/,
-	"the hidden Functions empty state names its own search",
+	/No functions match these filters/,
+	"the hidden Functions empty state names its own filters",
 );
 assert.doesNotMatch(
 	el("empty-state").textContent,
@@ -46,4 +46,4 @@ assert.doesNotMatch(
 );
 setView("functions");
 assert.equal(el("view-functions").hidden, false);
-assert.match(el("empty-state").textContent, /No functions match this search/);
+assert.match(el("empty-state").textContent, /No functions match these filters/);

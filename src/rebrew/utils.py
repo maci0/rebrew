@@ -682,6 +682,19 @@ _LINE_BREAK_CHARS = {
 }
 
 
+def visible_line(value: object) -> str:
+    """*value* as one line of a file: control and line-break characters read ``\\xNN``.
+
+    Invisible reordering characters are dropped. Nothing is redacted: a report
+    file states what the binary holds.
+    """
+    return (
+        strip_bidi_format(str(value))
+        .translate(_TERMINAL_CONTROL_CHARS)
+        .translate(_LINE_BREAK_CHARS)
+    )
+
+
 def untrusted_ident(value: object) -> str:
     """*value* as one line of literal terminal text.
 

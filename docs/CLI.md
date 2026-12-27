@@ -3492,6 +3492,10 @@ NEAR_MATCHING blockers. Best-effort: a section whose scan raised is `null` and
 named in `unread` (`[{"section", "reason"}]`, reason `scan-failed`); other
 sections are kept. A `null` section absent from `unread` does not apply.
 
+The Markdown report leaves out what does not apply, names every unread part in
+one section at the end, and gives the binary's path from the project root (its
+file name outside a project).
+
 Works **standalone**: `rebrew binary analyze some_unknown.exe --json` runs
 outside a project (the binary argument is then required). Project-scoped
 sections (functions, near-match metadata, FLIRT) are `null` and `library` is
@@ -5968,7 +5972,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 renders the status summary; `--mode map` the address-ordered map; `--mode
 data` separate data-byte and placement accounting. No input path reads
 stdin. The map also checks current project inventory against the snapshot
-and draws Reloc C blocks hollow, distinct from Exact C without hue. `--date`
+and draws RELOC cells hollow and PROVEN cells as two bars, distinct from EXACT
+without hue. "Not compared" is every other status, such as SKIP. `--date`
 sets a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |
@@ -5985,20 +5990,28 @@ sets a fixed snapshot label.
 `rebrew coverage report --decomp-dev report.json [--json]`
 
 Generate a static self-contained HTML site (`index.html`, `strings.html`,
-`imports.html`, `graph.html`). The function index has a `File` column (the
-function's source) and a `Blocker` column (`rebrew diagnose near`/`rebrew diff`
-blocker guidance). A closed `Status reference` disclosure under the index
-cards explains each status the page names, so a bare `NEAR_MATCHING` is not
-the reader's only clue. With no reversed function found, the note names the
-`reversed_dir` the loader read, not the config key.
+`imports.html`, `graph.html`). The function index opens with a map (one cell
+per function, in address order), the count of each state, the matched
+functions and the bytes of the code section they account for. Its table has
+the name, address, size, status and source file of each function. `CFLAGS`
+is a column when the flags differ (one value for all is said once above the
+table), and `Blocker` (`rebrew diagnose near`/`rebrew diff` guidance) when a
+function has one; the text `rebrew intake` writes for untouched code is left
+out. `What the states mean` explains each status the page names. A function
+with a source and no verdict is `STUB`, as in `rebrew status`. With no
+reversed function found, the note names the `reversed_dir` the loader read,
+from the project root.
 Function, string and import tables split across `*-pN.html` past 250 rows.
 Import stubs stay in `imports.html` only while both import and stub tables
 fit in 250 rows; otherwise they move to `import-stubs.html` (paginated as
 `import-stubs-pN.html` past 250 stub rows), keeping the first page to a few
 hundred rows. Function-index and strings pages after the first show their
 rows' address span in the pager.
-A Mermaid call graph over 32 KiB goes to `callgraph.mmd`; `graph.html` keeps
-the opening lines and links it. The rebrew mark is written once as
+`graph.html` lists who calls whom, the functions with the most edges first
+(250 rows at most; `adjacency.txt` has all). The Mermaid source is in a
+disclosure, or in `callgraph.mmd` when it is over 32 KiB. Pages follow the
+reader's color scheme; print is light, with the target and page number in the
+foot of each sheet, and landscape when the table has both `CFLAGS` and `Blocker`. The rebrew mark is written once as
 `favicon.svg` beside the pages (not inlined per head), alongside `og.svg`,
 a share card no page names (no `og:image` meta). Each text file also gets
 `.gz` and `.zst` sidecars when smaller. Regenerating deletes pages and

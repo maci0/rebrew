@@ -58,7 +58,7 @@ const el = (id) => document.getElementById(id);
 
 // After append fails, keep loaded rows and their count visible. Keep Show more available to
 // retry the missing page, as the hint instructs.
-assert.match(el("results-hint").textContent, /Showing 1 of 1200 functions/);
+assert.match(el("results-hint").textContent, /^1 of 1,200 functions$/);
 failNext = true;
 await el("show-more").onclick();
 failNext = false;
@@ -85,15 +85,20 @@ assert.equal(
 );
 assert.match(
 	el("results-hint").textContent,
-	/Showing 1 of 1200 functions\. Use Show more below/,
-	"the hint still counts what is shown and the button that extends it",
+	/^1 of 1,200 functions$/,
+	"the hint still counts what is shown",
 );
-assert.match(el("dashboard-error").textContent, /Retry functions/);
+assert.match(el("dashboard-error").textContent, /Could not load the next page/);
+assert.equal(
+	document.activeElement,
+	el("retry"),
+	"focus goes to the retry beside the message, above the table",
+);
 
 // Same for the paged globals list, which shares the message path.
 setView("globals");
 await new Promise((resolve) => setImmediate(resolve));
-assert.match(el("globals-hint").textContent, /Showing 1 of 900 globals/);
+assert.match(el("results-hint").textContent, /^1 of 900 globals$/);
 failNext = true;
 await el("show-more-globals").onclick();
 failNext = false;
@@ -108,8 +113,8 @@ assert.equal(
 	"Show more stays for globals",
 );
 assert.match(
-	el("globals-hint").textContent,
-	/Showing 1 of 900 globals\. Use Show more below/,
+	el("results-hint").textContent,
+	/^1 of 900 globals$/,
 	"the globals count stays while the loaded rows do",
 );
-assert.match(el("dashboard-error").textContent, /Retry globals/);
+assert.match(el("dashboard-error").textContent, /Could not load the next page/);
