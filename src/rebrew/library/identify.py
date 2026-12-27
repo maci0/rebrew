@@ -573,6 +573,7 @@ def _flirt_candidates(
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
+        UnreadableFiles,
         arch_stride,
         code_regions,
         compile_signatures,
@@ -594,13 +595,13 @@ def _flirt_candidates(
     if not include_unknown_architecture and unknown_architecture is not None:
         unknown_architecture.extend(key for _base, key in unstated)
 
+    failed = UnreadableFiles()
+
     def parsed(base: Path, key: str) -> list[Any]:
         try:
             return parse_signature_file(base / key)
         except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
-            console.print(
-                f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
-            )
+            failed.add(key, exc)
             if unreadable is not None:
                 unreadable.append(key)
             return []
@@ -616,9 +617,7 @@ def _flirt_candidates(
             try:
                 compile_signatures(sigs)
             except SignatureFileError as exc:
-                console.print(
-                    f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
-                )
+                failed.add(key, exc)
                 if unreadable is not None:
                     unreadable.append(key)
             else:
@@ -721,6 +720,8 @@ def _flirt_candidates(
                 key,
                 _module_from_sig_file(Path(key).name, default_module),
             )
+
+    failed.close()
 
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []

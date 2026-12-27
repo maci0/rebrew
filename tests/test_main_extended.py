@@ -194,6 +194,48 @@ class TestVerbosity:
             root.setLevel(saved_level)
             warnings.showwarning = saved_showwarning
 
+    def test_a_warning_at_a_terminal_is_one_warning_line(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No file, line number or class name: those stay in redirected output and under -v."""
+        import io
+        import logging
+        import warnings
+
+        from rich.console import Console
+
+        from rebrew import cli_logging
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_showwarning = warnings.showwarning
+        buffer = io.StringIO()
+        monkeypatch.setattr(
+            cli_logging,
+            "console",
+            Console(file=buffer, force_terminal=True, color_system=None, width=200),
+        )
+        root.handlers.clear()
+        try:
+            for verbose, start in ((0, "warning: m2c failed"), (1, "warning: ")):
+                buffer.seek(0)
+                buffer.truncate()
+                cli_mod.reset_verbosity()
+                cli_mod.configure_logging(verbose)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("always")
+                    warnings.warn("m2c failed decompiling 0x00401000: exit 1", stacklevel=1)
+                printed = buffer.getvalue()
+                assert printed.startswith(start)
+                assert "UserWarning" not in printed
+                assert ("test_main_extended.py:" in printed) is bool(verbose)
+        finally:
+            cli_mod.reset_verbosity()
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            warnings.showwarning = saved_showwarning
+
     def test_log_lines_escape_forged_newlines(self, capsys: pytest.CaptureFixture[str]) -> None:
         """A newline/ESC in a warning argument cannot forge a second log line."""
         import logging

@@ -35,6 +35,7 @@ from rebrew.cli import (
     json_print,
     parse_va,
     require_config,
+    untrusted_ident,
     untrusted_text,
 )
 from rebrew.errors import EXITS, ConfigError, RebrewError  # base classes: definition-time use
@@ -666,21 +667,56 @@ def compile_signatures(sigs: list[Any]) -> Any:
         raise SignatureFileError("the signatures do not compile into a matcher") from exc
 
 
+#: Unreadable signature files a scan names; it counts the rest.
+NAMED_UNREADABLE = 5
+
+
+class UnreadableFiles:
+    """Print a warning for each signature file a scan cannot read.
+
+    The first :data:`NAMED_UNREADABLE` print as they are added, the others as one
+    count in :meth:`close`: a checkout with an index and without its files has thousands.
+    """
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def add(self, name: str | Path, exc: Exception) -> None:
+        """Count file *name*, and print it with the reason when it is among the first."""
+        self.count += 1
+        if self.count <= NAMED_UNREADABLE:
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            console.print(
+                f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(name)}: "
+                f"{untrusted_ident(reason)}"
+            )
+
+    def close(self) -> None:
+        """Print how many files there were, when some of them were not named."""
+        if self.count > NAMED_UNREADABLE:
+            console.print(
+                f"[yellow]warning:[/yellow] unreadable signature files: {self.count:,}, "
+                f"the first {NAMED_UNREADABLE} named above"
+            )
+
+
 def _parse_sig_files(files: list[Path]) -> list[Any]:
     """Parse each FLIRT signature file, warning (not aborting) on bad ones."""
     if flirt is None:
         warnings.warn("python-flirt not installed, skipping signature scan", stacklevel=2)
         return []
     sigs: list[Any] = []
+    unreadable = UnreadableFiles()
     for filepath in files:
         try:
             parsed = parse_signature_file(filepath)
         except (OSError, SignatureFileError) as e:
             # One bad file must not abort the whole scan.
-            warnings.warn(f"Error loading {filepath}: {e}", stacklevel=2)
+            unreadable.add(filepath, e)
             continue
         sigs.extend(parsed)
-        console.print(f"Loaded {len(parsed)} signatures from {filepath.name}")
+        console.print(f"Loaded {counted(len(parsed), 'signature')} from {filepath.name}")
+    unreadable.close()
     return sigs
 
 

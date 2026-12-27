@@ -170,11 +170,25 @@ def test_a_file_its_checkouts_index_does_not_list_is_not_loaded(tmp_path: Path) 
 
 
 def test_a_file_the_index_lists_but_the_checkout_lacks_is_reported_unreadable(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = _checkout(tmp_path, {**_BOTH, "gcc/x86/gone.pat": "x86"})
-    with pytest.warns(UserWarning, match="Error loading .*gone.pat"):
-        assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    printed = " ".join(capsys.readouterr().err.split())
+    assert "warning: unreadable signature" in printed
+    assert "gone.pat: No such file or directory" in printed
+    assert "Errno" not in printed and "named above" not in printed
+
+
+def test_a_checkout_without_its_files_names_the_first_and_counts_the_rest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = {f"gcc/x86/gone{index:04}.pat": "x86" for index in range(1200)}
+    repo = _checkout(tmp_path, {**_BOTH, **gone})
+    assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    printed = " ".join(capsys.readouterr().err.split())
+    assert printed.count("unreadable signature /") == flirt.NAMED_UNREADABLE == 5
+    assert "warning: unreadable signature files: 1,200, the first 5 named above" in printed
 
 
 #: Files the walk-guard checkout lists: a load answered from its index costs the same few stats at any count.

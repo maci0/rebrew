@@ -190,6 +190,14 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
             file: Any = None,
             line: str | None = None,
         ) -> None:
+            if file is None and console.is_terminal:
+                # At a terminal a warning is a ``warning:`` line, as in _TerminalHandler.
+                text = f"{filename}:{lineno}: " if effective_log_level() < logging.WARNING else ""
+                console.print(
+                    f"[yellow]warning:[/yellow] {untrusted_text(escape_log_text(f'{text}{message}'))}",
+                    highlight=False,
+                )
+                return
             out = file if file is not None else sys.stderr
             # Escape parts, not the joined text: structural newlines stay
             # real, only carried text collapses to one safe line.
