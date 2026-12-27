@@ -161,23 +161,28 @@ function ensureLazyTable(hostId) {
 // alone, but its Show more binding is (re)made, since onclick assignment
 // is idempotent too.
 const LAZY_PANELS = {
-  "view-sections": "<div id='empty-sections' class='empty' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Section stats come from a coverage export; run <code>rebrew coverage export --output snapshots/</code>, then</span> <button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
+  "view-sections": "<div id='empty-sections' class='empty' hidden><span id='sections-empty' role='status'>No section stats for this target yet. Run <code>rebrew coverage export <span>--output snapshots/</span></code> to record them, then</span> <button id='empty-r-sections' class='link-button' aria-label='Reload and show section stats'>Reload</button>.</div><div id='sections-results' class='table-scroll' tabindex='0' role='region' aria-label='Section results' hidden></div>",
   "view-globals": "<div id='empty-gq' class='empty' hidden><span id='globals-empty' role='status'></span> <span id='empty-gq-action'></span></div><div id='globals-results' class='table-scroll' tabindex='0' role='region' aria-label='Global results' hidden></div><div id='globals-show-more-wrap' class='more' hidden><button class='btn' id='show-more-globals'>Show more globals</button></div>",
   "view-history": "<div id='empty-hq' class='empty' hidden><span id='history-empty' role='status'>No status changes recorded for this target yet. Run <code>rebrew test</code> or <code>rebrew verify</code> to record history, then</span> <span id='empty-hq-action'></span></div><div id='history-results' class='table-scroll' tabindex='0' role='region' aria-label='History results' hidden></div><div id='history-show-more-wrap' class='more' hidden><button class='btn' id='show-more-history'>Show more changes</button></div>",
 };
 function ensureLazyPanels() {
   // The rules of the lazy tables ride this chunk with them. Injected once, before the
   // panels are painted, under style-src 'unsafe-inline'. Below 64rem a section is a
-  // paragraph of labeled counts, and a status change names its old status.
+  // paragraph of labeled counts, and a status change names its old status. On paper a
+  // section with more counts than an upright page has room for is such a paragraph too.
   if (!document.getElementById("lazy-panels-style") && document.createElement) {
     const style = document.createElement("style");
     style.id = "lazy-panels-style";
+    const counts = (rows) => rows + " tr{display:block}" + rows + " td{display:inline-block;margin-right:1.25rem}"
+      + rows + " td.name{display:block}" + rows + " td:empty{display:none}"
+      + rows + " [data-label]::before{content:attr(data-label) ' ';color:__MUTED_COLOR__}";
     style.textContent = "#sections-rows th{width:auto}"
+      + "@media print{#sections-rows.wide,.wide tbody{display:block}.wide thead{display:none}"
+      + ".wide tr{height:auto;padding:.4rem 0;border-bottom:1px solid __PRESSED_COLOR__}.wide td{border:0;padding:0}" + counts(".wide") + "}"
       + "@media screen and (max-width:63.99rem){#globals-rows tr{grid-template-columns:minmax(0,1fr) 6rem 5rem}#globals-rows .mono,#globals-rows .module{grid-column:1/-1}"
       + "#history-rows tr{grid-template-columns:minmax(0,1fr) 6rem 10.5rem 8.5rem}#history-rows .when{grid-area:2/1/auto/-1}"
       + "#history-rows .old{text-align:right}#history-rows .old.st::before{content:'from ';font-weight:400;color:__MUTED_COLOR__}"
-      + "#sections-rows tr{display:block}#sections-rows td{display:inline-block;margin-right:1.25rem}"
-      + "#sections-rows td.name{display:block}#sections-rows td:empty{display:none}#sections-rows [data-label]::before{content:attr(data-label) ' ';color:__MUTED_COLOR__}}"
+      + counts("#sections-rows") + "}"
       + "@media (max-width:40rem){#history-rows tr{grid-template-columns:minmax(0,1fr) auto auto}#history-rows .name{grid-column:1/3}#history-rows .st{grid-area:1/3}#history-rows .old{grid-area:2/2/auto/4}#history-rows .when{grid-area:3/1/auto/-1}"
       + "#globals-rows tr{grid-template-columns:minmax(0,1fr) auto}#globals-rows .name{grid-column:1/-1}#globals-rows .size{grid-area:2/2}}";
     document.head.appendChild(style);
@@ -237,6 +242,7 @@ async function renderSections(data, options) {
   body.innerHTML = "";
   // A state no section has gets no column, and a count of zero stays an empty cell.
   const columns = SECTION_COLUMNS.filter(([, at]) => at < 3 || rows.some((r) => r[at]));
+  $("sections-rows").className = columns.length > 9 ? "wide" : "";
   $("sections-rows").querySelector("thead").innerHTML = "<tr><th scope='col'>Section</th>"
     + columns.map(([label]) => "<th scope='col' class='num " + statusMark(label) + "'>" + label + "</th>").join("")
     + "</tr>";

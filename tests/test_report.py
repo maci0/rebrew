@@ -1632,6 +1632,10 @@ class TestChromeTokens:
         css = _stylesheet("index")
         assert ".pager a,.pager .here,.pager .gap{min-height:2.75rem;padding-inline:.5rem;" in css
         assert ".pager .number,.pager .gap{min-width:1.75rem;padding-inline:0}" in css
+        # Each link of the header keeps room for its bold form: one side for all, or the gaps differ.
+        assert "@media (min-width:30rem){header nav a{justify-items:end}}" in css
+        # A blocker's last line is not one short word.
+        assert "text-wrap:pretty}" in css.split("td{border-bottom")[1].split("}")[0] + "}"
         assert "@media (pointer:coarse){.pager .number{min-width:2.75rem}}" in css
         # The outer padding stands outside the text edges.
         assert ".pager>:last-child{margin-inline-end:-.5rem}" in css

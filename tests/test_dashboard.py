@@ -1161,7 +1161,7 @@ class TestHandle:
         # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
         assert 'id="empty-r-targets" class="link-button"' in body
         # Beside the live region: inside it, the re-assert left a word, no button.
-        assert "</code>, then</span> <button id='empty-r-sections' class='link-button'" in body
+        assert "to record them, then</span> <button id='empty-r-sections' class='link-button'" in body
         assert "function announceEmpty" in body
         # Live regions mutated while hidden can be dropped (WCAG 4.1.3):
         # announceEmpty re-asserts after the reveal, and the boot-status
@@ -1265,7 +1265,7 @@ class TestHandle:
         assert "No status changes recorded for this target yet" in body
         assert "No section stats for this target yet" in body
         # The empty Sections dead end names the command that fills it.
-        assert "coverage export --output snapshots/" in body
+        assert "coverage export <span>--output snapshots/</span>" in body
         # …and no other: the static report writes HTML, not the snapshots
         # Sections reads, so offering it beside Reload looped the reader
         # back to the same empty state.
@@ -3409,7 +3409,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12898), ("br", 11596), ("gzip", None)],
+        [("zstd", 12996), ("br", 11686), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3574,6 +3574,30 @@ class TestEncodingNegotiation:
         assert "position:fixed" in veil
         assert "inset:auto 1rem 1rem auto" in veil
         assert "position:absolute" not in veil
+
+    def test_print_says_what_the_page_shows(self) -> None:
+        """A printed list has its count, its filters while they are set, and page numbers.
+
+        The page held 40 of 67 rows and hid the count with the controls around it.
+        """
+        from rebrew.coverage.dashboard import INDEX_HTML
+        from rebrew.coverage.dashboard_assets import VIEWS_JS
+
+        printed = INDEX_HTML.split("@media print{")[1].split("</style>")[0]
+        hidden = printed.split("{display:none}")[0].rpartition("}")[2].split(",")
+        assert "#filter-target" in hidden
+        assert ":has(>#clear-filters:disabled)>div" in hidden
+        assert not {".filters", ".hint", "#results-hint"} & set(hidden)
+        assert 'content:"Page " counter(page) " of " counter(pages)' in INDEX_HTML
+        # Ten counts and more run off an upright page: the section lists them instead.
+        assert "columns.length > 9" in VIEWS_JS
+        assert '@media print{#sections-rows.wide,.wide tbody{display:block}' in VIEWS_JS
+
+    def test_filter_row_keeps_the_count_beside_the_search(self) -> None:
+        """At 820px the search gives way before the count moves to a line of its own."""
+        from rebrew.coverage.dashboard import INDEX_HTML
+
+        assert ".filters :has(>input){flex:1 1 14rem;max-width:20rem}" in INDEX_HTML
 
     def test_page_scrolls_and_the_table_head_stays(self) -> None:
         """The table has no scroll box of its own: the page scrolls, as in the report.

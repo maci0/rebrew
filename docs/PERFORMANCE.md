@@ -3111,7 +3111,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable and the bun harness runs the commented copy). Served body markup
 drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). At this checkpoint both entry assets
-totaled 12898 bytes zstd / 11596 br / 13182 gzip, excluding the lazy
+totaled 12996 bytes zstd / 11686 br / 13286 gzip, excluding the lazy
 `/views.js` chunk (4583 zstd / 3994 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters

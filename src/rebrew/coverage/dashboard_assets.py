@@ -151,7 +151,7 @@ __STATUS_CSS__
   .s-UNKNOWN { font-weight: 400; }
   .filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; margin-top: 1rem; }
   .filters label { display: block; color: var(--rb-muted); font-size: var(--rb-size-caption); font-weight: 600; margin-bottom: .25rem; }
-  .filters :has(> input) { flex: 0 1 20rem; }
+  .filters :has(> input) { flex: 1 1 14rem; max-width: 20rem; }
   select, input { min-height: 2.75rem; padding: .3rem .5rem; width: 10rem; box-sizing: border-box;
     font: inherit; border: 1px solid var(--rb-line); border-radius: var(--rb-radius);
     background: var(--rb-surface); color: inherit; }
@@ -184,7 +184,8 @@ __STATUS_CSS__
     display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem;
     padding: .75rem 1rem; margin-top: 1rem; width: fit-content; }
   .empty { color: var(--rb-muted); margin-top: 1.25rem; text-wrap: balance; }
-  .empty code { display: inline-block; }
+  .empty code { display: inline-block; text-wrap: wrap; }
+  .empty code span { white-space: nowrap; }
   .more { margin-top: 1rem; }
   .btn { padding: .3rem .75rem; border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); background: var(--rb-surface); }
@@ -222,7 +223,7 @@ __STATUS_CSS__
     main { padding-inline: 1rem; }
     #views { order: 1; flex-basis: 100%; }
     .filters > div { flex: 1 1 40%; }
-    .filters :has(> input) { flex-basis: 100%; }
+    .filters :has(> input) { flex-basis: 100%; max-width: none; }
     select { width: 100%; }
     .map .wide { display: none; }
     .map .narrow { display: block; }
@@ -236,7 +237,9 @@ __STATUS_CSS__
     .counts .active { outline: 2px solid Highlight; outline-offset: -1px; }
     th { border-bottom: 1px solid; }
   }
-  @page { margin: 14mm; }
+  @page { margin: 14mm 14mm 18mm;
+    @bottom-right { content: "Page " counter(page) " of " counter(pages);
+      font: var(--rb-size-caption) var(--rb-sans); color: var(--rb-muted); } }
   @media print {
     :root { color-scheme: light; font-size: 80%; }
     header { background: none; color: inherit; padding: 0; }
@@ -245,7 +248,9 @@ __STATUS_CSS__
     .map .hole { stroke: var(--rb-surface); }
     th { box-shadow: none; background: linear-gradient(var(--rb-line), var(--rb-line)) bottom / 100% 1px no-repeat; }
     th, .map, .counts button::before { print-color-adjust: exact; }
-    #views, #reload, .filters, .legend, .more { display: none; }
+    #views, #reload, .legend, .more, #filter-target, #clear-filters, :has(> #clear-filters:disabled) > div { display: none; }
+    .hint { margin: 0; line-height: inherit; }
+    select, input { appearance: none; border: 0; padding: 0; min-height: 0; background: none; }
     tr { break-inside: avoid; }
   }
 </style>
@@ -272,7 +277,7 @@ __STATUS_CSS__
 <p id="boot-action" hidden></p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check project inputs or the selected snapshots.</span> <span><button id="empty-r-targets" class="link-button" aria-label="Reload and look for readable targets">Reload</button>.</span></div>
+<div id="empty-targets" hidden><span id="no-targets" role="status">No readable targets. Check the project inputs or the selected snapshots, then</span> <span><button id="empty-r-targets" class="link-button" aria-label="Reload and look for readable targets">Reload</button>.</span></div>
 <div class="lead"><h2 id="heading" hidden>Functions</h2><p id="note"></p></div>
 <section id="summary" aria-label="Function coverage" hidden>
 <div class="map" id="map" role="img" aria-label="1 cell per function, by status. The counts follow."></div>
@@ -827,6 +832,7 @@ VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
     .replace("__MUTED_COLOR__", paint("muted"))
+    .replace("__PRESSED_COLOR__", paint("pressed"))
 )
 
 

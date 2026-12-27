@@ -378,6 +378,8 @@ assert.equal(
 	cells.slice(3).reduce((sum, n) => sum + Number(n), 0),
 	66,
 );
+// On paper so many counts become a list, and two or three stay a table.
+assert.equal(element("sections-rows").className, "wide");
 // Sections counts itself like every other view ("1 section", not "1 sections"),
 // in the heading, and an empty list reads the same way the others do.
 setView("sections");
@@ -401,6 +403,7 @@ assert.match(sections, /data-label='Bytes'>26,058</);
 assert.match(sections, /data-label='Bytes'>0</);
 assert.match(sections, /data-label='EXACT'><\/td>/);
 assert.doesNotMatch(sections, /STUB|Thunk|PROVEN/);
+assert.equal(element("sections-rows").className, "");
 await renderSections({ sections: [] });
 assert.equal(element("results-status").textContent, "No sections yet");
 assert.equal(element("heading").textContent, "Sections");

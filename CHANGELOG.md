@@ -26,6 +26,8 @@
 - **Fix:** The current page's link in the report and the current tab of the dashboard are white and bold. They were green, which means a verified function. The links keep their place from page to page.
 - **Breaking:** `rebrew.theme.TOKENS` loses the role `mark`, the green of the current link.
 - **Fix:** The Sections page of the dashboard has its Reload button when a target has no section stats. It showed the word alone. Commands in the empty states are set as code and stay on one line.
+- **Fix:** A printed dashboard page has a page number and says how many of the rows it shows ("40 of 67 functions") and which filters are set. A section table with ten counts or more prints as a list; its last column ran off the paper.
+- **Changed:** The search field of the dashboard narrows at 820 px, so the count stays beside it. The gaps between the links in the report's header are even, and a wrapped blocker text does not end on one short word.
 - **Changed:** The empty function list of the report names the dashboard's next step, `rebrew source register`, and the empty Globals page names `rebrew data annotate`.
 - **Fix:** `rebrew binary analyze` lists the NEAR_MATCHING functions of its own target. It listed those of every target in the shared metadata file. Its function part names the function list as what the share counts, and the functions with a source outside it; `functions` in the JSON output has their number as `unlisted`.
 - **Changed:** The legend and the description of the function map figure have the report's status order.

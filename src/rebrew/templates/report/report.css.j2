@@ -29,8 +29,8 @@ header nav a, footer nav a { color: var(--rb-nav); min-height: 2.75rem; margin-b
 /* Each link keeps the width of its bold form, so none moves from page to page. */
 header nav a::after, footer nav a::after { content: attr(data-label); height: 0; overflow: hidden;
         visibility: hidden; font-weight: 600; }
-/* In one row the last link ends on the page's right edge. */
-@media (min-width: 30rem) { header nav a:last-child { justify-items: end; } }
+/* In one row the last link ends on the page's right edge, and the others end as it does. */
+@media (min-width: 30rem) { header nav a { justify-items: end; } }
 header nav a:hover, footer nav a:hover { color: var(--rb-on-band); }
 header nav a.active, footer nav a.active { color: var(--rb-on-band); font-weight: 600; text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
@@ -74,7 +74,7 @@ th { background: var(--rb-sunken); color: var(--rb-muted); font-size: var(--rb-s
      box-shadow: inset 0 -1px 0 var(--rb-line); }
 /* The two fonts of a row have different heights; one with a single line is always this high. */
 tr { height: 2.25rem; }
-td { border-bottom: 1px solid var(--rb-pressed); }
+td { border-bottom: 1px solid var(--rb-pressed); text-wrap: pretty; }
 tbody tr:hover { background: var(--rb-hover); box-shadow: -0.75rem 0 0 var(--rb-hover), 0.75rem 0 0 var(--rb-hover); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0;
                    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
