@@ -221,9 +221,25 @@ class TestSocialCard:
         for token in ("band", "mark", "on-band", "nav"):
             assert TOKENS[token] in SOCIAL_SVG
         assert 'width="1200" height="630"' in SOCIAL_SVG
-        assert "0x" in SOCIAL_SVG and "Rebrew coverage" in SOCIAL_SVG
+        assert ">Rebrew coverage</text>" in SOCIAL_SVG
         # Standalone file opened directly: role+name so AT announces it (1.1.1).
         assert 'role="img" aria-label="Rebrew coverage"' in SOCIAL_SVG
+
+    def test_key_draws_each_state_as_the_maps_do(self) -> None:
+        """The card's cells keep the order, color and shape of the maps."""
+        from rebrew.status_style import CELL_SHAPES, DISPLAY_STATUSES
+        from rebrew.theme import _CARD_KEY, CELL_DARK, SOCIAL_SVG
+
+        assert tuple(state for state, _, _ in _CARD_KEY) == DISPLAY_STATUSES
+        cells = re.findall(
+            r'<rect width="30" height="30" fill="(#\w+)"/>(<rect [^>]*>)?<text [^>]*>(\w+)<',
+            SOCIAL_SVG,
+        )
+        assert [state for _, _, state in cells] == list(DISPLAY_STATUSES)
+        for (state, role, shape), (fill, hole, _) in zip(_CARD_KEY, cells, strict=True):
+            assert shape == CELL_SHAPES.get(state, "")
+            assert fill == CELL_DARK[role]
+            assert bool(hole) == bool(shape), state
 
 
 class TestFavicon:

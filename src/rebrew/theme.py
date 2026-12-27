@@ -246,25 +246,57 @@ FAVICON_SVG = (
     f"{MARK}</svg>"
 )
 
-#: The share card: the title band at card size, painted by the same tokens.
-#: Both surfaces serve the file (the dashboard at ``/og.svg``, the report as
-#: ``og.svg`` beside the pages) but neither head carries an ``og:image``
+#: State, role in ``CELL_DARK`` and cell shape (``status_style.CELL_SHAPES``) on the card.
+_CARD_KEY = (
+    ("EXACT", "exact", ""),
+    ("RELOC", "reloc", "ring"),
+    ("PROVEN", "proven", "bars"),
+    ("NEAR_MATCHING", "near", ""),
+    ("STUB", "stub", ""),
+)
+
+
+def _card_key() -> str:
+    """The states with their cells, spread from margin to margin."""
+    # A label is 0.6em per letter in the monospace faces a crawler has.
+    size, cell, pad = 28, 30, 14
+    widths = [cell + pad + round(len(state) * size * 0.6) for state, _, _ in _CARD_KEY]
+    gap = (1008 - sum(widths)) / (len(widths) - 1)
+    parts: list[str] = []
+    x = 96.0
+    for (state, role, shape), width in zip(_CARD_KEY, widths, strict=True):
+        hole = {
+            "ring": 'x="8" y="8" width="14" height="14"',
+            "bars": 'y="11" width="30" height="8"',
+        }.get(shape)
+        parts.append(
+            f'<g transform="translate({round(x)} 504)">'
+            f'<rect width="{cell}" height="{cell}" fill="{CELL_DARK[role]}"/>'
+            + (f'<rect {hole} fill="{TOKENS["band"]}"/>' if hole else "")
+            + f'<text x="{cell + pad}" y="25">{state}</text></g>'
+        )
+        x += width + gap
+    return (
+        f'<g font-family="monospace" font-size="{size}" fill="{TOKENS["nav"]}">{"".join(parts)}</g>'
+    )
+
+
+#: The share card: the mark, the name and the states with their cells, painted by
+#: the shared tokens. Both surfaces serve the file (the dashboard at ``/og.svg``, the
+#: report as ``og.svg`` beside the pages) but neither head carries an ``og:image``
 #: meta naming it, so no crawler fetches it unprompted and the cold flight
 #: pays no bytes for a preview. ``font-family="monospace"`` keeps the card
 #: legible on a crawler with no ``JetBrains Mono`` installed.
 SOCIAL_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Rebrew coverage">'
     "<title>Rebrew coverage</title>"
-    "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
+    f"<desc>States: {', '.join(state for state, _, _ in _CARD_KEY)}.</desc>"
     f'<rect width="1200" height="630" fill="{TOKENS["band"]}"/>'
-    f'<g transform="translate(96 90) scale(12)">{MARK}</g>'
-    f'<text x="315" y="227" font-family="monospace" font-size="110" font-weight="bold"'
-    f' fill="{TOKENS["mark"]}">0x</text>'
-    f'<text x="96" y="420" font-family="monospace" font-size="96" font-weight="bold"'
+    # The drawing starts 2 units right of and 1 unit below its chip's corner.
+    f'<g transform="translate(68 82) scale(14)">{MARK}</g>'
+    f'<text x="88" y="430" font-family="monospace" font-size="117" font-weight="bold"'
     f' letter-spacing="-0.02em" fill="{TOKENS["on-band"]}">Rebrew coverage</text>'
-    f'<text x="96" y="510" font-family="monospace" font-size="40"'
-    f' fill="{TOKENS["nav"]}">Byte-matched function verdicts per target.</text>'
-    "</svg>"
+    f"{_card_key()}</svg>"
 )
 
 _VAR = re.compile(r"var\(--rb-([a-z-]+)\)")

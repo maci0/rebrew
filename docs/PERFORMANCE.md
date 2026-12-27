@@ -3186,9 +3186,9 @@ Gates:
 
 Repeat loads: the shell links `/app.js?v=<content hash>` and
 `/favicon.svg?v=<content hash>`, both served
-`private, max-age=31536000, immutable` (the 862 B mark and 1303 B
+`private, max-age=31536000, immutable` (the 862 B mark and 1875 B
 `/og.svg?v=<content hash>` card are precompressed too, at 378 B br / 432 B
-zstd / 427 B gzip and 527 B br / 604 B zstd / 597 B gzip respectively).
+zstd / 427 B gzip and 619 B br / 726 B zstd / 725 B gzip respectively).
 `test_handler_serves_precompressed_static` checks both assets. The tab and
 heading share the versioned mark URL. An implicit `/favicon.ico` would return a no-store 404. A warm reload
 is two requests (shell 304, bootstrap 200); client and mark come from the
