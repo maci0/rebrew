@@ -38,9 +38,10 @@ MAP_COLORS = {
     "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
 
-#: Map states drawn as a hollow square: EXACT and RELOC differ mostly on the
+#: Map states drawn as a hollow square. SIZE_MISMATCH shares the failure red with
+#: COMPILE_ERROR and the shape tells them apart; EXACT and RELOC differ mostly on the
 #: blue-yellow axis, which a 4px block loses.
-_HOLLOW = frozenset({"RELOC"})
+_HOLLOW = frozenset({"RELOC", "SIZE_MISMATCH"})
 
 #: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
@@ -196,7 +197,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         for name, items in rows.items()
     )
     map_description = (
-        "One block per catalogued function, ordered by address. "
+        "One block per cataloged function, ordered by address. "
         f"{detail} "
         "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
         "Reloc C blocks are hollow. "
@@ -307,7 +308,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     title = "Data verification" if data else "Reconstruction status"
     description = (
         "Three bars per target: verified initialized .data and .rdata bytes, verified "
-        "catalogued data records including BSS/views, and EXACT records at their reference VA. "
+        "cataloged data records including BSS/views, and EXACT records at their reference VA. "
         "Displacement, drift and unchecked or untracked data remain separate. "
         "Stored content verdicts do not establish storage ownership."
         if data

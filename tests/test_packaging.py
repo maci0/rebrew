@@ -2110,7 +2110,8 @@ class TestUserFacingDocPointers:
     repo ``docs/…``"; gate the same wording on every string a user can read.
     """
 
-    _POINTER = re.compile(r"docs/[A-Za-z0-9_.-]+\.md")
+    #: A full GitHub URL opens anywhere, so only a bare path is a pointer.
+    _POINTER = re.compile(r"(?<!/main/)docs/[A-Za-z0-9_.-]+\.md")
 
     @staticmethod
     def _user_facing_strings(path: Path) -> Iterator[tuple[int, str]]:

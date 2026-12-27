@@ -3237,20 +3237,21 @@ app = typer.Typer(
         "  # Print bind URL + coverage source, then exit\n"
         "  rebrew coverage serve --print-url --json\n\n"
         "[bold]Endpoints:[/bold]\n\n"
-        "  / · · · · · · · · · · · · · HTML shell (targets, summary, function search)\n\n"
-        "  /app.js · · · · · · · · · · Deferred dashboard client\n\n"
-        "  /views.js · · · · · · · · · Lazy Sections/Globals/History chunk (imported on first use)\n\n"
-        "  /favicon.svg · · · · · · ·  The rebrew mark\n\n  /og.svg · · · · · · · · · · ·  Share card (no page names it)\n\n"
-        "  /api/bootstrap · · · · · ·  Targets + first target summary/functions\n\n"
-        "  /api/health · · · · · · · · Liveness: server up + coverage readable\n\n"
-        "  /api/metrics · · · · · · · Prometheus text exposition of the server totals\n\n"
-        "  /api/targets · · · · · · ·  List targets\n\n"
-        "  /api/summary?target= · · ·  Coverage stats (target required)\n\n"
-        "  /api/functions?target= · ·  Function rows (status/module/q/limit/offset)\n\n"
-        "  /api/sections?target= · · · Per-section cell stats\n\n"
-        "  /api/globals?target= · · ·  Global data rows (module/q/limit/offset)\n\n"
-        "  /api/history?target= · · ·  Status-change history (q/limit/offset)\n\n"
-        '[dim]Read-only: project inputs and snapshot files are only read. Target-scoped routes need ?target= (400 if missing, 404 if unknown; in portable mode a target is one readable coverage-<target>.toml; an unknown status= is 400, not an empty page). A present empty module= matches a blank module. Non-GET/HEAD on a served route → 405 with Allow: GET, HEAD; a path the server does not serve → 404 whatever the method; a source with no readable target → 500 database_error on /api/health. A connection past the in-flight cap → 503 server_busy with Retry-After. Error bodies are {"error": "<message>", "code": "<code>"}; branch on code.[/dim]'
+        "  /  HTML shell (targets, summary, function search)\n\n"
+        "  /app.js  Deferred dashboard client\n\n"
+        "  /views.js  Lazy Sections/Globals/History chunk (imported on first use)\n\n"
+        "  /favicon.svg  The rebrew mark\n\n"
+        "  /og.svg  Share card\n\n"
+        "  /api/bootstrap  Targets + first target summary/functions\n\n"
+        "  /api/health  Liveness: server up + coverage readable\n\n"
+        "  /api/metrics  Prometheus text exposition of the server totals\n\n"
+        "  /api/targets  List targets\n\n"
+        "  /api/summary?target=  Coverage stats (target required)\n\n"
+        "  /api/functions?target=  Function rows (status/module/q/limit/offset)\n\n"
+        "  /api/sections?target=  Per-section cell stats\n\n"
+        "  /api/globals?target=  Global data rows (module/q/limit/offset)\n\n"
+        "  /api/history?target=  Status-change history (q/limit/offset)\n\n"
+        'The server writes nothing. An error is {"error": "<message>", "code": "<code>"}. docs/COVERAGE_DOCUMENT.md in the rebrew repo lists the codes.'
     ),
 )
 
@@ -3300,7 +3301,7 @@ def main(
         _server_notice(
             "WARNING",
             f"[yellow]warning:[/] dashboard bound to {escape(host)}:{port} with no "
-            "authentication — any client that can reach this host can read the "
+            "authentication: any client that can reach this host can read the "
             "coverage documents",
         )
 
@@ -3336,7 +3337,7 @@ def main(
     _Handler.reset_served_totals()
     _server_notice(
         "INFO",
-        f"[green]Rebrew dashboard on http://{escape(host)}:{port}[/] — "
+        f"Rebrew dashboard on http://{escape(host)}:{port}; "
         f"[dim]serving {escape(str(source))} (Ctrl+C to stop)[/dim]",
     )
     restore_log: Callable[[], None] | None = None

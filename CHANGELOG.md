@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** Status colors come from the shared palette again. `rebrew.status_style.STATUS_COLORS` and `rebrew.status_style.STATUS_HEX` change values, and with them the re-exports `rebrew.coverage.progress_svg.STATUS_HEX`, `rebrew.coverage.report.STATUS_HEX`, `rebrew.depgraph.STATUS_HEX`, `rebrew.data.render.STATUS_COLORS`, `rebrew.matching.round_trip.STATUS_COLORS`, `rebrew.status.render.STATUS_COLORS`, `rebrew.todo.render.STATUS_COLORS`, `rebrew.verify.cli.STATUS_COLORS` and `rebrew.verify.test.STATUS_COLORS`. `SIZE_MISMATCH` takes the failure color. `rebrew.todo.CATEGORY_COLORS` (`rebrew.todo.render.CATEGORY_COLORS`, `rebrew.todo.cli.CATEGORY_COLORS`) uses the color of the status each category works on.
+
 ## [6.190.0] - 2026-12-25
 
 - **Docs:** Listed `layout/` in `docs/ARCHITECTURE.md` and documented `rebrew verify --json --graded` and `rebrew test --all --json --graded` in `rebrew-workflow`.

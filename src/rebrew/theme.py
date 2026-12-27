@@ -36,6 +36,8 @@ dashboard and report from drifting apart.
 import re
 from types import MappingProxyType
 
+from rebrew import status_colors
+
 #: Semantic name -> value for the shared chrome. Published as a mapping
 #: proxy: dashboard/report threads read these tables concurrently, so a
 #: mutable dict would let one caller's write corrupt another's render.
@@ -96,64 +98,24 @@ TOKENS = MappingProxyType(
     }
 )
 
-#: Status palette (relumea-brand): LIGHT mirrors web word tokens; TERMINAL balances black/white grounds. Keep verdicts, origin, activity, warnings semantically separate.
-LIGHT = MappingProxyType(
-    {
-        "exact": "#0f7a42",
-        "reloc": "#00686e",
-        "proven": "#265937",
-        "library": "#943a77",
-        "thunk": "#5b3fa8",
-        "near": "#445b99",
-        "warn": "#8a5a00",
-        "stub": "#5f6673",
-        # Neutral ladder tail: parked, then unset. Steps of one grey family,
-        # lighter than ``stub`` in order (tests/test_theme ladder gate).
-        "skip": "#616873",
-        "unknown": "#636a73",
-        "live": "#0b5c8a",
-        "fail": "#a32318",
-        # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
-        # the function map's legend lists it apart from "Compile error".
-        "size": "#5a0220",
-    }
-)
+#: Neutral roles the brand export does not name: parked work, then rows nobody
+#: started. Steps of the ``stub`` gray, each a little lighter than the last.
+_NEUTRAL_LIGHT = {"skip": "#616873", "unknown": "#636a73"}
+_NEUTRAL_TERMINAL = {"skip": "#71767f", "unknown": "#74767a"}
 
-TERMINAL = MappingProxyType(
-    {
-        "exact": "#1e864f",
-        "reloc": "#02828b",
-        "proven": "#547f67",
-        "library": "#a65d89",
-        "thunk": "#7c68be",
-        "near": "#6173ac",
-        "stub": "#717581",
-        "skip": "#71767f",
-        "unknown": "#74767a",
-        "live": "#397ba8",
-        "fail": "#bf544c",
-        "size": "#e6036c",
-        "warn": "#9a6d20",
-    }
-)
-
+#: Status palette. ``status_colors.py`` is the brand's export, copied with
+#: provenance (``brand-source.json``); no value is restated here. ``LIGHT`` paints
+#: the HTML surfaces, ``TERMINAL`` clears 4.5:1 on black and on white.
+LIGHT = MappingProxyType({**status_colors.LIGHT, **_NEUTRAL_LIGHT})
+TERMINAL = MappingProxyType({**status_colors.TERMINAL, **_NEUTRAL_TERMINAL})
+#: ``dim`` is the stub gray: a terminal's own faint text falls under 4.5:1.
+#: A prompt's choices and default are plain text, not magenta and cyan.
 RICH_STYLES = MappingProxyType(
     {
-        "green": TERMINAL["exact"],
-        "cyan": TERMINAL["live"],
-        "blue": TERMINAL["near"],
-        "magenta": TERMINAL["thunk"],
-        "yellow": TERMINAL["warn"],
-        "red": TERMINAL["fail"],
-        "bold green": f"bold {TERMINAL['exact']}",
-        "green bold": f"bold {TERMINAL['exact']}",
-        "bold cyan": f"bold {TERMINAL['live']}",
-        "bold blue": f"bold {TERMINAL['near']}",
-        "bold magenta": f"bold {TERMINAL['thunk']}",
-        "bold yellow": f"bold {TERMINAL['warn']}",
-        "yellow bold": f"bold {TERMINAL['warn']}",
-        "bold red": f"bold {TERMINAL['fail']}",
-        "red bold": f"bold {TERMINAL['fail']}",
+        **status_colors.RICH_STYLES,
+        "dim": TERMINAL["stub"],
+        "prompt.choices": "none",
+        "prompt.default": "none",
     }
 )
 
@@ -186,7 +148,7 @@ FAVICON_SVG = (
 SOCIAL_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Rebrew coverage">'
     "<title>Rebrew coverage</title>"
-    "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
+    "<desc>0x Rebrew: function verdicts per target.</desc>"
     f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
     f'<g transform="translate(96 90) scale(12)">{_ESPRESSO}</g>'
     f'<text x="315" y="227" font-family="monospace" font-size="110" font-weight="bold"'
@@ -194,7 +156,7 @@ SOCIAL_SVG = (
     f'<text x="96" y="420" font-family="monospace" font-size="96" font-weight="bold"'
     f' letter-spacing="-0.02em" fill="{TOKENS["surface"]}">Rebrew coverage</text>'
     f'<text x="96" y="510" font-family="monospace" font-size="40"'
-    f' fill="{TOKENS["nav"]}">Byte-matched function verdicts per target.</text>'
+    f' fill="{TOKENS["nav"]}">Function verdicts per target.</text>'
     "</svg>"
 )
 

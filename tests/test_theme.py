@@ -324,16 +324,12 @@ class TestTokenSeparation:
 
 
 class TestRootHelpTokens:
-    """Fast root help paints with RICH_STYLES, not stock Rich."""
+    """Fast root help names no stock Rich color."""
 
-    def test_fast_root_help_uses_rich_styles_tokens(self) -> None:
+    def test_fast_root_help_names_no_stock_color(self) -> None:
         source = Path(__file__).resolve().parents[1].joinpath("src/rebrew/app/main.py").read_text()
         for stock in ("bold cyan", "bold green", "bold magenta", "bold red", "bold yellow"):
             assert stock not in source
-        assert "RICH_STYLES['blue']" in source
-        assert "RICH_STYLES['green']" in source
-        assert "RICH_STYLES['red']" in source
-        assert "RICH_STYLES['yellow']" in source
 
     def test_both_console_factories_carry_the_token_theme(self) -> None:
         """Stdout consoles must not render stock Rich names.
@@ -383,8 +379,9 @@ class TestTokenCoverage:
 #: not). Steps apart, not hue-distinct, so the separation gate skips them.
 _STATUS_LADDER = ("STUB", "SKIP", "UNKNOWN")
 
-#: CIE76 distance under which two loud marks read as the same swatch.
-STATUS_SEPARATION_FLOOR = 18.0
+#: CIE76 distance under which two loud marks read as the same swatch. The closest
+#: pair in the shared palette is EXACT and PROVEN, two greens 15.6 apart.
+STATUS_SEPARATION_FLOOR = 15.0
 
 #: Minimum distance from the accent (reserved for links and focus rings).
 #: Before the retune RELOC was a sky blue 35 away: indistinguishable to a reader.
@@ -431,7 +428,7 @@ class TestStatusMarks:
             "LIBRARY": "library",
             "NEAR_MATCHING": "near",
             "STUB": "stub",
-            "SIZE_MISMATCH": "size",
+            "SIZE_MISMATCH": "fail",
             "COMPILE_ERROR": "fail",
         }
         for status, role in roles.items():

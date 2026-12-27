@@ -179,10 +179,14 @@ class TestCliFigures:
     def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
         """Two legend entries on one swatch make the map unreadable for both."""
         root = _figure("map")
-        legend = {label: swatch.attrib["fill"] for label, swatch in _legend(root).items()}
+        # A hollow square and a solid one of the same color are two swatches.
+        legend = {
+            label: (swatch.attrib["fill"], swatch.attrib.get("class"))
+            for label, swatch in _legend(root).items()
+        }
         assert set(legend) == {label for _color, label in MAP_COLORS.values()}
         assert len(set(legend.values())) == len(legend), legend
-        cells = {path.attrib["fill"] for path in _cells(root)}
+        cells = {(path.attrib["fill"], path.attrib.get("class")) for path in _cells(root)}
         assert {legend["Size differs"], legend["Compile error"]} <= cells
 
     def test_reloc_blocks_are_hollow_so_they_read_apart_from_exact(self, project: Path) -> None:
