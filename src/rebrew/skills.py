@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 lazy import os
 lazy import unicodedata
-lazy from typing import Any
+lazy from typing import Any, override
 
 import typer
 
@@ -321,6 +321,51 @@ def list_skills(
     _get_stdout_console().print(table)
 
 
+def _print_guide(text: str) -> None:
+    """Print a SKILL.md: name and description, then bold headings and plain code."""
+    from rich.console import Group
+    from rich.markdown import CodeBlock, Heading, Markdown
+    from rich.padding import Padding
+    from rich.text import Text
+    from rich.theme import Theme
+
+    class PlainHeading(Heading):
+        @override
+        def __rich_console__(self, console: Any, options: Any) -> Any:
+            self.text.justify = "left"
+            self.text.stylize_before("bold")
+            yield self.text
+
+    class PlainCode(CodeBlock):
+        @override
+        def __rich_console__(self, console: Any, options: Any) -> Any:
+            yield Padding(Text(str(self.text).rstrip()), (0, 0, 0, 2))
+
+    class Guide(Markdown):
+        elements = Markdown.elements | {
+            "heading_open": PlainHeading,
+            "fence": PlainCode,
+            "code_block": PlainCode,
+        }
+
+    stdout = _get_stdout_console()
+    header = parse_frontmatter(text)
+    parts: list[Any] = [
+        Text(header.get("name", ""), style="bold"),
+        Text(header.get("description", "")),
+        Text(""),
+    ]
+    body = _FRONTMATTER_RE.sub("", text, count=1)
+    plain = {f"markdown.{role}": "none" for role in ("code", "item.number", "item.bullet")}
+    with stdout.use_theme(Theme(plain)):
+        parts.append(Guide(body.strip()))
+        # Rich pads the lines of a guide to the full width.
+        for line in stdout.render_lines(Group(*parts), pad=False):
+            row = Text.assemble(*((part.text, part.style or "") for part in line))
+            row.rstrip()
+            stdout.print(row, soft_wrap=True)
+
+
 @app.command(
     "show",
     epilog=("[bold]Examples:[/bold]\n\n  rebrew skills show rebrew-workflow --json"),
@@ -358,9 +403,7 @@ def show_skill(
         return
 
     try:
-        from rich.markdown import Markdown
-
-        _get_stdout_console().print(Markdown(text))
+        _print_guide(text)
     except Exception as exc:
         logger.debug("markdown render failed: %s", exc)
         print(text, end="")

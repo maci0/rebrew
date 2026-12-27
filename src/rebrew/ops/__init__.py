@@ -1095,8 +1095,9 @@ def serve_command(
         raise
     if host not in ("127.0.0.1", "localhost", "::1"):
         console.print(
-            f"serving rebrew ops on http://{host}:{server.server_port} (non-loopback bind: bearer auth required)"
+            "Other machines can reach this address. Every request needs the bearer token."
         )
+    # Callers read the port from this line.
     console.print(f"serving rebrew ops on http://{host}:{server.server_port}")
 
     def stop(_signum: int, _frame: Any) -> None:

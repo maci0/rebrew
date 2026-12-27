@@ -186,7 +186,7 @@ def _enumerate_functions(binary: Path) -> list[tuple[int, int, str]]:
 def blocker_reason(family: str, size: int, version_hint: str) -> str:
     """Describe pending native review or a known compiler-family limitation."""
     if size <= 8:
-        return "Short body or unknown size, pending review and decompilation"
+        return "Short body or unknown size, needs native review"
     if family == "delphi":
         return (
             "Borland Delphi application code; compare the whole-program NE build "
@@ -201,7 +201,7 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "byte-exact matching requires the author's exact toolchain version; "
             "structural matching may be viable"
         )
-    return "Application code, pending decompilation"
+    return "Application code, not decompiled yet"
 
 
 #: A definition name an address anchor can bind, optionally ``::``- or ``.``-qualified
@@ -964,10 +964,10 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            console.print("[bold]dry-run:[/bold] would onboard this binary:")
+            console.print("Dry run: would onboard this binary:")
             console.print(
-                f"  target={target_name} profile={profile} family={family}"
-                f"; {counted(preview_count, 'function')} would be enumerated"
+                f"  target {target_name}, profile {profile}, "
+                f"{counted(preview_count, 'function')} found"
             )
             for note in notes:
                 console.print(f"  [yellow]note:[/yellow] {note}")
@@ -1113,9 +1113,10 @@ def main(
         )
         family = "not identified"
         if result.family and result.family != "unknown":
-            family = untrusted_ident(result.family)
-            if result.version_hint:
-                family += f" ({untrusted_text(result.version_hint)})"
+            hint = result.version_hint or ""
+            # "MSVC (dynamic CRT)" already names the family.
+            named = hint.lower().startswith(result.family.lower())
+            family = untrusted_text(hint if named else f"{result.family} {hint}".strip())
         console.print(f"  detected compiler: {family}")
         console.print(f"  functions: {result.function_count:,}, documented: {result.documented:,}")
         if linked:

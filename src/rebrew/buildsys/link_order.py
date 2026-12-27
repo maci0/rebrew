@@ -641,7 +641,7 @@ def main(
         else:
             atomic_write_text(cmake, render_block(text, block, computed), encoding=cmake_encoding)
             console.print(
-                f"rewrote {block.label} in {cmake.name}: {len(computed)} sources in VA order"
+                f"Rewrote {block.label} in {cmake.name}: {len(computed)} sources in VA order"
             )
             if dropped:
                 names = ", ".join(dropped)

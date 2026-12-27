@@ -2187,9 +2187,7 @@ def _fast_cmake_flags_dry_run(
                 else text.count('set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/')
             )
         )
-        utils_mod.console.print(
-            f"[bold]cmake-flags:[/bold] wrote {output_path} ({count} source files)"
-        )
+        utils_mod.console.print(f"Wrote {output_path} ({utils_mod.counted(count, 'source file')})")
         return True
 
     cache_path: Any = None
@@ -4053,90 +4051,15 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_toolchain_list_json, json_mode=True)
         return True
 
-    if cmd == "toolchain" and len(rest) == 1 and rest[0] == "list":
-        is_tty = False
-        try:
-            is_tty = sys.stderr.isatty()
-        except AttributeError, ValueError, OSError:
-            is_tty = False
-        if not is_tty and not os.environ.get("FORCE_COLOR") and not os.environ.get("COLUMNS"):
+    if cmd == "toolchain" and rest in (["list"], ["list", "--verbose"], ["list", "-v"]):
 
-            def _run_toolchain_list_text() -> None:
-                tc_mod = _import_mod("rebrew.compiler.toolchain")
-                rows = tc_mod.list_toolchains()
-                show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
-                headers = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
-                if show_origin:
-                    headers.append("Origin")
-                headers.append("Withdrawn")
-                width = 80
-                label_width = max(len(h) for h in headers)
-                value_width = width - label_width - 2
-                records: list[list[str]] = []
-                plain = value_width > 0
-                for r in rows:
-                    vals = [
-                        r["name"],
-                        r["image"] or "host-only",
-                        r["binary"],
-                        r["runtime"],
-                        r["flags_style"],
-                        r["obj_ext"],
-                    ]
-                    if show_origin:
-                        vals.append(r.get("origin", "packaged"))
-                    vals.append(r["withdrawn"] or "")
-                    for v in vals:
-                        if (
-                            not isinstance(v, str)
-                            or not v.isascii()
-                            or "[" in v
-                            or "\n" in v
-                            or "\r" in v
-                            or "\t" in v
-                        ):
-                            plain = False
-                            break
-                    if not plain:
-                        break
-                    records.append(vals)
-                if not plain:
-                    tc_cli = _import_mod("rebrew.toolchain_cli")
-                    tc_cli.list_cmd(json_output=False, offset=0, limit=None, fields=None)
-                    return
-                labels = [f"{h:<{label_width}}  " for h in headers]
-                cont_prefix = " " * (label_width + 2)
-                blank = " " * width
-                out: list[str] = ["Toolchains".center(width)]
-                if not records:
-                    for lbl in labels:
-                        out.append(f"{lbl}{'':<{value_width}}")
-                else:
-                    for idx, vals in enumerate(records):
-                        if idx:
-                            out.append(blank)
-                        for lbl, val in zip(labels, vals, strict=True):
-                            if len(val) <= value_width:
-                                out.append(f"{lbl}{val:<{value_width}}")
-                            else:
-                                import textwrap
+        def _run_toolchain_list_text() -> None:
+            _load_cmd_main("rebrew.toolchain_cli", "list_cmd")(
+                limit=None, offset=0, fields=None, verbose=len(rest) > 1, json_output=False
+            )
 
-                                chunks = textwrap.wrap(
-                                    val,
-                                    width=value_width,
-                                    break_long_words=True,
-                                    break_on_hyphens=False,
-                                )
-                                for chunk_idx, chunk in enumerate(chunks):
-                                    prefix = lbl if chunk_idx == 0 else cont_prefix
-                                    out.append(f"{prefix}{chunk:<{value_width}}")
-                status = "available" if tc_mod.docker_available() else "NOT available"
-                out.append(f"container runtime: {status}")
-                sys.stderr.write("\n".join(out) + "\n")
-                sys.stderr.flush()
-
-            _run_fast_callable(_run_toolchain_list_text, json_mode=False)
-            return True
+        _run_fast_callable(_run_toolchain_list_text, json_mode=False)
+        return True
 
     if cmd == "cfg" and len(rest) == 1 and rest[0] == "path":
 

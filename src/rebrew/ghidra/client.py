@@ -1386,7 +1386,7 @@ def apply_commands_via_mcp(
 
             if (i + 1) % 50 == 0 or i == total - 1:
                 pct = (i + 1) * 100 // total
-                console.print(f"  [{pct:3d}%] {i + 1}/{total} operations applied", end="\r")
+                console.print(f"  [{pct:3d}%] {i + 1} of {total} operations applied", end="\r")
 
             # Rate limiting: don't overwhelm the server
             if (i + 1) % 100 == 0:

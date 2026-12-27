@@ -1075,9 +1075,8 @@ def _run_named_locked(
         json_print({"named": names, "inlined": uses, "data_rows": rows_total, "files": files})
     else:
         console.print(
-            f"[bold]inline-strings --named:[/bold] {counted(names, 'global')} inlined at "
+            f"{'Dry run: ' if dry_run else ''}{counted(names, 'global')} inlined at "
             f"{counted(uses, 'use site')}, {counted(rows_total, 'data row')} marked literal"
-            f"{' (dry run)' if dry_run else ''}"
         )
 
 
@@ -1533,8 +1532,8 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"[bold]inline-strings:[/bold] {counted(total, 'use-site')} inlined, "
-            f"{counted(defined, 'string')} defined{' (dry run)' if dry_run else ''}"
+            f"{'Dry run: ' if dry_run else ''}{counted(total, 'use site')} inlined, "
+            f"{counted(defined, 'string')} defined"
         )
 
 

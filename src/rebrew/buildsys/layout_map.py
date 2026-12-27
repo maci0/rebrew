@@ -38,6 +38,7 @@ lazy from rebrew.present import field_list
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
+    byte_size,
     counted,
     try_parse_int,
     untrusted_ident,
@@ -486,15 +487,15 @@ def _print_summary(manifest: Manifest) -> None:
     )
     table = TerminalTable()
     table.add_column("Section", justify="left")
-    for col in ("VA", "Virtual size", "Raw size", "Characteristics"):
+    for col in ("VA", "Size", "Raw size", "Characteristics"):
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(
             untrusted_ident(s["name"]),
-            f"0x{s['va']:x}",
-            f"0x{s['virtual_size']:x}",
-            f"0x{s['raw_size']:x}",
-            f"0x{s['characteristics']:08x}",
+            f"0x{s['va']:08x}",
+            byte_size(s["virtual_size"]),
+            byte_size(s["raw_size"]),
+            f"0x{s['characteristics']:08x}" if s["characteristics"] else "-",
         )
     console.print(table)
     hist = align["histogram"]

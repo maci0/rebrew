@@ -50,12 +50,12 @@ source_ext = ".c"                      # source file extension (.c, .cpp, etc.)
 module = "{module}"                  # metadata module (optional /* ADDRESS: SERVER 0x... */)
 # ignored_symbols = []              # symbols to skip (ASM builtins etc.)
 
-# Per-target cflags presets — keyed by module name, under the target's
+# Per-target cflags presets, keyed by module name, under the target's
 # [compiler] sub-table (a bare [targets."…".cflags_presets] is misplaced).
 # [targets."{target_name}".compiler.cflags_presets]
 # GAME = "/O2 /Gd"
 
-# Per-target compiler override (optional — falls back to global [compiler]).
+# Per-target compiler override (optional; falls back to global [compiler]).
 # This is where a second toolchain goes: one [targets."…".compiler] table per
 # target, not a [compiler.profiles.*] table, which the loader rejects as an
 # unrecognized key.  Windows/DOS toolchains run ONLY through their docker
@@ -64,7 +64,7 @@ module = "{module}"                  # metadata module (optional /* ADDRESS: SER
 # profile = "msvc-6.0-sp6"
 
 # ---------------------------------------------------------------------------
-# Global compiler settings — shared across all targets
+# Global compiler settings, shared across all targets
 # ---------------------------------------------------------------------------
 
 [compiler]
@@ -87,9 +87,9 @@ GAME = "{cflags}"
 # [llm]
 # endpoint = "https://api.example.com/v1"
 # model = "gpt-4o-mini-2024-07-18"
-# api_key = ""   # leave empty — set REBREW_LLM_API_KEY instead
+# api_key = ""   # leave empty; set REBREW_LLM_API_KEY instead
 
-# Per-directory overrides — rebrew-libraries.toml at a library root can
+# Per-directory overrides: rebrew-libraries.toml at a library root can
 # declare toolchain + flags for a whole subtree; per-function TOOLCHAIN/CFLAGS
 # metadata wins.  See the rebrew repo's docs/TOOLCHAIN.md.
 
@@ -791,7 +791,7 @@ BORLAND_CONSTRAINTS = """- **C89-compatible C**: declare variables at block top;
 - **Options**: use the Borland flag dialect, not MSVC switches or GCC-only options
 - **Execution**: use the pinned Borland toolchain image; no host wine/wibo fallback"""
 
-DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C — there is no C source to write
+DELPHI16_CONSTRAINTS = """- **Object Pascal**: Delphi 1.0 compiles Pascal, not C; there is no C source to write
 - **Whole-program build**: `rebrew build delphi PROGRAM.DPR` runs DCC inside the Docker image; no host DOSBox fallback
 - **Comparison scope**: `rebrew binary ne-compare` separates exact file/segment agreement from content overlap. Per-function verdicts compare the target span against the same segment and offset in a whole-program build; there is no per-function COFF object
 - **Forms**: `rebrew binary forms` decodes supported Delphi 1 streams and verifies exact re-encoding; event names are evidence, not recovered bodies

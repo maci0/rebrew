@@ -910,7 +910,7 @@ def import_state(
             proposed.append(dict(proto_row))
             if not json_output:
                 # Preview output belongs only to the dry-run path.
-                console.print(f"  Would update prototype 0x{va:08x} (dry-run)")
+                console.print(f"  Dry run: would update prototype 0x{va:08x}")
             applied_protos += 1
         elif proto_differs:
             if not json_output:

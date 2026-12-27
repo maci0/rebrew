@@ -100,7 +100,7 @@ def report_cu_map(
 
     console.print(
         f"\n[bold]Compilation Unit Map[/bold]  "
-        f"({clustered_count}/{total_funcs} functions in {total_clusters} clusters)\n"
+        f"({clustered_count} of {total_funcs} functions in {total_clusters} clusters)\n"
     )
     print_truncated_if(truncated, len(paged), total_clusters, offset, limit)
 

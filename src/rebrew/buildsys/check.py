@@ -133,8 +133,8 @@ def _missing_sources_result(
         "checked": 0,
         "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
         "message": (
-            f"{counted(len(absent), 'source')} in {recorded_in} no longer exist (first: {first}) -- "
-            f"{build_dir} is stale; re-run the configure step"
+            f"{counted(len(absent), 'source')} in {recorded_in} no longer exist (first: {first}). "
+            f"{build_dir} is out of date; re-run the configure step"
         ),
     }
 
@@ -1069,7 +1069,7 @@ def _check_file_api(
             "not-configured",
             0,
             f"CMake File API codemodel in {build_dir} has no compile record"
-            " (no build.ninja or compile_commands.json) to check against -- re-run the configure step",
+            " (no build.ninja or compile_commands.json) to check against; re-run the configure step",
         )
 
     # Zero matched on either cross-check is the same silent pass: the records
@@ -1080,7 +1080,7 @@ def _check_file_api(
             "not-configured",
             0,
             f"no source in {against} matches the CMake File API codemodel in {build_dir}"
-            " -- re-run the configure step",
+            "; re-run the configure step",
         )
     if drift:
         return _drift_result(checked, drift, "against CMake File API")
@@ -1146,7 +1146,7 @@ def _check_compile_commands(
                 "not-configured",
                 0,
                 f"no source in {build_ninja} matches {build_dir / 'compile_commands.json'}"
-                " -- re-run the configure step",
+                "; re-run the configure step",
             )
         if drift:
             return _drift_result(checked, drift, "in build.ninja")
@@ -1228,7 +1228,7 @@ def _makefile_objects_stale(
             "not-configured",
             checked,
             (
-                f"object freshness probe refused: {expansion} -- "
+                f"object freshness probe refused: {expansion}. "
                 f"{build_make} is not trusted to run on the host; re-run the configure step"
             ),
         )
@@ -1378,7 +1378,7 @@ def check(
                 target_dirs[0] / "build.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
             )
             return _check_result(
-                "not-configured", 0, f"no compile lines in {where0} -- re-run the configure step"
+                "not-configured", 0, f"no compile lines in {where0}; re-run the configure step"
             )
         # Every object lost its Custom comment (a CMake format change, a
         # hand-edited flags.make), so nothing was compared.  Reporting "ok"
@@ -1390,7 +1390,7 @@ def check(
             0,
             (
                 f"no object in build.make has a Custom flags comment in "
-                f"{where} (first: {first}) -- re-run the configure step"
+                f"{where} (first: {first}); re-run the configure step"
             ),
         )
 

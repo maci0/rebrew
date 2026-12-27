@@ -2085,7 +2085,7 @@ def _plan_payload(plan: ImportPlan, result: dict[str, Any], *, written: bool) ->
 
 def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
     """Human-readable plan (and, with ``--apply``, what was written)."""
-    header = "import-splat" if written else "dry run"
+    header = "import-splat" if written else "Dry run"
     console.print(
         f"[bold]{header}:[/bold] {untrusted_ident(plan.splat.path)} -> target {plan.target!r}"
     )
@@ -2129,7 +2129,7 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
             )
         console.print(table)
         if not written:
-            console.print("[dim]annotation syntax:[/dim]")
+            console.print("[dim]Annotation syntax:[/dim]")
             for ann in plan.annotations:
                 for line in ann.declaration.splitlines():
                     console.print(f"  [dim]{untrusted_ident(line)}[/dim]")
@@ -2137,11 +2137,9 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
     for conflict in plan.conflicts:
         console.print(f"[red]conflict:[/red] {untrusted_ident(conflict)}")
     if plan.unresolvable:
-        console.print(
-            "[red]these conflicts need the project fixed first; --force cannot resolve them[/red]"
-        )
+        console.print("Fix these conflicts in the project first. --force cannot resolve them.")
     for name, reason in plan.skipped:
-        console.print(f"[dim]skipped {untrusted_ident(name)}: {untrusted_ident(reason)}[/dim]")
+        console.print(f"[dim]Skipped {untrusted_ident(name)}: {untrusted_ident(reason)}[/dim]")
 
     if plan.splat.ignored:
         ignored = TerminalTable(title="Ignored config keys")
@@ -2152,14 +2150,14 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         console.print(ignored)
 
     if written:
-        console.print(f"wrote {counted(len(result['written']), 'file')}")
+        console.print(f"Wrote {counted(len(result['written']), 'file')}")
         for path in result["written"]:
             console.print(f"  {untrusted_ident(path)}")
         if result["unchanged"]:
             console.print(f"  ({counted(result['unchanged'], 'annotation')} already present)")
     else:
         console.print(
-            f"[bold]dry run:[/bold] {counted(len(plan.annotations), 'annotation')}, "
+            f"Dry run: {counted(len(plan.annotations), 'annotation')}, "
             f"{counted(len(plan.sections), 'layout section')}; re-run with --apply to apply"
         )
     if plan.conflicts and not written:

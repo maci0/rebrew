@@ -103,8 +103,8 @@ def _report(
         return
     if dry_run:
         console.print(
-            f"[dim]dry-run: would initialize BinSync repo at {directory} "
-            f"(root {ROOT_BRANCH}, user {branch})[/dim]"
+            f"Dry run: would initialize BinSync repo at {directory} "
+            f"(root {ROOT_BRANCH}, user {branch})"
         )
     else:
         console.print(

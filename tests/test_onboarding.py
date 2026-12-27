@@ -138,7 +138,7 @@ class TestOnboardingJourney:
         )
         result = runner.invoke(main_mod.app, ["intake", str(FIXTURE)])
         assert result.exit_code == 0, result.output
-        assert f"detected compiler: msvc ({hint})" in result.stdout + result.stderr
+        assert f"detected compiler: msvc {hint}" in result.stdout + result.stderr
 
     def test_intake_names_the_configured_container_runtime(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

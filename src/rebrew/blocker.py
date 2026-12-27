@@ -7,8 +7,8 @@ record blockers through the store.
 
 Usage:
 
-    rebrew blocker set 0x401000 "needs RE structs -- see struct_recover"
-    rebrew blocker set src/client/foo.c "SEH helper -- not matchable from C"
+    rebrew blocker set 0x401000 "needs RE structs, see struct_recover"
+    rebrew blocker set src/client/foo.c "SEH helper, not matchable from C"
     rebrew blocker clear src/client/foo.c
     rebrew blocker show 0x401000 --json
 """

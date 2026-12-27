@@ -567,7 +567,7 @@ def _link_toolchain(
     target = cwd / "toolchain" / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or target.exists():
-        console.print(f"toolchain/{markup_escape(str(rel))} already exists; leaving it as-is")
+        console.print(f"toolchain/{markup_escape(str(rel))} exists and is not changed")
         return target
 
     try:
@@ -1032,7 +1032,7 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     image = spec.image
     if image is None:
         console.print(
-            f"[dim]toolchain: {markup_escape(compiler_profile)} runs natively from PATH, nothing to build[/]"
+            f"{markup_escape(compiler_profile)} runs from PATH, there is no image to build"
         )
         return
     try:
@@ -1693,7 +1693,7 @@ def main(
             )
         else:
             console.print(
-                f"[bold]dry-run:[/bold] would init project {cwd.name!r} "
+                f"Dry run: would init project {cwd.name!r} "
                 f"(target {target_name!r}, binary {binary_name!r}, profile {compiler_profile!r})"
             )
         return

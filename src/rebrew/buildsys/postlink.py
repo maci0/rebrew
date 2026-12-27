@@ -389,7 +389,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
                 f"{counted(prefix_hi - prefix_lo, 'byte')} between the IAT "
                 f"({iat_rva:#x}, size {iat_size:#x}) and the import directory "
                 f"({imp_rva:#x}); the reference has {len(meta.prefix)}. "
-                "Exactly 0x1c short means the /debug directory is present -- "
+                "Exactly 0x1c short means the /debug directory is present: "
                 "/debug adds a 0x1c-byte entry that shifts the import "
                 "directory. Any other value means the built .rdata is itself a "
                 "different length: compare its VirtualSize against the "
@@ -864,7 +864,7 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     text_m = _meta_section(meta, ".text")
     raise ValueError(
         "built .text is not position-aligned with the reference; "
-        f"only {ok}/{total} layout-map entries validate ({coverage_pct:.1f}%, "
+        f"only {ok} of {total} layout-map entries validate ({coverage_pct:.1f}%, "
         f"minimum {minimum_pct:.0f}%). "
         f".text VirtualSize built 0x{text_b.size:x} vs reference 0x{text_m.vs:x}. "
         "The layout package patches by .text-relative offset, so every function "
@@ -942,7 +942,7 @@ def run_fixers(
         if stale_geometry:
             report.messages.append(
                 "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
-                "geometry -- result decides nothing about the current layout"
+                "geometry, so its result says nothing about the current layout"
             )
         report.changed = before != built  # byte-diff is authoritative (zero-copy)
         geometry_current = geometry_current and not report.changed

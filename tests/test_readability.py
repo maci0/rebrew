@@ -150,7 +150,7 @@ class TestReadabilityCli:
             text = CliRunner().invoke(app, [])
             assert text.exit_code == 0, text.output
             assert "src/x.c: no compiler" in text.output
-            assert "incomplete review: 1 of 3 file and target pairs" in text.output
+            assert "Incomplete review: 1 of 3 file and target pairs" in text.output
             as_json = CliRunner().invoke(app, ["--json"])
             assert as_json.exit_code == 0, as_json.output
             payload = json.loads(as_json.output.strip().splitlines()[-1])

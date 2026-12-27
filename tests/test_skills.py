@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from cli_json import cli_command_section, cli_payload
@@ -182,7 +183,9 @@ class TestCLISkillsShow:
     def test_show_known_skill(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-workflow"])
         assert result.exit_code == 0
-        assert "name: rebrew-workflow" in result.output
+        assert result.output.startswith("rebrew-workflow\n")
+        assert "license:" not in result.output
+        assert not re.search(r" $|[┏━┃]", result.output, re.MULTILINE)
 
     def test_show_unknown_skill_fails(self) -> None:
         result = runner.invoke(skills_app, ["show", "no-such-skill-xyz"])

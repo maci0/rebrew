@@ -275,7 +275,7 @@ def summary(
         )
         return
 
-    console.print(f"[bold]binsync summary[/bold] {resolved} (target {cfg.target_name})")
+    console.print(f"[bold]{cfg.target_name}[/bold] and {resolved}")
     console.print(
         "  push: " + ", ".join(f"{push_result.get(key, 0)} {key}" for key in _PUSH_COUNTS)
     )

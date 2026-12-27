@@ -339,8 +339,10 @@ def main(
                 markup=False,
             )
     console.print(
-        f"{counted(len(result['conflicts']), 'path conflict')}; {counted(len(result['refused']), 'unbounded function')}; "
-        f"{counted(len(result['unattributed_references']), 'reference')} without a confirmed function owner"
+        f"{counted(len(result['paths']), 'source path')} found, "
+        f"{counted(len(result['conflicts']), 'conflict')}, "
+        f"{counted(len(result['refused']), 'function')} of unknown extent, "
+        f"{counted(len(result['unattributed_references']), 'reference')} outside a known function"
     )
 
 

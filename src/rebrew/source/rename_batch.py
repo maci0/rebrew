@@ -32,6 +32,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.rename_ops import reuse_bound_sources
 lazy from rebrew.utils import (
+    counted,
     redact_log_personal_data,
     rel_display_path,
     safe_shlex_split,
@@ -169,7 +170,7 @@ def main(
             }
         )
     else:
-        verb = "would rename" if dry_run else "renamed"
+        verb = "would be renamed" if dry_run else "renamed"
         for item in items:
             if "error" in item:
                 console.print(
@@ -178,12 +179,13 @@ def main(
                 )
             else:
                 console.print(
-                    f"line {item['line']}: {verb} {item['old_name']} → {item['new_name']} "
-                    f"({item['files_updated']} files)",
+                    f"line {item['line']}: {item['old_name']} → {item['new_name']} "
+                    f"({counted(item['files_updated'], 'file')})",
                     highlight=False,
                 )
         shown = rel_display_path(plan_file, getattr(cfg, "root", None))
-        console.print(f"{shown}: {len(items) - refused} {verb}, {refused} refused")
+        tail = f", {refused} refused" if refused else ""
+        console.print(f"{shown}: {counted(len(items) - refused, 'name')} {verb}{tail}")
     if refused:
         raise typer.Exit(code=EXIT_MISMATCH)
 

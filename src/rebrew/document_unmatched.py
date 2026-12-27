@@ -189,8 +189,8 @@ def main(
             json_print(payload)
         else:
             console.print(
-                f"[dim]Would document {counted(len(unmatched), 'unmatched function')} "
-                f"({len(funcs) - len(unmatched)} already documented)[/dim]"
+                f"Dry run: would document {counted(len(unmatched), 'unmatched function')}, "
+                f"{len(funcs) - len(unmatched):,} already documented"
             )
         return
 

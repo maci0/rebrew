@@ -28,6 +28,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     page_truncated,
     print_truncated_if,
     require_config,
@@ -99,6 +100,9 @@ def list_cmd(
     limit: int | None = typer.Option(None, "--limit", help="Maximum toolchains to list"),
     offset: int = typer.Option(0, "--offset", help="Skip this many toolchains"),
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Also show the compiler, its flag style and object type"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """List known toolchains and how each is invoked."""
@@ -143,28 +147,26 @@ def list_cmd(
     print_truncated_if(truncated, len(page), len(rows), offset, limit)
     table = TerminalTable(title="Toolchains")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
-    columns = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
+    verbose = option_default(verbose, False)
+    columns = ["Name", "Image", "Runtime"]
+    if verbose:
+        columns += ["Compiler", "Flags", "Object"]
     if show_origin:
         columns.append("Origin")
     columns.append("Withdrawn")
     for col in columns:
         table.add_column(col)
     for r in rows:
-        row = [
-            r["name"],
-            r["image"] or "host-only",
-            r["binary"],
-            r["runtime"],
-            r["flags_style"],
-            r["obj_ext"],
-        ]
+        row = [r["name"], r["image"] or "host-only", r["runtime"]]
+        if verbose:
+            row += [r["binary"], r["flags_style"], r["obj_ext"]]
         if show_origin:
             row.append(r.get("origin", "packaged"))
         row.append(r["withdrawn"] or "")
         table.add_row(*row)
     console.print(table)
     console.print(
-        f"[dim]container runtime: {'available' if docker_available() else 'NOT available'}[/dim]"
+        f"[dim]Container runtime: {'available' if docker_available() else 'not available'}[/dim]"
     )
 
 
@@ -394,14 +396,12 @@ def detect_cmd(
             f"  crt:       {untrusted_ident(info.crt)} ({untrusted_ident(info.crt_linkage)})"
         )
         if info.base_cflags:
-            console.print(f"  base_cflags: {untrusted_text(info.base_cflags)}")
+            console.print(f"  cflags:    {untrusted_text(info.base_cflags)}")
     for e in info.evidence:
         console.print(f"  evidence:  {untrusted_text(e)}")
     compatible_profiles = data["compatible_profiles"]
     if compatible_profiles:
-        console.print(
-            f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compatible_profiles)}"
-        )
+        console.print(f"  profiles:  {', '.join(untrusted_ident(p) for p in compatible_profiles)}")
     elif info.family != "unknown":
         console.print(
             "  [yellow]warning:[/yellow] no rebrew compiler profile can byte-match this family"
@@ -656,7 +656,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
             # so the next vendor run reports already_present over a host
             # that cannot link.
             atomic_write_bytes(bin_dll, ide_dll.read_bytes())
-            console.print("[dim]relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
+            console.print("[dim]Relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
     except OSError as exc:
         vendor.abort_incomplete_vendor(
             extract_dir,
@@ -865,7 +865,7 @@ def smoke_cmd(
                 passed = sum(status == "OK" for status in results.values())
                 console.print(f"{counted(passed, 'toolchain')} reproduced the recorded object")
             elif any(status.startswith("MISMATCH") for status in results.values()):
-                console.print("MISMATCH: the compiled object differs from the recorded one")
+                console.print("The compiled object differs from the recorded one.")
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:
@@ -1136,10 +1136,10 @@ def check_updates_cmd(
         console.print(f"  [{color}]{name:14s}[/] {status}")
     if drifted:
         console.print(
-            "[red]drifted: "
+            "[red]error:[/red] these pins drifted: "
             + ", ".join(drifted)
             + "; 'rebrew toolchain update <name>' prints the new pin for"
-            " recompile-toolchains' sources.json[/red]"
+            " recompile-toolchains' sources.json"
         )
     if not ok:
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -1219,7 +1219,7 @@ def update_cmd(
     new_pin = f"sha256={actual_sha} " + (f"commit={live_commit}" if live_commit else "")
     console.print(f"[yellow]{name}:[/yellow] {old_pin} -> {new_pin.strip()}")
     console.print(
-        "[dim]set it in recompile-toolchains' sources.json, regenerate there, and vendor "
+        "[dim]Set it in recompile-toolchains' sources.json, regenerate there, and vendor "
         "the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md)[/dim]"
     )
 
@@ -1242,7 +1242,7 @@ def install_wibo(
     cfg = require_config(target=target, json_mode=json_output)
     wibo_path = cfg.root / "tools" / "wibo"
     if wibo_path.exists():
-        console.print(f"wibo already installed at {wibo_path}")
+        console.print(f"wibo is installed at {wibo_path}")
         if json_output:
             json_print({"path": str(wibo_path), "downloaded": False, "runner_updated": False})
         return

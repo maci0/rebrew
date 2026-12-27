@@ -1220,7 +1220,8 @@ def _stop_before_write(
         json_print(payload)
         return True
     console.print(
-        f"Would merge [bold]{len(func_out)}[/] functions from {len(input_files)} files "
+        f"Dry run: would merge {counted(len(func_out), 'function')} "
+        f"from {counted(len(input_files), 'file')} "
         f"into {output_path.name}"
     )
     return True

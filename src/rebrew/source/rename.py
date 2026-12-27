@@ -43,7 +43,13 @@ lazy from rebrew.source.rename_ops import (
     plan_type_rename,
     rename_source_name,
 )
-lazy from rebrew.utils import read_source_text, rel_display_path, resolved_path, try_parse_int
+lazy from rebrew.utils import (
+    counted,
+    read_source_text,
+    rel_display_path,
+    resolved_path,
+    try_parse_int,
+)
 
 #: Offending sources named in a rename failure, one line each.
 _RENAME_FAILURE_FILE_LIMIT = 10
@@ -434,10 +440,8 @@ def _report(
             }
         )
         return
-    verb = "Would rename" if dry_run else "Renamed"
-    console.print(
-        f"{'[dim]Dry run:[/dim] ' if dry_run else ''}{verb} {plan.old_name} → {plan.new_name}"
-    )
+    verb = "Dry run: would rename" if dry_run else "Renamed"
+    console.print(f"{verb} {plan.old_name} → {plan.new_name}")
     for change in plan.files:
         shown = rel_display_path(change.path, root)
         for edit in change.edits:
@@ -464,9 +468,9 @@ def _report(
     if plan.input_hashes:
         console.print(f"  input digest: {plan.input_digest}")
     if dry_run:
-        console.print(f"[dim]Would update {updated} files.[/dim]")
+        console.print(f"Dry run: would update {counted(updated, 'file')}")
     else:
-        console.print(f"Updated {updated} files.")
+        console.print(f"Updated {counted(updated, 'file')}")
 
 
 def _parse_reference_owners(

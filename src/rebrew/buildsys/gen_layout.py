@@ -64,6 +64,7 @@ lazy from rebrew.formats.pe_image import PeImport, derive_link_options, parse_pe
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
+    counted,
     fold_ident,
     pe_name_token,
     run_process_group,
@@ -680,7 +681,7 @@ def main(
             json_print(result)
         else:
             console.print(
-                f"[bold]dry-run:[/bold] would write {len(exports)} exports, "
+                f"Dry run: would write {len(exports)} exports, "
                 f"{len(imports)} imports scaffolding under {out_dir} "
                 f"and layout/{cfg.target_name}/"
             )
@@ -763,9 +764,9 @@ def main(
     if json_output:
         json_print(result)
     else:
-        console.print(f"build layout: {len(exports)} exports, {len(imports)} imports")
+        console.print(f"{counted(len(exports), 'export')}, {counted(len(imports), 'import')}")
         for w in written:
-            console.print(f"  wrote {w}")
+            console.print(f"Wrote {w}")
 
 
 def main_entry() -> None:

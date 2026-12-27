@@ -92,7 +92,7 @@ class TestIntake:
         # STUB .c written: pure C, identity in the store.
         stub = (tmp_path / "src" / "game" / "fcn_00401000.c").read_text()
         assert "/* ADDRESS: GAME 0x00401000 */" in stub
-        assert "Application code, pending decompilation" in stub
+        assert "Application code, not decompiled yet" in stub
         assert "// STUB:" not in stub
         from rebrew.metadata.functions import get_entry
 
@@ -106,7 +106,7 @@ class TestIntake:
         assert other["symbol"] == "_fcn_00401020"
         assert other["name"] == "fcn_00401020"
         assert other["file"] == "src/game/fcn_00401020.c"
-        assert other["blocker"] == "Short body or unknown size, pending review and decompilation"
+        assert other["blocker"] == "Short body or unknown size, needs native review"
         # metadata has blocker + STUB
         meta = (tmp_path / "rebrew-functions.toml").read_text()
         assert "blocker" in meta
@@ -385,7 +385,7 @@ class TestIntake:
         assert "void sound_init(void)" in stale.read_text(encoding="utf-8")
         text = edited.read_text(encoding="utf-8")
         assert "void sound_stop(void)" in text
-        edited.write_text(text.replace("pending review", "reviewed by hand"), encoding="utf-8")
+        edited.write_text(text.replace("needs native review", "reviewed by hand"), encoding="utf-8")
 
         monkeypatch.setattr(
             "rebrew.intake._enumerate_functions",
@@ -485,7 +485,7 @@ class TestBlockers:
     @pytest.mark.parametrize("size", [0, 1, 6, 8])
     def test_small_size_does_not_establish_import_origin(self, size: int) -> None:
         assert blocker_reason("msvc", size, "") == (
-            "Short body or unknown size, pending review and decompilation"
+            "Short body or unknown size, needs native review"
         )
 
     def test_delphi_reason(self) -> None:
@@ -495,7 +495,7 @@ class TestBlockers:
         assert "MinGW" in blocker_reason("mingw", 64, "pre-8 GCC style")
 
     def test_default_reason(self) -> None:
-        assert "pending" in blocker_reason("msvc", 64, "")
+        assert blocker_reason("msvc", 64, "") == "Application code, not decompiled yet"
 
     def test_version_hint_cannot_break_out_of_the_stub_comment(self) -> None:
         """The hint is a PDB/DIE string out of the target binary, and the reason

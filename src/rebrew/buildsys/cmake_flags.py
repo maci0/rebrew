@@ -72,6 +72,7 @@ lazy from rebrew.metadata.functions import load_metadata as load_metadata
 lazy from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     posix_child,
 )
 lazy from rebrew.utils import (
@@ -220,7 +221,7 @@ def main(
         # annotated-only map.
         _emit_json(written, emit, problems, notes, cfg.defines, cmake_target)
     elif not dry_run:
-        console.print(f"[bold]cmake-flags:[/bold] wrote {output} ({len(emit)} source files)")
+        console.print(f"Wrote {output} ({counted(len(emit), 'source file')})")
 
 
 def main_entry() -> None:

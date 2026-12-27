@@ -2892,12 +2892,12 @@ def main(
         )
 
     if relink is not None and exclude_object is not None:
-        console.print(f"[dim]relinking without {exclude_object}: {relink}[/dim]")
+        console.print(f"[dim]Relinking without {exclude_object}: {relink}[/dim]")
         linker_output = _run_relink(
             relink if relink.is_absolute() else root / relink, exclude_object, json_output
         )
     elif build_cmd:
-        console.print(f"[dim]building: {build_cmd}[/dim]")
+        console.print(f"[dim]Building: {build_cmd}[/dim]")
         if exclude_file is not None and not exclude_file.is_absolute():
             exclude_file = root / exclude_file
         linker_output = _run_build(
@@ -2942,7 +2942,7 @@ def main(
             else:
                 stubbed.add(sym)
         if skipped:
-            console.print(f"[dim]skipped {skipped} library symbols (provided by CRT lib)[/dim]")
+            console.print(f"{counted(skipped, 'library symbol')} skipped, the CRT library has them")
         unresolved = stubbed
         if not unresolved:
             error_exit("all unresolved symbols are library symbols", json_mode=json_output)
@@ -2990,7 +2990,7 @@ def main(
                 + (" …" if len(dropped) > 8 else "")
             )
             console.print(
-                "[dim]carry them via --specials/--footer, or keep the existing file[/dim]"
+                "[dim]Carry them with --specials/--footer, or keep the existing file[/dim]"
             )
 
     payload: dict[str, typing.Any] = {
@@ -3009,7 +3009,7 @@ def main(
     if dry_run:
         print(content)
         return
-    console.print(f"[bold]build symbol-stubs:[/bold] wrote {target} ({len(unresolved)} symbols)")
+    console.print(f"Wrote {target} ({counted(len(unresolved), 'symbol')})")
 
 
 def main_entry() -> None:

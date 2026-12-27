@@ -87,8 +87,8 @@ def main(
 
     if not json_output and foreign and not dry_run:
         console.print(
-            f"[dim]cmake-sources: {counted(len(foreign), 'file')} {agree(len(foreign), 'carries', 'carry')} no {target_module_name} binding "
-            f"and are excluded from the build[/dim]"
+            f"{counted(len(foreign), 'file')} without a {target_module_name} binding "
+            f"{agree(len(foreign), 'is', 'are')} left out of the build"
         )
     if dry_run:
         if not json_output:
@@ -113,7 +113,7 @@ def main(
             }
         )
     elif not dry_run:
-        console.print(f"[bold]cmake-sources:[/bold] wrote {output} ({len(rels)} source files)")
+        console.print(f"Wrote {output} ({counted(len(rels), 'source file')})")
 
 
 def main_entry() -> None:

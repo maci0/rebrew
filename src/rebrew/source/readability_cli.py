@@ -53,7 +53,7 @@ def main(
         if not report["complete"]:
             missing = len({(item["file"], item.get("target")) for item in report["unavailable"]})
             console.print(
-                f"incomplete review: {missing} of {report['pairs']} file and target pairs "
+                f"Incomplete review: {missing} of {report['pairs']} file and target pairs "
                 "lack evidence",
                 markup=False,
             )
