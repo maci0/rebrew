@@ -306,7 +306,9 @@ def detect_cmd(
 ) -> None:
     """Detect which compiler/toolchain built a binary; check profile alignment."""
     from rebrew.toolchain_detect import (
+        backend_display_name,
         compatible_profiles,
+        compiler_name,
         detect_toolchain,
         profile_matches_detection,
     )
@@ -378,10 +380,9 @@ def detect_cmd(
         console.print("[bold]Compiler not identified[/bold]")
     else:
         console.print(
-            f"[bold]{untrusted_ident(info.family)}[/bold]"
-            f"{(', ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
+            f"[bold]{untrusted_text(compiler_name(info.family, info.version_hint))}[/bold]"
             f"  {untrusted_ident(info.confidence)} confidence"
-            f"{', from ' + untrusted_ident(info.detected_by) if info.detected_by else ''}"
+            f"{', from ' + untrusted_ident(backend_display_name(info.detected_by)) if info.detected_by else ''}"
         )
     profiles = sorted(compat or ())
     crt = f"{info.crt} ({info.crt_linkage})" if info.crt else ""

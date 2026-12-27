@@ -710,7 +710,7 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
         except httpx.HTTPError as exc:
             opened.fail(type(exc).__name__)
             raise McpError(
-                f"Failed to initialize MCP session: {exc}",
+                f"cannot open an MCP session: {exc}",
                 kind="network",
                 retryable=True,
             ) from exc
@@ -730,7 +730,7 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
                 opened.set("http.response.status_code", code)
             opened.fail(f"status {code}" if code is not None else "initialize failed")
             raise McpError(
-                f"Failed to initialize MCP session: HTTP {code}",
+                f"cannot open an MCP session: HTTP {code}",
                 kind="http",
                 status_code=code,
                 retryable=code in RETRYABLE_HTTP_STATUS if code is not None else False,
@@ -1269,7 +1269,7 @@ def apply_commands_via_mcp(
             session_cleanup.callback(end_mcp_session, http, endpoint, session_id)
         except httpx.HTTPError as exc:
             raise McpError(
-                f"Failed to initialize MCP session: {exc}",
+                f"cannot open an MCP session: {exc}",
                 kind="network",
                 retryable=True,
             ) from exc

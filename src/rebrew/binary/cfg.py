@@ -81,6 +81,7 @@ lazy from rebrew.utils import (
     clone_plain,
     parse_int_literal,
     preset_module_key,
+    shell_quote,
     untrusted_ident,
 )
 
@@ -984,9 +985,9 @@ def _add_target_locked(
     if shared_hint:
         console.print(
             "[dim]  Shared functions: rebrew source import-related --from "
-            f'"{other_targets[0]}" --shared --target "{name}"[/dim]'
+            f"{shell_quote(other_targets[0])} --shared --target {shell_quote(name)}[/dim]"
         )
-    console.print(f'\nNext: rebrew todo --target "{name}" --stats')
+    console.print(f"\nNext: rebrew todo --target {shell_quote(name)} --stats")
 
 
 @target_app.command(

@@ -227,8 +227,8 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
             status=OK,
             message=(
                 f"Loaded {cfg.binary_format.upper()} "
-                f"(base=0x{info.image_base:x}, "
-                f".text=0x{info.text_va:x}, "
+                f"(base=0x{info.image_base:08x}, "
+                f".text=0x{info.text_va:08x}, "
                 f"{sections} sections)"
             ),
         )
@@ -745,6 +745,7 @@ def check_toolchain_alignment(
 
     from rebrew.toolchain_detect import (
         DIE_UNAVAILABLE,
+        compiler_name,
         profile_matches_detection,
     )
 
@@ -767,7 +768,7 @@ def check_toolchain_alignment(
         )
 
     aligned, explanation = profile_matches_detection(profile, info)
-    detail = f"detected {info.family} ({info.version_hint or 'unknown version'})"
+    detail = f"detected {compiler_name(info.family, info.version_hint)}"
     if info.codegen:
         detail += f"; code generator: {info.codegen}"
     if info.detected_by:

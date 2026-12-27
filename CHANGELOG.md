@@ -27,6 +27,11 @@
 - **Fix:** Undoing a patch in the test suite also restores the modules that copied the patched name while it was in place. They kept the fake, so a later test in the same process could fail, depending on how the coverage shards split the files. The CI run of 6.191.0 failed this way (`decompile_snapshot`, `security_scan_snapshot`); 13 test files left such a fake behind.
 - **Breaking:** The sibling `resembl` checkout pin moved from `v8.0.1` to `v9.0.0` (`RESEMBL_REF`/`RESEMBL_SHA` in the Makefile, `resembl>=9.0.0,<10` in the `similarity` dependency group): `make clone-resembl` fetches the new pin and `make setup` rejects a checkout at the old version. A checkout that pins the old sibling must be cloned again at `v9.0.0`.
 - **Fix:** `rebrew.metadata_carry` keeps the data and type rows that an edit published. A new analysis of the binary dropped the names and types a person had given to globals.
+- **Fix:** The detected compiler has one name in `init`, `doctor`, `binary analyze`, `build layout-map` and `toolchain detect` ("MSVC (dynamic CRT)"). The family stood before it a second time. `build layout-map` and `toolchain detect` name the detector in words ("codegen heuristics").
+- **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied").
+- **Changed:** The text of a preview opens with "Dry run: nothing was written" where it printed `dry_run: true`, and a real run no longer prints the field. `--json` keeps it.
+- **Fix:** `target add` quotes the target in its next command only when the shell needs it, and `metadata backup` says why the source tree must be copied.
+- **Fix:** A failed connection to Ghidra reads "cannot open an MCP session: …".
 
 ## [6.191.0] - 2026-12-27
 

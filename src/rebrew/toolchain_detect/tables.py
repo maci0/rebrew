@@ -339,6 +339,13 @@ def backend_display_name(detected_by: str) -> str:
     return BACKEND_DISPLAY.get(detected_by, detected_by)
 
 
+def compiler_name(family: str, version_hint: str) -> str:
+    """The detected family and version; a version such as "MSVC 6.0" already names the family."""
+    if version_hint.lower().startswith(family.lower()):
+        return version_hint
+    return f"{family} {version_hint}".strip()
+
+
 # ---------------------------------------------------------------------------
 # Plugin binary detectors — compiler families the packaged backends don't know
 # ---------------------------------------------------------------------------

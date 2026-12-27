@@ -195,10 +195,10 @@ def _scaffold_lock_path(cwd: Path) -> Path:
 
 
 def _compiler_named(tc: ToolchainInfo) -> str:
-    """The detected family and version hint; a hint such as "MSVC 6.0" already names the family."""
-    hint = getattr(tc, "version_hint", "") or ""
-    named = hint if hint.lower().startswith(tc.family.lower()) else f"{tc.family} {hint}"
-    return named.strip()
+    """The detected compiler of *tc* in words."""
+    from rebrew.toolchain_detect import compiler_name
+
+    return compiler_name(tc.family, getattr(tc, "version_hint", "") or "")
 
 
 def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:

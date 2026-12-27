@@ -4109,7 +4109,7 @@ def _warn_uncarried_backup_references(root: Path) -> None:
         )
     for path in source_dirs:
         logger.warning(
-            "%s: source trees are not in this backup. Copy them separately, "
+            "%s: source trees are not in this backup. Copy them separately: "
             "the backup alone does not recover the project",
             path,
         )

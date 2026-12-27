@@ -510,10 +510,13 @@ def _print_summary(manifest: Manifest) -> None:
     )
     toolchain_text = "not identified"
     if toolchain["family"] != "unknown":
-        version = f" {toolchain['version_hint']}" if toolchain["version_hint"] else ""
-        source = f", from {toolchain['detected_by']}" if toolchain["detected_by"] else ""
+        from rebrew.toolchain_detect import backend_display_name, compiler_name
+
+        detected_by = toolchain["detected_by"]
+        source = f", from {backend_display_name(detected_by)}" if detected_by else ""
         toolchain_text = (
-            f"{toolchain['family']}{version} ({toolchain['confidence']} confidence{source})"
+            f"{compiler_name(toolchain['family'], toolchain['version_hint'])}, "
+            f"{toolchain['confidence']} confidence{source}"
         )
     fields = [
         ("Function starts mod 16", starts),

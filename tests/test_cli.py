@@ -624,7 +624,7 @@ class TestPrintReportText:
         captured = capsys.readouterr()
         text = captured.err
         assert "functions:    0\n" in text
-        assert "dry_run:      false\n" in text
+        assert "dry_run" not in text
         assert "findings:     none\n" in text
         assert "preprocessed: true\n" in text
         assert "note:         none\n" in text

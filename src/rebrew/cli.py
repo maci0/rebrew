@@ -1675,12 +1675,17 @@ def print_report(
 ) -> None:
     """Print *report* as JSON when *json_output*, else as console text.
 
-    *plain* is passed to :func:`json_print`.
+    The text of a report with ``dry_run`` opens with a sentence instead of that
+    field. *plain* is passed to :func:`json_print`.
     """
     if json_output:
         json_print(report, plain=plain)
-    else:
-        console.print(report_text(report), markup=False, soft_wrap=True)
+        return
+    if isinstance(report, dict) and "dry_run" in report:
+        if report["dry_run"]:
+            console.print("Dry run: nothing was written")
+        report = {key: value for key, value in report.items() if key != "dry_run"}
+    console.print(report_text(report), markup=False, soft_wrap=True)
 
 
 CACHE_STATS_FIELDS = {

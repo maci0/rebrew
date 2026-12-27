@@ -1569,6 +1569,7 @@ class TestCLIAddTargetMissingBinary:
             ["target", "add", "client", "--binary", "original/client.exe", "--arch", "x86_32"],
         )
         assert result.exit_code == 0
+        assert "Next: rebrew todo --target client --stats" in result.output
         doc, _ = load_toml(tmp_path)
         assert "client" in doc["targets"]
 

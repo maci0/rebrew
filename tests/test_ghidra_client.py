@@ -668,7 +668,7 @@ class TestInitMcpSession:
             raise httpx.ConnectError("conn refused")
 
         client = _poster(_post)
-        with pytest.raises(McpError, match="Failed to initialize MCP session") as ei:
+        with pytest.raises(McpError, match="cannot open an MCP session") as ei:
             init_mcp_session(client, "http://x")  # type: ignore[arg-type]
         assert ei.value.kind == "network"
         assert ei.value.retryable is True
@@ -1117,7 +1117,7 @@ class TestApplyCommandsViaMcp:
 
         script: list[object] = [httpx.ConnectError("conn refused")]
         monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
-        with pytest.raises(McpError, match="Failed to initialize MCP session") as ei:
+        with pytest.raises(McpError, match="cannot open an MCP session") as ei:
             apply_commands_via_mcp([self._cmd("create-function", address="0x1000")])
         assert ei.value.kind == "network"
         assert ei.value.retryable is True

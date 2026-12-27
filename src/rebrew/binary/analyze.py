@@ -1188,7 +1188,7 @@ def main(
     meta = dossier["meta"]
     console.print(
         f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format']}, "
-        f"image base 0x{meta['image_base']:x})"
+        f"image base 0x{meta['image_base']:08x})"
     )
 
     console.print()
@@ -1211,9 +1211,11 @@ def main(
 
     tc = dossier["toolchain"]
     if tc and tc["family"] != "unknown":
+        from rebrew.toolchain_detect import compiler_name
+
         console.print(
-            f"[bold]Toolchain:[/bold] {tc['family']} ({tc['version_hint'] or 'unknown version'}, "
-            f"{tc['confidence']} confidence)"
+            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])}, "
+            f"{tc['confidence']} confidence"
             + (f", flags: {' '.join(tc['flags'])}" if tc["flags"] else "")
             + (f", opt: {tc['opt_level']}" if tc.get("opt_level") else "")
         )

@@ -10476,7 +10476,7 @@ class TestDecompilersOffered:
 
         def refused(*_args: Any, **_kwargs: Any) -> Any:
             raise McpError(
-                "Failed to initialize MCP session: [Errno 111] Connection refused", kind="network"
+                "cannot open an MCP session: [Errno 111] Connection refused", kind="network"
             )
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", refused)

@@ -54,6 +54,7 @@ lazy import bisect
 lazy import codecs
 lazy import copy
 lazy import datetime as dt
+lazy import errno
 lazy import hashlib
 lazy import ipaddress
 lazy import logging
@@ -1033,6 +1034,16 @@ _PROPER_NAMES = frozenset(
 #: What ``str(OSError)`` adds to the reason: the number before it and the path after it.
 _OS_ERROR_RE = re.compile(r"\[Errno \d+\] ([^:\n)]+)(?:: (['\"])(.+?)\2)?")
 
+
+@functools.cache
+def _os_reason_re() -> re.Pattern[str]:
+    """An operating system reason without its number, after a colon."""
+    reasons = {os.strerror(number) for number in errno.errorcode}
+    return re.compile(
+        rf"(?<=: )(?:{'|'.join(re.escape(r) for r in sorted(reasons, key=len, reverse=True))})(?![a-z])"
+    )
+
+
 #: Validator wording that a wrong command-line value can bring.
 _VALIDATOR_WORDS = (
     (re.compile(r"(?<=: )Value error, "), ""),
@@ -1057,6 +1068,7 @@ def error_text(text: str) -> str:
     if not console.is_terminal:
         return text
     text = _OS_ERROR_RE.sub(_plain_os_error, text)
+    text = _os_reason_re().sub(lambda match: match[0][0].lower() + match[0][1:], text)
     for pattern, words in _VALIDATOR_WORDS:
         text = pattern.sub(words, text)
     word = re.match(r"[A-Z][a-z]*(?=[ ,:])", text)
