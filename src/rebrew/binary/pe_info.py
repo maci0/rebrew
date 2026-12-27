@@ -190,10 +190,10 @@ _STRUCTURED_KEYS = frozenset(
 #: thousands). The terminal truncates with an omitted count; ``--json`` keeps all.
 _MAX_TABLE_ROWS = 64
 
-#: Non-PE note, parameterized by format name and what it lacks (ELF has sections).
+#: Note of a file that is no PE: the PE fields its payload leaves out.
 _PE_ONLY_NOTE = (
-    "PE-only metadata ({missing}security flags, Authenticode, debug, "
-    "Rich header) is unavailable for {fmt} binaries"
+    "This is {fmt} file. Only PE files have security flags, an Authenticode "
+    "signature, a debug directory and a Rich header."
 )
 
 #: ELF ``sh_flags`` bits the section map reads.
@@ -670,7 +670,7 @@ def _pe_type(header: Any) -> str | None:
 
 
 def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
-    """ELF identity block, its mapped sections, and the note on what is PE-only."""
+    """ELF identity block, its mapped sections, and the note on what only a PE has."""
     header = getattr(elf, "header", None)
     entry_point = _to_int(getattr(elf, "entrypoint", 0)) or 0
     image_base = _to_int(getattr(elf, "imagebase", 0)) or 0
@@ -683,7 +683,7 @@ def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
         "entry_bytes": _entry_bytes(elf, entry_point),
         "size": size,
         "sections": _elf_sections(elf, image_base),
-        "note": _PE_ONLY_NOTE.format(missing="", fmt="elf"),
+        "note": _PE_ONLY_NOTE.format(fmt="an ELF"),
     }
 
 
@@ -735,7 +735,7 @@ def _macho_payload(macho: Any, size: int, arch: str) -> dict[str, object]:
         "entry_point": entry_point,
         "entry_bytes": _entry_bytes(binary, entry_point),
         "size": size,
-        "note": _PE_ONLY_NOTE.format(missing="sections, ", fmt="macho"),
+        "note": _PE_ONLY_NOTE.format(fmt="a Mach-O") + " Its sections are not listed.",
     }
 
 

@@ -63,6 +63,7 @@
 - **Fix:** Toolchain detection names a compiler once: `DIE: compiler GCC (Ubuntu 13.3.0) 13.3.0` and `GCC (GNU) 13-win32`, where it printed `DIE: compiler Compiler: GCC((Ubuntu 13.3.0) 13.3.0)` and `GCC GCC: (GNU) 13-win32`. The JSON fields `evidence` and `version_hint` carry the same text.
 - **Fix:** The comment and blocker that `intake` writes into a new source have no em dash and no nested brackets. Existing files keep theirs.
 - **Fix:** Errors print `hint:` before the next step, and `~~` in a diff legend or a compiler's underline is no longer taken for a home directory.
+- **Fix:** The note of `rebrew binary pe` on an ELF or Mach-O file is a sentence that names the format ("This is an ELF file."). It said that PE-only metadata "is unavailable for elf binaries".
 - **Tests:** Four tests that rewrite a file wait until the clock that stamps files has moved. On a kernel that stamps files every 4 ms, two writes got the same times and the tests failed at random.
 
 ## [6.190.0] - 2026-12-25

@@ -531,10 +531,11 @@ class TestNonPe:
         info = pe_info(MINI_ELF)
         assert info["entry_bytes"] == MINI_PE_ENTRY_BYTES
 
-    def test_elf_note_mentions_pe_only(self) -> None:
-        note = pe_info(MINI_ELF)["note"]
-        assert isinstance(note, str)
-        assert "PE-only" in note
+    def test_elf_note_names_the_format_and_the_missing_fields(self) -> None:
+        assert pe_info(MINI_ELF)["note"] == (
+            "This is an ELF file. Only PE files have security flags, an Authenticode "
+            "signature, a debug directory and a Rich header."
+        )
 
     def test_elf_sections_in_the_pe_shape(self) -> None:
         """An ELF's mapped sections, RVA-relative like a PE's, so memory reads
