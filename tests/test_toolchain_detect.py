@@ -254,7 +254,8 @@ class TestDetectWithDie:
                 "DIE: compiler GCC (GNU) 4.8.5[EXEC AMD64-64]",
             ),
             ("compiler: GCC(13.3.0)", "DIE: compiler GCC(13.3.0)"),
-            ("Compiler: MinGW (GCC: (GNU) 13-win32)", "DIE: compiler MinGW (GCC: (GNU) 13-win32)"),
+            ("Compiler: MinGW (GCC: (GNU) 13-win32)", "DIE: compiler MinGW (GCC 13-win32)"),
+            ("Compiler: GCC (GCC: (GNU) 13-win32)", "DIE: compiler GCC (GNU) 13-win32"),
             ("", "DIE: compiler GCC"),
         ],
     )
@@ -777,6 +778,7 @@ class TestCrtLinkage:
         info = self._detect(monkeypatch, tmp_path, [dll, "KERNEL32.dll"])
         assert info.family == family
         assert (info.crt, info.crt_linkage, info.base_cflags) == (dll, "dynamic", "")
+        assert f"{dll} imported (dynamic C runtime)" in info.evidence
 
     def test_heuristics_give_mingw_no_crt_flag(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: None)

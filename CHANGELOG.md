@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-- **Changed:** A compiler version reads "GCC 13-win32", without the "(GNU)" of GCC's own ident string. The evidence keeps the string as the file has it. A distribution's package stays: "GCC (Ubuntu 13.3.0) 13.3.0".
+- **Changed:** A compiler version reads "GCC 13-win32", without the "(GNU)" of GCC's own ident string. The evidence names the compiler once too: "MinGW (GCC 13-win32)". A distribution's package stays: "GCC (Ubuntu 13.3.0) 13.3.0".
 - **Fix:** A scan that loads FLIRT signatures prints one line for all of them ("Loaded 7,102,296 signatures from 43,379 signature files"). It printed one line per file, more than 40,000 with a recondb checkout. `rebrew binary analyze` reads the files for two of its parts and names the ones it skips once instead of twice.
 - **Changed:** Every score has thousands separators, in `match run`, `match flags`, `match toolchains`, `match history` and `match solutions`. A function size has its unit in the tables of `binary strings`, `similarity function`, `match-lib`, `sync-twins`, `sig-scan` and `match solutions` ("23 B").
 - **Changed:** On a terminal the text after `error:` and `warning:` starts in lower case. About 40 percent of the errors and a few warnings had a capital. A pipe and `--json` get the errors as before. `rebrew schema` prints a usage error in the order of every other command.
@@ -32,7 +32,7 @@
 - **Fix:** The detected compiler has one name in `init`, `intake`, `doctor`, `binary analyze`, its Markdown report, `build layout-map` and `toolchain detect` ("GCC 13-win32", "MSVC (dynamic CRT)"). The internal family stood before it ("mingw GCC 13-win32", "borlandc Borland C/C++ 5.5"), and the reason that `intake` writes into a stub named the compiler twice. `build layout-map` and `toolchain detect` name the detector in words ("codegen heuristics").
 - **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied"), and every warning prints an error as `error:` does. A warning about a signature file had the capital, others had "[Errno 2]".
 - **Changed:** The command to run next stands after "Next:" in `status`, `todo` and `verify`, as in `intake` and `target add`.
-- **Fix:** Only a program from MSVC gets `/MD` as its suggested runtime flag (`base_cflags_hint` in `toolchain detect --json`). A MinGW, Borland or Watcom program that imports `msvcrt.dll` or `crtdll.dll` got it too. `doctor` says that such a binary is not from MSVC.
+- **Fix:** Only a program from MSVC gets `/MD` as its suggested runtime flag (`base_cflags_hint` in `toolchain detect --json`). A MinGW, Borland or Watcom program that imports `msvcrt.dll` or `crtdll.dll` got it too, and the evidence called the DLL "MSVC dynamic CRT". It now reads "msvcrt.dll imported (dynamic C runtime)". `doctor` says that such a binary is not from MSVC.
 - **Fix:** A Windows program whose compiler Detect It Easy names "GCC" and not "MinGW" keeps the exact version ("GCC 13-win32"). It had only the range that the code suggests.
 - **Fix:** `status` explains RELOC only when a function has that status.
 - **Fix:** `binary switches` no longer lists a zero after the jump table of an ELF file as a handler at 0x00000000. Sections that are not mapped have the address 0 and counted as part of the image.

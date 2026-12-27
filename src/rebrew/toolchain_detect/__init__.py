@@ -538,13 +538,15 @@ def _detect_toolchain_core(
         info.add("_TEXT section present (Watcom-style layout)")
 
     # --- import signals ---
-    if "msvcrt.dll" in imports or any(i.startswith("msvcp") for i in imports):
-        info.add("msvcrt.dll imported (MSVC dynamic CRT)")
+    # MinGW, Borland and Watcom programs import these DLLs too, so the evidence names no compiler.
+    msvc_runtimes = sorted(i for i in imports if i == "msvcrt.dll" or i.startswith("msvcp"))
+    if msvc_runtimes:
+        info.add(f"{', '.join(msvc_runtimes)} imported (dynamic C runtime)")
         info.crt = "msvcrt.dll"
         info.crt_linkage = "dynamic"
         info.base_cflags = "/MD"
     elif "crtdll.dll" in imports:
-        info.add("crtdll.dll imported (MSVC 4.x dynamic CRT)")
+        info.add("crtdll.dll imported (dynamic C runtime)")
         info.crt = "crtdll.dll"
         info.crt_linkage = "dynamic"
         info.base_cflags = "/MD"
@@ -784,7 +786,7 @@ def _detect_toolchain_core(
         info.family, info.confidence = "unknown", "low"
     info.detected_by = info.detected_by or "heuristics"
     if info.family != "msvc":
-        # MinGW, Borland and Watcom programs import msvcrt.dll too, and /MD is a flag of cl.
+        # /MD is a flag of cl.
         info.base_cflags = ""
 
     return info

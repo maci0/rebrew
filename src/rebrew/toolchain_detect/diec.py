@@ -155,10 +155,12 @@ def _iter_det_values(dets: list[dict[str, object]]) -> list[dict[str, object]]:
 def _record_text(string: str) -> str:
     """A record's ``string`` without the type Detect It Easy starts it with ("Compiler: ").
 
+    GCC's ident string names it again: ``MinGW (GCC: (GNU) 13)`` becomes ``MinGW (GCC 13)``.
     Detect It Easy puts the version in parentheses. A version that opens with its own pair
     loses the outer one: ``GCC((Ubuntu 13.3.0) 13.3.0)`` becomes ``GCC (Ubuntu 13.3.0) 13.3.0``.
     """
     text = re.sub(r"^(?:compiler|linker)\s*:\s*", "", string, flags=re.IGNORECASE)
+    text = re.sub(r"^GCC\s*\(GCC:\s*", "GCC (", text).replace("GCC: (GNU) ", "GCC ")
     return re.sub(r"^([^()]+?)\s*\((\(.+)\)(?=\[|$)", r"\1 \2", text)
 
 
