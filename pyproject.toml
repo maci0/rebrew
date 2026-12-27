@@ -791,7 +791,7 @@ dev = [
 # Install: `uv sync --group similarity` (needs ../resembl checked out).
 # resembl declares License-Expression: GPL-3.0-only. See NOTICE.
 similarity = [
-    "resembl>=8.0.1,<9",
+    "resembl>=9.0.0,<10",
 ]
 # m2c decompiler backend (decompiler.py fetch_m2c).  Not on PyPI under this
 # name (the PyPI `m2c` is an unrelated OpenAPI package) — git-only, so it

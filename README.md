@@ -114,7 +114,7 @@ archive (`python_flirt-0.10.2+relumea.1.tar.gz`, SHA-256 in `pyproject.toml`):
 ## Development
 
 Follow the [contributor bootstrap](https://github.com/maci0/rebrew/blob/main/CONTRIBUTING.md#bootstrap-clean-clone)
-for host tools and the sibling `resembl` checkout (tag `v8.0.1`). `make help` lists contributor targets.
+for host tools and the sibling `resembl` checkout (tag `v9.0.0`). `make help` lists contributor targets.
 
 ## License
 

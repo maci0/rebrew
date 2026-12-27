@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fix:** Undoing a patch in the test suite also restores the modules that copied the patched name while it was in place. They kept the fake, so a later test in the same process could fail, depending on how the coverage shards split the files. The CI run of 6.191.0 failed this way (`decompile_snapshot`, `security_scan_snapshot`); 13 test files left such a fake behind.
+- **Breaking:** The sibling `resembl` checkout pin moved from `v8.0.1` to `v9.0.0` (`RESEMBL_REF`/`RESEMBL_SHA` in the Makefile, `resembl>=9.0.0,<10` in the `similarity` dependency group): `make clone-resembl` fetches the new pin and `make setup` rejects a checkout at the old version. A checkout that pins the old sibling must be cloned again at `v9.0.0`.
 
 ## [6.191.0] - 2026-12-27
 
