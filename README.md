@@ -98,7 +98,7 @@ Install `rebrew[pgsql]` and system `libpq` for the
 
 Rebrew does not use the `python-flirt` of PyPI. It pins
 [its own build of 0.10.2](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
-by sha256.
+by SHA-256.
 
 | Host | What installs |
 | --- | --- |
@@ -107,7 +107,7 @@ by sha256.
 
 Markers cannot express the libc, so Linux hosts with musl or a glibc before 2.28
 select the manylinux wheel, then reject it. Override it there with the source
-archive (`python_flirt-0.10.2+relumea.1.tar.gz`, sha256 in `pyproject.toml`):
+archive (`python_flirt-0.10.2+relumea.1.tar.gz`, SHA-256 in `pyproject.toml`):
 `tool.uv.override-dependencies` in a project, `--overrides` or `UV_OVERRIDE` with
 `uv tool install`. The same override forces any other artifact.
 
