@@ -528,10 +528,14 @@ def _detect_toolchain_core(
 
     # --- section-level signals ---
     has_buildid = any(n.lower() == ".buildid" for n in sections)
+    # A PE without a string table has only the first eight characters of a section name.
+    has_eh_frame = bool(sections & {".eh_frame", ".eh_fram"})
     borland_sections = bool(sections & BORLAND_SECTIONS)
     watcom_sections = "_TEXT" in sections
     if has_buildid:
         info.add(".buildid section present (GNU ld signature)")
+    if has_eh_frame:
+        info.add(".eh_frame section present (unwind tables of GCC)")
     if borland_sections:
         info.add(f"Borland-style sections: {', '.join(sorted(sections & BORLAND_SECTIONS))}")
     if watcom_sections:
@@ -762,8 +766,8 @@ def _detect_toolchain_core(
         (bool(symantec_hits), "symantec", "medium", "Symantec C++ (runtime strings)"),
         (bool(zortech_hits), "zortech", "medium", "Zortech C++ (runtime strings)"),
         (bool(icc_hits), "icc", "medium", "Intel C++ (runtime strings)"),
-        (bool(has_buildid and gnu_nops), "mingw", "high", era_hint),
-        (bool(has_buildid), "mingw", "medium", era_hint),
+        (bool((has_buildid or has_eh_frame) and gnu_nops), "mingw", "high", era_hint),
+        (has_buildid or has_eh_frame, "mingw", "medium", era_hint),
         (bool(msvc_hits and not gnu_nops), "msvc", "high", "classic MSVC CRT"),
         (bool(msvc_hits), "msvc", "medium", "classic MSVC CRT"),
         ("msvcrt.dll" in imports, "msvc", "medium", "MSVC (dynamic CRT)"),

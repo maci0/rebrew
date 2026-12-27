@@ -452,9 +452,9 @@ SP6 removes it.
 
 ## MinGW GCC (mingw-16.2.0 profile, for PE/x86_32 targets)
 
-PE/x86_32 binaries built with MinGW GCC (signs: a `.buildid` section, GNU-style
-multi-byte `0f 1f` nops, call-based stack probe `mov eax, N; call ___chkstk_ms`)
-use the `mingw-16.2.0` profile:
+PE/x86_32 binaries built with MinGW GCC (signs: a `.buildid` or `.eh_frame` section,
+GNU-style multi-byte `0f 1f` nops, call-based stack probe
+`mov eax, N; call ___chkstk_ms`) use the `mingw-16.2.0` profile:
 
 ```toml
 [compiler]
@@ -894,7 +894,7 @@ machine-readable). Layers, best-first:
    falls back to the linker era, as for an unknown build. C1 30729 (VC 2008
    SP1) suggests the offered `msvc-9.0` profile: a compiler candidate, not an
    established byte match.
-4. **Structural heuristics**: `.buildid` section, GNU `0f 1f` nops vs MSVC
+4. **Structural heuristics**: `.buildid` and `.eh_frame` sections, GNU `0f 1f` nops vs MSVC
    alignment nops / int3 padding, imports, Delphi RTL strings, GCC
    arg-passing era (pre-8 push style vs modern accumulate style).
 5. **MSVC optimization fingerprint**: `.text` wrapper-call codegen identifies

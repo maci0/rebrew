@@ -33,6 +33,7 @@
 - **Changed:** On a terminal the reason of an operating system error starts in lower case also where it follows a colon ("cannot read x.map: permission denied"), and every warning prints an error as `error:` does. A warning about a signature file had the capital, others had "[Errno 2]".
 - **Changed:** The command to run next stands after "Next:" in `status`, `todo` and `verify`, as in `intake` and `target add`.
 - **Fix:** Only a program from MSVC gets `/MD` as its suggested runtime flag (`base_cflags_hint` in `toolchain detect --json`). A MinGW, Borland or Watcom program that imports `msvcrt.dll` or `crtdll.dll` got it too, and the evidence called the DLL "MSVC dynamic CRT". It now reads "msvcrt.dll imported (dynamic C runtime)". `doctor` says that such a binary is not from MSVC.
+- **Fix:** Without Detect It Easy, a MinGW program that has unwind tables (`.eh_frame`) and no `.buildid` section is identified as MinGW GCC. The import of `msvcrt.dll` made it "MSVC (dynamic CRT)", with `/MD` and the MSVC profiles.
 - **Fix:** A Windows program whose compiler Detect It Easy names "GCC" and not "MinGW" keeps the exact version ("GCC 13-win32"). It had only the range that the code suggests.
 - **Fix:** `status` explains RELOC only when a function has that status.
 - **Fix:** `binary switches` no longer lists a zero after the jump table of an ELF file as a handler at 0x00000000. Sections that are not mapped have the address 0 and counted as part of the image.

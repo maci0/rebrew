@@ -780,12 +780,16 @@ class TestCrtLinkage:
         assert (info.crt, info.crt_linkage, info.base_cflags) == (dll, "dynamic", "")
         assert f"{dll} imported (dynamic C runtime)" in info.evidence
 
-    def test_heuristics_give_mingw_no_crt_flag(self, monkeypatch, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("section", [".buildid", ".eh_frame", ".eh_fram"])
+    def test_heuristics_give_mingw_no_crt_flag(
+        self, monkeypatch, tmp_path: Path, section: str
+    ) -> None:
+        """A MinGW program with unwind tables and no build id was taken for MSVC."""
         monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: None)
         monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
         monkeypatch.setattr(
             "rebrew.toolchain_detect.load_binary",
-            lambda *a, **k: _fake_binary([".text", ".buildid"], dlls=["msvcrt.dll"]),
+            lambda *a, **k: _fake_binary([".text", section], dlls=["msvcrt.dll"]),
         )
         monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
         info = detect_toolchain(tmp_path / "prog.exe")
