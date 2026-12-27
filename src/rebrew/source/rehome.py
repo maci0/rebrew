@@ -14,7 +14,7 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.source.rehoming import rehome_functions, retarget_file
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import counted, untrusted_ident
 
 app = typer.Typer(
     help="Point function and data rows at the source file that now defines them.",
@@ -82,6 +82,9 @@ def main(
             payload["data"] = data
         json_print(payload)
         return
+    changed = [r for r in (*rows, *data) if r.get("changed", True)]
+    count = counted(len(changed), "row")
+    console.print(f"Dry run: would update {count}" if dry_run else f"Updated {count}")
     for r in rows:
         console.print(
             f"{untrusted_ident(r['va'])} {untrusted_ident(r['name'])}:"

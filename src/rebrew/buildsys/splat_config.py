@@ -94,11 +94,13 @@ lazy from rebrew.buildsys.layout_meta import SectionMeta
 lazy from rebrew.config import target_module
 lazy from rebrew.limits import SPLAT_MAX_INT
 lazy from rebrew.metadata.bindings import iter_source_bindings
+lazy from rebrew.present import field_list
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_bytes,
     atomic_write_text,
+    byte_size,
     counted,
     files_equal,
     library_header_name,
@@ -1276,7 +1278,10 @@ def _plan_annotations(
         library_module = _import_module(row.detail)
         if section_kind != "text" and is_func:
             skipped.append(
-                (row.name, f"splat types it {FUNC_TYPE} but 0x{row.va:08x} lies in {section}")
+                (
+                    row.name,
+                    f"splat has it as {FUNC_TYPE}, but 0x{row.va:08x} is in {section}, a {section_kind} section",
+                )
             )
             continue
         if section_kind != "text" and row.kind not in _DATA_C_TYPES:
@@ -2085,45 +2090,50 @@ def _plan_payload(plan: ImportPlan, result: dict[str, Any], *, written: bool) ->
 
 def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
     """Human-readable plan (and, with ``--apply``, what was written)."""
-    header = "import-splat" if written else "Dry run"
+    header = "Imported" if written else "Dry run: would import"
     console.print(
-        f"[bold]{header}:[/bold] {untrusted_ident(plan.splat.path)} -> target {plan.target!r}"
+        f"{header} {untrusted_ident(plan.splat.path)} into target {untrusted_ident(plan.target)}"
     )
+    copied = "copied to the project" if plan.copy_binary else "already in the project"
     console.print(
-        f"  binary  {untrusted_ident(plan.binary)}"
-        + (" (copied to the project)" if plan.copy_binary else " (already in the project)")
-    )
-    console.print(
-        f"  project format={plan.format} arch={plan.arch} "
-        f"profile={untrusted_ident(plan.profile)} image_base=0x{plan.image_base:08x}"
+        field_list(
+            [
+                ("Binary", f"{untrusted_ident(plan.binary)} ({copied})"),
+                ("Format", f"{plan.format}, {plan.arch}"),
+                ("Toolchain", untrusted_ident(plan.profile)),
+                ("Image base", f"0x{plan.image_base:08x}"),
+            ]
+        )
     )
     for note in plan.notes:
-        console.print(f"  note: {untrusted_ident(note)}")
+        console.print(f"note: {untrusted_ident(note)}")
 
     if plan.sections:
         table = TerminalTable(title="Layout sections")
-        for col in ("Section", "RVA", "Virtual size", "Raw size", "File offset"):
-            table.add_column(col)
+        for col in ("Section", "RVA", "File offset"):
+            table.add_column(col, no_wrap=True)
+        for col in ("Virtual size", "Raw size"):
+            table.add_column(col, justify="right", no_wrap=True)
         for section in plan.sections:
             table.add_row(
                 untrusted_ident(section.name),
-                f"0x{section.va:x}",
-                f"0x{section.vs:x}",
-                f"0x{section.raw:x}",
-                f"0x{section.raw_ptr:x}",
+                f"0x{section.va:08x}",
+                f"0x{section.raw_ptr:08x}",
+                byte_size(section.vs),
+                byte_size(section.raw),
             )
         console.print(table)
 
     if plan.annotations:
         table = TerminalTable(title="Annotations")
         for col in ("Kind", "VA", "Name", "Size", "File", "State"):
-            table.add_column(col)
+            table.add_column(col, justify="right" if col == "Size" else "left")
         for ann in plan.annotations:
             table.add_row(
                 ann.kind,
                 f"0x{ann.va:08x}",
                 untrusted_ident(ann.name),
-                f"0x{ann.size:x}" if ann.size else "-",
+                byte_size(ann.size) if ann.size else "-",
                 untrusted_ident(ann.display_path(plan.reversed_display)),
                 untrusted_ident(ann.state),
             )
@@ -2158,12 +2168,14 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
     else:
         console.print(
             f"Dry run: {counted(len(plan.annotations), 'annotation')}, "
-            f"{counted(len(plan.sections), 'layout section')}; re-run with --apply to apply"
+            f"{counted(len(plan.sections), 'layout section')}. "
+            "Run again with --apply to write them."
         )
-    if plan.conflicts and not written:
+    if len(plan.conflicts) > len(plan.unresolvable) and not written:
         console.print(
-            "[yellow]warning:[/yellow] conflicts are reported above; re-run with --force to replace "
-            "the ones that are overwritable"
+            f"[yellow]warning:[/yellow] --force replaces "
+            f"{len(plan.conflicts) - len(plan.unresolvable):,} of "
+            f"{counted(len(plan.conflicts), 'conflict')} above."
         )
 
 

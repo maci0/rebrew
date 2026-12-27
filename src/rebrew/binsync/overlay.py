@@ -82,11 +82,13 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
     counted,
+    counted_kinds,
     floor_places,
     fold_ident,
     preset_module_key,
     strip_body,
     try_parse_int,
+    untrusted_ident,
     va_hex,
 )
 
@@ -855,6 +857,20 @@ def overlay_state(
     }
 
 
+_APPLIED_KINDS = (
+    ("applied_names", "name"),
+    ("applied_prototypes", "prototype"),
+    ("applied_notes", "note"),
+    ("applied_globals", "global"),
+    ("applied_structs", "struct"),
+    ("applied_enums", "enum"),
+    ("applied_typedefs", "typedef"),
+    ("applied_locals", "local"),
+    ("applied_comments", "comment"),
+    ("applied_ghidra", "Ghidra origin"),
+)
+
+
 def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
     """Render the Rich table plus the one-line summary."""
     table = TerminalTable(title=f"BinSync overlay, {result['from_target']} to {result['target']}")
@@ -867,22 +883,25 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
             f"{floor_places(row['score'], 1):.1f}" if row.get("score") is not None else "-",
             row.get("fields") or "-",
         )
-    console.print(table)
+    if table.row_count:
+        console.print(table)
 
     for conflict in result["conflicts"]:
         console.print(
-            f"[yellow]CONFLICT[/yellow] {conflict['va']} {conflict['field']}: "
-            f"local={conflict['local']!r} vs remote={conflict['remote']!r}"
+            f"[yellow]conflict[/yellow] {conflict['va']} {conflict['field']}: "
+            f"{untrusted_ident(conflict['local'] or 'none')} here, "
+            f"{untrusted_ident(conflict['remote'] or 'none')} in {result['from_target']}"
         )
-    verb = "Would apply" if result["dry_run"] else "Applied"
+    if not result["matches"] and not any(result[key] for key, _ in _APPLIED_KINDS):
+        console.print(
+            f"No unmatched function of {result['target']} has the same code as one of "
+            f"{result['from_target']}"
+        )
+        return
+    verb = "Dry run: would apply" if result["dry_run"] else "Applied"
     console.print(
-        f"{verb} {counted(result['applied_names'], 'name')}, "
-        f"{counted(result['applied_prototypes'], 'prototype')}, {counted(result['applied_notes'], 'note')}, "
-        f"{counted(result['applied_globals'], 'global')}, {counted(result['applied_structs'], 'struct')}, "
-        f"{counted(result['applied_enums'], 'enum')}, {counted(result['applied_typedefs'], 'typedef')}, "
-        f"{result['applied_locals']} locals, {counted(result['applied_comments'], 'comment')}, "
-        f"{result['applied_ghidra']} ghidra provenance "
-        f"from {result['from_target']}"
+        f"{verb} {counted_kinds((result[key], noun) for key, noun in _APPLIED_KINDS)} "
+        f"from {result['from_target']}, functions with the same code: {result['matches']:,}"
     )
     if result["conflicts"] and not resolved:
         console.print(

@@ -11,7 +11,7 @@ from rebrew.cli import (
     run_standalone,
 )
 lazy from rebrew.metadata.source_provenance import consolidate_source_metadata
-lazy from rebrew.utils import console
+lazy from rebrew.utils import console, counted
 
 app = typer.Typer(
     help=__doc__,
@@ -40,8 +40,13 @@ def main(
     if json_output:
         json_print(report)
     else:
+        moved = report["definitions"] or report["files"]
         console.print(
-            f"{'Would consolidate' if dry_run else 'Consolidated'} {report['definitions']} assembly records and {report['files']} support purposes into rebrew-functions.toml"
+            f"{'Dry run: would move' if dry_run else 'Moved'} "
+            f"{counted(report['definitions'], 'assembly record')} and "
+            f"{counted(report['files'], 'support purpose')} into rebrew-functions.toml"
+            if moved
+            else "Nothing to move into rebrew-functions.toml"
         )
         if dry_run:
             console.print(f"Input digest: {report['input_digest']}")

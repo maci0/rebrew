@@ -30,6 +30,7 @@ from rebrew.cli import TargetOption
 lazy from rebrew.cli import (
     console,
     error_exit,
+    error_text,
     json_print,
     page_truncated,
     page_window,
@@ -224,7 +225,7 @@ def _print_trace(entry: dict[str, Any]) -> None:
         )
         console.print(table)
         for warn in fn["warnings"]:
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(warn)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(warn))}")
 
 
 def _trace_row(step: dict[str, Any], effective_flags: str) -> tuple[str, str, str]:

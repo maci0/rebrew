@@ -238,8 +238,8 @@ def pair(
     if json_output:
         json_print(report)
         return
-    verb = "Would create" if dry_run else "Created"
-    console.print(f"{counted(len(plan), 'data operand pair')}; {verb} {counted(created, 'row')}.")
+    verb = "Dry run: would create" if dry_run else "Created"
+    console.print(f"{verb} {counted(created, 'row')} for {counted(len(plan), 'data operand pair')}")
     for p in plan:
         console.print(
             f"  {p['action']:9} {p['a']} <-> {p['b']} {p.get('name') or p.get('name_a') or ''}"

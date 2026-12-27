@@ -74,7 +74,13 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.formats.binary_loader import lief, load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
-lazy from rebrew.utils import atomic_write_bytes, counted, file_bytes_equal
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    byte_size,
+    counted,
+    file_bytes_equal,
+    untrusted_ident,
+)
 lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
@@ -414,7 +420,8 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
         built[lo : lo + len(meta.bookkeeping)] = meta.bookkeeping
     report.changed = True
     report.messages.append(
-        f"copied IAT ({len(meta.iat):#x} bytes) and bookkeeping ({len(meta.bookkeeping):#x} bytes)"
+        f"copied IAT ({byte_size(len(meta.iat))}) and bookkeeping "
+        f"({byte_size(len(meta.bookkeeping))})"
     )
     return report
 
@@ -616,7 +623,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
             break
     report.changed = True
     report.messages.append(
-        f".data -> {len(meta.data):#x} bytes; .reloc -> {reloc_size:#x} bytes at {new_rptr:#x}"
+        f".data {byte_size(len(meta.data))}, .reloc {byte_size(reloc_size)} at 0x{new_rptr:08x}"
     )
     return report
 
@@ -1004,6 +1011,12 @@ app = typer.Typer(
 _FIX_CHOICES = ("all",) + FIXER_ORDER
 
 
+def report_detail(report: FixerReport) -> str:
+    """The counts of one fixer in words, without the ones that are zero."""
+    stats = ", ".join(f"{k.replace('_', ' ')} {v:,}" for k, v in report.stats.items() if v)
+    return f" ({stats})" if stats else ""
+
+
 @app.callback(invoke_without_command=True)
 def main(
     built: Path = typer.Argument(..., help="Built binary to fix (in place)"),
@@ -1090,10 +1103,6 @@ def main(
         payload["dry_run"] = True
     payload["reports"] = [r.as_dict() for r in reports]
 
-    def _report_detail(report: Any) -> str:
-        stats = " ".join(f"{k}={v}" for k, v in report.stats.items())
-        return f" [{stats}]" if stats else ""
-
     if not dry_run:
         try:
             owner = _raw_link_owner(target)
@@ -1117,13 +1126,16 @@ def main(
         json_print(payload)
         return
 
-    for report in reports:
-        detail = _report_detail(report)
-        if dry_run:
-            console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
-            continue
+    if dry_run:
+        fixes = ", ".join(report.name + report_detail(report) for report in reports) or "no fix"
         console.print(
-            f"[bold]{report.name}:[/bold] {'changed' if report.changed else 'no change'}{detail}"
+            f"Dry run: would apply to {untrusted_ident(str(target))}: {untrusted_ident(fixes)}"
+        )
+        return
+    for report in reports:
+        detail = report_detail(report)
+        console.print(
+            f"{report.name}: {'changed' if report.changed else 'no change'}{untrusted_ident(detail)}"
         )
         for msg in report.messages:
             console.print(f"  {msg}")

@@ -100,7 +100,7 @@ def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> 
             for d in comparison["diffs"]:
                 console.print(f"    {d}", markup=False)
             for h in comparison["hints"]:
-                console.print(f"hint: {h}", markup=False)
+                console.print(f"[bold]hint:[/bold] {untrusted_ident(h)}")
         else:
             console.print("  The frames match.")
 

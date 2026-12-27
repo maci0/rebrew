@@ -489,7 +489,8 @@ def _print_summary(manifest: Manifest) -> None:
     table.add_column("Section", justify="left")
     # Only a PE section carries characteristics.
     flagged = any(s["characteristics"] for s in manifest["sections"])
-    for col in ("VA", "Size", "Raw size", *(["Characteristics"] if flagged else [])):
+    table.add_column("VA", no_wrap=True)
+    for col in ("Size", "Raw size", *(["Characteristics"] if flagged else [])):
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(

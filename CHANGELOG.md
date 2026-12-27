@@ -1,5 +1,29 @@
 ## [Unreleased]
 
+- **Fix:** A scan that loads FLIRT signatures prints one line for all of them ("Loaded 7,102,296 signatures from 43,379 signature files"). It printed one line per file, more than 40,000 with a recondb checkout. `rebrew binary analyze` reads the files for two of its parts and names the ones it skips once instead of twice.
+- **Changed:** Every score has thousands separators, in `match run`, `match flags`, `match toolchains`, `match history` and `match solutions`. A function size has its unit in the tables of `binary strings`, `similarity function`, `match-lib`, `sync-twins`, `sig-scan` and `match solutions` ("23 B").
+- **Changed:** On a terminal the text after `error:` and `warning:` starts in lower case. About 40 percent of the errors and a few warnings had a capital. A pipe and `--json` get the errors as before. `rebrew schema` prints a usage error in the order of every other command.
+- **Changed:** `rebrew todo` and `rebrew coverage catalog` print the note of a share below its bar, as `rebrew status` does.
+- **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
+- **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
+- **Fix:** `rebrew verify` lists the functions that are not matched by match percent, then by address. Two functions with the same reason stood together, out of that order.
+- **Changed:** Every preview starts with "Dry run: would", with the same verb as the real run. `asm batch`, `skeleton`, `orphans drop`, `extract batch`, `lint --fix`, `split`, `types apply`, `data layout`, `data move`, `imports mark`, `source rename-batch`, `source rehome`, `binsync export` and `sync` had other forms, and `rehome --dry-run` did not say that it was one.
+- **Changed:** `binary elf-cpp` prints `tus`, `classes`, `qt-meta` and `dwarf` as tables with their units and says when a file has no such data. `classes` shows the base classes, which the console read as markup and dropped.
+- **Changed:** `build residue` prints tables with sizes in bytes. It printed hexadecimal sizes in its own columns. `build postlink` names its counts in words and leaves out the zeros.
+- **Changed:** `source binding retire`, `rebind` and `rebind-batch` print what the function was, what it becomes, the reason and the lines that name it. They printed every field of the JSON report. `types contracts` and `types reconcile` count their inputs, and `--json` lists them with their digests.
+- **Changed:** `binsync` and `sync` name what they exchange ("Wrote 28 functions to bs") and leave out the kinds that are zero. The state of the directory is in sentences, and an overlay without a match prints no empty table.
+- **Changed:** `toolchain check-updates` prints a table and counts the current, static and drifted toolchains. An unknown toolchain is one message in every command, with the closest names or the command that lists them all.
+- **Changed:** On a terminal an operating system error reads "nope.map: no such file or directory", without "[Errno 2]" and with the path once, and a refused option value reads "must be a valid integer".
+- **Fix:** `error:` is bold and red and `hint:` is bold in every command.
+- **Fix:** `build symbol-stubs` at a terminal asks for the linker output instead of waiting without a word.
+- **Fix:** `metadata backup` into the project prints the refusal only. It printed a warning about the same directory first. `metadata restore` counts the files it restored and not "20 stores".
+- **Fix:** `build residue` without a layout package does not add a second warning about the entries of that package, and `source import-splat` advises `--force` only when it can resolve a conflict.
+- **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container.
+- **Fix:** `status` lists the failures in the order of the legends, and `Class::~Class()` is not cut as a home directory.
+- **Breaking:** removed unused module-level re-exported imports `rebrew.buildsys.residue.truncate_text` and `rebrew.source.split.plural` (import them directly from `rebrew.utils`), and `rebrew.source.binding.print_report` and `rebrew.source.cflags.print_report` (import it from `rebrew.cli`).
+- **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
+- **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
+- **Fix:** EXACT and RELOC have their colors in the tables of `match-lib` and `sig-scan` and the status has its color in `binary function`. The headings and links of `skills show` have no color: they were magenta and blue.
 - **Fix:** Undoing a patch in the test suite also restores the modules that copied the patched name while it was in place. They kept the fake, so a later test in the same process could fail, depending on how the coverage shards split the files. The CI run of 6.191.0 failed this way (`decompile_snapshot`, `security_scan_snapshot`); 13 test files left such a fake behind.
 - **Breaking:** The sibling `resembl` checkout pin moved from `v8.0.1` to `v9.0.0` (`RESEMBL_REF`/`RESEMBL_SHA` in the Makefile, `resembl>=9.0.0,<10` in the `similarity` dependency group): `make clone-resembl` fetches the new pin and `make setup` rejects a checkout at the old version. A checkout that pins the old sibling must be cloned again at `v9.0.0`.
 - **Fix:** `rebrew.metadata_carry` keeps the data and type rows that an edit published. A new analysis of the binary dropped the names and types a person had given to globals.

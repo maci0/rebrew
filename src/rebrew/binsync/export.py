@@ -57,11 +57,13 @@ lazy from rebrew.metadata.bindings import span_contains_factory
 lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
     counted,
+    counted_kinds,
     is_safe_c_ident,
     md5_file,
     parse_int_literal,
     strip_body,
     try_parse_int,
+    untrusted_ident,
     warnings_filters_locked,
 )
 
@@ -822,7 +824,7 @@ def export_state(
                 validated_globals=globals_list if globals_list else None,
             )
         for w in warnings_list:
-            console.print(f"[yellow]warning:[/yellow] {w}", markup=False)
+            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(w)}")
 
         # Manifest before git so an unchanged re-export leaves a clean tree. The
         # commit id goes in the CLI result / git log, not manifest.toml (re-dirties).
@@ -988,9 +990,9 @@ def print_export_result(result: dict[str, object], *, json_output: bool, dry_run
             payload["module"] = result["module"]
         json_print(payload)
     else:
-        action = "[dim]would write[/dim]" if dry_run else "Wrote"
-        summary = ", ".join(f"[bold]{counts[k]}[/bold] {k}" for k in _EXPORT_COUNT_KEYS)
-        console.print(f"{action} {summary} to {outdir}")
+        action = "Dry run: would write" if dry_run else "Wrote"
+        summary = counted_kinds((counts[key], key.removesuffix("s")) for key in _EXPORT_COUNT_KEYS)
+        console.print(f"{action} {summary} to {untrusted_ident(outdir)}")
         health = result.get("health", {})
         if isinstance(health, dict):
             for message in sync_health_messages(health):

@@ -2710,7 +2710,7 @@ class TestW029RedundantCflags:
         monkeypatch.setattr("rebrew.lint.load_config", lambda root=None, **kw: cfg)
         result = CliRunner().invoke(app, ["--fix", "--dry-run", str(f)])
         assert result.exit_code == 0, result.output
-        assert "Would drop" in result.output
+        assert "would drop" in result.output
         assert get_entry(tmp_path, 0x1000, "SERVER").get("cflags") == "/O2 /Gd"
 
     def test_fix_drops_redundant_preset(
@@ -2822,7 +2822,7 @@ class TestW029RedundantCflags:
         monkeypatch.setattr(bl, "load_binary", lambda path: _Info())
         result = CliRunner().invoke(app, ["--fix", "--dry-run", str(f)])
         assert result.exit_code == 0, result.output
-        assert "Would set" in result.output
+        assert "would set" in result.output
         assert "section" not in get_data_entry(tmp_path, 0x2000, "SERVER")
 
     def test_fix_strips_metadata_duplicated_cflags(

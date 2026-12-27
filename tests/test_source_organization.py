@@ -312,7 +312,7 @@ class TestOrganizationRejectingControls:
     def test_check_cannot_compare_one_artifact_to_itself(self, tmp_path: Path) -> None:
         image = tmp_path / "raw.exe"
         image.write_bytes(make_pe(b"\xc3"))
-        with pytest.raises(ValueError, match="independent before"):
+        with pytest.raises(ValueError, match="are the same file"):
             check_reorganization(image, image)
 
     def test_guarded_header_storage_does_not_collapse_silently(self, tmp_path: Path) -> None:

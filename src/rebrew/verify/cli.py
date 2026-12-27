@@ -74,6 +74,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    error_text,
     json_print,
     option_default,
     require_config,
@@ -1238,7 +1239,7 @@ def main(
             if json_output:
                 json_print({"skipped": True, "reason": msg, "arch": "x86_16"})
             else:
-                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(msg))}")
             # A skip that verifies zero functions must not read as success —
             # CI would green on skipped work.  EXIT_ERROR (2): the project
             # cannot verify this target as configured (usage/config error),
@@ -1263,7 +1264,7 @@ def main(
 
         previous_report, diff_warning = load_baseline(cfg)
         if diff_warning and not json_output:
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(diff_warning)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(diff_warning))}")
 
     orphans_pruned = 0
     # The prune block's store snapshot, reused by the text block below so
@@ -1307,9 +1308,7 @@ def main(
         if dry_run or no_promote:
             orphans_pruned = len(orphans)
             if not json_output and orphans_pruned:
-                console.print(
-                    f"  [dim]Would prune[/dim] {counted(orphans_pruned, 'orphaned metadata block')}"
-                )
+                console.print(f"  would prune {counted(orphans_pruned, 'orphaned metadata block')}")
         elif orphans:
             from rebrew.metadata.data import delete_data_entries_batch
             from rebrew.metadata.functions import delete_entries_batch
@@ -2208,9 +2207,9 @@ def _save_report(
         sizes_fixed = _apply_size_fixes(cfg, all_size_fixes, preview_sizes)
         if not json_output:
             for d in all_size_fixes:
-                action = "Would fix" if preview_sizes else "Fixed"
+                action = "would set" if preview_sizes else "set"
                 console.print(
-                    f"  {action} {d['va']} SIZE {d['annotation_size']} -> "
+                    f"  {action} SIZE of {d['va']} from {d['annotation_size']} to "
                     f"{d['binary_size']} ({untrusted_ident(d['name'])})"
                 )
             if dry_run:
@@ -3225,7 +3224,7 @@ def _prepare_entries(
                 f"dropping {dropped_fp or '<unknown>'} from this run"
             )
             log.warning("prepare_entries: %s", msg)
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(msg)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(msg))}")
         if json_output:
             console.print(
                 "[yellow]warning:[/yellow] "
@@ -4198,7 +4197,7 @@ def _print_results(
 
         if diff_warning:
             console.print()
-            console.print(f"[yellow]warning:[/yellow] {untrusted_ident(diff_warning)}")
+            console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(diff_warning))}")
 
         if regressions:
             console.print()
@@ -4324,10 +4323,13 @@ def _print_failures(
         fail_details, key=lambda item: (_row_match_pct(rows.get(item[0].va)), item[0].va)
     )
     groups: dict[tuple[str, str], list[SourceBinding]] = {}
+    reasons: list[tuple[SourceBinding, str, str]] = []
     for entry, msg in ordered:
         row = rows.get(entry.va)
         status = str(row["status"]) if row else "FAIL"
-        groups.setdefault((status, _reason(status, msg)), []).append(entry)
+        reason = _reason(status, msg)
+        groups.setdefault((status, reason), []).append(entry)
+        reasons.append((entry, status, reason))
 
     table = TerminalTable(title="Not matched")
     table.add_column("VA", no_wrap=True)
@@ -4337,22 +4339,21 @@ def _print_failures(
     table.add_column("Similarity", justify="right", no_wrap=True)
     table.add_column("Reason")
     table.add_column("Source", style="dim")
-    for (status, msg), entries in groups.items():
-        if len(entries) >= _SHARED_REASON:
+    for entry, status, msg in reasons:
+        if len(groups[status, msg]) >= _SHARED_REASON:
             continue
-        for entry in entries:
-            row = rows.get(entry.va) or {}
-            compared = status in ("STUB", "NEAR_MATCHING")
-            path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
-            table.add_row(
-                f"0x{entry.va:08x}",
-                untrusted_ident(entry.name),
-                _status_markup(status),
-                _percent(_row_match_pct(row)) if compared else "-",
-                _percent(row.get("similarity")) if compared else "-",
-                untrusted_ident(msg),
-                untrusted_ident(f"{path}:{line}" if path and line else path),
-            )
+        row = rows.get(entry.va) or {}
+        compared = status in ("STUB", "NEAR_MATCHING")
+        path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
+        table.add_row(
+            f"0x{entry.va:08x}",
+            untrusted_ident(entry.name),
+            _status_markup(status),
+            _percent(_row_match_pct(row)) if compared else "-",
+            _percent(row.get("similarity")) if compared else "-",
+            untrusted_ident(msg),
+            untrusted_ident(f"{path}:{line}" if path and line else path),
+        )
     if table.row_count:
         console.print()
         console.print(table)

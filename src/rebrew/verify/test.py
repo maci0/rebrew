@@ -56,6 +56,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    error_text,
     in_json_target_sweep,
     json_print,
     option_default,
@@ -1094,7 +1095,9 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             console.print(untrusted_ident(cmp.message))
         return
     console.print(f"\nTarget  {byte_size(len(target_bytes))}  {target_bytes.hex()}")
-    console.print(f"Built   {byte_size(len(obj_bytes))}  {obj_bytes.hex()}")
+    # ``obj_bytes`` is cut to the common length when the sizes differ.
+    built = cmp.full_obj_bytes or obj_bytes
+    console.print(f"Built   {byte_size(len(built))}  {built.hex()}")
     if len(obj_bytes) == len(target_bytes):
         reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
         inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
@@ -1139,9 +1142,9 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             for d in diff:
                 console.print(d)
     if size_hint:
-        console.print("\nhint: --fix-sizes writes the compiled size.")
+        console.print("\n[bold]hint:[/bold] --fix-sizes writes the compiled size.")
     elif cmp.status == "NEAR_MATCHING":
-        console.print("\nhint: 'rebrew match flags FILE' tries other compiler flags.")
+        console.print("\n[bold]hint:[/bold] 'rebrew match flags FILE' tries other compiler flags.")
 
 
 def _status_skip_for_source(cfg: ProjectConfig, source: str, no_promote: bool) -> tuple[bool, str]:
@@ -1579,7 +1582,7 @@ def _lint_preamble(
             for e in eval_errs:
                 console.print(f"[bold red]LINT ERROR:[/bold red] {untrusted_ident(e)}")
             for w in eval_warns:
-                console.print(f"[yellow]warning:[/yellow] {untrusted_ident(w)}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(w))}")
     return lint_annos, name_to_va
 
 
@@ -2879,7 +2882,7 @@ def _test_multi(
                 )
                 if not json_output:
                     console.print(
-                        f"[yellow]warning:[/yellow] Verify-cache patch failed for "
+                        f"[yellow]warning:[/yellow] verify-cache patch failed for "
                         f"{len(cache_patches)} entries (status may be stale): "
                         f"{untrusted_ident(exc)}"
                     )

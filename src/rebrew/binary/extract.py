@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import re
 lazy from operator import itemgetter
 lazy from pathlib import Path
 
@@ -25,6 +26,7 @@ from rebrew.cli import (
     TargetOption,
     console,
     error_exit,
+    error_text,
     json_print,
     option_default,
     page_truncated,
@@ -174,7 +176,7 @@ def cmd_extract(
             )
             console.print(f"Hex: {code.hex()}")
             console.print()
-            console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
+            console.print(_shown(asm_text), markup=False, highlight=False, soft_wrap=True)
             console.print(f"\nWrote {untrusted_ident(bin_path)}")
             return
     error_exit(
@@ -182,6 +184,11 @@ def cmd_extract(
         json_mode=json_output,
         code=EXIT_ERROR,
     )
+
+
+def _shown(asm_text: str) -> str:
+    """Disassembly with its addresses written as in ``binary asm show``."""
+    return re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
 
 
 def cmd_batch(
@@ -218,7 +225,7 @@ def cmd_batch(
                 }
             )
         else:
-            console.print(f"[red bold]error:[/red bold] {console_msg}")
+            console.print(f"[red bold]error:[/red bold] {error_text(console_msg)}")
 
     for va, size, name in batch:
         code = extract_bytes_at_va(binary_info, va, size) or b""
@@ -256,7 +263,7 @@ def cmd_batch(
         else:
             console.print(
                 f"Dry run: would write {untrusted_ident(bin_path.name)} "
-                f"({len(code)} bytes, {untrusted_ident(name)})"
+                f"({byte_size(len(code))}, {untrusted_ident(name)})"
             )
             continue
 
@@ -277,7 +284,7 @@ def cmd_batch(
         console.print(f"\n[bold]{untrusted_ident(name)}[/bold]  0x{va:08x}  {byte_size(len(code))}")
         console.print(f"Hex: {code.hex()}")
         console.print()
-        console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
+        console.print(_shown(asm_text), markup=False, highlight=False, soft_wrap=True)
 
     if json_output:
         json_print(

@@ -1276,7 +1276,7 @@ def apply_commands_via_mcp(
 
         if not session_id:
             console.print(
-                "[yellow]warning:[/yellow] No session ID received, proceeding without one"
+                "[yellow]warning:[/yellow] no session ID received, proceeding without one"
             )
 
         headers = dict(MCP_HEADERS)

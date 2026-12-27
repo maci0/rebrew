@@ -102,11 +102,18 @@ def migrate_cmd(
         json_print(report)
     else:
         action = (
-            "Would transfer" if dry_run else "Transferred" if report["changed"] else "Already using"
+            "Dry run: would copy"
+            if dry_run
+            else "Copied"
+            if report["changed"]
+            else "Nothing to copy:"
         )
         console.print(
-            f"{action} metadata: {report['source']} → {backend} ({len(report['stores'])} stores)"
+            f"{action} {counted(len(report['stores']), 'metadata store')} from "
+            f"{report['source']} to {backend}"
         )
+        if dry_run and report.get("input_digest"):
+            console.print(f"Input digest: {report['input_digest']}")
 
 
 @app.command(
@@ -141,10 +148,12 @@ def split_functions_cmd(
     if json_output:
         json_print(report)
     else:
-        action = "Would move" if dry_run else "Moved"
+        action = "Dry run: would move" if dry_run else "Moved"
         console.print(
-            f"{action} {report['total']} function records. Input digest {report['input_digest']}"
+            f"{action} {counted(report['total'], 'function record')} into one file per module"
         )
+        if dry_run:
+            console.print(f"Input digest: {report['input_digest']}")
 
 
 @app.command(
@@ -213,11 +222,6 @@ def backup_cmd(
                 "PostgreSQL backups require pg_dump; include the project files separately"
             )
         dest_dir = dest_dir.resolve()
-        if not json_output and dest_dir.is_relative_to(Path(cfg.root).resolve()):
-            console.print(
-                f"[yellow]warning:[/yellow] {dest_dir} is inside the project and is lost with it. "
-                "Copy the bundle to another disk."
-            )
         backend = getattr(cfg, "metadata_backend", "toml")
         if backend == "sqlite":
             dest = backup_metadata_database(Path(cfg.root), dest_dir)
@@ -313,17 +317,18 @@ def restore_cmd(
         file = file.resolve()
         if file.is_dir():
             dests = restore_metadata_toml(file, Path(cfg.root))
+            restored = counted(len(dests), "file")
             dest: str = str(dests[0]) if len(dests) == 1 else f"{len(dests)} stores"
             adopt_restored_replicas(cfg, "toml")
         else:
-            dest = str(restore_metadata_database(file, Path(cfg.root)))
+            restored = dest = str(restore_metadata_database(file, Path(cfg.root)))
             adopt_restored_replicas(cfg, "sqlite")
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
         json_print({"ok": True, "file": dest, "action": "restore"})
     else:
-        console.print(f"Restored the metadata to {dest}")
+        console.print(f"Restored {restored}. The replaced stores are kept as .before-restore.")
 
 
 def main_entry() -> None:

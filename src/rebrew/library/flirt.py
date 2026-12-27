@@ -676,15 +676,17 @@ class UnreadableFiles:
 
     The first :data:`NAMED_UNREADABLE` print as they are added, the others as one
     count in :meth:`close`: a checkout with an index and without its files has thousands.
+    A *quiet* one counts and prints nothing, for a scan of files another one reported.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, quiet: bool = False) -> None:
         self.count = 0
+        self.quiet = quiet
 
     def add(self, name: str | Path, exc: Exception) -> None:
         """Count file *name*, and print it with the reason when it is among the first."""
         self.count += 1
-        if self.count <= NAMED_UNREADABLE:
+        if self.count <= NAMED_UNREADABLE and not self.quiet:
             reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
             console.print(
                 f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(name)}: "
@@ -693,7 +695,7 @@ class UnreadableFiles:
 
     def close(self) -> None:
         """Print how many files there were, when some of them were not named."""
-        if self.count > NAMED_UNREADABLE:
+        if self.count > NAMED_UNREADABLE and not self.quiet:
             console.print(
                 f"[yellow]warning:[/yellow] unreadable signature files: {self.count:,}, "
                 f"the first {NAMED_UNREADABLE} named above"
@@ -701,11 +703,19 @@ class UnreadableFiles:
 
 
 def _parse_sig_files(files: list[Path]) -> list[Any]:
-    """Parse each FLIRT signature file, warning (not aborting) on bad ones."""
+    """The signatures of *files*, in one list (:func:`_parse_each`)."""
+    return [sig for parsed in _parse_each(files) for sig in parsed]
+
+
+def _parse_each(files: list[Path]) -> list[list[Any]]:
+    """Parse each FLIRT signature file, warning (not aborting) on bad ones, which have no signatures.
+
+    Prints one line for all of them: a recondb checkout has more than 40,000 files for an architecture.
+    """
     if flirt is None:
         warnings.warn("python-flirt not installed, skipping signature scan", stacklevel=2)
-        return []
-    sigs: list[Any] = []
+        return [[] for _file in files]
+    each: list[list[Any]] = []
     unreadable = UnreadableFiles()
     for filepath in files:
         try:
@@ -713,11 +723,15 @@ def _parse_sig_files(files: list[Path]) -> list[Any]:
         except (OSError, SignatureFileError) as e:
             # One bad file must not abort the whole scan.
             unreadable.add(filepath, e)
-            continue
-        sigs.extend(parsed)
-        console.print(f"Loaded {counted(len(parsed), 'signature')} from {filepath.name}")
+            parsed = []
+        each.append(parsed)
     unreadable.close()
-    return sigs
+    if loaded := len(files) - unreadable.count:
+        source = (
+            untrusted_ident(files[0].name) if len(files) == 1 else counted(loaded, "signature file")
+        )
+        console.print(f"Loaded {counted(sum(map(len, each)), 'signature')} from {source}")
+    return each
 
 
 #: BinaryInfo.arch -> the signature index's architecture vocabulary (recondb
@@ -849,7 +863,11 @@ def signature_roots(project_root: Path) -> list[Path]:
 
 
 def select_signature_files(
-    dirs: list[Path], arch: str = "", *, unstated: list[tuple[Path, str]] | None = None
+    dirs: list[Path],
+    arch: str = "",
+    *,
+    unstated: list[tuple[Path, str]] | None = None,
+    quiet: bool = False,
 ) -> list[tuple[Path, str]]:
     """``(base, key)`` of each signature file of *dirs* worth trying for *arch*; the file is ``base / key``.
 
@@ -861,6 +879,7 @@ def select_signature_files(
     A root with an index is not walked: the index is that checkout's list of
     what it ships, so a file it does not list is not selected and one it
     lists but the checkout lacks is reported unreadable by the parse.
+    What it skips is printed, unless *quiet*.
 
     A file under a root without an index (a project's ``flirt_sigs/``, a
     user's own directory) is selected unless:
@@ -894,12 +913,12 @@ def select_signature_files(
                 dropped.add((base, key))
             else:
                 recorded.setdefault(key, str(record.get("arch", "")))
-    if stale:
+    if stale and not quiet:
         console.print(
             f"Skipped {counted(len(stale), 'withdrawn signature file')}; run "
             "'rebrew library init-signatures' to replace or remove them"
         )
-    if dropped:
+    if dropped and not quiet:
         console.print(
             f"Skipped {counted(len(dropped), 'signature file')} the checkout's index no longer lists; "
             "'rebrew library init-signatures' removes them"
@@ -915,7 +934,7 @@ def select_signature_files(
             selected.append((base, key))
         else:
             other_arch += 1
-    if other_arch:
+    if other_arch and not quiet:
         console.print(
             f"Architecture {arch or 'unknown'}: skipped {counted(other_arch, 'signature file')} "
             "that cannot match"
@@ -945,12 +964,12 @@ def unstated_matchers(unstated: list[tuple[Path, str]]) -> list[tuple[Any, str]]
 
     One matcher per file, so each match names the file it rests on.
     """
-    matchers: list[tuple[Any, str]] = []
-    for base, key in unstated:
-        sigs = _parse_sig_files([base / key])
-        if sigs:
-            matchers.append((compile_signatures(sigs), key))
-    return matchers
+    parsed = _parse_each([base / key for base, key in unstated])
+    return [
+        (compile_signatures(sigs), key)
+        for (_base, key), sigs in zip(unstated, parsed, strict=True)
+        if sigs
+    ]
 
 
 def unstated_marks(source: str) -> dict[str, Any]:

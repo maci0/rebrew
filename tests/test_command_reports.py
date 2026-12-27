@@ -1,0 +1,324 @@
+"""Text reports of the commands that print more than a table."""
+
+from __future__ import annotations
+
+import re
+from io import StringIO
+from types import SimpleNamespace
+from typing import Any
+lazy from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+
+def _screen(monkeypatch: pytest.MonkeyPatch, *modules: Any) -> StringIO:
+    """A terminal of 120 columns as the console of *modules*."""
+    buffer = StringIO()
+    screen = Console(
+        file=buffer, width=120, force_terminal=True, color_system=None, highlight=False
+    )
+    for module in modules:
+        monkeypatch.setattr(module, "console", screen)
+    return buffer
+
+
+class TestErrorText:
+    @pytest.mark.parametrize(
+        ("text", "shown"),
+        [
+            (
+                "[Errno 2] No such file or directory: 'nope.map'",
+                "nope.map: no such file or directory",
+            ),
+            (
+                "Cannot read link map a.map: [Errno 2] No such file or directory: 'a.map'",
+                "cannot read link map a.map: no such file or directory",
+            ),
+            (
+                "invalid value for 'MODE': Value error, 'nope' is not one of 'cl', 'link'.",
+                "invalid value for 'MODE': 'nope' is not one of 'cl', 'link'.",
+            ),
+            (
+                "invalid value for '--param': Input should be a valid integer, unable to parse "
+                "string as an integer",
+                "invalid value for '--param': must be a valid integer",
+            ),
+        ],
+    )
+    def test_system_and_validator_words(
+        self, monkeypatch: pytest.MonkeyPatch, text: str, shown: str
+    ) -> None:
+        from rebrew import utils
+
+        _screen(monkeypatch, utils)
+        assert utils.error_text(text) == shown
+
+    def test_a_pipe_keeps_the_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import utils
+
+        monkeypatch.setattr(utils, "console", Console(file=StringIO(), force_terminal=False))
+        text = "[Errno 2] No such file or directory: 'nope.map'"
+        assert utils.error_text(text) == text
+
+    def test_a_destructor_is_not_a_home_directory(self) -> None:
+        from rebrew.utils import redact_log_personal_data
+
+        assert redact_log_personal_data("Actor::~Actor()") == "Actor::~Actor()"
+        assert "maria" not in redact_log_personal_data("cannot read ~maria/game.exe")
+
+
+def test_counted_kinds_leaves_out_what_is_absent() -> None:
+    from rebrew.utils import counted_kinds
+
+    assert counted_kinds([(28, "function"), (0, "struct"), (1, "global")]) == (
+        "28 functions, 1 global"
+    )
+    assert counted_kinds([(0, "function")]) == "nothing"
+
+
+class TestElfCpp:
+    def _class(self, name: str, bases: list[Any]) -> Any:
+        slot = SimpleNamespace(index=0, target_va=0x1250, demangled=f"{name}::~{name}()")
+        return SimpleNamespace(
+            name=name,
+            bases=bases,
+            rtti_va=0x3D78,
+            vtable_va=0x3D08,
+            vtable_slots=[slot],
+            methods=[slot],
+        )
+
+    def test_classes_show_their_bases_and_the_vtable_of_a_chosen_one(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from rebrew.binary import elf_cpp
+
+        buffer = _screen(monkeypatch, elf_cpp)
+        base = SimpleNamespace(name="Entity", offset=8, is_virtual=True)
+        found = [self._class("Actor", [base]), self._class("Mage", [])]
+        monkeypatch.setattr(elf_cpp, "extract_classes", lambda *_a, **_k: found)
+        monkeypatch.setattr(elf_cpp, "_open_elf", lambda *_a: None)
+        monkeypatch.chdir(tmp_path)
+        binary = tmp_path / "game"
+        binary.write_bytes(b"")
+        for chosen in (None, "Actor"):
+            elf_cpp.classes_cmd(
+                binary=str(binary),
+                class_filter=chosen,
+                top=1,
+                emit_headers=None,
+                json_output=False,
+                target=None,
+            )
+        text = buffer.getvalue()
+        assert "virtual Entity at 0x8" in text
+        assert "… and 1 more class; --top 0 prints all" in text
+        assert re.search(r"Vtable of Actor\n.*\n.*\n +0 +0x00001250 +Actor::~Actor\(\)", text)
+
+
+class TestBindingReport:
+    def test_retire_names_the_old_claim_and_the_lines_that_name_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.source import binding
+
+        buffer = _screen(monkeypatch, binding)
+        item: dict[str, Any] = {
+            "action": "retire",
+            "va": "0x401290",
+            "module": "GAME",
+            "dry_run": True,
+            "previous": {"name": "hit", "file": "src/hit.c", "status": "EXACT"},
+            "replacement": None,
+            "reason": "wrong function",
+            "source_references": [{"file": "src/hit.c", "lines": [3, 9]}],
+        }
+        binding._print_binding(item)
+        assert buffer.getvalue().splitlines() == [
+            "Dry run: would retire 0x00401290 in GAME",
+            "  From      hit, src/hit.c, EXACT",
+            "  To        no source",
+            "  Reason    wrong function",
+            "  Named in  src/hit.c, lines 3, 9",
+        ]
+
+    def test_refused_item_of_a_batch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.source import binding
+
+        buffer = _screen(monkeypatch, binding)
+        binding._print_binding({"va": "0x401290", "error": "two definitions"})
+        assert buffer.getvalue() == "error: 0x00401290: two definitions\n"
+
+
+class TestBinSync:
+    def test_state_issues_are_sentences(self) -> None:
+        from rebrew.binsync import state
+
+        lines = "\n".join(
+            state.sync_health_messages(
+                {"issues": ["local_changed_since_export"], "stale_verification": ["f"] * 28}
+            )
+        )
+        assert lines == (
+            "The project changed since the last export.\n28 verification records out of date"
+        )
+
+    def test_overlay_without_a_match_prints_no_empty_table(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.binsync import overlay
+
+        buffer = _screen(monkeypatch, overlay)
+        result = {key: 0 for key, _ in overlay._APPLIED_KINDS} | {
+            "target": "net",
+            "from_target": "game",
+            "matches": 0,
+            "conflicts": [],
+            "dry_run": True,
+        }
+        overlay._print_result(result, resolved=False)
+        assert buffer.getvalue() == (
+            "No unmatched function of net has the same code as one of game\n"
+        )
+
+
+def test_status_table_lists_failures_in_the_legend_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rebrew.status import StatusReport, render, render_terminal
+
+    buffer = _screen(monkeypatch, render)
+    counts = {"UNHEARD_OF": 1, "COMPILE_ERROR": 1, "SIZE_MISMATCH": 1, "EXACT": 1}
+    render_terminal(StatusReport(target="game", total_functions=4, status_counts=counts))
+    shown = re.findall(r"^\W*([A-Z_]{5,})", buffer.getvalue(), re.MULTILINE)
+    assert [s for s in shown if s in counts] == [
+        "EXACT",
+        "SIZE_MISMATCH",
+        "COMPILE_ERROR",
+        "UNHEARD_OF",
+    ]
+
+
+def test_unknown_toolchain_names_the_command_that_lists_them() -> None:
+    from rebrew.toolchain_cli import _no_pinned_source
+
+    assert _no_pinned_source("nope-1") == (
+        "unknown toolchain 'nope-1'. Run 'rebrew toolchain list' to see all."
+    )
+
+
+def test_missing_layout_package_names_the_command_that_writes_it(tmp_path: Path) -> None:
+    from rebrew.buildsys.layout_meta import read_layout_geometry
+
+    with pytest.raises(ValueError, match="no layout package at .*; run 'rebrew build layout'"):
+        read_layout_geometry(tmp_path, "game")
+
+
+def test_extract_writes_addresses_with_their_prefix() -> None:
+    from rebrew.binary.extract import _shown
+
+    assert _shown("  00401610  4883ec08  sub    rsp, 8") == (
+        "  0x00401610:  4883ec08  sub    rsp, 8"
+    )
+
+
+class TestResidue:
+    def _summary(self, **extra: Any) -> dict[str, Any]:
+        sections = {
+            ".text": {"ref_raw": 29696, "built_raw": 29696, "differing": 300, "span": 29696},
+            ".debug": {"status": "missing-on-one-side"},
+        }
+        return {
+            "stage": "input",
+            "measurements": {"input": {"whole_file_equal": False, "sections": sections}},
+            "text_differing": 300,
+            "text_size": 29572,
+            "text_percent": 1.01,
+            "sections": sections,
+            "functions": [
+                {"name": "hit", "bytes": 292, "first_diff_va": "0x401f88"},
+                {"name": "miss", "bytes": 8, "first_diff_va": "0x402000"},
+            ],
+        } | extra
+
+    def test_sizes_have_units_and_small_functions_are_counted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.buildsys import residue
+
+        buffer = _screen(monkeypatch, residue)
+        residue._print_residue(self._summary())
+        text = buffer.getvalue()
+        assert text.startswith("The two files are different\n.text: 300 of 29,572 B differ (1.01%)")
+        assert re.search(r"^\.text +29,696 B +29,696 B +300 B$", text, re.MULTILINE)
+        assert re.search(r"^\.debug +- +- +in one file only$", text, re.MULTILINE)
+        assert re.search(r"^0x00401f88 +292 B +hit$", text, re.MULTILINE)
+        assert "miss" not in text
+        assert text.endswith("1 function with 8 B or less: --json\n")
+
+    def test_change_since_the_baseline(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.buildsys import residue
+
+        buffer = _screen(monkeypatch, residue)
+        delta = {
+            "baseline_stage": None,
+            "text_before": 400,
+            "text_after": 300,
+            "text_delta": -100,
+            "functions": [{"name": "hit", "before": 392, "after": 292, "delta": -100}],
+        }
+        residue._print_residue(self._summary(delta_vs_baseline=delta))
+        text = buffer.getvalue()
+        assert "The baseline does not say if it was measured before or after the fixes." in text
+        assert re.search(r"^hit +392 B +292 B +-100 B$", text, re.MULTILINE)
+        assert re.search(r"^\.text +400 B +300 B +-100 B$", text, re.MULTILINE)
+
+
+def test_contract_report_counts_its_inputs() -> None:
+    from rebrew.c_syntax.types_cli import _contract_report
+
+    report = {"input_hashes": {"a.c": "0" * 64}, "source_units": ["a.c", "b.c"], "sites": []}
+    assert list(_contract_report(report).items()) == [
+        ("sites", []),
+        ("source_units", "2 (--json lists them)"),
+        ("input_hashes", "1 (--json lists them)"),
+    ]
+
+
+def test_stub_generator_does_not_wait_at_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew.buildsys import gen_stubs
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gen_stubs, "stdin_is_tty", lambda: True)
+    result = CliRunner().invoke(gen_stubs.app, ["--dry-run"])
+    assert result.exit_code == 2, result.output
+    assert "no linker output; pass --log FILE or --build-cmd" in result.output
+
+
+def test_check_updates_counts_every_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew import toolchain_cli
+    from rebrew.compiler import toolchain_data
+    from rebrew.toolchain_cli import updates
+
+    old, new = "a" * 40, "b" * 40
+    archive = "https://codeload.github.com/o/{}/tar.gz/refs/heads/main"
+    sources = {
+        "alpha": SimpleNamespace(url=archive.format("alpha"), sha256="1" * 64, commit=old),
+        "beta": SimpleNamespace(url=archive.format("beta"), sha256="2" * 64, commit=old),
+        "gamma": SimpleNamespace(url="https://example.org/g-1.0.tar.gz", sha256="3", commit=""),
+    }
+    monkeypatch.setattr(toolchain_data, "manifest_sources", lambda: sources)
+    monkeypatch.setattr(
+        updates,
+        "live_commit_sha",
+        lambda _owner, repo, _branch, **_kwargs: old if repo == "alpha" else new,
+    )
+    result = CliRunner().invoke(toolchain_cli.app, ["check-updates"])
+    assert result.exit_code == 1, result.output
+    assert re.search(r"^beta +DRIFTED a{12} -> b{12}$", result.output, re.MULTILINE)
+    assert "3 toolchains: 1 current, 1 static, 1 drifted, 0 not checked" in result.output

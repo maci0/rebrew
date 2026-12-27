@@ -398,7 +398,7 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     )
     if pkgs:
         return read_layout_geometry(root, pkgs[0].parent.name)
-    raise ValueError(f"no layout package under {root / 'layout'} (run rebrew build layout first)")
+    raise ValueError(f"no layout package under {root / 'layout'}; run 'rebrew build layout' first")
 
 
 def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, str]:

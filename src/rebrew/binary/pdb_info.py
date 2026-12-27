@@ -72,7 +72,7 @@ def inspect_pdb(
 
     info = extract_pdb_info(bin_path)
     if info is None:
-        error_exit("no sibling .pdb found", json_mode=json_output)
+        error_exit(f"no readable .pdb file beside {bin_path}", json_mode=json_output)
 
     payload = {
         "pdb": str(info.pdb),

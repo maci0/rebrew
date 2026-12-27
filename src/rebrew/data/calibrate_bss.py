@@ -190,7 +190,7 @@ def main(
         error_exit("no rebrew-project.toml found above the cwd", json_mode=json_output)
     stub = stub if stub.is_absolute() else root / stub
     if not stub.exists():
-        error_exit(f"stub file not found: {stub}", json_mode=json_output)
+        error_exit(f"stub file not found: {stub}; pass --stub FILE", json_mode=json_output)
     if target_vs is None:
         try:
             target_vs_int = _layout_data_vs(root, target=target)
@@ -333,7 +333,7 @@ def main(
             atomic_write_text(stub, original_stub, encoding=stub_encoding)
         except OSError as exc:
             console.print(
-                f"[red]error:[/red] could not restore {untrusted_ident(stub)} to its "
+                f"[red bold]error:[/red bold] could not restore {untrusted_ident(stub)} to its "
                 f"pre-calibration text: {exc}. It holds the last calibrated tail; "
                 "restore it by hand before editing."
             )

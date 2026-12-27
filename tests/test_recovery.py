@@ -259,6 +259,7 @@ class TestGaRunsBackup:
         )
         assert result.exit_code != 0
         assert "inside the project tree" in result.output
+        assert "warning:" not in result.output
         assert not (tmp_path / "inside").exists()
 
 
@@ -1527,6 +1528,7 @@ def test_backup_refuses_inside_project_tree(
     result = runner.invoke(app, ["metadata", "backup", "--dir", str(project / "inside")])
     assert result.exit_code != 0, result.output
     assert "inside the project tree" in result.output
+    assert "warning:" not in result.output
     assert not (project / "inside").exists()
 
 

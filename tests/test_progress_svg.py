@@ -188,6 +188,7 @@ class TestCliFigures:
             app, ["coverage", "progress-svg", "status.json", "-o", "epoch.svg"]
         )
         assert result.exit_code == 0, result.output
+        assert "Wrote epoch.svg" in result.output
         assert "1970-01-01 00:00:00 UTC" in Path("epoch.svg").read_text(encoding="utf-8")
 
     def test_map_legend_tells_every_drawn_state_apart(self, project: Path) -> None:

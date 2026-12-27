@@ -102,6 +102,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     console,
+    error_text,
     make_stdout_console,
     parse_int_literal,
     process_env_locked,
@@ -957,7 +958,7 @@ def _report_interrupt() -> None:
     if _active_json_mode():
         _write_error("interrupted", "Interrupted by user", "")
         return
-    console.print("[red]error:[/red] Interrupted by user")
+    console.print("[red bold]error:[/red bold] interrupted by user")
     # exit_130_on_interrupt reports, then raises SystemExit(130); run_cli's
     # SystemExit handler checks this flag before reporting again. The JSON
     # branch sets it via _write_error; without this the text report printed
@@ -1123,7 +1124,7 @@ def _print_usage_error(exc: Any) -> None:
         return
     ctx = getattr(exc, "ctx", None)
     message = untrusted_text(redact_log_personal_data(exc.format_message())).rstrip("\n")
-    lines = [f"[red bold]error:[/red bold] {message}"]
+    lines = [f"[red bold]error:[/red bold] {error_text(message)}"]
     if hint := _usage_hint(exc):
         lines.append(f"[bold]hint:[/bold] {untrusted_text(hint)}")
     if ctx is not None:
@@ -1294,7 +1295,8 @@ def _emit_outcome(message: str, *, json_mode: bool) -> None:
         json_print({"outcome": "mismatch", "message": message})
         return
     console.print(
-        f"[red bold]error:[/red bold] {untrusted_text(message)}", soft_wrap=not console.is_terminal
+        f"[red bold]error:[/red bold] {error_text(untrusted_text(message))}",
+        soft_wrap=not console.is_terminal,
     )
 
 
@@ -1364,7 +1366,8 @@ def error_exit(
         safe = untrusted_text(msg).rstrip("\n").removeprefix("Config error: ")
         suffix = f"\n[bold]hint:[/bold] {untrusted_text(hint)}" if hint else ""
         console.print(
-            f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
+            f"[red bold]error:[/red bold] {error_text(safe)}{suffix}",
+            soft_wrap=not console.is_terminal,
         )
     raise CommandExit(code, kind=kind, message=msg)
 
@@ -2791,7 +2794,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             )
         else:
             console.print(
-                f"[red]error:[/red] {untrusted_text(str(e))}\n  {_BINDING_CONFLICT_HINT}",
+                f"[red bold]error:[/red bold] {error_text(untrusted_text(str(e)))}\n[bold]hint:[/bold] {_BINDING_CONFLICT_HINT}",
                 soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None
@@ -2800,7 +2803,7 @@ def run_cli(app: Callable[[], Any], *, skip_metadata: bool = False) -> None:
             _write_error("failure", str(e), "")
         else:
             console.print(
-                f"[red]error:[/red] {untrusted_text(redact_log_personal_data(str(e)))}",
+                f"[red bold]error:[/red bold] {error_text(untrusted_text(redact_log_personal_data(str(e))))}",
                 soft_wrap=not console.is_terminal,
             )
         raise SystemExit(EXIT_ERROR) from None
@@ -3412,6 +3415,7 @@ __all__ = [
     "effective_log_level",
     "ensure_watch_terminal",
     "error_exit",
+    "error_text",
     "exit_130_on_interrupt",
     "exit_missing_source",
     "honor_force_color_off",

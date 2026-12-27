@@ -2,9 +2,10 @@
 
 import typer
 
-from rebrew.cli import SOURCE_HELP, TargetOption, error_exit, print_report, require_config
+from rebrew.cli import SOURCE_HELP, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.blocker import resolve_function
 lazy from rebrew.metadata.functions import get_entry, remove_field
+lazy from rebrew.utils import untrusted_ident
 
 app = typer.Typer(
     help="Clear a saved per-function compiler flag override.",
@@ -44,7 +45,16 @@ def main(
         "dry_run": dry_run,
         "cleared": cleared,
     }
-    print_report(report, json_output=json_output)
+    if json_output:
+        json_print(report)
+        return
+    where = f"0x{address:08x} in {untrusted_ident(module)}"
+    flags = report["previous_cflags"]
+    if not flags:
+        console.print(f"{where} has no flags of its own")
+        return
+    verb = "Dry run: would clear" if dry_run else "Cleared"
+    console.print(f"{verb} the flags of {where}: {untrusted_ident(flags)}")
 
 
 def main_entry() -> None:

@@ -170,7 +170,7 @@ def main(
             }
         )
     else:
-        verb = "would be renamed" if dry_run else "renamed"
+        verb = "Dry run: would rename" if dry_run else "Renamed"
         for item in items:
             if "error" in item:
                 console.print(
@@ -185,7 +185,7 @@ def main(
                 )
         shown = rel_display_path(plan_file, getattr(cfg, "root", None))
         tail = f", {refused} refused" if refused else ""
-        console.print(f"{shown}: {counted(len(items) - refused, 'name')} {verb}{tail}")
+        console.print(f"{verb} {counted(len(items) - refused, 'name')} from {shown}{tail}")
     if refused:
         raise typer.Exit(code=EXIT_MISMATCH)
 

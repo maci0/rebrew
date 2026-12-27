@@ -17,7 +17,14 @@ lazy from collections.abc import Callable
 
 lazy import typer
 
-lazy from rebrew.cli import EXIT_MISMATCH, error_exit, exit_missing_source, json_print, parse_va
+lazy from rebrew.cli import (
+    EXIT_MISMATCH,
+    error_exit,
+    error_text,
+    exit_missing_source,
+    json_print,
+    parse_va,
+)
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.compiler.toolchain import (
@@ -273,9 +280,9 @@ def resolve_build_params(
         eval_errs, eval_warns = anno.validate(min_va=min_valid_va_for(cfg))
         if not json_output:
             for e in eval_errs:
-                console.print(f"[red]error:[/red] {e}")
+                console.print(f"[red bold]error:[/red bold] {e}")
             for w in eval_warns:
-                console.print(f"[yellow]warning:[/yellow] {w}")
+                console.print(f"[yellow]warning:[/yellow] {error_text(w)}")
         if eval_errs and not ignore_lint:
             detail = "; ".join(eval_errs[:3])
             if len(eval_errs) > 3:
@@ -633,7 +640,7 @@ def run_single_flag_sweep(
         table.add_column("Flags")
         for score, flags_str in results[:10]:
             # Floor like JSON: nearest would print an inexact 0.09997 as 0.10.
-            score_text = f"{floor_places(score, 2):.2f}" if math.isfinite(score) else "n/a"
+            score_text = f"{floor_places(score, 2):,.2f}" if math.isfinite(score) else "n/a"
             table.add_row(score_text, untrusted_ident(flags_str) or "(none)")
         if results:
             console.print(table)
@@ -1104,7 +1111,7 @@ def run_single_toolchain_flag_sweep(
     table.add_column("Flags")
     table.add_column("Status")
     for r in rows:
-        score = f"{r['best_score']:.2f}" if r["best_score"] is not None else "n/a"
+        score = f"{floor_places(r['best_score'], 2):,.2f}" if r["best_score"] is not None else "n/a"
         table.add_row(
             r["toolchain"],
             score,

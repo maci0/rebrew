@@ -1224,9 +1224,9 @@ def run_lint(
             if dry_run:
                 for fn_hit in fn_redundant:
                     console.print(
-                        f"  [dim]Would drop[/dim] redundant cflags "
+                        f"  would drop redundant cflags "
                         f"{untrusted_ident(fn_hit.module)} 0x{fn_hit.va:x} "
-                        f"(inherited {fn_hit.inherited!r})"
+                        f"(inherited {untrusted_ident(fn_hit.inherited)})"
                     )
                 w029_fn_count = len(fn_redundant)
             else:
@@ -1242,7 +1242,7 @@ def run_lint(
             if dry_run:
                 for preset_hit in preset_redundant:
                     console.print(
-                        f"  [dim]Would drop[/dim] redundant preset "
+                        f"  would drop redundant preset "
                         f"cflags_presets.{untrusted_ident(preset_hit.module)}"
                     )
             w029_preset_count = drop_redundant_presets(cfg, preset_redundant, dry_run=dry_run)
@@ -1254,7 +1254,7 @@ def run_lint(
             if dry_run:
                 for section_hit in section_hits:
                     console.print(
-                        f"  [dim]Would set[/dim] section {section_hit.section!r} "
+                        f"  would set section {untrusted_ident(section_hit.section)} "
                         f"for {untrusted_ident(section_hit.module)} "
                         f"0x{section_hit.va:x} (rebrew-data.toml)"
                     )

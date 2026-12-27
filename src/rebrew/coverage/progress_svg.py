@@ -12,7 +12,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.theme import CELL, CELL_DARK, MARK, TOKENS, TOKENS_DARK
-lazy from rebrew.cli import error_exit, stdin_is_tty
+lazy from rebrew.cli import console, error_exit, stdin_is_tty, untrusted_ident
 lazy from rebrew.status_style import CELL_SHAPES
 lazy from rebrew.utils import atomic_write_text, html_safe_text
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -639,6 +639,7 @@ def main(
                 atomic_write_text(output, svg, encoding="utf-8")
             except OSError as exc:
                 error_exit(f"cannot write SVG {output}: {exc.strerror or exc}")
+            console.print(f"Wrote {untrusted_ident(str(output))}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         # The input document is the caller's, so a malformed one is a usage
         # error, not a failure: name the shape expected instead of leaking
@@ -646,7 +647,7 @@ def main(
         if isinstance(exc, KeyError):
             message = f"status JSON is missing required key {exc.args[0]!r}"
         elif input_file is not None and isinstance(exc, OSError):
-            message = f"cannot read status JSON {input_file}: {exc.strerror or exc}"
+            message = f"cannot read status JSON: {exc}"
         elif isinstance(exc, ValueError) and str(exc).startswith(("--mode must be", "status JSON")):
             message = str(exc)
         elif isinstance(exc, ValueError):

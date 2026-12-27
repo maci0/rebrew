@@ -1613,7 +1613,7 @@ class TestRunAllBatch:
         err = capsys.readouterr().err
         assert "GA run record failed for f1.c" in err
         assert "disk full" in err
-        assert "Batch solution save failed" in err
+        assert "batch solution save failed" in err
 
 
 class TestUpdateStubToMatched:

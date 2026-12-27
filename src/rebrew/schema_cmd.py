@@ -58,11 +58,9 @@ def main(
         usage error carries; the bare ``error:`` prose named neither the
         invocation nor where help lives.
         """
-        import sys
-
         from typer._click.globals import get_current_context
 
-        from rebrew.cli import console
+        from rebrew.cli import console, error_text
 
         hint = "Run rebrew schema with no path to list every command."
         choice = "auto"
@@ -75,9 +73,12 @@ def main(
             ctx = ctx.parent
         if json_mode_active() or choice != "text":
             error_exit(message, json_mode=True, kind="usage", hint=hint)
-        sys.stderr.write("Usage: rebrew schema [OPTIONS] [command]...\n")
-        sys.stderr.write("Try 'rebrew schema --help' for help.\n")
-        console.print(f"[red bold]error:[/red bold] {message}\n{hint}")
+        # The order of every other usage error (rebrew.cli._print_usage_error).
+        console.print(
+            f"[red bold]error:[/red bold] {error_text(message)}\n[bold]hint:[/bold] {hint}\n"
+            "Usage: rebrew schema \\[OPTIONS] \\[command]...\n"
+            "Try 'rebrew schema --help' for help."
+        )
         raise typer.Exit(code=2)
 
     words = [word for arg in command or [] for word in arg.split()]

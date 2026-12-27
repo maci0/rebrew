@@ -1532,8 +1532,10 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"{'Dry run: ' if dry_run else ''}{counted(total, 'use site')} inlined, "
-            f"{counted(defined, 'string')} defined"
+            f"{'Dry run: would inline' if dry_run else 'Inlined'} {counted(total, 'use')} and "
+            f"{'define' if dry_run else 'defined'} {counted(defined, 'string')}"
+            if total or defined
+            else "No string to inline"
         )
 
 

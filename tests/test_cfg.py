@@ -1626,15 +1626,14 @@ class TestCLISetCompiler:
         assert "profile" not in doc["targets"]["server.dll"]["compiler"]
 
     def test_set_compiler_unknown_profile_rejected(self, tmp_path: Path, monkeypatch) -> None:
-        """set-compiler rejects unknown profiles with a list of valid choices."""
+        """set-compiler rejects an unknown profile and names the command that lists them."""
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["target", "set-compiler", "server.dll", "boguscompiler"])
         assert result.exit_code != 0
         combined = result.output + (result.stderr or "")
         assert "unknown" in combined.lower()
-        # Must list valid options
-        assert "msvc-6.0" in combined
+        assert "Run 'rebrew toolchain list' to see all." in combined
 
     def test_set_compiler_missing_target_rejected(self, tmp_path: Path, monkeypatch) -> None:
         """set-compiler on a non-existent target must fail."""

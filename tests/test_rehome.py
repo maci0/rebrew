@@ -307,6 +307,8 @@ class TestRetargetFile:
         payload = cli_payload(result)
         assert payload["dry_run"] is True
         assert len(payload["rows"]) == 2 and len(payload["data"]) == 1
+        text = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--dry-run").output
+        assert text.startswith("Dry run: would update 3 rows\n")
         assert (root / "rebrew-functions.toml").read_text(encoding="utf-8") == _FUNCTIONS_TOML
         assert (root / "rebrew-data.toml").read_text(encoding="utf-8") == _DATA_TOML
 

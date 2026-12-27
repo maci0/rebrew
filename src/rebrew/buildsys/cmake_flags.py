@@ -196,7 +196,7 @@ def main(
             console.print(f"note: {line}")
         for line in problems:
             console.print(
-                f"[red]error:[/] functions in one file resolve to different "
+                f"[red bold]error:[/red bold] functions in one file resolve to different "
                 f"flags: split the file or align the metadata:\n  {line}"
             )
 

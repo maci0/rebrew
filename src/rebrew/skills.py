@@ -356,7 +356,8 @@ def _print_guide(text: str) -> None:
         Text(""),
     ]
     body = _FRONTMATTER_RE.sub("", text, count=1)
-    plain = {f"markdown.{role}": "none" for role in ("code", "item.number", "item.bullet")}
+    roles = ("code", "item.number", "item.bullet", "link_url", *(f"h{n}" for n in range(1, 7)))
+    plain = {f"markdown.{role}": "none" for role in roles} | {"markdown.link": "underline"}
     with stdout.use_theme(Theme(plain)):
         parts.append(Guide(body.strip()))
         # Rich pads the lines of a guide to the full width.

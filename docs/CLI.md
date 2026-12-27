@@ -7984,7 +7984,7 @@ rebrew orphans drop 0x401000 --dry-run --json
 
 A library-family module that no target lists (for example `D3DX8`, the archive-family key `library identify` writes) is reachable only through `--module`: `rebrew orphans drop 0x5eb22b --module D3DX8 --dry-run` previews deleting that module's row and leaves the target's row at the same VA alone. `--module` needs a bare VA and does not combine with `--va` or `--support`.
 
-Retrying a finished drop returns `dropped: 0` and "Already dropped" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and numbered siblings on SQLite) holds the block or support-file purpose. Otherwise (e.g. a mistyped VA or wrong module) it exits 2 with "nothing to drop".
+Retrying a finished drop returns `dropped: 0` and "was dropped before" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and numbered siblings on SQLite) holds the block or support-file purpose. Otherwise (e.g. a mistyped VA or wrong module) it exits 2 with "no metadata record".
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

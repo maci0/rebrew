@@ -222,7 +222,9 @@ def run_single_ga(
             # verbatim, so it is sanitized before it reaches the console (which
             # also reads [...] as Rich markup) exactly as it is before logging.
             detail = sanitize_log_value(exc)
-            console.print(f"[red]error:[/red] LLM seeding misconfigured: {escape(detail)}")
+            console.print(
+                f"[red bold]error:[/red bold] LLM seeding misconfigured: {escape(detail)}"
+            )
             console.print("[yellow]warning:[/yellow] running without LLM seeds")
             # Nothing to bill and nothing to preview, so --dry-run stops here
             # for the same reason an absent endpoint does.
@@ -437,7 +439,7 @@ def run_single_ga(
     else:
         # Floor like the JSON lane: ``:.2f`` nearest would print an inexact
         # 0.09997 as the exact-threshold 0.10 beside the mismatch verdict.
-        score_text = f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
+        score_text = f"{floor_places(best_score, 2):,.2f}" if math.isfinite(best_score) else "n/a"
         console.print(f"\nDone. Best score: {score_text}")
         if best_score < EXACT_SCORE_THRESHOLD:
             console.print("[bold green]EXACT[/]")
@@ -1144,12 +1146,14 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         assert isinstance(avg_score, float)
         assert isinstance(best, float)
         console.print(
-            f"  Score (0 = exact): avg {floor_places(avg_score, 2):.2f}, "
-            f"best {floor_places(best, 2):.2f}"
+            f"  Score (0 = exact): avg {floor_places(avg_score, 2):,.2f}, "
+            f"best {floor_places(best, 2):,.2f}"
         )
     for rec in records:
         mark = "[green]MATCH[/green]" if rec.get("matched") else "[dim]no match[/dim]"
-        score = f" score={rec['score']}" if rec.get("score") is not None else ""
+        score = (
+            f"  score {floor_places(rec['score'], 2):,.2f}" if rec.get("score") is not None else ""
+        )
         console.print(
             f"  {mark}  {_display_instant(rec.get('ts', ''))}  "
             f"{untrusted_ident(rec.get('symbol', '?'))}{score}"
@@ -1676,7 +1680,7 @@ def run_all(
                     log.warning("Batch solution save failed", exc_info=True)
                     if not json_output:
                         console.print(
-                            f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                            f"  [yellow]warning:[/yellow] batch solution save failed: "
                             f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                         )
                 else:
@@ -1799,7 +1803,7 @@ def run_all(
             log.warning("Batch solution save failed", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
                     f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                 )
     return matched_count, failed_count
@@ -2065,7 +2069,7 @@ def _run_batch_flag_sweep(
                 log.warning("Batch solution save failed (metadata-only)", exc_info=True)
                 if not json_output:
                     console.print(
-                        f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                        f"  [yellow]warning:[/yellow] batch solution save failed: "
                         f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                     )
                 solved_entries.append(entry)
@@ -2081,7 +2085,7 @@ def _run_batch_flag_sweep(
                 for score, flags_str in all_results[:top_n]:
                     marker = "  [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
                     console.print(
-                        f"  {floor_places(score, 2):8.2f}: [dim]{untrusted_ident(flags_str) or '(none)'}[/]{marker}"
+                        f"  {floor_places(score, 2):10,.2f}: [dim]{untrusted_ident(flags_str) or '(none)'}[/]{marker}"
                     )
                 if is_exact:
                     console.print(
@@ -2108,7 +2112,7 @@ def _run_batch_flag_sweep(
             log.warning("Batch solution save failed (metadata-only)", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
                     f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
                 )
 

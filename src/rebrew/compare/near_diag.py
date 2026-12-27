@@ -251,17 +251,17 @@ def _print_first_mismatch(
     """
     if not first:
         return
-    offset = f"0x{first['offset']:x}"
+    offset = f"0x{first['offset']:08x}"
     cat = first["category"]
     if first["compiled"]:
         console.print(
-            f"{indent}[dim]first mismatch:[/dim] {offset} [{cat}] "
+            f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
             f"target: {untrusted_ident(first['target'])}  "
             f"vs  compiled: {untrusted_ident(first['compiled'])}"
         )
     else:
         console.print(
-            f"{indent}[dim]first mismatch:[/dim] {offset} [{cat}] "
+            f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
             f"target has extra instruction: {untrusted_ident(first['target'])}"
         )
 
@@ -466,8 +466,8 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         console.print(f"  [yellow bold]{failed}[/yellow bold] failed")
     if fix_blocker:
         written = sum(1 for r in results if r["blocker_written"])
-        verb = "would write" if dry_run else "written"
-        console.print(f"  [bold]{written}[/bold] BLOCKER metadata {verb}")
+        verb = "would be set" if dry_run else "set"
+        console.print(f"  {counted(written, 'BLOCKER')} {verb}")
 
 
 app = typer.Typer(
@@ -643,8 +643,8 @@ def main(
         # `blocker_written` is also True under --dry-run (the caller previews
         # the write), so the wording must follow the mode — the batch path in
         # this module already prints "would write".
-        verb = "would write BLOCKER metadata:" if dry_run else "Wrote BLOCKER metadata:"
-        console.print(f"{verb} {untrusted_ident(truncate_text(blocker_text(result), 80))}...")
+        verb = "Dry run: would set BLOCKER:" if dry_run else "Set BLOCKER:"
+        console.print(f"{verb} {untrusted_ident(blocker_text(result))}")
 
 
 def main_entry() -> None:

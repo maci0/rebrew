@@ -59,6 +59,16 @@ app = typer.Typer(
 )
 
 
+#: Structs that ``dwarf`` lists before it counts the rest.
+_SHOWN_STRUCTS = 20
+
+
+def _print_rest(count: int, noun: str, option: str) -> None:
+    """Say how many rows a cut list leaves out and which option prints them."""
+    if count > 0:
+        console.print(f"[dim]… and {counted(count, f'more {noun}')}; {option} prints all[/dim]")
+
+
 def _resolve_elf_and_statuses(
     binary: str | None,
     target: str | None,
@@ -244,13 +254,25 @@ def tus_cmd(
         )
         return
 
-    console.print(f"{'Matched':>11}  {'Rem Bytes':>10}  {'Tot Bytes':>10}  STT_FILE")
-    console.print("-" * 78)
-    for t in show:
-        rem = t.total_bytes - t.matched_bytes
+    if not show:
         console.print(
-            f"{t.matched_count:5d}/{len(t.functions):<5d}  {rem:10,d}  {t.total_bytes:10,d}  {untrusted_ident(t.file)}"
+            "No source file named in the symbol table." if not file_filter else "No match."
         )
+        return
+    table = TerminalTable()
+    table.add_column("Source file")
+    for title in ("Functions", "Matched", "Size", "Not matched"):
+        table.add_column(title, justify="right", no_wrap=True)
+    for t in show:
+        table.add_row(
+            untrusted_ident(t.file),
+            f"{len(t.functions):,}",
+            f"{t.matched_count:,}",
+            byte_size(t.total_bytes),
+            byte_size(t.total_bytes - t.matched_bytes),
+        )
+    console.print(table)
+    _print_rest(len(tus) - len(show), "source file", "--top 0")
 
 
 @app.command(
@@ -294,23 +316,40 @@ def classes_cmd(
         return
 
     show = classes[:top] if (not class_filter and top > 0) else classes
+    if not show:
+        console.print("No C++ class with RTTI." if not class_filter else "No match.")
+        return
+    table = TerminalTable()
+    table.add_column("Class")
+    table.add_column("Bases")
+    for title in ("RTTI", "Vtable"):
+        table.add_column(title, no_wrap=True)
+    for title in ("Slots", "Methods"):
+        table.add_column(title, justify="right", no_wrap=True)
     for c in show:
-        bases = (
-            ", ".join(
-                f"{'virtual ' if b.is_virtual else ''}{b.name}(+0x{b.offset:x})" for b in c.bases
-            )
-            or "(none)"
+        bases = ", ".join(
+            f"{'virtual ' if b.is_virtual else ''}{b.name} at 0x{b.offset:x}" for b in c.bases
         )
-        console.print(
-            f"class {untrusted_ident(c.name)}  [bases: {untrusted_ident(bases)}]  "
-            f"rtti=0x{c.rtti_va:08x} vtable=0x{c.vtable_va:08x} "
-            f"({len(c.vtable_slots)} slots, {len(c.methods)} methods)"
+        table.add_row(
+            untrusted_ident(c.name),
+            untrusted_ident(bases) or "-",
+            f"0x{c.rtti_va:08x}",
+            f"0x{c.vtable_va:08x}" if c.vtable_va else "-",
+            f"{len(c.vtable_slots):,}",
+            f"{len(c.methods):,}",
         )
-        if class_filter:
-            for sl in c.vtable_slots:
-                console.print(
-                    f"  vtable[{sl.index:2d}] @ 0x{sl.target_va:08x}: {untrusted_ident(sl.demangled)}"
-                )
+    console.print(table)
+    _print_rest(len(classes) - len(show), "class", "--top 0")
+    for c in show if class_filter else ():
+        if not c.vtable_slots:
+            continue
+        slots = TerminalTable(title=f"Vtable of {untrusted_ident(c.name)}")
+        slots.add_column("Slot", justify="right", no_wrap=True)
+        slots.add_column("VA", no_wrap=True)
+        slots.add_column("Method")
+        for sl in c.vtable_slots:
+            slots.add_row(str(sl.index), f"0x{sl.target_va:08x}", untrusted_ident(sl.demangled))
+        console.print(slots)
 
 
 @app.command(
@@ -337,24 +376,41 @@ def qt_meta_cmd(
         json_print([asdict(m) for m in metas])
         return
 
+    if not metas:
+        console.print("No Qt 4 meta object." if not class_filter else "No match.")
+        return
+    table = TerminalTable()
+    table.add_column("Class")
+    table.add_column("Base")
+    for title in ("Revision", "Signals", "Slots", "Properties", "Enums"):
+        table.add_column(title, justify="right", no_wrap=True)
     for m in metas:
-        sigs = [x for x in m.methods if x.kind == "signal"]
-        slots = [x for x in m.methods if x.kind == "slot"]
-        console.print(
-            f"{untrusted_ident(m.class_name)} : {untrusted_ident(m.super_class or '<root>')}  "
-            f"(rev={m.revision}, {len(sigs)} signals, {len(slots)} slots, "
-            f"{len(m.properties)} props, {len(m.enums)} enums)"
+        kinds = [x.kind for x in m.methods]
+        table.add_row(
+            untrusted_ident(m.class_name),
+            untrusted_ident(m.super_class) if m.super_class else "-",
+            str(m.revision),
+            f"{kinds.count('signal'):,}",
+            f"{kinds.count('slot'):,}",
+            f"{len(m.properties):,}",
+            f"{len(m.enums):,}",
         )
-        if class_filter:
-            for s in sigs:
-                console.print(f"  signal: {untrusted_ident(s.signature)}")
-            for s in slots:
-                console.print(f"  slot  : {untrusted_ident(s.signature)}")
-            for p in m.properties:
-                console.print(f"  prop  : {untrusted_ident(p.type_name)} {untrusted_ident(p.name)}")
-            for e in m.enums:
-                vals = ", ".join(f"{k}={v}" for k, v in e.values[:8])
-                console.print(f"  enum  : {untrusted_ident(e.name)} {{ {untrusted_ident(vals)} }}")
+    console.print(table)
+    for m in metas if class_filter else ():
+        members = TerminalTable(title=f"Members of {untrusted_ident(m.class_name)}")
+        members.add_column("Kind", no_wrap=True)
+        members.add_column("Declaration")
+        for kind in ("signal", "slot"):
+            for x in m.methods:
+                if x.kind == kind:
+                    members.add_row(kind, untrusted_ident(x.signature))
+        for p in m.properties:
+            members.add_row("property", f"{untrusted_ident(p.type_name)} {untrusted_ident(p.name)}")
+        for e in m.enums:
+            values = ", ".join(f"{key}={value}" for key, value in e.values)
+            members.add_row("enum", untrusted_ident(f"{e.name} {{ {values} }}"))
+        if members.row_count:
+            console.print(members)
 
 
 @app.command(
@@ -401,10 +457,16 @@ def dwarf_cmd(
         f"DWARF: {counted(len(dw.cus), 'compile unit')}, {counted(len(dw.structs), 'struct')}, "
         f"{counted(len(dw.functions), 'function')}"
     )
-    for st in dw.structs[:20]:
-        console.print(
-            f"  struct {untrusted_ident(st.name)} ({byte_size(st.byte_size)}, {counted(len(st.fields), 'field')})"
-        )
+    if not dw.structs:
+        return
+    table = TerminalTable(title="Structs")
+    table.add_column("Name")
+    for title in ("Size", "Fields"):
+        table.add_column(title, justify="right", no_wrap=True)
+    for st in dw.structs[:_SHOWN_STRUCTS]:
+        table.add_row(untrusted_ident(st.name), byte_size(st.byte_size), f"{len(st.fields):,}")
+    console.print(table)
+    _print_rest(len(dw.structs) - _SHOWN_STRUCTS, "struct", "--json")
 
 
 def main_entry() -> None:

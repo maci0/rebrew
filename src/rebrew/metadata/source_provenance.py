@@ -1202,7 +1202,8 @@ def consolidate_source_metadata(
         if not dry_run:
             if expected_digest != input_digest:
                 raise ValueError(
-                    "source metadata inputs changed or --expected-digest was not supplied; preview consolidation again"
+                    "the source records changed since the preview, or --expected-digest is missing; "
+                    "run the command with --dry-run and pass its input digest"
                 )
             if changed:
                 selected.write(store, "function metadata")

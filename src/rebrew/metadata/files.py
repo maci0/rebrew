@@ -739,7 +739,10 @@ def split_function_toml(
         if digest is None:
             raise ValueError("function TOML store does not exist")
         if not dry_run and expected_digest != digest:
-            raise ValueError("function TOML changed or no preview digest was supplied")
+            raise ValueError(
+                "the function records changed since the preview, or --expected-digest is missing; "
+                "run the command with --dry-run and pass its input digest"
+            )
         before = {member: member.read_bytes() for member in members}
         merged = store.read("function metadata", roundtrip=False)
         moved: dict[str, int] = {}

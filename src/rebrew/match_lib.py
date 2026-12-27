@@ -42,6 +42,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import TerminalTable, byte_size, counted, untrusted_ident, untrusted_text
 lazy from rebrew.workspace.names import is_placeholder_name
 
@@ -983,8 +984,8 @@ def main(
         for m in matches[:100]:
             table.add_row(
                 f"0x{m.va:08x}",
-                str(m.size),
-                m.status,
+                byte_size(m.size),
+                f"[{STATUS_COLORS[m.status]}]{m.status}[/]",
                 m.match_mode,
                 m.symbol,
                 m.member,

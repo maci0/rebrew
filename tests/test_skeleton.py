@@ -646,7 +646,7 @@ class TestSkeletonDryRun:
         monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
         result = CliRunner().invoke(sk.app, ["--dry-run", "0x10001000"])
         assert result.exit_code == 0
-        assert "Would create" in result.output
+        assert "Dry run: would create" in result.output
         assert not list((tmp_path / "src").glob("*.c"))
 
     def test_single_refuses_existing_file_without_force(
@@ -786,7 +786,7 @@ class TestSkeletonDryRun:
         monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
         result = CliRunner().invoke(sk.app, ["--batch", "5", "--dry-run"])
         assert result.exit_code == 0
-        assert result.output.count("Would create") == 2
+        assert result.output.count("Dry run: would create") == 2
         assert "CREATED" not in result.output
         assert not list((tmp_path / "src").glob("*.c"))
 
@@ -821,7 +821,7 @@ class TestSkeletonDryRun:
         monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
         result = CliRunner().invoke(sk.app, ["--batch", "5", "--dry-run", *args])
         assert result.exit_code == 0, result.output
-        assert result.output.count("Would create") == created
+        assert result.output.count("Dry run: would create") == created
         assert ("10002000" in result.output) == (created == 2)
 
 
