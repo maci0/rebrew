@@ -3492,6 +3492,10 @@ NEAR_MATCHING blockers. Best-effort: a section whose scan raised is `null` and
 named in `unread` (`[{"section", "reason"}]`, reason `scan-failed`); other
 sections are kept. A `null` section absent from `unread` does not apply.
 
+The Markdown report leaves out what does not apply, names every unread part in
+one section at the end, and gives the binary's path from the project root (its
+file name outside a project).
+
 Works **standalone**: `rebrew binary analyze some_unknown.exe --json` runs
 outside a project (the binary argument is then required). Project-scoped
 sections (functions, near-match metadata, FLIRT) are `null` and `library` is

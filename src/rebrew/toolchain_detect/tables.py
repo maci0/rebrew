@@ -320,6 +320,8 @@ BACKEND_DISPLAY: dict[str, str] = {
     "pdb": "PDB",
     "heuristics": "codegen heuristics",
     "pe-meta": "PE metadata (Rich header / linker version)",
+    "ne": "NE module table and strings",
+    "mz": "strings of the MZ program",
 }
 
 

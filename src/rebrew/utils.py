@@ -681,6 +681,19 @@ _LINE_BREAK_CHARS = {
 }
 
 
+def visible_line(value: object) -> str:
+    """*value* as one line of a file: control and line-break characters read ``\\xNN``.
+
+    Invisible reordering characters are dropped. Nothing is redacted: a report
+    file states what the binary holds.
+    """
+    return (
+        strip_bidi_format(str(value))
+        .translate(_TERMINAL_CONTROL_CHARS)
+        .translate(_LINE_BREAK_CHARS)
+    )
+
+
 def untrusted_ident(value: object) -> str:
     """*value* as one line of literal terminal text.
 
@@ -1040,6 +1053,27 @@ def clone_plain(value: Any) -> Any:
     if kind in _PLAIN_SCALARS or kind in _TOML_TIME_TYPES:
         return value
     return copy.deepcopy(value)
+
+
+def plural(count: int, noun: str) -> str:
+    """*noun* in the number *count* takes: ``file``/``files``, ``match``/``matches``."""
+    if count == 1:
+        return noun
+    if noun.endswith(("s", "x", "ch", "sh")):
+        return f"{noun}es"
+    if noun.endswith("y") and noun[-2:-1] not in set("aeiou"):
+        return f"{noun[:-1]}ies"
+    return f"{noun}s"
+
+
+def counted(count: int, noun: str) -> str:
+    """*count* with its noun, as a reader would write it: ``1 file``, ``1,391 files``."""
+    return f"{count:,} {plural(count, noun)}"
+
+
+def agree(count: int, one: str, many: str) -> str:
+    """The verb form *count* takes: ``agree(n, "has", "have")``."""
+    return one if count == 1 else many
 
 
 def truncate_text(text: str, max_chars: int) -> str:

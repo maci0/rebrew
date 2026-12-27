@@ -134,7 +134,7 @@ lazy from rebrew.toolchain_detect.tables import (
     refresh_detection_tables,
     withdrawn_profiles,
 )
-lazy from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
+lazy from rebrew.utils import SOURCE_CHECKOUT, counted, fold_ident, run_process_group
 
 logger = logging.getLogger(__name__)
 
@@ -481,15 +481,17 @@ def _detect_toolchain_core(
         # (evidence only — the string evidence above stays the decider).
         mz_cg = mz_codegen_scan(getattr(binfo, "data", b""))
         if mz_cg.get("leave", 0) >= 3:
-            info.add(f"{mz_cg['leave']} leave epilogues in entry code (MSVC 1.5x style)")
+            info.add(f"{counted(mz_cg['leave'], 'leave epilogue')} in entry code (MSVC 1.5x style)")
         if mz_cg.get("loop", 0) >= 2:
             info.add(
-                f"{mz_cg['loop']} loop instructions in entry code (Borland/Watcom 16-bit style)"
+                f"{counted(mz_cg['loop'], 'loop instruction')} in entry code (Borland/Watcom 16-bit style)"
             )
         if mz_cg.get("retf", 0):
-            info.add(f"{mz_cg['retf']} far returns (retf) in entry code (far-model 16-bit)")
+            info.add(
+                f"{counted(mz_cg['retf'], 'far return')} (retf) in entry code (far-model 16-bit)"
+            )
         if mz_cg.get("fp_prologue", 0) >= 2:
-            info.add(f"{mz_cg['fp_prologue']} push bp frame prologues (16-bit codegen)")
+            info.add(f"{counted(mz_cg['fp_prologue'], 'push bp frame prologue')} (16-bit codegen)")
         return info
 
     # The loader reads the arch from the image header (a PE's Machine field or ELF e_machine).
@@ -528,7 +530,7 @@ def _detect_toolchain_core(
     if has_buildid:
         info.add(".buildid section present (GNU ld signature)")
     if borland_sections:
-        info.add(f"Borland-style sections: {sorted(sections & BORLAND_SECTIONS)}")
+        info.add(f"Borland-style sections: {', '.join(sorted(sections & BORLAND_SECTIONS))}")
     if watcom_sections:
         info.add("_TEXT section present (Watcom-style layout)")
 
@@ -549,10 +551,10 @@ def _detect_toolchain_core(
     if not imports:
         info.add("no imports (standalone build)")
     elif imports <= {"kernel32.dll"}:
-        info.add(f"minimal imports: {sorted(imports)}")
+        info.add(f"minimal imports: {', '.join(sorted(imports))}")
     borlandc_imports = imports & BORLANDC_IMPORTS
     if borlandc_imports:
-        info.add(f"Borland C/C++ runtime imports: {sorted(borlandc_imports)}")
+        info.add(f"Borland C/C++ runtime imports: {', '.join(sorted(borlandc_imports))}")
 
     # --- codegen style in .text (byte-level encodings) ---
     gnu_nops = 0
@@ -605,11 +607,11 @@ def _detect_toolchain_core(
         logger.debug("codegen scan failed for %s", path, exc_info=True)
 
     if gnu_nops:
-        info.add(f"{gnu_nops} GNU-style 0f 1f nops")
+        info.add(f"{counted(gnu_nops, 'GNU-style 0f 1f nop')}")
     if msvc_nops:
-        info.add(f"{msvc_nops} MSVC-style alignment nops")
+        info.add(f"{counted(msvc_nops, 'MSVC-style alignment nop')}")
     if int3_pads > 10:
-        info.add(f"{int3_pads} int3 pad runs (MSVC-style padding)")
+        info.add(f"{counted(int3_pads, 'int3 pad run')} (MSVC-style padding)")
 
     # --- MSVC optimization-level fingerprint ---
     # Only asserted for the MSVC family (the byte patterns are MSVC-specific
@@ -618,10 +620,12 @@ def _detect_toolchain_core(
         info.opt_level = opt_level_from_counts(o2_wrappers, o1_wrappers) or None
         if info.opt_level == "/O2":
             info.add(
-                f"{o2_wrappers} load-first wrapper calls (`mov eax,[esp+4]; push eax`) -> /O2-style"
+                f"{counted(o2_wrappers, 'load-first wrapper call')} (`mov eax,[esp+4]; push eax`) -> /O2-style"
             )
         elif info.opt_level == "/O1":
-            info.add(f"{o1_wrappers} push-[mem] wrapper calls (`push dword [esp+4]`) -> /O1-style")
+            info.add(
+                f"{counted(o1_wrappers, 'push-[mem] wrapper call')} (`push dword [esp+4]`) -> /O1-style"
+            )
         elif info.opt_level is not None and info.opt_level.startswith("mixed"):
             info.add(
                 f"both wrapper styles present ({o1_wrappers} push-[mem], "
@@ -635,7 +639,7 @@ def _detect_toolchain_core(
     # mov [mem],imm32 immediates.  Only asserted for the MSVC family.
     if info.family == "msvc" and const_hoists:
         info.add(
-            f"{const_hoists} pre-6.0 constant-hoist sites "
+            f"{counted(const_hoists, 'pre-6.0 constant-hoist site')} "
             f"(mov ebx/ebp/esi/edi, small-imm32 -> store-via-reg)"
         )
         if const_hoists >= 5 and info.version_hint.startswith("MSVC 6.0"):
@@ -649,24 +653,28 @@ def _detect_toolchain_core(
     # (resource data contains coincidental pattern bytes); these run on
     # .text only. ---
     if signals.lea_esp_nops >= 2:
-        info.add(f"{signals.lea_esp_nops} lea esp,[esp] loop-alignment nops (VC 7.0+ codegen)")
+        info.add(
+            f"{counted(signals.lea_esp_nops, 'lea esp,[esp] loop-alignment nop')} (VC 7.0+ codegen)"
+        )
     if signals.rep_string_ops:
-        info.add(f"{signals.rep_string_ops} rep movs/stos string ops (MSVC-style inlining)")
+        info.add(
+            f"{counted(signals.rep_string_ops, 'rep movs/stos string op')} (MSVC-style inlining)"
+        )
     if signals.rep_ret:
-        info.add(f"{signals.rep_ret} rep-ret idioms (GCC-style)")
+        info.add(f"{counted(signals.rep_ret, 'rep-ret idiom')} (GCC-style)")
     if signals.magic_divs:
-        info.add(f"{signals.magic_divs} magic-number division sites (MSVC 5.0+ / GCC)")
+        info.add(f"{counted(signals.magic_divs, 'magic-number division site')} (MSVC 5.0+ / GCC)")
     if signals.sse2_fp:
-        info.add(f"{signals.sse2_fp} SSE2 FP ops (VC 11.0+ or /arch:SSE2)")
+        info.add(f"{counted(signals.sse2_fp, 'SSE2 FP op')} (VC 11.0+ or /arch:SSE2)")
     if signals.x87_fp:
-        info.add(f"{signals.x87_fp} x87 FPU loads ([esp+N])")
+        info.add(f"{counted(signals.x87_fp, 'x87 FPU load')} ([esp+N])")
     if signals.fp_prologues:
         info.add(
-            f"{signals.fp_prologues} frame-pointer prologues "
+            f"{counted(signals.fp_prologues, 'frame-pointer prologue')} "
             "(push ebp; mov ebp,esp): /Oy- or unoptimized"
         )
     if signals.mov_edi_edi >= 2:
-        info.add(f"{signals.mov_edi_edi} mov edi,edi 2-byte nops (MSVC-style padding)")
+        info.add(f"{counted(signals.mov_edi_edi, 'mov edi,edi 2-byte nop')} (MSVC-style padding)")
     # --- VC6 code-generator family (Processor Pack vs plain) ---
     # The pack replaces c2.dll and rewrites every x87 compare; the two idiom
     # sets are disjoint across all nine registered VC6 generators and all nine
@@ -677,7 +685,7 @@ def _detect_toolchain_core(
         if codegen != "unknown":
             info.codegen = codegen
             info.add(
-                f"{signals.pp_compares} Processor-Pack x87 compares "
+                f"{counted(signals.pp_compares, 'Processor-Pack x87 compare')} "
                 f"(fnstsw+test ah,0x44/0x05) vs {signals.plain_compares} plain "
                 f"(fnstsw+test ah,0x40/0x01) -> {codegen} code generator"
             )

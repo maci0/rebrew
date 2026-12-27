@@ -1,5 +1,6 @@
 """Tests for rebrew.compare.near_analysis: NEAR_MATCHING delta classification."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -316,8 +317,8 @@ class TestAnalyzeVerdict:
         assert result["categories"]["register"]["bytes"] == 2
         assert result["categories"]["structural"]["bytes"] == 2
         assert result["suggestion"] == (
-            "Register allocation differs — try reordering expressions, swapping "
-            "loop counters, or splitting/merging statements.  Register gaps are "
+            "Register allocation differs; try reordering expressions, swapping "
+            "loop counters, or splitting/merging statements. Register gaps are "
             "usually PROVEN-able: run 'rebrew prove' to establish semantic "
             "equivalence without byte changes. Also: control flow / block layout "
             "differs."
@@ -396,10 +397,23 @@ class TestAnalyzeVerdict:
 
     def test_catalog_markdown_has_all_categories(self) -> None:
         md = nd.catalog_markdown()
-        for cat in ("register", "equivalent", "structural", "reloc", "effective", "match"):
-            assert f"`{cat}`" in md
-        assert "mut_reorder_register_vars" in md  # a real operator name
-        assert "|" in md
+        heads = re.findall(r"^## `(\w+)`$", md, re.MULTILINE)
+        assert heads == [
+            "register",
+            "encoding",
+            "equivalent",
+            "structural",
+            "reloc",
+            "effective",
+            "match",
+        ]
+        # A list per category: one table cell held up to 16 operator names.
+        assert "- `mut_reorder_register_vars`\n- `mut_swap_register_keywords`" in md
+        assert "|" not in md and "—" not in md and "'rebrew" not in md
+        for category, ops in nd.MUTATION_SUGGESTIONS.items():
+            section = md.split(f"## `{category}`\n", 1)[1].split("\n## ", 1)[0]
+            assert re.findall(r"^- `(\w+)`$", section, re.MULTILINE) == ops
+            assert ("No mutation helps." in section) == (not ops)
 
     def test_catalog_json_emits_one_document(self) -> None:
         from typer.testing import CliRunner
@@ -497,7 +511,7 @@ class TestRelocVerdictHonesty:
         assert "RELOC" in label
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes differ" in suggestion
 
     def test_reloc_without_real_bytes_stays_reloc_level(self) -> None:
         _, suggestion = self._verdict(
@@ -522,7 +536,7 @@ class TestRelocVerdictHonesty:
         )
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes differ" in suggestion
 
 
 class TestNonX86ArchGate:

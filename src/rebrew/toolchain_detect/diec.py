@@ -212,7 +212,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         string = str(v.get("string") or "")
         # Detect It Easy 4.0 spells the type in lowercase ("compiler", "linker").
         if vtype == "compiler":
-            info.add(f"DIE: compiler {string or name}")
+            info.add(f"DIE: compiler {string.removeprefix('Compiler: ') or name}")
             low = name.lower()
             if "visual c/c++" in low or "visual c++" in low:
                 info.family = "msvc"
@@ -225,7 +225,7 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
             elif "gnu" in low or "mingw" in low or "gcc" in low:
                 info.family = "mingw"
         elif vtype == "linker":
-            info.add(f"DIE: linker {string or name}")
+            info.add(f"DIE: linker {string.removeprefix('Linker: ') or name}")
             low = name.lower()
             if info.family == "unknown" and "turbo linker" in low and "delphi" in low:
                 info.family = "delphi"
