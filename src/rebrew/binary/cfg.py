@@ -1527,9 +1527,7 @@ def _set_compiler_locked(
         if json_mode:
             json_print({"target": target_name, "profile": profile, "dry_run": True, **preset})
         else:
-            console.print(
-                f'Dry run: would set compiler profile "{profile}" on target "{target_name}".'
-            )
+            console.print(f"Dry run: would set the compiler profile of {target_name} to {profile}")
         return
     save_toml(doc, toml_path)
     if json_mode:
@@ -1544,11 +1542,10 @@ def _set_compiler_locked(
             }
         )
         return
-    console.print(f'Set compiler profile "{profile}" on target "{target_name}".')
-    console.print(f"  profile   = {profile}")
-    console.print(f"  command  = {compiler_tbl['command']}")
-    console.print(f"  includes = {preset['includes']}")
-    console.print(f"  libs     = {preset['libs']}")
+    console.print(f"Set the compiler profile of {target_name} to {profile}")
+    for key in ("command", "includes", "libs"):
+        if value := compiler_tbl[key]:
+            console.print(f"  [dim]{key:<8}[/dim]  {untrusted_ident(str(value))}")
 
 
 def detect_crt(

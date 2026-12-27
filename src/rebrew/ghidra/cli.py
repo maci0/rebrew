@@ -16,6 +16,7 @@ import logging
 from typing import Any
 lazy import contextlib
 lazy import sys
+lazy from collections import Counter
 lazy from pathlib import Path
 
 import typer
@@ -44,7 +45,7 @@ lazy from rebrew.ghidra.commands import (
 lazy from rebrew.ghidra.commands import (
     pull_data as pull_data_cmd,
 )
-lazy from rebrew.utils import counted
+lazy from rebrew.utils import counted, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ app = typer.Typer(
 def _require_state_dir(state_dir: Path | None, json_output: bool) -> Path:
     if state_dir is None:
         error_exit(
-            "This operation requires --state-dir <dir> or a configured binsync_state_dir",
+            "no state directory; pass --state-dir DIR or set binsync_state_dir in rebrew-project.toml",
             json_mode=json_output,
         )
     return state_dir
@@ -90,8 +91,8 @@ def _probe_program_path(endpoint: str, program_path: str, json_output: bool) -> 
 
         detail = redact_log_personal_data(str(exc).strip() or type(exc).__name__)
         error_exit(
-            f"MCP unreachable at {redact_log_personal_data(endpoint)} ({detail}) "
-            "cannot apply Ghidra operations",
+            f"Ghidra's MCP server at {redact_log_personal_data(endpoint)} does not answer "
+            f"({detail}); start it in Ghidra, then run the command again",
             json_mode=json_output,
         )
 
@@ -190,7 +191,12 @@ def _preview_ops(ops: list[dict[str, Any]], json_output: bool) -> None:
     if json_output:
         json_print({"dry_run": True, "operations": len(ops)})
         return
-    console.print(f"[dim]Would apply {counted(len(ops), 'operation')}.[/dim]")
+    tools = Counter(str(op.get("tool", "?")) for op in ops)
+    kinds = ", ".join(f"{count:,} {name}" for name, count in sorted(tools.items()))
+    console.print(
+        f"Dry run: would apply {counted(len(ops), 'operation')}"
+        + (f" ({untrusted_ident(kinds)})" if kinds else "")
+    )
 
 
 def execute_sync(

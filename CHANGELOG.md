@@ -7,7 +7,10 @@
 - **Fix:** `rebrew diagnose near` names the category of the first mismatch. The console read it as markup and dropped it.
 - **Fix:** `rebrew test` prints the whole compiled function and its size when the sizes differ. It cut both to the size of the target ("Built 12 B" for 16).
 - **Fix:** `rebrew verify` lists the functions that are not matched by match percent, then by address. Two functions with the same reason stood together, out of that order.
+- **Changed:** `binary elf-cpp` prints `tus`, `classes`, `qt-meta` and `dwarf` as tables with their units and says when a file has no such data. `classes` shows the base classes, which the console read as markup and dropped.
 - **Changed:** `build residue` prints tables with sizes in bytes. It printed hexadecimal sizes in its own columns. `build postlink` names its counts in words and leaves out the zeros.
+- **Changed:** `source binding retire`, `rebind` and `rebind-batch` print what the function was, what it becomes, the reason and the lines that name it. They printed every field of the JSON report. `types contracts` and `types reconcile` count their inputs, and `--json` lists them with their digests.
+- **Changed:** `binsync` and `sync` name what they exchange ("Wrote 28 functions to bs") and leave out the kinds that are zero. The state of the directory is in sentences, and an overlay without a match prints no empty table.
 - **Changed:** `toolchain check-updates` prints a table and counts the current, static and drifted toolchains. An unknown toolchain is one message in every command, with the closest names or the command that lists them all.
 - **Changed:** On a terminal an operating system error reads "nope.map: no such file or directory", without "[Errno 2]" and with the path once, and a refused option value reads "must be a valid integer".
 - **Fix:** `error:` is bold and red and `hint:` is bold in every command.

@@ -89,6 +89,7 @@ lazy from rebrew.utils import (
     floor_pct,
     parse_int_literal,
     path_is_relative_to,
+    rel_display_path,
     resolved_path,
     run_process_group,
     untrusted_ident,
@@ -1142,8 +1143,8 @@ def _write_view_output(output: Path, text: str, *, dry_run: bool, json_output: b
             atomic_write_text(output, text, encoding="utf-8")
         except OSError as exc:
             error_exit(str(exc), json_mode=json_output)
-    action = "Would write" if dry_run else "Written"
-    console.print(f"{action} to {untrusted_ident(str(output))}")
+    action = "Dry run: would write" if dry_run else "Wrote"
+    console.print(f"{action} {untrusted_ident(str(output))}")
 
 
 def _run_hex_mode(
@@ -2156,14 +2157,14 @@ def batch_extract_nasm(
             except (OSError, KeyError, ValueError) as e:
                 skipped += 1
                 console.print(
-                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
                     f"(extraction error: {e})"
                 )
                 continue
             if code is None:
                 skipped += 1
                 console.print(
-                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
                     f"(extraction error: VA not in any section)"
                 )
                 continue
@@ -2175,7 +2176,8 @@ def batch_extract_nasm(
         files.append(str(out_file))
         if dry_run:
             console.print(
-                f"  \\[{i}/{total}] Dry run: would write {out_file} ({byte_size(len(code))})"
+                f"  \\[{i:>{len(str(total))}}/{total}] "
+                f"{untrusted_ident(rel_display_path(out_file, cfg.root))} ({byte_size(len(code))})"
             )
             continue
 
@@ -2231,7 +2233,7 @@ def batch_extract_nasm(
             ok += 1
 
         console.print(
-            f"  \\[{i}/{total}] {untrusted_ident(stem):40s} {byte_size(size):>7}  "
+            f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem):40s} {byte_size(size):>7}  "
             f"{status_line}{untrusted_ident(status)}"
         )
 
@@ -2508,10 +2510,10 @@ def disassemble(
         else:
             destination = str(output) if output else "stdout"
             console.print(
-                f"Would emit {byte_size(len(code))} as {'naked C' if inline_c else 'NASM'} to {destination}"
+                f"Dry run: would write {byte_size(len(code))} as {'naked C' if inline_c else 'NASM'} to {destination}"
             )
             if verify:
-                console.print("Round-trip verification skipped during dry run")
+                console.print("The round trip is not checked in a dry run.")
         return
 
     try:

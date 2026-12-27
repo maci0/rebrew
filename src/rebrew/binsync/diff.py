@@ -220,13 +220,13 @@ def main(
     for message in sync_health_messages(health):
         console.print(message, markup=False)
     if health["blocked"] or health["pending"]["deletion_required"]:
-        console.print("Sync requires resolution; see --json health.items.")
+        console.print("Resolve these first; --json lists them under health.items.")
         raise typer.Exit(code=EXIT_MISMATCH)
     if not divergences:
-        console.print("No divergences: rebrew and BinSync are in sync.")
+        console.print("No differences between the project and the BinSync state.")
         return
 
-    table = TerminalTable(title=f"BinSync divergences ({len(divergences)})")
+    table = TerminalTable(title=f"Differences ({len(divergences):,})")
     table.add_column("VA", no_wrap=True)
     table.add_column("Field")
     table.add_column("Local", overflow="fold")

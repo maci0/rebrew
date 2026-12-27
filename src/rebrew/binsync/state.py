@@ -211,11 +211,17 @@ def load_binsync_state(
     if not funcs_dir.is_dir():
         # An empty map means "nothing to import"; a partial state dir must not
         # look like that, or its global_vars.toml/comments.toml never apply.
-        log.warning(
-            "no %s directory under %s; BinSync import sees no functions",
-            serial.FUNCTIONS_DIR,
-            state_dir,
-        )
+        # A new directory, with its manifest only, has nothing to miss.
+        if any(
+            path.name not in {"manifest.toml", serial.METADATA_FILE}
+            for pattern in ("*.toml", serial.STRUCTS_DIR)
+            for path in state_dir.glob(pattern)
+        ):
+            log.warning(
+                "no %s directory under %s; BinSync import sees no functions",
+                serial.FUNCTIONS_DIR,
+                state_dir,
+            )
     else:
         with os.scandir(funcs_dir) as entries_iter:
             toml_names = sorted(
@@ -1576,16 +1582,26 @@ def sync_health(
     }
 
 
+_SYNC_ISSUES = {
+    "binary_mismatch": "The BinSync state belongs to another binary.",
+    "schema_mismatch": "The BinSync state has another metadata format.",
+    "remote_changed_since_export": "The BinSync state changed since the last export.",
+    "local_changed_since_export": "The project changed since the last export.",
+}
+
+
 def sync_health_messages(health: dict[str, Any]) -> list[str]:
     """Plain summaries shared by the human push, pull and diff output paths."""
-    messages = [f"Sync freshness: {issue.replace('_', ' ')}" for issue in health.get("issues", [])]
+    messages = [
+        _SYNC_ISSUES.get(issue, issue.replace("_", " ")) for issue in health.get("issues", [])
+    ]
     pending = ", ".join(
         f"{count} {action.replace('_', ' ')}"
         for action, count in health.get("pending", {}).items()
         if count
     )
     if pending:
-        messages.append(f"Sync pending: {pending}; inspect with rebrew binsync diff")
+        messages.append(f"Pending: {pending}. 'rebrew binsync diff' lists them.")
     unresolved = [
         item
         for item in health.get("items", [])
@@ -1594,14 +1610,14 @@ def sync_health_messages(health: dict[str, Any]) -> list[str]:
     for item in unresolved[:10]:
         messages.append(f"  {item['identity']} {item['field']}: {item['action'].replace('_', ' ')}")
     if len(unresolved) > 10:
-        messages.append(f"  ... and {len(unresolved) - 10} more; see --json health.items")
+        messages.append(f"  … and {len(unresolved) - 10} more; see --json health.items")
     for key, label in (
-        ("stale_verification", "verification records"),
-        ("stale_origins", "field origins"),
+        ("stale_verification", "verification record"),
+        ("stale_origins", "field origin"),
     ):
         count = len(health.get(key, []))
         if count:
-            messages.append(f"Sync freshness: {count} stale {label}")
+            messages.append(f"{counted(count, label)} out of date")
     return messages
 
 

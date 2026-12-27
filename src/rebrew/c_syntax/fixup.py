@@ -188,7 +188,9 @@ def main(
 
     if compile_check:
         if compile_error:
-            console.print(f"[red]error:[/red] fixed source still does not compile: {compile_error}")
+            console.print(
+                f"[red bold]error:[/red bold] fixed source still does not compile: {compile_error}"
+            )
         else:
             console.print("  compile check passed")
 

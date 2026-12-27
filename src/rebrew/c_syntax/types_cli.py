@@ -20,7 +20,7 @@ lazy from rebrew.cli import (
     print_report,
     require_config,
 )
-lazy from rebrew.utils import counted, detect_source_encoding, read_source_text
+lazy from rebrew.utils import counted, detect_source_encoding, read_source_text, untrusted_ident
 
 app = typer.Typer(
     help="Manage types, audit contracts, reconcile headers, and check layouts.",
@@ -354,7 +354,7 @@ def bind(
         json_print(report)
     else:
         console.print(
-            f"{'Would bind' if dry_run else 'Bound'} {identity}:{report['module']} → {report['file']}:{symbol}"
+            f"{'Dry run: would bind' if dry_run else 'Bound'} {identity}:{report['module']} → {report['file']}:{symbol}"
         )
 
 
@@ -383,7 +383,7 @@ def migrate_context(
         json_print({"migrated": migrated, "dry_run": dry_run})
     else:
         console.print(
-            f"{'Would migrate' if dry_run else 'Migrated'} {counted(len(migrated), 'type row')}"
+            f"{'Dry run: would migrate' if dry_run else 'Migrated'} {counted(len(migrated), 'type row')}"
         )
 
 
@@ -456,13 +456,24 @@ def apply_type(
             }
         )
         return
-    where = f"{source_path.name} {func_name} param {param}"
+    where = (
+        f"parameter {param} of {untrusted_ident(func_name)} in {untrusted_ident(source_path.name)}"
+    )
     if not changed:
-        console.print(f"  [dim]Unchanged:[/dim] {where} is already {type_name}")
-    elif dry_run:
-        console.print(f"  [dim]Would rewrite[/dim] {where} → {type_name}")
+        console.print(f"{where} is {untrusted_ident(type_name)} already")
     else:
-        console.print(f"[bold]Rewrote:[/bold] {where} → {type_name}")
+        verb = "Dry run: would change" if dry_run else "Changed"
+        console.print(f"{verb} {where} to {untrusted_ident(type_name)}")
+
+
+def _contract_report(report: dict[str, Any]) -> dict[str, Any]:
+    """*report* for a person: the inputs are counted, ``--json`` lists and hashes them."""
+    counts = {
+        key: f"{len(report[key]):,} (--json lists them)"
+        for key in ("source_units", "input_hashes")
+        if report.get(key)
+    }
+    return {key: value for key, value in report.items() if key not in counts} | counts
 
 
 def _named_function(cfg: Any, source_path: Path, target_ident: str, names: list[str]) -> str:
@@ -535,7 +546,9 @@ def contracts_cmd(
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     # The default report repeats every header declaration per including unit.
-    print_report(report, json_output=json_output, plain=True)
+    print_report(
+        report if json_output else _contract_report(report), json_output=json_output, plain=True
+    )
     if report["unknown"] or any(f["severity"] == "error" for f in report["findings"]):
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -590,7 +603,7 @@ def reconcile_cmd(
         )
     except (OSError, ValueError, RenameError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    print_report(report, json_output=json_output)
+    print_report(report if json_output else _contract_report(report), json_output=json_output)
 
 
 if __name__ == "__main__":

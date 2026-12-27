@@ -37,6 +37,7 @@ lazy from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.utils import counted_kinds, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -275,13 +276,18 @@ def summary(
         )
         return
 
-    console.print(f"[bold]{cfg.target_name}[/bold] and {resolved}")
-    console.print(
-        "  push: " + ", ".join(f"{push_result.get(key, 0)} {key}" for key in _PUSH_COUNTS)
-    )
-    console.print(
-        "  pull: " + ", ".join(f"{pull_result.get(key, 0)} {key}" for key in _PULL_COUNTS)
-    )
+    console.print(f"[bold]{cfg.target_name}[/bold] and {untrusted_ident(str(resolved))}")
+    for name, counts, keys in (
+        ("Push", push_result, _PUSH_COUNTS),
+        ("Pull", pull_result, _PULL_COUNTS[:-1]),
+    ):
+        kinds = counted_kinds(
+            (export.result_count(counts, key), key.removeprefix("applied_").removesuffix("s"))
+            for key in keys
+        )
+        console.print(f"[dim]{name}[/dim]  {kinds}")
+    if skipped := export.result_count(pull_result, "skipped"):
+        console.print(f"[dim]Pull leaves out {skipped:,}.[/dim]")
 
 
 def main_entry() -> None:

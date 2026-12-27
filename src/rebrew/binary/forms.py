@@ -94,6 +94,8 @@ def main(
     )
     if json_output:
         json_print(report)
+    elif not report["forms"] and not report["unsupported_candidates"]:
+        console.print("[red bold]error:[/red bold] no Delphi 1 form in this file")
     else:
         console.print(
             f"{counted(len(report['forms']), 'form')}, {counted(len(report['unsupported_candidates']), 'unsupported candidate')}"
