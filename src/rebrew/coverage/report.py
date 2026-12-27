@@ -929,19 +929,21 @@ def _css_string(value: str) -> str:
     )
 
 
-def _print_margins(target: str) -> str:
+def _print_margins(target: str, landscape: bool) -> str:
     """The foot of each printed page: the target's name and the page number."""
     font = f"{TOKENS['size-caption']} {TOKENS['sans']}"
     ink = TOKENS["muted"]
     return squeeze_css(
-        "@page { margin: 14mm 14mm 18mm; "
+        f"@page {{ {'size: landscape; ' if landscape else ''}margin: 14mm 14mm 18mm; "
         f"@bottom-left {{ content: {_css_string(target + ', Rebrew report')}; font: {font}; color: {ink}; }} "
         f'@bottom-right {{ content: "Page " counter(page) " of " counter(pages); font: {font}; color: {ink}; }} }}'
     )
 
 
 @lru_cache(maxsize=32)
-def _page_chrome(target: str, active: str, css: str) -> tuple[str, str, str]:
+def _page_chrome(
+    target: str, active: str, css: str, landscape: bool = False
+) -> tuple[str, str, str]:
     """The page skeleton split around ``title`` and ``body``.
 
     Paginated pages share the same head, nav and footer strings.
@@ -966,7 +968,7 @@ def _page_chrome(target: str, active: str, css: str) -> tuple[str, str, str]:
         "<title>"
     )
     mid = (
-        f" | {target_esc}</title><style>{css}{_print_margins(target)}</style></head>"
+        f" | {target_esc}</title><style>{css}{_print_margins(target, landscape)}</style></head>"
         f"<body><a class='skip-link' href='#main'>Skip to content</a>"
         f"<header><h1>{target_esc} <span>Rebrew report</span></h1>"
         f"<nav aria-label='Report pages'>{nav}</nav></header>"
@@ -976,13 +978,22 @@ def _page_chrome(target: str, active: str, css: str) -> tuple[str, str, str]:
     return prefix, mid, suffix
 
 
-def _page(title: str, target: str, active: str, body: str, *, variant: str = "index") -> str:
+def _page(
+    title: str,
+    target: str,
+    active: str,
+    body: str,
+    *,
+    variant: str = "index",
+    landscape: bool = False,
+) -> str:
     """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
 
     *variant* names the page kind, which picks the stylesheet
-    (:data:`_VARIANT_DROPS`).
+    (:data:`_VARIANT_DROPS`). *landscape* turns the paper for a table too wide
+    for an upright sheet.
     """
-    prefix, mid, suffix = _page_chrome(target, active, _stylesheet(variant))
+    prefix, mid, suffix = _page_chrome(target, active, _stylesheet(variant), landscape)
     title_esc = _escape_html(title)
     # Drop inter-tag line breaks (whitespace between ``>`` and ``<`` only,
     # never text) from every served page and sidecar; templates stay readable.
@@ -1507,6 +1518,7 @@ def _render_index(
                     "index.html",
                     body,
                     variant="index" if page_num == 1 else "continuation",
+                    landscape=flags_column and blocker_column,
                 ),
             )
         )

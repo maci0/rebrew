@@ -125,16 +125,16 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   th { position: sticky; top: 0; }
   .pair { grid-template-columns: 3fr 2fr; }
 }
-@media (min-width: 64rem) and (max-width: 75rem) {
+@media print, (min-width: 64rem) and (max-width: 75rem) {
   /* The blocker is a sentence: it takes the room of the two name columns. */
   .functions th.name { width: 16%; }
   .functions th.file:not(:last-child) { width: 13%; }
 }
-@media (max-width: 63.99rem) {
+@media screen and (max-width: 63.99rem) {
   /* A row of many columns is a block: what it names first, the rest below it. */
   .rows, .rows tbody { display: block; }
   .rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .rows tr { display: grid; gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed); }
+  .rows tr { display: grid; align-items: baseline; gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed); }
   .rows td { border: 0; padding: 0; width: auto; }
   /* An empty cell takes no room and stays a cell for a screen reader. */
   .rows td:empty { position: absolute; }
@@ -158,9 +158,9 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   /* Only a filled cell has a label: an empty one is out of the flow and would print it on the next row. */
   .calls:not(:empty)::before { content: "Calls "; }
   .callers:not(:empty)::before { content: "Called by "; }
-  .rows td::before { color: var(--rb-muted); font-family: var(--rb-sans); }
+  .rows td::before { color: var(--rb-muted); font-family: var(--rb-sans); margin-inline-end: .25rem; }
 }
-@media (max-width: 40rem) {
+@media screen and (max-width: 40rem) {
   header, footer, main { padding-inline: 1rem; }
   /* 2.75rem at the desktop default font is 44px; a smaller text setting
      shrinks the rem, so touch targets follow at-risk text sizes. */
@@ -199,10 +199,11 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
   .map, .counts .st::before, header h1::before { print-color-adjust: exact; }
   .map .hole { stroke: var(--rb-surface); }
   .table-scroll { overflow: visible; }
-  /* Printers draw an inset shadow as four lines. */
-  th { position: static; background: none; box-shadow: none; border-bottom: 1px solid var(--rb-line); }
+  /* Printers draw an inset shadow as four lines, and a border under a repeated head as pale as the row's. */
+  th { position: static; box-shadow: none; print-color-adjust: exact;
+       background: linear-gradient(var(--rb-line), var(--rb-line)) bottom / 100% 1px no-repeat; }
   tr { break-inside: avoid; }
-  .rows tbody tr { content-visibility: visible; }
+  th, td { padding-inline-end: 1rem; }
   h2, .pager { break-after: avoid; }
   .pager a, .pager .gap, .pager .here, .pager-end { display: none; }
   .legend > summary { list-style: none; color: var(--rb-ink); font-weight: 600; min-height: 0; line-height: 2rem; }

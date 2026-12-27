@@ -3113,7 +3113,7 @@ drops the template's inter-tag line breaks (whitespace between `>` and the
 next `<` only, never inside text). Duplicate shell rules that shared a
 selector (`td.va` font/nowrap; phone `h1` margin/sticky) are one block each.
 At this checkpoint both entry assets
-totaled 11936 bytes zstd / 10618 br / 12242 gzip, excluding the lazy
+totaled 11935 bytes zstd / 10614 br / 12240 gzip, excluding the lazy
 `/views.js` chunk (4386 zstd / 3853 br): the Sections/Globals/History
 loaders, panel shells, table skeletons, Globals/History search handlers,
 their hint/empty/show-more CSS, the status meanings and their painters
@@ -3287,13 +3287,13 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 
 | Page | before | entry page after |
 |---|---|---|
-| 2000 imports | 187344 / 12352 | 34313 / 4470 (8 pages) |
-| 900-node call graph | 119060 / 16025 | 59328 / 6731 (250 rows; `callgraph.mmd` is 102783 bytes, gzip 13469) |
+| 2000 imports | 187344 / 12352 | 34423 / 4508 (8 pages) |
+| 900-node call graph | 119060 / 16025 | 59453 / 6780 (250 rows; `callgraph.mmd` is 102783 bytes, gzip 13469) |
 
 Every page inlines the stylesheet without the parts its body lacks
 (`report._VARIANT_DROPS`). Raw / gzip-9 bytes of each variant: `index`
-9,845 / 3,040, `continuation` 8,003 / 2,555, `strings` 7,206 / 2,230,
-`imports` 5,828 / 1,941, `graph` 7,319 / 2,362, `note` 3,743 / 1,364. The build
+9,976 / 3,082, `continuation` 8,134 / 2,603, `strings` 7,331 / 2,278,
+`imports` 5,938 / 1,981, `graph` 7,444 / 2,410, `note` 3,754 / 1,373. The build
 fails when a variant loses a rule no part names. The function map costs one
 path command per run of equal states, twice (a wide and a narrow drawing).
 

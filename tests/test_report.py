@@ -1528,7 +1528,7 @@ class TestChromeTokens:
         from rebrew.coverage.report import _stylesheet
 
         report = _stylesheet()
-        report_narrow = report[report.find("@media (max-width:40rem)") :]
+        report_narrow = report[report.find("@media screen and (max-width:40rem)") :]
         assert ".legend dl{grid-template-columns:1fr" in report_narrow
         # Dashboard: the open-contents rules ride the lazy chunk with the
         # meanings; the cold shell keeps only the closed chrome.
@@ -1739,6 +1739,29 @@ class TestTables:
         assert "<dt>CFLAGS</dt>" not in page
         assert ">CFLAGS</th>" in page
         assert "<td class='blocker'>register swap</td>" in page
+
+    def test_seven_columns_print_on_a_wide_sheet(self) -> None:
+        """An upright sheet leaves the blocker about five letters a line."""
+        from rebrew.coverage.report import _render_index, _stylesheet
+        from rebrew.status import StatusReport
+
+        report = StatusReport(
+            target="T", total_functions=2, covered_functions=2, status_counts={"STUB": 2}
+        )
+        row = {"name": "f", "status": "STUB", "size": 4, "file": "a.c"}
+        for flags, blocker, wide in (
+            ("/O1", "swap", True),
+            ("/O2", "swap", False),
+            ("/O1", "", False),
+        ):
+            rows = [
+                {**row, "va": 0x1000, "cflags": "/O2", "blocker": ""},
+                {**row, "va": 0x2000, "cflags": flags, "blocker": blocker},
+            ]
+            page = _render_index("T", report, rows)[0][1]
+            assert ("size:landscape" in page) is wide, (flags, blocker)
+        # Only a screen stacks the rows: paper repeats the table's head.
+        assert "@media screen and (max-width:63.99rem)" in _stylesheet("index")
 
     def test_long_names_break_between_words(self) -> None:
         from rebrew.coverage.report import _breakable

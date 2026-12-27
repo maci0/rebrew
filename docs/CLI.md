@@ -6007,7 +6007,7 @@ rows' address span in the pager.
 (250 rows at most; `adjacency.txt` has all). The Mermaid source is in a
 disclosure, or in `callgraph.mmd` when it is over 32 KB. Pages follow the
 reader's color scheme; print is light, with the target and page number in the
-foot of each sheet. The rebrew mark is written once as
+foot of each sheet, and landscape when the table has both `CFLAGS` and `Blocker`. The rebrew mark is written once as
 `favicon.svg` beside the pages (not inlined per head), alongside `og.svg`,
 a share card no page names (no `og:image` meta). Each text file also gets
 `.gz` and `.zst` sidecars when smaller. Regenerating deletes pages and
