@@ -1323,10 +1323,10 @@ class TestWizardPromptOrder:
         monkeypatch.setattr(init_mod.Prompt, "ask", staticmethod(ask))
 
         def capture(*args: Any, **kwargs: Any) -> None:
-            text = " ".join(str(a) for a in args)
-            if "Project settings" in text or "shell completions" in text:
-                printed.append(text)
-            real_print(*args, **kwargs)
+            with init_mod.console.capture() as shown:
+                real_print(*args, **kwargs)
+            if "Project settings" in shown.get() or "Shell completions" in shown.get():
+                printed.append(shown.get())
 
         monkeypatch.setattr(init_mod.console, "print", capture)
         monkeypatch.setattr(init_mod, "_wizard_param_explicit", lambda ctx, name: False)
@@ -1983,7 +1983,7 @@ class TestRefreshAgents:
         assert exc.value.exit_code == 1
         # The report must name the one file that drifted, and how.
         report = capsys.readouterr().err
-        assert "1 generated file(s) drifted" in report
+        assert "1 generated file drifted" in report
         assert ".agents/skills/rebrew-workflow/SKILL.md (differs)" in report
         # check never writes.
         assert skill.read_text(encoding="utf-8").endswith("\nstale\n")
