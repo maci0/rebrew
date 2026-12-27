@@ -82,18 +82,21 @@ def main(
             payload["data"] = data
         json_print(payload)
         return
-    changed = [r for r in (*rows, *data) if r.get("changed", True)]
+    changed = [
+        (kind, r)
+        for kind, group in (("", rows), ("data ", data))
+        for r in group
+        if r.get("changed", True) and (r["old_file"] != r["file"] or "old_name" in r)
+    ]
+    if not changed:
+        console.print("Nothing to update: every row names its new file already")
+        return
     count = counted(len(changed), "row")
     console.print(f"Dry run: would update {count}" if dry_run else f"Updated {count}")
-    for r in rows:
+    for kind, r in changed:
         console.print(
-            f"{untrusted_ident(r['va'])} {untrusted_ident(r['name'])}:"
+            f"{kind}0x{int(r['va'], 16):08x} {untrusted_ident(r['name'] or '-')}:"
             f" {untrusted_ident(r['old_file'] or '-')} -> {untrusted_ident(r['file'])}"
-        )
-    for r in data:
-        console.print(
-            f"data {untrusted_ident(r['va'])} {untrusted_ident(r['name'] or '-')}:"
-            f" {untrusted_ident(r['old_file'])} -> {untrusted_ident(r['file'])}"
         )
 
 

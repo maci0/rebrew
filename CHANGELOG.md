@@ -35,6 +35,9 @@
 - **Changed:** `binary fingerprints` and `binary pe-info` name their fields in words ("SHA-256", "Image base", "High-entropy VA"). They printed the keys of the JSON report. `pe-info` does not list the set flags a second time below their table.
 - **Changed:** The image base in `doctor` and `binary analyze` and the addresses in `source units` have eight digits, as in every table.
 - **Fix:** `binary resource extract` on a file without a `.rsrc` section prints an `error:` line. The exit code was already 2.
+- **Changed:** `source register` says what it registered ("Registered 3 functions and 1 global"). `source rehome` lists only the rows it changes, with eight-digit addresses, and says so when there are none.
+- **Fix:** `recommend` prints stale addresses in hexadecimal and "1 function with default names", and its details do not repeat the kind.
+- **Fix:** `source check-symbol-rewrites` with an unknown base names the revision and the option to pass. It added git's own sentence.
 
 ## [6.191.0] - 2026-12-27
 

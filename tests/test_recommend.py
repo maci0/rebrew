@@ -477,7 +477,15 @@ class TestRound4Lanes:
         assert len(recs) == 1
         assert recs[0].command == "rebrew lint a.c"
         assert recs[0].files == ["a.c"]
-        assert recs[0].evidence == ["2 stale addresses: ['0x1000', '0x1100']"]
+        assert recs[0].evidence == ["2 stale addresses: 0x1000, 0x1100"]
+
+    def test_the_detail_does_not_repeat_the_kind(self) -> None:
+        from rebrew.recommend import _detail_text
+
+        [named] = recommend_default_names([(0x1000, "FUN_00001000")])
+        assert _detail_text(named) == "1 function with default names"
+        named.files = ["a.c"]
+        assert _detail_text(named) == "a.c\n[dim]1 function with default names[/dim]"
 
     def test_stale_markers_empty_is_silent(self) -> None:
         assert recommend_stale_addresses([]) == []

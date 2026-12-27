@@ -374,7 +374,7 @@ def main(
                 root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
             ).strip()
         except ValueError as exc:
-            raise ValueError(f"no commit {base} in {root}: {exc}; pass --base REVISION") from exc
+            raise ValueError(f"no commit {base} in {root}; pass --base REVISION") from exc
         changed = set(git_text(root, "diff", "--name-only", "-z", revision, "--").split("\0"))
         changed.update(
             git_text(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")

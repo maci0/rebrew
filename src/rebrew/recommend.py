@@ -720,7 +720,7 @@ def recommend_default_names(
     return [
         _rec(
             "default-names",
-            [f"{len(hits)} functions with default names"],
+            [f"{counted(len(hits), 'function')} with default names"],
             "; ".join(f"rebrew source rename 0x{va:08x} <name>" for va in hits[:3])
             + ("; …" if len(hits) > 3 else ""),
             functions=hits[:10],
@@ -776,7 +776,7 @@ def recommend_stale_addresses(
     return [
         _rec(
             "stale-addresses",
-            [f"{counted(len(vas), 'stale address')}: {sorted(vas)[:3]}"],
+            [f"{counted(len(vas), 'stale address')}: {_preview_items(sorted(vas))}"],
             f"rebrew lint {name}",
             files=[name],
         )
@@ -1464,20 +1464,25 @@ def main(
     table.add_column("Confidence", justify="right")
     table.add_column("Command")
     for rec in paged:
-        detail = "\n".join(untrusted_ident(f) for f in rec.files) if rec.files else rec.kind
-        if rec.kind in ("merge", "move"):
-            detail += "\n" + ", ".join(f"0x{va:08x}" for va in rec.functions)
-        if rec.evidence:
-            detail += "\n[dim]" + "; ".join(untrusted_ident(e) for e in rec.evidence) + "[/dim]"
         command = rec.command or "-"
         if command.startswith(_DRY_RUN_TAG):
             command = _DRY_RUN_TAG + untrusted_ident(command[len(_DRY_RUN_TAG) :])
         else:
             command = untrusted_ident(command)
-        table.add_row(
-            rec.kind, detail, f"{_confidence_hundredths(rec.confidence) / 100:.2f}", command
-        )
+        confidence = f"{_confidence_hundredths(rec.confidence) / 100:.2f}"
+        table.add_row(rec.kind, _detail_text(rec), confidence, command)
     console.print(table)
+
+
+def _detail_text(rec: Recommendation) -> str:
+    """The files, the functions of a merge or a move, and the evidence of *rec*."""
+    lines = [untrusted_ident(f) for f in rec.files]
+    if rec.kind in ("merge", "move"):
+        lines.append(", ".join(f"0x{va:08x}" for va in rec.functions))
+    if rec.evidence:
+        evidence = "; ".join(untrusted_ident(e) for e in rec.evidence)
+        lines.append(f"[dim]{evidence}[/dim]" if lines else evidence)
+    return "\n".join(lines) or "-"
 
 
 def _child_exit_code(result: Any) -> int:

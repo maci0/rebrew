@@ -44,6 +44,11 @@ class TestErrorText:
                 "string as an integer",
                 "invalid value for '--param': must be a valid integer",
             ),
+            (
+                "unreadable signature a.sig: No such file or directory",
+                "unreadable signature a.sig: no such file or directory",
+            ),
+            ("skipping b: Is a directory: 'b'", "skipping b: is a directory: 'b'"),
         ],
     )
     def test_system_and_validator_words(
@@ -322,3 +327,92 @@ def test_check_updates_counts_every_state(monkeypatch: pytest.MonkeyPatch) -> No
     assert result.exit_code == 1, result.output
     assert re.search(r"^beta +DRIFTED a{12} -> b{12}$", result.output, re.MULTILINE)
     assert "3 toolchains: 1 current, 1 static, 1 drifted, 0 not checked" in result.output
+
+
+def test_field_labels_are_words() -> None:
+    from rebrew.present import field_label
+
+    assert [
+        field_label(key) for key in ("sha3_224", "nx", "image_base", "dll_characteristics")
+    ] == [
+        "SHA3-224",
+        "DEP",
+        "Image base",
+        "DLL characteristics",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("family", "hint", "named"),
+    [
+        ("msvc", "MSVC (dynamic CRT)", "MSVC (dynamic CRT)"),
+        ("gcc", "13.3.0", "gcc 13.3.0"),
+        ("watcom", "", "watcom"),
+    ],
+)
+def test_a_compiler_is_named_once(family: str, hint: str, named: str) -> None:
+    from rebrew.toolchain_detect import compiler_name
+
+    assert compiler_name(family, hint) == named
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_report_says_first_that_it_is_a_preview(
+    capsys: pytest.CaptureFixture[str], dry_run: bool
+) -> None:
+    from rebrew.cli import print_report
+
+    print_report({"files": 2, "dry_run": dry_run}, json_output=False)
+    preview = "Dry run: nothing was written\n" if dry_run else ""
+    assert capsys.readouterr().err == f"{preview}files: 2\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "planned", "text"),
+    [
+        (["--dry-run"], ([{}, {}], [{}]), "Dry run: would register 2 functions and 1 global\n"),
+        ([], ([], []), "Nothing to register: no source names an address\n"),
+        (
+            ["--support", "shim", "--dry-run", "a.c"],
+            None,
+            "Dry run: would record a.c as a support file\n",
+        ),
+    ],
+)
+def test_register_says_what_it_records(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    options: list[str],
+    planned: Any,
+    text: str,
+) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew.source import register
+
+    source = tmp_path / "a.c"
+    source.write_text("int a;\n")
+    cfg = SimpleNamespace(
+        root=tmp_path, metadata_dir=tmp_path, reversed_dir=tmp_path, module="GAME"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(register, "require_config", lambda **_kwargs: cfg)
+    monkeypatch.setattr(register, "plan_registration", lambda *_args: planned)
+    result = CliRunner().invoke(register.app, options)
+    assert (result.exit_code, result.output) == (0, text)
+
+
+def test_rehome_prints_the_rows_that_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew.source import rehome
+
+    row = {"va": "0x401290", "name": "hit", "old_file": "src/hit.c", "file": "src/actor.c"}
+    rows = [row, row | {"file": "src/hit.c"}]
+    monkeypatch.setattr(rehome, "require_config", lambda **_kwargs: None)
+    monkeypatch.setattr(rehome, "rehome_functions", lambda *_args, **_kwargs: rows)
+    shown = CliRunner().invoke(rehome.app, ["--dry-run", "0x401290=src/actor.c"]).output
+    assert shown == "Dry run: would update 1 row\n0x00401290 hit: src/hit.c -> src/actor.c\n"
+    del rows[0]
+    shown = CliRunner().invoke(rehome.app, ["0x401290=src/hit.c"]).output
+    assert shown == "Nothing to update: every row names its new file already\n"
