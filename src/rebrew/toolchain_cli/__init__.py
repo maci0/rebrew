@@ -1256,7 +1256,7 @@ def install_wibo(
     spec = TOOLCHAINS.get(profile) if profile else None
     if spec is not None and spec.image is not None:
         console.print(
-            f"[yellow]note:[/yellow] {profile} is docker-backed; execution "
+            f"note: {profile} is docker-backed; execution "
             f"runs through image {spec.image}, which uses wine by default; "
             "the runner config is obsolete and was left untouched (wibo "
             "is available in tools/ for legacy profiles)"

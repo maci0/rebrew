@@ -970,7 +970,7 @@ def main(
                 f"{counted(preview_count, 'function')} found"
             )
             for note in notes:
-                console.print(f"  [yellow]note:[/yellow] {note}")
+                console.print(f"  note: {note}")
         raise typer.Exit(code=EXIT_OK)
 
     # init (in-process via the init Typer app), skipped when the project
@@ -1140,7 +1140,7 @@ def main(
                     "tools/ yourself or run rebrew doctor"
                 )
         for note in notes:
-            console.print(f"  [yellow]note:[/yellow] {note}")
+            console.print(f"  note: {note}")
         console.print("Next: rebrew doctor, then rebrew todo")
         console.print(
             "In the rebrew repository: docs/GETTING_STARTED.md (walkthrough), "

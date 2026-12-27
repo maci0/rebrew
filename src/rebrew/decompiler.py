@@ -1844,7 +1844,7 @@ def fetch_decompilation(
     backend_fn = backends.get(backend)
     if backend_fn is None:
         console.print(
-            f"[yellow]note:[/yellow] decompiler: unknown backend "
+            f"note: decompiler: unknown backend "
             f"'{untrusted_literal(backend)}'. Available: {', '.join(backends)}, auto"
         )
         return None, backend
@@ -1852,6 +1852,6 @@ def fetch_decompilation(
     try:
         code = backend_fn(binary_path, va, root=root, endpoint=endpoint, program_path=program_path)
     except KunaNoBodyError as exc:
-        console.print(f"[yellow]note:[/yellow] decompiler: {untrusted_literal(str(exc))}")
+        console.print(f"note: decompiler: {untrusted_literal(str(exc))}")
         return None, backend
     return code, backend

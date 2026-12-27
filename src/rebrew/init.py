@@ -1521,7 +1521,7 @@ def main(
         # The default-on wizard skips on piped stdin: say why and how to
         # proceed. Silent under `--no-wizard`.
         console.print(
-            "[yellow]note:[/yellow] skipping the onboarding wizard: stdin is not a "
+            "note: skipping the onboarding wizard: stdin is not a "
             "terminal. Pass the answers as flags, or run rebrew init on a terminal."
         )
 

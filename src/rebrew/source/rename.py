@@ -455,7 +455,7 @@ def _report(
             f"  move {rel_display_path(plan.move[0], root)} → {rel_display_path(plan.move[1], root)}"
         )
     for note in plan.notes:
-        console.print(f"  [yellow]note:[/yellow] {note}")
+        console.print(f"  note: {note}")
     for path, owner in sorted(plan.reference_owners.items()):
         console.print(
             f"  reviewed references {rel_display_path(path, root)} → {owner.module}.0x{owner.va:08x}"

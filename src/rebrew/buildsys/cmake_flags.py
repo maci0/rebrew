@@ -193,7 +193,7 @@ def main(
 
     if not json_output:
         for line in notes:
-            console.print(f"[yellow]note:[/] {line}")
+            console.print(f"note: {line}")
         for line in problems:
             console.print(
                 f"[red]error:[/] functions in one file resolve to different "

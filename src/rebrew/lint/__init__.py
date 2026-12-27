@@ -1200,7 +1200,10 @@ def run_lint(
         result_text.append(f"{passed:,} passed")
         result_text.append(", ")
         result_text.append(counted(error_count, "error"), style=err_style)
-        result_text.append(f", {counted(warning_count, 'warning')}")
+        result_text.append(", ")
+        result_text.append(
+            counted(warning_count, "warning"), style="yellow" if warning_count else ""
+        )
         console.print(result_text)
 
         if summary:

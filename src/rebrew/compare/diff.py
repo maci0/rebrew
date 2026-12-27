@@ -608,7 +608,7 @@ def run_diff(
         else:
             if missing_globals:
                 console.print(
-                    f"\n[yellow]hint:[/yellow] {len(missing_globals)} unresolved global "
+                    f"\n[bold]hint:[/bold] {len(missing_globals)} unresolved global "
                     "references ([0] operand); add a GLOBAL annotation for the "
                     "target address"
                 )

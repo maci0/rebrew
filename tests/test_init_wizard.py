@@ -52,8 +52,7 @@ def _place_mini_pe(path: Path) -> None:
 class TestWizardPromptStyles:
     """Wizard guidance reads on every background (WCAG 1.4.3).
 
-    A whole sentence prints in the terminal's own ink: its yellow can vanish
-    on a light background.
+    A whole sentence prints in the terminal's own ink; a color marks a label.
     """
 
     def test_wizard_lines_have_no_color(self) -> None:

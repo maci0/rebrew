@@ -2098,7 +2098,7 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         f"profile={untrusted_ident(plan.profile)} image_base=0x{plan.image_base:08x}"
     )
     for note in plan.notes:
-        console.print(f"  [yellow]note:[/yellow] {untrusted_ident(note)}")
+        console.print(f"  note: {untrusted_ident(note)}")
 
     if plan.sections:
         table = TerminalTable(title="Layout sections")
