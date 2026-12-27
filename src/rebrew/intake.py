@@ -161,7 +161,7 @@ def _suggest_profile(binary: Path) -> tuple[str, str, str, list[str]]:
         elif family != "unknown":
             profile = "msvc-6.0"
             notes.append(
-                f"no profile is suggested for {info.family} on {info.arch or 'this architecture'}. "
+                f"no profile is suggested for {info.family} on {info.machine}. "
                 "The project gets the default msvc-6.0, which cannot match this binary; pass "
                 "--toolchain with a fitting profile ('rebrew toolchain list' prints every profile)"
             )

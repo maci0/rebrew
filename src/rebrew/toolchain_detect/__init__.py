@@ -378,6 +378,8 @@ def _detect_toolchain_core(
         _claim_string_family(info, delphi_hits=delphi_hits, borlandc_hits=borlandc_hits)
         return info
 
+    info.format = getattr(binfo, "format", "") or ""
+
     # --- 16-bit NE targets: the segment marker convention tells the family ---
     if getattr(binfo, "format", "") == "ne":
         from rebrew.formats.ne_loader import has_borland_marker
@@ -495,10 +497,10 @@ def _detect_toolchain_core(
     # The loader reads the arch from the image header (a PE's Machine field or ELF e_machine).
     if info.arch is None:
         info.arch = getattr(binfo, "arch", "") or None
-    if getattr(binfo, "format", "") == "elf":
+    if info.format in ("elf", "macho"):
         # The section, import, x86 nop/codegen, and Delphi/Borland/MSVC/MinGW
         # heuristics below are Windows PE/x86-specific and must not run on ELF
-        # targets (e.g. ARM32 Qt4 binaries).
+        # (e.g. ARM32 Qt4 binaries) or Mach-O targets.
         return info
     sections = {s.name for s in binfo.sections.values()}
     imports: set[str] = set()
@@ -827,11 +829,11 @@ def detect_toolchain(
 def compatible_profiles(info: ToolchainInfo) -> set[str] | None:
     """The profiles that can byte-match the binary of *info*, ``None`` when there is none.
 
-    The family decides, except for GCC on ELF: the packaged profiles write x86-64
-    code, so another architecture has only the profiles a plugin declares.
+    The family decides, except for GCC outside PE: the packaged profiles write x86-64
+    ELF code, so another architecture or format has only the profiles a plugin declares.
     """
     profiles = detection_tables().profile_compat.get(info.family)
-    if profiles and info.family == "gcc" and info.arch != "x86_64":
+    if info.family == "gcc" and profiles and (info.arch != "x86_64" or info.format != "elf"):
         # A new set: the table is shared.
         profiles = profiles.difference(PROFILE_COMPAT["gcc"] or ())
     return profiles or None
@@ -854,7 +856,7 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             if not any(profile in (names or ()) for names in tables):
                 return True, None
             return False, (
-                f"profile '{profile}' does not target GCC on {info.arch or 'this architecture'}; "
+                f"profile '{profile}' does not target GCC on {info.machine}; "
                 "'rebrew toolchain list' prints every profile. If none targets it, document the "
                 "functions as blockers"
             )

@@ -859,7 +859,7 @@ class TestFamilyMismatchWarning:
         from rebrew.init import warn_profile_family_mismatch
         from rebrew.toolchain_detect import ToolchainInfo
 
-        info = ToolchainInfo(family="gcc", confidence="high", arch="x86_64")
+        info = ToolchainInfo(family="gcc", confidence="high", arch="x86_64", format="elf")
         for profile in ("msvc-6.0", "mingw-16.2.0"):
             warn_profile_family_mismatch(profile, info)
             assert "use --toolchain gcc-14.2.0;" in " ".join(capsys.readouterr().err.split())

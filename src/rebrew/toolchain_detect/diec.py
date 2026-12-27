@@ -162,11 +162,15 @@ def _record_text(string: str) -> str:
     return re.sub(r"^([^()]+?)\s*\((\(.+)\)(?=\[|$)", r"\1 \2", text)
 
 
-def _is_elf(path: Path) -> bool:
-    """Whether *path* starts with the ELF magic; an unreadable file does not."""
+def _is_pe(path: Path) -> bool:
+    """Whether *path* has a PE header behind its MZ stub; an unreadable file has none."""
     try:
         with path.open("rb") as handle:
-            return handle.read(4) == b"\x7fELF"
+            stub = handle.read(64)
+            if len(stub) < 64 or not stub.startswith(b"MZ"):
+                return False
+            handle.seek(int.from_bytes(stub[60:], "little"))
+            return handle.read(4) == b"PE\0\0"
     except OSError:
         return False
 
@@ -245,8 +249,8 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
             elif "borland c" in low or "turbo c" in low:
                 info.family = "borlandc"
             elif "gnu" in low or "mingw" in low or "gcc" in low:
-                # MinGW is GCC for Windows; an ELF file came from a GCC for its own system.
-                info.family = "gcc" if _is_elf(path) else "mingw"
+                # MinGW is GCC for Windows; any other format came from a GCC for its own system.
+                info.family = "mingw" if _is_pe(path) else "gcc"
                 gcc_version = str(v.get("version") or "").removeprefix("GCC:").strip()
         elif vtype == "linker":
             info.add(f"DIE: linker {_record_text(string) or name}")

@@ -258,7 +258,9 @@ if TYPE_CHECKING:
 class ToolchainInfo:
     """Result of a toolchain detection pass."""
 
-    family: str = "unknown"  # msvc | mingw (GCC on PE) | gcc (GCC on ELF) | zig | delphi | unknown
+    family: str = (
+        "unknown"  # msvc | mingw (GCC on PE) | gcc (any other GCC) | zig | delphi | unknown
+    )
     version_hint: str = ""  # e.g. "MSVC 6.0" / "pre-8 GCC (push-arg style)"
     confidence: str = "low"  # low | medium | high
     evidence: list[str] = field(default_factory=list)
@@ -266,6 +268,7 @@ class ToolchainInfo:
     detected_by: str = ""  # backend: die | pdb | pe-meta | heuristics | plugin-<name>
     # None in arch, opt_level, codegen, packed and packer: not determined.
     arch: str | None = None  # the loader's arch ("x86_32" from a PE header); "x86_16" for NE/MZ
+    format: str = ""  # the loader's format ("pe", "elf", "macho"); "" when it cannot read the file
     crt: str = ""  # CRT provider name when identifiable
     crt_linkage: str = ""  # "dynamic" | "static" | "" (unknown)
     base_cflags: str = ""  # suggested base_cflags when the imports identify a CRT
@@ -279,6 +282,12 @@ class ToolchainInfo:
     packed: bool | None = None  # the packer scan's answer; False when it found none
     packer: str | None = None  # packer name/version when packed ("lzexe 0.91", "pklite")
     codegen: str | None = None  # VC6 code generator: processor-pack | plain | mixed
+
+    @property
+    def machine(self) -> str:
+        """What the binary runs on, for a message: ``mips32``, ``arm64 Mach-O``."""
+        arch = self.arch or "this architecture"
+        return f"{arch} Mach-O" if self.format == "macho" else arch
 
     def add(self, text: str) -> None:
         """Record one detection evidence line."""
@@ -397,7 +406,7 @@ PROFILE_COMPAT: dict[str, set[str] | None] = {
         "msvc-1.0",
     },
     "mingw": {"mingw-16.2.0"},
-    # GCC on ELF. These profiles write x86-64 code, see ``compatible_profiles``.
+    # GCC outside PE. These profiles write x86-64 ELF code, see ``compatible_profiles``.
     "gcc": {"gcc-16.2.0", "gcc-14.2.0", "gcc-12.3.0"},
     "zig": {"mingw-16.2.0"},  # may match structurally only (LLVM vs GCC codegen)
     "watcom": {"watcom-2.0-win32", "watcom-2.0-win16"},  # wcc386 (32-bit) + wcc (16-bit DOS)
