@@ -798,7 +798,7 @@ class TestCli:
         assert r.exit_code == 0
         assert "compiler:    msvc6.0" in r.output
         assert "platform:    win32" in r.output
-        assert "no upload" in r.output
+        assert "Dry run: nothing was uploaded" in r.output
 
     def test_json_dry_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg, src = self._patch(tmp_path, monkeypatch)

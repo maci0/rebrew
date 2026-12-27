@@ -395,15 +395,15 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"reference {len(ref_sites)} sites, built {len(built_sites)}, "
+            f"Reference {len(ref_sites)} sites, built {len(built_sites)}, "
             f"common {payload['common_sites']}, missing {len(missing)}, extra {len(extra)}"
         )
         if payload["link_map"] is None:
-            console.print("no link map beside the build: symbol columns are '?'")
+            console.print("No link map beside the build, so the symbol columns show ?")
         _print_sites("missing", missing, limit)
         _print_sites("extra", extra, limit)
         if pair_range is not None:
-            console.print(f"[bold]pairs[/bold] {len(payload['pairs'])} reference/built targets")
+            console.print(f"{len(payload['pairs'])} pairs of reference and built targets")
         for p in payload.get("pairs", []):
             delta = "-" if p["delta"] is None else f"{p['delta']:+#x}"
             console.print(

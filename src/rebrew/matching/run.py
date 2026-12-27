@@ -45,7 +45,9 @@ lazy from rebrew.matching.batch import (
     update_stub_to_matched,
 )
 lazy from rebrew.matching.ga import (
+    COMPILE_FAILED_SCORE,
     MUTATION_FOCUS_WEIGHT,
+    TOO_SMALL_SCORE,
     BinaryMatchingGA,
     ga_runs_dir,
     read_ga_checkpoint,
@@ -237,13 +239,13 @@ def run_single_ga(
                 # would burn hours of Wine compiles despite --dry-run).
                 if dry_run:
                     console.print(
-                        "\n[bold]Dry run:[/bold] --seed-llm with no LLM endpoint; "
+                        "Dry run: --seed-llm with no LLM endpoint; "
                         "nothing to preview; skipping the GA run."
                     )
                     return
             elif dry_run:
                 # Prompt preview only: never bill the endpoint or run the GA.
-                console.print("\n[bold]LLM seed prompt (dry-run):[/bold]\n")
+                console.print("[bold]LLM seed prompt[/bold]\n")
                 # Verbatim: C subscripts like b[i] would otherwise parse as
                 # markup.  Stripped of terminal controls and invisible
                 # bidi first, so an ESC or RLO pasted into the source cannot
@@ -251,7 +253,7 @@ def run_single_ga(
                 console.print(
                     untrusted_literal(build_prompt(p.seed_src)), markup=False, highlight=False
                 )
-                console.print("\n[dim]Dry run: prompt only; no LLM request and no GA run.[/dim]")
+                console.print("\nDry run: no request to the LLM and no GA run.")
                 return
             llm_snippets = request_seeds(p.cfg, p.seed_src, clock=clock)
             if llm_snippets:
@@ -320,15 +322,14 @@ def run_single_ga(
                 )
             if dry_run:
                 console.print(
-                    "\n[bold]Dry run:[/bold] no kuna seed available; "
-                    "nothing to preview; skipping the GA run."
+                    "Dry run: no kuna seed available; nothing to preview; skipping the GA run."
                 )
                 return
         else:
             console.print("[dim]Kuna seeding:[/dim] decompilation added to the initial population")
             loaded_seeds.append(kuna_snippet)
         if dry_run:
-            console.print("\n[bold]Kuna seed (dry-run):[/bold]\n")
+            console.print("[bold]Kuna seed[/bold]\n")
             console.print(untrusted_literal(kuna_snippet), markup=False, highlight=False)
             return
 
@@ -555,6 +556,17 @@ def _save_solution(
 # ---------------------------------------------------------------------------
 
 
+def _score_text(best_score: float) -> str:
+    """The best score of a run, or why no candidate has one."""
+    if not math.isfinite(best_score):
+        return "no candidate was scored"
+    if best_score == COMPILE_FAILED_SCORE:
+        return "no candidate compiled"
+    if best_score == TOO_SMALL_SCORE:
+        return "every candidate is less than half of the target's size"
+    return f"best score {floor_places(best_score, 2):,.2f} (a match is 0 or less)"
+
+
 def _run_one_stub_ga(
     stub: StubInfo,
     cfg: ProjectConfig,
@@ -692,11 +704,7 @@ def _run_one_stub_ga(
         ):
             best_src, best_score = ga.run(deadline=deadline, clock=clock)
             matched = best_score < EXACT_SCORE_THRESHOLD
-            output_summary = (
-                f"best_score={floor_places(best_score, 2):.2f}"
-                if math.isfinite(best_score)
-                else "best_score=n/a"
-            )
+            output_summary = _score_text(best_score)
 
             if matched and best_src is not None:
                 # Validate this stub's own champion, not the shared ``best.c``:
@@ -749,10 +757,7 @@ def _run_one_stub_ga(
         if matched and best_src is not None:
             if not confirmed:
                 matched = False
-                score_text = (
-                    f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
-                )
-                output_summary = f"best_score={score_text} (reloc-masked only, not confirmed)"
+                output_summary = f"{_score_text(best_score)}, addresses not confirmed"
             spliced_ok = False
             # Only splice a CONFIRMED champion: ``update_stub_to_matched``
             # promotes STATUS to RELOC, and an unconfirmed (reloc-masked-only)
@@ -859,7 +864,7 @@ def _run_one_stub_ga(
                 now=now,
             )
             if ceiling:
-                output_summary += " [GA ceiling documented]"
+                output_summary += ", GA ceiling recorded"
     finally:
         ga.close()
 
@@ -1319,7 +1324,7 @@ def run_all(
         for i, stub in enumerate(stubs, 1):
             table.add_row(
                 str(i),
-                untrusted_ident(stub.va),
+                f"0x{int(stub.va, 16):08x}",
                 untrusted_ident(stub.symbol),
                 byte_size(stub.size),
                 byte_size(stub.delta) if stub.delta != NO_DELTA else "-",

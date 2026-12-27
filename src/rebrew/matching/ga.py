@@ -62,6 +62,11 @@ lazy from rebrew.cli import console
 
 log = logging.getLogger(__name__)
 
+#: Fitness of a candidate that yields no object, and of one below half of the
+#: target's length.
+COMPILE_FAILED_SCORE = 10_000_000.0
+TOO_SMALL_SCORE = 5_000_000.0
+
 #: Serializes in-process ``--collect-pairs`` JSONL appends: ``match batch -j N``
 #: stubs share one file, and records (full source plus hex obj bytes) exceed
 #: PIPE_BUF, so bare O_APPEND can interleave into corrupt JSON. Processes
@@ -957,8 +962,10 @@ class BinaryMatchingGA:
                 with self._memo_lock:
                     self._lru_put(self._fitness_memo, src_hash, peer_value)
                 return peer_value
-            _log(f"[{src_hash[:8]}] Error during compilation/parsing: {res.error_msg}")
-            return 10000000.0
+            _log(
+                f"[{src_hash[:8]}] does not compile: {res.error_msg.removeprefix('Compile failed: ')}"
+            )
+            return COMPILE_FAILED_SCORE
         obj_bytes = snapshot_obj
 
         # Size-ratio floor: reject far-too-small candidates so the GA cannot
@@ -970,7 +977,7 @@ class BinaryMatchingGA:
             _log(
                 f"[{src_hash[:8]}] {byte_size(len(obj_bytes))}, less than half of the target ({byte_size(target_len)})"
             )
-            return 5000000.0
+            return TOO_SMALL_SCORE
 
         # Oversized candidates: score the overlap normally plus a penalty
         # proportional to the excess (not silent truncation), discouraging bloat.

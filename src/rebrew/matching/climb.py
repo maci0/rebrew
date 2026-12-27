@@ -694,9 +694,7 @@ def main(
                 cfg, score_path, sym, target_bytes, cflags_str, name_to_va, va_int, toolchain_name
             )
             if baseline < 0:
-                error_exit(
-                    "baseline does not compile -- fix the function first", json_mode=json_output
-                )
+                error_exit("the function does not compile; fix it first", json_mode=json_output)
             size_budget = abs(baseline_obj - len(target_bytes))
             console.print(f"Baseline: {_shown(baseline):.0f} {metric}")
             lines, best, moves = _climb(

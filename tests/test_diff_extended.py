@@ -749,7 +749,7 @@ class TestRunDiff:
         assert entry.get("blocker_delta") is None
         # The preview is future-tense and names the blocker.
         captured = capsys.readouterr()
-        assert "Would update BLOCKER" in captured.out + captured.err
+        assert "Dry run: would set BLOCKER" in captured.out + captured.err
         assert "register allocation" in captured.out + captured.err
 
     def test_structural_diffs_exit_mismatch(

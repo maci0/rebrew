@@ -1297,7 +1297,7 @@ def main(
                 }
             )
             return
-        console.print("[bold]decomp.me scratch (dry-run, no upload):[/bold]")
+        console.print("[bold]decomp.me scratch[/bold]\nDry run: nothing was uploaded.")
         console.print(f"  compiler:    {compiler}")
         console.print(f"  platform:    {platform}")
         console.print(f"  flags:       {untrusted_text(flags_str) or '(none)'}")

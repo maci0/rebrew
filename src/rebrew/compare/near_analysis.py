@@ -378,8 +378,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "ENCODING-ONLY (same instructions, different opcode bytes)",
             (
                 "Every differing byte is the same instruction re-encoded with "
-                "a different opcode form; semantically identical, but NOT "
-                "byte-identical. Byte-identity needs the original compiler "
+                "a different opcode form; the meaning is the same, the "
+                "bytes are not. Byte-identity needs the original compiler "
                 "version's encodings, or 'rebrew prove' for PROVEN "
                 "equivalence."
             ),

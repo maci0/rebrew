@@ -919,7 +919,7 @@ def main(
             json_print(payload)
             return
         console.print(
-            f"[bold]merge-sweep dry run[/bold]: {counted(len(initial), 'initial cluster')}, "
+            f"Dry run: {counted(len(initial), 'initial cluster')}, "
             f"{counted(len(candidates), 'merge candidate')}, {counted(len(splits), 'split candidate')}"
         )
         for left, right, reason in candidates:
@@ -984,8 +984,9 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"[bold]merge-sweep[/bold]: {len(initial)} -> {counted(len(final), 'cluster')}, "
-        f"{best} matched bytes ({counted(len(moves), 'move')}, {counted(compiles, 'compile')})"
+        f"{counted(len(initial), 'cluster')} before, {len(final):,} after "
+        f"{counted(len(moves), 'move')}, {counted(best, 'matched byte')}, "
+        f"{counted(compiles, 'compile')}"
     )
     if budget_exhausted:
         console.print(

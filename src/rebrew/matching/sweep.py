@@ -17,7 +17,7 @@ lazy from collections.abc import Callable
 
 lazy import typer
 
-lazy from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
+lazy from rebrew.cli import EXIT_MISMATCH, error_exit, exit_missing_source, json_print, parse_va
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.compiler.toolchain import (
@@ -237,7 +237,7 @@ def resolve_build_params(
         # Run the existence check unconditionally: with an explicit --symbol
         # the old guard below was skipped and read_compile_source raised a raw
         # FileNotFoundError traceback.
-        error_exit(f"Source file not found: {seed_c}", json_mode=json_output)
+        exit_missing_source(str(seed_c), json_mode=json_output)
     annos = read_source_bindings(
         seed_c_path,
         target_name=target_module(cfg),
@@ -370,7 +370,7 @@ def resolve_build_params(
         symbol = anno.symbol
     if not symbol:
         if not Path(seed_c).exists():
-            error_exit(f"Source file not found: {seed_c}", json_mode=json_output)
+            exit_missing_source(str(seed_c), json_mode=json_output)
         error_exit(
             "--symbol required (could not derive from C function definition)", json_mode=json_output
         )
@@ -978,7 +978,7 @@ def run_single_toolchain_sweep(
     table = TerminalTable(title="Toolchain sweep")
     table.add_column("Toolchain")
     table.add_column("Score", justify="right")
-    table.add_column("Bytes", justify="right")
+    table.add_column("Matched bytes", justify="right")
     table.add_column("Status")
     silent = [profile for _score, _matched, _count, total, profile in results if not total]
     for score_val, matched, count, total, profile in results:
@@ -986,7 +986,7 @@ def run_single_toolchain_sweep(
             continue
         tag = "[green]EXACT[/green]" if matched and count == total else ""
         score_text = f"{floor_places(score_val, 2):.2f}" if math.isfinite(score_val) else "n/a"
-        table.add_row(profile, score_text, f"{count}/{total}", tag)
+        table.add_row(profile, score_text, f"{count:,} of {total:,}", tag)
     console.print(table)
     if silent:
         console.print(

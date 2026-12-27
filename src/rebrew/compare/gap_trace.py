@@ -35,6 +35,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import extract_bytes
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
+lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -632,28 +633,36 @@ def main(
     else:
         ref_side = fault["reference"]
         obj_side = fault["object"]
-        ref_text = "absent" if ref_side is None else f"{ref_side['mnemonic']} {ref_side['op_str']}"
-        obj_text = "absent" if obj_side is None else f"{obj_side['mnemonic']} {obj_side['op_str']}"
+        ref_text = "nothing" if ref_side is None else _instruction(ref_side)
+        obj_text = "nothing" if obj_side is None else _instruction(obj_side)
         console.print(
-            f"First difference at target offset {fault['ref_off']}: "
-            f"target `{ref_text}`, built `{obj_text}`"
+            f"First difference at target offset {_offset(fault['ref_off'])}: "
+            f"target {ref_text}, built {obj_text}"
         )
+    table = TerminalTable()
+    for label in ("Change", "Target", "Built", "From here on"):
+        table.add_column(label, no_wrap=True)
     for ev in events:
         if ev["type"] == "gap":
-            console.print(
-                f"  gap {ev['gap']:+3d}  from target {ev['ref_off']:#06x}, built "
-                f"{ev['obj_off']:#06x}   {ev['mnemonic']} {ev['op_str']}"
-            )
+            shift, following = f"{ev['gap']:+d} B", _instruction(ev)
         else:
-            console.print(
-                f"  {ev['type']:7s} target {ev['ref_range']} at {_offset(ev['ref_off'])}, "
-                f"built {ev['obj_range']} at {_offset(ev['obj_off'])}"
-            )
+            counts = [end - start for start, end in (ev["ref_range"], ev["obj_range"])]
+            shift = f"{counts[0]} instructions became {counts[1]}"
+            following = ""
+        table.add_row(shift, _offset(ev["ref_off"]), _offset(ev["obj_off"]), following)
+    if table.row_count:
+        console.print()
+        console.print(table)
 
 
-def _offset(value: object) -> object:
+def _offset(value: int | None) -> str:
     """An instruction offset, or ``end`` past the last instruction."""
-    return "end" if value is None else value
+    return "end" if value is None else f"{value:#06x}"
+
+
+def _instruction(row: dict[str, Any]) -> str:
+    """Mnemonic and operands as literal text: Rich reads ``[rdx + 1]`` as markup."""
+    return untrusted_ident(f"{row['mnemonic']} {row['op_str']}".strip())
 
 
 def main_entry() -> None:

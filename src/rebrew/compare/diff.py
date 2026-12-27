@@ -332,7 +332,9 @@ def _write_blocker(
         outcome["delta"] = delta
         if dry_run:
             if not json_output:
-                console.print(f"  Would update BLOCKER: {blocker_text} ({byte_size(delta)} delta)")
+                console.print(
+                    f"Dry run: would set BLOCKER: {blocker_text} ({byte_size(delta)} delta)"
+                )
         else:
             fields: dict[str, Any] = {"blocker": blocker_text}
             if delta > 0:
@@ -342,16 +344,16 @@ def _write_blocker(
             set_fields(metadata_dir, va, fields, module=module, updated_by="diff")
             outcome["written"] = True
             if not json_output:
-                console.print(f"  Updated BLOCKER: {blocker_text} ({byte_size(delta)} delta)")
+                console.print(f"BLOCKER set: {blocker_text} ({byte_size(delta)} delta)")
     elif structural:
         # Structural rows remain that no pattern names (add against sub, a
         # missing tail): the function still mismatches, so a blocker stays.
         outcome["kept"] = True
         if not json_output:
-            console.print("  Kept BLOCKER: structural differences no blocker pattern names")
+            console.print("BLOCKER kept: no known pattern explains the structural differences")
     elif dry_run:
         if not json_output:
-            console.print("  Would clear BLOCKER (no structural diffs)")
+            console.print("Dry run: would clear BLOCKER, since no structural difference is left")
     else:
         # One store rewrite for the pair: two remove_field calls parsed and
         # rewrote the whole metadata store twice (mirrors set_fields above).
@@ -364,7 +366,7 @@ def _write_blocker(
         )
         outcome["cleared"] = cleared
         if cleared and not json_output:
-            console.print("  Cleared BLOCKER (no structural diffs)")
+            console.print("BLOCKER cleared: no structural difference is left")
     return outcome
 
 
@@ -617,7 +619,7 @@ def run_diff(
             if missing_tail:
                 console.print(
                     f"\n{counted(missing_tail['count'], 'target instruction')} not yet "
-                    f"decompiled; the C covers {len(obj_bytes)}/{len(p.target_bytes)} "
+                    f"decompiled; the C covers {len(obj_bytes):,} of {len(p.target_bytes):,} "
                     f"bytes; first missing: [bold]{missing_tail['first']}[/bold]"
                 )
             print_structural_similarity(sim)

@@ -346,7 +346,7 @@ class TestAnalyzeVerdict:
         # name but dropped the empty-mutation / 100% encoding share.
         assert result["verdict"] == "ENCODING-ONLY (same instructions, different opcode bytes)"
         assert "different opcode" in result["suggestion"].lower()
-        assert "not byte-identical" in result["suggestion"].lower()
+        assert "the bytes are not" in result["suggestion"].lower()
         assert result["categories"]["encoding"]["bytes"] == 2
         assert result["categories"]["register"]["bytes"] == 0
         assert result["categories"]["structural"]["bytes"] == 0

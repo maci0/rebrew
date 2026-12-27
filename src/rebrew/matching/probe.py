@@ -34,7 +34,8 @@ lazy from rebrew.cli import (
 )
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
-lazy from rebrew.utils import floor_pct
+lazy from rebrew.present import field_list
+lazy from rebrew.utils import byte_size, floor_pct, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -192,16 +193,26 @@ def main(
     if json_output:
         json_print(payload)
         return
+    console.print(f"[bold]0x{va_int:08x}  {byte_size(size_val)}[/bold]")
     console.print(
-        f"0x{va_int:x} size {size_val}: matched {strict_count}/{n} "
-        f"({payload['percent']:.1f}%), matched-reloc {generous}/{n}, "
-        f"instructions {len(obj_insns)} vs {len(ref_insns)}, comdat span {span}"
-        + (f" (code {code_len})" if code_len != span else "")
+        field_list(
+            (
+                ("Same bytes", f"{strict_count:,} of {n:,} ({payload['percent']:.1f}%)"),
+                ("Without relocations", f"{generous:,} of {n:,}"),
+                (
+                    "Aligned bytes",
+                    f"{aligned:,} of {total_cls:,} ({floor_pct(aligned, total_cls):.1f}%)",
+                ),
+                ("Instructions", f"{len(obj_insns):,} built, {len(ref_insns):,} in the target"),
+                (
+                    "COMDAT span",
+                    byte_size(span)
+                    + (f", {byte_size(code_len)} of it code" if code_len != span else ""),
+                ),
+                ("Object", untrusted_ident(obj_path)),
+            )
+        )
     )
-    console.print(
-        f"  aligned {aligned}/{total_cls} reference bytes ({floor_pct(aligned, total_cls):.1f}%)"
-    )
-    console.print(f"  object: {obj_path}")
 
 
 def main_entry() -> None:

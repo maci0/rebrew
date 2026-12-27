@@ -2095,11 +2095,11 @@ def main(
                 "[dim]STATUS unchanged: a slice proof does not prove the whole function[/dim]"
             )
         elif dry_run:
-            console.print("[dim]--dry-run: STATUS not updated[/dim]")
+            console.print("Dry run: would set STATUS to PROVEN")
         else:
             console.print(f"STATUS updated: {untrusted_ident(ann.status)} → PROVEN")
     else:
-        console.print(f"[yellow bold]NOT PROVEN:[/yellow bold] {untrusted_ident(message)}")
+        console.print(f"[yellow]Not proven:[/yellow] {untrusted_ident(message)}")
         console.print(
             f"[dim]STATUS unchanged: function remains {untrusted_ident(ann.status)}[/dim]"
         )
@@ -2789,7 +2789,7 @@ def _run_all_batch(
         scope = "GA_CEILING " if ceiling_only else ""
         console.print(
             f"\n[bold]Proving {counted(len(candidates), f'{scope}NEAR_MATCHING or SIZE_MISMATCH function')}[/bold]"
-            + (" [dim](--dry-run)[/dim]" if dry_run else "")
+            + (" (dry run)" if dry_run else "")
             + "\n"
         )
 
@@ -2828,21 +2828,19 @@ def _run_all_batch(
         if proven:
             proven_count += 1
             if not json_output:
-                action = "would update" if dry_run else "STATUS → PROVEN"
-                console.print(f"  [bold]PROVEN[/bold]: {action}")
+                console.print("  [bold]PROVEN[/bold]" + ("" if dry_run else ", STATUS updated"))
         elif already:
             already_matched_count += 1
             new_st = message.split(":", 1)[1]
             if not json_output:
-                action = "would set" if dry_run else "STATUS →"
                 console.print(
-                    f"  [green]bytes match[/green]: {action} "
-                    f"[bold]{untrusted_ident(new_st)}[/bold] (not PROVEN)"
+                    f"  The bytes already match: {untrusted_ident(new_st)}"
+                    + ("" if dry_run else ", STATUS updated")
                 )
         else:
             failed_count += 1
             if not json_output:
-                console.print(f"  [yellow]NOT PROVEN:[/yellow] {untrusted_ident(message)}")
+                console.print(f"  [yellow]Not proven:[/yellow] {untrusted_ident(message)}")
 
         results_list.append(
             {
@@ -2868,20 +2866,20 @@ def _run_all_batch(
         )
     else:
         console.print()
-        console.print("[bold]Prove Summary[/bold]")
+        console.print("[bold]Proof summary[/bold]")
         matching = sum(1 for _, a in candidates if a.status == "NEAR_MATCHING")
         console.print(f"  [bold]{matching} NEAR_MATCHING[/bold] functions tested")
         if proven_count:
             console.print(f"  [bold]{proven_count}[/bold] proven equivalent")
         if already_matched_count:
             console.print(
-                f"  [green]{already_matched_count}[/green] already matched "
-                f"(promoted to RELOC/EXACT)"
+                f"  [bold]{already_matched_count}[/bold] already matched"
+                + ("" if dry_run else ", STATUS set to EXACT or RELOC")
             )
         if failed_count:
             console.print(f"  [yellow]{failed_count}[/yellow] not proven")
         if dry_run:
-            console.print("  [dim]--dry-run: no STATUS updates written[/dim]")
+            console.print("Dry run: no STATUS was changed")
         console.print()
 
 

@@ -1201,7 +1201,7 @@ def _render_rich(report: dict[str, Any]) -> None:
         console.print(f"Left as they were: {', '.join(parts)}.")
     if reason_counts := report.get("reason_counts", {}) or {}:
         reasons = ", ".join(
-            f"{untrusted_ident(str(reason))} {count:,}"
+            f"{untrusted_ident(str(reason)).replace('_', ' ')} {count:,}"
             for reason, count in sorted(reason_counts.items())
         )
         console.print(f"[dim]Reasons: {reasons}[/dim]")
@@ -1236,7 +1236,7 @@ def _render_rich(report: dict[str, Any]) -> None:
                 m.get("va", "-"),
                 untrusted_ident(m.get("symbol", "-")),
                 f"[{color}]{untrusted_ident(status)}[/{color}]" if status else "-",
-                untrusted_ident(m.get("reason", "")),
+                untrusted_ident(m.get("reason", "")).replace("_", " "),
                 untrusted_ident(m.get("detail") or "-"),
             )
         console.print()

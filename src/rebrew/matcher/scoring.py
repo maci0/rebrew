@@ -3686,6 +3686,42 @@ def diff_functions(
     return None
 
 
+def _diff_table(rows: list[tuple[str, str, str, str, str]], width: int) -> TerminalTable:
+    """Both sides next to each other, or below each other where that is wider than *width*.
+
+    Below each other, an instruction that is the same on both sides takes one line.
+    """
+    side_by_side = (
+        "Target bytes",
+        "Target disassembly",
+        "Match",
+        "Candidate bytes",
+        "Candidate disassembly",
+    )
+    needed = sum(
+        max(len(cell) for cell in column) for column in zip(side_by_side, *rows, strict=True)
+    )
+    table = TerminalTable()
+    if needed + 2 * (len(side_by_side) - 1) <= width:
+        for label in side_by_side:
+            table.add_column(label, no_wrap=True)
+        for row in rows:
+            table.add_row(*map(Text, row))
+        return table
+    for label in ("Match", "Side", "Bytes", "Disassembly"):
+        table.add_column(label, no_wrap=True)
+    for target_bytes, target_text, match, candidate_bytes, candidate_text in rows:
+        target, candidate = (target_bytes, target_text), (candidate_bytes, candidate_text)
+        if target == candidate:
+            table.add_row(*map(Text, (match, "", *target)))
+            continue
+        for side, cells in (("target", target), ("candidate", candidate)):
+            if any(cells):
+                table.add_row(*map(Text, (match, side, *cells)))
+                match = ""
+    return table
+
+
 def print_diff_summary(
     summary: dict[str, Any],
     *,
@@ -3718,15 +3754,6 @@ def print_diff_summary(
     )
     if mismatches_only:
         write("Only ** and XX rows: structural differences and invalid relocations")
-    table = TerminalTable()
-    for label in (
-        "Target bytes",
-        "Target disassembly",
-        "Match",
-        "Candidate bytes",
-        "Candidate disassembly",
-    ):
-        table.add_column(label, no_wrap=True)
     legend = {
         "==": "exact match",
         "~~": "relocation difference (acceptable)",
@@ -3735,6 +3762,7 @@ def print_diff_summary(
         "**": "structural difference",
     }
     seen: set[str] = set()
+    rows: list[tuple[str, str, str, str, str]] = []
     for row in summary.get("instructions") or []:
         match = row.get("match")
         match_char = match if match in legend else "  "
@@ -3743,17 +3771,19 @@ def print_diff_summary(
         seen.add(match_char)
         t = row.get("target") or {}
         c = row.get("candidate") or {}
-        table.add_row(
-            Text(t.get("bytes", "")),
-            Text(t.get("disasm") or ""),
-            Text(match_char),
-            Text(c.get("bytes", "")),
-            Text(c.get("disasm") or ""),
+        rows.append(
+            (
+                t.get("bytes", ""),
+                t.get("disasm") or "",
+                match_char,
+                c.get("bytes", ""),
+                c.get("disasm") or "",
+            )
         )
 
     buffer = StringIO()
     terminal = Console(file=buffer, width=width, color_system=None, highlight=False)
-    terminal.print(table)
+    terminal.print(_diff_table(rows, terminal.width))
     for line in buffer.getvalue().splitlines():
         write(line.rstrip())
     write("")

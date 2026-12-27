@@ -3021,8 +3021,8 @@ class TestLlmSeedDryRun:
         assert llm_calls == []  # endpoint never billed
         out = capsys.readouterr().err
         assert "return b[i]+b[/*x*/0];" in out  # preview is verbatim
-        assert "LLM seed prompt (dry-run)" in out
-        assert "no LLM request" in out
+        assert "LLM seed prompt" in out
+        assert "Dry run: no request to th" in out
 
     def test_dry_run_strips_terminal_controls_from_the_preview(
         self, tmp_path: Path, monkeypatch, capsys

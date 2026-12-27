@@ -282,7 +282,7 @@ class TestDriftCommand:
         result = CliRunner().invoke(drift_cli.app, ["--va", "0x10001000", "--size", "7", str(src)])
 
         assert result.exit_code == 0, result.output
-        assert "object 9 (+2)" in result.output
+        assert "target 7 B, built 9 B" in result.output
         assert "1 branch pair measuring drift" in result.output
 
     def test_fractional_size_metadata_is_refused(self, tmp_path, monkeypatch) -> None:
