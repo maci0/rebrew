@@ -340,7 +340,7 @@ def _print_member(row: dict[str, Any]) -> None:
             _say(f"  import {entry['symbol']} -> {entry['dll']}!{target}")
         return
     if row["kind"] != "coff":
-        _say("  (not a COFF object LIEF can parse)")
+        _say("  not a COFF object")
         return
     for s in row["sections"]:
         flags = " ".join(

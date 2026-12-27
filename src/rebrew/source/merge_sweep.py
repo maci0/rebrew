@@ -989,8 +989,8 @@ def main(
     )
     if budget_exhausted:
         console.print(
-            f"[yellow]the compile budget ran out ({cap}) before the search converged; "
-            "raise --max-compiles to search further[/yellow]"
+            f"[yellow]warning:[/yellow] the compile budget ran out ({cap}) before the search converged; "
+            "raise --max-compiles to search further"
         )
 
 

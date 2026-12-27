@@ -1157,7 +1157,7 @@ def index_objects(objects: list[Path]) -> Index:
             symbols = parse_coff_obj(path.read_bytes())
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}[/yellow]"
+                f"[yellow]warning:[/yellow] skipping unreadable object {untrusted_ident(path)}: {untrusted_ident(exc)}"
             )
             continue
         for function in symbols:
@@ -1666,7 +1666,7 @@ def project_match_index(
         try:
             if not ensure_stock_lib(cached, profile=cfg.compiler_profile, name=name):
                 console.print(
-                    f"[yellow]skipping {name}: {container_runtime()} is not available[/yellow]"
+                    f"[yellow]warning:[/yellow] skipping {name}: {container_runtime()} is not available"
                 )
                 continue
             assert_library_is_stock(
@@ -1805,7 +1805,7 @@ def main(
     elif found:
         console.print("Reversed functions whose bytes come from a linked library:\n")
         for f in found:
-            console.print(f"  [yellow]{f['va']}[/yellow]  {f['file']}")
+            console.print(f"  {f['va']}  {f['file']}")
             console.print(
                 "              "
                 + "; ".join(f"{c['symbol']} in {c['object']}" for c in f["candidates"])

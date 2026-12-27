@@ -497,7 +497,7 @@ def pull_data(
 
         data_symbols = [s for s in all_symbols if not s.get("isFunction", False)]
         if not data_symbols:
-            console.print("[yellow]No non-function data symbols found in Ghidra.[/yellow]")
+            console.print("No non-function data symbols found in Ghidra.")
             _report()
             return
 
@@ -605,7 +605,7 @@ def pull_data(
     if not rows:
         # Name the tally: losing every symbol would otherwise read as "Ghidra
         # has no data globals".
-        console.print("[yellow]No data declarations generated from Ghidra symbols.[/yellow]")
+        console.print("No data declarations generated from Ghidra symbols.")
         if failed:
             console.print(
                 f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull "
@@ -681,7 +681,7 @@ def pull_data(
     header_text = "\n".join(header_lines)
 
     if dry_run:
-        console.print(f"[yellow]Dry run: would write {out_file} with {len(rows)} globals[/yellow]")
+        console.print(f"Dry run: would write {out_file} with {len(rows)} globals")
         console.print(header_text)
         _report(len(rows))
         return

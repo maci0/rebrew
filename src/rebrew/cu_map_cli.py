@@ -124,7 +124,7 @@ def report_cu_map(
 
         table.add_row(
             str(cluster.cluster_id),
-            f"{va_start:08X}–{va_end:08X}",
+            f"0x{va_start:08x}-0x{va_end:08x}",
             str(len(cluster.functions)),
             f"{total_bytes:,}",
             f"{safe_confidence(cluster.confidence):.2f}",

@@ -1,6 +1,7 @@
 """Tests for catalog/cli.py — the catalog orchestrator command surface."""
 
 import json
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -205,7 +206,7 @@ class TestCatalogCli:
         _patch(monkeypatch, tmp_path)
         r = runner.invoke(catalog_cli.app, [])
         assert r.exit_code == 0
-        assert "=== Progress (rebrew status) ===" in r.output
+        assert re.search(r"^\d+ of \d+ functions? matched$", r.output, re.MULTILINE)
 
     def test_fix_sizes_updates_metadata(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -390,8 +391,8 @@ class TestCatalogCliSummary:
         assert "RELOC: 1" in result.output
         assert "NEAR_MATCHING: 1" in result.output
         assert "STUB: 1" in result.output
-        assert "Matched: 2/4 functions" in result.output
-        assert "Inventory functions: 4, IAT thunks: 1" in result.output
+        assert "2 of 4 functions matched" in result.output
+        assert "Function list: 4 functions, 1 IAT thunk\n" in result.output
 
     def test_summary_over_one_inventory_reports_one_source(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -411,7 +412,7 @@ class TestCatalogCliSummary:
         monkeypatch.setattr(catalog_pipeline, "build_function_registry", build_function_registry)
         result = runner.invoke(catalog_cli.app, ["--summary"])
         assert result.exit_code == 0, result.output
-        assert "Inventory functions: 2" in result.output
+        assert "Function list: 2 functions, 0 IAT thunks\n" in result.output
         for second_source in ("Ghidra only", "Both tools", "both:", "Size disagree"):
             assert second_source not in result.output
 
@@ -505,9 +506,9 @@ class TestRunCatalog:
         payload = run_catalog(cfg, summary=True)
 
         err = capsys.readouterr().err
-        assert "Matched: 1/1 functions" in err
-        assert "Library identified: 1" in err
-        assert "Identified spans:" in err
+        assert "1 of 1 function matched" in err
+        assert "Library functions: 1" in err
+        assert "Identified spans  " in err
         assert "Coverage:" not in err
         assert "total_functions" not in payload
         assert set(payload) >= {"identified_bytes", "identified_pct"}

@@ -650,8 +650,8 @@ def main(
     unresolved_rows = [r["dst_va"] for r in results if r.get("unresolved_relocations")]
     if unresolved_rows:
         console.print(
-            f"[yellow]{counted(len(unresolved_rows), 'row')} {agree(len(unresolved_rows), 'carries', 'carry')} relocation operands unresolved in "
-            f"{cfg.target_name}[/yellow] ({', '.join(unresolved_rows[:5])}"
+            f"[yellow]warning:[/yellow] {counted(len(unresolved_rows), 'row')} {agree(len(unresolved_rows), 'carries', 'carry')} relocation operands unresolved in "
+            f"{cfg.target_name} ({', '.join(unresolved_rows[:5])}"
             f"{', ...' if len(unresolved_rows) > 5 else ''}): the compare masked them without "
             f"proof, and the body names callees or globals by {from_target} spelling. They will "
             "not link until those names exist here; see unresolved_relocations in --json, or "

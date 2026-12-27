@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 def render_dispatch(console: Console, tables: list[DispatchTable]) -> None:
     """Print a Rich table of detected dispatch tables."""
     if not tables:
-        console.print("  [dim]No dispatch tables detected.[/]")
+        console.print("No dispatch tables found.")
         return
 
     total_entries = sum(t.num_entries for t in tables)
@@ -81,11 +81,11 @@ def render_dispatch(console: Console, tables: list[DispatchTable]) -> None:
 def render_bss(console: Console, report: BssReport) -> None:
     """Print BSS layout verification report."""
     if not report.bss_size:
-        console.print("  [dim]No .bss section found in binary.[/]")
+        console.print("The binary has no .bss section.")
         return
 
     console.print(
-        f"[bold].bss at 0x{report.bss_va:08x}[/]  "
+        f"[bold].bss at 0x{report.bss_va:08x}[/]    "
         f"{counted(len(report.known_entries), 'known global')} "
         f"{agree(len(report.known_entries), 'fills', 'fill')} "
         f"{byte_size(report.coverage_bytes)} of {byte_size(report.bss_size)} "
@@ -483,7 +483,9 @@ def render_summary(console: Console, scan: ScanResult, sections: dict[str, dict[
     total = len(scan.globals)
     conflicts = len(scan.type_conflicts)
 
-    summary = f"{counted(total, 'global')} ({annotated} annotated, {total - annotated} extern-only)"
+    summary = (
+        f"{counted(total, 'global')} ({annotated:,} annotated, {total - annotated:,} extern only)"
+    )
     if conflicts:
         summary += f"; [red]{counted(conflicts, 'type conflict')}[/]"
 

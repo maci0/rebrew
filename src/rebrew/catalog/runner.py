@@ -16,7 +16,7 @@ lazy from rebrew.catalog.grid import covered_bytes
 lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding
-lazy from rebrew.utils import byte_size, console, floor_pct, try_parse_int, untrusted_ident
+lazy from rebrew.utils import byte_size, console, counted, floor_pct, try_parse_int, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -79,11 +79,12 @@ def run_catalog(
         # Progress is `rebrew status`'s: one computation, library code excluded.
         progress = collect_status(cfg)
         console.print()
-        console.print("\n=== Progress (rebrew status) ===")
-        console.print(f"Matched: {progress.matched_functions}/{progress.total_functions} functions")
+        console.print(
+            f"{progress.matched_functions:,} of {counted(progress.total_functions, 'function')} matched"
+        )
         for st in sorted(progress.status_counts):
             console.print(f"  {untrusted_ident(st)}: {progress.status_counts[st]}")
-        console.print(f"Library identified: {progress.library_identified}")
+        console.print(f"Library functions: {progress.library_identified:,}")
         from rebrew.present import ratio_bar
 
         if progress.total_text_bytes > 0:
@@ -101,14 +102,17 @@ def run_catalog(
             console.print(CODE_ACCOUNT_CAPTION)
             console.print(ratio_bar(accounted, progress.total_text_bytes))
         console.print(
-            f"Identified spans: {identified_pct:.1f}% of .text ({covered}/{text_size} bytes) "
-            "claimed by an annotated function, stubs and library code included"
+            f"Identified spans  {identified_pct:.1f}% of .text    "
+            f"{byte_size(covered)} / {byte_size(text_size)}"
         )
+        console.print("Every annotated function, stubs and library code included.")
         if text_size:
             console.print(ratio_bar(covered, text_size))
 
         console.print()
-        console.print(f"Inventory functions: {inventory_count}, IAT thunks: {thunk_count}")
+        console.print(
+            f"Function list: {counted(inventory_count, 'function')}, {counted(thunk_count, 'IAT thunk')}"
+        )
 
     if export_ghidra_labels:
         from rebrew.utils import atomic_write_text

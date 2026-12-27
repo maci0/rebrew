@@ -763,7 +763,7 @@ class TestRenderers:
         buf = StringIO()
         report = BssReport()
         render_bss(_console(buf), report)  # type: ignore[arg-type]
-        assert "No .bss section found" in buf.getvalue()
+        assert "The binary has no .bss section." in buf.getvalue()
 
     def test_generate_bss_fix_no_gaps(self, tmp_path: Path) -> None:
         _generate_bss_fix(BssReport(), tmp_path, "SERVER")
@@ -1308,7 +1308,7 @@ class TestRenderDispatchAndBss:
 
         buf = StringIO()
         render_dispatch(_console(buf), [])  # type: ignore[arg-type]
-        assert "No dispatch tables detected" in buf.getvalue()
+        assert "No dispatch tables found." in buf.getvalue()
 
     def testrender_dispatch_with_tables(self) -> None:
         from io import StringIO
@@ -1363,7 +1363,7 @@ class TestRenderDispatchAndBss:
         )
         render_bss(_console(buf), report)  # type: ignore[arg-type]
         out = buf.getvalue()
-        assert ".bss at 0x00005000  1 known global fills 4 B of 256 B (1.5%)" in out
+        assert ".bss at 0x00005000    1 known global fills 4 B of 256 B (1.5%)" in out
         assert "g_a" in out
         assert "BSS gaps" in out
         assert "0x00005004" in out
@@ -1496,7 +1496,7 @@ class TestDataMoreBranches:
         render_summary(_console(buf), scan, {".data": {"va": 0x1000, "size": 0x100}})  # type: ignore[arg-type]
         out = buf.getvalue()
         # Fails if the render drops or miscounts the conflicts.
-        assert "1 global (1 annotated, 0 extern-only); 1 type conflict\n" in out
+        assert "1 global (1 annotated, 0 extern only); 1 type conflict\n" in out
 
     def test_scan_globals_unreadable_skipped(self, tmp_path: Path) -> None:
         cfg = _cfg(tmp_path)

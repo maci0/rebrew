@@ -220,7 +220,7 @@ def main(
     for message in sync_health_messages(health):
         console.print(message, markup=False)
     if health["blocked"] or health["pending"]["deletion_required"]:
-        console.print("[yellow]Sync requires resolution; see --json health.items.[/yellow]")
+        console.print("Sync requires resolution; see --json health.items.")
         raise typer.Exit(code=EXIT_MISMATCH)
     if not divergences:
         console.print("No divergences: rebrew and BinSync are in sync.")

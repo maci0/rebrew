@@ -479,7 +479,7 @@ compiler (`docker run` / `podman run` exit 125, 126, 127), compile killed
 (`kind`, `error_code`, `retryable`, `message`); stored STATUS and cached
 verification result are preserved. A compiler rejection is `COMPILE_ERROR`.
 
-The progress bar and `Verification: passed/total` headline count every checked
+The progress bar and the last line (`8 of 28 functions passed`) count every checked
 function, library-attributed source functions included; with libraries
 included, the next line splits game and library results, and only game
 functions count toward reversing progress (e.g. 262 checks = 260 game + 2

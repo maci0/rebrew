@@ -308,7 +308,7 @@ def list_skills(
         return
 
     if not skills:
-        console.print("[yellow]No skills found under agent-skills/.[/yellow]")
+        console.print("No skills found under agent-skills/.")
         return
 
     print_truncated_if(truncated, len(page), len(skills), offset, limit)

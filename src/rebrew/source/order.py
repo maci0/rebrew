@@ -135,8 +135,8 @@ def main(
             print(f)
         if excluded:
             console.print(
-                f"[yellow]# excluded (absent from original):"
-                f" {sorted(untrusted_ident(name) for name in excluded)}[/yellow]"
+                f"[yellow]# excluded (absent from original):[/yellow]"
+                f" {sorted(untrusted_ident(name) for name in excluded)}"
             )
 
 

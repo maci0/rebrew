@@ -1062,7 +1062,7 @@ def _compose_definitions(
 
 def _warn_externs(report: ExternReport) -> None:
     for dropped in report.dropped:
-        console.print(f"[yellow]merge: dropped unparseable extern {dropped!r}[/yellow]")
+        console.print(f"[yellow]warning:[/yellow] merge: dropped unparseable extern {dropped!r}")
     resolved_by_name: dict[str, str] = {}
     for decl in report.resolved:
         decl_name = _extract_extern_name(decl)
@@ -1071,8 +1071,8 @@ def _warn_externs(report: ExternReport) -> None:
     for name, variants in report.conflicts.items():
         kept = resolved_by_name.get(name, "")
         console.print(
-            f"[yellow]merge: conflicting externs for {name}: "
-            f"kept {kept!r} over {[variant for variant in variants if variant != kept]!r}[/yellow]"
+            f"[yellow]warning:[/yellow] merge: conflicting externs for {name}: "
+            f"kept {kept!r} over {[variant for variant in variants if variant != kept]!r}"
         )
 
 

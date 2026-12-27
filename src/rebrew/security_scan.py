@@ -724,7 +724,7 @@ def main(
         return
 
     if total == 0:
-        console.print(f"[yellow]No security findings in {untrusted_text(directory)}.[/]")
+        console.print(f"No security findings in {untrusted_text(directory)}.")
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     by_severity = result["by_severity"]

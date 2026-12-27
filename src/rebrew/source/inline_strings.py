@@ -261,7 +261,7 @@ def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> N
         console.print(f"  {path}: {untrusted_text(name)} inlined at {counted(n, 'use')}")
     for name, why in result.skipped.items():
         console.print(
-            f"  [yellow]{path}: {untrusted_text(name)} skipped: {untrusted_text(why)}[/yellow]"
+            f"  [yellow]warning:[/yellow] {path}: {untrusted_text(name)} skipped: {untrusted_text(why)}"
         )
 
 

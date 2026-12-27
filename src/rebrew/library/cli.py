@@ -449,7 +449,7 @@ def show_cmd(
         if json_output:
             json_print({"found": False, "directory": str(Path(directory).resolve())})
         else:
-            console.print(f"[yellow]{msg}[/yellow]")
+            console.print(f"{msg[0].upper()}{msg[1:]}.")
         return
     data: dict[str, Any] = {
         "found": True,
@@ -526,7 +526,8 @@ def list_cmd(
         )
         return
     if not found:
-        console.print(f"[yellow]no {LIBRARY_METADATA_FILE} found under {base}[/yellow]")
+        console.print(f"No {LIBRARY_METADATA_FILE} under {base}.")
+        console.print("hint: 'rebrew library set DIRECTORY --library NAME' writes one.")
         return
     print_truncated_if(truncated, len(page), len(found), offset, limit)
     for lib in page:
@@ -595,10 +596,10 @@ def set_cmd(
             f"(known: {sorted(all_library_presets())}); no toolchain or cflags will be filled in"
         )
     if toolchain is not None:
-        from rebrew.compiler.toolchain import TOOLCHAINS
+        from rebrew.compiler.toolchain import TOOLCHAINS, unknown_toolchain
 
         if toolchain not in TOOLCHAINS:
-            msg = f"unknown toolchain {toolchain!r} (known: {sorted(TOOLCHAINS)})"
+            msg = unknown_toolchain(toolchain)
             error_exit(msg, json_mode=json_output)
     path = target / LIBRARY_METADATA_FILE
     doc_library = library if library is not None else preset
@@ -623,7 +624,7 @@ def set_cmd(
             payload["dry_run"] = True
             json_print(payload)
         else:
-            console.print(f"[yellow]would write {path}[/yellow]")
+            console.print(f"would write {path}")
         return
     with metadata_write_lock(target, LIBRARY_METADATA_FILE):
         doc, payload = prepare()
@@ -662,13 +663,13 @@ def rm_cmd(
         if json_output:
             json_print({"removed": False, "changed": False, "file": str(path)})
         else:
-            console.print(f"[yellow]{msg}[/yellow]")
+            console.print(f"{msg[0].upper()}{msg[1:]}.")
         return
     if dry_run:
         if json_output:
             json_print({"removed": False, "changed": True, "file": str(path), "dry_run": True})
         else:
-            console.print(f"[yellow]would remove {path}[/yellow]")
+            console.print(f"would remove {path}")
         return
     # Unlink under the same lock `set` writes under, so a removal cannot
     # interleave with a concurrent `rebrew library set` on the same file.

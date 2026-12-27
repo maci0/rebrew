@@ -165,7 +165,7 @@ def _generate_bss_fix(
             if json_output:
                 _emit_fix_bss_noop(message)
             else:
-                console.print(f"[yellow]{message}[/yellow]")
+                console.print(f"[yellow]warning:[/yellow] {message}")
             return
         for m in _gap_decl_re().finditer(existing_text):
             existing_decls[int(m.group(1), 16)] = int(m.group(2))
@@ -181,9 +181,9 @@ def _generate_bss_fix(
             console.print("No BSS gaps: the known globals fill the section.")
         else:
             console.print(
-                "[yellow]No annotated BSS globals, nothing to verify. "
+                "No annotated BSS globals, nothing to verify. "
                 "Declare .bss globals (or record them in rebrew-data.toml) "
-                "to check the layout.[/yellow]"
+                "to check the layout."
             )
         return
 
@@ -609,9 +609,9 @@ def _execute_data(
             console.print(f"[bold]data annotate:[/bold] {counted(total, 'row')} bound")
             if skipped_unnamed:
                 console.print(
-                    f"[yellow]{skipped_unnamed} metadata entr{'y' if skipped_unnamed == 1 else 'ies'}"
+                    f"[yellow]warning:[/yellow] {skipped_unnamed} metadata entr{'y' if skipped_unnamed == 1 else 'ies'}"
                     " skipped; no `name` field in rebrew-data.toml (the declaration"
-                    " names the row)[/yellow]"
+                    " names the row)"
                 )
             for f, n in sorted(per_file.items()):
                 console.print(f"  {untrusted_ident(f)}: {n}")
@@ -670,7 +670,6 @@ def _execute_data(
         else:
             from rebrew.data.render import render_dispatch
 
-            console.print()
             render_dispatch(console, tables)
         return
 
@@ -735,7 +734,6 @@ def _execute_data(
         else:
             from rebrew.data.render import render_bss
 
-            console.print()
             render_bss(console, bss_report)
         return
 
@@ -847,8 +845,6 @@ def _execute_data(
 
     from rebrew.data.render import render_globals, render_summary
 
-    console.print()
-
     if summary:
         render_summary(console, scan, sections)
     elif conflicts:
@@ -866,10 +862,8 @@ def _execute_data(
         render_globals(console, scan, offset=offset, limit=limit)
         if scan.type_conflicts:
             console.print(
-                f"\n[yellow]warning:[/] {counted(len(scan.type_conflicts), 'type conflict')}. Run with --conflicts for details."
+                f"\n[yellow]warning:[/] {counted(len(scan.type_conflicts), 'type conflict')}. --conflicts lists them."
             )
-
-    console.print()
 
 
 @app.command(

@@ -150,7 +150,7 @@ def _render_skeleton(
         _naked_sig, _fallback_sig = _parts[1], _parts[3]
         lines.append("#ifdef REBREW_ALLOW_NAKED\n")
         lines.append(f"{_naked_sig}\n{{\n")
-        lines.append("    /* TODO: naked body — inline asm (this in ecx),")
+        lines.append("    /* TODO: naked body, inline asm (this in ecx),")
         if convention_note:
             lines.append(f"       {c_comment_safe(convention_note)} */")
         else:
@@ -182,9 +182,7 @@ def _render_skeleton(
                 lines.append(f"    /* {c_comment_safe(convention_note)} */\n")
             lines.append(f"    /* Ghidra name: {c_comment_safe(ghidra_name)} */\n")
         else:
-            lines.append(
-                f"    /* TODO: Implement — Ghidra name: {c_comment_safe(ghidra_name)} */\n"
-            )
+            lines.append(f"    /* TODO: Implement. Ghidra name: {c_comment_safe(ghidra_name)} */\n")
         lines.append("    return 0;\n")
         lines.append("}\n")
     return "".join(lines)

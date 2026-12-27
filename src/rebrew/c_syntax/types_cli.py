@@ -275,7 +275,7 @@ def check(
         if bindings:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
-    console.print(f"structs: {len(declared)}  findings: {len(findings)}")
+    console.print(f"{counted(len(declared), 'struct')}, {counted(len(findings), 'finding')}")
     for f in findings:
         console.print(
             f"  [yellow]{f['struct']}[/yellow] +{f['offset']:#x}: "
