@@ -42,7 +42,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
-lazy from rebrew.utils import TerminalTable, untrusted_ident, untrusted_text
+lazy from rebrew.utils import TerminalTable, byte_size, counted, untrusted_ident, untrusted_text
 lazy from rebrew.workspace.names import is_placeholder_name
 
 _AR_MAGIC = b"!<arch>\n"
@@ -955,9 +955,8 @@ def main(
         return
 
     console.print(
-        f"\n[bold]match-lib[/bold] ({cfg.module}): "
-        f"{len(matches)} matched ({exact_count} EXACT, {reloc_count} RELOC, "
-        f"{total_bytes} bytes)"
+        f"{counted(len(matches), 'function')} of {cfg.module} matched, {byte_size(total_bytes)}: "
+        f"{exact_count} EXACT, {reloc_count} RELOC"
     )
     if grid_results:
         console.print(f"Winning cflags: {winning_cflags}")
@@ -968,11 +967,9 @@ def main(
             )
     if apply and not dry_run:
         console.print(
-            f"Applied {applied} LIBRARY entries to rebrew-functions.toml "
-            f"(skipped {skipped_existing} existing)."
+            f"Recorded {counted(applied, 'LIBRARY entry')} in rebrew-functions.toml"
+            + (f", {skipped_existing} were there already" if skipped_existing else "")
         )
-    elif matches:
-        console.print("[dim]Dry-run: pass --apply to record LIBRARY entries.[/dim]")
 
     if matches:
         table = TerminalTable()
@@ -993,9 +990,9 @@ def main(
             )
         console.print(table)
         if len(matches) > 100:
-            console.print(
-                f"[dim]... and {len(matches) - 100} more (use --json for full list).[/dim]"
-            )
+            console.print(f"{len(matches) - 100:,} more rows. --json prints all.")
+        if not apply or dry_run:
+            console.print("Dry run. --apply records these as LIBRARY entries.")
 
 
 def main_entry() -> None:

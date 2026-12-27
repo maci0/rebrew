@@ -399,7 +399,7 @@ def main(
             f"common {payload['common_sites']}, missing {len(missing)}, extra {len(extra)}"
         )
         if payload["link_map"] is None:
-            console.print("[yellow]no link map beside the build: symbol columns are '?'[/yellow]")
+            console.print("no link map beside the build: symbol columns are '?'")
         _print_sites("missing", missing, limit)
         _print_sites("extra", extra, limit)
         if pair_range is not None:

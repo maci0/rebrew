@@ -509,14 +509,14 @@ def catalog_markdown() -> str:
     for category in ("register", "encoding", "equivalent", "structural", "reloc"):
         suggestion = _VERDICT_SUGGESTIONS.get(category, "")
         ops = mutation_suggestions(category)
-        ops_text = ", ".join(f"`{op}`" for op in ops) if ops else "— (no mutation helps)"
+        ops_text = ", ".join(f"`{op}`" for op in ops) if ops else "none helps"
         rows.append(f"| `{category}` | {suggestion} | {ops_text} |")
     rows.append(
         "| `effective` | Same instructions, different registers (not "
-        "byte-identical) — `rebrew prove` for PROVEN, or register-nudging C "
+        "byte-identical): `rebrew prove` for PROVEN, or register-nudging C "
         "tweaks | " + ", ".join(f"`{op}`" for op in mutation_suggestions("register")) + " |"
     )
-    rows.append("| `match` | Bytes are identical — nothing to fix | — |")
+    rows.append("| `match` | Bytes are identical | none |")
     return (
         "# diagnose near symptom index\n\n"
         "Generated from the verdict registry (`rebrew diagnose near --catalog`). "

@@ -1267,7 +1267,7 @@ def main(
         return
 
     if not results:
-        console.print("[yellow]No similar functions found.[/yellow]")
+        console.print("No similar functions found.")
         return
 
     table = TerminalTable(title=f"Functions similar to {untrusted_ident(va)}")
@@ -1299,7 +1299,7 @@ def _print_submatch(report: dict[str, Any]) -> None:
         f"min run {report['min_run']}\n"
     )
     if not runs:
-        console.print("[yellow]No common run at or above the minimum length.[/yellow]")
+        console.print("No common run at or above the minimum length.")
         return
     table = TerminalTable()
     table.add_column("Left")
@@ -1322,11 +1322,9 @@ def _print_clusters(report: dict[str, Any]) -> None:
         f"in {counted(report['duplicate_groups'], 'group')}, min size {report['min_size']})\n"
     )
     if report["skipped"]:
-        console.print(
-            f"[yellow]{counted(report['skipped'], 'function')} beyond the scan limit[/yellow]"
-        )
+        console.print(f"{counted(report['skipped'], 'function')} beyond the scan limit")
     if not report["clusters"]:
-        console.print("[yellow]No duplicate groups found.[/yellow]")
+        console.print("No duplicate groups found.")
         return
     table = TerminalTable()
     table.add_column("Group", justify="right")

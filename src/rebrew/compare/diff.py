@@ -616,8 +616,8 @@ def run_diff(
                     console.print(f"  - {b}")
             if missing_tail:
                 console.print(
-                    f"\n[yellow]{counted(missing_tail['count'], 'target instruction')} not yet "
-                    f"decompiled[/yellow]; the C covers {len(obj_bytes)}/{len(p.target_bytes)} "
+                    f"\n{counted(missing_tail['count'], 'target instruction')} not yet "
+                    f"decompiled; the C covers {len(obj_bytes)}/{len(p.target_bytes)} "
                     f"bytes; first missing: [bold]{missing_tail['first']}[/bold]"
                 )
             print_structural_similarity(sim)

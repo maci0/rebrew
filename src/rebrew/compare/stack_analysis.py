@@ -291,8 +291,7 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
             f"0x{compiled['frame_size']:x}"
         )
         hints.append(
-            "local layout differs: /O1 vs /O2, a missing/extra local, or a "
-            "/Gs stack probe; compare the [ebp±N] slots below"
+            "local layout differs: /O1 vs /O2, a missing/extra local, or a /Gs stack probe"
         )
     if target["frame_pointer"] != compiled["frame_pointer"]:
         t_side = "ebp frame" if target["frame_pointer"] else "esp-based (/Oy)"

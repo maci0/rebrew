@@ -344,7 +344,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         else:
             console.print("[dim]No NEAR_MATCHING/SIZE_MISMATCH functions found to diagnose.[/dim]")
             for skip in skipped_files:
-                console.print(f"[yellow]  skipped: {untrusted_ident(skip)}[/yellow]")
+                console.print(f"[yellow]  skipped:[/yellow] {untrusted_ident(skip)}")
         return
 
     if not json_output:
@@ -610,15 +610,15 @@ def main(
         json_print(result)
         return
 
-    table = TerminalTable(title=f"Delta classification for 0x{va_int:08x}")
+    table = TerminalTable(title=f"Differences at 0x{va_int:08x}")
     table.add_column("Category", style="bold")
     table.add_column("Bytes", justify="right")
     table.add_column("Share", justify="right")
     for cat, data in result["categories"].items():
         if data["bytes"]:
-            table.add_row(cat, str(data["bytes"]), f"{data['percent']:.1f}")
+            table.add_row(cat, str(data["bytes"]), f"{data['percent']:.1f}%")
     console.print(table)
-    console.print(f"[bold]{result['verdict']}[/bold]")
+    console.print(f"\n[bold]{result['verdict']}[/bold]")
     console.print(untrusted_ident(result["suggestion"]))
     _print_first_mismatch(console, result.get("first_mismatch"))
     if explain_defs:

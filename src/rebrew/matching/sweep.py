@@ -41,11 +41,13 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
     floor_pct,
     floor_places,
     read_compile_source,
     safe_shlex_split,
     try_parse_int,
+    untrusted_ident,
 )
 
 if TYPE_CHECKING:
@@ -80,19 +82,27 @@ def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -
 
 def print_structural_similarity(sim: Any) -> None:
     """Print a :class:`StructuralSimilarity` result to the console."""
-    verdict = "flag sweep MAY help" if sim.flag_sensitive else "flags unlikely to help"
+    verdict = "other flags may help" if sim.flag_sensitive else "other flags are unlikely to help"
     console.print(f"\nStructural similarity ({verdict}):")
+    kinds = [
+        f"{count:,} {kind}"
+        for count, kind in (
+            (sim.exact, "exact"),
+            (sim.reloc_only, "relocation"),
+            (sim.register_only, "register"),
+            (sim.structural, "structural"),
+        )
+        if count
+    ]
     console.print(
-        f"  Instructions: {sim.exact} exact, {sim.reloc_only} reloc, "
-        f"{sim.register_only} register, {sim.structural} structural "
-        f"(of {sim.total_insns} total)"
+        f"  {counted(sim.total_insns, 'instruction')}" + (f": {', '.join(kinds)}" if kinds else "")
     )
     # Floored to a tenth of a percent, like every progress figure: the
     # ``:.1%`` format rounds to nearest, so a stored 0.9999 read "100.0%"
     # for sequences that are not identical.
     console.print(
-        f"  Mnemonic match: {floor_pct(sim.mnemonic_match_ratio, 1.0):.1f}%  |  "
-        f"Structural ratio: {floor_pct(sim.structural_ratio, 1.0):.1f}%"
+        f"  Same mnemonics: {floor_pct(sim.mnemonic_match_ratio, 1.0):.1f}%, "
+        f"structural difference: {floor_pct(sim.structural_ratio, 1.0):.1f}%"
     )
 
 
@@ -263,9 +273,9 @@ def resolve_build_params(
         eval_errs, eval_warns = anno.validate(min_va=min_valid_va_for(cfg))
         if not json_output:
             for e in eval_errs:
-                console.print(f"[bold red]LINT ERROR:[/bold red] {e}")
+                console.print(f"[red]error:[/red] {e}")
             for w in eval_warns:
-                console.print(f"[bold yellow]LINT WARNING:[/bold yellow] {w}")
+                console.print(f"[yellow]warning:[/yellow] {w}")
         if eval_errs and not ignore_lint:
             detail = "; ".join(eval_errs[:3])
             if len(eval_errs) > 3:
@@ -618,10 +628,15 @@ def run_single_flag_sweep(
             }
         json_print(payload)
     else:
+        table = TerminalTable()
+        table.add_column("Score", justify="right")
+        table.add_column("Flags")
         for score, flags_str in results[:10]:
             # Floor like JSON: nearest would print an inexact 0.09997 as 0.10.
             score_text = f"{floor_places(score, 2):.2f}" if math.isfinite(score) else "n/a"
-            console.print(f"{score_text}: {flags_str}")
+            table.add_row(score_text, untrusted_ident(flags_str) or "(none)")
+        if results:
+            console.print(table)
         if sim_res is not None:
             print_structural_similarity(sim_res)
 
@@ -965,11 +980,19 @@ def run_single_toolchain_sweep(
     table.add_column("Score", justify="right")
     table.add_column("Bytes", justify="right")
     table.add_column("Status")
+    silent = [profile for _score, _matched, _count, total, profile in results if not total]
     for score_val, matched, count, total, profile in results:
+        if not total:
+            continue
         tag = "[green]EXACT[/green]" if matched and count == total else ""
         score_text = f"{floor_places(score_val, 2):.2f}" if math.isfinite(score_val) else "n/a"
         table.add_row(profile, score_text, f"{count}/{total}", tag)
     console.print(table)
+    if silent:
+        console.print(
+            f"\nNo object from {counted(len(silent), 'profile')} (not installed, or the source "
+            f"does not compile there): {', '.join(silent)}"
+        )
     if not_installed:
         console.print(
             "Not installed on the recompile service, left out: " + ", ".join(not_installed)

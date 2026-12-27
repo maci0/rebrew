@@ -385,7 +385,7 @@ class TestRunDiff:
         )
         run_diff(False, False, False, False, False, _params(target_bytes=b"\x90" * 8))
 
-        assert "Target (8 B) vs Candidate (100 B)" in capsys.readouterr().err
+        assert "Target 8 B, candidate 100 B" in capsys.readouterr().err
 
     def test_build_failure_exits_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -760,9 +760,9 @@ class TestRunDiff:
             _call_run_diff(monkeypatch, summary=summary)
         assert exc.value.exit_code == EXIT_MISMATCH
         # The exit must come from the structural count, not an early error:
-        # the human summary line naming 2 structural diffs is printed first.
+        # the human summary line naming 2 structural differences is printed first.
         captured = capsys.readouterr()
-        assert "2 structural diffs" in captured.out + captured.err
+        assert "2 structural differences" in captured.out + captured.err
 
     def test_clean_diff_no_exit(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

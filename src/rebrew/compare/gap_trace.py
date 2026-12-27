@@ -623,31 +623,37 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"  reference {len(ref_seq)} insns, ours {len(obj_seq)} "
-        "(COUNTS INCLUDE TRAILING ALIGNMENT FILL -- do not use them for length);"
+        f"Instructions: {len(ref_seq)} in the target, {len(obj_seq)} built "
+        "(both include trailing alignment fill)"
     )
-    console.print(f"  real code ends:  reference {_real_end(ref_seq)}, ours {_real_end(obj_seq)}")
+    console.print(f"Code ends at: {_real_end(ref_seq)} in the target, {_real_end(obj_seq)} built")
     if fault is None:
-        console.print("  fault: none (instruction streams agree)")
+        console.print("The instructions agree.")
     else:
         ref_side = fault["reference"]
         obj_side = fault["object"]
         ref_text = "absent" if ref_side is None else f"{ref_side['mnemonic']} {ref_side['op_str']}"
         obj_text = "absent" if obj_side is None else f"{obj_side['mnemonic']} {obj_side['op_str']}"
         console.print(
-            f"  fault at refoff {fault['ref_off']}: reference `{ref_text}`, ours `{obj_text}`"
+            f"First difference at target offset {fault['ref_off']}: "
+            f"target `{ref_text}`, built `{obj_text}`"
         )
     for ev in events:
         if ev["type"] == "gap":
             console.print(
-                f"  gap {ev['gap']:+3d}  from refoff {ev['ref_off']:#06x}  "
-                f"(ouroff {ev['obj_off']:#06x})   {ev['mnemonic']} {ev['op_str']}"
+                f"  gap {ev['gap']:+3d}  from target {ev['ref_off']:#06x}, built "
+                f"{ev['obj_off']:#06x}   {ev['mnemonic']} {ev['op_str']}"
             )
         else:
             console.print(
-                f"    -- {ev['type']:7s} ref{ev['ref_range']} at {ev['ref_off']}  "
-                f"built{ev['obj_range']} at {ev['obj_off']}"
+                f"  {ev['type']:7s} target {ev['ref_range']} at {_offset(ev['ref_off'])}, "
+                f"built {ev['obj_range']} at {_offset(ev['obj_off'])}"
             )
+
+
+def _offset(value: object) -> object:
+    """An instruction offset, or ``end`` past the last instruction."""
+    return "end" if value is None else value
 
 
 def main_entry() -> None:

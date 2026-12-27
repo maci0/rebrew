@@ -3713,10 +3713,11 @@ def print_diff_summary(
     exact_count = s.get("exact", 0)
     invalid_reloc_count = s.get("invalid", 0)
     write(
-        f"\nTarget ({byte_size(summary.get('target_size', '?'))}) vs Candidate ({byte_size(summary.get('candidate_size', '?'))})"
+        f"Target {byte_size(summary.get('target_size', '?'))}, "
+        f"candidate {byte_size(summary.get('candidate_size', '?'))}"
     )
     if mismatches_only:
-        write("Showing ** and XX lines only (structural and invalid-relocation mismatches)")
+        write("Only ** and XX rows: structural differences and invalid relocations")
     table = TerminalTable()
     for label in (
         "Target bytes",
@@ -3726,11 +3727,20 @@ def print_diff_summary(
         "Candidate disassembly",
     ):
         table.add_column(label, no_wrap=True)
+    legend = {
+        "==": "exact match",
+        "~~": "relocation difference (acceptable)",
+        "XX": "invalid relocation",
+        "RR": "register encoding difference",
+        "**": "structural difference",
+    }
+    seen: set[str] = set()
     for row in summary.get("instructions") or []:
         match = row.get("match")
-        match_char = match if match in ("==", "~~", "XX", "RR", "**") else "  "
+        match_char = match if match in legend else "  "
         if mismatches_only and match_char not in ("**", "XX"):
             continue
+        seen.add(match_char)
         t = row.get("target") or {}
         c = row.get("candidate") or {}
         table.add_row(
@@ -3746,18 +3756,19 @@ def print_diff_summary(
     terminal.print(table)
     for line in buffer.getvalue().splitlines():
         write(line.rstrip())
+    write("")
     if not mismatches_only:
-        write("== : exact match")
-        write("~~ : relocation difference (acceptable)")
-        if register_aware:
-            write("RR : register encoding difference")
-        write("** : structural difference")
-    write(
-        f"Summary: {counted(mismatch_count, 'structural diff')}, "
-        f"{counted(reg_count, 'register diff')}, "
-        f"{counted(reloc_count, 'reloc diff')}, {counted(invalid_reloc_count, 'invalid reloc')}, "
-        f"{counted(exact_count, 'exact match')}"
+        for mark, meaning in legend.items():
+            if mark in seen or (mark == "RR" and register_aware):
+                write(f"{mark}  {meaning}")
+    counts = (
+        (exact_count, "exact match"),
+        (reloc_count, "relocation difference"),
+        (reg_count, "register difference"),
+        (mismatch_count, "structural difference"),
+        (invalid_reloc_count, "invalid relocation"),
     )
+    write(", ".join(counted(count, noun) for count, noun in counts if count) or "No instructions")
 
 
 def structural_similarity(

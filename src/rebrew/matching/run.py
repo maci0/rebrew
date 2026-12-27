@@ -59,6 +59,7 @@ lazy from rebrew.matching.sweep import (
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.storage import metadata_write_lock
 lazy from rebrew.utils import (
+    TerminalTable,
     atomic_write_text,
     byte_size,
     counted,
@@ -438,7 +439,7 @@ def run_single_ga(
         score_text = f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
         console.print(f"\nDone. Best score: {score_text}")
         if best_score < EXACT_SCORE_THRESHOLD:
-            console.print("[bold green]EXACT MATCH[/]")
+            console.print("[bold green]EXACT[/]")
 
     if best_score < EXACT_SCORE_THRESHOLD:
         _save_solution(
@@ -456,17 +457,14 @@ def run_single_ga(
         # Documented exit-code contract: 0 = match, 1 = no match, 2 = build
         # or config error.
         console.print(
-            "\n[yellow]No match found.[/yellow] If the delta is register/structural "
-            "class, `rebrew prove` can often establish semantic equivalence "
-            "(smygb: 7/7 NEAR_MATCHING promoted); or run "
-            "`rebrew diagnose near --fix-blocker` to classify + document."
+            "\nNo match found. For a register or structural difference, 'rebrew prove' can "
+            "establish semantic equivalence. 'rebrew diagnose near --fix-blocker' records "
+            "the kind of difference."
         )
         if ceiling_blocker:
             console.print(
-                "[dim]Documented GA ceiling: further GA runs on this function "
-                "will be skipped; `rebrew prove` is the sanctioned next step "
-                "(for an encoding delta, `rebrew match toolchains` "
-                "as well).[/dim]"
+                "GA ceiling recorded: later GA runs skip this function. Next is "
+                "'rebrew prove', and for an encoding difference 'rebrew match toolchains'."
             )
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -1126,12 +1124,15 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         return
     from rebrew.present import ratio_bar
 
-    console.print(f"[bold]GA run history[/bold] ({untrusted_ident(target or 'all targets')}):")
+    scope = untrusted_ident(target or "all targets")
+    if not total:
+        console.print(f"No GA runs recorded for {scope}.")
+        return
     console.print(
-        f"  Total runs: {total}   Matched: {matched} ({summary['matched_pct']:.1f}% of runs)"
+        f"[bold]{scope}[/bold]  {counted(total, 'GA run')}, {matched:,} matched "
+        f"({summary['matched_pct']:.1f}%)"
     )
-    if total:
-        console.print(ratio_bar(matched, total, verified=True))
+    console.print(ratio_bar(matched, total, verified=True))
     if scored_count:
         avg_score = summary["avg_score"]
         best = summary["best_score"]
@@ -1307,23 +1308,32 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        console.print(f"\nFound {counted(len(stubs), f'{mode_label} function')} to process:\n")
+        table = TerminalTable(title=counted(len(stubs), f"{mode_label} function"))
+        table.add_column("#", style="dim", justify="right", no_wrap=True)
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Symbol")
+        table.add_column("Size", justify="right", no_wrap=True)
+        table.add_column("Delta", justify="right", no_wrap=True)
+        table.add_column("CFLAGS")
+        table.add_column("Source", style="dim")
         for i, stub in enumerate(stubs, 1):
-            delta_str = f"  Δ{byte_size(stub.delta)}" if stub.delta != NO_DELTA else ""
-            display = rel_display_path(stub.filepath, reversed_dir)
-            console.print(
-                f"  {i:3d}. {untrusted_ident(display):45s}  {byte_size(stub.size):>7}  "
-                f"{stub.va}  {untrusted_ident(stub.symbol):30s}  "
-                f"[dim]{untrusted_ident(stub.cflags)}{delta_str}[/]"
+            table.add_row(
+                str(i),
+                untrusted_ident(stub.va),
+                untrusted_ident(stub.symbol),
+                byte_size(stub.size),
+                byte_size(stub.delta) if stub.delta != NO_DELTA else "-",
+                untrusted_ident(stub.cflags) or "-",
+                untrusted_ident(rel_display_path(stub.filepath, reversed_dir)),
             )
-        console.print()
+        console.print(table)
 
     if dry_run:
         if json_output:
             items = [_stub_row(stub, cflags=stub.cflags) for stub in stubs]
             json_print({"mode": mode_label, "dry_run": True, "count": len(stubs), "items": items})
         else:
-            console.print("Dry run, exiting.")
+            console.print("\nDry run: nothing was compiled.")
         return 0, 0
 
     if not stubs:
@@ -1375,17 +1385,10 @@ def run_all(
     batch_catalog: list[dict[str, int]] = []
     batch_iat: list[frozenset[int]] = []
 
-    # Print the run header for every stub up front (deterministic order).
-    for i, stub in enumerate(stubs, 1):
-        display = rel_display_path(stub.filepath, reversed_dir)
-        if not json_output:
-            console.print(f"\n[bold]{'=' * 60}[/]")
-            console.print(
-                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)}) "
-                f"symbol={untrusted_ident(stub.symbol)}"
-            )
-            console.print(f"[bold]{'=' * 60}[/]")
-        else:
+    # With --json the list above is not printed: name the stubs on stderr.
+    if json_output:
+        for i, stub in enumerate(stubs, 1):
+            display = rel_display_path(stub.filepath, reversed_dir)
             console.print(
                 f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
             )
@@ -1750,11 +1753,13 @@ def run_all(
         if matched:
             matched_count += 1
             if not json_output:
-                console.print(f"  [bold green]MATCHED[/] ({matched_count} total matches)")
+                console.print(f"  [bold green]MATCHED[/]  {untrusted_ident(stub.symbol)}")
         else:
             failed_count += 1
             if not json_output:
-                console.print(f"  [red]No match.[/] {untrusted_ident(output_summary)}")
+                console.print(
+                    f"  No match  {untrusted_ident(stub.symbol)}: {untrusted_ident(output_summary)}"
+                )
 
         ga_results.append(result_entry)
 
@@ -1770,11 +1775,10 @@ def run_all(
             }
         )
     else:
-        console.print(f"\n[bold]{'=' * 60}[/]")
         console.print(
-            f"Results: [green]{matched_count} matched[/], [red]{failed_count} failed[/], {len(stubs)} total"
+            f"\n{matched_count:,} of {counted(len(stubs), 'function')} matched, "
+            f"{failed_count:,} without a match"
         )
-        console.print(f"[bold]{'=' * 60}[/]")
 
     # Flush any solutions whose incremental per-stub save failed, in stub
     # order: mirrors the batch flag-sweep path.
@@ -1847,7 +1851,7 @@ def _run_batch_flag_sweep(
     # one final retry.
     solved_entries: list[SolutionEntry] = []
     console.print(
-        f"\n[bold]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers[/bold]"
+        f"[bold]{mode_label} flag sweep[/bold]: {counted(len(stubs), 'NEAR_MATCHING function')}, {counted(jobs, 'worker')}"
     )
     improved_count = 0
     exact_count = 0
@@ -1856,13 +1860,11 @@ def _run_batch_flag_sweep(
     for i, stub in enumerate(stubs, 1):
         display = rel_display_path(stub.filepath, reversed_dir)
         if not json_output:
-            console.print(f"\n[bold]{'=' * 60}[/]")
             console.print(
-                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)}) "
-                f"symbol={untrusted_ident(stub.symbol)}"
+                f"\n\\[{i}/{len(stubs)}] [bold]{untrusted_ident(display)}[/bold]  "
+                f"{byte_size(stub.size)}  {untrusted_ident(stub.symbol)}"
             )
-            console.print(f"  Current flags: [dim]{untrusted_ident(stub.cflags)}[/]")
-            console.print(f"[bold]{'=' * 60}[/]")
+            console.print(f"  Current flags: {untrusted_ident(stub.cflags) or 'none'}")
         else:
             console.print(
                 f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
@@ -2072,16 +2074,16 @@ def _run_batch_flag_sweep(
             else:
                 top_n = min(5, len(all_results))
                 for score, flags_str in all_results[:top_n]:
-                    marker = " ← [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
+                    marker = "  [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
                     console.print(
-                        f"  {floor_places(score, 2):8.2f}: [dim]{untrusted_ident(flags_str)}[/]{marker}"
+                        f"  {floor_places(score, 2):8.2f}: [dim]{untrusted_ident(flags_str) or '(none)'}[/]{marker}"
                     )
                 if is_exact:
                     console.print(
-                        f"  [bold green]EXACT MATCH[/] with flags: {untrusted_ident(best_flags)}"
+                        f"  [bold green]EXACT[/] with flags: {untrusted_ident(best_flags)}"
                     )
                     if cflags_updated:
-                        console.print(f"  [bold]Updated CFLAGS → {untrusted_ident(best_flags)}[/]")
+                        console.print(f"  [bold]Updated CFLAGS: {untrusted_ident(best_flags)}[/]")
                     elif confirmed:
                         console.print("  [dim](flags unchanged: already exact)[/dim]")
                     else:
@@ -2117,11 +2119,9 @@ def _run_batch_flag_sweep(
             }
         )
     else:
-        console.print(f"\n[bold]{'=' * 60}[/]")
         console.print(
-            f"Flag sweep results: {exact_count} exact, "
-            f"{improved_count} compilable, {len(stubs)} total (tier={tier})"
+            f"\n{exact_count:,} of {counted(len(stubs), 'function')} exact, "
+            f"{improved_count:,} compiled, tier {tier}"
         )
-        console.print(f"[bold]{'=' * 60}[/]")
 
     return exact_count, len(stubs) - exact_count

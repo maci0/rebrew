@@ -917,7 +917,7 @@ class BinaryMatchingGA:
         # stderr with pop_size × generations × stubs lines.
         def _log(line: str) -> None:
             if self.verbose:
-                console.print(line)
+                console.print(line, markup=False)
 
         # Warm path: a source hash already scored in-process (same stub and
         # flags → same bytes and score) skips re-disassembly and re-scoring,
@@ -968,7 +968,7 @@ class BinaryMatchingGA:
         target_len = len(self.target_bytes)
         if target_len > 0 and len(obj_bytes) * 2 < target_len:
             _log(
-                f"[{src_hash[:8]}] Too small: {byte_size(len(obj_bytes))} < 50% of target {byte_size(target_len)}"
+                f"[{src_hash[:8]}] {byte_size(len(obj_bytes))}, less than half of the target ({byte_size(target_len)})"
             )
             return 5000000.0
 
@@ -977,7 +977,7 @@ class BinaryMatchingGA:
         excess = max(0, len(obj_bytes) - target_len)
         if excess > 0:
             _log(
-                f"[{src_hash[:8]}] Candidate {byte_size(len(obj_bytes))} > target {byte_size(target_len)} (+{byte_size(excess)} excess)"
+                f"[{src_hash[:8]}] {byte_size(excess)} longer than the target ({byte_size(target_len)})"
             )
         score_bytes = obj_bytes[:target_len]
         offsets: dict[int, str] | list[int] | None = snapshot_reloc_offsets
@@ -1042,10 +1042,9 @@ class BinaryMatchingGA:
                 # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
         _log(
-            f"[{src_hash[:8]}] SUCCESS. Score={floor_places(total, 2):.2f} "
-            f"(len_bytes={len(obj_bytes)}, excess={excess})"
+            f"[{src_hash[:8]}] score {floor_places(total, 2):.2f}, {byte_size(len(obj_bytes))}"
             if math.isfinite(total) and abs(total) < 1e15
-            else f"[{src_hash[:8]}] SUCCESS. Score=n/a (len_bytes={len(obj_bytes)}, excess={excess})"
+            else f"[{src_hash[:8]}] score n/a, {byte_size(len(obj_bytes))}"
         )
 
         return total
@@ -1530,8 +1529,9 @@ class BinaryMatchingGA:
                             else "n/a"
                         )
                         console.print(
-                            f"gen={gen:03d} best={best_text} "
-                            f"div={floor_places(diversity, 2):.2f} stag={self.stagnant_gens}"
+                            f"Generation {gen}: best score {best_text}, "
+                            f"diversity {floor_places(diversity, 2):.2f}, "
+                            f"{self.stagnant_gens} without progress"
                         )
 
                     if (

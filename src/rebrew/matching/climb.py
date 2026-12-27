@@ -687,7 +687,9 @@ def main(
             include_cache_scope(),
         ):
             if backup_path is not None:
-                console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
+                console.print(
+                    f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]", soft_wrap=True
+                )
             baseline, baseline_obj = scorer(
                 cfg, score_path, sym, target_bytes, cflags_str, name_to_va, va_int, toolchain_name
             )
@@ -696,7 +698,7 @@ def main(
                     "baseline does not compile -- fix the function first", json_mode=json_output
                 )
             size_budget = abs(baseline_obj - len(target_bytes))
-            console.print(f"baseline {untrusted_ident(sym)}: {_shown(baseline):.0f} {metric}")
+            console.print(f"Baseline: {_shown(baseline):.0f} {metric}")
             lines, best, moves = _climb(
                 lines, chunks, score_fn, passes, sym, on_move=report, baseline_score=baseline
             )
@@ -738,14 +740,12 @@ def main(
     if json_output:
         json_print(payload)
         return
-    console.print(
-        f"{untrusted_ident(sym)}: {_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric} "
-        f"({counted(len(moves), 'move')}{', dry run' if dry_run else ''})"
-    )
-    for move in moves:
-        console.print(
-            f"  pass {move['pass']} statement {move['index']}: {_shown(move['after']):.0f} {metric}"
-        )
+    if moves:
+        change = f"{_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric}"
+        change += f" after {counted(len(moves), 'move')}"
+    else:
+        change = f"{_shown(baseline):.0f} {metric}, no move improves it"
+    console.print(f"{untrusted_ident(sym)}: {change}{' (dry run)' if dry_run else ''}")
 
 
 def main_entry() -> None:

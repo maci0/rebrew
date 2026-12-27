@@ -157,9 +157,9 @@ and the [scope rules for long sweeps](references/flag-sweep.md#safety).
 `rebrew diff` outputs a structural similarity breakdown:
 
 ```
-Structural similarity (flags unlikely to help):
-  Instructions: 12 exact, 3 reloc, 2 register, 1 structural (of 18 total)
-  Mnemonic match: 94.4%  |  Structural ratio: 5.6%
+Structural similarity (other flags are unlikely to help):
+  18 instructions: 12 exact, 3 relocation, 2 register, 1 structural
+  Same mnemonics: 94.4%, structural difference: 5.6%
 ```
 
 With `--json`, the output includes a `structural_similarity` object:

@@ -61,7 +61,7 @@ app = typer.Typer(
 def _emit_text(windows: list[DriftWindow], derived: list[DerivedRegion]) -> None:
     if not windows:
         console.print(
-            "[yellow]no aligned branch pairs with differing targets[/yellow]; "
+            "no aligned branch pairs with differing targets; "
             "every same-sized branch agrees on its target, so this function has "
             "no drift this method can measure."
         )

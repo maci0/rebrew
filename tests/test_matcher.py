@@ -468,7 +468,7 @@ class TestDiffFunctionsEdges:
         diff_functions(b"\x55\xc3", b"\x55\xc3")
         out = capsys.readouterr().out
         assert "Target" in out
-        assert "== : exact match" in out
+        assert "==  exact match" in out
         assert "2 exact matches" in out
 
     def test_mismatches_only_filters(self, capsys) -> None:
@@ -476,7 +476,7 @@ class TestDiffFunctionsEdges:
 
         diff_functions(b"\x55\xc3", b"\x90\xc3", mismatches_only=True)
         out = capsys.readouterr().out
-        assert "** and XX lines only" in out
+        assert "Only ** and XX rows" in out
 
 
 class TestDockerPathForwardsExtraIncludes:

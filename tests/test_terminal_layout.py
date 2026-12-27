@@ -201,7 +201,7 @@ class TestReports:
             width=width,
             write=lines.append,
         )
-        table = "\n".join(lines[1 : lines.index("== : exact match")])
+        table = "\n".join(lines[1 : lines.index("")])
         assert all(cell_len(line) <= width for line in table.splitlines())
         for value in ("83ec10", "83ec20", "sub esp, 0x10", "sub esp, 0x20", "**"):
             assert value in table

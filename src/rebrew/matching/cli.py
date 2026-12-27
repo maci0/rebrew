@@ -360,8 +360,8 @@ def execute_search(
             # failure, not a mismatch count.
             try:
                 target_cfg = load_config(cfg.root, target=name) if len(names) > 1 else cfg
-                if not json_output:
-                    console.print(f"\n[bold]=== Target {untrusted_ident(name)} ===[/bold]")
+                if not json_output and len(names) > 1:
+                    console.print(f"\n[bold]Target {untrusted_ident(name)}[/bold]")
                 # Per-target detail stays on stderr (console); stdout gets one
                 # aggregate JSON document when --json is active.
                 matched, failed = run_all_batch(

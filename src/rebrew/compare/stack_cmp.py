@@ -89,24 +89,20 @@ def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> 
         console.print(
             f"[bold]Stack frame 0x{params.va_int:08x}[/bold] ({untrusted_ident(params.symbol or '?')})"
         )
-        console.print(
-            f"  target:   frame 0x{target_frame['frame_size']:x} · "
-            f"{'ebp' if target_frame['frame_pointer'] else 'esp(/Oy)'} · "
-            f"ret {target_frame['ret_popping']}"
-        )
-        console.print(
-            f"  compiled: frame 0x{compiled_frame['frame_size']:x} · "
-            f"{'ebp' if compiled_frame['frame_pointer'] else 'esp(/Oy)'} · "
-            f"ret {compiled_frame['ret_popping']}"
-        )
+        for label, frame in (("target:  ", target_frame), ("compiled:", compiled_frame)):
+            console.print(
+                f"  {label} 0x{frame['frame_size']:x} bytes, "
+                f"{'ebp frame' if frame['frame_pointer'] else 'esp-based (/Oy)'}, "
+                f"ret {frame['ret_popping']}"
+            )
         if comparison["diffs"]:
-            console.print("  [red]frame differs:[/red]")
+            console.print("  [red]The frames differ:[/red]")
             for d in comparison["diffs"]:
-                console.print(f"    - {d}")
+                console.print(f"    {d}", markup=False)
             for h in comparison["hints"]:
-                console.print(f"  [yellow]hint:[/yellow] {h}")
+                console.print(f"hint: {h}", markup=False)
         else:
-            console.print("  frames match")
+            console.print("  The frames match.")
 
     if not comparison["frame_match"]:
         raise typer.Exit(code=EXIT_MISMATCH)
