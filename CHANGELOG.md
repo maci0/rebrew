@@ -8,6 +8,7 @@
 - **Changed:** Report pages, the dashboard and the coverage figures follow the reader's color scheme. Print stays light.
 - **Changed:** `rebrew coverage progress-svg` draws the figures with the brand's cells: one cell per function at the largest pitch that fits, rows that end on the text edge, only the states that occur in the legend, each with its count, and `<0.1%` for a share that is small and present. RELOC and SIZE_MISMATCH cells are hollow and a PROVEN cell is two bars, so shape tells them from EXACT and from a compile error. Bars are neutral: green is a verdict.
 - **Breaking:** The status palette follows the Relumea brand. `rebrew.theme.LIGHT` and `TERMINAL` change values for `exact`, `library` and `thunk` and lose the role `size`: `SIZE_MISMATCH` uses `fail`. `rebrew.theme.DARK`, `CELL` and `CELL_DARK` are new, `status_style.status_mark_groups()` returns `light-dark()` values, and `status_style.THUNK_HEX` is gone.
+- **Docs:** The README shows the AD5M firmware as a result: 18,706 of 18,989 functions of its touchscreen application match (`maci0/ad5m-decomp` at `96be8fe9`, 2026-12-26). The logo keeps its proportions on a phone.
 
 ## [6.190.0] - 2026-12-25
 
