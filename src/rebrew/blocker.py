@@ -30,7 +30,7 @@ lazy from rebrew.cli import (
 )
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import min_valid_va_for
-lazy from rebrew.utils import try_parse_int, within_char_limit
+lazy from rebrew.utils import try_parse_int, when, within_char_limit
 
 #: Hex VA literal as a bare positional argument.
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -311,8 +311,8 @@ def blocker_show(
     else:
         console.print(f"[dim]No BLOCKER for {module} 0x{va_int:08x}[/dim]")
     if updated_by or updated_at:
-        stamp = " ".join(part for part in (updated_by, updated_at) if part)
-        console.print(f"  [dim]last write: {stamp}[/dim]")
+        stamp = " ".join(part for part in (when(updated_at), updated_by) if part)
+        console.print(f"  [dim]Last write: {stamp}[/dim]")
 
 
 def main_entry() -> None:

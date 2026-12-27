@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 from typing import TYPE_CHECKING, Any
 lazy import math
@@ -73,10 +74,21 @@ log = logging.getLogger(__name__)
 
 #: Most start-function and identify-library items the new-function lane emits.
 _NEW_FUNCTION_CAP = 50
+#: Longest blocker shown whole.
+_BLOCKER_TEXT = 120
 
 #: Sentinel: lane did not receive a shared target-binary parse, so load locally.
 #: Distinct from ``None`` (parse failed / missing binary), which must not reload.
 _BINARY_UNSET: Any = object()
+
+
+@functools.lru_cache(maxsize=4096)
+def _blocker_text(blocker: str) -> str:
+    """*blocker* whole, or cut at a word when it is longer than two lines of a terminal."""
+    if len(blocker) <= _BLOCKER_TEXT:
+        return blocker
+    head = truncate_text(blocker, _BLOCKER_TEXT)
+    return f"{head.rsplit(None, 1)[0].rstrip(' ,;:')}..."
 
 
 def _default_angr_available() -> bool:
@@ -258,12 +270,9 @@ def collect_active_functions(
     _calc_roi = calculate_roi
     _try_parse_int = try_parse_int
     _parse_bd = parse_byte_delta
-    _truncate = truncate_text
 
     int_str_cache: dict[str, int] = {}
     bd_cache: dict[str, int | None] = {}
-    trunc_cache: dict[tuple[str, int], str] = {}
-    trunc_cache_get = trunc_cache.get
     improve_desc_cache: dict[str, tuple[str, tuple[str, ...]]] = {}
 
     for va, info in existing.items():
@@ -422,14 +431,6 @@ def collect_active_functions(
                         is_non_target = True
                         break
             if is_non_target:
-                if len(blocker) <= 60:
-                    b_short = blocker
-                else:
-                    tk = (blocker, 60)
-                    b_short = trunc_cache_get(tk)
-                    if b_short is None:
-                        b_short = _truncate(blocker, 60)
-                        trunc_cache[tk] = b_short
                 obj = _obj_new(_todo_item)
                 obj.category = CAT_DOCUMENTED
                 obj.roi_score = -1.0  # never outranks actionable work
@@ -437,7 +438,8 @@ def collect_active_functions(
                 obj.name = name
                 obj.size = size
                 obj.filename = filename
-                obj.description = "Documented non-target: " + b_short
+                reason = _blocker_text(blocker)
+                obj.description = reason[:1].upper() + reason[1:]
                 obj.command = ""
                 obj.byte_delta = None
                 obj.difficulty = 0
@@ -584,15 +586,7 @@ def collect_active_functions(
                 # led here already ran, so this is improve-match work.
                 category = CAT_IMPROVE_MATCH
                 if blocker:
-                    if len(blocker) <= 50:
-                        b_short = blocker
-                    else:
-                        tk = (blocker, 50)
-                        b_short = trunc_cache_get(tk)
-                        if b_short is None:
-                            b_short = _truncate(blocker, 50)
-                            trunc_cache[tk] = b_short
-                    desc = "PROVEN, bytes still differ. Blocked: " + b_short
+                    desc = "PROVEN, bytes still differ. Blocked: " + _blocker_text(blocker)
                 else:
                     desc = "PROVEN, bytes still differ"
                 cmd = "rebrew diff " + va_hex
@@ -620,29 +614,13 @@ def collect_active_functions(
                 structural = bool(blocker) and "STRUCTURAL" in blocker
                 if structural:
                     category = CAT_IMPROVE_MATCH
-                    if len(blocker) <= 70:
-                        b_short = blocker
-                    else:
-                        tk = (blocker, 70)
-                        b_short = trunc_cache_get(tk)
-                        if b_short is None:
-                            b_short = _truncate(blocker, 70)
-                            trunc_cache[tk] = b_short
-                    desc = "Needs work. Blocked: " + b_short
+                    desc = "Needs work. Blocked: " + _blocker_text(blocker)
                     cmd = "rebrew diff " + va_hex
                 else:
                     category = CAT_FIX_DELTA
                     desc = f"{byte_size(calc_delta)} diff: try a flag sweep, GA, or padding adjustments"
                     if blocker:
-                        if len(blocker) <= 60:
-                            b_short = blocker
-                        else:
-                            tk = (blocker, 60)
-                            b_short = trunc_cache_get(tk)
-                            if b_short is None:
-                                b_short = _truncate(blocker, 60)
-                                trunc_cache[tk] = b_short
-                        desc += ". Blocked: " + b_short
+                        desc += ". Blocked: " + _blocker_text(blocker)
                     cmd = (
                         "rebrew diff " + va_hex
                         if calc_delta <= 4
@@ -656,15 +634,7 @@ def collect_active_functions(
                         if mut_tuple:
                             mutations = list(mut_tuple)
                     except KeyError:
-                        if len(blocker) <= 50:
-                            b_short = blocker
-                        else:
-                            tk = (blocker, 50)
-                            b_short = trunc_cache_get(tk)
-                            if b_short is None:
-                                b_short = _truncate(blocker, 50)
-                                trunc_cache[tk] = b_short
-                        desc = "Needs work. Blocked: " + b_short
+                        desc = "Needs work. Blocked: " + _blocker_text(blocker)
                         # rebrew diagnose near --fix-blocker writes the suggested GA operators
                         # after "— try: "; expose them as structured data (and a
                         # short terminal hint) so todo consumers can act without
@@ -1049,8 +1019,8 @@ def load_target_binary(cfg: ProjectConfig) -> Any | None:
     except (OSError, ValueError, RuntimeError) as exc:
         log.warning("cannot parse %s: %s", bin_path, exc, exc_info=True)
         console.print(
-            f"[yellow]WARNING: cannot parse {bin_path} ({exc}); "
-            "unmatchable detection is disabled[/yellow]"
+            f"[yellow]warning:[/yellow] cannot parse {bin_path} ({exc}); "
+            "unmatchable detection is disabled"
         )
         return None
 
@@ -1113,13 +1083,13 @@ def collect_new_functions(
                 lib_index = index_library(cached)
             except Exception as exc:  # any archive parse failure; the filter is advisory
                 console.print(
-                    f"[yellow]WARNING: cannot index {cached} ({exc}); "
-                    "library functions are not filtered from the list[/yellow]"
+                    f"[yellow]warning:[/yellow] cannot index {cached} ({exc}); "
+                    "library functions are not filtered from the list"
                 )
         elif cached is not None and cached.exists():
             console.print(
-                f"[yellow]WARNING: ignoring incomplete stock archive {cached}; "
-                "run `rebrew library match --stock-lib LIBCMT.LIB` to refresh it[/yellow]"
+                f"[yellow]warning:[/yellow] ignoring incomplete stock archive {cached}; "
+                "run `rebrew library match --stock-lib LIBCMT.LIB` to refresh it"
             )
 
     lib_probe_warned = False
@@ -1149,8 +1119,8 @@ def collect_new_functions(
             if not lib_probe_warned:
                 lib_probe_warned = True
                 console.print(
-                    f"[yellow]WARNING: cannot read {cfg.target_binary} at 0x{probe:08x} "
-                    f"({exc}); library functions may not be filtered[/yellow]"
+                    f"[yellow]warning:[/yellow] cannot read {cfg.target_binary} at 0x{probe:08x} "
+                    f"({exc}); library functions may not be filtered"
                 )
             return []
         return list(match_bytes_fn(lib_index, data))

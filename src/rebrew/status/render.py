@@ -81,7 +81,7 @@ def data_block(report: StatusReport) -> list[Any]:
         return []
     block: list[Any] = []
     if total > 0 and report.data_verified == 0 and report.data_drift == 0:
-        block.append(Text("No data bytes are verified yet.", style="yellow"))
+        block.append(Text("No data bytes are verified yet."))
         block.append(
             Text(
                 "A matching function says nothing about data. Run rebrew verify --data on a raw link.",
@@ -113,10 +113,10 @@ def data_block(report: StatusReport) -> list[Any]:
         block.append(Text("Stored verdicts. BSS and copied imports are left out.", style="dim"))
         if report.data_conflicting_verified_bytes:
             block.append(
-                Text(
-                    f"{byte_size(report.data_conflicting_verified_bytes)} are both VERIFIED and "
+                Text.assemble(
+                    ("warning:", "yellow"),
+                    f" {byte_size(report.data_conflicting_verified_bytes)} are both VERIFIED and "
                     "DRIFT or UNCHECKED in the metadata, and count as unverified.",
-                    style="yellow",
                 )
             )
     if total == 0:

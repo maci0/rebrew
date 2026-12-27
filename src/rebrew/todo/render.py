@@ -1,5 +1,6 @@
 """Terminal rendering helpers for ``rebrew todo``."""
 
+lazy from collections import Counter
 lazy from collections.abc import Callable
 lazy from typing import Any
 
@@ -49,6 +50,8 @@ CATEGORY_COLORS = {
 
 #: Printed by ``--stats`` even at zero; every other status only when it has functions.
 _MAIN_STATUSES = ("EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "STUB")
+#: A reason that this many rows share is printed once, under the list.
+_SHARED_REASON = 3
 _DEFAULT_CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
 
 
@@ -126,6 +129,18 @@ def render_stats_header(
     )
 
 
+def _row_ranges(rows: list[int]) -> str:
+    """Ascending row numbers as a reader writes them: ``Rows 1-8, 10-19``."""
+    spans: list[list[int]] = []
+    for row in rows:
+        if spans and row == spans[-1][1] + 1:
+            spans[-1][1] = row
+        else:
+            spans.append([row, row])
+    text = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+    return f"{'Row' if len(rows) == 1 else 'Rows'} {text}"
+
+
 def render_todo_list(
     display_items: list[TodoItem],
     all_items: list[TodoItem],
@@ -146,6 +161,12 @@ def render_todo_list(
     table.add_column("Delta", justify="right", no_wrap=True)
     table.add_column("What to do")
 
+    # One reason for most of the list is printed once, under it.
+    reasons = Counter(item.description for item in display_items)
+    shared, uses = reasons.most_common(1)[0] if reasons else ("", 0)
+    if uses < _SHARED_REASON:
+        shared = ""
+
     for i, item in enumerate(display_items, offset + 1):
         color = CATEGORY_COLORS.get(item.category, "none")
         table.add_row(
@@ -156,7 +177,7 @@ def render_todo_list(
             byte_size(item.impact_bytes) if item.impact_bytes else "-",
             f"{floor_pct(item.match_percent, 100):.1f}%" if item.match_percent is not None else "-",
             byte_size(item.byte_delta) if item.byte_delta is not None else "-",
-            untrusted_ident(item.description),
+            "" if item.description == shared else untrusted_ident(item.description),
         )
 
     per_category: dict[str, int] = {}
@@ -169,6 +190,9 @@ def render_todo_list(
 
     target_console.print()
     target_console.print(table)
+    if shared:
+        rows = [i for i, item in enumerate(display_items, offset + 1) if item.description == shared]
+        target_console.print(f"\n{_row_ranges(rows)}: {untrusted_ident(shared)}")
     skipped = f" after the first {offset:,}" if offset else ""
     target_console.print(
         f"\nShowing {len(display_items):,} of {counted(len(all_items), 'action')}{skipped}: {counts}."

@@ -502,7 +502,7 @@ def recommend_lint_errors(
     return [
         _rec(
             "lint-errors",
-            [f"{counted(len(codes), 'error')}: {sorted(set(codes))}"],
+            [f"{counted(len(codes), 'error')}: {', '.join(sorted(set(codes)))}"],
             f"rebrew lint {name}",
             files=[name],
         )
@@ -703,7 +703,7 @@ def recommend_missing_externs(
     return [
         _rec(
             "missing-externs",
-            [f"declared by {counted(len(callers), 'file')}: {sorted(callers)[:3]}"],
+            [f"declared by {counted(len(callers), 'file')}: {', '.join(sorted(callers)[:3])}"],
             f"rebrew skeleton <va> --name {callee}",
         )
         for callee, callers in sorted(by_callee.items())
