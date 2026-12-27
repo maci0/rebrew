@@ -14,7 +14,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew binary elf-cpp` | Extract C++ RTTI (`_ZTI*`), vtables (`_ZTV*`), Qt 4 `QMetaObject`, `STT_FILE` TUs, and DWARF structs from unstripped ELF binaries (`summary`, `tus`, `classes`, `qt-meta`, `dwarf`). |
 | `rebrew types recover` | Recover struct definitions from decompiler output (offset evidence to typedefs). |
 | `rebrew similarity binary` | Whole-binary structural similarity against another binary (versions, DLL+EXE). |
-| `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
+| `rebrew binary analyze` | Print a binary's sections, compiler, strings, imports, coverage and library functions. |
 | `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr; default kuna). |
 | `rebrew diagnose drift` | Localize where compiled bytes drift from reference, from branch targets. |
 | `rebrew binary switches` | Decode jump-table dispatches (case → handler VA). Try `--angr` when the native scan misses a table. |
@@ -51,7 +51,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew source inline-strings` | Inline string-literal globals from the reference binary: `s_<hint>_<0xADDR>` placeholders and `g_<hex>` externs bound to `storage_kind = "literal"` data rows; `--named` inlines a file's own `char s_x[] = "..."` pool. |
 | `rebrew source register` | Register optional ADDRESS anchors above C declarations in canonical stores (functions format 3; data format 2); `--dry-run` previews. Sources and headers are scanned. |
 | `rebrew recommend` | Deterministic advice lanes (TU layout, hygiene, next action); `--apply` fixes safe lanes. |
-| `rebrew source fix` | Make raw decompiler output compilable (DecBench-style fixup). |
+| `rebrew source fix` | Fix the parts of decompiler output that a C compiler rejects. |
 | `rebrew match solutions` | Query the GA solutions database (`.rebrew/ga_runs.jsonl` wins + run history). |
 | `rebrew library identify` | Batch identify library functions (FLIRT + imports + CRT) into `library_<module>.h`. |
 | `rebrew binary imports mark` | Record detected import stubs as library identifications. Preview with `--dry-run`; `--rebind-retired` replaces a retired source claim with its LIBRARY identity. |

@@ -194,11 +194,11 @@ CONSOLE_SERVICE = "console"
 class Panel:
     """Rich help panels that group commands in ``--help``."""
 
-    PROJECT_SETUP = "Project Setup"
+    PROJECT_SETUP = "Project setup"
     DEVELOPMENT = "Development"
     ANALYSIS = "Analysis"
     MATCHING = "Matching"
-    EXPORT_SYNC = "Export & Sync"
+    EXPORT_SYNC = "Export and sync"
     PLUGINS = "Plugins"
 
     ALL: tuple[str, ...] = (

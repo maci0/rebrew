@@ -26,6 +26,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import override
 lazy import copy
+lazy import inspect
 lazy import io
 lazy import json
 lazy import math
@@ -77,6 +78,20 @@ lazy from rebrew.config import (
     target_module,
 )
 lazy from rebrew.config import parse_env_log_level as parse_env_log_level
+lazy from rebrew.help_layout import (
+    EXIT_CODES_LINE,
+    GLOBAL_TITLE,
+    HelpPage,
+    HelpRow,
+    HelpSection,
+    argument_row,
+    help_color,
+    help_width,
+    option_row,
+    order_options,
+    render_help,
+    summary_row,
+)
 lazy from rebrew.metadata.bindings import (
     BindingConflictError,
     SourceBinding,
@@ -86,6 +101,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     console,
+    counted,
     make_stdout_console,
     parse_int_literal,
     process_env_locked,
@@ -218,7 +234,7 @@ def run_for_each_target(
                 finally:
                     _JSON_CAPTURE.reset(capture_token)
             else:
-                console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
+                console.print(f"\n[bold]=== Target {untrusted_text(name)} ===[/bold]")
                 run_one(name)
         except (typer.Exit, SystemExit) as exc:
             raw_code = exc.code if isinstance(exc, SystemExit) else exc.exit_code
@@ -308,7 +324,7 @@ def all_targets_run(
         return False
     if target is not None:
         error_exit(
-            "--all-targets and --target are mutually exclusive — pick one target or sweep them all",
+            "--all-targets and --target are mutually exclusive; pick one target or sweep them all",
             json_mode=json_mode,
             kind="usage",
         )
@@ -317,7 +333,7 @@ def all_targets_run(
         # A target repeated in all_targets would compile (and write STATUS)
         # twice; the second pass reports the first pass's work as its own.
         log.warning(
-            "duplicate target(s) in all_targets: %s; running each once",
+            "duplicate targets in all_targets: %s; running each once",
             ", ".join(sorted(set(names))),
         )
         names = list(dict.fromkeys(names))
@@ -974,8 +990,74 @@ _rich_force_terminal_off = False
 _rich_utils_configured = False
 
 
+def _format_help_page(*, obj: Any, ctx: TyperContext, markup_mode: Any) -> None:
+    """Print one command's help in the layout every page shares.
+
+    Installed over ``typer.rich_utils.rich_format_help``. Click echoes the
+    empty string this leaves in its formatter, which ends the page's last line.
+    """
+    del markup_mode
+    panels: dict[str, list[HelpRow]] = {}
+    for param in obj.get_params(ctx):
+        if getattr(param, "hidden", False):
+            continue
+        default = _help_default(param, ctx)
+        if isinstance(param, TyperOption):
+            title = param.rich_help_panel or "Options"
+            row = option_row(
+                param.opts,
+                secondary=param.secondary_opts,
+                meta=param.display_type_rich(ctx=ctx) or "",
+                text=param.help or "",
+                default=default,
+                value_range=param._get_number_range_help_str(),
+                required=param.required,
+                repeatable=param.multiple,
+            )
+            if "--help" in param.opts:
+                title = GLOBAL_TITLE
+        else:
+            title = getattr(param, "rich_help_panel", None) or "Arguments"
+            name = param.display_name_raw + ("..." if param.nargs != 1 else "")
+            row = argument_row(
+                name, text=param.help or "", default=default, required=param.required
+            )
+        panels.setdefault(title, []).append(row)
+    groups: dict[str, list[HelpRow]] = {}
+    for name in obj.list_commands(ctx) if hasattr(obj, "list_commands") else ():
+        command = obj.get_command(ctx, name)
+        if command is None or command.hidden:
+            continue
+        title = getattr(command, "rich_help_panel", None) or "Commands"
+        groups.setdefault(title, []).append(
+            summary_row(name, command.short_help or command.help or "")
+        )
+    page = HelpPage(
+        obj.get_usage(ctx).removeprefix("Usage: "),
+        inspect.cleandoc(obj.help or "").partition("\f")[0],
+        [HelpSection(title, rows) for title, rows in groups.items()],
+        order_options(panels),
+        obj.epilog or "",
+    )
+    with _invocation_lock:
+        plain = _rich_color_disabled or _rich_force_terminal_off
+    text = render_help(page, help_width(), color=help_color(no_color=plain))
+    sys.stdout.write(text.removesuffix("\n"))
+
+
+def _help_default(param: Any, ctx: TyperContext) -> str:
+    """The default a parameter's help names, or ``""`` when it names none."""
+    value = param._extract_default_help_str(ctx=ctx)
+    stated = isinstance(param.show_default, str)
+    if not stated and (value is None or not (param.show_default or ctx.show_default)):
+        return ""
+    return str(
+        param._get_default_string(ctx=ctx, show_default_is_str=stated, default_value=value) or ""
+    )
+
+
 def _configure_rich_utils() -> None:
-    """Apply rebrew's padding, color settings, and JSON error hook to ``typer.rich_utils``.
+    """Install rebrew's help page, color settings, and JSON error hook in ``typer.rich_utils``.
 
     Serialized on :data:`_invocation_lock`: the help/error hooks call this
     from whichever thread formats first, and the check-then-set on
@@ -999,8 +1081,7 @@ def _configure_rich_utils() -> None:
         if _rich_utils_configured:
             return
         _rich_utils_configured = True
-        # Rich accepts four-sided padding; one column gap keeps full flags visible at 60 columns.
-        _ru.__dict__["STYLE_OPTIONS_TABLE_PADDING"] = (0, 1, 0, 0)
+        _ru.__dict__["rich_format_help"] = _format_help_page
         original_rich = _ru.rich_format_error
         if not getattr(original_rich, "_rebrew_hook", False):
 
@@ -1025,13 +1106,30 @@ def _configure_rich_utils() -> None:
                     # error names its command like every other usage error.
                     with _invocation_lock:
                         self.ctx = _invocation_leaf_ctx
-                original_rich(self)
-                if hint := _usage_hint(self):
-                    sys.stderr.write(f"{hint}\n")
-                    sys.stderr.flush()
+                _print_usage_error(self)
 
             rich_show.__dict__["_rebrew_hook"] = True
             _ru.__dict__["rich_format_error"] = rich_show
+
+
+def _print_usage_error(exc: Any) -> None:
+    """Report one Click error: the problem, the command's usage, then where to look."""
+    # Help already went to stdout; the exception only carries the exit code.
+    if type(exc).__name__ == "NoArgsIsHelpError":
+        return
+    ctx = getattr(exc, "ctx", None)
+    message = untrusted_text(redact_log_personal_data(exc.format_message())).rstrip("\n")
+    lines = [f"[red bold]error:[/red bold] {message}"]
+    if hint := _usage_hint(exc):
+        lines.append(f"[bold]hint:[/bold] {untrusted_text(hint)}")
+    if ctx is not None:
+        lines.append(untrusted_text(ctx.get_usage()))
+        if ctx.command.get_help_option(ctx) is not None:
+            lines.append(
+                untrusted_text(f"Try '{ctx.command_path} {ctx.help_option_names[0]}' for help.")
+            )
+    console.print("\n".join(lines), soft_wrap=not console.is_terminal, highlight=False)
+    sys.stderr.flush()
 
 
 def _usage_hint(exc: Any) -> str:
@@ -1260,7 +1358,7 @@ def error_exit(
     else:
         # A trailing newline would fuse hint onto the last message line.
         safe = untrusted_text(msg).rstrip("\n")
-        suffix = f"\n{hint}" if hint else ""
+        suffix = f"\n[bold]hint:[/bold] {untrusted_text(hint)}" if hint else ""
         console.print(
             f"[red bold]error:[/red bold] {safe}{suffix}", soft_wrap=not console.is_terminal
         )
@@ -1489,7 +1587,7 @@ def _report_text_lines(value: Any, *, depth: int = 0) -> list[str]:
                 lines.append(f"{indent}{prefix}{label}:")
                 lines.extend(_report_text_lines(item, depth=depth + 1))
             elif isinstance(item, list) and item and all(isinstance(entry, dict) for entry in item):
-                lines.append(f"{indent}{prefix}{label}: {len(item)} item(s)")
+                lines.append(f"{indent}{prefix}{label}: {counted(len(item), 'item')}")
                 for entry in item:
                     lines.extend(_report_text_lines(entry, depth=depth + 1))
             else:
@@ -2195,10 +2293,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     for sub in getattr(cmd, "commands", {}).values():
         add_global_options(sub)
     if "Exit codes:" not in (cmd.epilog or ""):
-        cmd.epilog = (cmd.epilog or "").rstrip() + (
-            "\n\nExit codes: 0 success; 1 mismatch or failed check where applicable; 2 usage/config/build error; "
-            "130 interrupted; 141 output pipe closed."
-        )
+        cmd.epilog = f"{(cmd.epilog or '').rstrip()}\n\n{EXIT_CODES_LINE}"
     return cmd
 
 
