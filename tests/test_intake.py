@@ -553,7 +553,7 @@ class TestSuggestProfile:
     def test_gcc_on_elf(self, monkeypatch, arch: str, expected: str) -> None:
         from rebrew.toolchain_detect import ToolchainInfo
 
-        info = ToolchainInfo(family="gcc", confidence="high", arch=arch)
+        info = ToolchainInfo(family="gcc", confidence="high", arch=arch, format="elf")
         monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", lambda path: info)
         profile, family, _hint, notes = _suggest_profile(Path("x"))
         assert (profile, family) == (expected, "gcc")

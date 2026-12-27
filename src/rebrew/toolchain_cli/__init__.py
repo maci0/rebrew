@@ -400,8 +400,8 @@ def detect_cmd(
     console.print(field_list((label, untrusted_text(value or "")) for label, value in fields))
     if not profiles and info.family == "gcc":
         console.print(
-            f"[yellow]warning:[/yellow] rebrew suggests no profile for GCC on "
-            f"{untrusted_ident(info.arch or 'this architecture')}. "
+            "[yellow]warning:[/yellow] rebrew suggests no profile for GCC on "
+            f"{untrusted_text(info.machine)}. "
             "'rebrew toolchain list' prints every profile."
         )
     elif not profiles and info.family != "unknown":

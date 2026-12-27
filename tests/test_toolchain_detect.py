@@ -1234,25 +1234,18 @@ class TestElfNoDelphiFalsePositive:
         assert result.status == SKIP
 
 
-class TestGccOnElf:
-    """MinGW is GCC for Windows. GCC on an ELF file is the family ``gcc``, with Linux
-    profiles for x86-64 and no suggestion for another architecture."""
+class TestGccOutsidePe:
+    """MinGW is GCC for Windows. GCC on any other file is the family ``gcc``, with Linux
+    profiles for x86-64 ELF and no suggestion for another architecture or format."""
 
     VERSION = "(Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
 
-    def _detect(self, monkeypatch, path: Path, name: str = "GCC") -> ToolchainInfo:
-        dets = [
-            {
-                "values": [
-                    {
-                        "type": "compiler",
-                        "name": name,
-                        "version": self.VERSION,
-                        "string": f"Compiler: {name} ({self.VERSION})",
-                    }
-                ]
-            }
-        ]
+    def _detect(
+        self, monkeypatch, path: Path, name: str = "GCC", version: str = VERSION
+    ) -> ToolchainInfo:
+        string = f"Compiler: {name} ({version})" if version else f"Compiler: {name}"
+        record = {"type": "compiler", "name": name, "version": version, "string": string}
+        dets = [{"values": [record]}]
         monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
         monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
         return detect_toolchain(path)
@@ -1280,13 +1273,38 @@ class TestGccOnElf:
 
     def test_pe_stays_mingw(self, monkeypatch, tmp_path: Path) -> None:
         path = tmp_path / "game.exe"
-        path.write_bytes(b"MZ" + b"\0" * 62)
+        path.write_bytes(b"MZ".ljust(60, b"\0") + struct.pack("<I", 64) + b"PE\0\0")
         for name in ("GCC", "MinGW"):
             assert self._detect(monkeypatch, path, name).family == "mingw"
 
         info = ToolchainInfo(family="mingw", confidence="high", arch="x86_32")
         assert suggest_profile(info) == "mingw-16.2.0"
         assert profile_matches_detection("gcc-14.2.0", info)[0] is False
+
+    @pytest.mark.parametrize(
+        ("cpu", "arch"), [(0x01000007, "x86_64"), (0x0100000C, "arm64"), (18, "ppc32")]
+    )
+    def test_macho_is_gcc_without_a_suggestion(
+        self, monkeypatch, tmp_path: Path, cpu: int, arch: str
+    ) -> None:
+        wide = cpu >= 0x01000000
+        path = tmp_path / "tool"
+        path.write_bytes(
+            struct.pack(
+                "<8I" if wide else ">7I",
+                *(0xFEEDFACF if wide else 0xFEEDFACE, cpu, 0, 2, 0, 0, 0),
+                *((0,) if wide else ()),
+            )
+        )
+        # Detect It Easy 4.0 finds libgcc_s in a Mach-O file and gives no version.
+        info = self._detect(monkeypatch, path, "gcc", "")
+        assert (info.family, info.arch, info.format) == ("gcc", arch, "macho")
+        assert info.evidence[0] == "DIE: compiler gcc"
+        assert compatible_profiles(info) is None
+        assert suggest_profile(info, path) is None
+        aligned, why = profile_matches_detection("gcc-14.2.0", info)
+        assert aligned is False
+        assert f"does not target GCC on {arch} Mach-O;" in (why or "")
 
     @pytest.mark.parametrize(("machine", "bits"), [(40, 32), (3, 32), (183, 64)])
     def test_another_architecture_gets_no_suggestion(
