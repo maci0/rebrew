@@ -591,3 +591,37 @@ def test_rehome_prints_the_rows_that_change(monkeypatch: pytest.MonkeyPatch) -> 
     del rows[0]
     shown = CliRunner().invoke(rehome.app, ["0x401290=src/hit.c"]).output
     assert shown == "Nothing to update: every row names its new file already\n"
+
+
+@pytest.mark.parametrize(
+    ("item", "words"),
+    [
+        ({"state": "padding"}, "only padding behind the match"),
+        ({"state": "unverified"}, "no stored match of these bytes"),
+        ({"state": "review-unreadable-tail"}, "the bytes behind the match cannot be read"),
+        (
+            {
+                "state": "review-trailing-code",
+                "trailing_start": "0x401003",
+                "trailing_end": "0x401005",
+            },
+            "code behind the match, 0x00401003 to 0x00401005",
+        ),
+        (
+            {"state": "repair", "add_missing": True, "updates": [{}], "retire": []},
+            "not in the inventory",
+        ),
+        (
+            {"state": "repair", "add_missing": False, "updates": [{}, {}], "retire": ["0x401002"]},
+            "1 row before it reaches into it, 1 row inside it",
+        ),
+        (
+            {"state": "repair", "add_missing": False, "updates": [{}], "retire": []},
+            "shorter than the match",
+        ),
+    ],
+)
+def test_an_extent_finding_is_in_words(item: dict[str, Any], words: str) -> None:
+    from rebrew.binary.inventory_repair import _extent_finding
+
+    assert _extent_finding(item) == words

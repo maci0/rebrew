@@ -3976,8 +3976,9 @@ input PE or (inside a project) any target's configured reference binary.
 
 `rebrew binary preview-extents --json` previews inventory differences from
 stored EXACT/RELOC comparison receipts against current reference bytes,
-reporting padding, unverified rows and trailing code separately. Review, then
-apply selected rows with `rebrew binary repair-extents`.
+reporting padding, unverified rows and trailing code separately. The table has
+the size in the inventory, the size of the stored match and what differs.
+Review, then apply selected rows with `rebrew binary repair-extents`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -7,6 +7,7 @@
 - **Fix:** `init` advises the same profile that `--guess-compiler` selects. For a Clang program on Linux it advised `mingw-16.2.0`, which builds no ELF file.
 - **Fix:** `make c-compile-cost` measures a growth over its budget again and blocks only when the second run shows it too. One disturbed set of rounds read +35% and +30% for two identical sources. The budget stays at 25%.
 - **Changed:** `library list` prints a table with the directory, the library, the toolchain and the flags, and `library show` and `library set` name the project default in words. They printed the path of the file and "toolchain=(inherit) cflags=(inherit)".
+- **Changed:** `binary preview-extents` prints a table with the size in the inventory, the size of the stored match and what differs, and names the command that changes a row. It printed the state of its JSON ("review-trailing-code  size=64").
 
 ## [6.193.0] - 2026-12-28
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+lazy from typing import Any
+
 import typer
 
 from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption
@@ -18,7 +20,7 @@ lazy from rebrew.cli import (
     require_config,
     select_output_fields,
 )
-lazy from rebrew.utils import counted
+lazy from rebrew.utils import TerminalTable, agree, byte_size, counted
 
 app = typer.Typer(
     help="Repair native inventory extents or explicitly admit reviewed missing entries.",
@@ -128,6 +130,28 @@ if __name__ == "__main__":
     main_entry()
 
 
+def _extent_finding(item: dict[str, Any]) -> str:
+    """The ``state`` of a preview row in words, with what a repair would do to other rows."""
+    match item["state"]:
+        case "unverified":
+            return "no stored match of these bytes"
+        case "review-unreadable-tail":
+            return "the bytes behind the match cannot be read"
+        case "review-trailing-code":
+            start, end = (int(item[key], 16) for key in ("trailing_start", "trailing_end"))
+            return f"code behind the match, 0x{start:08x} to 0x{end:08x}"
+        case "padding":
+            return "only padding behind the match"
+    parts = ["not in the inventory"] if item["add_missing"] else []
+    if shrunk := len(item["updates"]) - 1:
+        parts.append(
+            f"{counted(shrunk, 'row')} before it {agree(shrunk, 'reaches', 'reach')} into it"
+        )
+    if retired := len(item["retire"]):
+        parts.append(f"{counted(retired, 'row')} inside it")
+    return ", ".join(parts) or "shorter than the match"
+
+
 def preview_extents(
     limit: int | None = typer.Option(
         None, "--limit", help="Maximum rows to list (0 = none; omitted = unlimited)"
@@ -173,9 +197,21 @@ def preview_extents(
         )
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
-    for item in paged:
-        console.print(
-            f"{item['va']}  {item['state']}  size={item.get('size')}",
-            markup=False,
-        )
-    console.print(f"{counted(total, 'extent difference')}", markup=False)
+    if paged:
+        table = TerminalTable()
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Inventory", justify="right", no_wrap=True)
+        table.add_column("Matched", justify="right", no_wrap=True)
+        table.add_column("Finding")
+        for item in paged:
+            old_size = item.get("old_size")
+            table.add_row(
+                f"0x{int(item['va'], 16):08x}",
+                "-" if old_size is None else byte_size(old_size),
+                "-" if item["state"] == "unverified" else byte_size(item["size"]),
+                _extent_finding(item),
+            )
+        console.print(table)
+    console.print(counted(total, "extent difference"))
+    if any(item["state"] != "unverified" for item in paged):
+        console.print("rebrew binary repair-extents 0xVA=SIZE --reason TEXT changes a row.")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from typing import Any
 lazy from pathlib import Path
@@ -475,6 +476,16 @@ class TestPairingAndInventory:
         ]
         assert result["items"][1]["trailing_start"] == "0x401003"
         assert inventory.read_bytes() == before
+
+        shown = CliRunner().invoke(app, ["binary", "preview-extents"]).output
+        assert re.sub(r"  +", "  ", shown).splitlines() == [
+            "VA  Inventory  Matched  Finding",
+            "0x00401000  2 B  1 B  only padding behind the match",
+            "0x00401002  3 B  1 B  code behind the match, 0x00401003 to 0x00401005",
+            "0x00401005  -  -  no stored match of these bytes",
+            "3 extent differences",
+            "rebrew binary repair-extents 0xVA=SIZE --reason TEXT changes a row.",
+        ]
 
     def test_extent_preview_shrinks_an_enclosing_inventory_row(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
