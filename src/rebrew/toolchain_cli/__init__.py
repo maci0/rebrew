@@ -15,6 +15,7 @@ lazy import shutil
 lazy import subprocess
 lazy import threading
 lazy import time as time
+lazy from collections import Counter
 lazy from pathlib import Path
 lazy from string import Template
 
@@ -26,6 +27,7 @@ from rebrew.cli import (
     EXIT_OK,
     TargetOption,
     console,
+    effective_log_level,
     error_exit,
     json_print,
     option_default,
@@ -56,6 +58,7 @@ lazy from rebrew.toolchain_cli.updates import (
 )
 lazy from rebrew.utils import (
     TerminalTable,
+    agree,
     atomic_write_bytes,
     container_runtime,
     counted,
@@ -694,14 +697,61 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
         console.print(f"Vendored {src.host_dir} → {probe}")
 
 
-def _print_smoke_results(results: dict[str, str]) -> None:
-    """One line per toolchain: a colored verdict and its reason, or the golden hash."""
-    width = max(map(len, results), default=0)
-    for tool, status in results.items():
+def _smoke_outcome(status: str) -> str:
+    """The verdict word of *status*, with a missing image apart from a failed run."""
+    return "unbuilt" if status.endswith("is not built)") else status.partition(" ")[0]
+
+
+def _print_smoke_results(results: dict[str, str], *, every: bool = True) -> None:
+    """One line per toolchain: a colored verdict and its reason, or the golden hash.
+
+    A different object comes first, then a run that failed. Without *every* the
+    rest is left to the counts of :func:`_print_smoke_tally`.
+    """
+    order = {"MISMATCH": 0, "FAIL": 1}
+    shown = sorted(results.items(), key=lambda row: order.get(_smoke_outcome(row[1]), 2))
+    if not every:
+        shown = [row for row in shown if _smoke_outcome(row[1]) in order]
+    width = max((len(tool) for tool, _ in shown), default=0)
+    for tool, status in shown:
         verdict, _, detail = status.partition(" ")
         style = {"FAIL": "red bold", "MISMATCH": "red bold", "skip": "dim"}.get(verdict, "none")
         name, reason = f"{untrusted_ident(tool):<{width}}", untrusted_text(detail)
         console.print(f"  {name}  [{style}]{verdict}[/] {reason}".rstrip())
+
+
+def _print_smoke_tally(results: dict[str, str], *, every: bool) -> None:
+    """How many toolchains ended in each way, and how to build a missing image."""
+    outcomes = Counter(map(_smoke_outcome, results.values()))
+    unbuilt, skipped = outcomes["unbuilt"], outcomes["skip"]
+    withdrawn = sum(status.startswith("skip (withdrawn") for status in results.values())
+    reasons = {
+        "withdrawn": withdrawn,
+        "without an image or a host tree": skipped - withdrawn,
+    }
+    why = [reason if n == skipped else f"{n:,} {reason}" for reason, n in reasons.items() if n]
+    said = [
+        f"{n:,} {text}"
+        for n, text in (
+            (outcomes["MISMATCH"], "compiled a different object"),
+            (outcomes["FAIL"], "did not finish"),
+            (outcomes["OK"], "reproduced the recorded object"),
+            (unbuilt, f"{agree(unbuilt, 'has', 'have')} no built image"),
+            (skipped, f"skipped ({', '.join(why)})"),
+        )
+        if n
+    ]
+    if len(results) > 1:
+        console.print(f"Of {counted(len(results), 'toolchain')}, {', '.join(said)}")
+    hints = []
+    if unbuilt:
+        only = next(tool for tool, status in results.items() if _smoke_outcome(status) == "unbuilt")
+        named = untrusted_ident(only) if unbuilt == 1 else "NAME"
+        hints.append(f"'rebrew toolchain build {named}' builds the image")
+    if not every:
+        hints.append("--verbose lists every toolchain")
+    if hints:
+        console.print(f"[bold]hint:[/bold] {'; '.join(hints)}")
 
 
 @app.command(
@@ -727,7 +777,7 @@ def smoke_cmd(
 ) -> None:
     """Compile a fixed source in each image and compare the object with its recorded hash.
 
-    Without NAME, a withdrawn profile and one without an image or a host tree are skipped. A run that checks nothing exits 2.
+    Without NAME, a withdrawn profile and one without an image or a host tree are skipped, and the report names the toolchains that differ or fail and counts the rest; --verbose lists every one. A run that checks nothing exits 2.
 
     --print-goldens prints new hashes and compares nothing. Record them only when a second run prints the same ones. --fixture takes the source of another profile, with --print-goldens only.
     """
@@ -885,24 +935,12 @@ def smoke_cmd(
                 if print_goldens
                 else {"results": results, "passed": infra_ok and reproducible}
             )
-        else:
+        elif print_goldens:
             _print_smoke_results(results)
-        if not json_output and not print_goldens:
-            tally = [
-                (sum(status.startswith(verdict) for status in results.values()), text)
-                for verdict, text in (
-                    ("OK", "reproduced the recorded object"),
-                    ("MISMATCH", "compiled a different object"),
-                    ("FAIL", "did not finish"),
-                )
-            ]
-            said = [f"{n:,} {text}" for n, text in tally if n]
-            if len(results) > 1 and said:
-                console.print(f"Of {counted(len(results), 'toolchain')}, {', '.join(said)}")
-            unbuilt = [tool for tool, status in results.items() if status.endswith("not built)")]
-            if unbuilt:
-                only = unbuilt[0] if len(unbuilt) == 1 else "NAME"
-                console.print(f"rebrew toolchain build {only} builds the image")
+        else:
+            every = len(results) == 1 or effective_log_level() <= logging.INFO
+            _print_smoke_results(results, every=every)
+            _print_smoke_tally(results, every=every)
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:

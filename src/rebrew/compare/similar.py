@@ -1323,16 +1323,22 @@ def _print_submatch(report: dict[str, Any]) -> None:
 
 def _print_clusters(report: dict[str, Any]) -> None:
     """Render a duplicate-cluster report, largest group first."""
+    beyond = f"{counted(report['skipped'], 'function')} beyond the scan limit"
+    if not report["clusters"]:
+        console.print(
+            f"No duplicate sequences of {byte_size(report['min_size'])} or more "
+            f"in {counted(report['total_functions'], 'function')}."
+        )
+        if report["skipped"]:
+            console.print(beyond)
+        return
     console.print(
         f"\n[bold]Identical instruction sequences[/bold]  "
         f"({report['duplicate_functions']:,} of {counted(report['total_functions'], 'function')} "
         f"in {counted(report['duplicate_groups'], 'group')}, of {byte_size(report['min_size'])} or more)\n"
     )
     if report["skipped"]:
-        console.print(f"{counted(report['skipped'], 'function')} beyond the scan limit")
-    if not report["clusters"]:
-        console.print("No duplicate groups found.")
-        return
+        console.print(beyond)
     table = TerminalTable()
     table.add_column("Group", justify="right")
     table.add_column("Functions", justify="right")

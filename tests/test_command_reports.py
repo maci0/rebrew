@@ -202,6 +202,20 @@ class TestBindingReport:
         assert buffer.getvalue() == "error: 0x00401290: two definitions\n"
 
 
+@pytest.mark.parametrize("skipped", [0, 3])
+def test_no_duplicate_group_is_one_line(monkeypatch: pytest.MonkeyPatch, skipped: int) -> None:
+    from rebrew.compare import similar
+
+    screen = _screen(monkeypatch, similar)
+    similar._print_clusters(
+        {"clusters": [], "total_functions": 28, "min_size": 4, "skipped": skipped}
+    )
+    assert screen.getvalue().splitlines() == [
+        "No duplicate sequences of 4 B or more in 28 functions.",
+        *(["3 functions beyond the scan limit"] if skipped else []),
+    ]
+
+
 class TestSmoke:
     def test_verdicts_have_the_color_and_line_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew import toolchain_cli
@@ -215,11 +229,68 @@ class TestSmoke:
         plain = _screen(monkeypatch, toolchain_cli)
         toolchain_cli._print_smoke_results(results)
         assert plain.getvalue().splitlines() == [
-            "  gcc-12.3.0        OK",
             "  msvc-6.0-sp5-crt  MISMATCH (ffca6b67c892…)",
             "  msvc-7.0          FAIL (compile exited 1: [cl] no input)",
+            "  gcc-12.3.0        OK",
             "  gcc-2.95          skip (withdrawn: license)",
         ]
+
+    def test_a_full_run_names_what_differs_and_counts_the_rest(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew import toolchain_cli
+
+        results = {
+            "agbcc": "FAIL (image rebrew/agbcc:gba is not built)",
+            "gcc-12.3.0": "MISMATCH (SHA-256 ffca6b67c892…, recorded b80235b3ec4b…)",
+            "gcc-13.2.0": "OK",
+            "gcc-2.95": "skip (withdrawn: license)",
+            "mwcc": "skip (no image, no vendored host tree)",
+            "msvc-6.0": "FAIL (image rebrew/msvc:6.0-win32 is not built)",
+        }
+        screen = _screen(monkeypatch, toolchain_cli)
+        toolchain_cli._print_smoke_results(results, every=False)
+        toolchain_cli._print_smoke_tally(results, every=False)
+        first, rest = screen.getvalue().split("\n", 1)
+        assert first == "  gcc-12.3.0  MISMATCH (SHA-256 ffca6b67c892…, recorded b80235b3ec4b…)"
+        assert " ".join(rest.split()) == (
+            "Of 6 toolchains, 1 compiled a different object, 1 reproduced the recorded object, "
+            "2 have no built image, 2 skipped (1 withdrawn, 1 without an image or a host tree) "
+            "hint: 'rebrew toolchain build NAME' builds the image; --verbose lists every toolchain"
+        )
+
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test_verbose_lists_every_toolchain(
+        self, monkeypatch: pytest.MonkeyPatch, verbose: bool
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew import cli, toolchain_cli
+        from rebrew.app.main import app
+
+        recipes = toolchain_cli.smoke.SMOKE_GOLDEN
+        monkeypatch.setattr(
+            toolchain_cli.smoke,
+            "SMOKE_GOLDEN",
+            {name: recipes[name] for name in ("msvc-6.0", "msvc-7.0")},
+        )
+        monkeypatch.setattr(
+            toolchain_cli.smoke,
+            "run_smoke_container",
+            lambda *_a, **_k: SimpleNamespace(
+                returncode=125, stdout="", stderr="No such image: rebrew/msvc"
+            ),
+        )
+        cli.reset_verbosity()
+        try:
+            flags = ["--verbose"] if verbose else []
+            result = CliRunner().invoke(app, ["toolchain", "smoke", *flags])
+        finally:
+            cli.reset_verbosity()
+        assert result.exit_code == 2
+        assert "Of 2 toolchains, 2 have no built image" in result.stderr
+        assert ("msvc-7.0" in result.stderr) is verbose
+        assert ("--verbose" in result.stderr) is not verbose
 
     @pytest.mark.parametrize(
         ("code", "stderr", "said"),

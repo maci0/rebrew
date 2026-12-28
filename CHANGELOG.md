@@ -44,6 +44,7 @@
 - **Changed:** `diff` names the length of a short build and of the target, and counts the target instructions without a counterpart. It said "the C covers 1 of 109 bytes" for a single `ret`. `binary analyze` says "With source: 82 of 82 functions" on the terminal too, before "Reversed", since a placeholder has a source as well.
 - **Changed:** `prove` names the status of a function that it refuses and what it accepts. `match`, `diagnose near` and `todo` recommend `prove` for 32-bit x86 only, the one ABI that it models; elsewhere the advice led to "INCONCLUSIVE". In `todo --json` such a function keeps its place under `improve-match` or `fix-delta`.
 - **Fix:** `--verbose` after a command shows the log lines, `rebrew verify -v` as `rebrew -v verify`. The flag was accepted there and changed nothing.
+- **Changed:** `toolchain smoke` without a name lists the toolchains that compiled a different object and those whose run failed, and counts the rest: reproduced, without a built image, skipped. `--verbose` and `--json` list every one. The one difference stood 20 screens above the end of the list.
 - **Breaking:** removed the unused module-level re-exported import `rebrew.cross_import.matching.preset_module_key` (import it from `rebrew.utils`).
 
 ## [6.193.0] - 2026-12-28
