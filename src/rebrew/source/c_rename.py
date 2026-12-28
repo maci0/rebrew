@@ -1027,6 +1027,25 @@ def _recover_conditional_references(
     return [(start, end, ROLE_IDENT) for start, end in candidates & seen]
 
 
+def _self_wrapping_macro_names(
+    src: ParsedSource, name: bytes, hits: list[tuple[int, int, str]]
+) -> set[tuple[int, int, str]]:
+    """Keep an object-like macro's name with its self-reference in the body."""
+    names: set[tuple[int, int, str]] = set()
+    root = src.tree.root_node
+    for start, end, role in hits:
+        if role != ROLE_MACRO:
+            continue
+        value = root.descendant_for_byte_range(start, end)
+        definition = value.parent
+        if value.type != "preproc_arg" or definition is None or definition.type != "preproc_def":
+            continue
+        macro = definition.child_by_field_name("name")
+        if macro is not None and src.data[macro.start_byte : macro.end_byte] == name:
+            names.add((macro.start_byte, macro.end_byte, ROLE_MACRO))
+    return names
+
+
 def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
     """Uses and declarations of the external function *name*.
 
@@ -1045,6 +1064,8 @@ def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurre
     hits = _iter_function_ref_matches(src, name, name_bytes, matches)
     if len(hits) < len(matches) and src.tree.root_node.has_error:
         hits.extend(_recover_conditional_references(src, name, name_bytes, matches, hits))
+    if len(hits) < len(matches):
+        hits.extend(_self_wrapping_macro_names(src, name_bytes, hits))
     if not hits:
         return []
     hits.sort()

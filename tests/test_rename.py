@@ -272,6 +272,27 @@ def test_move_refuses_to_strand_type_binding(
 
 
 class TestRenameFunctionEverywhere:
+    def test_self_wrapping_macro_keeps_its_cast_after_a_rename(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        definition = _src(tmp_path, "target.c", "int target(int value) { return value; }\n")
+        caller = _src(
+            tmp_path,
+            "caller.c",
+            "extern int target(int);\n"
+            "#define target ((int (*)(unsigned char)) target)\n"
+            "int call(int value) { return target(value); }\n"
+            "#undef target\n",
+        )
+        _patch_sources(monkeypatch, [definition, caller])
+        rename_function_everywhere(_cfg(tmp_path), definition, "target", "_target", "renamed")
+        assert caller.read_text() == (
+            "extern int renamed(int);\n"
+            "#define renamed ((int (*)(unsigned char)) renamed)\n"
+            "int call(int value) { return renamed(value); }\n"
+            "#undef renamed\n"
+        )
+
     def test_decorated_symbol_renames_when_the_name_is_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
