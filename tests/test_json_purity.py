@@ -237,6 +237,30 @@ def test_gen_layout_config_json(
     assert payload[key] + "\n" == plain.stdout
 
 
+def test_gen_layout_asks_for_libraries_in_import_order(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure of the lookup lists the stems; a set changed their order from run to run."""
+    from rebrew.buildsys import gen_layout
+    from rebrew.formats.pe_image import PeImport
+
+    stems = ["USER32", "msvcrt", "KERNEL32", "GDI32", "ADVAPI32", "ole32"]
+    asked: list[list[str]] = []
+    sections, exports, _, pe = gen_layout.parse_pe(
+        (project / "original" / "mini_pe.exe").read_bytes()
+    )
+    imports = [PeImport(f"{stem}.dll", f"f{n}", None) for stem in stems for n in range(2)]
+    monkeypatch.setattr(gen_layout, "parse_pe", lambda _data: (sections, exports, imports, pe))
+    monkeypatch.setattr(
+        gen_layout,
+        "_import_lib_symbols_from_image_batch",
+        lambda names: asked.append(names) or set(),
+    )
+    result = CliRunner().invoke(app, ["build", "layout", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert asked == [stems]
+
+
 def test_verify_chatter_goes_to_stderr(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Human progress lines (verify's "Scanning...") must never reach stdout."""
     result = CliRunner().invoke(app, ["verify", "--dry-run", "--json"])

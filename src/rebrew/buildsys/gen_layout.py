@@ -627,7 +627,7 @@ def main(
         else {}
     )
     image_stems: list[str] = []
-    for dll in {i.dll for i in imports_raw}:
+    for dll in dict.fromkeys(i.dll for i in imports_raw):
         # binary names imports "KERNEL32.dll"; the import libs on disk are
         # "KERNEL32.LIB" (case and extension differ, and Linux is
         # case-sensitive): match "<stem>.lib", then the DLL name, ignoring case.

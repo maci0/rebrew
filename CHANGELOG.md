@@ -19,7 +19,7 @@
 - **Fix:** `build symbol-stubs` at a terminal asks for the linker output instead of waiting without a word.
 - **Fix:** `metadata backup` into the project prints the refusal only. It printed a warning about the same directory first. `metadata restore` counts the files it restored and not "20 stores".
 - **Fix:** `build residue` without a layout package does not add a second warning about the entries of that package, and `source import-splat` advises `--force` only when it can resolve a conflict.
-- **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container.
+- **Fix:** `build driver` names a missing image and the command that builds it, and the warning of `build layout` names the image. Both quoted the name of a container. The warning lists the libraries in the order of the import table; the order changed from run to run.
 - **Fix:** `status`, `todo --stats` and `test --all` list the failures in the order of the legends, as `verify` does, and `Class::~Class()` is not cut as a home directory.
 - **Breaking:** removed unused module-level re-exported imports `rebrew.buildsys.residue.truncate_text` and `rebrew.source.split.plural` (import them directly from `rebrew.utils`), `rebrew.source.binding.print_report` and `rebrew.source.cflags.print_report` (import it from `rebrew.cli`), and `rebrew.verify.cli.STATUS_LEGEND_ORDER` and `rebrew.verify.test.DISPLAY_STATUSES` (import them from `rebrew.status_style`).
 - **Changed:** The columns of addresses (`VA`, `RVA`, `File offset`) are left-aligned in every table, and `rebrew binary extract show` writes addresses as `binary asm` does (`0x0040128c:`). It wrote `0040128C`.
