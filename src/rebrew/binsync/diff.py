@@ -230,7 +230,7 @@ def main(
     table.add_column("VA", no_wrap=True)
     table.add_column("Field")
     table.add_column("Local", overflow="fold")
-    table.add_column("BinSync", style="bold", overflow="fold")
+    table.add_column("BinSync", overflow="fold")
     table.add_column("Kind", style="dim")
     for d in divergences[:200]:
         table.add_row(

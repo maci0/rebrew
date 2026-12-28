@@ -359,6 +359,8 @@ def _print_guide(text: str) -> None:
     roles = ("code", "block_quote", "item.number", "item.bullet", "link_url")
     roles += tuple(f"h{n}" for n in range(1, 7))
     plain = {f"markdown.{role}": "none" for role in roles} | {"markdown.link": "underline"}
+    plain |= {f"markdown.table.{part}": "dim" for part in ("header", "border")}
+    plain["table.header"] = "none"
     with stdout.use_theme(Theme(plain)):
         # An anchor on its own line prints as blank lines.
         body = re.sub(r'^<a id="[^"]*"></a>\n', "", body, flags=re.MULTILINE)
@@ -370,10 +372,14 @@ def _print_guide(text: str) -> None:
         )
         parts.append(Guide(body.strip()))
         # Rich pads the lines of a guide to the full width.
+        # It also leaves two empty lines on each side of a table.
+        above = ""
         for line in stdout.render_lines(Group(*parts), pad=False):
             row = Text.assemble(*((part.text, part.style or "") for part in line))
             row.rstrip()
-            stdout.print(row, soft_wrap=True)
+            if row.plain or above:
+                stdout.print(row, soft_wrap=True)
+            above = row.plain
 
 
 @app.command(

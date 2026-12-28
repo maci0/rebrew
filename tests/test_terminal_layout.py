@@ -503,7 +503,12 @@ class TestReportLines:
         buffer = StringIO()
         screen = Console(file=buffer, width=120, force_terminal=True, color_system="truecolor")
         monkeypatch.setattr(skills, "_get_stdout_console", lambda: screen)
-        skills._print_guide("# One\n\n## Two\n\nSee [the guide](a.md).\n\n> [!CAUTION]\n> Data.\n")
+        guide = "# One\n\n## Two\n\nSee [the guide](a.md).\n\n> [!CAUTION]\n> Data.\n"
+        skills._print_guide(f"{guide}\n| Signal | Fix |\n|---|---|\n| XX | bind |\n\nEnd.\n")
         assert "Caution:" in buffer.getvalue() and "[!CAUTION]" not in buffer.getvalue()
         codes = set(re.findall(r"\x1b\[([\d;]*)m", buffer.getvalue()))
-        assert codes <= {"", "0", "1", "4", "1;4"}, codes
+        assert codes <= {"", "0", "1", "2", "4", "1;4"}, codes
+        lines = re.sub(r"\x1b\[[\d;]*m", "", buffer.getvalue()).splitlines()
+        table = next(n for n, line in enumerate(lines) if "Signal" in line)
+        assert [bool(line) for line in lines[table - 2 : table]] == [True, False]
+        assert lines[-2:] == ["", "End."] and lines[-3].split() == ["XX", "bind"]
