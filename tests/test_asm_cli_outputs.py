@@ -1,6 +1,7 @@
 """Assembly previews, output files and machine-readable summaries."""
 
 import json
+import re
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -476,6 +477,7 @@ class TestBatchArtifacts:
         }
         assert artifact.read_text() == "bits 32\nret\n"
         assert "SKIP" in result.stderr
+        assert re.search(r"f\.c +\d+ B  written\n", result.stderr)
 
 
 class TestInspectionArtifacts:

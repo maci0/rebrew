@@ -2276,7 +2276,7 @@ def batch_extract_nasm(
             else:
                 fail += 1
         else:
-            status = "OK"
+            status = "written"
             ok += 1
 
         console.print(

@@ -2,6 +2,7 @@
 
 - **Changed:** Reports name a binary format as "ELF", "PE", "NE", "MZ" or "Mach-O". `binary pe`, `binary fingerprints`, `build layout-map`, `init`, `intake` and `doctor` printed the value of the project file ("elf").
 - **Fix:** `rebrew diff` and `match flags` leave out the structural similarity when every instruction matches; they said that other flags are unlikely to help. `binary pe` prints the bound image with the size of its directory, not as a flag "0x0000".
+- **Changed:** `binary asm batch` says "written" after a file that it did not verify, before "OK". With `--verify` it says PASS or FAIL as before.
 - **Fix:** `source fix --dry-run` begins with "Dry run:" and names a source without a change "Source", before "Fixed source".
 - **Fix:** `diagnose stack` names the registers of the code it compares: "rsp-based" for a 64-bit function. It printed "esp-based (/Oy)" for every function, and `/Oy` exists for 32-bit code only.
 - **Fix:** `source split` says after its list that the source has no function left and where it is kept. The line stood above the heading, and it named a backup also when an older `.bak` was left as it was.
