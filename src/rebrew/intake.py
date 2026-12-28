@@ -67,6 +67,7 @@ lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import files_with_ext, iter_sources
 lazy from rebrew.source.rename_ops import is_valid_new_name
+lazy from rebrew.toolchain_detect import ToolchainInfo
 lazy from rebrew.utils import (
     counted,
     preset_module_key,
@@ -842,8 +843,8 @@ def _link_toolchain(project: Path, profile: str) -> str | None:
         return None
 
 
-def _warn_explicit_toolchain(binary: Path, profile: str) -> None:
-    """Warn when an explicit ``--toolchain`` contradicts the detected binary.
+def _warn_explicit_toolchain(binary: Path, profile: str) -> ToolchainInfo | None:
+    """Warn when an explicit ``--toolchain`` contradicts the detected binary; return what was found.
 
     Same alignment checks ``init`` applies to its profile choice (compiler
     family + 16/32-bit arch); warnings only; the explicit profile still
@@ -862,7 +863,7 @@ def _warn_explicit_toolchain(binary: Path, profile: str) -> None:
             profile,
             exc_info=True,
         )
-        return
+        return None
     from rebrew.init import warn_profile_family_mismatch, warn_profile_mismatch
 
     # Shared with arch recording below: one detect_format_and_arch per binary.
@@ -880,6 +881,7 @@ def _warn_explicit_toolchain(binary: Path, profile: str) -> None:
         if resolved_arch:
             warn_profile_mismatch(profile, "pe", resolved_arch)
     warn_profile_family_mismatch(profile, tc)
+    return tc
 
 
 @app.callback(invoke_without_command=True)
@@ -926,6 +928,7 @@ def main(
                 json_mode=json_output,
             )
 
+    explicit: ToolchainInfo | None = None
     if toolchain is None:
         profile, family, hint, notes = _suggest_profile(bin_path)
         toolchain = profile
@@ -935,7 +938,7 @@ def main(
         notes = []
         # An explicit --toolchain gets init's alignment checks: warn when the
         # binary's family/arch contradicts it.
-        _warn_explicit_toolchain(bin_path, profile)
+        explicit = _warn_explicit_toolchain(bin_path, profile)
 
     if dry_run:
         # Preview enumerates functions (discoverers are read-only) to report
@@ -1122,12 +1125,17 @@ def main(
             f"[bold]Intake complete:[/bold] {untrusted_ident(result.target)}"
             f" ({untrusted_ident(result.profile)})"
         )
-        family = "not identified"
-        if result.family and result.family != "unknown":
+        # The JSON fields state the detection the profile came from, "unknown" for a given
+        # profile; a reader wants the compiler of the binary either way.
+        found, version = result.family, result.version_hint or ""
+        if explicit is not None:
+            found, version = explicit.family, explicit.version_hint or ""
+        compiler = "not identified"
+        if found and found != "unknown":
             from rebrew.toolchain_detect import compiler_name
 
-            family = untrusted_text(compiler_name(result.family, result.version_hint or ""))
-        console.print(f"  detected compiler: {family}")
+            compiler = untrusted_text(compiler_name(found, version))
+        console.print(f"  detected compiler: {compiler}")
         console.print(f"  functions: {result.function_count:,}, documented: {result.documented:,}")
         if linked:
             console.print(f"  toolchain: {linked}")

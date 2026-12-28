@@ -296,6 +296,25 @@ class TestReports:
         assert "Candidate disassembly" in wide[1]
         assert len(wide) == len(lines) - 1
 
+    def test_instruction_diff_has_the_head_of_every_table_on_a_terminal(self) -> None:
+        from rebrew.matcher.scoring import print_diff_summary
+
+        same = {"bytes": "c3", "disasm": "ret"}
+        summary = {
+            "summary": {"exact": 1},
+            "instructions": [{"match": "==", "target": same, "candidate": dict(same)}],
+        }
+        buffer = StringIO()
+        console = Console(
+            file=buffer, force_terminal=True, width=100, height=40, color_system="truecolor"
+        )
+        console.no_color = False
+        print_diff_summary(summary, write=lambda line: console.print(line), console=console)
+        lines = buffer.getvalue().splitlines()
+        assert lines[1].startswith("\x1b[2mTarget bytes")
+        assert set(re.sub(r"\x1b\[[0-9;]*m", "", lines[2])) == {"─"}
+        assert lines[3].split() == ["c3", "ret", "==", "c3", "ret"]
+
     @pytest.mark.parametrize("width", [60, 80, 100, 120])
     def test_instruction_diff_stays_within_width(self, width: int) -> None:
         from rebrew.matcher.scoring import print_diff_summary

@@ -649,8 +649,9 @@ class TestExplicitToolchainWarns:
 
         monkeypatch.setattr("rebrew.toolchain_detect.detect_toolchain", _fake_detect)
         # 16-bit MZ binary with a 32-bit msvc-6.0 profile: arch warning expected
-        _warn_explicit_toolchain(binary, "msvc-6.0")
+        found = _warn_explicit_toolchain(binary, "msvc-6.0")
         assert "16-bit binary" in capsys.readouterr().err
+        assert found is not None and found.version_hint == "MSVC 6.0"
 
     def test_aligned_explicit_toolchain_silent(
         self, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]

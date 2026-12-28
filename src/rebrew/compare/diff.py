@@ -507,7 +507,7 @@ def run_diff(
             mismatches_only=mismatches_only,
             register_aware=register_aware,
             write=lambda line: console.print(line, markup=False, highlight=False),
-            width=console.width,
+            console=console,
         )
 
     if isinstance(summary, dict) and summary.get("instructions"):

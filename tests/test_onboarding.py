@@ -140,6 +140,24 @@ class TestOnboardingJourney:
         assert result.exit_code == 0, result.output
         assert f"detected compiler: MSVC, {hint}" in result.stdout + result.stderr
 
+    def test_intake_names_the_compiler_also_for_a_given_toolchain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The JSON keeps "unknown": the profile did not come from a detection."""
+        from rebrew.toolchain_detect import ToolchainInfo
+
+        runner = self._patch_env(monkeypatch, tmp_path)
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.detect_toolchain",
+            lambda _binary: ToolchainInfo(family="msvc", confidence="high", version_hint="6.0"),
+        )
+        command = ["intake", str(FIXTURE), "--toolchain", "msvc-6.0"]
+        result = runner.invoke(main_mod.app, command)
+        assert result.exit_code == 0, result.output
+        assert "detected compiler: MSVC 6.0" in result.stdout + result.stderr
+        again = runner.invoke(main_mod.app, [*command, "--json"])
+        assert cli_payload(again)["family"] == "unknown"
+
     def test_intake_names_the_configured_container_runtime(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

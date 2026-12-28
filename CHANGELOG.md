@@ -26,6 +26,8 @@
 - **Fix:** On a narrow terminal a report prints a long path beside its bullet, and the help of `coverage export` describes a file below its name. The bullet stood alone on a line, and the description had 5 columns.
 - **Fix:** `dev refactor` says when a directory has no Python files, and a page of a list has thousands separators ("Showing 1 of 1,204").
 - **Breaking:** removed the unused module-level re-exported import `rebrew.data.runner.counted` (import it from `rebrew.utils`).
+- **Fix:** `intake --toolchain` names the compiler of the binary. It printed "not identified" for a file that `toolchain detect` knows.
+- **Changed:** The table of `rebrew diff` has the gray head and the rule of every other table on a terminal.
 - **Fix:** ARM Thumb branch comparisons mask 16-bit relocation fields while keeping the following instruction visible in probe scores.
 
 ## [6.192.0] - 2026-12-28

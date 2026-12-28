@@ -3766,6 +3766,7 @@ def print_diff_summary(
     register_aware: bool = False,
     write: Callable[[str], None] = print,
     width: int | None = None,
+    console: Console | None = None,
 ) -> None:
     """Render a ``diff_functions(..., as_dict=True)`` payload as the human table.
 
@@ -3777,7 +3778,8 @@ def print_diff_summary(
     *write* takes each rendered line and defaults to :func:`print`.  A CLI
     passes its stderr console there: the table is the human report, and stdout
     belongs to the machine documents (``--json``, ``--csv``), so
-    ``rebrew diff f.c > out`` must not bury them.
+    ``rebrew diff f.c > out`` must not bury them.  With *console* the table goes
+    straight to it, in its width and with the styled head of every other table.
     """
     s = summary["summary"]
     mismatch_count = s.get("structural", 0)
@@ -3818,11 +3820,14 @@ def print_diff_summary(
             )
         )
 
-    buffer = StringIO()
-    terminal = Console(file=buffer, width=width, color_system=None, highlight=False)
-    terminal.print(_diff_table(rows, terminal.width))
-    for line in buffer.getvalue().splitlines():
-        write(line.rstrip())
+    if console is not None:
+        console.print(_diff_table(rows, console.width))
+    else:
+        buffer = StringIO()
+        plain = Console(file=buffer, width=width, color_system=None, highlight=False)
+        plain.print(_diff_table(rows, plain.width))
+        for line in buffer.getvalue().splitlines():
+            write(line.rstrip())
     write("")
     if not mismatches_only:
         for mark, meaning in legend.items():
