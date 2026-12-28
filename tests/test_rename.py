@@ -354,6 +354,58 @@ class TestRenameFunctionEverywhere:
         assert "func_a" not in text
         assert text.count("renamed_fn") == 2
 
+    def test_renames_bindings_after_conditional_block_openers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _src(
+            tmp_path,
+            "shared.c",
+            SourceFixture(
+                """\
+void before(int x) {
+    while (x) {
+        while (x) {
+#ifdef ALT
+            if (x) {
+#else
+            if (!x) {
+#endif
+                x--;
+            }
+        }
+    }
+}
+int unrelated(void) { return 0; }
+#ifdef ALT
+/* ADDRESS: ALT 0x10001000 */
+int target(void) { return 1; }
+#else
+/* ADDRESS: BASE 0x10002000 */
+int target(void) { return 2; }
+#endif
+""",
+                {
+                    "ALT.0x10001000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                    "BASE.0x10002000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                },
+            ),
+        )
+        caller = _src(
+            tmp_path, "caller.c", "int target(void);\nint call(void) { return target(); }\n"
+        )
+        _patch_sources(monkeypatch, [source, caller])
+        plan = rename_ops.plan_symbol_rename(
+            _cfg(tmp_path), "target", "renamed", store="function", all_modules=True, dry_run=True
+        )
+        assert plan.notes == []
+        assert [(r.module, r.va, r.new["symbol"]) for r in plan.rows] == [
+            ("ALT", 0x10001000, "_renamed"),
+            ("BASE", 0x10002000, "_renamed"),
+        ]
+        edits = {change.path: change.new_text for change in plan.files}
+        assert edits[source].count("int renamed(void)") == 2
+        assert "return renamed();" in edits[caller]
+
     def test_underscore_symbol_stripped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2161,6 +2213,41 @@ int (*last)(void) = target;
 """
         found = function_reference_occurrences(ParsedSource.parse(source), "target")
         assert [hit.line for hit in found] == [1, 4, 6, 11, 13]
+
+    @pytest.mark.parametrize("shadowed", [False, True])
+    def test_references_after_conditional_record_boundaries(self, shadowed: bool) -> None:
+        from rebrew.source.c_rename import ParsedSource, function_reference_occurrences
+
+        params = "int x, int (*target)(int, int)" if shadowed else "int x"
+        source = (
+            "extern int target(int, int);\n"
+            f"int caller({params}) {{\n"
+            """\
+struct {
+    int head;
+#ifndef ALT
+} first;
+struct {
+#endif
+    int tail;
+#ifdef ALT
+} whole;
+#else
+} last;
+#endif
+{
+    if (x) {
+        x = (int) target(x, 0);
+        x = (int) target(x, 1);
+    }
+    return x;
+}
+return x;
+}
+"""
+        )
+        found = function_reference_occurrences(ParsedSource.parse(source), "target")
+        assert [hit.line for hit in found] == ([1] if shadowed else [1, 17, 18])
 
     @pytest.mark.parametrize("directive", ["#elifdef B", "#elifndef B"])
     def test_a_call_under_elifdef_is_a_reference(self, directive: str) -> None:

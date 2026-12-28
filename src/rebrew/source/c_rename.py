@@ -26,6 +26,11 @@ lazy import bisect
 lazy from typing import Any
 
 from rebrew.errors import RebrewError
+lazy from rebrew.c_syntax.conditionals import (
+    conditional_fragments,
+    inactive_spans,
+    structural_variants,
+)
 lazy from rebrew.c_syntax.parser import (
     PREPROC_BRANCH_TYPES,
     find_function_name_in_node,
@@ -185,6 +190,9 @@ class ParsedSource:
     #: Cached ``_declaration_tokens`` lookups scoped to this immutable parse.
     _decl_cache: dict[tuple[int, str, str, int | None, bool], list[tuple[int, str | None]]] = field(
         init=False, repr=False, compare=False, default_factory=dict
+    )
+    _structural_views: tuple[tuple[bytes, Any], ...] | None = field(
+        init=False, repr=False, compare=False, default=None
     )
 
     @classmethod
@@ -453,7 +461,23 @@ _NON_FILE_SCOPE_CONTAINERS = frozenset(
 )
 
 
-def _iter_file_definitions(
+def _structural_sources(src: ParsedSource) -> tuple[tuple[bytes, Any], ...]:
+    """Cache same-coordinate parses of the structural branch alternatives."""
+    if src._structural_views is None:
+        parser_bytes = src.tree.root_node.text or b""
+        fragments, _ = conditional_fragments(parser_bytes)
+        src._structural_views = (
+            tuple(
+                (view, parse_c_source(view)[0])
+                for view in structural_variants(parser_bytes, fragments)
+            )
+            if fragments
+            else ()
+        )
+    return src._structural_views
+
+
+def _scan_file_definitions(
     src: ParsedSource, target_name: str | None = None
 ) -> list[tuple[str, Definition]]:
     found: list[tuple[str, Definition]] = []
@@ -507,6 +531,38 @@ def _iter_file_definitions(
             continue
         if node.named_child_count:
             stack.extend(reversed(node.named_children))
+    return found
+
+
+def _iter_file_definitions(
+    src: ParsedSource, target_name: str | None = None
+) -> list[tuple[str, Definition]]:
+    found = _scan_file_definitions(src, target_name)
+    if not src.tree.root_node.has_error:
+        return found
+    if target_name is not None and not name_regex(target_name).search(src.data):
+        return found
+    views = _structural_sources(src)
+    if not views:
+        return found
+    seen = {(name, entry.line) for name, entry in found}
+    inactive_lines: set[int] | None = None
+    for _, tree in views:
+        projected = ParsedSource(src.text, src.data, tree)
+        for name, entry in _scan_file_definitions(projected, target_name):
+            key = (name, entry.line)
+            if entry.kind != "function" or key in seen:
+                continue
+            if inactive_lines is None:
+                inactive_lines = {
+                    line
+                    for start, end in inactive_spans(src.data, {}, ())
+                    for line in range(src.line_col(start)[0], src.line_col(end)[0])
+                }
+            if entry.line in inactive_lines:
+                entry = Definition(entry.kind, entry.static, entry.line, definitely_inactive=True)
+            found.append((name, entry))
+            seen.add(key)
     return found
 
 
@@ -936,6 +992,41 @@ def _iter_function_ref_matches(
     return out
 
 
+def _recover_conditional_references(
+    src: ParsedSource,
+    name: str,
+    name_bytes: bytes,
+    matches: list[tuple[int, int]],
+    hits: list[tuple[int, int, str]],
+) -> list[tuple[int, int, str]]:
+    """Recover references obscured by conditional declarations that split braces."""
+    found = {(start, end) for start, end, _ in hits}
+    candidates = {
+        (start, end)
+        for start, end in matches
+        if (start, end) not in found
+        and classify(src, start, end, name) in (ROLE_TYPENAME, ROLE_MEMBER)
+    }
+    if not candidates:
+        return []
+    seen: set[tuple[int, int]] = set()
+    for view, tree in _structural_sources(src):
+        visible = [(start, end) for start, end in matches if view[start:end] == name_bytes]
+        eligible = candidates.intersection(visible)
+        if not eligible:
+            continue
+        projected = ParsedSource(src.text, src.data, tree)
+        references = {
+            (start, end)
+            for start, end, role in _iter_function_ref_matches(projected, name, name_bytes, visible)
+            if role == ROLE_IDENT
+        }
+        # An alternate branch can introduce a declaration that shadows the function.
+        candidates.difference_update(eligible - references)
+        seen.update(eligible)
+    return [(start, end, ROLE_IDENT) for start, end in candidates & seen]
+
+
 def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
     """Uses and declarations of the external function *name*.
 
@@ -952,6 +1043,8 @@ def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurre
     if not matches:
         return []
     hits = _iter_function_ref_matches(src, name, name_bytes, matches)
+    if len(hits) < len(matches) and src.tree.root_node.has_error:
+        hits.extend(_recover_conditional_references(src, name, name_bytes, matches, hits))
     if not hits:
         return []
     hits.sort()
