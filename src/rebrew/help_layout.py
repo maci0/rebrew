@@ -508,9 +508,11 @@ def render_help(page: HelpPage, width: int, *, color: bool) -> str:
         out.heading(title)
         rows = [item for item in body if isinstance(item, HelpRow)]
         own = max((_label_len(row) for row in rows), default=0)
+        if own > 4:
+            own = max(own, column) if own <= width // 2 else column
         for item in body:
             if isinstance(item, HelpRow):
-                out.row(item, own if own <= 4 else max(own, column), width)
+                out.row(item, own, width)
             else:
                 out.paragraph(item, width, _INDENT)
     if epilog.examples:

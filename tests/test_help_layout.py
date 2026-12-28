@@ -81,6 +81,15 @@ class TestRenderHelp:
         block = text.partition("Examples\n")[2]
         assert re.sub(r"\s*\\\n\s*", " ", block).strip() == command
 
+    def test_a_long_label_leaves_its_text_most_of_the_page(self) -> None:
+        epilog = "[bold]Files:[/bold]\n\n  <output>/coverage-<target>.toml  One text document per target\n"
+        page = _page(epilog)
+        narrow = render_help(page, 40, color=False).splitlines()
+        start = narrow.index("  <output>/coverage-<target>.toml")
+        text = [line.strip() for line in narrow[start + 1 :] if line.strip()]
+        assert text[:2] == ["One text document per", "target"]
+        assert "  <output>/coverage-<target>.toml  One text" in render_help(page, 100, color=False)
+
     def test_help_text_reads_as_plain_words(self) -> None:
         abbreviated = option_row(["--flags"], text="Compiler flags, e.g. /O2 /Gd.")
         assert abbreviated.text == "Compiler flags, e.g. /O2 /Gd"

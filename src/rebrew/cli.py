@@ -1664,13 +1664,13 @@ def _broken_between_words(line: str, width: int) -> list[str]:
     """*line* as lines of *width* columns. A longer word, such as a path, stays whole."""
     if len(line) <= width:
         return [line]
-    text = line.lstrip()
+    text = line.lstrip().removeprefix("- ")
     lead = line[: len(line) - len(text)]
     return textwrap.wrap(
         text,
         width,
         initial_indent=lead,
-        subsequent_indent=lead + "  " * text.startswith("- "),
+        subsequent_indent=" " * len(lead),
         break_long_words=False,
         break_on_hyphens=False,
     )

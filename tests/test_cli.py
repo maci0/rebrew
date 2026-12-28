@@ -696,6 +696,18 @@ class TestPrintReportText:
         else:
             assert lines[-1] == f"      {reason}"
 
+    def test_a_long_path_stays_beside_its_bullet(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        shown = Console(width=40, height=20, force_terminal=True)
+        monkeypatch.setattr("rebrew.cli.console", shown)
+        path = "/p/" + "n" * 50
+        lines = report_text({"inputs": [path, f"{path} is not a source of this target"]})
+        assert lines.splitlines() == [
+            "inputs:",
+            f"  - {path}",
+            f"  - {path}",
+            "    is not a source of this target",
+        ]
+
     def test_scalar_text_for_config_rows(self) -> None:
         assert report_scalar_text(False) == "false"
         assert report_scalar_text(None) == "none"
