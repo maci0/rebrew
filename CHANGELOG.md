@@ -21,6 +21,7 @@
 - **Fix:** `binary asm show` on a terminal keeps the mnemonics in one column below an instruction of more than 10 bytes. `orphans list` prints a status in its own color, `diagnose stack` prints a frame size with its unit, `binary analyze` says that no signature file applies to the binary, and a function that was not compiled names its toolchain once.
 - **Fix:** Square brackets stay in the text. The console read `[rdi + 4]`, `[options]` or `[abort]` as a style and dropped the word: `binary imports list` named 12 of 36 import stubs of a MinGW program, `diff` cut the operand of the first missing instruction, `blocker show` a part of the text, `binary analyze` a part of a string, and `cfg detect-crt apply` the name of the target.
 - **Fix:** `diagnose near --all` prints the first sentence of each diagnosis. It cut the text at 60 characters without a mark ("but 5 real bytes"). `init --refresh-agents` names the files it wrote and says when nothing is out of date.
+- **Fix:** ARM Thumb branch comparisons mask 16-bit relocation fields while keeping the following instruction visible in probe scores.
 
 ## [6.192.0] - 2026-12-28
 
