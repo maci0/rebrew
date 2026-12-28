@@ -168,6 +168,56 @@ class TestProveCLIStatusGuard:
         # A RELOC match is not byte-identical: its addresses are not compared.
         assert "byte-for-byte" not in result.output
 
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_reloc_match_is_not_green(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool
+    ) -> None:
+        """The report said "Bytes already match" in the color of EXACT."""
+        import io
+
+        from rich.console import Console
+        from rich.theme import Theme
+        from typer.testing import CliRunner
+
+        from rebrew.matching import prove as pm
+        from rebrew.status_style import STATUS_COLORS
+        from rebrew.theme import RICH_STYLES
+
+        def matched(*_args: object, **_kwargs: object) -> None:
+            raise pm._AlreadyMatched("RELOC", None)
+
+        proj_dir, src = self._make_project(tmp_path, "NEAR_MATCHING")
+        monkeypatch.setattr(pm, "_prepare_prove_inputs", matched)
+        monkeypatch.setattr(pm, "_promote_already_matched", lambda *_args: None)
+        out = io.StringIO()
+        monkeypatch.setattr(
+            pm,
+            "console",
+            Console(
+                file=out,
+                theme=Theme(RICH_STYLES),
+                force_terminal=True,
+                color_system="truecolor",
+                no_color=False,
+                width=120,
+                height=40,
+            ),
+        )
+        monkeypatch.chdir(proj_dir)
+        args = ["--target", "GAME", *(["--dry-run"] if dry_run else []), str(src)]
+        result = CliRunner().invoke(pm.app, args, catch_exceptions=False)
+        assert result.exit_code == 0
+
+        def code(style: str) -> str:
+            color = style.rpartition("#")[2]
+            red, green, blue = (int(color[i : i + 2], 16) for i in (0, 2, 4))
+            return f"38;2;{red};{green};{blue}"
+
+        text = out.getvalue()
+        assert text.startswith("Dry run: " if dry_run else "The function already matches: ")
+        assert f"{code(STATUS_COLORS['RELOC'])}mRELOC" in text
+        assert code(STATUS_COLORS["EXACT"]) not in text
+
     def test_rejects_stub_status(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         proj_dir, src = self._make_project(tmp_path, "STUB")
         result = self._invoke(proj_dir, src, monkeypatch)

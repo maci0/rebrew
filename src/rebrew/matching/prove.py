@@ -94,6 +94,7 @@ lazy from rebrew.metadata.bindings import (
     resolve_symbol,
 )
 lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     byte_size,
     counted,
@@ -1974,11 +1975,12 @@ def main(
         if json_output:
             json_print(early)
         else:
+            shown = f"[{STATUS_COLORS.get(new_status, 'bold')}]{new_status}[/]"
             console.print(
-                f"[green]Bytes already match[/green]: "
-                f"{'would set' if dry_run else 'STATUS →'} "
-                f"[bold]{new_status}[/bold] (not PROVEN). "
-                f"Symbolic prove not needed."
+                f"Dry run: the function already matches, STATUS would be {shown}. "
+                "It needs no proof."
+                if dry_run
+                else f"The function already matches: {shown}, STATUS updated. It needs no proof."
             )
         raise typer.Exit(code=EXIT_OK) from None
     except _ProveError as e:
@@ -2833,7 +2835,7 @@ def _run_all_batch(
             new_st = message.split(":", 1)[1]
             if not json_output:
                 console.print(
-                    f"  The bytes already match: {untrusted_ident(new_st)}"
+                    f"  Already matches: {untrusted_ident(new_st)}"
                     + ("" if dry_run else ", STATUS updated")
                 )
         else:
