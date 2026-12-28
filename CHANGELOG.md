@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** ARM Thumb branch comparisons mask 16-bit relocation fields while keeping the following instruction visible in probe scores.
+
 ## [6.192.0] - 2026-12-28
 
 - **Changed:** A compiler version reads "GCC 13-win32", without the "(GNU)" of GCC's own ident string. The evidence names the compiler once too: "MinGW (GCC 13-win32)". A distribution's package stays: "GCC (Ubuntu 13.3.0) 13.3.0".

@@ -50,6 +50,7 @@ class TestProbeRelocationContext:
         actual: int = 0x12345678,
         iat: bool = False,
         catalog_error: bool = False,
+        thumb_branch: bool = False,
     ) -> Result:
         import rebrew.compare.coff_reloc as relocs
         import rebrew.compiler.overrides as overrides
@@ -68,6 +69,13 @@ class TestProbeRelocationContext:
         candidate = (b"\xa1" if kind == 6 else b"\xe8") + bytes(4) + b"\xc3"
         target_value = actual if kind == 6 else actual - 0x1000 - 5
         target = candidate[:1] + struct.pack("<I", target_value) + candidate[-1:]
+        record = CoffRelocRecord(1, kind, "_value")
+        if thumb_branch:
+            cfg.capstone_arch = capstone.CS_ARCH_ARM
+            cfg.capstone_mode = capstone.CS_MODE_THUMB
+            candidate = bytes.fromhex("00 bf fe d1 00 20")
+            target = bytes.fromhex("00 bf 10 d1 01 20")
+            record = CoffRelocRecord(2, 103, "_value", format="elf-arm", width=2)
         monkeypatch.setattr(probe, "require_config", lambda **kw: cfg)
         monkeypatch.setattr(probe, "select_annotation", lambda *a, **kw: (source, ann, 0x1000))
         monkeypatch.setattr(probe, "load_binary", lambda p: None)
@@ -79,7 +87,7 @@ class TestProbeRelocationContext:
         monkeypatch.setattr(
             parsers,
             "parse_obj_symbol_and_relocs",
-            lambda *a: (candidate, {1: "_value"}, [CoffRelocRecord(1, kind, "_value")]),
+            lambda *a: (candidate, {record.offset: record.symbol}, [record]),
         )
 
         def lookup(cfg: Any) -> dict[str, int]:
@@ -119,6 +127,15 @@ class TestProbeRelocationContext:
         payload = cli_payload(result)
         assert (payload["matched"] == payload["total"]) is matched
         assert (payload["matched_reloc"] == payload["total"]) is matched
+
+    def test_thumb_branch_keeps_following_instruction_visible(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = self._invoke(tmp_path, monkeypatch, thumb_branch=True)
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["matched"] == payload["matched_reloc"] == 5
+        assert payload["total"] == 6
 
     def test_catalog_failure_is_an_infrastructure_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
