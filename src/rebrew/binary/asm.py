@@ -1286,7 +1286,9 @@ def _run_hex_mode(
     )
     if view.ne_seg is not None:
         console.print(f"SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})")
-    if view.conv != "unknown":
+    # The rules of calling_convention() are those of 16-bit and 32-bit x86: a
+    # plain ``ret`` is no sign of cdecl on x86-64 or ARM64.
+    if view.conv != "unknown" and getattr(cfg, "arch", "") in ("x86_16", "x86_32", "xtensa"):
         console.print(f"Calling convention: {view.conv}")
     console.print()
     if on_terminal:

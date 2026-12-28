@@ -28,6 +28,7 @@
 - **Changed:** The cost line of an LLM seed reads "33 tokens (prompt 11, completion 22), 1.2 s", with thousands separators. `match run` reports a restart as "Restart 1: 2 new candidates from the seed after 3 generations without progress".
 - **Changed:** `orphans prune` names what it keeps ("Kept 1 orphaned block with a matched or proven status") and how to delete it. It said "earned orphan".
 - **Fix:** A count has its noun in the right number in `coverage catalog --fix-sizes`, `todo --stats` ("1 of 4 functions has source"), `build symbol-stubs`, `library match`, `library signatures` and `metadata reconcile`, and a part that is zero is left out.
+- **Fix:** `binary asm show` names a calling convention for 16-bit and 32-bit x86 only. It called every x86-64 and ARM64 function cdecl, because each ends in a plain `ret`.
 - **Fix:** Mermaid draws the graph of `source graph`. Its first line lacked the word `init:`, and Mermaid 11 and 13 refused the whole file with a parse error.
 - **Fix:** `diagnose near` calls the relocation sites the largest part of the delta. It said "Most of the delta" also for 45%.
 - **Fix:** `similarity binary` lists functions below 100% only. It listed identical functions as the least similar ones.

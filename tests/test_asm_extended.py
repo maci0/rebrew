@@ -790,6 +790,24 @@ timeout = 60
         assert payload["stale_size"] is False
         assert calls == []  # never invoked
 
+    @pytest.mark.parametrize(("arch", "named"), [("x86_32", True), ("x86_64", False)])
+    def test_only_32_bit_x86_has_a_cdecl(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str, named: bool
+    ) -> None:
+        """A plain ``ret`` ends every x86-64 function; the listing called it cdecl."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        root = self._project(tmp_path)
+        toml = self._PROJECT_TOML.replace('arch = "x86_32"', f'arch = "{arch}"')
+        (root / "rebrew-project.toml").write_text(toml, encoding="utf-8")
+        monkeypatch.chdir(root)
+        result = CliRunner().invoke(app, ["binary", "asm", "show", "0x401000"])
+        assert result.exit_code == 0, result.output
+        assert ("Calling convention: cdecl" in result.stderr) is named
+        assert "ret" in result.stdout
+
 
 class TestHexDisassembly:
     """``hex_disassembly()`` is the importable form of ``rebrew binary asm show --format hex``."""
