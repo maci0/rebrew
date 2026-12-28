@@ -99,6 +99,8 @@ class SectionInfo:
     # Explicit code classification from format flags or the NE code probe.
     # None leaves it unstated, so `is_code_section` falls back to known names.
     is_code: bool | None = None
+    # The section table's own text when ``name`` came from the COFF string table ("/19").
+    raw_name: str = ""
 
     @property
     def is_code_section(self) -> bool:
@@ -301,6 +303,14 @@ def published_section_index(
     with _section_index_lock:
         published = getattr(info, "_section_index", None)
     return published[0] if published is not None else None
+
+
+def section_by_name(info: BinaryInfo, name: str) -> SectionInfo | None:
+    """The section called *name*, which may be the stored text of a long name (``/19``)."""
+    found = info.sections.get(name)
+    if found is None and name.startswith("/"):
+        found = next((sec for sec in info.sections.values() if sec.raw_name == name), None)
+    return found
 
 
 def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:

@@ -231,6 +231,20 @@ def decode_binary_name(raw: str | bytes) -> str:
     )
 
 
+def pe_section_names(section: Any) -> tuple[str, str]:
+    """The name of a LIEF PE section, and its stored text when that is another one.
+
+    A name of more than 8 bytes is stored as ``/19``, its offset in the COFF string table.
+    The stored text stays the name when the file has no such table or the offset is outside it.
+    """
+    stored = decode_binary_name(section.name).rstrip("\x00")
+    if stored.startswith("/") and (entry := getattr(section, "coff_string", None)) is not None:
+        long_name = decode_binary_name(entry.string).rstrip("\x00")
+        if long_name:
+            return long_name, stored
+    return stored, ""
+
+
 # ---------------------------------------------------------------------------
 # Format-specific loaders
 # ---------------------------------------------------------------------------
@@ -255,7 +269,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     exec_sections: list[SectionInfo] = []
 
     for section in binary.sections:
-        name = decode_binary_name(section.name).rstrip("\x00")
+        name, raw_name = pe_section_names(section)
         rva = try_parse_int(getattr(section, "virtual_address", None))
         vsize = try_parse_int(getattr(section, "virtual_size", None))
         raw_offset = try_parse_int(getattr(section, "pointerto_raw_data", None))
@@ -275,7 +289,13 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
         is_code = section.has_characteristic(exec_flag)
 
         info = SectionInfo(
-            name=name, va=va, size=vsize, file_offset=raw_offset, raw_size=raw_size, is_code=is_code
+            name=name,
+            va=va,
+            size=vsize,
+            file_offset=raw_offset,
+            raw_size=raw_size,
+            is_code=is_code,
+            raw_name=raw_name,
         )
         if is_code:
             exec_sections.append(info)
@@ -394,7 +414,7 @@ def _text_alias(source: SectionInfo) -> SectionInfo:
     `is_code_section` would resolve it as code by name; the stated False is
     what keeps the two entries from scanning the same bytes twice.
     """
-    return replace(source, name=".text", is_code=False)
+    return replace(source, name=".text", is_code=False, raw_name="")
 
 
 def _load_elf(binary: lief.ELF.Binary, path: Path) -> BinaryInfo:

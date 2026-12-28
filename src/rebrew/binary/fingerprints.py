@@ -452,7 +452,7 @@ def _shannon_entropy(data: bytes | memoryview) -> float:
 
 def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     """Per-section entropy directly from an already-parsed LIEF PE."""
-    from rebrew.formats.binary_loader import decode_binary_name
+    from rebrew.formats.binary_loader import pe_section_names
 
     image_base = try_parse_int(getattr(pe.optional_header, "imagebase", None))
     if image_base is None or image_base < 0:
@@ -479,7 +479,7 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
             continue
         out.append(
             {
-                "name": decode_binary_name(sec.name).rstrip("\x00"),
+                "name": pe_section_names(sec)[0],
                 "va": image_base + va,
                 "vsize": vsize,
                 "raw_size": raw_size,

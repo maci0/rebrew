@@ -264,8 +264,10 @@ def layout_fingerprint(binary_path: Path) -> str:
             raise ValueError(f"cannot read PE layout of {binary_path}")
         header_end = layout.section_table_offset + layout.number_of_sections * SECTION_ENTRY_SIZE
         h.update(info.data[:header_end])
-    for name in sorted(info.sections):
-        sec = info.sections[name]
+    # The names as the file stores them: a package keeps its digest when rebrew reads long names.
+    stored = {(sec.raw_name or name): sec for name, sec in info.sections.items()}
+    for name in sorted(stored):
+        sec = stored[name]
         h.update(name.encode("utf-8", "replace"))
         h.update(_fingerprint_field(sec.va))
         h.update(_fingerprint_field(sec.size))

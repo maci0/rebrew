@@ -239,6 +239,7 @@ def span_data_placements(cfg: ProjectConfig, built: Path) -> dict[tuple[str, int
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.formats.binary_loader import load_binary
+    from rebrew.formats.binary_model import section_by_name
     from rebrew.metadata.data import (
         load_data_metadata,
         module_visible_in_scope,
@@ -255,7 +256,7 @@ def span_data_placements(cfg: ProjectConfig, built: Path) -> dict[tuple[str, int
         name = str(fields.get("section") or "")
         if reference.format == image.format == "pe":
             name = aliases.get(name, name)
-        native, linked = reference.sections.get(name), image.sections.get(name)
+        native, linked = section_by_name(reference, name), section_by_name(image, name)
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
         if native is None or linked is None or size <= 0:
             continue

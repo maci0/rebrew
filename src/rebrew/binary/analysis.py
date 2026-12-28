@@ -54,6 +54,7 @@ lazy from rebrew.formats.binary_model import (
     SectionInfo,
     published_section_index,
     section_at_va,
+    section_by_name,
 )
 lazy from rebrew.utils import numpy_module
 
@@ -664,7 +665,7 @@ def extract_bytes(info: BinaryInfo, va: int, size: int) -> bytes:
 
 def section_range(info: BinaryInfo, name: str) -> tuple[int, int] | None:
     """Return ``(start_va, size)`` for the named section, or None."""
-    section = info.sections.get(name)
+    section = section_by_name(info, name)
     if section is None:
         return None
     return section.va, section.size
@@ -2022,9 +2023,10 @@ def iter_strings_stream(
     # Resolve (va, name) once, in VA order, dropping missing sections.
     ordered: list[tuple[int, str, int]] = []
     for name in names:
-        rng = section_range(info, name)
-        if rng is not None:
-            ordered.append((rng[0], name, rng[1]))
+        section = section_by_name(info, name)
+        if section is not None:
+            shown = section.name if name == section.raw_name else name
+            ordered.append((section.va, shown, section.size))
     ordered.sort(key=lambda row: row[0])
     is_ne = info.format == "ne"
     # Non-overlapping sections in VA order: yield section by section, so

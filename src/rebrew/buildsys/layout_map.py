@@ -32,7 +32,12 @@ lazy from rebrew.catalog.loaders import cached_function_list
 lazy from rebrew.catalog.registry import JumpTableProbe, RegistryEntry, build_function_registry
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
-lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_at_va
+lazy from rebrew.formats.binary_loader import (
+    extract_bytes_at_va,
+    load_binary,
+    pe_section_names,
+    section_at_va,
+)
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.present import field_list
 lazy from rebrew.utils import (
@@ -118,7 +123,7 @@ def _section_rows(info: BinaryInfo, pe: lief.PE.Binary | None) -> list[dict[str,
     chars: dict[str, int] = {}
     if pe is not None:
         for sec in pe.sections:
-            chars[(_lief_str(sec.name) or "").rstrip("\x00")] = int(sec.characteristics)
+            chars[pe_section_names(sec)[0]] = int(sec.characteristics)
     return [
         {
             "name": name,

@@ -47,6 +47,7 @@ lazy from rebrew.formats.binary_loader import (
     detect_format_and_arch,
     lief,
     parse_mz_header,
+    pe_section_names,
 )
 lazy from rebrew.formats.binary_model import read_binary_capped
 lazy from rebrew.formats.pe_headers import PE32_PLUS_MAGIC
@@ -807,7 +808,7 @@ def _pe_sections(pe: Any) -> list[dict[str, object]]:
         characteristics = _to_int(getattr(section, "characteristics", 0)) or 0
         sections.append(
             {
-                "name": _text(getattr(section, "name", "")),
+                "name": pe_section_names(section)[0],
                 "virtual_address": _to_int(getattr(section, "virtual_address", 0)) or 0,
                 "virtual_size": _to_int(getattr(section, "virtual_size", 0)) or 0,
                 "raw_size": _to_int(getattr(section, "sizeof_raw_data", 0)) or 0,
