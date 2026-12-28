@@ -56,8 +56,9 @@ class TestOrphansList:
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["list"])
         assert res.exit_code == 0, res.output
-        assert "0x2000" in res.output
-        assert "0x1000" not in res.output
+        assert "0x00002000" in res.output
+        assert "0x00001000" not in res.output
+        assert "1 orphaned block. rebrew orphans prune deletes it\n" in res.output
 
     def test_an_earned_status_has_its_own_color(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -72,8 +73,8 @@ class TestOrphansList:
         res = CliRunner().invoke(orphans.app, ["list"])
         assert res.exit_code == 0, res.output
         color = STATUS_COLORS["EXACT"]
-        assert [line for line in printed if "0x3000" in line] == [
-            f"  SERVER 0x3000  rebrew-functions.toml [{color}]EXACT[/{color}]"
+        assert [line for line in printed if "0x00003000" in line] == [
+            f"  SERVER 0x00003000  rebrew-functions.toml  [{color}]EXACT[/{color}]"
         ]
 
     def test_clean_tree_reports_none(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,7 +259,7 @@ class TestOrphansPrune:
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
         res = CliRunner().invoke(app, ["list"])
         assert res.exit_code == 0, res.output
-        assert "0x2000" in res.output
+        assert "0x00002000" in res.output
 
     def test_prune_json_deletes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Regression: `orphans prune --json` used to short-circuit on the listing path
@@ -653,7 +654,7 @@ class TestBatchDeletes:
         )
         res = CliRunner().invoke(app, ["prune"])
         assert res.exit_code == 0, res.output
-        assert "Holding back 1 earned" in res.output
+        assert "Kept 1 orphaned block with a matched or proven status." in res.output
         assert "Deleted 1 orphaned block\n" in res.output
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == earned
         assert get_entry(tmp_path, 0x3000, "SERVER") == {}

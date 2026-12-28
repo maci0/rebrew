@@ -4499,8 +4499,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
             if inventory_missing:
                 payload["inventory_missing"] = True
                 payload["warning"] = (
-                    "function inventory missing; orphan classification is unmeasured "
-                    "(prune refuses until it exists)"
+                    "the function inventory is missing, so this list is not reliable; "
+                    "prune refuses until it exists"
                 )
             _fast_json_print(payload)
 

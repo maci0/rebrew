@@ -39,7 +39,13 @@ lazy from rebrew.config import address_comments_for_file, inventory_path_for, ta
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
 lazy from rebrew.status_style import STATUS_COLORS
-lazy from rebrew.utils import counted, preset_module_key, read_toml_text, try_parse_int
+lazy from rebrew.utils import (
+    agree,
+    counted,
+    preset_module_key,
+    read_toml_text,
+    try_parse_int,
+)
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
 #: Pruning holds back :data:`EARNED_STATUSES` blocks (a byte match or a
@@ -627,8 +633,8 @@ def manage_orphans(
     # the list verdict must say it decides nothing measured.
     inventory_missing = not inventory_path_for(cfg.reversed_dir, cfg).is_file()
     inventory_note = (
-        "function inventory missing; orphan classification is unmeasured "
-        "(prune refuses until it exists)"
+        "the function inventory is missing, so this list is not reliable; "
+        "prune refuses until it exists"
         if inventory_missing
         else None
     )
@@ -673,12 +679,13 @@ def manage_orphans(
         print_truncated_if(truncated, len(paged), total, offset, limit)
         for o in paged:
             color = STATUS_COLORS.get(o["status"], "default")
-            flag = f" [{color}]{o['status']}[/{color}]" if o["status"] in EARNED_STATUSES else ""
-            console.print(f"  {o['module']} {o['va']}  {o['store']}{flag}")
+            flag = f"  [{color}]{o['status']}[/{color}]" if o["status"] in EARNED_STATUSES else ""
+            console.print(f"  {o['module']} 0x{int(o['va'], 16):08x}  {o['store']}{flag}")
         for s in support:
             console.print(f"  support file {s['file']} ({s['module']})")
         console.print(
-            f"\n{_scope(total, len(support))}. [bold]rebrew orphans prune[/bold] deletes them"
+            f"\n{_scope(total, len(support))}. [bold]rebrew orphans prune[/bold] deletes "
+            f"{agree(total + len(support), 'it', 'them')}"
         )
         return
 
@@ -714,7 +721,9 @@ def manage_orphans(
             console.print("No orphaned metadata blocks.")
         elif dry_run:
             suffix = (
-                f" ({held_count} earned held back)" if held_count and not include_matched else ""
+                f", {held_count:,} matched or proven kept"
+                if held_count and not include_matched
+                else ""
             )
             console.print(f"Dry run: {_scope(len(doomed), len(support))} would be deleted{suffix}")
         else:
@@ -725,9 +734,8 @@ def manage_orphans(
         return
     if held_count and not include_matched and not json_output:
         console.print(
-            f"Holding back {counted(held_count, 'earned orphan')} "
-            "(EXACT/RELOC/PROVEN with no source binding; restore the binding or pass "
-            "[bold]--include-matched[/bold])"
+            f"Kept {counted(held_count, 'orphaned block')} with a matched or proven status. Restore the "
+            "source binding, or pass [bold]--include-matched[/bold] to delete."
         )
 
     from rebrew.metadata.data import delete_data_entries_batch

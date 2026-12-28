@@ -10,6 +10,7 @@
 - **Changed:** `binary preview-extents` prints a table with the size in the inventory, the size of the stored match and what differs, and names the command that changes a row. It printed the state of its JSON ("review-trailing-code  size=64").
 - **Changed:** `match partitions` and `match climb` name addresses and scores in words. `partitions` printed Python lists ("['0x10001000'] + ['0x10002000']"), and `climb --dry-run` begins with "Dry run:".
 - **Changed:** The cost line of an LLM seed reads "33 tokens (prompt 11, completion 22), 1.2 s", with thousands separators. `match run` reports a restart as "Restart 1: 2 new candidates from the seed after 3 generations without progress".
+- **Changed:** `orphans prune` names what it keeps ("Kept 1 orphaned block with a matched or proven status") and how to delete it. It said "earned orphan".
 
 ## [6.193.0] - 2026-12-28
 
