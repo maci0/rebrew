@@ -1421,3 +1421,14 @@ class TestRunProvidersStartedFutures:
         assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}
         # Witness: the second provider completed before the first.
         assert completed_providers.index("rizin aa;aap") < completed_providers.index("rizin aaa")
+
+
+def test_the_sources_of_functions_are_named_in_words() -> None:
+    from rebrew.binary.discover import _source_counts
+
+    counts = {"eh_frame": 23, "elf symbols": 28, "capstone sweep": 1700, "rizin aaa": 4, "pdata": 0}
+    assert _source_counts(counts) == [
+        "23 from eh_frame",
+        "28 from ELF symbols",
+        "1,700 from a capstone sweep",
+    ]

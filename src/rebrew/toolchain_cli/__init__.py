@@ -151,7 +151,7 @@ def list_cmd(
     table = TerminalTable(title="Toolchains")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
     verbose = option_default(verbose, False)
-    columns = ["Name", "Image", "Runtime"]
+    columns = ["Name", "Image", "Runner"]
     if verbose:
         columns += ["Compiler", "Flags", "Object"]
     if show_origin:

@@ -1192,7 +1192,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 # 7.99997 (one ulp short of uniform) as a perfect 8.0000,
                 # and a non-finite hand-built row would print verbatim.
                 f"{floor_places(entropy, 4):.4f}"
-                if isinstance(entropy, float) and math.isfinite(entropy)
+                if section.get("raw_size") and isinstance(entropy, float) and math.isfinite(entropy)
                 else "-",
                 _protection_text(section),
                 ", ".join(_names_text(section.get("characteristics"))) or "-",
@@ -1219,9 +1219,6 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
 
     checklist = info.get("security")
     if isinstance(checklist, dict):
-        score = info.get("security_score")
-        if isinstance(score, dict):
-            console.print(f"\n{score.get('enabled')} of {score.get('total')} protections are on")
         table = TerminalTable(title="Security checklist")
         table.add_column("Item", style="bold")
         table.add_column("State")
@@ -1242,6 +1239,9 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 f"{untrusted_ident(name or '-')} {raw_text}",
             )
         console.print(table)
+        score = info.get("security_score")
+        if isinstance(score, dict):
+            console.print(f"{score.get('enabled')} of {score.get('total')} are on")
 
     exports = info.get("exports")
     if isinstance(exports, list) and exports:

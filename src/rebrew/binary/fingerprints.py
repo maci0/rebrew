@@ -913,7 +913,8 @@ def main(
                 # refuse non-finite rows: ``:.4f`` nearest reads 7.99997
                 # as 8.0000, and NaN/inf would print verbatim.
                 f"{floor_places(float(entropy_value), 4):.4f}"
-                if isinstance(entropy_value, (int, float))
+                if section.get("raw_size")
+                and isinstance(entropy_value, (int, float))
                 and not isinstance(entropy_value, bool)
                 and not (isinstance(entropy_value, float) and not math.isfinite(entropy_value))
                 else "-",

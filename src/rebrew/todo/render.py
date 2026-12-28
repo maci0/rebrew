@@ -99,7 +99,6 @@ def render_stats_header(
     matching: int,
     stub: int,
     documented: int,
-    denominator: int,
     out_console: Any = None,
 ) -> None:
     """Print the coverage counts for ``--stats`` and for an empty list."""
@@ -124,8 +123,7 @@ def render_stats_header(
     target_console.print()
     target_console.print(table)
     target_console.print(
-        f"\n{covered:,} of {counted(total_funcs, 'function')} have source, "
-        f"{exact + reloc:,} of {denominator:,} are matched"
+        f"\n{covered:,} of {counted(total_funcs, 'function')} have source"
         + (f", {documented:,} are documented as not a target" if documented else "")
         + "."
     )

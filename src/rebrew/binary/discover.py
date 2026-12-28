@@ -1283,13 +1283,21 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
         pool.shutdown(wait=True)
 
 
+#: Sources whose key is not how a sentence names them.
+_SOURCE_NAMES = {
+    "merged-rizin": "rizin",
+    "elf symbols": "ELF symbols",
+    "capstone sweep": "a capstone sweep",
+}
+
+
 def _source_counts(sources: dict[str, int]) -> list[str]:
-    """``"80 from capstone sweep"`` for each source that found functions.
+    """``"80 from a capstone sweep"`` for each source that found functions.
 
     The two rizin analyses overlap, so they read as their merged count.
     """
     return [
-        f"{count:,} from {'rizin' if name == 'merged-rizin' else name}"
+        f"{count:,} from {_SOURCE_NAMES.get(name, name)}"
         for name, count in sources.items()
         if count and name not in ("rizin aaa", "rizin aa;aap")
     ]
@@ -1297,8 +1305,7 @@ def _source_counts(sources: dict[str, int]) -> list[str]:
 
 def _warn_without_rizin(sources: dict[str, int]) -> None:
     """Say once that rizin's analyses are missing from the merge, and what is left."""
-    names = {"elf symbols": "ELF symbols", "capstone sweep": "a capstone sweep"}
-    used = [names.get(name, name) for name, count in sources.items() if count]
+    used = [_SOURCE_NAMES.get(name, name) for name, count in sources.items() if count]
     listed = " and ".join(filter(None, (", ".join(used[:-1]), *used[-1:])))
     logger.warning(
         "rizin is not installed, so functions come from %s",

@@ -288,7 +288,6 @@ def main(
                 matching=matching,
                 stub=stub,
                 documented=documented,
-                denominator=denominator,
                 out_console=console,
             )
 

@@ -90,7 +90,7 @@ def test_toolchain_table_is_sorted_and_keeps_its_limit(monkeypatch: pytest.Monke
     def names(*options: str) -> list[str]:
         result = CliRunner().invoke(app, ["toolchain", "list", *options])
         assert result.exit_code == 0, result.output
-        rows = result.output.split("Runtime", 1)[1].split("\n\n")[0].splitlines()
+        rows = result.output.split("Runner", 1)[1].split("\n\n")[0].splitlines()
         return [name for row in rows for name in row.split()[:1] if name in known]
 
     assert names() == known

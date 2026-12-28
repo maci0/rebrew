@@ -512,9 +512,9 @@ def test_failures_stand_in_the_order_of_the_legends(monkeypatch: pytest.MonkeyPa
         matching=0,
         stub=0,
         documented=0,
-        denominator=10,
         out_console=Console(file=stats, width=100),
     )
+    assert "\n10 of 10 functions have source.\n" in stats.getvalue()
     for text in (batch.getvalue(), stats.getvalue()):
         shown = [line.split()[0] for line in text.splitlines() if line.strip()]
         assert [name for name in shown if name in counts] == [
