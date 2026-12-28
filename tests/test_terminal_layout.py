@@ -120,6 +120,17 @@ class TestTerminalTable:
             "         fcn_004012e0.c",
         ]
 
+    def test_a_moved_middle_column_of_phrases_needs_no_label(self) -> None:
+        table = TerminalTable()
+        for head in ("VA", "Reason", "Source"):
+            table.add_column(head)
+        table.add_row("0x00401000", "14 bytes differ in the first 50 B", "fcn_00401000.c")
+        assert _render(table, 34).splitlines()[1:] == [
+            "0x00401000  fcn_00401000.c",
+            "  14 bytes differ in the first 50",
+            "  B",
+        ]
+
     def test_narrow_list_of_fields_has_no_column_names(self) -> None:
         from rebrew.present import field_list
 
