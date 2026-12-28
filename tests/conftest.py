@@ -67,7 +67,7 @@ def _render_markup_strictly(*args: Any, **kwargs: Any) -> Text:
     return text
 
 
-rich.console.render_markup = _render_markup_strictly
+rich.console.render_markup = _render_markup_strictly  # ty: ignore[invalid-assignment] -- passes every argument on
 
 
 def pytest_configure(config: pytest.Config) -> None:
