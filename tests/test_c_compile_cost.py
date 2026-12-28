@@ -628,6 +628,74 @@ class TestMain:
         assert "fewer results than cases" in capsys.readouterr().err
 
 
+class TestGrowthIsMeasuredAgain:
+    """One disturbed set of rounds blocks nothing; a growth in both runs does."""
+
+    #: CPU seconds of the copy and the source: +34.9%, as a loaded host timed identical files.
+    DISTURBED = ([0.063, 0.064, 0.063, 0.065, 0.064], [0.085, 0.086, 0.085, 0.087, 0.086])
+    CLEAN = ([0.062, 0.063, 0.062, 0.064, 0.063], [0.063, 0.062, 0.063, 0.064, 0.063])
+
+    def _check(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *runs: tuple[list[float], list[float]],
+    ) -> int:
+        """``main`` on one source whose compiles take the seconds of *runs*."""
+        root, baseline = tmp_path / "root", tmp_path / "baseline"
+        shipped = _tree(root, ["src/x.c"])
+        _tree(baseline, ["src/x.c"])
+        # Each run starts with an untimed compile of both sides.
+        seconds = [iter([s for run in runs for s in (9.0, *run[side])]) for side in (0, 1)]
+
+        def measure(source: Path, mode: str, tmp: Path) -> float:
+            return next(seconds[0 if baseline in source.parents else 1])
+
+        monkeypatch.setattr(c_compile_cost, "_ROOT", root)
+        monkeypatch.setattr(c_compile_cost, "_MODES", ("-O0",))
+        monkeypatch.setattr(c_compile_cost, "shipped_sources", lambda: shipped)
+        monkeypatch.setattr(c_compile_cost, "measure", measure)
+        monkeypatch.setattr(sys, "argv", ["c_compile_cost", "--check", str(baseline)])
+        code = c_compile_cost.main()
+        assert [list(left) for left in seconds] == [[], []], "a planned compile did not run"
+        return code
+
+    def test_a_disturbed_set_and_a_clean_one_pass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert self._check(tmp_path, monkeypatch, self.DISTURBED, self.CLEAN) == 0
+        out, err = capsys.readouterr()
+        assert "1 over the budget, measuring again" in err
+        assert "growth:" not in err
+        # Both runs are in the log.
+        assert "0.063s (baseline copy) -> 0.085s" in out
+        assert "0.062s (baseline copy) -> 0.062s" in out
+
+    def test_a_growth_in_both_blocks_with_the_minimum_of_all_rounds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The whole second run is slower, the copy too: each run is judged by itself.
+        slower = ([0.090, 0.091, 0.090, 0.092, 0.091], [0.120, 0.121, 0.120, 0.122, 0.121])
+        assert self._check(tmp_path, monkeypatch, self.DISTURBED, slower) == 1
+        err = capsys.readouterr().err
+        assert "growth: src/x.c @ -O0 cpu 0.063s -> 0.085s (+34.9%)" in err
+
+    def test_a_growth_within_the_budget_is_measured_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        within = (self.CLEAN[0], [0.075] * 5)
+        assert self._check(tmp_path, monkeypatch, within) == 0
+        assert "measuring again" not in capsys.readouterr().err
+
+    def test_a_second_run_without_the_row_is_no_verdict(self) -> None:
+        over = [_sampled_row(1.0, 1.3)]
+        with pytest.raises(ValueError, match="refusing a verdict over one run"):
+            c_compile_cost.confirmed_growth(over, [])
+        other = _sampled_row(1.0, 1.3) | {"compiler": "another"}
+        with pytest.raises(ValueError, match="same compiler"):
+            c_compile_cost.confirmed_growth(over, [other])
+
+
 def _has_c_toolchain() -> bool:
     if not (shutil.which("gcc") or shutil.which("cc")) or not shutil.which("pkg-config"):
         return False

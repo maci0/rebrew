@@ -355,7 +355,7 @@ help:
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
-		'  make c-compile-cost      # per-source C compile CPU at -O0 and shipped -O2 (fortify) to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth past both sample spreads and the A/A floor; shifts inside either read inconclusive on stderr, exit 0; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
+		'  make c-compile-cost      # per-source C compile CPU at -O0 and shipped -O2 (fortify) to a temp dir, timed in the same run against its copy in tools/c-compile-baseline/ (blocks >25% growth past both sample spreads and the A/A floor that a second run shows too; shifts inside either read inconclusive on stderr, exit 0; C_COMPILE_REFRESH=1 copies the shipped sources there)' \
 		'  make types              # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1965,7 +1965,7 @@ c-fast:
 # c-optimized-check's object compile) to a temp dir in the same run,
 # one untimed compile each, then 5 interleaved rounds; the minimum
 # child-rusage CPU of each side decides, and growth past MAX_GROWTH
-# (25%) over the copy blocks. Timing both sides together on one
+# (25%) over the copy blocks when a second run shows it too. Timing both sides together on one
 # compiler cancels host speed, which a stored figure could not
 # (D-engines16-1606). Sources without a copy, copies without a
 # source, and a short source×mode row set are refused.

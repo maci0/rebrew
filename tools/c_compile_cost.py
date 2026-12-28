@@ -13,7 +13,9 @@ object flags (fortify, stack protector, PIE, CET) from
 ``compiler/unshare.py`` / ``c-optimized-check``; ``-O0`` keeps
 ``-U_FORTIFY_SOURCE`` like ``c-unoptimized-check`` (fortify needs ``-O``).
 ``--check DIR`` fails when any source's figure grows more than
-``--max-growth`` (default 25%) over its baseline copy's; sources without a
+``--max-growth`` (default 25%) over its baseline copy's, in two runs: a
+compile takes about 0.1 s, so one disturbed set of rounds showed +30% and
++35% for identical sources, and a growth is measured again. Sources without a
 copy, copies without a source, and a row set that omits any paired
 source×mode are refused (a short or unpaired table cannot read as
 within budget). Timed compiles force ``CCACHE_DISABLE``/``SCCACHE_DISABLE``
@@ -687,11 +689,40 @@ def growth_report(rows: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH)
 
         exceeds = Decimal(repr(current)) > Decimal(repr(base)) * (1 + Decimal(repr(max_growth)))
         if exceeds:
-            pct = (current / base - 1) * 100
-            problems.append(
-                f"growth: {row['source']} @ {row['mode']}"
-                f" cpu {base:.3f}s -> {current:.3f}s (+{pct:.1f}%)"
+            problems.append(_growth_line(row, base, current))
+    return problems
+
+
+def _growth_line(row: dict[str, Any], base: float, current: float) -> str:
+    pct = (current / base - 1) * 100
+    return (
+        f"growth: {row['source']} @ {row['mode']} cpu {base:.3f}s -> {current:.3f}s (+{pct:.1f}%)"
+    )
+
+
+def confirmed_growth(
+    over: list[dict[str, Any]], again: list[dict[str, Any]], *, max_growth: float = MAX_GROWTH
+) -> list[str]:
+    """One ``growth:`` line per row of *over* that is over the budget in *again* too.
+
+    *over* are the rows of the first run that :func:`growth_report` blocks, *again* is a
+    second run. Each run is judged by itself, spreads included, and the line has the minimum
+    of each side over the rounds of both.
+    """
+    second = {(row["source"], row["mode"]): row for row in again}
+    problems: list[str] = []
+    for row in over:
+        other = second.get((row["source"], row["mode"]))
+        if other is None or other.get("compiler") != row.get("compiler"):
+            raise ValueError(
+                f"{row['source']} @ {row['mode']}: the second run did not time it with the same"
+                " compiler; refusing a verdict over one run"
             )
+        if growth_report([other], max_growth=max_growth):
+            base, current = (
+                min(row[key], other[key]) for key in ("baseline_cpu_seconds", "cpu_seconds")
+            )
+            problems.append(_growth_line(row, base, current))
     return problems
 
 
@@ -708,6 +739,14 @@ def refresh(baseline_dir: Path) -> int:
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, copy)
     return len(shipped)
+
+
+def _print_rows(rows: list[dict[str, Any]]) -> None:
+    for row in rows:
+        print(
+            f"{row['source']} {row['mode']} cpu {row['baseline_cpu_seconds']:.3f}s (baseline copy)"
+            f" -> {row['cpu_seconds']:.3f}s  [{row.get('compiler', 'compiler identity not recorded')}]"
+        )
 
 
 def main() -> int:
@@ -772,13 +811,18 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    for row in rows:
-        print(
-            f"{row['source']} {row['mode']} cpu {row['baseline_cpu_seconds']:.3f}s (baseline copy)"
-            f" -> {row['cpu_seconds']:.3f}s  [{row.get('compiler', 'compiler identity not recorded')}]"
-        )
+    _print_rows(rows)
+    blocked: list[str] = []
     try:
-        blocked = growth_report(rows, max_growth=args.max_growth)
+        over = [row for row in rows if growth_report([row], max_growth=args.max_growth)]
+        if over:
+            print(
+                f"c-compile-cost: {len(over)} over the budget, measuring again",
+                file=sys.stderr,
+            )
+            again = compare(args.check)
+            _print_rows(again)
+            blocked = confirmed_growth(over, again, max_growth=args.max_growth)
     except ValueError as exc:
         # Truncated or unrecomputable samples decide nothing: refuse the
         # run instead of reading a stale min as within budget.
