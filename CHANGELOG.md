@@ -58,7 +58,7 @@
 - **Changed:** The text of a preview opens with "Dry run: nothing was written" where it printed `dry_run: true`, and a real run no longer prints the field. `--json` keeps it.
 - **Fix:** `target add` quotes the target in its next command only when the shell needs it, and `metadata backup` says why the source tree must be copied.
 - **Fix:** A failed connection to Ghidra reads "cannot open an MCP session: …".
-- **Changed:** `binary fingerprints` and `binary pe-info` name their fields in words ("SHA-256", "Image base", "High-entropy VA"). They printed the keys of the JSON report. `pe-info` does not list the set flags a second time below their table.
+- **Changed:** `binary fingerprints` and `binary pe` name their fields in words ("SHA-256", "Image base", "High-entropy VA"). They printed the keys of the JSON report. `binary pe` does not list the set flags a second time below their table.
 - **Changed:** The image base in `doctor` and `binary analyze` and the addresses in `source units` have eight digits, as in every table.
 - **Fix:** `binary resource extract` on a file without a `.rsrc` section prints an `error:` line. The exit code was already 2.
 - **Changed:** `source register` says what it registered ("Registered 3 functions and 1 global"). `source rehome` lists only the rows it changes, with eight-digit addresses, and says so when there are none.
