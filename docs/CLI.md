@@ -8536,7 +8536,9 @@ Op details the contract leaves open:
   whose pattern matched at that address; `module` is that library when exactly
   one, `""` when several. A candidate with empty `module` names no library and
   is never written as one. A FLIRT match lists its real names sorted, the
-  placeholder `?` last.
+  placeholder `?` last. An import's `module` is the DLL's stem in upper case
+  (`KERNEL32`), or the ELF library as the file names it (`libc.so.6`; `LIBC.SO`
+  up to 6.193.0).
 - `rebrew.identify_library` answers `unreadable_signatures`: paths in the
   project's `flirt_sigs/` of signature files skipped as unreadable or
   unparsable (python-flirt panics included).

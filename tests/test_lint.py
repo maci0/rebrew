@@ -4089,6 +4089,23 @@ class TestW035UnknownModules:
         # Without the cross-target view it would still be flagged.
         assert "matches no target module" in self._warnings(self._cfg(tmp_path))
 
+    @pytest.mark.parametrize("configured", ["LIBC.SO", "libc.so.6"])
+    def test_both_names_of_an_elf_library_are_one_library(
+        self, tmp_path: Path, configured: str
+    ) -> None:
+        """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["LIBC.SO.0x1000"]\nkind = "LIBRARY"\n\n'
+            '["libc.so.6.0x1010"]\nkind = "LIBRARY"\n',
+            encoding="utf-8",
+        )
+        assert self._warnings(self._cfg(tmp_path, library_modules=[configured])) == ""
+        assert self._warnings(self._cfg(tmp_path, all_library_modules=[configured])) == ""
+        unknown = self._warnings(self._cfg(tmp_path))
+        assert unknown.count("matches no target module") == 1
+        assert "'libc.so.6'" in unknown
+
 
 class TestW036StrayMetadataStore:
     """W036: a store copy outside the directories the readers resolve."""

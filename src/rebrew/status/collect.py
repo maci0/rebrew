@@ -27,6 +27,7 @@ lazy from rebrew.utils import (
     last_change_ns,
     merged_span_bytes,
     numpy_module,
+    older_library_module,
     try_parse_int,
 )
 lazy from rebrew.utils import clip_span as clip_span
@@ -1990,6 +1991,10 @@ def collect_status(
             tail = native_tail_span(span_va, size, inventory_size, next_start, text_hi)
             if tail is not None:
                 native_tails.append(tail)
+    # One ELF library whose older rows have the older name is one module.
+    for module, older in [(name, older_library_module(name)) for name in module_status]:
+        for status, count in module_status.pop(older, {}).items() if older else ():
+            module_status[module][status] = module_status[module].get(status, 0) + count
     report.similarity = {
         status: {"count": len(values), "mean": _similarity_mean(values)}
         for status, values in similarity_values.items()

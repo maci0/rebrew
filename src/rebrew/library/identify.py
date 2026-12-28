@@ -746,9 +746,11 @@ def _flirt_candidates(
 def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
     """IAT import stubs — jmp [IAT] thunks identify the imported API.
 
-    The module comes from the import table's DLL (KERNEL32, DDRAW, ...), not
-    a name heuristic — DirectDrawCreate is DirectX, not MSVCRT.  An import
-    without a DLL name falls back to the CRT-prefix heuristic.
+    The module comes from the import table: the DLL's stem in upper case
+    (KERNEL32, DDRAW, ...), or the ELF library as the file names it
+    (``libc.so.6``).  A name heuristic would be wrong: DirectDrawCreate is
+    DirectX, not MSVCRT.  An import without a library falls back to the
+    CRT-prefix heuristic.
     """
     from rebrew.formats.import_table import find_import_stub_slots, parse_imports
 
@@ -761,6 +763,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             for rec in parse_imports(cfg.target_binary)
             if (iat_va := try_parse_int(rec["iat_va"])) is not None
         }
+        elf = bool(stubs) and _is_elf(Path(cfg.target_binary))
     except Exception as exc:
         console.print(
             f"[yellow]warning:[/yellow] import-stub detection skipped: {error_text(untrusted_ident(exc))}"
@@ -773,7 +776,10 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         if slot not in by_slot:  # the binary changed between the two reads
             continue
         name, dll = by_slot[slot]
-        module = dll.rsplit(".", 1)[0].upper() if dll else infer_module(name, default_module)
+        if not dll:
+            module = infer_module(name, default_module)
+        else:
+            module = dll if elf else dll.rsplit(".", 1)[0].upper()
         ordinal = _ORDINAL_RE.fullmatch(name)
         if ordinal:
             # An import by ordinal carries no name; the import library has one.
@@ -786,6 +792,14 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             )
         )
     return out
+
+
+def _is_elf(path: Path) -> bool:
+    try:
+        with path.open("rb") as image:
+            return image.read(4) == b"\x7fELF"
+    except OSError:
+        return False
 
 
 def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:

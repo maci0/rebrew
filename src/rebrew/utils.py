@@ -6,7 +6,7 @@ groups its commonly used helpers by purpose.
 - **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``csv_safe_cell``, ``strip_body``,
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
   ``is_safe_c_ident``, ``within_char_limit``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
-  ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
+  ``ascii_slug``, ``preset_module_key``, ``library_module_keys``, ``toml_safe``,
   ``parse_int_literal``, ``parse_c_integer_literal``, ``clamped_nonneg_int``,
   ``source_newline``,
   ``safe_shlex_split``, ``shell_quote``, ``untrusted_literal`` / ``untrusted_text`` /
@@ -4134,6 +4134,24 @@ def preset_module_key(name: str) -> str:
     names are already NFC (the whole-tree pass hits this per row).
     """
     return (name if name.isascii() else unicodedata.normalize("NFC", name)).upper()
+
+
+_ELF_LIBRARY_RE = re.compile(r"\.so(\.|$)")
+
+
+def older_library_module(name: str) -> str:
+    """The module name that rebrew up to 6.193.0 stored for the ELF library *name*.
+
+    It was the upper-case stem, ``LIBC.SO`` for ``libc.so.6``. Empty for a name
+    of any other kind.
+    """
+    return name.rpartition(".")[0].upper() if _ELF_LIBRARY_RE.search(name) else ""
+
+
+def library_module_keys(name: str) -> frozenset[str]:
+    """The :func:`preset_module_key` of every module name the rows of one library may have."""
+    older = older_library_module(name)
+    return frozenset(preset_module_key(module) for module in (name, older) if module)
 
 
 def strip_body(prototype: str) -> str:

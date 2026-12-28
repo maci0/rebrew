@@ -343,6 +343,33 @@ class TestWriteCandidates:
         assert entry["name"] == "malloc"
 
 
+class TestRowsOfAnOlderVersion:
+    """Rows written up to 6.193.0 call libc.so.6 ``LIBC.SO``."""
+
+    def test_an_identified_address_gets_no_second_row(self, tmp_path: Path) -> None:
+        import rebrew.library.identify as il
+
+        cfg = _cfg(tmp_path)
+        cfg.source_ext = ".c"
+        cfg.reversed_dir.mkdir(parents=True)
+        write_source(
+            cfg.reversed_dir / "library_libc.so.h",
+            "/* Library function identities live in rebrew-functions.toml. */\n",
+            encoding="utf-8",
+            metadata_fields={
+                "LIBC.SO.0x401030": {"kind": "LIBRARY", "name": "puts", "symbol": "puts"}
+            },
+        )
+        found = [
+            LibCandidate(va=va, name=name, module="libc.so.6", kind="import", confidence=0.3)
+            for va, name in ((0x401030, "puts"), (0x401040, "exit"))
+        ]
+        assert write_candidates(cfg, found, il._existing_vas(cfg)) == 1
+        assert get_entry(cfg.metadata_dir, 0x401030, "libc.so.6") == {}
+        assert get_entry(cfg.metadata_dir, 0x401030, "LIBC.SO")["name"] == "puts"
+        assert get_entry(cfg.metadata_dir, 0x401040, "libc.so.6")["name"] == "exit"
+
+
 class TestExistingVas:
     def test_target_function_markers_are_respected(self, tmp_path: Path) -> None:
         """A decompiled FUNCTION marker counts as existing, so no LIBRARY marker is
@@ -779,6 +806,31 @@ class TestImportModuleFromDll:
         by_name = {c.name: c.module for c in out}
         assert by_name["DirectDrawCreate"] == "DDRAW"  # not MSVCRT
         assert by_name["_malloc"] == "MSVCRT"
+
+    def test_elf_import_takes_the_library_name_of_the_file(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """``libc.so.6`` has no stem to cut, and its case is part of its name."""
+        from rebrew.library.identify import _import_candidates
+
+        monkeypatch.setattr(
+            "rebrew.formats.import_table.find_import_stub_slots",
+            lambda path: {0x401030: 1, 0x401040: 2, 0x401050: 3},
+        )
+        monkeypatch.setattr(
+            "rebrew.formats.import_table.parse_imports",
+            lambda path: [
+                {"dll": "libc.so.6", "name": "puts", "iat_va": 1},
+                {"dll": "libGL.so.1", "name": "glEnd", "iat_va": 2},
+                {"dll": "plugin", "name": "run", "iat_va": 3},
+            ],
+        )
+        cfg = self._cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"\x7fELF")
+        out = {c.name: c.module for c in _import_candidates(cfg, "MSVCRT")}
+        assert out == {"puts": "libc.so.6", "glEnd": "libGL.so.1", "run": "plugin"}
+        cfg.target_binary.write_bytes(b"MZ\0\0")
+        assert _import_candidates(cfg, "MSVCRT")[2].module == "PLUGIN"
 
     def test_ordinal_import_takes_its_import_library_name(
         self, tmp_path: Path, monkeypatch

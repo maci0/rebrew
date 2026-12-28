@@ -33,6 +33,8 @@ lazy from rebrew.utils import (
     counted,
     error_text,
     file_bytes_equal,
+    library_module_keys,
+    older_library_module,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -1298,12 +1300,12 @@ def check_W035_unknown_modules(
 
     known = {preset_module_key(str(getattr(cfg, "module", "") or ""))}
     known |= {preset_module_key(str(name)) for name in (getattr(cfg, "target_modules", None) or ())}
-    known |= {
-        preset_module_key(str(name)) for name in (getattr(cfg, "library_modules", None) or ())
-    }
-    known |= {
-        preset_module_key(str(name)) for name in (getattr(cfg, "all_library_modules", None) or ())
-    }
+    for names in (
+        getattr(cfg, "library_modules", None),
+        getattr(cfg, "all_library_modules", None),
+    ):
+        for name in names or ():
+            known |= library_module_keys(str(name))
     known.discard("")
     if not known:
         return []
@@ -1313,7 +1315,9 @@ def check_W035_unknown_modules(
         else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     )
     distinct_modules = {str(module) for module, _va in entries}
-    unknown = sorted(m for m in distinct_modules if preset_module_key(m) not in known)
+    unmatched = {m for m in distinct_modules if known.isdisjoint(library_module_keys(m))}
+    # One library whose older rows have the older name: one warning, for the name in the file.
+    unknown = sorted(unmatched - {older_library_module(m) for m in unmatched})
     if not unknown:
         return []
     res = LintResult(Path("rebrew-functions.toml"))

@@ -771,6 +771,28 @@ class TestCollectStatus:
         report = collect_status(cfg)  # type: ignore[arg-type]
         assert report.library_identified == 1
 
+    @pytest.mark.parametrize("configured", ["LIBC.SO", "libc.so.6"])
+    def test_both_names_of_an_elf_library_are_one_module(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str
+    ) -> None:
+        """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        import rebrew.naming
+
+        cfg = _make_cfg(tmp_path)
+        cfg.external_libs = {configured: "libc.a"}
+        existing = {
+            va: {"filename": "library_c.h", "size": "6", "module": module, "kind": "LIBRARY"}
+            for va, module in ((0x2000, "LIBC.SO"), (0x2010, "libc.so.6"), (0x2020, "libc.so.6"))
+        }
+        monkeypatch.setattr(
+            rebrew.naming,
+            "load_data",
+            lambda cfg, **kw: ([], existing, dict.fromkeys(existing, "library_c.h")),
+        )
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        assert report.library_identified == 3
+        assert report.module_status == {"libc.so.6": {"LIBRARY": 3}}
+
     def test_library_rows_bucketed_in_module_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

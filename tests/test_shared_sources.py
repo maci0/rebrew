@@ -701,6 +701,28 @@ class TestSharedLibraryHeaderCoverage:
         assert existing[0x505000]["kind"] == "LIBRARY"
         assert existing[0x506000]["kind"] == "LIBRARY"
 
+    @pytest.mark.parametrize("configured", ["LIBC.SO", "libc.so.6"])
+    def test_load_data_keeps_both_names_of_an_elf_library(
+        self, tmp_path: Path, configured: str
+    ) -> None:
+        """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        from rebrew.naming import load_data
+
+        cfg = _cfg(tmp_path)
+        cfg.external_libs = {configured: "libc.a"}
+        write_source(
+            cfg.shared_dir / "library_libc.so.6.h",
+            "_puts\n\n_exit\n\n_sin\n",
+            encoding="utf-8",
+            metadata_fields={
+                "LIBC.SO.0x504000": {"kind": "LIBRARY"},
+                "libc.so.6.0x505000": {"kind": "LIBRARY"},
+                "libm.so.6.0x506000": {"kind": "LIBRARY"},
+            },
+        )
+        _ghidra, existing, _covered = load_data(cfg)
+        assert sorted(existing) == [0x504000, 0x505000]
+
     def test_matcher_raw_path_adds_shared_root(self, tmp_path: Path, monkeypatch) -> None:
         """Parity with the docker path: the raw subprocess compile must also
         see the shared root, or GA/diff on a shared file diverge from verify."""

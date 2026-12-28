@@ -46,6 +46,7 @@ lazy from rebrew.utils import (
     RESERVED_WINDOWS_STEMS,
     ascii_fold_preserve_case,
     fold_ident,
+    library_module_keys,
     preset_module_key,
     rel_display_path,
     try_parse_int,
@@ -483,7 +484,14 @@ def load_data(
     # Build a single-pass file index scoped to this target (plus external_libs
     # for library headers), while recording all indexed file paths so foreign-
     # bound files are not re-read as unindexed.
-    own_modules = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
+    own_modules: set[str] = set()
+    for name in getattr(cfg, "external_libs", None) or ():
+        own_modules |= library_module_keys(name)
+    if own_modules:
+        # An ELF library's rows may have the name of an older version beside the current one.
+        for module in {module for module, _va in metadata if ".so" in module}:
+            if not own_modules.isdisjoint(library_module_keys(module)):
+                own_modules.add(preset_module_key(module))
     if module_name:
         own_modules.add(preset_module_key(module_name))
     mod_keys: dict[str, str] = {"": "", module_name: target_key}
@@ -1279,7 +1287,9 @@ def scope_to_target(
     target_module_name = preset_module_key(target_raw) if target_raw else ""
     if not target_module_name:
         return existing
-    libs = {preset_module_key(m) for m in (getattr(cfg, "external_libs", None) or ())}
+    libs: set[str] = set()
+    for name in getattr(cfg, "external_libs", None) or ():
+        libs |= library_module_keys(name)
     mod_keys: dict[str, str] = {"": "", target_raw: target_module_name}
     mod_get = mod_keys.get
     out: dict[int, dict[str, str]] = {}
@@ -1294,7 +1304,7 @@ def scope_to_target(
             mod_keys[raw] = mkey
         if mkey == target_module_name:
             out[va] = info
-        elif libs and mkey in libs:
+        elif libs and not libs.isdisjoint(library_module_keys(raw)):
             kind = info.get("kind") or ""
             if kind == "LIBRARY" or kind.upper() == "LIBRARY":
                 out[va] = info
