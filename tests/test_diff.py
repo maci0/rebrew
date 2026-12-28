@@ -228,3 +228,85 @@ def test_unresolved_call_row_carries_the_candidate_relocation_symbol() -> None:
         {"offset": 2, "symbol": "_gm_FindNextFilteredEntity", "status": "UNRESOLVED"}
     ]
     assert "relocations" not in instructions[0]["candidate"]
+
+
+class TestAddressesOfTheFunction:
+    """Both sides are decoded at the function's VA; only the text of a branch depends on it."""
+
+    VA = 0x401290
+    #: ja out (backward), call out, mov from a global, jmp to its own start, ret.
+    TARGET = bytes.fromhex("77cc" + "e8d9ffffff" + "a100404000" + "ebf2" + "c3")
+
+    def _both(self, candidate: bytes, **options: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        from rebrew.matcher.scoring import diff_functions
+
+        at_zero = diff_functions(self.TARGET, candidate, as_dict=True, **options)
+        placed = diff_functions(self.TARGET, candidate, as_dict=True, va=self.VA, **options)
+        assert at_zero is not None
+        assert placed is not None
+        return at_zero, placed
+
+    @pytest.mark.parametrize(
+        ("candidate", "options"),
+        [
+            (TARGET, {}),
+            # The object before linking: the fields of the call and of the global are relocations.
+            (bytes.fromhex("77cce800000000a100000000ebf2c3"), {"reloc_offsets": [3, 8]}),
+            (
+                bytes.fromhex("77cce800000000a100000000ebf2c3"),
+                {"reloc_offsets": [3, 8], "invalid_relocs": [3]},
+            ),
+            # Another register, one instruction more, one less, another branch.
+            (bytes.fromhex("77cce8d9ffffff8b0d00404000ebf1c3"), {"register_aware": True}),
+            (bytes.fromhex("9077cce8d9ffffffa100404000ebf2c3"), {}),
+            (bytes.fromhex("77cce8d9ffffff"), {}),
+            (bytes.fromhex("72cce8d9ffffffa100404000ebf2c3"), {}),
+        ],
+    )
+    def test_only_the_text_changes(self, candidate: bytes, options: dict[str, Any]) -> None:
+        at_zero, placed = self._both(candidate, **options)
+        for rows in (at_zero["instructions"], placed["instructions"]):
+            for row in rows:
+                target, other = row["target"], row["candidate"]
+                if target and other and target["bytes"] == other["bytes"]:
+                    assert target["disasm"] == other["disasm"]
+        for row in (*at_zero["instructions"], *placed["instructions"]):
+            for side in ("target", "candidate"):
+                (row[side] or {}).pop("disasm", None)
+        assert placed == at_zero
+
+    def test_a_branch_names_its_address(self) -> None:
+        candidate = bytes.fromhex("77cce800000000a100000000ebf2c3")
+        at_zero, placed = self._both(candidate, reloc_offsets=[3, 8])
+        assert at_zero["instructions"][0]["target"]["disasm"] == "ja 0xffffffce"
+        assert [row["match"] for row in placed["instructions"]] == ["==", "~~", "~~", "==", "=="]
+        assert [row["target"]["disasm"] for row in placed["instructions"]] == [
+            "ja 0x40125e",
+            "call 0x401270",
+            "mov eax, dword ptr [0x404000]",
+            "jmp 0x401290",
+            "ret",
+        ]
+        assert [row["candidate"]["disasm"] for row in placed["instructions"]] == [
+            "ja 0x40125e",
+            "call 0x401297",
+            "mov eax, dword ptr [0]",
+            "jmp 0x401290",
+            "ret",
+        ]
+
+    def test_a_relocation_before_linking_gets_no_name(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The empty field of a call points behind the call, where the next function may start."""
+        import rebrew.compare.diff as diff
+
+        _at_zero, placed = self._both(bytes.fromhex("77cce800000000a100000000ebf2c3"))
+        rows = placed["instructions"]
+        diff._annotate_candidate_relocations(placed, [{"offset": 3, "symbol": "_cast_spell"}])
+        names = {0x401270: "cast_spell", 0x401297: "next_function", self.VA: "tick"}
+        monkeypatch.setattr(diff, "_global_name_map", lambda _cfg: names)
+        diff._resolve_global_names(rows, None)
+        assert rows[1]["target"]["disasm"] == "call cast_spell"
+        assert rows[1]["candidate"]["disasm"] == "call 0x401297"
+        assert rows[3]["target"]["disasm"] == rows[3]["candidate"]["disasm"] == "jmp tick"

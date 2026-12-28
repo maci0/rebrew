@@ -208,6 +208,7 @@ def _resolve_global_names(
 
     ``mov eax, dword ptr [0x10034640]`` → ``mov eax, dword ptr [g_stat1]``
     when the data scan knows the global — makes diffs far more readable.
+    The operand of a relocation in the candidate is no address yet, so it keeps its number.
 
     *name_to_va* is the map already built for reloc comparison when present;
     otherwise this path builds it once.
@@ -230,9 +231,12 @@ def _resolve_global_names(
     for row in instructions:
         if not isinstance(row, dict):
             continue
+        target_bytes = (row.get("target") or {}).get("bytes")
         for side in ("target", "candidate"):
             obj = row.get(side)
             if isinstance(obj, dict):
+                if obj.get("relocations") and obj.get("bytes") != target_bytes:
+                    continue
                 disasm = obj.get("disasm")
                 if disasm and "0x" in disasm:
                     obj["disasm"] = hex_sub(_rep, disasm)
@@ -474,6 +478,7 @@ def run_diff(
         pointer_size=ptr_size,
         reloc_widths=reloc_widths,
         disassembler=xtensa_disasm,
+        va=p.va_int,
     )
     if isinstance(summary, dict):
         from rebrew.compare.alignment import measure_alignment_and_graded
@@ -506,9 +511,9 @@ def run_diff(
         )
 
     if isinstance(summary, dict) and summary.get("instructions"):
-        _resolve_global_names(summary["instructions"], p.cfg, name_to_va=names)
         if bindings:
             _annotate_candidate_relocations(summary, bindings)
+        _resolve_global_names(summary["instructions"], p.cfg, name_to_va=names)
     missing_globals = _missing_global_hints(
         summary.get("instructions", []) if isinstance(summary, dict) else []
     )

@@ -807,8 +807,13 @@ their source file (shared `resolve_source_arg`), as in `rebrew prove` /
 
 When the candidate is shorter than the target, `--json` adds `missing_tail`
 (`count` / `first` / `last` target instruction of the not-yet-decompiled tail,
-e.g. `{"count": 6, "first": "call 0xcf26", "last": "ret"}`); the terminal
+e.g. `{"count": 6, "first": "call 0x40cf26", "last": "ret"}`); the terminal
 prints a matching hint.
+
+Both sides are decoded at the function's VA, so a call or a jump shows the
+address it goes to. In `--json` and CSV an address that has a name shows the name.
+The operand of a relocation in the candidate has no address before linking and
+keeps the number in its bytes.
 
 `--fix-blocker --json` embeds a `blocker` outcome dict (`written` / `cleared` /
 `text` / `delta` / `dry_run`), mirroring `rebrew diagnose near`'s

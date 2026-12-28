@@ -3067,6 +3067,38 @@ def _zero_reloc_single_insn(
     return res
 
 
+_Insns = list[tuple[int, int, str, str, bytes]]
+
+
+def _print_at(
+    rows: list[dict[str, Any]],
+    md: capstone.Cs,
+    va: int,
+    target: tuple[bytes, _Insns],
+    candidate: tuple[bytes, _Insns],
+) -> None:
+    """Give the text of *rows* the addresses of code at *va*; the rows were decoded at 0.
+
+    Equal bytes keep equal text, also where the candidate has them at another offset.
+    """
+    for side, (code, insns) in (("target", target), ("candidate", candidate)):
+        placed = {(a - va, s): (m, o) for a, s, m, o in md.disasm_lite(code, va)}
+        for row, (address, size, _mnemonic, _operands, raw) in zip(rows, insns, strict=False):
+            if row[side] is None:
+                continue
+            if side == "candidate" and row["target"] and row["target"]["bytes"] == raw.hex():
+                row[side] = dict(row["target"])
+                continue
+            text = placed.get((address, size))
+            if text is None:
+                # The rows follow other boundaries than a sweep of the whole code.
+                alone = next(md.disasm_lite(raw, va + address, count=1), None)
+                if alone is None or alone[1] != size:
+                    continue
+                text = alone[2:]
+            row[side] = {**row[side], "disasm": f"{text[0]} {text[1]}".rstrip()}
+
+
 def diff_functions(
     target_bytes: bytes,
     candidate_bytes: bytes,
@@ -3081,6 +3113,7 @@ def diff_functions(
     pointer_size: int = 4,
     reloc_widths: dict[int, int] | None = None,
     disassembler: Callable[[bytes], list[tuple[int, int, str, str, bytes]]] | None = None,
+    va: int = 0,
 ) -> dict[str, Any] | None:
     r"""Diff target and candidate disassembly side-by-side.
 
@@ -3108,6 +3141,8 @@ def diff_functions(
         reloc_widths: Optional per-offset slot widths overriding *pointer_size*.
         disassembler: Optional callable ``(bytes) -> [(addr, size, mnemonic, op_str, raw_bytes)]``
             used instead of Capstone (for architectures Capstone cannot decode, such as Xtensa).
+        va: The function's address, for the text of a branch on both sides. The comparison
+            itself works on offsets. A *disassembler* prints its own addresses.
 
     Returns:
         A dict with diff data when ``as_dict`` is True, otherwise None.
@@ -3664,6 +3699,8 @@ def diff_functions(
             )
         )
         exact_count += max_insns - end_full_i
+    if va and md is not None and not summary_only:
+        _print_at(insn_data, md, va, (target_bytes, target_insns), (candidate_bytes, cand_insns))
 
     payload: dict[str, Any] = {
         "target_size": len(target_bytes),
