@@ -23,6 +23,7 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     binary_fingerprint,
+    counted,
     numpy_module,
     preset_module_key,
     resolved_path,
@@ -1705,9 +1706,9 @@ def binding_summary(evidence: list[dict[str, Any]]) -> str:
     parts = []
     if conflicts:
         names = ", ".join(f"{row['symbol']} at +0x{row['offset']:x}" for row in conflicts[:8])
-        parts.append(f"{len(conflicts)} known binding conflict(s): {names}")
+        parts.append(f"{counted(len(conflicts), 'known binding conflict')}: {names}")
     if unresolved:
-        parts.append(f"{unresolved} unresolved operand(s), masked without proof")
+        parts.append(f"{counted(unresolved, 'unresolved operand')}, masked without proof")
     return "; ".join(parts)
 
 

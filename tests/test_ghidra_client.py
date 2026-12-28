@@ -668,7 +668,7 @@ class TestInitMcpSession:
             raise httpx.ConnectError("conn refused")
 
         client = _poster(_post)
-        with pytest.raises(McpError, match="Failed to initialize MCP session") as ei:
+        with pytest.raises(McpError, match="cannot open an MCP session") as ei:
             init_mcp_session(client, "http://x")  # type: ignore[arg-type]
         assert ei.value.kind == "network"
         assert ei.value.retryable is True
@@ -890,8 +890,8 @@ class TestFetchAllPaginated:
         message = close[0].getMessage()
         assert "get-symbols" in message
         assert "complete" in message
-        assert "2 page(s)" in message
-        assert "2 item(s)" in message
+        assert "2 pages" in message
+        assert "2 items" in message
 
     def test_capped_pull_logs_a_warning_not_a_completion(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -984,7 +984,7 @@ class TestFetchAllPaginated:
         assert len(close) == 1
         assert close[0].levelno == logging.WARNING
         assert "first page" in close[0].getMessage()
-        assert "0 item(s)" in close[0].getMessage()
+        assert "0 items" in close[0].getMessage()
 
     def test_an_empty_program_is_a_complete_pull(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -1117,7 +1117,7 @@ class TestApplyCommandsViaMcp:
 
         script: list[object] = [httpx.ConnectError("conn refused")]
         monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
-        with pytest.raises(McpError, match="Failed to initialize MCP session") as ei:
+        with pytest.raises(McpError, match="cannot open an MCP session") as ei:
             apply_commands_via_mcp([self._cmd("create-function", address="0x1000")])
         assert ei.value.kind == "network"
         assert ei.value.retryable is True
@@ -1699,13 +1699,15 @@ class TestApplyRunSummary:
         success, errors = apply_commands_via_mcp(cmds)
         assert (success, errors) == (0, 40)
 
-        summary = [r for r in caplog.records if "40 of 40 op(s) failed" in r.getMessage()]
+        summary = [r for r in caplog.records if "40 of 40 operations failed" in r.getMessage()]
         assert len(summary) == 1
         assert summary[0].levelno == logging.ERROR
         # The console stops printing after 30; the record counts the whole class.
-        grouped = [r.getMessage() for r in caplog.records if "op(s) failed: " in r.getMessage()]
+        grouped = [
+            r.getMessage() for r in caplog.records if "operations failed: " in r.getMessage()
+        ]
         assert len(grouped) == 1
-        assert "40 op(s) failed: create-function: boom" in grouped[0]
+        assert "40 operations failed: create-function: boom" in grouped[0]
 
     def test_successful_run_logs_duration(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -1720,7 +1722,7 @@ class TestApplyRunSummary:
             ]
             monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
             apply_commands_via_mcp([self._cmd("create-function", address="0x1")])
-        assert any("1 op(s) applied in " in r.getMessage() for r in caplog.records)
+        assert any("1 operation applied in " in r.getMessage() for r in caplog.records)
 
 
 class TestMcpNumericLimits:

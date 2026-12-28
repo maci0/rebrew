@@ -227,6 +227,10 @@ class StringEntry:
     section: str
 
 
+#: How a report writes :attr:`StringEntry.kind`.
+STRING_KIND_NAMES = {"ascii": "ASCII", "utf16": "UTF-16", "pascal": "Pascal"}
+
+
 # Capstone ``Cs`` objects wrap a handle mutated by every ``disasm``, so no
 # cross-thread sharing. ``iter_instructions`` runs per function over whole
 # code sections; a per-thread cache skips repeated construction without

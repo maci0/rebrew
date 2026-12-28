@@ -42,7 +42,8 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes, load_binary
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
-lazy from rebrew.utils import TerminalTable, untrusted_ident, untrusted_text
+lazy from rebrew.status_style import STATUS_COLORS
+lazy from rebrew.utils import TerminalTable, byte_size, counted, untrusted_ident, untrusted_text
 lazy from rebrew.workspace.names import is_placeholder_name
 
 _AR_MAGIC = b"!<arch>\n"
@@ -616,7 +617,7 @@ def _compile_sources_with_flags(
             if errors_out is not None:
                 errors_out.append((str(src), diag))
             elif verbose:
-                console.print(f"[yellow]compile failed[/yellow] ({src.name}): {diag}")
+                console.print(f"[yellow]warning:[/yellow] {src.name} did not compile: {diag}")
     return objs, failed
 
 
@@ -804,20 +805,20 @@ def main(
             min=1,
         ),
     ] = 8,
-    json_output: Annotated[
-        bool,
-        typer.Option("--json", help="Output results as JSON"),
-    ] = False,
-    dry_run: Annotated[
-        bool,
-        typer.Option("--dry-run", help="Preview changes without writing"),
-    ] = False,
     apply: Annotated[
         bool,
         typer.Option(
             "--apply",
             help="Write verified LIBRARY matches into rebrew-functions.toml without clobbering existing entries.",
         ),
+    ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Preview changes without writing"),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output results as JSON"),
     ] = False,
     target: str | None = TargetOption,
     verbose: Annotated[
@@ -955,28 +956,26 @@ def main(
         return
 
     console.print(
-        f"\n[bold]match-lib[/bold] ({cfg.module}): "
-        f"{len(matches)} matched ({exact_count} EXACT, {reloc_count} RELOC, "
-        f"{total_bytes} bytes)"
+        f"{counted(len(matches), 'function')} of {cfg.module} matched, {byte_size(total_bytes)}: "
+        f"{exact_count} EXACT, {reloc_count} RELOC"
     )
     if grid_results:
-        console.print(f"Winning cflags: [cyan]{winning_cflags}[/cyan]")
+        console.print(f"Winning cflags: {winning_cflags}")
     if verbose and compile_errors:
         for src_path, diag in compile_errors:
             console.print(
-                f"[yellow]compile failed[/yellow] ({untrusted_ident(Path(src_path).name)}): {untrusted_text(diag)}"
+                f"[yellow]warning:[/yellow] {untrusted_ident(Path(src_path).name)} did not compile: "
+                f"{untrusted_text(diag)}"
             )
     if apply and not dry_run:
         console.print(
-            f"Applied [green]{applied}[/green] LIBRARY entries to rebrew-functions.toml "
-            f"(skipped {skipped_existing} existing)."
+            f"Recorded {counted(applied, 'LIBRARY entry')} in rebrew-functions.toml"
+            + (f", {skipped_existing} were there already" if skipped_existing else "")
         )
-    elif matches:
-        console.print("[dim]Dry-run: pass --apply to record LIBRARY entries.[/dim]")
 
     if matches:
-        table = TerminalTable(show_header=True, header_style="bold")
-        table.add_column("VA", style="cyan")
+        table = TerminalTable()
+        table.add_column("VA")
         table.add_column("Size", justify="right")
         table.add_column("Status")
         table.add_column("Mode", style="dim")
@@ -984,18 +983,18 @@ def main(
         table.add_column("Member", style="dim")
         for m in matches[:100]:
             table.add_row(
-                f"0x{m.va:08X}",
-                str(m.size),
-                m.status,
+                f"0x{m.va:08x}",
+                byte_size(m.size),
+                f"[{STATUS_COLORS[m.status]}]{m.status}[/]",
                 m.match_mode,
                 m.symbol,
                 m.member,
             )
         console.print(table)
         if len(matches) > 100:
-            console.print(
-                f"[dim]... and {len(matches) - 100} more (use --json for full list).[/dim]"
-            )
+            console.print(f"{len(matches) - 100:,} more rows. --json prints all.")
+        if not apply or dry_run:
+            console.print("Dry run: --apply records these as LIBRARY entries.")
 
 
 def main_entry() -> None:

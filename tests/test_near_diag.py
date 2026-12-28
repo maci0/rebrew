@@ -1,5 +1,6 @@
 """Tests for rebrew.compare.near_analysis: NEAR_MATCHING delta classification."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -316,8 +317,8 @@ class TestAnalyzeVerdict:
         assert result["categories"]["register"]["bytes"] == 2
         assert result["categories"]["structural"]["bytes"] == 2
         assert result["suggestion"] == (
-            "Register allocation differs — try reordering expressions, swapping "
-            "loop counters, or splitting/merging statements.  Register gaps are "
+            "Register allocation differs; try reordering expressions, swapping "
+            "loop counters, or splitting/merging statements. Register gaps are "
             "usually PROVEN-able: run 'rebrew prove' to establish semantic "
             "equivalence without byte changes. Also: control flow / block layout "
             "differs."
@@ -346,7 +347,7 @@ class TestAnalyzeVerdict:
         # name but dropped the empty-mutation / 100% encoding share.
         assert result["verdict"] == "ENCODING-ONLY (same instructions, different opcode bytes)"
         assert "different opcode" in result["suggestion"].lower()
-        assert "not byte-identical" in result["suggestion"].lower()
+        assert "the bytes are not" in result["suggestion"].lower()
         assert result["categories"]["encoding"]["bytes"] == 2
         assert result["categories"]["register"]["bytes"] == 0
         assert result["categories"]["structural"]["bytes"] == 0
@@ -396,10 +397,23 @@ class TestAnalyzeVerdict:
 
     def test_catalog_markdown_has_all_categories(self) -> None:
         md = nd.catalog_markdown()
-        for cat in ("register", "equivalent", "structural", "reloc", "effective", "match"):
-            assert f"`{cat}`" in md
-        assert "mut_reorder_register_vars" in md  # a real operator name
-        assert "|" in md
+        heads = re.findall(r"^## `(\w+)`$", md, re.MULTILINE)
+        assert heads == [
+            "register",
+            "encoding",
+            "equivalent",
+            "structural",
+            "reloc",
+            "effective",
+            "match",
+        ]
+        # A list per category: one table cell held up to 16 operator names.
+        assert "- `mut_reorder_register_vars`\n- `mut_swap_register_keywords`" in md
+        assert "|" not in md and "—" not in md and "'rebrew" not in md
+        for category, ops in nd.MUTATION_SUGGESTIONS.items():
+            section = md.split(f"## `{category}`\n", 1)[1].split("\n## ", 1)[0]
+            assert re.findall(r"^- `(\w+)`$", section, re.MULTILINE) == ops
+            assert ("No mutation helps." in section) == (not ops)
 
     def test_catalog_json_emits_one_document(self) -> None:
         from typer.testing import CliRunner
@@ -497,7 +511,7 @@ class TestRelocVerdictHonesty:
         assert "RELOC" in label
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes differ" in suggestion
 
     def test_reloc_without_real_bytes_stays_reloc_level(self) -> None:
         _, suggestion = self._verdict(
@@ -522,7 +536,7 @@ class TestRelocVerdictHonesty:
         )
         assert "NEAR_MATCHING-level" in suggestion
         assert "RELOC-level" not in suggestion
-        assert "10 real byte(s)" in suggestion
+        assert "10 real bytes differ" in suggestion
 
 
 class TestNonX86ArchGate:
@@ -712,9 +726,9 @@ class TestFixBlocker:
         text = blocker_text(
             {"verdict": "REGISTER (90% of delta)", "suggestion": "Register allocation differs."}
         )
-        # ``startswith("NEAR_MATCHING — REGISTER")`` also passes when the
+        # ``startswith("NEAR_MATCHING: REGISTER")`` also passes when the
         # percent share or suggestion body is dropped from the stored line.
-        assert text == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
+        assert text == ("NEAR_MATCHING: REGISTER (90% of delta): Register allocation differs.")
 
     def testblocker_text_short(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
@@ -724,14 +738,14 @@ class TestFixBlocker:
         # alone also passes if the suggestion is dropped entirely or the
         # verdict is truncated to any short string.
         assert blocker_text({"verdict": "STRUCTURAL", "suggestion": "x" * 500}) == (
-            "NEAR_MATCHING — STRUCTURAL"
+            "NEAR_MATCHING: STRUCTURAL"
         )
         # A first sentence that fits is kept verbatim after the verdict.
         assert (
             blocker_text(
                 {"verdict": "STRUCTURAL", "suggestion": "First sentence here. " + "x" * 500}
             )
-            == "NEAR_MATCHING — STRUCTURAL: First sentence here."
+            == "NEAR_MATCHING: STRUCTURAL: First sentence here."
         )
 
     def testblocker_text_includes_mutations(self) -> None:
@@ -747,7 +761,7 @@ class TestFixBlocker:
         # ``"try: …" in text`` also passes when the suggestion or share is
         # dropped; pin the full stored BLOCKER line.
         assert text == (
-            "NEAR_MATCHING — REGISTER (75% of delta) — try: "
+            "NEAR_MATCHING: REGISTER (75% of delta); try: "
             "mut_swap_register_keywords, mut_add_register_keyword: "
             "Register allocation differs."
         )
@@ -794,7 +808,7 @@ class TestFixBlocker:
         args = writes[0]
         assert args[1] == 0x1000  # va
         assert args[2] == "blocker"
-        assert args[3] == ("NEAR_MATCHING — REGISTER (90% of delta): Register allocation differs.")
+        assert args[3] == ("NEAR_MATCHING: REGISTER (90% of delta): Register allocation differs.")
 
 
 class TestAllBatch:
@@ -972,9 +986,9 @@ class TestAllBatch:
         entry = load_metadata(tmp_path, deepcopy=False)[("S", 0x1000)]
         assert entry["status"] == "NEAR_MATCHING"
         # Batch analyze stub includes one mutation; the stored BLOCKER must
-        # keep that try-list, not only the NEAR_MATCHING — REGISTER prefix.
+        # keep that try-list, not only the NEAR_MATCHING: REGISTER prefix.
         assert entry["blocker"] == (
-            "NEAR_MATCHING — REGISTER (90% of delta) — try: "
+            "NEAR_MATCHING: REGISTER (90% of delta); try: "
             "mut_swap_register_keywords: Register allocation differs."
         )
 
@@ -1134,11 +1148,10 @@ class TestFixBlockerDryRun:
 
     def test_dry_run_human_output_says_would_write(self, tmp_path: Path, monkeypatch) -> None:
         """`--dry-run` is documented as "Preview changes without writing", so the
-        human output must not claim "Wrote BLOCKER metadata" (the batch path in
-        the same module already words it "would write")."""
+        human output must not claim it wrote the field."""
         result, writes = _invoke_fix_blocker(tmp_path, monkeypatch, "--dry-run")
-        assert "would write BLOCKER metadata" in result.output
-        assert "Wrote BLOCKER metadata" not in result.output
+        assert "Dry run: would set BLOCKER" in result.output
+        assert "Set BLOCKER" not in result.output
         assert writes == []
 
 

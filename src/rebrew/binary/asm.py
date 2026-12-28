@@ -43,7 +43,9 @@ lazy import bisect
 lazy import json
 lazy import shutil
 lazy import subprocess
+lazy import sys
 lazy import tempfile
+lazy import textwrap
 lazy import time
 
 import typer
@@ -82,10 +84,14 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.status_style import DISPLAY_STATUSES
 lazy from rebrew.utils import (
     atomic_write_text,
+    byte_size,
+    bytes_differ,
     c_comment_safe,
+    counted,
     floor_pct,
     parse_int_literal,
     path_is_relative_to,
+    rel_display_path,
     resolved_path,
     run_process_group,
     untrusted_ident,
@@ -229,6 +235,39 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
     return "\n".join(lines)
 
 
+_LISTING_LINE = re.compile(r"(  0x[0-9a-f]{8,}:  [0-9a-f]+)  +(\S+ *)(.*)")
+
+
+def terminal_listing(text: str, width: int) -> str:
+    """Break the lines of a listing between words, for a terminal of *width* columns.
+
+    Below 60 columns each instruction stands on its own row under the address
+    and the bytes. Above, the rest of a long line goes below its operands.
+    """
+    lines: list[str] = []
+    for line in text.splitlines():
+        line = line.rstrip()
+        match = _LISTING_LINE.fullmatch(line)
+        if match is None or (width >= 60 and len(line) <= width):
+            lines.append(line)
+            continue
+        if width < 60:
+            lines.append(match[1])
+            line, indent = f"    {match[2].rstrip()} {match[3]}".rstrip(), 6
+        else:
+            indent = match.start(3)
+        lead = len(line) - len(line.lstrip())
+        lines += textwrap.wrap(
+            line[lead:],
+            width,
+            initial_indent=line[:lead],
+            subsequent_indent=" " * indent,
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+    return "".join(f"{line}\n" for line in lines)
+
+
 # ---------------------------------------------------------------------------
 # Hex / capstone mode helpers
 # ---------------------------------------------------------------------------
@@ -338,7 +377,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
             and prev.op_str.split(",")[1].strip().startswith("0x")
         ):
             return (
-                "EH-ctor prolog (compiler-generated __eh_ctor) — not C-reproducible, skip/document"
+                "EH-ctor prolog (compiler-generated __eh_ctor); not C-reproducible, skip/document"
             )
 
     # `lea reg, [esp+X]` / `cmp [esp+X], imm` in naked asm: MASM folds these
@@ -347,7 +386,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
     # mismatch in the mspaint corpus).
     if m in _ESP_HINT_OPS and "[esp" in ops:
         return (
-            "esp-relative disp8 in naked asm — MASM folds to a short form; "
+            "esp-relative disp8 in naked asm; MASM folds to a short form; "
             "force the exact encoding with _emit if the bytes differ"
         )
 
@@ -362,25 +401,25 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
             mv_dst = mv.op_str.split(",")[0].strip()
             mv_src = mv.op_str.split(",")[1].strip()
             if t_op == mv_dst and d_op == mv_src:
-                return "post-decrement counter — write while(x-- > 0)"
+                return "post-decrement counter: write while(x-- > 0)"
 
     # SEH prologue: push ebp-frame stuff + push -1 + push handler... mov reg, fs:[0]
     if m == "mov" and "fs:[0]" in ops and i >= 3:
         for j in range(max(0, i - 6), i):
             if insns[j].mnemonic == "push" and insns[j].op_str == "-1":
-                return "SEH prologue (__try/__except) — compiler-generated, not C-reproducible"
+                return "SEH prologue (__try/__except); compiler-generated, not C-reproducible"
 
     # CRT word-at-a-time strlen/strcpy magic constant
     if m == "mov" and "0x7efefeff" in ops:
-        return "CRT strlen/strcpy word-at-a-time — asm implementation"
+        return "CRT strlen/strcpy word-at-a-time; asm implementation"
 
     # movsx = char promoted to int when passed to a function
     if m == "movsx":
-        return "char promoted to int — callee param is int, not char"
+        return "char promoted to int; callee param is int, not char"
 
     # Direct memory word increment; requires a declared global symbol in C
     if m == "inc" and "word ptr" in ops:
-        return "word-global inc — C needs a declared global symbol (cast-deref won't match)"
+        return "word-global inc: C needs a declared global symbol (cast-deref won't match)"
 
     # IAT forwarding stub: several `mov reg,[esp+X]; push reg` pairs before
     # an indirect IAT call form an N-arg forwarder to an import (usually
@@ -394,7 +433,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
         push_count = _forwarded_pushes_before(insns, i)
         if push_count >= 1:
             return (
-                f"{push_count}-arg IAT forwarder — declare a __stdcall function "
+                f"{push_count}-arg IAT forwarder: declare a __stdcall function "
                 "pointer for the call (the callee cleans; the forwarder is cdecl)"
             )
 
@@ -411,10 +450,12 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
             prev = insns[j]
             if prev.mnemonic == "mov" and _BYTE_TABLE_FETCH_RE.search(prev.op_str):
                 return (
-                    "byte-compressed switch (two-level dispatch) — decode with "
-                    "`rebrew binary switches <va>`; a plain C switch may not reproduce this"
+                    "byte-compressed switch (two-level dispatch); decode with "
+                    "'rebrew binary switches <va>'; a plain C switch may not reproduce this"
                 )
-        return "switch dispatch (jump table) — decode the case table with `rebrew binary switches <va>`"
+        return (
+            "switch dispatch (jump table); decode the case table with 'rebrew binary switches <va>'"
+        )
 
     # `cmp reg,1; sbb reg,reg` (+ optional inc); MSVC's equality-boolean
     # lowering (x == 0 → -1/0, or with inc → 0/1 for `!x`).  Plain C
@@ -424,7 +465,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
         prev = insns[i - 1]
         if prev.mnemonic == "cmp" and prev.op_str.split(",")[-1].strip() in ("1", "0x1"):
             return (
-                "equality-boolean idiom (cmp 1/sbb) — `!x`/`x==0` lowering; "
+                "equality-boolean idiom (cmp 1/sbb); '!x'/'x==0' lowering; "
                 "plain C may compile to a different epilogue, write it in naked asm"
             )
 
@@ -454,7 +495,7 @@ def _pattern_from_insns(insns: list[Any], va: int) -> str | None:
         # jmp is a jump-table dispatch (`jmp dword ptr [eax*4 + 0x...]`), which
         # the switch check below classifies, not linker glue.
         if i0.mnemonic == "jmp" and "[" in i0.op_str and "0x" in i0.op_str and "*" not in i0.op_str:
-            return "import thunk (jmp [IAT]) — linker glue, not a decomp target"
+            return "import thunk (jmp [IAT]); linker glue, not a decomp target"
         # EH-ctor: mov eax, imm32; call helper.
         if (
             len(insns) >= 2
@@ -463,7 +504,7 @@ def _pattern_from_insns(insns: list[Any], va: int) -> str | None:
             and i0.op_str.split(",")[1].strip().startswith("0x")
             and insns[1].mnemonic == "call"
         ):
-            return "EH-ctor prolog (__eh_ctor) — not C-reproducible"
+            return "EH-ctor prolog (__eh_ctor); not C-reproducible"
         # Switch dispatch anywhere in the window.
         if any(x.mnemonic == "jmp" and _JMP_TABLE_RE.search(x.op_str) for x in insns):
             return "switch dispatch (jump table)"
@@ -475,7 +516,7 @@ def _pattern_from_insns(insns: list[Any], va: int) -> str | None:
         if ci is not None and _IAT_ABS_RE.search(insns[ci].op_str):
             pushes = _forwarded_pushes_before(insns, ci)
             if pushes >= 1:
-                return f"IAT forwarder ({pushes}-arg) — stdcall callee; the forwarder is cdecl"
+                return f"IAT forwarder ({pushes}-arg): stdcall callee; the forwarder is cdecl"
     except Exception:  # best-effort pattern tag
         logger.debug("pattern scan failed at 0x%08x", va, exc_info=True)
         return None
@@ -879,7 +920,7 @@ def _hex_view(
         else _binary_loader.extract_raw_bytes(cfg.target_binary, va_int, size)
     )
     if not data:
-        raise ValueError(f"No code at VA 0x{va_int:08x} — address is outside the binary image")
+        raise ValueError(f"No code at VA 0x{va_int:08x}; address is outside the binary image")
     truncated = size > 0 and len(data) < size
     if truncated:
         console.print(
@@ -1137,8 +1178,8 @@ def _write_view_output(output: Path, text: str, *, dry_run: bool, json_output: b
             atomic_write_text(output, text, encoding="utf-8")
         except OSError as exc:
             error_exit(str(exc), json_mode=json_output)
-    action = "Would write" if dry_run else "Written"
-    console.print(f"{action} to {untrusted_ident(str(output))}")
+    action = "Dry run: would write" if dry_run else "Wrote"
+    console.print(f"{action} {untrusted_ident(str(output))}")
 
 
 def _run_hex_mode(
@@ -1174,7 +1215,7 @@ def _run_hex_mode(
     if view.capstone_missing:
         if json_output:
             error_exit("capstone not installed", json_mode=json_output)
-        console.print("[yellow](capstone not installed, showing hex dump)[/]")
+        console.print("(capstone not installed, showing hex dump)")
         text = _hex_dump_text(view.data, va_int)
         if output is not None:
             _write_view_output(output, text, dry_run=dry_run, json_output=json_output)
@@ -1236,14 +1277,16 @@ def _run_hex_mode(
         return
 
     console.print(
-        f"Dumping [cyan]0x{va_int:08x}[/] ({len(view.data)} bytes) "
-        f"from {untrusted_ident(view.bin_path.name)}:"
+        f"[bold]{untrusted_ident(view.bin_path.name)}  0x{va_int:08x}  "
+        f"{byte_size(len(view.data))}[/bold]"
     )
     if view.ne_seg is not None:
-        console.print(f"  [dim]SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})[/dim]")
+        console.print(f"SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})")
     if view.conv != "unknown":
-        console.print(f"  [dim]calling convention: {view.conv}[/dim]")
+        console.print(f"Calling convention: {view.conv}")
     console.print()
+    if sys.stdout.isatty():
+        text = terminal_listing(text, console.width)
     print(text, end="")
 
 
@@ -1254,7 +1297,7 @@ def _run_hex_mode(
 #: ``--format cfg`` note when neither the function list nor the disassembly
 #: walk resolves the function's extent (an empty-blocks answer, never a guess).
 _CFG_NO_EXTENT_NOTE = (
-    "function extent unresolved — pass --size, or list the function in the function list"
+    "function extent unresolved; pass --size, or list the function in the function list"
 )
 
 
@@ -1446,7 +1489,7 @@ def _emit_cfg(payload: dict[str, Any], json_output: bool) -> None:
     blocks = payload["block_count"]
     edges = len(payload["edges"])
     console.print(
-        f"CFG for [cyan]{payload['va']}[/] ({payload['size']} bytes, "
+        f"CFG for {payload['va']} ({payload['size']} bytes, "
         f"{blocks} block{'' if blocks == 1 else 's'}, "
         f"{edges} edge{'' if edges == 1 else 's'})"
     )
@@ -1464,9 +1507,7 @@ def _emit_cfg(payload: dict[str, Any], json_output: bool) -> None:
             suffix = "  [yellow]back edge[/]" if edge["back_edge"] else ""
             console.print(f"    {edge['from']} -> {edge['to']}  {edge['kind']}{suffix}")
     if payload["truncated"]:
-        console.print(
-            f"  [yellow]capped at {payload['block_cap']} blocks ({payload['block_total']} total)[/]"
-        )
+        console.print(f"  capped at {payload['block_cap']} blocks ({payload['block_total']} total)")
     if payload["note"]:
         console.print(f"  [dim]{escape(payload['note'])}[/]")
 
@@ -1711,9 +1752,9 @@ def generate_inline_c(
     lines.append(
         "// Exact-bytes naked reconstruction (generated by `rebrew binary asm show --inline-c`)."
     )
-    lines.append("// The guarded branch emits the target bytes verbatim (_emit/.byte) —")
-    lines.append("// byte-exact by construction; implement the real C in the fallback")
-    lines.append("// branch and drop -DREBREW_ALLOW_NAKED once it matches.")
+    lines.append("// The guarded branch emits the target bytes verbatim (_emit/.byte).")
+    lines.append("// Implement the real C in the fallback branch, and drop")
+    lines.append("// -DREBREW_ALLOW_NAKED once it matches.")
     lines.append("")
     lines.append("#ifdef REBREW_ALLOW_NAKED")
     lines.append(f"{naked_attr} void {func_name}(void)")
@@ -1748,7 +1789,7 @@ def generate_inline_c(
     lines.append("#else")
     lines.append(f"void {func_name}(void)")
     lines.append("{")
-    lines.append("    /* TODO: idiomatic C89 fallback for the comparison build — replace with")
+    lines.append("    /* TODO: idiomatic C89 fallback for the comparison build. Replace with")
     lines.append("       the real C (rebrew prove can mark it PROVEN); the naked branch above")
     lines.append("       reproduces the exact bytes for round-trip builds (--allow-naked). */")
     lines.append("}")
@@ -1992,7 +2033,7 @@ def verify_roundtrip(nasm_source: str, original_bytes: bytes) -> tuple[bool, str
             total_diffs += 1
             if len(diffs) < 10:
                 diffs.append(i)
-    return False, f"FAIL: {total_diffs} byte diffs at offsets {diffs}"
+    return False, f"FAIL: {bytes_differ(total_diffs)}, at offsets {', '.join(map(str, diffs))}"
 
 
 def _parse_annotations(
@@ -2153,14 +2194,14 @@ def batch_extract_nasm(
             except (OSError, KeyError, ValueError) as e:
                 skipped += 1
                 console.print(
-                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
                     f"(extraction error: {e})"
                 )
                 continue
             if code is None:
                 skipped += 1
                 console.print(
-                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
                     f"(extraction error: VA not in any section)"
                 )
                 continue
@@ -2171,7 +2212,10 @@ def batch_extract_nasm(
         out_file = out_dir / f"{stem}.{va:08x}{ext}"
         files.append(str(out_file))
         if dry_run:
-            console.print(f"  \\[{i}/{total}] Would write {out_file} ({len(code)}B)")
+            console.print(
+                f"  \\[{i:>{len(str(total))}}/{total}] "
+                f"{untrusted_ident(rel_display_path(out_file, cfg.root))} ({byte_size(len(code))})"
+            )
             continue
 
         # Multi-function sources share a file stem; include the VA or the
@@ -2226,7 +2270,7 @@ def batch_extract_nasm(
             ok += 1
 
         console.print(
-            f"  \\[{i}/{total}] {untrusted_ident(stem):40s} {size:4d}B  "
+            f"  \\[{i:>{len(str(total))}}/{total}] {untrusted_ident(stem):40s} {byte_size(size):>7}  "
             f"{status_line}{untrusted_ident(status)}"
         )
 
@@ -2236,10 +2280,15 @@ def batch_extract_nasm(
         record_function_rows(cfg.metadata_dir, pending_inline_rows)
 
     if dry_run:
-        console.print(f"\nWould write {len(files)} file(s); {skipped} skipped")
+        console.print(
+            f"\nDry run: would write {counted(len(files), 'file')}"
+            + (f", {skipped} skipped" if skipped else "")
+        )
     else:
         console.print(
-            f"\nDone: [green]{ok} ok[/], [red]{fail} failed[/], {skipped} skipped, {total} total"
+            f"\n{ok} of {counted(total, 'file')} written"
+            + (f", [red]{fail} failed[/]" if fail else "")
+            + (f", {skipped} skipped" if skipped else "")
         )
     payload = {
         "output": str(out_dir),
@@ -2399,15 +2448,15 @@ def disassemble(
         if disasm_extent is not None and effective_size < disasm_extent:
             if size is None:
                 console.print(
-                    f"[yellow]warning:[/yellow] function-list size {effective_size}B is stale — "
-                    f"code continues to at least {disasm_extent}B; extending the dump"
+                    f"[yellow]warning:[/yellow] function-list size {byte_size(effective_size)} is stale; "
+                    f"code continues to at least {byte_size(disasm_extent)}; extending the dump"
                 )
                 effective_size = disasm_extent
                 stale_size = True
             else:
                 console.print(
-                    f"[yellow]warning:[/yellow] size {size}B may be stale — "
-                    f"disassembly continues to at least {disasm_extent}B (re-run with --size "
+                    f"[yellow]warning:[/yellow] size {byte_size(size)} may be stale; "
+                    f"disassembly continues to at least {byte_size(disasm_extent)} (re-run with --size "
                     f"{disasm_extent} to see it)"
                 )
         elif (
@@ -2419,9 +2468,9 @@ def disassemble(
             # The inventory gap can include padding that decodes as code.
             # See _cfg_extent for the measured example behind this rule.
             console.print(
-                f"[yellow]warning:[/yellow] function-list size {effective_size}B runs "
-                f"{effective_size - disasm_extent}B past the code (padding); truncating to "
-                f"{disasm_extent}B"
+                f"[yellow]warning:[/yellow] function-list size {byte_size(effective_size)} runs "
+                f"{byte_size(effective_size - disasm_extent)} past the code (padding); truncating to "
+                f"{byte_size(disasm_extent)}"
             )
             effective_size = disasm_extent
             stale_size = True
@@ -2474,7 +2523,7 @@ def disassemble(
             read_image = _bytes_at_va(nasm_info)
         if not code:
             error_exit(
-                f"Could not extract {effective_size} bytes at VA 0x{computed_va:08X}",
+                f"Could not extract {effective_size} bytes at VA 0x{computed_va:08x}",
                 json_mode=json_output,
             )
         computed_base_va = computed_va
@@ -2498,10 +2547,10 @@ def disassemble(
         else:
             destination = str(output) if output else "stdout"
             console.print(
-                f"Would emit {len(code)}B as {'naked C' if inline_c else 'NASM'} to {destination}"
+                f"Dry run: would write {byte_size(len(code))} as {'naked C' if inline_c else 'NASM'} to {destination}"
             )
             if verify:
-                console.print("Round-trip verification skipped during dry run")
+                console.print("The round trip is not checked in a dry run.")
         return
 
     try:
@@ -2548,7 +2597,7 @@ def disassemble(
             json_print(result)
         else:
             console.print(f"[bold]Function:[/] {untrusted_ident(computed_label)}")
-            console.print(f"  Base VA: [cyan]0x{run_stats['base_va']:08X}[/]")
+            console.print(f"  Base VA: 0x{run_stats['base_va']:08x}")
             console.print(f"  Size: {run_stats['total_bytes']} bytes")
             console.print(f"  Instructions: {run_stats['total_instructions']}")
             console.print(
@@ -2616,10 +2665,7 @@ def show(
         False,
         "--inline-c",
         help=(
-            "(nasm) Output an exact-bytes naked C skeleton: raw _emit/.byte "
-            "emission behind the REBREW_ALLOW_NAKED fence + a plain-C fallback. "
-            "A written file records identity in rebrew-functions.toml; "
-            "source = naked is stored only in metadata"
+            "(nasm) Write a C file that holds the exact bytes as inline assembly behind REBREW_ALLOW_NAKED, with a plain C fallback. The metadata row gets source = naked"
         ),
     ),
     base_va: str = typer.Option("0", "--base-va", help="(nasm) Base VA for --bin files"),

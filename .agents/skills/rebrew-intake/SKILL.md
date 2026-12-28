@@ -83,10 +83,10 @@ authorization. `rebrew doctor` names the missing prerequisite and its fix.
 ### 1. Doctor
 
 ```bash
-rebrew doctor                           # validate config, binary, toolchain, metadata
-rebrew doctor --json                    # machine-readable per-check report
-rebrew toolchain pull <profile>         # fetch a prebuilt image when the toolchain check fails
-rebrew cfg target list # confirm target is configured
+rebrew doctor                    # validate config, binary, toolchain, metadata
+rebrew doctor --json             # machine-readable per-check report
+rebrew toolchain pull <profile>  # fetch a prebuilt image when the toolchain check fails
+rebrew cfg target list           # confirm target is configured
 ```
 
 `doctor` exits 2 if a required check fails; read `checks[].fix` in the JSON
@@ -128,9 +128,9 @@ A byte match does not prove the linker selected that member.
 ### 3. Inspect coverage
 
 ```bash
-rebrew coverage export --output snapshots/                         # optional portable snapshots for offline use
-rebrew coverage catalog --export-ghidra-labels --json   # write ghidra_data_labels.json (switch tables etc.)
-rebrew coverage catalog --fix-sizes --force              # fill missing SIZE or grow short extents from the catalog
+rebrew coverage export --output snapshots/             # optional portable snapshots for offline use
+rebrew coverage catalog --export-ghidra-labels --json  # write ghidra_data_labels.json (switch tables etc.)
+rebrew coverage catalog --fix-sizes --force            # fill missing SIZE or grow short extents from the catalog
 ```
 
 Live coverage uses the configured inventory and current project state. Catalog
@@ -140,9 +140,9 @@ size-write and `--force` rules:
 ### 4. Initial Triage
 
 ```bash
-rebrew status --json                    # high-level overview: STATUS counts, % coverage
-rebrew todo --json                      # prioritized action items
-rebrew data dispatch --json # detect dispatch tables / vtables
+rebrew status --json         # high-level overview: STATUS counts, % coverage
+rebrew todo --json           # prioritized action items
+rebrew data dispatch --json  # detect dispatch tables / vtables
 ```
 
 - `status --json` reports function status counts, matched and accounted text bytes,

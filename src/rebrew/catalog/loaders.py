@@ -27,6 +27,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    counted,
     is_racy_stat,
     parse_int_literal,
     preset_module_key,
@@ -585,7 +586,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
                         f"{count} {reason}" for reason, count in sorted(dropped.items())
                     )
                     warnings.warn(
-                        f"{file_path}: dropped {sum(dropped.values())} invalid function name(s) ({summary})",
+                        f"{file_path}: dropped {counted(sum(dropped.values()), 'invalid function name')} ({summary})",
                         UserWarning,
                         stacklevel=2,
                     )
@@ -656,6 +657,19 @@ def trusted_function_sizes(inventory: list[dict[str, Any]]) -> dict[int, int]:
         for item in inventory
         if type(item["va"]) is int and type(item["size"]) is int
     }
+
+
+def function_size(stored: int, listed: int, *, matched: bool, library: bool) -> int:
+    """Bytes of one function, from its stored ``SIZE`` and its row of the function list.
+
+    ``SIZE`` is what ``test`` and ``verify`` compare. The extent of the list can run on into a
+    jump table, padding or the next function, or end at the first switch arm. A ``SIZE`` past
+    that extent is evidence for a *matched* function and a guess for any other. Both can cut a
+    *library* function short, so its larger one stands. 0 is unknown.
+    """
+    if stored <= 0 or listed <= 0 or library:
+        return max(stored, listed, 0)
+    return stored if matched else min(stored, listed)
 
 
 def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:

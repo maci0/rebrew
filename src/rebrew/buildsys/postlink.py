@@ -74,7 +74,13 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.formats.binary_loader import lief, load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
-lazy from rebrew.utils import atomic_write_bytes, file_bytes_equal
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    byte_size,
+    counted,
+    file_bytes_equal,
+    untrusted_ident,
+)
 lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
@@ -294,7 +300,7 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             if _only_b or _only_r:
                 _entry_diff[_d] = (f"built-only={_only_b}", f"ref-only={_only_r}")
         raise ValueError(
-            f"import sets differ — refusing to copy bookkeeping (entries={_entry_diff})"
+            f"import sets differ, refusing to copy bookkeeping (entries={_entry_diff})"
         )
 
     def data_dir(pe: lief.PE.Binary, kind: lief.PE.DataDirectory.TYPES) -> tuple[int, int]:
@@ -386,19 +392,19 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             # message still said "check the debug directory".
             raise ValueError(
                 "built .rdata prefix size does not match the reference: built "
-                f"{prefix_hi - prefix_lo} byte(s) between the IAT "
+                f"{counted(prefix_hi - prefix_lo, 'byte')} between the IAT "
                 f"({iat_rva:#x}, size {iat_size:#x}) and the import directory "
                 f"({imp_rva:#x}); the reference has {len(meta.prefix)}. "
-                "Exactly 0x1c short means the /debug directory is present -- "
+                "Exactly 0x1c short means the /debug directory is present: "
                 "/debug adds a 0x1c-byte entry that shifts the import "
-                "directory.  Any other value means the built .rdata is itself a "
+                "directory. Any other value means the built .rdata is itself a "
                 "different length: compare its VirtualSize against the "
                 "reference's and find what added or dropped those bytes."
             )
         if memoryview(built)[prefix_lo:prefix_hi] != meta.prefix:
             raise ValueError(
                 "built .rdata prefix between the IAT and the import directory "
-                "does not match the reference — refusing to copy the import "
+                "does not match the reference, refusing to copy the import "
                 "bookkeeping (check the debug directory: builds with /debug "
                 "carry an extra 0x1c-byte directory that shifts everything)"
             )
@@ -414,7 +420,8 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
         built[lo : lo + len(meta.bookkeeping)] = meta.bookkeeping
     report.changed = True
     report.messages.append(
-        f"copied IAT ({len(meta.iat):#x} bytes) and bookkeeping ({len(meta.bookkeeping):#x} bytes)"
+        f"copied IAT ({byte_size(len(meta.iat))}) and bookkeeping "
+        f"({byte_size(len(meta.bookkeeping))})"
     )
     return report
 
@@ -616,7 +623,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
             break
     report.changed = True
     report.messages.append(
-        f".data -> {len(meta.data):#x} bytes; .reloc -> {reloc_size:#x} bytes at {new_rptr:#x}"
+        f".data {byte_size(len(meta.data))}, .reloc {byte_size(reloc_size)} at 0x{new_rptr:08x}"
     )
     return report
 
@@ -863,8 +870,8 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     text_b = _built_section(info_b, ".text")
     text_m = _meta_section(meta, ".text")
     raise ValueError(
-        "built .text is not position-aligned with the reference — "
-        f"only {ok}/{total} layout-map entries validate ({coverage_pct:.1f}%, "
+        "built .text is not position-aligned with the reference; "
+        f"only {ok} of {total} layout-map entries validate ({coverage_pct:.1f}%, "
         f"minimum {minimum_pct:.0f}%). "
         f".text VirtualSize built 0x{text_b.size:x} vs reference 0x{text_m.vs:x}. "
         "The layout package patches by .text-relative offset, so every function "
@@ -942,7 +949,7 @@ def run_fixers(
         if stale_geometry:
             report.messages.append(
                 "patched bytes did not re-parse; fixer ran on stale pre-rewrite "
-                "geometry -- result decides nothing about the current layout"
+                "geometry, so its result says nothing about the current layout"
             )
         report.changed = before != built  # byte-diff is authoritative (zero-copy)
         geometry_current = geometry_current and not report.changed
@@ -985,13 +992,12 @@ def _raw_link_owner(target: Path) -> str | None:
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  # Normalize the built layout\n"
-    "  out=build/normalized.exe\n"
-    '  rebrew build postlink build/game.exe ref/game.exe --output "$out"\n\n'
+    "  # Write the fixed copy to another file\n"
+    "  rebrew build postlink build/game.exe original/game.exe -o build/fixed.exe\n\n"
     "  # Report the fixes, apply none\n"
     "  rebrew build postlink build/game.exe original/game.exe --dry-run\n\n"
     "  # Run only these fixers\n"
-    "  rebrew build postlink built.exe original.exe --fix imports,pe-metadata\n"
+    "  rebrew build postlink build/game.exe original/game.exe --fix imports,data\n"
 )
 
 
@@ -1002,6 +1008,12 @@ app = typer.Typer(
 )
 
 _FIX_CHOICES = ("all",) + FIXER_ORDER
+
+
+def report_detail(report: FixerReport) -> str:
+    """The counts of one fixer in words, without the ones that are zero."""
+    stats = ", ".join(f"{k.replace('_', ' ')} {v:,}" for k, v in report.stats.items() if v)
+    return f" ({stats})" if stats else ""
 
 
 @app.callback(invoke_without_command=True)
@@ -1041,7 +1053,7 @@ def main(
         if not layout.exists() or not layout.is_dir():
             error_exit(
                 f"layout package not found: {layout} (expected layout/<target>/ "
-                "with header.hex, data.hex, ... — run 'rebrew build layout')",
+                "with header.hex, data.hex, ...; run 'rebrew build layout')",
                 json_mode=json_output,
                 code=EXIT_ERROR,
             )
@@ -1060,14 +1072,14 @@ def main(
         # empty iterable as "all fixers", so without this the user asking for no
         # fixer would get every fixer run.
         error_exit(
-            f"no fixer selected — choose from {_FIX_CHOICES}",
+            f"no fixer selected; choose from {_FIX_CHOICES}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
     unknown = [f for f in fixers if f != "all" and f not in FIXERS]
     if unknown:
         error_exit(
-            f"unknown fixer(s): {unknown} — choose from {_FIX_CHOICES}",
+            f"unknown fixers: {unknown}; choose from {_FIX_CHOICES}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
@@ -1089,10 +1101,6 @@ def main(
     if dry_run:
         payload["dry_run"] = True
     payload["reports"] = [r.as_dict() for r in reports]
-
-    def _report_detail(report: Any) -> str:
-        stats = " ".join(f"{k}={v}" for k, v in report.stats.items())
-        return f" [{stats}]" if stats else ""
 
     if not dry_run:
         try:
@@ -1117,13 +1125,16 @@ def main(
         json_print(payload)
         return
 
-    for report in reports:
-        detail = _report_detail(report)
-        if dry_run:
-            console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
-            continue
+    if dry_run:
+        fixes = ", ".join(report.name + report_detail(report) for report in reports) or "no fix"
         console.print(
-            f"[green]{report.name}:[/] {'changed' if report.changed else 'no change'}{detail}"
+            f"Dry run: would apply to {untrusted_ident(str(target))}: {untrusted_ident(fixes)}"
+        )
+        return
+    for report in reports:
+        detail = report_detail(report)
+        console.print(
+            f"{report.name}: {'changed' if report.changed else 'no change'}{untrusted_ident(detail)}"
         )
         for msg in report.messages:
             console.print(f"  {msg}")

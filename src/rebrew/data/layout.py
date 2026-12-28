@@ -145,7 +145,7 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
         if objs:
             return objs
     raise FileNotFoundError(
-        "no build/CMakeFiles/*/objects*.rsp or out|build/*.obj found — build the project first"
+        "no build/CMakeFiles/*/objects*.rsp or out|build/*.obj found; build the project first"
     )
 
 
@@ -398,7 +398,7 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     )
     if pkgs:
         return read_layout_geometry(root, pkgs[0].parent.name)
-    raise ValueError(f"no layout package under {root / 'layout'} (run rebrew build layout first)")
+    raise ValueError(f"no layout package under {root / 'layout'}; run 'rebrew build layout' first")
 
 
 def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, str]:
@@ -2607,7 +2607,7 @@ def converge_layout(
     dll = root / "build" / resolved_target
     toml = data_symbols(metadata, module=_target_module(root, dll.name))
     if not dll.exists():
-        raise FileNotFoundError(f"build output not found: {dll} — build the project first")
+        raise FileNotFoundError(f"build output not found: {dll}; build the project first")
 
     changes: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}

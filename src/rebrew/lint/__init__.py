@@ -67,6 +67,8 @@ lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
     context_thread_pool,
+    counted,
+    error_text,
     is_racy_stat,
     resolved_path,
     sha256_file_or_none,
@@ -312,7 +314,7 @@ def _print_summary(results: list[LintResult]) -> None:
             kind_counts.update(r.kind_counts)
 
     console.print()
-    table = TerminalTable(title="Summary", show_lines=False, pad_edge=False)
+    table = TerminalTable(title="Summary")
     table.add_column("Category", style="bold")
     table.add_column("Value")
     table.add_column("Count", justify="right", width=8, no_wrap=True)
@@ -369,7 +371,7 @@ def run_lint(
     except (KeyError, ValueError) as exc:
         config_error = untrusted_ident(exc)
         console.print(
-            f"[yellow]warning:[/yellow] config error ({config_error}); config-aware rules disabled"
+            f"[yellow]warning:[/yellow] config error ({error_text(config_error)}); config-aware rules disabled"
         )
 
     reversed_dir = cfg.reversed_dir if cfg else None
@@ -396,7 +398,7 @@ def run_lint(
             error_exit(
                 "no source files to check: "
                 + ", ".join(dropped)
-                + " do not match the configured source extension(s) ("
+                + " do not match the configured source extensions ("
                 + (", ".join(sorted(lowered)) or "none")
                 + "); refusing an empty lint verdict",
                 json_mode=json_output,
@@ -1193,14 +1195,16 @@ def run_lint(
                 sys.stdout.write(text + "\n")
                 sys.stdout.flush()
     else:
-        pass_style = "green" if error_count == 0 else "red"
         err_style = "red" if error_count > 0 else ""
         result_text = Text()
-        result_text.append(f"\nChecked {total} files: ")
-        result_text.append(f"{passed} passed", style=pass_style)
+        result_text.append(f"\nChecked {counted(total, 'file')}: ")
+        result_text.append(f"{passed:,} passed")
         result_text.append(", ")
-        result_text.append(f"{error_count} errors", style=err_style)
-        result_text.append(f", {warning_count} warnings")
+        result_text.append(counted(error_count, "error"), style=err_style)
+        result_text.append(", ")
+        result_text.append(
+            counted(warning_count, "warning"), style="yellow" if warning_count else ""
+        )
         console.print(result_text)
 
         if summary:
@@ -1209,7 +1213,7 @@ def run_lint(
     # Fixes write dedicated metadata through its locked writers.
     if fix and not cfg:
         console.print(
-            "[yellow]warning:[/yellow] --fix needs a rebrew-project.toml — "
+            "[yellow]warning:[/yellow] --fix needs a rebrew-project.toml; "
             "no config loaded, no metadata updated"
         )
     if fix and cfg:
@@ -1221,9 +1225,9 @@ def run_lint(
             if dry_run:
                 for fn_hit in fn_redundant:
                     console.print(
-                        f"  [dim]Would drop[/dim] redundant cflags "
+                        f"  would drop redundant cflags "
                         f"{untrusted_ident(fn_hit.module)} 0x{fn_hit.va:x} "
-                        f"(inherited {fn_hit.inherited!r})"
+                        f"(inherited {untrusted_ident(fn_hit.inherited)})"
                     )
                 w029_fn_count = len(fn_redundant)
             else:
@@ -1239,7 +1243,7 @@ def run_lint(
             if dry_run:
                 for preset_hit in preset_redundant:
                     console.print(
-                        f"  [dim]Would drop[/dim] redundant preset "
+                        f"  would drop redundant preset "
                         f"cflags_presets.{untrusted_ident(preset_hit.module)}"
                     )
             w029_preset_count = drop_redundant_presets(cfg, preset_redundant, dry_run=dry_run)
@@ -1251,7 +1255,7 @@ def run_lint(
             if dry_run:
                 for section_hit in section_hits:
                     console.print(
-                        f"  [dim]Would set[/dim] section {section_hit.section!r} "
+                        f"  would set section {untrusted_ident(section_hit.section)} "
                         f"for {untrusted_ident(section_hit.module)} "
                         f"0x{section_hit.va:x} (rebrew-data.toml)"
                     )
@@ -1290,7 +1294,7 @@ def run_lint(
                 if section_count:
                     parts.append(f"{section_count} missing SECTIONs would be backfilled")
                 if parts:
-                    console.print(f"\n[yellow]Dry run:[/yellow] {'; '.join(parts)}")
+                    console.print(f"\nDry run: {'; '.join(parts)}")
             else:
                 if w029_fn_count:
                     parts.append(f"dropped {w029_fn_count} redundant per-function cflags")
@@ -1299,7 +1303,7 @@ def run_lint(
                 if section_count:
                     parts.append(f"backfilled {section_count} missing SECTIONs")
                 if parts:
-                    console.print(f"\n[green]Fixed:[/green] {'; '.join(parts)}")
+                    console.print(f"\n[bold]Fixed:[/bold] {'; '.join(parts)}")
 
     if error_count > 0 or (warnings_as_errors is True and warning_count > 0):
         import sys

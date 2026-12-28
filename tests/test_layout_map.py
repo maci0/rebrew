@@ -8,6 +8,7 @@ JSON manifest fields plus the ``--output`` text-map package.
 
 from __future__ import annotations
 
+import re
 import struct
 import warnings
 lazy from pathlib import Path
@@ -200,9 +201,9 @@ class TestLayoutMapCli:
         )
         result = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 0, result.output
-        assert "layout-map" in result.output
+        assert "2 sections, 2 functions" in result.output
         assert ".text" in result.output
-        assert "iat slots: 1" in result.output
+        assert re.search(r"IAT slots +1\b", result.output)
 
     def test_missing_binary_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _project(tmp_path, _pe_with_reloc(), "")

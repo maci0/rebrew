@@ -55,11 +55,11 @@ asked, never as a default step.
 ## 1. Pick a Function
 
 ```bash
-rebrew todo --json                      # Primary: highest-impact action items
+rebrew todo --json                        # Primary: highest-impact action items
 rebrew todo --category start-function --json
-rebrew library scan-signatures --json                     # FLIRT scan: identify known library functions (fast wins)
-rebrew library crt-match --all --json           # CRT sources per LIBRARY function (needs `rebrew cfg detect-crt apply` first)
-rebrew similarity function 0x<VA> --json        # Find structurally similar functions (same source family)
+rebrew library scan-signatures --json     # FLIRT scan: identify known library functions (fast wins)
+rebrew library crt-match --all --json     # CRT sources per LIBRARY function (needs `rebrew cfg detect-crt apply` first)
+rebrew similarity function 0x<VA> --json  # Find structurally similar functions (same source family)
 ```
 
 **Default to `rebrew todo --json`.** Each item has a ready `command`: run it.
@@ -106,12 +106,12 @@ See `rebrew-data-analysis` for declarations, ownership, and backing views.
 ## 2. Generate Skeleton
 
 ```bash
-rebrew skeleton 0x<VA>                             # pure-C stub plus its MODULE.0xVA row
-rebrew skeleton 0x<VA> --decomp --decompiler ghidra # via MCP at --endpoint (default http://localhost:8080/mcp/message)
-rebrew skeleton 0x<VA> --xrefs                     # include caller context from Ghidra xrefs
-rebrew skeleton 0x<VA> --append <file>.c           # append to multi-function file (relative path resolves under reversed_dir; --append target must already exist)
-rebrew skeleton --batch 10                         # generate 10 skeletons (smallest first)
-rebrew skeleton 0x<VA> --force                     # overwrite if the file already exists
+rebrew skeleton 0x<VA>                               # pure-C stub plus its MODULE.0xVA row
+rebrew skeleton 0x<VA> --decomp --decompiler ghidra  # via MCP at --endpoint (default http://localhost:8080/mcp/message)
+rebrew skeleton 0x<VA> --xrefs                       # include caller context from Ghidra xrefs
+rebrew skeleton 0x<VA> --append <file>.c             # append to multi-function file (relative path resolves under reversed_dir; --append target must already exist)
+rebrew skeleton --batch 10                           # generate 10 skeletons (smallest first)
+rebrew skeleton 0x<VA> --force                       # overwrite if the file already exists
 ```
 
 `rebrew skeleton --batch` excludes a function VA, `--name`, `--output`, and
@@ -135,9 +135,9 @@ translation unit.
 ## 3. Review Disassembly
 
 ```bash
-rebrew binary asm show 0x<VA> --size 128 # hex dump + disassembly
-rebrew binary asm show 0x<VA> --size 128 --format nasm # NASM-reassembleable source
-rebrew binary asm show 0x<VA> --size 128 --json # structured JSON output
+rebrew binary asm show 0x<VA> --size 128                # hex dump + disassembly
+rebrew binary asm show 0x<VA> --size 128 --format nasm  # NASM-reassembleable source
+rebrew binary asm show 0x<VA> --size 128 --json         # structured JSON output
 ```
 
 <a id="volatile-metadata"></a>
@@ -160,14 +160,14 @@ preserve it. Re-run `test`/`verify` when source, headers, or compiler inputs cha
 ## 4. Implement and Test
 
 ```bash
-rebrew test src/<target>/<file>.c          # compile + byte-compare; auto-updates STATUS
-rebrew test src/<target>/<file>.c --json   # JSON output with byte-level mismatches
-rebrew test src/<target>/<file>.c --no-promote          # skip STATUS update
-rebrew test 0x<VA> --json                  # find by VA (also accepts a symbol name)
+rebrew test src/<target>/<file>.c                   # compile + byte-compare; auto-updates STATUS
+rebrew test src/<target>/<file>.c --json            # JSON output with byte-level mismatches
+rebrew test src/<target>/<file>.c --no-promote      # skip STATUS update
+rebrew test 0x<VA> --json                           # find by VA (also accepts a symbol name)
 rebrew test src/<target>/<file>.c --va 0x10001000 \
     --symbol _myfunc --size 64 --cflags "/O1 /Gd"        # one file; --va/--symbol/--size/--cflags exclude --all
-rebrew test --all --json                   # every reversed .c file in the selected target
-rebrew diagnose probe src/<target>/<file>.c --json    # read-only ruler: strict + generous + aligned, never writes
+rebrew test --all --json                            # every reversed .c file in the selected target
+rebrew diagnose probe src/<target>/<file>.c --json  # read-only ruler: strict + generous + aligned, never writes
 ```
 
 On a multi-function file, `--va` selects the metadata binding at that VA (its
@@ -176,8 +176,8 @@ symbol and fallback size come from it, as for diff/match/prove); add
 every bound function in the file is tested. `--all` option constraints:
 project AGENTS.md CLI Tools.
 
-**`--dry-run` previews without applying changes.** `test` single-file: compile
-+ preview STATUS; `test --all --dry-run`: list only; `prove` / `verify`:
+**`--dry-run` previews without applying changes.** `test` single-file: compile and
+preview STATUS; `test --all --dry-run`: list only; `prove` / `verify`:
 preview STATUS and cache writes. (`match batch`/`run --seed-llm`/`qualifiers`
 dry-runs and `match flags`/`toolchains --count`: see `rebrew-matching`.)
 
@@ -226,8 +226,8 @@ Progress commands: `references/verify-and-progress.md`. Start the blocking
 Splice recorded EXACT/RELOC functions into a PE or ELF reference copy and check the result.
 
 ```bash
-rebrew build round-trip --strict-catalog --json # fail if an EXACT/RELOC function hits an unresolved catalog symbol
-rebrew build round-trip --dry-run             # preview without writing <binary>.reasm
+rebrew build round-trip --strict-catalog --json  # fail if an EXACT/RELOC function hits an unresolved catalog symbol
+rebrew build round-trip --dry-run                # preview without writing <binary>.reasm
 ```
 
 Round-trip needs canonical SIZE in `rebrew-functions.toml`: backfill it with

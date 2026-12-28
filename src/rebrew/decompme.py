@@ -78,6 +78,7 @@ lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
+    byte_size,
     close_response,
     decode_http_body,
     filename_component,
@@ -107,7 +108,7 @@ _EPILOG = (
 )
 
 app = typer.Typer(
-    help="Upload a function to decomp.me as a collaborative scratch.",
+    help="Upload a function to decomp.me.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -125,7 +126,7 @@ def resolve_api(flag_value: str | None) -> str:
         label = DECOMPME_API_ENV if from_env else "--api"
     api = validate_http_url(candidate, label)
     if not api:
-        raise ValueError(f"{label} must be an http(s) URL with a host")
+        raise ValueError(f"{label} must be an http or https URL with a host")
     return api
 
 
@@ -743,7 +744,7 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
         # upload would create a duplicate scratch the operator never asked
         # for.  Say so, as the corrupt-JSON branch below already does.
         log.warning(
-            "decomp.me upload ledger %s is unreadable (%s); ignoring it — "
+            "decomp.me upload ledger %s is unreadable (%s); ignoring it; "
             "the next upload will create a duplicate scratch",
             path,
             exc,
@@ -753,7 +754,7 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
         data = msgspec.json.decode(raw)
     except ValueError as exc:
         log.warning(
-            "decomp.me upload ledger %s is corrupt (%s); ignoring it — "
+            "decomp.me upload ledger %s is corrupt (%s); ignoring it; "
             "the next upload will create a duplicate scratch",
             path,
             exc,
@@ -988,14 +989,14 @@ def _verify_compiler_with_span(
                 opened.fail("registry reply too large")
                 console.print(
                     "[yellow]warning:[/yellow] decomp.me registry reply too large "
-                    "— skipping compiler check"
+                    "skipping compiler check"
                 )
                 return
             if status_code >= 400:
                 opened.fail(f"status {status_code}")
                 console.print(
                     f"[yellow]warning:[/yellow] decomp.me registry unavailable "
-                    f"(HTTP {status_code}) — skipping compiler check"
+                    f"(HTTP {status_code}), skipping compiler check"
                 )
                 return
             try:
@@ -1004,7 +1005,7 @@ def _verify_compiler_with_span(
                 opened.fail("registry not valid JSON")
                 console.print(
                     "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
-                    "— skipping compiler check"
+                    "skipping compiler check"
                 )
                 return
             registry_data = streamed_data
@@ -1015,7 +1016,7 @@ def _verify_compiler_with_span(
         opened.fail(type(exc).__name__)
         console.print(
             f"[yellow]warning:[/yellow] decomp.me registry unreachable "
-            f"({exc.__class__.__name__}) — skipping compiler check"
+            f"({exc.__class__.__name__}), skipping compiler check"
         )
         return
     if resp is None:
@@ -1032,14 +1033,14 @@ def _verify_compiler_with_span(
             opened.fail("registry reply too large")
             console.print(
                 "[yellow]warning:[/yellow] decomp.me registry reply too large "
-                "— skipping compiler check"
+                "skipping compiler check"
             )
             return
         if resp.status_code >= 400:
             opened.fail(f"status {resp.status_code}")
             console.print(
                 f"[yellow]warning:[/yellow] decomp.me registry unavailable "
-                f"(HTTP {resp.status_code}) — skipping compiler check"
+                f"(HTTP {resp.status_code}), skipping compiler check"
             )
             return
         try:
@@ -1048,7 +1049,7 @@ def _verify_compiler_with_span(
             opened.fail("registry not valid JSON")
             console.print(
                 "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
-                "— skipping compiler check"
+                "skipping compiler check"
             )
             return
         _check_registry_payload(compiler, data)
@@ -1063,7 +1064,7 @@ def _check_registry_payload(compiler: str, data: Any) -> None:
     if not isinstance(compilers, dict):
         console.print(
             "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
-            "list — skipping compiler check"
+            "list, skipping compiler check"
         )
         return
     if compiler in compilers:
@@ -1072,7 +1073,7 @@ def _check_registry_payload(compiler: str, data: Any) -> None:
     hint = ", ".join(known[:8]) + ("…" if len(known) > 8 else "")
     raise DecompmeError(
         f"compiler {compiler!r} is not in the decomp.me registry "
-        f"(available: {hint}) — pass --compiler with a valid id",
+        f"(available: {hint}); pass --compiler with a valid id",
         kind="validation",
     )
 
@@ -1121,7 +1122,7 @@ def _resolve_annotation(
         size = parsed if parsed is not None and parsed > 0 else 0
     if size <= 0:
         raise ValueError(
-            f"function 0x{ann.va:08x} has no size — add a SIZE annotation or pass --size"
+            f"function 0x{ann.va:08x} has no size; add a SIZE annotation or pass --size"
         )
     parsed_va = try_parse_int(ann.va)
     if parsed_va is None:
@@ -1228,7 +1229,7 @@ def main(
         compiler = map_compiler(toolchain or cfg.compiler_profile)
         if compiler is None:
             error_exit(
-                f"no decomp.me compiler mapped for toolchain {toolchain or cfg.compiler_profile!r} — "
+                f"no decomp.me compiler mapped for toolchain {toolchain or cfg.compiler_profile!r}; "
                 "pass --compiler (decomp.me ids include msvc4.0..msvc8.0; see decomp.me/api/compilers)",
                 json_mode=json_output,
             )
@@ -1238,7 +1239,7 @@ def main(
         platform = map_platform(getattr(cfg, "binary_format", None) or getattr(cfg, "format", ""))
         if platform is None:
             error_exit(
-                "no decomp.me platform mapped for this binary — pass --platform "
+                "no decomp.me platform mapped for this binary; pass --platform "
                 "(win32, msdos, n64, gc_wii, ...)",
                 json_mode=json_output,
             )
@@ -1296,11 +1297,13 @@ def main(
                 }
             )
             return
-        console.print("[bold]decomp.me scratch (dry-run, no upload):[/bold]")
+        console.print("[bold]decomp.me scratch[/bold]\nDry run: nothing was uploaded.")
         console.print(f"  compiler:    {compiler}")
         console.print(f"  platform:    {platform}")
         console.print(f"  flags:       {untrusted_text(flags_str) or '(none)'}")
-        console.print(f"  function:    {untrusted_text(symbol)} @ 0x{ann_va:08x} ({size_val}B)")
+        console.print(
+            f"  function:    {untrusted_text(symbol)} @ 0x{ann_va:08x} ({byte_size(size_val)})"
+        )
         console.print(f"  context:     {len(context_utf8)} bytes")
         console.print(f"  target_obj:  {len(payload['files']['target_obj'][1])} bytes (COFF)")
         return
@@ -1374,12 +1377,12 @@ def main(
     # (``_REPLY_ID_RES`` / ``validate_http_url``), so the URL carries no markup
     # or control characters; a ``Text`` object reaches the terminal verbatim.
     if reused is not None:
-        console.print(Text(f"Existing scratch: {url}", style="green"))
+        console.print(Text(f"Existing scratch: {url}"))
         console.print(
             "[dim]Identical payload was already uploaded; pass --reupload to create a new one.[/dim]"
         )
         return
-    console.print(Text(f"Scratch created: {url}", style="green"))
+    console.print(Text(f"Scratch created: {url}"))
     console.print("[dim]Open the claim URL to keep the scratch; share it for collaboration.[/dim]")
 
 

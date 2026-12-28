@@ -95,7 +95,7 @@ class TestTypeMetadata:
         bind_type(
             cfg, "engine.item", Path("types.h"), "ITEM", 4, 4, "allocation", "e\u0301" * 2000, {}
         )
-        with pytest.raises(ValueError, match="1–2000 characters"):
+        with pytest.raises(ValueError, match="1 to 2,000 characters"):
             bind_type(
                 cfg,
                 "engine.item",

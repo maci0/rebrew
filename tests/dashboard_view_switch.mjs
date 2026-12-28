@@ -69,7 +69,11 @@ const { start, setView } = await loadApp(["start", "setView"]);
 await start();
 
 const el = (id) => document.getElementById(id);
-assert.match(el("rows").innerHTML, /WinMain/, "the boot page renders its rows");
+assert.match(
+	el("rows").innerHTML,
+	/Win<wbr>Main/,
+	"the boot page renders its rows",
+);
 
 // Switch views within the 200 ms Functions debounce. A late search wastes
 // a query and full render for a hidden view.
@@ -80,7 +84,7 @@ await new Promise((resolve) => setTimeout(resolve, 400));
 
 assert.match(
 	el("globals-rows").innerHTML,
-	/g_flag/,
+	/g_<wbr>flag/,
 	"the switched-to view renders its rows",
 );
 assert.equal(
@@ -123,14 +127,14 @@ assert.equal(
 	2,
 	"Globals reloads when the reader returns to its pending search",
 );
-assert.match(el("globals-rows").innerHTML, /g_searched/);
+assert.match(el("globals-rows").innerHTML, /g_<wbr>searched/);
 assert.equal(el("gq").value, "g_");
 
 // A failed Globals request must leave cached History visible and error-free after a view
 // switch.
 setView("history");
 await new Promise((resolve) => setTimeout(resolve, 0));
-assert.match(el("history-rows").innerHTML, /WinMain/);
+assert.match(el("history-rows").innerHTML, /Win<wbr>Main/);
 holdGlobals = true;
 setView("globals");
 el("gq").value = "g_flag";
@@ -148,22 +152,14 @@ releaseGlobals({
 });
 await new Promise((resolve) => setImmediate(resolve));
 holdGlobals = false;
-assert.equal(
-	el("dashboard-error").hidden,
-	true,
-	"the abandoned failure is not shown",
-);
-assert.equal(
-	el("retry-view").hidden,
-	true,
-	"History offers no unrelated retry",
-);
+assert.equal(el("error").hidden, true, "the abandoned failure is not shown");
+assert.equal(el("error").hidden, true, "History offers no unrelated retry");
 assert.equal(
 	el("history-results").hidden,
 	false,
 	"History keeps its loaded rows",
 );
-assert.match(el("history-rows").innerHTML, /WinMain/);
+assert.match(el("history-rows").innerHTML, /Win<wbr>Main/);
 
 setView("globals");
 await new Promise((resolve) => setImmediate(resolve));
@@ -172,5 +168,5 @@ assert.equal(
 	4,
 	"returning to Globals retries the canceled replacement request",
 );
-assert.match(el("globals-rows").innerHTML, /g_searched/);
+assert.match(el("globals-rows").innerHTML, /g_<wbr>searched/);
 assert.equal(el("gq").value, "g_flag");

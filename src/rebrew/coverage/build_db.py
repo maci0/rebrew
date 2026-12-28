@@ -22,11 +22,10 @@ app = typer.Typer(
         "  rebrew coverage export --output snapshots/\n\n"
         "  # Specify project root explicitly\n"
         "  rebrew coverage export --root /path/to/project --output snapshots/\n\n"
-        "[bold]What it creates:[/bold]\n\n"
-        "  <output>/coverage-<target>.toml · · One clear-text document per target, holding\n"
-        "                              functions, globals, sections, cells, verify results\n"
-        "                              and status history\n\n"
-        "[dim]Local dashboards read project metadata directly. Export only when you need portable snapshots for offline viewing.[/dim]"
+        "[bold]Files:[/bold]\n\n"
+        "  <output>/coverage-<target>.toml  One text document per target: functions, globals, "
+        "sections, cells, verify results and status history.\n\n"
+        "To browse a project without an export, run rebrew coverage serve."
     ),
 )
 

@@ -69,13 +69,10 @@ def main(
     for row in report["unresolved"]:
         console.print(
             f"{row['site']} -> {row['value']} in {row['function']}: {row.get('reason', 'no eligible symbol')}",
-            style="yellow",
             markup=False,
         )
     for symbol in report["unlinked"]:
-        console.print(
-            f"{symbol}: not in this file's object in the link map", style="yellow", markup=False
-        )
+        console.print(f"{symbol}: not in this file's object in the link map", markup=False)
     for name in report["declared"]:
         console.print(f"declared {name}", markup=False)
     verb = "would rewrite" if report["dry_run"] else "rewrote"

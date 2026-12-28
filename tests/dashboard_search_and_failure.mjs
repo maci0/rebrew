@@ -147,44 +147,39 @@ assert.equal(
 	true,
 	"the hint pointing at Show more is cleared with it",
 );
-assert.match(el("dashboard-error").textContent, /Retry functions/);
-assert.equal(el("retry-functions").hidden, false, "the retry is offered");
-// Clicking Retry functions names its wait on the button itself, like
-// Reload and Show more, instead of only greying out: the shell carries
-// the label text the stub starts without.
-el("retry-functions").textContent = "Retry functions";
-await el("retry-functions").onclick();
+assert.match(el("dashboard-error").textContent, /Could not load the functions/);
+assert.equal(el("error").hidden, false, "the retry is offered");
+// Retry names its wait on the button itself, like Reload and Show more; the shell
+// carries the label text the stub starts without.
+el("retry").textContent = "Retry";
+await el("retry").onclick();
+assert.equal(el("retry").disabled, false, "Retry re-enables after the click");
 assert.equal(
-	el("retry-functions").disabled,
-	false,
-	"Retry functions re-enables after the click",
-);
-assert.equal(
-	el("retry-functions").textContent,
-	"Retry functions",
+	el("retry").textContent,
+	"Retry",
 	"a failed retry keeps its label for the next click",
 );
 assert.equal(
-	el("retry-functions").hidden,
+	el("error").hidden,
 	false,
-	"Retry functions is offered again after it fails",
+	"Retry is offered again after it fails",
 );
 
 // Unpaged Sections shares this message path. Clear its hint on failure to avoid reporting
 // absent rows. Call the second load directly because loaded views are cached.
 setView("sections");
 await new Promise((resolve) => setImmediate(resolve));
-assert.match(el("sections-hint").textContent, /Showing 1 section/);
+assert.equal(el("heading").textContent, "1 section");
 sectionsFail = true;
 await loadSections();
 assert.equal(el("sections-results").hidden, true, "the section table is gone");
 assert.equal(
-	el("sections-hint").hidden,
-	true,
-	"its stale count hint is cleared",
+	el("heading").textContent,
+	"Sections",
+	"the heading names no count that is not on screen",
 );
-assert.match(el("dashboard-error").textContent, /Retry sections/);
-assert.equal(el("retry-view").hidden, false, "the retry is offered");
+assert.match(el("dashboard-error").textContent, /Could not load the sections/);
+assert.equal(el("error").hidden, false, "the retry is offered");
 
 // History search: the box sends q, and a miss offers Clear search naming
 // the history search rather than the unfiltered Reload copy.
@@ -212,7 +207,7 @@ el("hq").value = "nope";
 await loadHistory();
 assert.match(
 	el("history-empty").textContent,
-	/No history entries match this search/,
+	/No status changes match this search/,
 );
-assert.match(el("empty-hq-action").innerHTML, /Clear search/);
+assert.equal(el("clear-filters").disabled, false);
 assert.doesNotMatch(el("empty-hq-action").innerHTML, /empty-r-history/);

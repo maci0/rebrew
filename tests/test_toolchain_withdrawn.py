@@ -12,6 +12,7 @@ from cli_json import cli_payload
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
+lazy from rebrew.compiler.toolchain import list_toolchains
 lazy from rebrew.config import ProjectConfig
 
 WITHDRAWN = "msvc-9.0-sp1"
@@ -78,6 +79,23 @@ def test_toolchain_list_shows_the_reason(monkeypatch: pytest.MonkeyPatch) -> Non
     rows = {row["name"]: row for row in cli_payload(result)["toolchains"]}
     assert "Itanium" in rows[WITHDRAWN]["withdrawn"]
     assert rows["msvc-9.0"]["withdrawn"] is None
+
+
+def test_toolchain_table_is_sorted_and_keeps_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The table printed every row below "Showing 5 of …"."""
+    monkeypatch.setattr("rebrew.compiler.toolchain.docker_available", lambda: False)
+    monkeypatch.setattr("rebrew.toolchain_cli.docker_available", lambda: False)
+    known = sorted(row["name"] for row in list_toolchains())
+
+    def names(*options: str) -> list[str]:
+        result = CliRunner().invoke(app, ["toolchain", "list", *options])
+        assert result.exit_code == 0, result.output
+        rows = result.output.split("Runner", 1)[1].split("\n\n")[0].splitlines()
+        return [name for row in rows for name in row.split()[:1] if name in known]
+
+    assert names() == known
+    assert names("--limit", "5") == known[:5]
+    assert names("--limit", "2", "--offset", "3") == known[3:5]
 
 
 @pytest.mark.parametrize("command", ["build", "pull", "vendor"])

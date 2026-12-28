@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import lief
 import pytest
 from cli_json import cli_payload
+from rich.console import Console
 from typer.testing import CliRunner
 
 import rebrew.app.main
@@ -531,10 +533,11 @@ class TestNonPe:
         info = pe_info(MINI_ELF)
         assert info["entry_bytes"] == MINI_PE_ENTRY_BYTES
 
-    def test_elf_note_mentions_pe_only(self) -> None:
-        note = pe_info(MINI_ELF)["note"]
-        assert isinstance(note, str)
-        assert "PE-only" in note
+    def test_elf_note_names_the_format_and_the_missing_fields(self) -> None:
+        assert pe_info(MINI_ELF)["note"] == (
+            "This is an ELF file. Only PE files have security flags, an Authenticode "
+            "signature, a debug directory and a Rich header."
+        )
 
     def test_elf_sections_in_the_pe_shape(self) -> None:
         """An ELF's mapped sections, RVA-relative like a PE's, so memory reads
@@ -753,6 +756,8 @@ class TestPeInfoCli:
         assert ".text" in result.output
         assert "Security flags" in result.output
         assert "Security checklist" in result.output
+        assert "Image base" in result.output
+        assert "DLL characteristics" in result.output
 
     def test_missing_binary_exits_two(self, tmp_path: Path) -> None:
         result = runner.invoke(
@@ -774,3 +779,27 @@ class TestPeInfoCli:
         assert payload["code"] == 2
         assert payload["error"].startswith(redact_log_personal_data(f"cannot inspect {path}: "))
         assert "Cannot detect binary format" in payload["error"]
+
+
+def test_a_section_without_file_bytes_has_no_entropy(monkeypatch: pytest.MonkeyPatch) -> None:
+    import rebrew.binary.pe_info as pe_mod
+
+    shown = Console(width=100, height=40, record=True, file=io.StringIO())
+    monkeypatch.setattr(pe_mod, "console", shown)
+    section = {"virtual_address": 0x1000, "virtual_size": 16, "raw_offset": 0, "entropy": 0.0}
+    on = {"enabled": True, "flag": 0x40, "flag_name": "DYNAMIC_BASE"}
+    pe_mod._print_human(
+        {
+            "sections": [
+                {"name": ".bss", "raw_size": 0, **section},
+                {"name": ".tls", "raw_size": 512, **section},
+            ],
+            "security": {"aslr": on},
+            "security_score": {"enabled": 1, "total": 1},
+        },
+        Path("a.exe"),
+    )
+    text = shown.export_text()
+    entropy = {line.split()[0]: line.split()[7] for line in text.splitlines() if line[:1] == "."}
+    assert entropy == {".bss": "-", ".tls": "0.0000"}
+    assert text.index("DYNAMIC_BASE") < text.index("1 of 1 are on"), "the count follows its table"

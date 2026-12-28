@@ -59,10 +59,18 @@ lazy from rebrew.c_syntax.parser import (
     mask_msvc_syntax,
 )
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
-lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print, print_report
+lazy from rebrew.cli import (
+    EXPECTED_DIGEST_HELP,
+    console,
+    error_exit,
+    json_print,
+    print_report,
+    stdin_is_tty,
+)
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
@@ -1784,7 +1792,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
         raise ValueError(f"{path}: {exc}") from exc
     unknown = sorted(set(doc) - _SPECIALS_KEYS)
     if unknown:
-        raise ValueError(f"{path}: unknown key(s) {unknown}")
+        raise ValueError(f"{path}: unknown keys {unknown}")
     if "bss_tail_size" in doc and not _is_count(doc["bss_tail_size"]):
         raise bad("bss_tail_size", "a non-negative integer")
     arrays = doc.get("bss_arrays", [])
@@ -1810,7 +1818,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
             raise bad(where, "a table")
         unknown = sorted(set(entry) - _SPECIAL_ENTRY_KEYS)
         if unknown:
-            raise ValueError(f"{path}: {where} has unknown key(s) {unknown}")
+            raise ValueError(f"{path}: {where} has unknown keys {unknown}")
         if not isinstance(entry.get("impl"), str):
             raise bad(f"{where}.impl", "a string")
         for key in ("decl", "kind"):
@@ -2111,12 +2119,12 @@ def _recover_interrupted_build(
     """
     if cmake_backup.exists():
         Path(cmake_backup).replace(cmake_path)
-        console.print(f"[yellow]Restored {cmake_path.name} from an interrupted run[/yellow]")
+        console.print(f"Restored {cmake_path.name} from an interrupted run")
     if exclude_file is not None and not exclude_file.exists():
         off = exclude_file.with_suffix(_EXCLUDED_SUFFIX)
         if off.exists():
             off.rename(exclude_file)
-            console.print(f"[yellow]Restored {exclude_file.name} from an interrupted run[/yellow]")
+            console.print(f"Restored {exclude_file.name} from an interrupted run")
 
 
 def _run_build(
@@ -2231,7 +2239,7 @@ def _run_build_locked(
                 Path(cmake_backup).replace(cmake_path)
             except OSError as exc:
                 console.print(
-                    f"[red]error:[/red] could not restore {cmake_path} from "
+                    f"[red bold]error:[/red bold] could not restore {cmake_path} from "
                     f"{cmake_backup.name}: {exc}"
                 )
                 # Only fail the command when nothing else is propagating: the
@@ -2243,7 +2251,7 @@ def _run_build_locked(
                 renamed[1].rename(renamed[0])
             except OSError as exc:
                 console.print(
-                    f"[red]error:[/red] could not restore {renamed[1].name} "
+                    f"[red bold]error:[/red bold] could not restore {renamed[1].name} "
                     f"to {renamed[0].name}: {exc}"
                 )
                 if sys.exc_info()[0] is None:
@@ -2891,12 +2899,12 @@ def main(
         )
 
     if relink is not None and exclude_object is not None:
-        console.print(f"[dim]relinking without {exclude_object}: {relink}[/dim]")
+        console.print(f"[dim]Relinking without {exclude_object}: {relink}[/dim]")
         linker_output = _run_relink(
             relink if relink.is_absolute() else root / relink, exclude_object, json_output
         )
     elif build_cmd:
-        console.print(f"[dim]building: {build_cmd}[/dim]")
+        console.print(f"[dim]Building: {build_cmd}[/dim]")
         if exclude_file is not None and not exclude_file.is_absolute():
             exclude_file = root / exclude_file
         linker_output = _run_build(
@@ -2905,6 +2913,12 @@ def main(
     elif log is not None:
         linker_output = log.read_text(encoding="utf-8", errors="replace")
     else:
+        if stdin_is_tty():
+            error_exit(
+                "no linker output; pass --log FILE or --build-cmd, or pipe the output in",
+                json_mode=json_output,
+                kind="usage",
+            )
         linker_output_bytes = sys.stdin.buffer.read(_MAX_LINKER_OUTPUT_BYTES + 1)
         if len(linker_output_bytes) > _MAX_LINKER_OUTPUT_BYTES:
             error_exit(
@@ -2915,7 +2929,7 @@ def main(
     unresolved = parse_unresolved_symbols(linker_output)
     if not unresolved:
         error_exit(
-            "no unresolved symbols found — is the build configured without "
+            "no unresolved symbols found; is the build configured without "
             "the stub TU? (see --build-cmd/--exclude-file/--cmake-stub-var)",
             json_mode=json_output,
         )
@@ -2941,7 +2955,7 @@ def main(
             else:
                 stubbed.add(sym)
         if skipped:
-            console.print(f"[dim]skipped {skipped} library symbols (provided by CRT lib)[/dim]")
+            console.print(f"{counted(skipped, 'library symbol')} skipped, the CRT library has them")
         unresolved = stubbed
         if not unresolved:
             error_exit("all unresolved symbols are library symbols", json_mode=json_output)
@@ -2983,13 +2997,13 @@ def main(
         dropped = sorted(old_symbols - _defined_symbols(content))
         if dropped and not json_output:
             console.print(
-                f"[yellow]warning:[/] {len(dropped)} symbol(s) defined in "
+                f"[yellow]warning:[/] {counted(len(dropped), 'symbol')} defined in "
                 f"{target.name} are not reproduced by this run and will be dropped: "
                 + ", ".join(dropped[:8])
                 + (" …" if len(dropped) > 8 else "")
             )
             console.print(
-                "[dim]carry them via --specials/--footer, or keep the existing file[/dim]"
+                "[dim]Carry them with --specials/--footer, or keep the existing file[/dim]"
             )
 
     payload: dict[str, typing.Any] = {
@@ -3008,7 +3022,7 @@ def main(
     if dry_run:
         print(content)
         return
-    console.print(f"[green]build symbol-stubs:[/] wrote {target} ({len(unresolved)} symbols)")
+    console.print(f"Wrote {target} ({counted(len(unresolved), 'symbol')})")
 
 
 def main_entry() -> None:

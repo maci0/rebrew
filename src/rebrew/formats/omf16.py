@@ -383,7 +383,7 @@ def parse_omf16(data: bytes) -> Omf16Module:
         elif t == 0xCA:  # optimized dialect: static (local) name list
             names.extend(_parse_name_list(body))
     if not saw_code:
-        raise Omf16Error("no 0xA0/0xC2 code record — not a 16-bit MSVC OMF")
+        raise Omf16Error("no 0xA0/0xC2 code record; not a 16-bit MSVC OMF")
     # Slice the collected 0xC2 bodies now that the code model is known:
     # far-code models (SRC_TEXT segment) carry a 7-byte header.
     header_len = 7 if "SRC_TEXT" in grp_names else 9

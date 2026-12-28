@@ -1,1 +1,1 @@
-<details class='legend'><summary>Status reference ({{ rows|length }})</summary><dl>{%- for status, status_class, meaning in rows -%}<dt class='{{ status_class }}'>{{ status }}</dt><dd>{{ meaning }}</dd>{%- endfor -%}</dl></details>
+<details class='legend'><summary>What the states {% if shares %}and shares {% endif %}mean</summary><dl>{%- for status, status_class, meaning in rows -%}<dt class='{{ status_class }}'>{{ status }}</dt><dd>{{ meaning }}</dd>{%- endfor -%}{%- for share, meaning in shares -%}<dt>{{ share }}</dt><dd>{{ meaning }}</dd>{%- endfor -%}</dl></details>

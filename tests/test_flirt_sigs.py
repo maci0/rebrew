@@ -170,11 +170,51 @@ def test_a_file_its_checkouts_index_does_not_list_is_not_loaded(tmp_path: Path) 
 
 
 def test_a_file_the_index_lists_but_the_checkout_lacks_is_reported_unreadable(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = _checkout(tmp_path, {**_BOTH, "gcc/x86/gone.pat": "x86"})
-    with pytest.warns(UserWarning, match="Error loading .*gone.pat"):
-        assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    printed = " ".join(capsys.readouterr().err.split())
+    assert "warning: unreadable signature" in printed
+    assert "gone.pat: No such file or directory" in printed
+    assert "Errno" not in printed and "named above" not in printed
+
+
+def test_a_checkout_without_its_files_names_the_first_and_counts_the_rest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone = {f"gcc/x86/gone{index:04}.pat": "x86" for index in range(1200)}
+    repo = _checkout(tmp_path, {**_BOTH, **gone})
+    assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    printed = " ".join(capsys.readouterr().err.split())
+    assert printed.count("unreadable signature /") == flirt.NAMED_UNREADABLE == 5
+    assert "warning: unreadable signature files: 1,200, the first 5 named above" in printed
+
+
+def test_a_load_of_many_files_prints_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path, {**_BOTH, "gcc/x86/more.pat": "x86", "gcc/x86/gone.pat": "x86"})
+    _pat(repo / "sigs" / "gcc" / "x86" / "more.pat", 1)
+    assert len(flirt.load_signatures_for([repo], "x86")) == 2
+    printed = " ".join(capsys.readouterr().err.split())
+    assert printed.count("Loaded ") == 1
+    assert "Loaded 2 signatures from 2 signature files" in printed
+    assert len(flirt.load_signatures_for([repo], "arm")) == 2
+    assert "Loaded 2 signatures from lib.pat" in capsys.readouterr().err
+
+
+def test_a_quiet_selection_prints_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _checkout(tmp_path, _BOTH)
+    assert len(flirt.select_signature_files([repo], "x86", quiet=True)) == 1
+    failed = flirt.UnreadableFiles(quiet=True)
+    for index in range(flirt.NAMED_UNREADABLE + 1):
+        failed.add(f"gone{index}.pat", OSError("gone"))
+    failed.close()
+    assert capsys.readouterr().err == ""
+    assert failed.count == flirt.NAMED_UNREADABLE + 1
 
 
 #: Files the walk-guard checkout lists: a load answered from its index costs the same few stats at any count.
@@ -413,7 +453,7 @@ def test_a_scan_does_not_load_a_stock_copy_of_a_withdrawn_signature(
 
     loaded = flirt.load_signatures_for([project, repo], "x86")
     assert len(loaded) == (3 if replaced else 1)
-    assert "Skipped 1 withdrawn signature file(s)" in capsys.readouterr().err
+    assert "Skipped 1 withdrawn signature file" in capsys.readouterr().err
 
 
 #: Keys of the reviewer's checkouts for D3-data8-064: a replaced OMF collection and a

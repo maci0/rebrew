@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import shutil
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +23,20 @@ class TestRizinFunctions:
         binary.write_bytes(b"MZ")
         assert _rizin_functions(binary, ["aaa;evil"]) == []
         assert _rizin_functions(binary, []) == []
+
+    def test_missing_rizin_is_named_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Both analyses miss the same program; the reader needs one line and what is left."""
+        binary = tmp_path / "game"
+        shutil.copy(Path(__file__).parent / "fixtures" / "mini.elf", binary)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.discover"):
+            discover_functions(binary, min_size=1)
+        lines = [r.getMessage() for r in caplog.records if "rizin" in r.getMessage()]
+        assert len(lines) == 1, lines
+        assert lines[0].startswith("rizin is not installed, so functions come from ")
+        assert "[" not in lines[0] and "Errno" not in lines[0]
 
 
 class TestIsPadding:
@@ -1405,3 +1421,14 @@ class TestRunProvidersStartedFutures:
         assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}
         # Witness: the second provider completed before the first.
         assert completed_providers.index("rizin aa;aap") < completed_providers.index("rizin aaa")
+
+
+def test_the_sources_of_functions_are_named_in_words() -> None:
+    from rebrew.binary.discover import _source_counts
+
+    counts = {"eh_frame": 23, "elf symbols": 28, "capstone sweep": 1700, "rizin aaa": 4, "pdata": 0}
+    assert _source_counts(counts) == [
+        "23 from eh_frame",
+        "28 from ELF symbols",
+        "1,700 from a capstone sweep",
+    ]

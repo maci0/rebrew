@@ -52,6 +52,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -126,6 +127,7 @@ lazy from rebrew.toolchain_detect.tables import (
     ToolchainInfo,
     backend_display_name,
     bitness16_profiles,
+    compiler_name,
     detection_tables,
     discover_binary_detectors,
     merged_msvc_version_tables,
@@ -134,7 +136,7 @@ lazy from rebrew.toolchain_detect.tables import (
     refresh_detection_tables,
     withdrawn_profiles,
 )
-lazy from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
+lazy from rebrew.utils import SOURCE_CHECKOUT, counted, fold_ident, run_process_group
 
 logger = logging.getLogger(__name__)
 
@@ -343,7 +345,7 @@ def _detect_toolchain_core(
     if lz_ver is not None:
         info.packed, info.packer = True, f"lzexe 0.{lz_ver}"
         info.add(
-            f"packed with LZEXE 0.{lz_ver} (unpack it with `rebrew binary unpack-lzexe`"
+            f"packed with LZEXE 0.{lz_ver} (unpack it with 'rebrew binary unpack-lzexe'"
             " before analysis)"
         )
 
@@ -377,6 +379,8 @@ def _detect_toolchain_core(
         )
         _claim_string_family(info, delphi_hits=delphi_hits, borlandc_hits=borlandc_hits)
         return info
+
+    info.format = getattr(binfo, "format", "") or ""
 
     # --- 16-bit NE targets: the segment marker convention tells the family ---
     if getattr(binfo, "format", "") == "ne":
@@ -481,24 +485,26 @@ def _detect_toolchain_core(
         # (evidence only — the string evidence above stays the decider).
         mz_cg = mz_codegen_scan(getattr(binfo, "data", b""))
         if mz_cg.get("leave", 0) >= 3:
-            info.add(f"{mz_cg['leave']} leave epilogues in entry code (MSVC 1.5x style)")
+            info.add(f"{counted(mz_cg['leave'], 'leave epilogue')} in entry code (MSVC 1.5x style)")
         if mz_cg.get("loop", 0) >= 2:
             info.add(
-                f"{mz_cg['loop']} loop instructions in entry code (Borland/Watcom 16-bit style)"
+                f"{counted(mz_cg['loop'], 'loop instruction')} in entry code (Borland/Watcom 16-bit style)"
             )
         if mz_cg.get("retf", 0):
-            info.add(f"{mz_cg['retf']} far returns (retf) in entry code (far-model 16-bit)")
+            info.add(
+                f"{counted(mz_cg['retf'], 'far return')} (retf) in entry code (far-model 16-bit)"
+            )
         if mz_cg.get("fp_prologue", 0) >= 2:
-            info.add(f"{mz_cg['fp_prologue']} push bp frame prologues (16-bit codegen)")
+            info.add(f"{counted(mz_cg['fp_prologue'], 'push bp frame prologue')} (16-bit codegen)")
         return info
 
     # The loader reads the arch from the image header (a PE's Machine field or ELF e_machine).
     if info.arch is None:
         info.arch = getattr(binfo, "arch", "") or None
-    if getattr(binfo, "format", "") == "elf":
+    if info.format in ("elf", "macho"):
         # The section, import, x86 nop/codegen, and Delphi/Borland/MSVC/MinGW
         # heuristics below are Windows PE/x86-specific and must not run on ELF
-        # targets (e.g. ARM32 Qt4 binaries).
+        # (e.g. ARM32 Qt4 binaries) or Mach-O targets.
         return info
     sections = {s.name for s in binfo.sections.values()}
     imports: set[str] = set()
@@ -523,23 +529,29 @@ def _detect_toolchain_core(
 
     # --- section-level signals ---
     has_buildid = any(n.lower() == ".buildid" for n in sections)
+    # A PE without a string table has only the first eight characters of a section name.
+    has_eh_frame = bool(sections & {".eh_frame", ".eh_fram"})
     borland_sections = bool(sections & BORLAND_SECTIONS)
     watcom_sections = "_TEXT" in sections
     if has_buildid:
         info.add(".buildid section present (GNU ld signature)")
+    if has_eh_frame:
+        info.add(".eh_frame section present (unwind tables of GCC)")
     if borland_sections:
-        info.add(f"Borland-style sections: {sorted(sections & BORLAND_SECTIONS)}")
+        info.add(f"Borland-style sections: {', '.join(sorted(sections & BORLAND_SECTIONS))}")
     if watcom_sections:
         info.add("_TEXT section present (Watcom-style layout)")
 
     # --- import signals ---
-    if "msvcrt.dll" in imports or any(i.startswith("msvcp") for i in imports):
-        info.add("msvcrt.dll imported (MSVC dynamic CRT)")
+    # MinGW, Borland and Watcom programs import these DLLs too, so the evidence names no compiler.
+    msvc_runtimes = sorted(i for i in imports if i == "msvcrt.dll" or i.startswith("msvcp"))
+    if msvc_runtimes:
+        info.add(f"{', '.join(msvc_runtimes)} imported (dynamic C runtime)")
         info.crt = "msvcrt.dll"
         info.crt_linkage = "dynamic"
         info.base_cflags = "/MD"
     elif "crtdll.dll" in imports:
-        info.add("crtdll.dll imported (MSVC 4.x dynamic CRT)")
+        info.add("crtdll.dll imported (dynamic C runtime)")
         info.crt = "crtdll.dll"
         info.crt_linkage = "dynamic"
         info.base_cflags = "/MD"
@@ -549,10 +561,10 @@ def _detect_toolchain_core(
     if not imports:
         info.add("no imports (standalone build)")
     elif imports <= {"kernel32.dll"}:
-        info.add(f"minimal imports: {sorted(imports)}")
+        info.add(f"minimal imports: {', '.join(sorted(imports))}")
     borlandc_imports = imports & BORLANDC_IMPORTS
     if borlandc_imports:
-        info.add(f"Borland C/C++ runtime imports: {sorted(borlandc_imports)}")
+        info.add(f"Borland C/C++ runtime imports: {', '.join(sorted(borlandc_imports))}")
 
     # --- codegen style in .text (byte-level encodings) ---
     gnu_nops = 0
@@ -605,11 +617,11 @@ def _detect_toolchain_core(
         logger.debug("codegen scan failed for %s", path, exc_info=True)
 
     if gnu_nops:
-        info.add(f"{gnu_nops} GNU-style 0f 1f nops")
+        info.add(f"{counted(gnu_nops, 'GNU-style 0f 1f nop')}")
     if msvc_nops:
-        info.add(f"{msvc_nops} MSVC-style alignment nops")
+        info.add(f"{counted(msvc_nops, 'MSVC-style alignment nop')}")
     if int3_pads > 10:
-        info.add(f"{int3_pads} int3 pad runs (MSVC-style padding)")
+        info.add(f"{counted(int3_pads, 'int3 pad run')} (MSVC-style padding)")
 
     # --- MSVC optimization-level fingerprint ---
     # Only asserted for the MSVC family (the byte patterns are MSVC-specific
@@ -618,10 +630,12 @@ def _detect_toolchain_core(
         info.opt_level = opt_level_from_counts(o2_wrappers, o1_wrappers) or None
         if info.opt_level == "/O2":
             info.add(
-                f"{o2_wrappers} load-first wrapper calls (`mov eax,[esp+4]; push eax`) -> /O2-style"
+                f"{counted(o2_wrappers, 'load-first wrapper call')} ('mov eax,[esp+4]; push eax') -> /O2-style"
             )
         elif info.opt_level == "/O1":
-            info.add(f"{o1_wrappers} push-[mem] wrapper calls (`push dword [esp+4]`) -> /O1-style")
+            info.add(
+                f"{counted(o1_wrappers, 'push-[mem] wrapper call')} ('push dword [esp+4]') -> /O1-style"
+            )
         elif info.opt_level is not None and info.opt_level.startswith("mixed"):
             info.add(
                 f"both wrapper styles present ({o1_wrappers} push-[mem], "
@@ -635,7 +649,7 @@ def _detect_toolchain_core(
     # mov [mem],imm32 immediates.  Only asserted for the MSVC family.
     if info.family == "msvc" and const_hoists:
         info.add(
-            f"{const_hoists} pre-6.0 constant-hoist sites "
+            f"{counted(const_hoists, 'pre-6.0 constant-hoist site')} "
             f"(mov ebx/ebp/esi/edi, small-imm32 -> store-via-reg)"
         )
         if const_hoists >= 5 and info.version_hint.startswith("MSVC 6.0"):
@@ -649,24 +663,28 @@ def _detect_toolchain_core(
     # (resource data contains coincidental pattern bytes); these run on
     # .text only. ---
     if signals.lea_esp_nops >= 2:
-        info.add(f"{signals.lea_esp_nops} lea esp,[esp] loop-alignment nops (VC 7.0+ codegen)")
+        info.add(
+            f"{counted(signals.lea_esp_nops, 'lea esp,[esp] loop-alignment nop')} (VC 7.0+ codegen)"
+        )
     if signals.rep_string_ops:
-        info.add(f"{signals.rep_string_ops} rep movs/stos string ops (MSVC-style inlining)")
+        info.add(
+            f"{counted(signals.rep_string_ops, 'rep movs/stos string op')} (MSVC-style inlining)"
+        )
     if signals.rep_ret:
-        info.add(f"{signals.rep_ret} rep-ret idioms (GCC-style)")
+        info.add(f"{counted(signals.rep_ret, 'rep-ret idiom')} (GCC-style)")
     if signals.magic_divs:
-        info.add(f"{signals.magic_divs} magic-number division sites (MSVC 5.0+ / GCC)")
+        info.add(f"{counted(signals.magic_divs, 'magic-number division site')} (MSVC 5.0+ / GCC)")
     if signals.sse2_fp:
-        info.add(f"{signals.sse2_fp} SSE2 FP ops (VC 11.0+ or /arch:SSE2)")
+        info.add(f"{counted(signals.sse2_fp, 'SSE2 FP op')} (VC 11.0+ or /arch:SSE2)")
     if signals.x87_fp:
-        info.add(f"{signals.x87_fp} x87 FPU loads ([esp+N])")
+        info.add(f"{counted(signals.x87_fp, 'x87 FPU load')} ([esp+N])")
     if signals.fp_prologues:
         info.add(
-            f"{signals.fp_prologues} frame-pointer prologues "
+            f"{counted(signals.fp_prologues, 'frame-pointer prologue')} "
             "(push ebp; mov ebp,esp): /Oy- or unoptimized"
         )
     if signals.mov_edi_edi >= 2:
-        info.add(f"{signals.mov_edi_edi} mov edi,edi 2-byte nops (MSVC-style padding)")
+        info.add(f"{counted(signals.mov_edi_edi, 'mov edi,edi 2-byte nop')} (MSVC-style padding)")
     # --- VC6 code-generator family (Processor Pack vs plain) ---
     # The pack replaces c2.dll and rewrites every x87 compare; the two idiom
     # sets are disjoint across all nine registered VC6 generators and all nine
@@ -677,7 +695,7 @@ def _detect_toolchain_core(
         if codegen != "unknown":
             info.codegen = codegen
             info.add(
-                f"{signals.pp_compares} Processor-Pack x87 compares "
+                f"{counted(signals.pp_compares, 'Processor-Pack x87 compare')} "
                 f"(fnstsw+test ah,0x44/0x05) vs {signals.plain_compares} plain "
                 f"(fnstsw+test ah,0x40/0x01) -> {codegen} code generator"
             )
@@ -695,6 +713,8 @@ def _detect_toolchain_core(
     # --- decide the family (only if a better backend hasn't) ---
     if info.family != "unknown":
         # higher backends won; keep their decision but append era hints
+        if info.family != "msvc":
+            info.base_cflags = ""
         if info.family == "mingw" and not info.version_hint:
             info.version_hint = gcc_era_hint(modern_mov_calls, old_push_calls)
         return info
@@ -747,8 +767,8 @@ def _detect_toolchain_core(
         (bool(symantec_hits), "symantec", "medium", "Symantec C++ (runtime strings)"),
         (bool(zortech_hits), "zortech", "medium", "Zortech C++ (runtime strings)"),
         (bool(icc_hits), "icc", "medium", "Intel C++ (runtime strings)"),
-        (bool(has_buildid and gnu_nops), "mingw", "high", era_hint),
-        (bool(has_buildid), "mingw", "medium", era_hint),
+        (bool((has_buildid or has_eh_frame) and gnu_nops), "mingw", "high", era_hint),
+        (has_buildid or has_eh_frame, "mingw", "medium", era_hint),
         (bool(msvc_hits and not gnu_nops), "msvc", "high", "classic MSVC CRT"),
         (bool(msvc_hits), "msvc", "medium", "classic MSVC CRT"),
         ("msvcrt.dll" in imports, "msvc", "medium", "MSVC (dynamic CRT)"),
@@ -770,6 +790,9 @@ def _detect_toolchain_core(
     else:
         info.family, info.confidence = "unknown", "low"
     info.detected_by = info.detected_by or "heuristics"
+    if info.family != "msvc":
+        # /MD is a flag of cl.
+        info.base_cflags = ""
 
     return info
 
@@ -824,27 +847,56 @@ def detect_toolchain(
     return info
 
 
+def compatible_profiles(info: ToolchainInfo) -> set[str] | None:
+    """The profiles that can byte-match the binary of *info*, ``None`` when there is none.
+
+    The family decides, except for GCC outside PE: the packaged profiles write x86-64
+    ELF code, so another architecture or format has only the profiles a plugin declares.
+    """
+    profiles = detection_tables().profile_compat.get(info.family)
+    if info.family == "gcc" and profiles and (info.arch != "x86_64" or info.format != "elf"):
+        # A new set: the table is shared.
+        profiles = profiles.difference(PROFILE_COMPAT["gcc"] or ())
+    return profiles or None
+
+
+def _one_of(profiles: Iterable[str]) -> str:
+    """The profiles to choose from, as a fix names them."""
+    names = sorted(profiles)
+    return names[0] if len(names) == 1 else f"one of {', '.join(names)}"
+
+
 def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, str | None]:
     """Return ``(aligned, explanation)`` for *profile* vs a detection.
 
     *aligned* is True when the configured profile can plausibly byte-match
-    the detected family; *explanation* carries a fix hint when not.
+    the detected family; *explanation* says what to change, then why.
     """
-    compatible = detection_tables().profile_compat.get(info.family)
+    compatible = compatible_profiles(info)
     if compatible is None:
         if info.family == "unknown":
             return True, None  # unknown family: don't second-guess the user
+        if info.family == "gcc":
+            # GCC for another architecture: the table cannot say whether a console or
+            # embedded GCC fits, only that a profile of another compiler or target does not.
+            tables = detection_tables().profile_compat.values()
+            if not any(profile in (names or ()) for names in tables):
+                return True, None
+            return False, (
+                f"Choose a profile for GCC on {info.machine} ('rebrew toolchain list' prints every "
+                f"profile). '{profile}' does not target it. If none does, document the functions as "
+                "blockers."
+            )
         return False, (
-            f"{info.family} ABI: no rebrew compiler profile can match; document as blocker "
-            "(no supported toolchain)."
+            f"Document the functions as blockers: no profile builds {compiler_name(info.family, '')} "
+            "code."
         )
     if profile not in compatible:
         return (
             False,
             (
-                f"configured profile '{profile}' does not align with detected family '{info.family}' "
-                f"({', '.join(sorted(compatible))} would fit); see the rebrew repo's"
-                " docs/TOOLCHAIN.md"
+                f"Set the compiler profile to {_one_of(compatible)}. '{profile}' does not build "
+                f"{compiler_name(info.family, '')} code (the rebrew repo's docs/TOOLCHAIN.md)."
             ),
         )
     # When PE metadata identifies an exact MSVC build, check the profile
@@ -853,9 +905,8 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         return (
             False,
             (
-                f"binary was built with MSVC {info.msvc_version}, and profile '{profile}' is a "
-                "different compiler build; switch to one of: "
-                f"{', '.join(sorted(info.suggested_profiles))}"
+                f"Set the compiler profile to {_one_of(info.suggested_profiles)}. The binary was "
+                f"built with MSVC {info.msvc_version}, and '{profile}' is another build."
             ),
         )
     # Code-generator check: the VC6 service packs share cl.exe 12.00.8804 but
@@ -871,18 +922,17 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             return (
                 False,
                 (
-                    f"binary's x87 compares are Processor-Pack codegen, but profile '{profile}' is a "
-                    f"plain VC6 generator; switch to {', '.join(sorted(pack_profiles))} "
-                    "(game code compiled with the pack cannot be reproduced by an SP6 profile)"
+                    f"Set the compiler profile to {_one_of(pack_profiles)}. The x87 compares of the "
+                    f"binary come from the Processor Pack, which '{profile}' does not have."
                 ),
             )
         if info.codegen == "plain" and is_pack:
             return (
                 False,
                 (
-                    f"binary's x87 compares are plain VC6 codegen, but profile '{profile}' carries the "
-                    "Processor Pack; switch to a plain VC6 profile "
-                    "(e.g. msvc-6.0-sp6) or the FP-comparing functions will not match"
+                    "Set the compiler profile to a plain VC6 one, such as msvc-6.0-sp6. The x87 "
+                    f"compares of the binary are plain VC6, and '{profile}' has the Processor Pack, so "
+                    "functions that compare floating-point values do not match."
                 ),
             )
     # Arch dimension: a 16-bit DOS/NE binary can only be byte-matched by
@@ -897,25 +947,24 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         return (
             False,
             (
-                f"detected 16-bit binary but profile '{profile}' is a 32/64-bit "
-                f"compiler; switch to one of: {', '.join(bitness16_profiles())} "
-                "(e.g. msvc-1.52 / borland-3.1 / borland-2.0) or document the functions as blockers"
+                f"Set the compiler profile to {_one_of(bitness16_profiles())}, or document the "
+                f"functions as blockers. The binary is 16-bit and '{profile}' is not."
             ),
         )
     if info.arch and info.arch != "x86_16" and profile in bitness16_profiles():
         return (
             False,
             (
-                f"profile '{profile}' is a 16-bit compiler but the binary is "
-                f"{info.arch}; use a 32/64-bit profile (e.g. msvc-6.0)"
+                f"Set the compiler profile to a 32-bit or 64-bit one, such as msvc-6.0. '{profile}' "
+                f"is a 16-bit compiler and the binary is {info.arch}."
             ),
         )
     if info.family == "zig":
         return (
             True,
             (
-                "binary looks Zig-built (LLVM codegen): mingw-16.2.0 may only match structurally; "
-                "see the rebrew repo's docs/TOOLCHAIN.md"
+                "Read the rebrew repo's docs/TOOLCHAIN.md first: the binary looks Zig-built (LLVM "
+                "code), and mingw-16.2.0 may only match it structurally."
             ),
         )
     return True, None
@@ -926,7 +975,7 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
 
     The single source of truth for family->profile selection, used by
     ``rebrew init --guess-compiler``, ``rebrew intake``, and doctor.  Uses
-    ``detection_tables().profile_compat`` (the byte-match compatibility table) and prefers the
+    :func:`compatible_profiles` (the byte-match compatibility table) and prefers the
     16-bit profile when the binary is 16-bit (NE x86_16 or a plain DOS MZ
     executable).  Version-exact ``suggested_profiles`` (Rich header / linker
     era, or plugin evidence) win over the generic preference lists, so e.g.
@@ -934,9 +983,7 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
     than the msvc-1.52 default.  A withdrawn profile is never suggested.
     Returns ``None`` when no offered rebrew profile can match.
     """
-    compatible = (detection_tables().profile_compat.get(info.family) or set()) - (
-        withdrawn_profiles()
-    )
+    compatible = (compatible_profiles(info) or set()) - withdrawn_profiles()
     if not compatible:
         return None
     is16 = is_16bit_target(info, binary)
@@ -1013,6 +1060,8 @@ __all__ = [
     "ToolchainInfo",
     "backend_display_name",
     "bitness16_profiles",
+    "compatible_profiles",
+    "compiler_name",
     "count_codegen_signals",
     "count_const_hoists",
     "count_masked",

@@ -224,10 +224,10 @@ def read_layout_geometry(root: Path, target: str) -> tuple[int, int, int]:
     txt = Path(root) / "layout" / target / "rebrew-layout.toml"
     try:
         raw = load_tomllib(txt)
+    except FileNotFoundError as exc:
+        raise ValueError(f"no layout package at {txt}; run 'rebrew build layout' first") from exc
     except (OSError, ValueError) as exc:
-        raise ValueError(
-            f"no layout package at {txt} (run rebrew build layout first): {exc}"
-        ) from exc
+        raise ValueError(f"cannot read the layout package {txt}: {exc}") from exc
     lay = _table(raw.get("layout", {}), f"{txt} [layout]")
     base = _uint(lay.get("image_base", 0), f"{txt} layout.image_base", _U64_MAX)
     for n, s in enumerate(_section_rows(lay.get("sections", []), f"{txt} layout")):
@@ -237,7 +237,7 @@ def read_layout_geometry(root: Path, target: str) -> tuple[int, int, int]:
                 _uint(_field(s, k, where), f"{where}.{k}", _U64_MAX) for k in ("va", "raw", "vs")
             )
             return base + va, base + va + raw_sz, base + va + vs
-    raise ValueError(f"no .data section in {txt} (run rebrew build layout first)")
+    raise ValueError(f"no .data section in {txt}; run 'rebrew build layout' first")
 
 
 def read_layout_header(root: Path, target: str, bin_path: Path) -> dict[str, Any] | None:
@@ -653,7 +653,7 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
     toml_path = pkg / "rebrew-layout.toml"
     if not toml_path.exists():
         raise ValueError(
-            f"layout package {pkg} is missing rebrew-layout.toml — expected the text "
+            f"layout package {pkg} is missing rebrew-layout.toml; expected the text "
             "package from 'rebrew build layout' (layout/<target>/), not a binary"
         )
 

@@ -502,8 +502,7 @@ class TestSeedKunaHelp:
         help_text = CliRunner().invoke(app, ["run", "--help"])
         assert help_text.exit_code == 0
         rendered = help_text.output
-        assert "kuna \u2014" not in rendered
-        assert "kuna, requires the `kuna` binary on PATH" in rendered
+        assert "kuna" in rendered and "\u2014" not in rendered
 
 
 class TestMatchCliDryRun:

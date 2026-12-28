@@ -339,3 +339,43 @@ class TestCarryCrlf:
         text = (into / "rebrew-project.toml").read_bytes()
         assert text.startswith(b'[project]\r\ndefault_target = "mini"\r\n')
         assert b"\n" not in text.replace(b"\r\n", b"")
+
+
+def test_carry_keeps_the_data_and_type_rows_an_edit_published(tmp_path: Path) -> None:
+    """An edited row survives a new analysis; a row intake wrote is the capture's."""
+    import tomllib
+
+    from rebrew.metadata_sets import carry_metadata
+
+    edited = b'["MINI.0x00402000"]\nname = "counts"\ntype = "int"\nupdated_by = "rename"\n'
+    types = b'[types.mini.shared.point]\nfile = "src/types.h"\n'
+    old = b'["MINI.0x00402010"]\nnote = "old"\nupdated_by = "intake"\n'
+    gone = b'["MINI.0x00402020"]\nnote = "gone"\nupdated_by = "intake"\n'
+    new = b'["MINI.0x00402010"]\nnote = "new"\nupdated_by = "intake"\n'
+
+    def _tree(name: str, documents: dict[str, bytes]) -> Path:
+        root = tmp_path / name
+        root.mkdir()
+        (root / "rebrew-project.toml").write_bytes(PROJECT)
+        (root / "rebrew-functions.toml").write_bytes(FUNCTIONS)
+        for path, text in documents.items():
+            (root / path).write_bytes(text)
+        return root
+
+    target = _tree(
+        "target",
+        {
+            "rebrew-data.toml": b"format = 2\n\n" + edited + old + gone,
+            "rebrew-types.toml": b"format = 1\n\n" + types,
+        },
+    )
+    capture = _tree("capture", {"rebrew-data.toml": b"format = 2\n\n" + new})
+    into = tmp_path / "into"
+    into.mkdir()
+    carry_metadata(capture, target, into)
+    assert tomllib.loads((into / "rebrew-data.toml").read_text()) == {
+        "format": 2,
+        "MINI.0x00402000": {"name": "counts", "type": "int", "updated_by": "rename"},
+        "MINI.0x00402010": {"note": "new", "updated_by": "intake"},
+    }
+    assert (into / "rebrew-types.toml").read_bytes() == b"format = 1\n\n" + types

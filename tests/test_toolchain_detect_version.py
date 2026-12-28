@@ -369,7 +369,7 @@ class TestCodeGeneratorFamily:
     def test_pack_binary_rejects_a_plain_profile(self) -> None:
         ok, why = profile_matches_detection("msvc-6.0-sp6", self._info("processor-pack"))
         assert not ok
-        assert why is not None and "Processor-Pack" in why
+        assert why is not None and "Processor Pack" in why
         assert "msvc-6.0-sp5-pp" in why
 
     def test_plain_binary_rejects_the_pack_profile(self) -> None:

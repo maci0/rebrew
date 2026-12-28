@@ -43,6 +43,7 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     argv_operand,
     console,
+    counted,
     git_text,
     read_source_text,
     resolved_path,
@@ -368,9 +369,12 @@ def main(
     try:
         if Path(git_text(root, "rev-parse", "--show-toplevel").strip()).resolve() != root.resolve():
             raise ValueError("symbol rewrite checks require the project at the Git worktree root")
-        revision = git_text(
-            root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
-        ).strip()
+        try:
+            revision = git_text(
+                root, "rev-parse", "--verify", "--end-of-options", base + "^{commit}"
+            ).strip()
+        except ValueError as exc:
+            raise ValueError(f"no commit {base} in {root}; pass --base REVISION") from exc
         changed = set(git_text(root, "diff", "--name-only", "-z", revision, "--").split("\0"))
         changed.update(
             git_text(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
@@ -480,11 +484,9 @@ def main(
     else:
         print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
         for item in paged:
-            console.print(
-                f"{item['state']} {item['file']} {item.get('symbol', '')} {item['detail']}",
-                markup=False,
-            )
-        console.print(f"{total} symbol and review findings")
+            parts = (item["state"], item["file"], item.get("symbol"), item["detail"])
+            console.print(" ".join(str(part) for part in parts if part), markup=False)
+        console.print(counted(total, "finding"))
     if any(
         item["state"] == "failed" or (item["state"] == "unvalidated" and not allow_unvalidated)
         for item in items

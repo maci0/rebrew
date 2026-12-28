@@ -45,7 +45,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import Xref, iter_strings_stream, string_refs
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, byte_size
 
 # Data-ish sections scanned when --section is not given; mirrors the
 # analysis.py default so the "nothing to scan" note can be detected here.
@@ -129,11 +129,10 @@ def collect_strings(
             # Lead with the stable phrase so narrow consoles cannot wrap it apart
             # (CliRunner uses COLUMNS≈80).
             console.print(
-                f"[yellow]nothing to scan: no data sections (.rdata/.data/.rodata) "
-                f"in {untrusted_ident(binary)}.[/]"
+                f"Nothing to scan: {untrusted_ident(binary)} has no .rdata, .data or .rodata section."
             )
         else:
-            console.print(f"[yellow]No strings found in {untrusted_ident(binary)}.[/]")
+            console.print(f"No strings found in {untrusted_ident(binary)}.")
 
     return {
         "binary": str(binary),
@@ -170,8 +169,8 @@ app = typer.Typer(
         "  # Longer strings, one section\n"
         "  rebrew binary strings --min-len 8 --section .rdata\n\n"
         "  rebrew binary strings --xref  # Show code that references each string\n\n"
-        "  rebrew binary strings --json  # Machine-readable string list to stdout\n\n"
-        "[dim]Human output goes to stderr, so `rebrew binary strings --json | jq` is the scriptable form.[/dim]"
+        "  rebrew binary strings --json\n\n"
+        "[dim]The table goes to stderr. Use --json in scripts.[/dim]"
     ),
 )
 
@@ -244,10 +243,8 @@ def main(
     if payload["count"] == 0:
         return
 
-    table = TerminalTable(
-        title=f"Strings in {untrusted_ident(binary.name)}", show_header=True, header_style="bold"
-    )
-    table.add_column("VA", justify="right", style="cyan")
+    table = TerminalTable(title=f"Strings in {untrusted_ident(binary.name)}")
+    table.add_column("VA")
     table.add_column("Section")
     table.add_column("Kind")
     table.add_column("Size", justify="right")
@@ -260,7 +257,7 @@ def main(
             f"0x{s['va']:08x}",
             untrusted_ident(s["section"]),
             s["kind"],
-            str(s["size"]),
+            byte_size(s["size"]),
             untrusted_ident(s["text"]),
         ]
         if xref:

@@ -680,15 +680,17 @@ def identify_compiler(config: WorkerConfig, req: BinaryFile) -> dict[str, Any]:
     """The toolchain ``rebrew intake`` and ``rebrew doctor`` detect, and the profile it suggests.
 
     The detection fields (family, version_hint, confidence, evidence, flags,
-    detected_by, ...) are ``ToolchainInfo``'s; ``profile`` is the suggested
-    rebrew compiler profile, null when no profile fits.  An unreadable or
+    detected_by, ...) are ``ToolchainInfo``'s without ``format``; ``profile`` is the
+    suggested rebrew compiler profile, null when no profile fits.  An unreadable or
     unrecognized binary answers family ``unknown``.
     """
     from rebrew.toolchain_detect import detect_toolchain, suggest_profile
 
     with _scan_binary(config, req) as path:
         info = detect_toolchain(path)
-        return {**dataclasses.asdict(info), "profile": suggest_profile(info, path)}
+        fields = dataclasses.asdict(info)
+        del fields["format"]
+        return {**fields, "profile": suggest_profile(info, path)}
 
 
 def library_functions(config: WorkerConfig, req: StoredFile) -> dict[str, Any]:
@@ -970,10 +972,25 @@ def _binary_project(config: WorkerConfig, project_id: str, sha256: str) -> str:
     return relative
 
 
+def _project_target(project: Path, name: str) -> str:
+    """The target of the analysis project at *project*, or the one *name* gives a new project.
+
+    A project keeps the target of its first analysis or of its import: the file can have
+    another name by now, and ``intake`` refuses a target the project does not have.
+    """
+    from rebrew.workspace import default_target, read_config
+
+    try:
+        return default_target(read_config(project)) or target_name(name)
+    except RebrewError:  # intake reports the configuration it cannot read
+        return target_name(name)
+
+
 def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
     """Onboard a stored binary into its project-scoped workspace and report its coverage.
 
-    A second run re-discovers into the same project.  ``intake`` is the onboarding report;
+    A second run re-discovers into the same project, under the target that project has.
+    ``intake`` is the onboarding report;
     ``discovery_rule`` is :data:`rebrew.binary.discover.DISCOVERY_RULE`, the rule the functions
     were discovered under.
     """
@@ -992,7 +1009,7 @@ def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
         if inside_dir(workspace, relative, "analysis project") != project:
             raise invalid_request("analysis project must not traverse symlinks")
         intake_fn = ops_binding("run_intake", run_intake)
-        target_id = target_name(req.name)
+        target_id = _project_target(project, req.name)
         intake = (
             run_intake(binary, project, target_id)
             if intake_fn is run_intake
@@ -1408,7 +1425,7 @@ def _import_settings_refusal(raw: dict[str, Any]) -> None:
     if routes != (("toml",), ("toml",)):
         raise import_refused(
             "rebrew-project.toml selects a metadata backend other than TOML; export the project"
-            " with `rebrew metadata migrate toml` first"
+            " with 'rebrew metadata migrate toml' first"
         )
 
 
@@ -1845,7 +1862,7 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
     The result keeps published function rows and adds newly discovered rows
     from the capture. New rows with conflicting names get address-derived
     placeholders. Other documents come from the capture, whose backend is
-    used for the result. With no published metadata, the target reads the
+    used for the result, with the published data and type rows an edit wrote. With no published metadata, the target reads the
     capture's own metadata.
     """
     from rebrew.metadata_sets import carry_metadata, describe_metadata, published_backend

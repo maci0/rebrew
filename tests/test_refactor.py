@@ -20,9 +20,9 @@ from rebrew.source.refactor import _analyse_file, _collect_python_files, _make_s
 
 # --- suggestion heuristics --------------------------------------------------
 
-_TOO_LONG = "Consider splitting this module into smaller, focused files."
+_TOO_LONG = "Split this module into smaller files."
 _TYPING = "Add type hints to functions and variables."
-_CLEAN = "No obvious refactoring triggers detected."
+_CLEAN = "No suggestions."
 
 
 def test_clean_source_gets_the_no_triggers_fallback() -> None:
@@ -34,15 +34,15 @@ def test_each_trigger_contributes_its_own_suggestion() -> None:
     assert _TOO_LONG in suggestions
     assert _TYPING in suggestions
     assert any("2 TODO" in s for s in suggestions)
-    assert any("for-loops" in s for s in suggestions)
+    assert any(" for loops" in s for s in suggestions)
     assert any("while loops" in s for s in suggestions)
 
 
 def test_suggestions_follow_their_own_thresholds() -> None:
     """A single for-loop is not "many"; the 11th is. The two loop counters
     must not share a bound."""
-    assert not any("for-loops" in s for s in _make_suggestions(False, 0, False, 10, 0))
-    assert any("for-loops" in s for s in _make_suggestions(False, 0, False, 11, 0))
+    assert not any(" for loops" in s for s in _make_suggestions(False, 0, False, 10, 0))
+    assert any(" for loops" in s for s in _make_suggestions(False, 0, False, 11, 0))
     assert not any("while loops" in s for s in _make_suggestions(False, 0, False, 0, 5))
     assert any("while loops" in s for s in _make_suggestions(False, 0, False, 0, 6))
 

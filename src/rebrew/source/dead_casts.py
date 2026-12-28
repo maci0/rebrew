@@ -40,12 +40,15 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_bytes,
+    counted,
     detect_source_encoding,
     file_bytes_equal,
     is_safe_c_ident,
     parse_c_integer_literal,
+    rel_display_path,
     resolved_path,
     run_process_group,
+    untrusted_ident,
 )
 lazy from rebrew.workspace import read_config, targets_table
 
@@ -1279,8 +1282,10 @@ def _review(
             }
         )
     else:
-        label = "expression simplifications" if simplify else "redundant casts"
-        console.print(f"{source}: {len(items)} {label}. Input digest {digest}")
+        label = "expression simplification" if simplify else "redundant cast"
+        shown = rel_display_path(source, resolved_root)
+        console.print(f"{untrusted_ident(shown)}: {counted(len(items), label)}")
+        console.print(f"Input digest: {digest}")
         if diff:
             console.print(diff, markup=False, highlight=False)
     if check and items:

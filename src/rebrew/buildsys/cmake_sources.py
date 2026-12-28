@@ -30,7 +30,7 @@ lazy from rebrew.buildsys.cmake_sources_collect import external_lib_specs, rende
 lazy from rebrew.cli import console, error_exit, json_print, require_config
 lazy from rebrew.config import target_module
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import atomic_write_text, posix_child
+lazy from rebrew.utils import agree, atomic_write_text, counted, posix_child
 
 #: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
 #: literally.
@@ -45,7 +45,6 @@ app = typer.Typer(
         "  # Set a different CMake variable\n"
         "  rebrew build cmake-sources --var TARGET_SOURCES\n\n"
         "  rebrew build cmake-sources --dry-run  # Print the list without writing\n\n"
-        "  # Machine-readable, one target\n"
         "  rebrew build cmake-sources --target server --json\n\n"
         "[dim]From CMakeLists.txt:[/dim]\n\n"
         "  set(sources_file ${CMAKE_BINARY_DIR}/rebrew-sources.cmake)\n"
@@ -88,8 +87,8 @@ def main(
 
     if not json_output and foreign and not dry_run:
         console.print(
-            f"[dim]cmake-sources: {len(foreign)} file(s) carry no {target_module_name} binding "
-            f"and are excluded from the build[/dim]"
+            f"{counted(len(foreign), 'file')} without a {target_module_name} binding "
+            f"{agree(len(foreign), 'is', 'are')} left out of the build"
         )
     if dry_run:
         if not json_output:
@@ -114,7 +113,7 @@ def main(
             }
         )
     elif not dry_run:
-        console.print(f"[green]cmake-sources:[/green] wrote {output} ({len(rels)} source files)")
+        console.print(f"Wrote {output} ({counted(len(rels), 'source file')})")
 
 
 def main_entry() -> None:

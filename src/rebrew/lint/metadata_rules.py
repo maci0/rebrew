@@ -27,8 +27,11 @@ lazy from rebrew.metadata.source_provenance import (
     load_source_provenance,
 )
 lazy from rebrew.utils import (
+    agree,
     atomic_write_text,
     console,
+    counted,
+    error_text,
     file_bytes_equal,
     preset_module_key,
     read_source_text,
@@ -141,14 +144,21 @@ class LintResult:
 
     def display_lines(self, quiet: bool = False) -> list[str]:
         """Formatted error/warning lines; callers batch them into one print."""
+
+        def shown(msg: str) -> str:
+            """*msg* after ``W001:``, behind the ``[MODULE 0x...]`` of a file with more functions."""
+            context = re.match(r"\[\S+ \S+\] ", msg)
+            start = context.end() if context else 0
+            return untrusted_ident(msg[:start]) + error_text(untrusted_ident(msg[start:]))
+
         rel = untrusted_ident(self.filepath.name)
         lines = [
-            f"  [bold]{rel}[/bold]:{line}: [red]{code}[/red]: {untrusted_ident(msg)}"
+            f"  [bold]{rel}[/bold]:{line}: [red]{code}[/red]: {shown(msg)}"
             for line, code, msg in self.errors
         ]
         if not quiet:
             lines += [
-                f"  [bold]{rel}[/bold]:{line}: [yellow]{code}[/yellow]: {untrusted_ident(msg)}"
+                f"  [bold]{rel}[/bold]:{line}: [yellow]{code}[/yellow]: {shown(msg)}"
                 for line, code, msg in self.warnings
             ]
         return lines
@@ -263,9 +273,7 @@ def check_E013_duplicate_va(
                 filepath_display if filepath_display is not None else rel_display_path(filepath)
             )
             return
-        result.error(
-            result.binding_line, "E013", f"Duplicate VA {va_str} — also in {seen_vas[key]}"
-        )
+        result.error(result.binding_line, "E013", f"Duplicate VA {va_str}: also in {seen_vas[key]}")
     else:
         if seen_va_defines is not None:
             seen_va_defines[key] = defines
@@ -372,7 +380,7 @@ def check_E017_contradictory(result: LintResult, status: str, kind: str) -> None
         result.error(
             result.binding_line,
             "E017",
-            f"Contradictory: status is {status} but kind is STUB — "
+            f"Contradictory: status is {status} but kind is STUB; "
             "remove the stale STUB kind (function is developed)",
         )
 
@@ -386,7 +394,7 @@ def check_W005_blocker(result: LintResult, status: str, found_keys: dict[str, st
             result.binding_line,
             "W005",
             "STUB function missing 'blocker' explanation "
-            '(run: rebrew blocker set <file|0xVA> "<reason>" — or: rebrew diff --fix-blocker)',
+            '(run: rebrew blocker set <file|0xVA> "<reason>"; or: rebrew diff --fix-blocker)',
         )
 
 
@@ -1579,7 +1587,7 @@ def check_W037_data_definition(
                     f"rebrew data set --backing {shell_quote(f'0xVA={name}')}",
                 )
                 continue
-            source_type = f"{source_type} plus {len(tiles)} backed definition(s)"
+            source_type = f"{source_type} plus {counted(len(tiles), 'backed definition')}"
         fixes: list[str] = []
         if row_type_size and row_type_size != source_size:
             fixes.append(
@@ -1735,8 +1743,8 @@ def check_W033_agent_scaffold(
     res.warning(
         1,
         "W033",
-        f"{len(drifted)} generated instruction file(s) differ from the installed "
-        f"rebrew ({shown}) — run rebrew init --refresh-agents",
+        f"{counted(len(drifted), 'generated instruction file')} {agree(len(drifted), 'differs', 'differ')} from the installed "
+        f"rebrew ({shown}); run rebrew init --refresh-agents",
     )
     return [res]
 
@@ -1802,7 +1810,7 @@ def check_W031_source_provenance(
             result.warning(
                 1,
                 "W031",
-                f"stale source provenance for {label} — definition changed, moved or "
+                f"stale source provenance for {label}; definition changed, moved or "
                 "is ambiguous; review evidence again or use rebrew source document-assembly --clear",
             )
     return [result] if result.warnings else []

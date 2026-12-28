@@ -21,7 +21,7 @@ lazy from rebrew.ghidra.client import (
     elapsed_seconds,
     is_idempotent_success,
 )
-lazy from rebrew.utils import console, run_process_group
+lazy from rebrew.utils import console, counted, error_text, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def apply_commands_via_cli(
         """Print the first failures inline, count the rest for the run summary."""
         if errors <= MCP_ERROR_PRINT_LIMIT:
             console.print(
-                f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {reason}"
+                f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {error_text(str(reason))}"
             )
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
             console.print("[yellow]warning:[/yellow] ... suppressing further errors")
@@ -207,16 +207,16 @@ def apply_commands_via_cli(
     elapsed_s = elapsed_seconds(started)
     if errors:
         log.error(
-            "ghidra-cli apply: %d of %d op(s) failed, %d applied, %.1fs",
+            "ghidra-cli apply: %d of %s failed, %d applied, %.1fs",
             errors,
-            len(commands),
+            counted(len(commands), "operation"),
             success,
             elapsed_s,
         )
         for key, count in sorted(unreported.items(), key=lambda kv: -kv[1]):
-            log.error("ghidra-cli apply: %d op(s) failed: %s", count, key)
+            log.error("ghidra-cli apply: %s failed: %s", counted(count, "operation"), key)
     else:
-        log.info("ghidra-cli apply: %d op(s) applied in %.1fs", success, elapsed_s)
+        log.info("ghidra-cli apply: %s applied in %.1fs", counted(success, "operation"), elapsed_s)
     return success, errors
 
 

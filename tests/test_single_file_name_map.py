@@ -20,6 +20,7 @@ lazy from pathlib import Path
 import msgspec
 import pytest
 import typer
+from clock_util import wait_for_tick
 from source_util import write_source
 
 from rebrew.compare.coff_reloc import relocation_binding_evidence, smart_reloc_compare
@@ -309,6 +310,7 @@ class TestSingleFileNameMap:
         assert before is not None
         old = helper.stat()
 
+        wait_for_tick(helper)
         helper.write_text(
             helper.read_text(encoding="utf-8").replace("helper", "helpeR"), encoding="utf-8"
         )

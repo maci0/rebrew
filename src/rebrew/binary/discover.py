@@ -35,6 +35,7 @@ lazy import bisect
 lazy import hashlib
 lazy import itertools
 lazy import re
+lazy import shutil
 lazy import struct
 lazy import subprocess
 lazy from collections import Counter
@@ -75,6 +76,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     available_cpus,
     context_thread_pool,
+    counted,
     file_lock,
     read_json_text,
     run_process_group,
@@ -93,7 +95,6 @@ _EPILOG = (
     "  rebrew binary functions mini.exe  # List functions, sizes validated\n\n"
     "  # Write the inventory\n"
     "  rebrew binary functions mini.exe --output src/game/function_structure.json\n\n"
-    "  # Machine-readable output\n"
     "  rebrew binary functions mini.exe --min-size 32 --json\n\n"
     "  # Page a large inventory\n"
     "  rebrew binary functions mini.exe --limit 50 --offset 100 --json\n\n"
@@ -102,7 +103,7 @@ _EPILOG = (
 )
 
 app = typer.Typer(
-    help="Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated.",
+    help="List the binary's functions and their sizes.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -168,7 +169,7 @@ def _rizin_functions(binary: Path, cmds: list[str]) -> list[tuple[int, int, str]
     from rebrew.catalog import parse_rizin_afl
 
     if not cmds or not set(cmds) <= _RIZIN_CMDS:
-        logger.warning("rizin %s refused: not an allowed analysis command", cmds)
+        logger.warning("rizin %s refused: not an allowed analysis command", " ".join(cmds))
         return []
     try:
         # Group kill: rizin's analysis helpers must not outlive the timeout.
@@ -180,11 +181,15 @@ def _rizin_functions(binary: Path, cmds: list[str]) -> list[tuple[int, int, str]
             errors="replace",
             timeout=300,
         )
+    except FileNotFoundError:
+        # Both analyses land here: _warn_without_rizin says it once.
+        logger.debug("rizin %s skipped for %s: not installed", cmds, binary)
+        return []
     except OSError as exc:
-        logger.warning("rizin %s unavailable for %s: %s", cmds, binary, exc)
+        logger.warning("rizin %s could not run on %s: %s", " ".join(cmds), binary, exc)
         return []
     except subprocess.TimeoutExpired:
-        logger.warning("rizin %s timed out after 300s on %s", cmds, binary)
+        logger.warning("rizin %s timed out after 300 s on %s", " ".join(cmds), binary)
         return []
     if r.returncode != 0:
         logger.debug(
@@ -1278,6 +1283,36 @@ def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
         pool.shutdown(wait=True)
 
 
+#: Sources whose key is not how a sentence names them.
+_SOURCE_NAMES = {
+    "merged-rizin": "rizin",
+    "elf symbols": "ELF symbols",
+    "capstone sweep": "a capstone sweep",
+}
+
+
+def _source_counts(sources: dict[str, int]) -> list[str]:
+    """``"80 from a capstone sweep"`` for each source that found functions.
+
+    The two rizin analyses overlap, so they read as their merged count.
+    """
+    return [
+        f"{count:,} from {_SOURCE_NAMES.get(name, name)}"
+        for name, count in sources.items()
+        if count and name not in ("rizin aaa", "rizin aa;aap")
+    ]
+
+
+def _warn_without_rizin(sources: dict[str, int]) -> None:
+    """Say once that rizin's analyses are missing from the merge, and what is left."""
+    used = [_SOURCE_NAMES.get(name, name) for name, count in sources.items() if count]
+    listed = " and ".join(filter(None, (", ".join(used[:-1]), *used[-1:])))
+    logger.warning(
+        "rizin is not installed, so functions come from %s",
+        listed or "no other source either",
+    )
+
+
 def _merge_discovered(
     binary: Path,
     d: Discovery,
@@ -1315,6 +1350,8 @@ def _merge_discovered(
         if va not in merged:
             merged[va] = (0, name)
     d.sources["capstone sweep"] = len(sweep_names)
+    if shutil.which("rizin") is None:
+        _warn_without_rizin(d.sources)
 
     # An unwind record is the compiler's own statement of a function's extent:
     # any other candidate inside one is a branch target, not a function.
@@ -1494,7 +1531,9 @@ def main(
             }
         )
     else:
-        console.print(f"[green]{total} functions[/green] from {d.sources}")
+        console.print(
+            f"{counted(total, 'function')}, candidates: {', '.join(_source_counts(d.sources)) or 'none'}"
+        )
         print_truncated_if(
             truncated,
             len(paged),

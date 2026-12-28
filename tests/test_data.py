@@ -1295,7 +1295,7 @@ class TestBssFixMessage:
             known_entries=[BssEntry(va=0x1000, name="g_a", size_hint=16, source_file="a.c")],
         )
         _generate_bss_fix(report, tmp_path, "TEST")
-        assert "Layout is perfect" in capsys.readouterr().err
+        assert "No BSS gaps" in capsys.readouterr().err
 
     def test_no_gaps_without_entries_not_perfect(self, tmp_path: Path, capsys) -> None:
         from rebrew.data.cli import _generate_bss_fix
@@ -1304,7 +1304,7 @@ class TestBssFixMessage:
         report = BssReport(bss_va=0x1000, bss_size=0x100)
         _generate_bss_fix(report, tmp_path, "TEST")
         out = capsys.readouterr().err
-        assert "Layout is perfect" not in out
+        assert "No BSS gaps" not in out
         assert "nothing to verify" in out
         assert not (tmp_path / "bss_padding.c").exists()
 

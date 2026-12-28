@@ -363,7 +363,7 @@ def section_symbol_bytes(
                 continue
             raise ValueError(
                 f"symbol {val.get('name')} at 0x{va:x} (size {size}) overruns "
-                f"section {sec.name} extent 0x{sec.va:x}+0x{extent:x} — fix the "
+                f"section {sec.name} extent 0x{sec.va:x}+0x{extent:x}; fix the "
                 "SIZE in rebrew-data.toml"
             )
         if offset >= sec.raw_size:

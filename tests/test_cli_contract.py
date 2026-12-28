@@ -84,7 +84,7 @@ VA_HELP_ALLOWED = frozenset(
         "Check a single VA (hex) instead of every reversed function.",
         "Restrict to one destination VA (hex, e.g. 0x401000)",
         # import-related: repeatable only with a read-only preview flag.
-        "Destination VA(s) to check: with --same-va-preview or --interior-preview, every hex VA may be repeated (e.g. 0x401000); otherwise one VA restricts the import to a single destination",
+        "Destination VA to check: with --same-va-preview or --interior-preview, every hex VA may be repeated (e.g. 0x401000); otherwise one VA restricts the import to a single destination",
         "Extract a single function by VA (hex) into its own file",
     }
 )
@@ -901,8 +901,8 @@ class TestComposedHelp:
             routes.add(" ".join(path))
             exit_code, output = pages[" ".join(path)]
             assert exit_code == 0, (path, output)
-            assert "Examples:" in output, path
-            assert "Exit codes:" in output, path
+            assert "\nExamples\n" in output, path
+            assert "\nExit codes" in output, path
             out_buf = io.StringIO()
             with contextlib.redirect_stdout(out_buf), pytest.raises(SystemExit) as exited:
                 command.main([*path, "--version"], prog_name="rebrew")

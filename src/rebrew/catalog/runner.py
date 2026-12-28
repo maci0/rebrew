@@ -16,7 +16,7 @@ lazy from rebrew.catalog.grid import covered_bytes
 lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import SourceBinding
-lazy from rebrew.utils import console, floor_pct, try_parse_int, untrusted_ident
+lazy from rebrew.utils import byte_size, console, counted, floor_pct, try_parse_int, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +54,6 @@ def run_catalog(
     registry = bundle["registry"]
     text_size = bundle["text_size"]
     binary_missing = bundle["binary_missing"]
-    inventory_count = bundle["counts"]["inventory"]
-    thunk_count = bundle["counts"]["thunks"]
 
     by_va: dict[int, list[SourceBinding]] = {}
     if summary or json_output:
@@ -79,14 +77,28 @@ def run_catalog(
         # Progress is `rebrew status`'s: one computation, library code excluded.
         progress = collect_status(cfg)
         console.print()
-        console.print("\n=== Progress (rebrew status) ===")
         console.print(
-            f"Byte-matched: {progress.matched_functions}/{progress.total_functions} functions"
+            f"{progress.matched_functions:,} of {counted(progress.total_functions, 'function')} matched"
         )
-        for st in sorted(progress.status_counts):
-            console.print(f"  {untrusted_ident(st)}: {progress.status_counts[st]}")
-        console.print(f"Library identified: {progress.library_identified}")
-        from rebrew.present import ratio_bar
+        from rebrew.present import count_column, ratio_bar
+        from rebrew.status_style import STATUS_COLORS, STATUS_LEGEND_ORDER
+        from rebrew.utils import TerminalTable
+
+        table = TerminalTable()
+        table.add_column("Status", no_wrap=True)
+        count_column(table, "Functions", width=9)
+        rank = {status: index for index, status in enumerate(STATUS_LEGEND_ORDER)}
+        for st in sorted(progress.status_counts, key=lambda s: (rank.get(s, len(rank)), s)):
+            color = STATUS_COLORS.get(st, "none")
+            table.add_row(
+                f"[{color}]{untrusted_ident(st)}[/{color}]", f"{progress.status_counts[st]:,}"
+            )
+        if table.row_count:
+            console.print()
+            console.print(table)
+            console.print()
+        if progress.library_identified:
+            console.print(f"{counted(progress.library_identified, 'library function')} identified")
 
         if progress.total_text_bytes > 0:
             # Same figure and words as `rebrew status`. Identified counts every
@@ -100,17 +112,15 @@ def run_catalog(
                     progress.byte_coverage_pct, accounted, progress.total_text_bytes
                 )
             )
-            console.print(CODE_ACCOUNT_CAPTION)
             console.print(ratio_bar(accounted, progress.total_text_bytes))
+            console.print(f"[dim]{CODE_ACCOUNT_CAPTION}[/dim]")
         console.print(
-            f"Identified spans: {identified_pct:.1f}% of .text ({covered}/{text_size} bytes) "
-            "claimed by an annotated function, stubs and library code included"
+            f"[bold]Identified spans  {identified_pct:.1f}% of .text[/bold]"
+            f"[dim]    {byte_size(covered)} / {byte_size(text_size)}[/dim]"
         )
         if text_size:
             console.print(ratio_bar(covered, text_size))
-
-        console.print()
-        console.print(f"Inventory functions: {inventory_count}, IAT thunks: {thunk_count}")
+        console.print("[dim]Every annotated function, stubs and library code included.[/dim]")
 
     if export_ghidra_labels:
         from rebrew.utils import atomic_write_text
@@ -192,7 +202,7 @@ def run_catalog(
                 display = rel_display_path(cfile, reversed_dir)
                 console.print(
                     f"  {untrusted_ident(display)}: SIZE {ann.size} → {canonical} "
-                    f"(+{diff}B, {untrusted_ident(reason)})"
+                    f"(+{byte_size(diff)}, {untrusted_ident(reason)})"
                 )
                 updated += 1
             else:
@@ -203,7 +213,7 @@ def run_catalog(
                     f"SIZE not written (no module key, or metadata already at {canonical})"
                 )
                 skipped += 1
-        console.print(f"[green]Updated {updated} SIZE annotations[/] ({skipped} skipped)")
+        console.print(f"Updated {updated} SIZE annotations ({skipped} skipped)")
 
     payload: dict[str, Any] = {
         "target": target,
@@ -215,5 +225,5 @@ def run_catalog(
         "identified_pct": identified_pct,
     }
     if binary_missing:
-        payload["warning"] = f"target binary missing ({bin_path}) — text_size=0, identified is 0%"
+        payload["warning"] = f"target binary missing ({bin_path}); text_size=0, identified is 0%"
     return payload

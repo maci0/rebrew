@@ -122,7 +122,7 @@ class TestOnboardingJourney:
         assert result.exit_code == 0, result.output
         combined = result.stdout + result.stderr
         assert "Intake complete" in combined
-        assert "next: rebrew doctor" in combined
+        assert "Next: rebrew doctor" in combined
         assert "GETTING_STARTED.md" in combined
         assert "ONBOARDING.md" in combined
 
@@ -138,7 +138,7 @@ class TestOnboardingJourney:
         )
         result = runner.invoke(main_mod.app, ["intake", str(FIXTURE)])
         assert result.exit_code == 0, result.output
-        assert f"detected family: msvc ({hint})" in result.stdout + result.stderr
+        assert f"detected compiler: MSVC, {hint}" in result.stdout + result.stderr
 
     def test_intake_names_the_configured_container_runtime(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -176,6 +176,6 @@ class TestInitOutput:
         result = runner.invoke(main_mod.app, ["init", "--target", "demo", "--binary", "demo.exe"])
         assert result.exit_code == 0, result.output
         combined = result.stdout + result.stderr
-        assert "Project initialized" in combined
+        assert "Project created" in combined
         assert "GETTING_STARTED.md" in combined
         assert (tmp_path / "rebrew-project.toml").exists()

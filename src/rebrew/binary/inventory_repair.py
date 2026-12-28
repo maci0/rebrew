@@ -18,6 +18,7 @@ lazy from rebrew.cli import (
     require_config,
     select_output_fields,
 )
+lazy from rebrew.utils import counted
 
 app = typer.Typer(
     help="Repair native inventory extents or explicitly admit reviewed missing entries.",
@@ -177,4 +178,4 @@ def preview_extents(
             f"{item['va']}  {item['state']}  size={item.get('size')}",
             markup=False,
         )
-    console.print(f"{total} extent difference(s)", markup=False)
+    console.print(f"{counted(total, 'extent difference')}", markup=False)

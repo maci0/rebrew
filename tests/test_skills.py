@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from cli_json import cli_command_section, cli_payload
@@ -182,14 +183,18 @@ class TestCLISkillsShow:
     def test_show_known_skill(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-workflow"])
         assert result.exit_code == 0
-        assert "name: rebrew-workflow" in result.output
+        assert result.output.startswith("rebrew-workflow\n")
+        assert "license:" not in result.output
+        assert not re.search(r" $|[┏━┃]", result.output, re.MULTILINE)
+        assert "\n\n\n" not in result.output
 
     def test_show_unknown_skill_fails(self) -> None:
         result = runner.invoke(skills_app, ["show", "no-such-skill-xyz"])
         # Exact exit: ``!= 0`` also passes any other failure (bad CLI
         # spelling, crash rendering) when the not-found path regresses.
         assert result.exit_code == 2, result.output
-        assert "Skill 'no-such-skill-xyz' not found" in result.output
+        # A terminal prints the message in lower case after ``error:``.
+        assert "skill 'no-such-skill-xyz' not found" in result.output.lower()
         assert "rebrew-workflow" in result.output
 
     def test_show_unknown_skill_json_error_envelope(self) -> None:

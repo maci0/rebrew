@@ -420,6 +420,27 @@ class TestVaInImageVirtualSize:
         assert section_at_va(info, 0x401300) is None
 
 
+def test_an_unmapped_elf_section_is_no_handler() -> None:
+    """``.comment`` lies at address 0, so a zero after the table looked like a handler."""
+    from rebrew.binary.switch import _read_table
+
+    table = 0x402000
+    data = struct.pack("<3Q", 0x401000, 0x401010, 0)
+    info = BinaryInfo(
+        path=Path("game"),
+        format="elf",
+        arch="x86_64",
+        sections={
+            ".text": SectionInfo(".text", 0x401000, 0x20, 0x20, 0x20),
+            ".rodata": SectionInfo(".rodata", table, len(data), 0, len(data)),
+            ".comment": SectionInfo(".comment", 0, 0x20, 0, 0x20),
+        },
+        _data=data,
+    )
+    cases = _read_table(SimpleNamespace(arch="x86_64"), table, None, 8, info=info)
+    assert cases == [(0, 0x401000), (1, 0x401010)]
+
+
 class TestNearestBound:
     def test_earlier_cmp_does_not_override_switch_bound(self, tmp_path: Path) -> None:
         """Two compares on the index register: the switch's own (nearest) bound

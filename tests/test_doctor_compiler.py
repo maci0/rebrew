@@ -369,8 +369,8 @@ class TestDoctorCli:
     def test_terminal_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = self._invoke(tmp_path, monkeypatch, [])
         assert result.exit_code == 0
-        assert "Project looks healthy!" in result.output
-        assert "Rebrew Doctor" in result.output
+        assert "Doctor" in result.output
+        assert "no checks ran" in result.output
 
     def test_install_wibo_updates_toml(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -474,7 +474,7 @@ class TestDoctorCli:
         content = toml.read_text(encoding="utf-8")
         assert 'runner = "wine"' in content
         assert "tools/wibo" not in content
-        assert "docker-backed" in result.stderr
+        assert "runs in its Docker image" in result.stderr
 
 
 class TestInstallWiboToml:
@@ -620,8 +620,8 @@ class TestCheckToolchainAlignment:
         )
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
         assert result.status == FAIL
-        assert "mingw" in result.message
-        assert "does not align" in (result.fix or "")
+        assert "GCC 8" in result.message
+        assert (result.fix or "").startswith("Set the compiler profile to mingw-16.2.0. ")
 
     def test_delphi_mismatch_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """A Delphi target with the default msvc-6.0 profile fails alignment;
@@ -637,7 +637,7 @@ class TestCheckToolchainAlignment:
         )
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
         assert result.status == FAIL
-        assert "delphi" in result.message
+        assert "Borland Delphi 2" in result.message
         assert "delphi-1.0" in (result.fix or "")
 
     def test_aligned_passes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -714,6 +714,27 @@ class TestCheckToolchainBacked:
         result = check_toolchain_backed(cfg)
         assert result.status == FAIL
         assert "toolchain build" in (result.fix or "")
+
+    def test_missing_image_is_named_beside_the_vendored_tree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The tree alone cannot compile, so the message names what is missing first."""
+        from dataclasses import replace
+
+        from rebrew.compiler import toolchain as toolchain_mod
+        from rebrew.doctor import check_toolchain_backed
+
+        spec = replace(toolchain_mod.TOOLCHAINS["msvc-6.0"], host_path=str(tmp_path))
+        monkeypatch.setattr(
+            toolchain_mod, "TOOLCHAINS", {**toolchain_mod.TOOLCHAINS, "msvc-6.0": spec}
+        )
+        monkeypatch.setattr(toolchain_mod, "image_present", lambda tag: False)
+        result = check_toolchain_backed(SimpleNamespace(compiler_profile="msvc-6.0", root=tmp_path))
+        assert result.status == FAIL
+        assert result.message == (
+            f"msvc-6.0: image {spec.image} not built, "
+            f"vendored tree {tmp_path} present (build source)"
+        )
 
 
 class TestCheckCompilerRelativeCommand:

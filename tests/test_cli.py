@@ -12,6 +12,7 @@ import pytest
 import typer
 from cache_util import cache_text
 from cli_json import cli_payload
+from rich.console import Console
 from source_util import write_source
 
 from rebrew.cli import (
@@ -22,6 +23,7 @@ from rebrew.cli import (
     parse_va,
     print_report,
     report_scalar_text,
+    report_text,
     require_config,
     require_non_negative,
     require_positive_size,
@@ -497,7 +499,7 @@ class TestRunCliFailureEnvelope:
 
         code, _, err = self._run(app, [], monkeypatch, capsys)
         assert code == EXIT_INTERRUPTED, err
-        assert err.count("Interrupted by user") == 1
+        assert err.count("interrupted by user") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -622,11 +624,11 @@ class TestPrintReportText:
         )
         captured = capsys.readouterr()
         text = captured.err
-        assert "functions: 0" in text
-        assert "dry_run: false" in text
-        assert "findings: none" in text
-        assert "preprocessed: true" in text
-        assert "note: none" in text
+        assert "functions:    0\n" in text
+        assert "dry_run" not in text
+        assert "findings:     none\n" in text
+        assert "preprocessed: true\n" in text
+        assert "note:         none\n" in text
         assert "/tmp/rebrew-project.toml: ab12" in text
         for pythonism in ("{'", "False", "True", "None"):
             assert pythonism not in text
@@ -639,6 +641,60 @@ class TestPrintReportText:
         captured = capsys.readouterr()
         assert json.loads(captured.out) == {"functions": 2, "dry_run": True}
         assert captured.err == ""
+
+    def test_entries_start_with_one_dash_and_addresses_are_hex(self) -> None:
+        text = report_text(
+            {
+                "image_base": 4194304,
+                "bindings": [
+                    {"file": "a.c", "va": 4199056, "spans": [{"va": 4199056, "size": 3}]},
+                    {"file": "b.c", "va": 4199072, "spans": []},
+                ],
+            },
+            width=80,
+        )
+        assert text.splitlines() == [
+            "image_base: 0x00400000",
+            "bindings:",
+            "  - file: a.c",
+            "    va:   0x00401290",
+            "    spans:",
+            "      - va:   0x00401290",
+            "        size: 3",
+            "  - file:  b.c",
+            "    va:    0x004012a0",
+            "    spans: none",
+        ]
+
+    def test_long_values_and_lists_stay_whole(self) -> None:
+        digest = "f" * 64
+        text = report_text(
+            {"files": {f"/p/{index}.c": digest for index in range(33)}, "names": ["n" * 30] * 3},
+            width=60,
+        )
+        lines = text.splitlines()
+        assert lines[:3] == ["files:", "  /p/0.c:", f"    {digest}"]
+        assert "  Use --json for all 33." in lines
+        assert sum(digest in line for line in lines) == 20
+        assert lines[-4:] == ["names:", *[f"  - {'n' * 30}"] * 3]
+
+    @pytest.mark.parametrize("terminal", [False, True])
+    def test_a_terminal_breaks_long_values_between_words(
+        self, monkeypatch: pytest.MonkeyPatch, terminal: bool
+    ) -> None:
+        shown = Console(width=40, height=20, force_terminal=terminal)
+        monkeypatch.setattr("rebrew.cli.console", shown)
+        path = "/p/" + "n" * 50
+        reason = "unresolved context-specific typedef of a member"
+        lines = report_text({"unknown": [{"file": path, "reason": reason}]}).splitlines()
+        assert f"      {path}" in lines
+        if terminal:
+            assert lines[-2:] == [
+                "      unresolved context-specific",
+                "      typedef of a member",
+            ]
+        else:
+            assert lines[-1] == f"      {reason}"
 
     def test_scalar_text_for_config_rows(self) -> None:
         assert report_scalar_text(False) == "false"

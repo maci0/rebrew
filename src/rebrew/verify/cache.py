@@ -1061,7 +1061,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             raw = _read_cache_document(cache_path_for(cfg, for_read=True))
         except (OSError, ValueError) as exc:
             logger.warning(
-                "Could not read verify cache %s — status may be stale: %s", cache_path, exc
+                "Could not read verify cache %s; status may be stale: %s", cache_path, exc
             )
             return
 
@@ -1258,7 +1258,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             _invalidate_verify_cache_memo(cache_path)
         except (OSError, TypeError) as exc:
             logger.warning(
-                "Could not patch verify cache %s — status may be stale: %s", cache_path, exc
+                "Could not patch verify cache %s; status may be stale: %s", cache_path, exc
             )
 
 
@@ -1480,7 +1480,7 @@ def save_verify_cache(
             except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
                 logger.warning(
                     "Could not read verify cache %s to preserve %d excluded "
-                    "entries — refusing to overwrite (would erase them): %s",
+                    "entries, refusing to overwrite (would erase them): %s",
                     cache_path,
                     len(preserve_keys),
                     exc,
@@ -1489,7 +1489,7 @@ def save_verify_cache(
             prev_entries = previous.get("entries") if isinstance(previous, dict) else None
             if not isinstance(prev_entries, dict):
                 logger.warning(
-                    "Verify cache %s has no usable entries map — refusing to "
+                    "Verify cache %s has no usable entries map, refusing to "
                     "overwrite while preserving %d excluded VAs",
                     cache_path,
                     len(preserve_keys),
@@ -1499,7 +1499,7 @@ def save_verify_cache(
                 # Rows earned for another target/compiler.  Keep none of
                 # them; this run's own results are still written below.
                 logger.warning(
-                    "Verify cache %s was written for another target/compiler — "
+                    "Verify cache %s was written for another target/compiler; "
                     "preserving none of its %d excluded VAs",
                     cache_path,
                     len(preserve_keys),

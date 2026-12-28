@@ -115,8 +115,6 @@ lazy from rebrew.todo.models import (
 )
 lazy from rebrew.todo.render import (
     CATEGORY_COLORS,
-    LETTER_STATUSES,
-    coverage_status_markup,
 )
 lazy from rebrew.todo.render import (
     render_matched_headline as _render_matched_headline_impl,
@@ -125,7 +123,7 @@ lazy from rebrew.todo.render import (
     render_stats_header as render_stats_header,
 )
 lazy from rebrew.todo.render import (
-    render_todo_panel as render_todo_panel,
+    render_todo_list as render_todo_list,
 )
 lazy from rebrew.utils import floor_pct as floor_pct
 
@@ -275,7 +273,6 @@ __all__ = [
     "EXTERN_CACHE_LOCK",
     "EXTERN_CACHE_MAX",
     "EXTERN_CACHE_VERSION",
-    "LETTER_STATUSES",
     "NON_TARGET_MARKERS",
     "PROVE_MAX_DIFF_BYTES",
     "PROVE_MAX_FUNC_BYTES",
@@ -292,7 +289,6 @@ __all__ = [
     "comparable_roi",
     "coverage_counts",
     "coverage_json_payload",
-    "coverage_status_markup",
     "display_path",
     "extern_cache_dir",
     "extern_cache_remember",

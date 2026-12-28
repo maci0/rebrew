@@ -255,8 +255,8 @@ class TestRunForEachTarget:
         code = run_for_each_target(["bad[/]", "[bold]evil[/bold]"], run, json_mode=False)
         out = capsys.readouterr().err
         assert code == 2
-        assert "=== Target bad[/] ===" in out
-        assert "=== Target [bold]evil[/bold] ===" in out
+        assert "Target bad[/]\n" in out
+        assert "\nTarget [bold]evil[/bold]\n" in out
         assert "boom [bold]injected[/bold]" in out
 
     def test_json_nested_envelope(self, capsys: pytest.CaptureFixture[str]) -> None:
@@ -308,7 +308,7 @@ class TestRunForEachTarget:
             )
         assert exc.value.exit_code == 2
         assert exc.value.message == (  # ty: ignore[missing-attribute]
-            "--all-targets and --target are mutually exclusive — pick one target or sweep them all"
+            "--all-targets and --target are mutually exclusive; pick one target or sweep them all"
         )
 
     def test_all_targets_run_defers_single_target(self) -> None:
@@ -333,8 +333,8 @@ class TestStatusAllTargetsCli:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(status_app, ["--all-targets"])
         assert result.exit_code == 0
-        assert "=== Target alpha ===" in result.output
-        assert "=== Target beta ===" in result.output
+        assert "Target alpha\n" in result.output
+        assert "Target beta\n" in result.output
 
     def test_json_envelope_per_target(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

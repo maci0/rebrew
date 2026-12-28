@@ -1,124 +1,258 @@
 
-:root { color-scheme: light; }
-/* Skip-link / fragment landing keeps the focused outline clear of the
-   viewport edge (WCAG 2.4.11): main has no sticky bar, so only the
-   outline offset needs room. */
-html { scroll-padding-block-start: 1rem; }
+:root { color-scheme: light dark; }
+/* A focused row or fragment lands clear of the pinned table head (WCAG 2.4.11). */
+html { scroll-padding-block-start: 3.5rem; }
 body { font-family: var(--rb-sans); line-height: var(--rb-leading-body);
-       margin: 0; background: var(--rb-sunken); color: var(--rb-ink); }
+       margin: 0; background: var(--rb-sunken); color: var(--rb-ink);
+       display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-height: 100vh; }
 ::selection { background: var(--rb-accent); color: var(--rb-surface); }
+/* A link is underlined ink: a blue would read as one more status. */
+a { color: inherit; }
+a:hover { text-decoration-thickness: 2px; }
 .skip-link { position: absolute; inset-inline-start: -9999px; top: 0; z-index: 100;
-             padding: 0.5rem 1rem; background: var(--rb-surface); color: var(--rb-accent);
-             text-decoration: underline; }
+             padding: 0.5rem 1rem; background: var(--rb-surface); }
 .skip-link:focus-visible { inset-inline-start: 1rem; top: 1rem; }
-header { background: var(--rb-ink); color: var(--rb-surface); padding: 0.75rem 1.5rem;
-         display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; }
-header h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display); margin: 0; }
+/* The band runs to both edges; what is on it starts on the left edge of main (87rem wide). */
+header, footer { background: var(--rb-band); color: var(--rb-on-band);
+         padding: 0.5rem max(1.5rem, calc(50% - 43.5rem));
+         display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 2rem; }
+header h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
+            line-height: 1.2; margin: 0.35rem 0; overflow-wrap: anywhere; }
 header h1::before { content: ""; display: inline-block; vertical-align: middle; margin-right: .4em;
-                    width: 32px; height: 32px; background: url("favicon.svg?v={{ favicon_version }}") center/contain no-repeat; }
-header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
-header nav a, footer nav a { color: var(--rb-nav); text-decoration: underline; min-height: 2.75rem; padding: 0.5rem 0.35rem;
-        display: inline-flex; align-items: center; }
-header nav a:hover, footer nav a:hover { color: var(--rb-surface); }
-header nav a.active, footer nav a.active { color: var(--rb-mark); font-weight: 600; text-decoration-thickness: 2px; }
+                    width: 2rem; height: 2rem; background: url("favicon.svg?v={{ favicon_version }}") center/contain no-repeat; }
+header h1 span { font-family: var(--rb-sans); font-size: var(--rb-size-note); font-weight: 400;
+                 letter-spacing: 0; color: var(--rb-nav); white-space: nowrap; }
+/* A link is 44px high; where the row wraps, the lines overlap by 12px instead of standing apart. */
+header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; padding-bottom: .75rem; }
+header nav a, footer nav a { color: var(--rb-nav); min-height: 2.75rem; margin-bottom: -.75rem;
+        display: inline-grid; align-content: center; }
+/* Each link keeps the width of its bold form, so none moves from page to page. */
+header nav a::after, footer nav a::after { content: attr(data-label); height: 0; overflow: hidden;
+        visibility: hidden; font-weight: 600; }
+/* In one row the last link ends on the page's right edge, and the others end as it does. */
+@media (min-width: 30rem) { header nav a { justify-items: end; } }
+header nav a:hover, footer nav a:hover { color: var(--rb-on-band); }
+header nav a.active, footer nav a.active { color: var(--rb-on-band); font-weight: 600; text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
 header nav a:focus-visible, footer nav a:focus-visible { outline-color: var(--rb-accent-soft); }
-footer { background: var(--rb-ink); color: var(--rb-surface); padding: 0.75rem 1.5rem;
-         display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; margin-top: 1.5rem; }
-main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
-h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
-h3 { font-size: var(--rb-size-note); letter-spacing: var(--rb-track-display); margin: 1rem 0 .5rem; }
-.cards { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 1.5rem; }
-/* Read label first (dt before dd). column-reverse puts the value above. */
-.card { background: var(--rb-surface); border: 1px solid var(--rb-line);
-        border-radius: var(--rb-radius);
-        padding: 0.9rem 1.1rem; min-width: 140px;
-        display: flex; flex-direction: column-reverse; }
-.card dd { margin: 0; }
-.card .value { font-size: var(--rb-size-value); font-weight: 700; }
-.card .label { color: var(--rb-muted); font-size: var(--rb-size-caption); letter-spacing: var(--rb-track-label); }
-.table-scroll { overflow-x: auto; margin-bottom: 1.5rem; }
-table { width: 100%; border-collapse: collapse; background: var(--rb-surface);
-        border: 1px solid var(--rb-line); border-radius: var(--rb-radius);
-        overflow: hidden; margin-bottom: 0; }
-th, td { text-align: start; padding: 0.5rem 0.75rem;
-         border-bottom: 1px solid var(--rb-line); font-size: var(--rb-size-cell); }
-th { background: var(--rb-sunken); font-weight: 600; white-space: nowrap; }
-tbody tr:hover { background: var(--rb-hover); }
-caption { caption-side: top; text-align: start; padding: 0.5rem 0.75rem;
-          font-size: var(--rb-size-cell); font-weight: 600; color: var(--rb-muted); }
+main { box-sizing: border-box; width: 100%; max-width: 90rem; margin: 0 auto; padding: 2rem 1.5rem 3.5rem; }
+main:focus-visible { outline: none; }
+.lead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 2rem; }
+h2 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display); line-height: 1.2; margin: 0; text-wrap: balance; }
+.lead p { color: var(--rb-muted); font-size: var(--rb-size-cell); margin: 0; }
+.lead a { display: inline-block; padding-block: .15rem; }
+/* One cell per function: the wide drawing, and one with fewer columns for a phone. */
+.map { margin-top: .9rem; }
+.map svg { display: block; width: 100%; height: auto; }
+.map .narrow { display: none; }
+.map path { fill: none; stroke: var(--c); }
+.map .hole { stroke: var(--rb-sunken); }
+{{ status_cell_css }}
+.counts { display: flex; flex-wrap: wrap; gap: .35rem 1.6rem; margin: 1rem 0 0; font-size: var(--rb-size-note); }
+.counts + .facts { margin-top: .6rem; }
+.counts div { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 .45rem; }
+.counts dt { color: var(--rb-muted); }
+.counts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.counts code { font-size: var(--rb-size-cell); }
+.counts .st { font-size: var(--rb-size-cell); }
+.counts .st::before { content: ""; display: inline-block; width: .7rem; height: .7rem; margin-inline-end: .45rem;
+                box-sizing: border-box; background: var(--c); forced-color-adjust: none; }
+.counts .ring::before { background: none; border: .19rem solid var(--c); }
+.counts .bars::before { background: none; border: solid var(--c); border-width: .25rem 0; }
+.counts .dot::before { background: none; box-shadow: inset 0 0 0 .22rem var(--rb-sunken), inset 0 0 0 .7rem var(--c); }
+.legend { margin-top: .25rem; font-size: var(--rb-size-cell); }
+.legend > summary { cursor: pointer; text-decoration: underline; min-height: 2.75rem; width: fit-content;
+                    display: list-item; line-height: 2.75rem; }
+.legend dl { display: grid; grid-template-columns: max-content 1fr;
+             gap: 0.25rem 1.25rem; margin: 0; padding-bottom: 0.75rem; }
+.legend dd { margin: 0; color: var(--rb-muted); }
+.table-scroll { overflow-x: auto; margin-top: 1.25rem; }
+table { width: 100%; border-collapse: collapse; font-size: var(--rb-size-cell); }
+th, td { text-align: start; vertical-align: baseline; padding: 0.4rem 1.5rem 0.4rem 0; }
+th:last-child, td:last-child { padding-inline-end: 0; }
+th { background: var(--rb-sunken); color: var(--rb-muted); font-size: var(--rb-size-caption); font-weight: 600; white-space: nowrap;
+     box-shadow: inset 0 -1px 0 var(--rb-line); }
+/* The two fonts of a row have different heights; one with a single line is always this high. */
+tr { height: 2.25rem; }
+td { border-bottom: 1px solid var(--rb-pressed); text-wrap: pretty; }
+tbody tr:hover { background: var(--rb-hover); box-shadow: -0.75rem 0 0 var(--rb-hover), 0.75rem 0 0 var(--rb-hover); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0;
                    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
                    clip-path: inset(50%); white-space: nowrap; border: 0; }
-tr:last-child td { border-bottom: none; }
-/* Mono cells wrap like the dashboard's shared th,td rule: a long symbol,
-   API name, or CFLAGS string otherwise forces horizontal scroll that hides
-   the VA and Status columns beside it. No max-width: the file/blocker
-   caps above stay the only column-specific limits. */
-td.mono, code { font-family: var(--rb-mono); overflow-wrap: anywhere; }
-td.blocker { max-width: 28rem; overflow-wrap: anywhere; }
-td.file { max-width: 18rem; overflow-wrap: anywhere; }
-td details { max-width: 40rem; overflow-wrap: anywhere; }
+td.mono, td.name, td.va, code { font-family: var(--rb-mono); overflow-wrap: anywhere; }
+/* A string or a name shows the characters it has: "!=" is two. */
+h1, h2, td.mono, td.name, td.va, code, pre { font-variant-ligatures: none; }
+/* A long name breaks where the page put a break, so its column is as wide as its longest word. */
+td.name { font-weight: 600; overflow-wrap: normal; }
+td.blocker { overflow-wrap: anywhere; }
+/* An address, a count and a status are read as one word. */
+td.va, td.num, td.st, td.fit { white-space: nowrap; }
+th.num, td.num { text-align: end; font-variant-numeric: tabular-nums; }
+th.va, th.num, th.st, th.fit { width: 1%; }
+/* The same column edges on every page of the table. */
+th.name { width: 20%; }
+th.file:not(:last-child) { width: 17%; }
+td details { overflow-wrap: anywhere; }
 /* Only the disclosure toggle reveals full strings or every ref. Keep it taller
    than 24px: the 14px cell font alone only met the threshold. */
-td summary { cursor: pointer; padding: 0.35rem 0; min-height: 2.75rem; display: flex;
-             align-items: center; }
-/* Use the card surface for the status reference between cards and table. */
-.legend { background: var(--rb-surface); border: 1px solid var(--rb-line);
-          border-radius: var(--rb-radius); padding: 0.6rem 1.1rem; margin: 0 0 1.5rem; }
-.legend > summary { cursor: pointer; font-weight: 600; min-height: 2.75rem;
-                    padding: 0.35rem 0; display: flex; align-items: center; }
-.legend dl { display: grid; grid-template-columns: max-content 1fr;
-             gap: 0.35rem 1.25rem; margin: 0.75rem 0 0.25rem; }
-.legend dt { font-family: var(--rb-mono); font-weight: 600; }
-.legend dd { margin: 0; }
+td summary { cursor: pointer; padding: 0.15rem 0; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem 4rem; align-items: start; }
+.calls, .callers { width: 32%; }
+/* A list of addresses or names fills its lines; `pretty` leaves a gap in the middle. */
+.from, .calls, .callers { text-wrap: wrap; }
+/* A name moves to the next line whole, and breaks only where it is wider than the column. */
+.calls span:not([class]), .callers span:not([class]) { display: inline-block; }
+.more { color: var(--rb-muted); font-family: var(--rb-sans); white-space: nowrap; }
+/* The comma between the first items and the folded ones, which only paper shows as one list. */
+.sep { display: none; }
+.aside { color: var(--rb-muted); font-size: var(--rb-size-cell); }
 {{ status_text_css }}
 @media (forced-colors: active) {
 {{ status_forced }} { color: CanvasText; font-weight: 700; }
   header nav a.active, footer nav a.active { text-decoration: underline; }
   :focus-visible { outline-color: Highlight; }
   .note { border-color: CanvasText; color: CanvasText; background: Canvas; }
+  th { border-bottom: 1px solid CanvasText; }
 }
 .note { background: var(--rb-note-bg); border: 1px solid var(--rb-note-ink);
         border-radius: var(--rb-radius);
-        padding: 0.9rem 1.1rem; color: var(--rb-note-ink); margin-bottom: 1.5rem; }
-.pager { color: var(--rb-muted); font-size: var(--rb-size-note); margin: 0.75rem 0 1rem; }
-/* Keep the duplicate lower pager in flow. A pinned opaque pager would hide the
-   last line of scrolling rows at 200% zoom or under magnification. */
-.pager-end { margin-top: -0.75rem; }
-.pager a { color: var(--rb-accent); text-decoration: underline; min-height: 2.75rem; padding: 0.35rem 0.5rem;
-           display: inline-flex; align-items: center; }
-.pager a:hover { color: var(--rb-accent-hi); }
-/* Label the current page without linking to itself. Inline-flex keeps the
-   current-page marker on the same 2.75rem target row as the links beside it
-   instead of a shorter text run below the 24px floor (WCAG 2.5.8). */
-.pager .here { font-weight: 700; padding: 0.35rem 0.35rem; min-height: 2.75rem;
-               display: inline-flex; align-items: center; }
-.pager .gap { padding: 0.35rem 0.35rem; min-height: 2.75rem;
-               display: inline-flex; align-items: center; }
+        padding: 0.75rem 1rem; color: var(--rb-note-ink); margin: 1rem 0 0; max-width: 54rem; text-wrap: pretty; }
+/* A command breaks only where a line is too short for all of it. */
+.note code { display: inline-block; }
+.pager { display: flex; flex-wrap: wrap; align-items: center;
+         color: var(--rb-muted); font-size: var(--rb-size-note); margin: 1.25rem 0 -.5rem; }
+/* The copy under the table stays in the flow. Pinned, it would hide the last
+   rows at 200% zoom or under magnification. */
+.pager-end { margin: .75rem 0 0; }
+.pager p { margin: 0 auto 0 0; }
+.pager a, .pager .here, .pager .gap { min-height: 2.75rem; padding-inline: .5rem; box-sizing: border-box;
+           display: inline-flex; align-items: center; justify-content: center; }
+.pager .number, .pager .gap { min-width: 1.75rem; padding-inline: 0; }
+.pager .here { font-weight: 700; color: var(--rb-ink); }
+.pager p span { display: inline-block; }
+/* The padding of the outer controls stands outside the text edges. */
+.pager > :last-child { margin-inline-end: -.5rem; }
+@media (pointer: coarse) { .pager .number { min-width: 2.75rem; } }
+.source { margin-top: 1.5rem; font-size: var(--rb-size-cell); }
+.source > summary { cursor: pointer; text-decoration: underline; min-height: 2.75rem; line-height: 2.75rem; width: fit-content; }
 .mermaid-scroll { overflow-x: auto; }
 .mermaid-scroll:focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
 pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
         border-radius: var(--rb-radius); padding: 1rem; margin: 0;
         font-family: var(--rb-mono);
         font-size: var(--rb-size-code); line-height: 1.4; }
-@media (max-width: 40rem) {
-  header, main { padding-inline: 1rem; }
+@media (min-width: 64rem) {
+  /* Every column fits here, so the region does not scroll and its head can stay in view. */
+  .table-scroll { overflow: visible; }
+  th { position: sticky; top: 0; }
+  .pair { grid-template-columns: 3fr 2fr; }
+  /* The name column grows with its names; only a "long" one breaks. */
+  td.name { white-space: nowrap; }
+  td.long { white-space: normal; }
+  td.name wbr { display: none; }
+  td.long wbr { display: inline; }
+}
+@media print, (min-width: 64rem) and (max-width: 75rem) {
+  /* The blocker is a sentence: it takes the room of the two name columns. */
+  .functions th.name { width: 16%; }
+  .functions th.file:not(:last-child) { width: 13%; }
+  .functions td.name { white-space: normal; }
+  .functions td.name wbr { display: inline; }
+}
+@media screen and (max-width: 63.99rem) {
+  /* A row of many columns is a block: what it names first, the rest below it. */
+  .rows, .rows tbody { display: block; }
+  .rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rows tr { display: grid; height: auto; grid-auto-rows: minmax(1.375rem, auto); align-items: baseline;
+             gap: .1rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--rb-pressed); }
+  .rows td { border: 0; padding: 0; width: auto; }
+  /* An empty cell takes no room and stays a cell for a screen reader. */
+  .rows td:empty { position: absolute; }
+  .rows .st { grid-area: 1 / -2; text-align: end; }
+  .rows .name { overflow-wrap: anywhere; }
+  .functions tr { grid-template-columns: minmax(0, 1fr) 6rem 5rem 8.5rem; }
+  .functions .size:not(:empty)::after { content: " B"; }
+  .functions .file, .functions .mono, .functions .blocker { color: var(--rb-muted); }
+  .functions .file { grid-column: 1; }
+  .functions .mono { grid-column: 2 / -1; }
+  .functions .blocker { grid-column: 1 / -1; }
+  .strings tr { grid-template-columns: 6rem minmax(0, 1fr) 5rem; }
+  .strings .text { grid-area: 1 / 2; }
+  .strings .num { grid-area: 1 / 3; }
+  .strings .num:not(:empty)::before { content: "Refs "; }
+  .strings .kind, .strings .section, .strings .from { grid-row: 2; color: var(--rb-muted); }
+  .strings .from { grid-column: 2; }
+  .strings .section { grid-column: 3; text-align: end; }
+  .graph tr { grid-template-columns: minmax(0, 1fr) 6rem 8.5rem; }
+  .calls, .callers { grid-column: 1 / -1; }
+  /* Only a filled cell has a label: an empty one is out of the flow and would print it on the next row. */
+  .calls:not(:empty)::before { content: "Calls "; }
+  .callers:not(:empty)::before { content: "Called by "; }
+  .rows td::before { color: var(--rb-muted); font-family: var(--rb-sans); margin-inline-end: .25rem; }
+}
+@media screen and (max-width: 40rem) {
+  header, footer, main { padding-inline: 1rem; }
+  /* The page's name stands under the target's, not under the mark. */
+  header h1 { display: grid; grid-template-columns: auto 1fr; align-items: center; }
+  header h1::before { grid-row: 1 / 3; }
+  header h1 span { grid-column: 2; }
   /* 2.75rem at the desktop default font is 44px; a smaller text setting
      shrinks the rem, so touch targets follow at-risk text sizes. */
   .pager a { min-height: 44px; }
-  /* The dashboard's narrow-viewport card rule, so both surfaces reflow alike;
-     one card per row pushed the summary seven rows down before the table. */
-  .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
-  /* Stack the status reference, matching the dashboard: two columns at
-     phone width squeeze the meaning beside a long token into a sliver. */
-  .legend dl { grid-template-columns: 1fr; gap: .15rem .5rem; }
+  /* The padding stands outside the left edge on every line of a wrapped row. */
+  .pager { margin-inline: -.5rem; }
+  .pager p { flex-basis: 100%; padding-inline: .5rem; }
+  .pager > :last-child { margin-inline-end: 0; }
+  td summary { padding-block: .75rem; }
+  th, td { padding-inline-end: .9rem; }
+  /* First, Previous, Next and Last fit one line; the page numbers would start a second. */
+  .pager .number, .pager .gap { display: none; }
+  .map .wide { display: none; }
+  .map .narrow { display: block; }
+  .legend dl { grid-template-columns: 1fr; gap: 0; }
   .legend dd { margin-bottom: .35rem; }
+  /* Skip layout and paint of the blocks that are off screen. */
+  .rows tbody tr { content-visibility: auto; contain-intrinsic-size: auto 5rem; }
+  .functions tr, .graph tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .functions .size { grid-area: 2 / 2; }
+  .functions .mono { grid-column: 1 / -1; }
+  .strings tr { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .strings .text { grid-area: 2 / 1 / auto / -1; }
+  .strings .kind { grid-area: 1 / 2; }
+  .strings .section { grid-area: 1 / 3; }
+  .strings .num { grid-area: 3 / 1; text-align: start; }
+  .strings .from { grid-area: 3 / 2 / auto / -1; }
 }
-/* Skip layout/paint for off-screen rows on large result pages. */
-tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
 @media print {
-  .skip-link, header, footer { display: none; }
-  tbody tr { content-visibility: visible; }
-  .table-scroll, .mermaid-scroll { overflow: visible; }
+  /* 14px cells print at 8.4pt. */
+  :root { color-scheme: light; font-size: 80%; }
+  body { background: var(--rb-surface); display: block; }
+  .skip-link, header nav, footer, .source { display: none; }
+  header { background: none; color: var(--rb-ink); padding: 0 0 .5rem; }
+  header h1 span { color: var(--rb-muted); }
+  main { max-width: none; padding: .75rem 0 0; }
+  .map, .counts .st::before, header h1::before { print-color-adjust: exact; }
+  .map .hole { stroke: var(--rb-surface); }
+  .table-scroll { overflow: visible; }
+  /* Printers draw an inset shadow as four lines, and a border under a repeated head as pale as the row's. */
+  th { position: static; box-shadow: none; print-color-adjust: exact;
+       background: linear-gradient(var(--rb-line), var(--rb-line)) bottom / 100% 1px no-repeat; }
+  tr { break-inside: avoid; }
+  th, td { padding-inline-end: 1rem; }
+  .strings th.text { width: 36%; }
+  h2, .pager { break-after: avoid; }
+  .pager a, .pager .gap, .pager .here, .pager-end { display: none; }
+  .legend > summary { list-style: none; text-decoration: none; font-weight: 600; min-height: 0; line-height: 2rem; }
+}
+/* Paper cannot be clicked: what is folded on screen is printed, a cut string once in full. */
+@supports selector(::details-content) {
+  @media print {
+    ::details-content { content-visibility: visible; block-size: auto; }
+    .text summary, .more { display: none; }
+    td summary { list-style: none; padding: 0; }
+    .from details, .from summary, .from ::details-content { display: inline; }
+    .calls details, .calls summary, .calls ::details-content { display: inline; }
+    .callers details, .callers summary, .callers ::details-content { display: inline; }
+    .sep { display: inline; }
+  }
 }

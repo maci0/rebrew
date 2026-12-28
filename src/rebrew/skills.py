@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 lazy import os
 lazy import unicodedata
-lazy from typing import Any
+lazy from typing import Any, override
 
 import typer
 
@@ -180,7 +180,7 @@ def user_skills_dir() -> Path | None:
             if _missing_dir_warned != env:
                 _missing_dir_warned = env
                 logger.warning(
-                    "%s=%s is not a directory — community skills are disabled until it exists",
+                    "%s=%s is not a directory; community skills are disabled until it exists",
                     REBREW_SKILLS_DIR_ENV,
                     env,
                 )
@@ -278,11 +278,7 @@ app = typer.Typer(
 
 @app.command(
     "list",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew skills list --json\n\n"
-        "Packaged skills are the source of generated project guidance; user skills merge by name."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew skills list --json"),
 )
 def list_skills(
     limit: int | None = typer.Option(None, "--limit", help="Maximum skills to list"),
@@ -290,7 +286,7 @@ def list_skills(
     fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """List all available agent skills with a short description."""
+    """List the agent skills and what each is for."""
     available = ("name", "description", "origin")
     selected = select_output_fields(fields, available, json_mode=json_output) or available
     offset = require_non_negative(offset, "--offset", json_mode=json_output)
@@ -312,12 +308,12 @@ def list_skills(
         return
 
     if not skills:
-        console.print("[yellow]No skills found under agent-skills/.[/yellow]")
+        console.print("No skills found under agent-skills/.")
         return
 
     print_truncated_if(truncated, len(page), len(skills), offset, limit)
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("Name", style="cyan", no_wrap=True)
+    table = TerminalTable()
+    table.add_column("Name", no_wrap=True)
     table.add_column("Description")
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
@@ -325,19 +321,76 @@ def list_skills(
     _get_stdout_console().print(table)
 
 
+def _print_guide(text: str) -> None:
+    """Print a SKILL.md: name and description, then bold headings and plain code."""
+    from rich.console import Group
+    from rich.markdown import CodeBlock, Heading, Markdown
+    from rich.padding import Padding
+    from rich.text import Text
+    from rich.theme import Theme
+
+    class PlainHeading(Heading):
+        @override
+        def __rich_console__(self, console: Any, options: Any) -> Any:
+            self.text.justify = "left"
+            self.text.stylize_before("bold")
+            yield self.text
+
+    class PlainCode(CodeBlock):
+        @override
+        def __rich_console__(self, console: Any, options: Any) -> Any:
+            yield Padding(Text(str(self.text).rstrip()), (0, 0, 0, 2))
+
+    class Guide(Markdown):
+        elements = Markdown.elements | {
+            "heading_open": PlainHeading,
+            "fence": PlainCode,
+            "code_block": PlainCode,
+        }
+
+    stdout = _get_stdout_console()
+    header = parse_frontmatter(text)
+    parts: list[Any] = [
+        Text(header.get("name", ""), style="bold"),
+        Text(header.get("description", "")),
+        Text(""),
+    ]
+    body = _FRONTMATTER_RE.sub("", text, count=1)
+    roles = ("code", "block_quote", "item.number", "item.bullet", "link_url")
+    roles += tuple(f"h{n}" for n in range(1, 7))
+    plain = {f"markdown.{role}": "none" for role in roles} | {"markdown.link": "underline"}
+    plain |= {f"markdown.table.{part}": "dim" for part in ("header", "border")}
+    plain["table.header"] = "none"
+    with stdout.use_theme(Theme(plain)):
+        # An anchor on its own line prints as blank lines.
+        body = re.sub(r'^<a id="[^"]*"></a>\n', "", body, flags=re.MULTILINE)
+        body = re.sub(
+            r"^> \[!([A-Z]+)\]\n",
+            lambda alert: f"> **{alert[1].capitalize()}:**\n",
+            body,
+            flags=re.MULTILINE,
+        )
+        parts.append(Guide(body.strip()))
+        # Rich pads the lines of a guide to the full width.
+        # It also leaves two empty lines on each side of a table.
+        above = ""
+        for line in stdout.render_lines(Group(*parts), pad=False):
+            row = Text.assemble(*((part.text, part.style or "") for part in line))
+            row.rstrip()
+            if row.plain or above:
+                stdout.print(row, soft_wrap=True)
+            above = row.plain
+
+
 @app.command(
     "show",
-    epilog=(
-        "[bold]Examples:[/bold]\n\n"
-        "  rebrew skills show rebrew-workflow --json\n\n"
-        "Packaged skills are the source of generated project guidance; user skills merge by name."
-    ),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew skills show rebrew-workflow --json"),
 )
 def show_skill(
     name: str = typer.Argument(..., help="Skill name (e.g. 'rebrew-workflow')"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Pretty-print the SKILL.md for the named skill."""
+    """Print the guide of one skill."""
     # One tree walk serves lookup and the not-found available-names list;
     # the previous path walked every SKILL.md twice on a miss.
     skills = _list_skills()
@@ -366,9 +419,7 @@ def show_skill(
         return
 
     try:
-        from rich.markdown import Markdown
-
-        _get_stdout_console().print(Markdown(text))
+        _print_guide(text)
     except Exception as exc:
         logger.debug("markdown render failed: %s", exc)
         print(text, end="")

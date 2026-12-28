@@ -72,6 +72,7 @@ lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     join_source_lines,
     read_source_text,
     replace_lone_surrogates,
@@ -257,10 +258,10 @@ class NamedInline:
 def _report_inline_result(path: Path, result: GLiteralResult | NamedInline) -> None:
     """Print per-name inlined counts and skip reasons for one file."""
     for name, n in result.inlined.items():
-        console.print(f"  {path}: {untrusted_text(name)} inlined at {n} use(s)")
+        console.print(f"  {path}: {untrusted_text(name)} inlined at {counted(n, 'use')}")
     for name, why in result.skipped.items():
         console.print(
-            f"  [yellow]{path}: {untrusted_text(name)} skipped: {untrusted_text(why)}[/yellow]"
+            f"  [yellow]warning:[/yellow] {path}: {untrusted_text(name)} skipped: {untrusted_text(why)}"
         )
 
 
@@ -494,7 +495,7 @@ def inline_string_uses(
     if n_changed:
         out.append(text[last:])
         _pass_write(path, "".join(out), encoding, dry_run, preview)
-        console.print(f"  {path}: {n_changed} string(s) inlined")
+        console.print(f"  {path}: {counted(n_changed, 'string')} inlined")
     return n_changed
 
 
@@ -1074,9 +1075,8 @@ def _run_named_locked(
         json_print({"named": names, "inlined": uses, "data_rows": rows_total, "files": files})
     else:
         console.print(
-            f"[green]inline-strings --named:[/green] {names} global(s) inlined at {uses} "
-            f"use-site(s), {rows_total} data row(s) marked literal"
-            f"{' (dry run)' if dry_run else ''}"
+            f"{'Dry run: ' if dry_run else ''}{counted(names, 'global')} inlined at "
+            f"{counted(uses, 'use site')}, {counted(rows_total, 'data row')} marked literal"
         )
 
 
@@ -1532,8 +1532,10 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"[green]inline-strings:[/green] {total} use-site(s) inlined, "
-            f"{defined} string(s) defined{' (dry run)' if dry_run else ''}"
+            f"{'Dry run: would inline' if dry_run else 'Inlined'} {counted(total, 'use')} and "
+            f"{'define' if dry_run else 'defined'} {counted(defined, 'string')}"
+            if total or defined
+            else "No string to inline"
         )
 
 

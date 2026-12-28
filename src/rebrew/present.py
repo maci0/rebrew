@@ -10,9 +10,12 @@ are the ones that may grow.
 from __future__ import annotations
 
 lazy import math
+lazy from collections.abc import Iterable
 
 lazy from rich.table import Table
 lazy from rich.text import Text
+
+lazy from rebrew.utils import TerminalTable
 
 # Same width as the rebrew status .text bar.
 BAR_WIDTH = 40
@@ -93,12 +96,12 @@ def bar_plain(part: float, whole: float, width: int = BAR_WIDTH) -> str:
     return "█" * filled + "░" * (w - filled)
 
 
-def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH) -> Text:
-    """Rich bar. Filled cells are green, the remainder dim."""
+def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH, *, verified: bool = False) -> Text:
+    """Rich bar, the remainder dim. Green cells are kept for *verified* byte equality."""
     w = _bar_width(width)
     filled = filled_cells(part, whole, w)
     bar = Text()
-    bar.append("█" * filled, style="green")
+    bar.append("█" * filled, style="green" if verified else None)
     bar.append("░" * (w - filled), style="dim")
     return bar
 
@@ -106,3 +109,47 @@ def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH) -> Text:
 def count_column(table: Table, header: str, *, width: int = 8) -> None:
     """Right-aligned numeric column that does not grow on a wide terminal."""
     table.add_column(header, justify="right", width=width, no_wrap=True, overflow="ellipsis")
+
+
+#: Report keys whose label is more than the key with a capital and spaces.
+_FIELD_LABELS = {
+    "arch": "Architecture",
+    "aslr": "ASLR",
+    "cfg": "CFG",
+    "crc32": "CRC-32",
+    "dep": "DEP",
+    "dll_characteristics": "DLL characteristics",
+    "gs": "GS",
+    "high_entropy": "High-entropy VA",
+    "high_entropy_va": "High-entropy VA",
+    "imphash": "Import hash",
+    "md5": "MD5",
+    "nx": "DEP",
+    "safe_seh": "SafeSEH",
+    "seh": "SEH",
+    "sha1": "SHA-1",
+    "sha256": "SHA-256",
+    "sha512": "SHA-512",
+    "sha3_224": "SHA3-224",
+    "sha3_256": "SHA3-256",
+    "sha3_384": "SHA3-384",
+    "sha3_512": "SHA3-512",
+    "terminal_server_aware": "Terminal Server aware",
+}
+
+
+def field_label(key: str) -> str:
+    """The words a person reads for the report key *key*."""
+    words = key.replace("_", " ")
+    return _FIELD_LABELS.get(key, words[:1].upper() + words[1:])
+
+
+def field_list(fields: Iterable[tuple[str, str | Text | None]]) -> TerminalTable:
+    """Labels and values in two columns; a field with no value is left out."""
+    table = TerminalTable(show_header=False)
+    table.add_column("Field", style="dim", no_wrap=True)
+    table.add_column("Value", ratio=1)
+    for label, value in fields:
+        if value:
+            table.add_row(label, value)
+    return table

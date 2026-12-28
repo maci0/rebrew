@@ -13,6 +13,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     files_equal,
     fold_ident,
     preset_module_key,
@@ -271,7 +272,7 @@ def promote_to_shared(
             "action": "error",
             "status": "NO_SHARED_DIR",
             "filepath": src_file,
-            "message": "shared_dir is disabled — set project.shared_dir first",
+            "message": "shared_dir is disabled; set project.shared_dir first",
         }
     shared_path = Path(shared_root).resolve()
 
@@ -433,7 +434,7 @@ def _unresolved_message(result_message: str, unresolved: list[dict[str, Any]]) -
     shown = ", ".join(row["symbol"] for row in unresolved[:5])
     more = f" and {len(unresolved) - 5} more" if len(unresolved) > 5 else ""
     return (
-        f"{result_message} ({len(unresolved)} unresolved relocation operand(s): {shown}{more}; "
+        f"{result_message} ({counted(len(unresolved), 'unresolved relocation operand')}: {shown}{more}; "
         "claim not recorded)"
     )
 
@@ -918,13 +919,13 @@ def import_function(
             elif other:
                 why = (
                     f"destination {rel_dst} already annotates VA "
-                    f"0x{other[0].va:x} — remove/rename it or import to a "
+                    f"0x{other[0].va:x}; remove/rename it or import to a "
                     "different file"
                 )
             elif not own:
                 why = (
                     f"destination {rel_dst} exists without a binding for this VA "
-                    "— copying would overwrite a file this VA does not own"
+                    "copying would overwrite a file this VA does not own"
                 )
             else:
                 why = (

@@ -48,7 +48,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_many, extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
-lazy from rebrew.utils import atomic_write_text, resolved_path, try_parse_int
+lazy from rebrew.utils import atomic_write_text, counted, resolved_path, try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -61,7 +61,7 @@ _EPILOG = (
 
 
 app = typer.Typer(
-    help="Deterministic TU-partition search over cu-map clusters.",
+    help="Search for the grouping of functions into source files that matches best.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -629,14 +629,14 @@ class _PartitionScorer:
         ]
         if unscored:
             raise ValueError(
-                "merge-sweep: cluster member(s) "
+                "merge-sweep: cluster members "
                 + ", ".join(f"0x{va:x}" for va in unscored)
                 + " have no annotation or a non-positive size; refusing to score the rest"
             )
         text = self._cluster_text_cached(cluster)
         if text is None:
             raise ValueError(
-                "merge-sweep: no source spans for cluster member(s) "
+                "merge-sweep: no source spans for cluster members "
                 + ", ".join(f"0x{va:x}" for va in cluster)
                 + "; refusing to score the cluster as 0"
             )
@@ -862,7 +862,7 @@ def main(
         error_exit(f"Target binary not found: {cfg.target_binary}", json_mode=json_output)
     funcs = cached_function_list(cfg)
     if not funcs:
-        error_exit("No function inventory — run `rebrew intake` first", json_mode=json_output)
+        error_exit("No function inventory; run 'rebrew intake' first", json_mode=json_output)
     info = load_binary(cfg.target_binary)
     registry = build_function_registry(funcs, cfg, bin_path=cfg.target_binary)
     if not registry:
@@ -919,15 +919,15 @@ def main(
             json_print(payload)
             return
         console.print(
-            f"[bold]merge-sweep dry run[/bold]: {len(initial)} initial cluster(s), "
-            f"{len(candidates)} merge candidate(s), {len(splits)} split candidate(s)"
+            f"Dry run: {counted(len(initial), 'initial cluster')}, "
+            f"{counted(len(candidates), 'merge candidate')}, {counted(len(splits), 'split candidate')}"
         )
         for left, right, reason in candidates:
             console.print(
                 f"  merge {_hex_vas(initial[left])} + {_hex_vas(initial[right])} ({reason})"
             )
         for cluster, at in splits:
-            console.print(f"  split {_hex_vas(initial[cluster])} at 0x{initial[cluster][at]:08X}")
+            console.print(f"  split {_hex_vas(initial[cluster])} at 0x{initial[cluster][at]:08x}")
         return
 
     default_cap = 2 * max(len(initial), 1)
@@ -984,13 +984,14 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"[bold]merge-sweep[/bold]: {len(initial)} -> {len(final)} cluster(s), "
-        f"{best} matched bytes ({len(moves)} move(s), {compiles} compile(s))"
+        f"{counted(len(initial), 'cluster')} before, {len(final):,} after "
+        f"{counted(len(moves), 'move')} and {counted(compiles, 'compile')}. "
+        f"{counted(best, 'byte')} matched."
     )
     if budget_exhausted:
         console.print(
-            f"[yellow]the compile budget ran out ({cap}) before the search converged; "
-            "raise --max-compiles to search further[/yellow]"
+            f"[yellow]warning:[/yellow] the compile budget ran out ({cap}) before the search converged; "
+            "raise --max-compiles to search further"
         )
 
 

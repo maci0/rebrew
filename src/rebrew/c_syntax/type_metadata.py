@@ -186,7 +186,7 @@ def validate_type_document(doc: Any) -> list[dict[str, Any]]:
                 or not evidence.strip()
                 or not within_char_limit(evidence, 2000)
             ):
-                raise ValueError("type evidence must contain 1–2000 characters")
+                raise ValueError("type evidence must contain 1 to 2,000 characters")
             if not isinstance(entry["cflags"], str):
                 raise ValueError("type cflags must be a string")
             offsets = entry["offsets"]

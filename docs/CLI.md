@@ -134,28 +134,28 @@ nested operations.
 
 | Entry | Surfaces | Purpose |
 | --- | ---: | --- |
-| [`rebrew test`](#rebrew-test) | 1 | Compile-and-compare for reversed functions (auto-updates STATUS by default). |
-| [`rebrew verify`](#rebrew-verify) | 1 | Rebrew verification pipeline: compile each .c and verify bytes match. |
-| [`rebrew skeleton`](#rebrew-skeleton) | 1 | Generate .c skeleton files for uncovered functions in the target binary. |
+| [`rebrew test`](#rebrew-test) | 1 | Compile a function, compare its bytes with the binary and record the verdict. |
+| [`rebrew verify`](#rebrew-verify) | 1 | Compile every function and compare its bytes with the binary. |
+| [`rebrew skeleton`](#rebrew-skeleton) | 1 | Write a .c skeleton for functions that have no source. |
 | [`rebrew lint`](#rebrew-lint) | 1 | Check C source bindings, metadata, and project conventions. |
 | [`rebrew decompile`](#rebrew-decompile) | 1 | Decompile a function, optionally applying known struct names. |
 | [`rebrew diff`](#rebrew-diff) | 1 | Compile and diff a reversed function against the target binary. |
 | [`rebrew init`](#rebrew-init) | 1 | Initialize a new rebrew project directory. |
-| [`rebrew intake`](#rebrew-intake) | 1 | One-shot binary onboarding: init + detect + functions + document. |
-| [`rebrew status`](#rebrew-status) | 1 | At-a-glance reversing progress overview. |
-| [`rebrew todo`](#rebrew-todo) | 1 | Prioritized actions by overall impact, then estimated effort. |
-| [`rebrew doctor`](#rebrew-doctor) | 1 | Diagnostic checks for rebrew project health. |
+| [`rebrew intake`](#rebrew-intake) | 1 | Set up a project from a binary: find its compiler, list its functions, write stubs. |
+| [`rebrew status`](#rebrew-status) | 1 | Print how many functions and bytes match, by status. |
+| [`rebrew todo`](#rebrew-todo) | 1 | List the functions to work on next, most affected bytes first. |
+| [`rebrew doctor`](#rebrew-doctor) | 1 | Check the project, its toolchain and its tools, with a fix for each problem. |
 | [`rebrew schema`](#rebrew-schema) | 1 | Print the clispec 0.3 JSON document for this CLI. |
 | [`rebrew ops`](#rebrew-ops) | 3 | Serve Rebrew operations over stdin/stdout or HTTP. |
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
-| [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
+| [`rebrew recommend`](#rebrew-recommend) | 1 | List problems in source layout and metadata, each with a command to run. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
 | [`rebrew data`](#rebrew-data) | 20 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
 | [`rebrew metadata`](#rebrew-metadata) | 8 | Manage metadata storage and preview backend transfers. |
 | [`rebrew blocker`](#rebrew-blocker) | 4 | Record, inspect, and clear function blockers in dedicated metadata. |
 | [`rebrew orphans`](#rebrew-orphans) | 4 | List or prune metadata rows without a live source binding. |
 | [`rebrew types`](#rebrew-types) | 8 | Manage types, audit contracts, reconcile headers, and check layouts. |
-| [`rebrew cfg`](#rebrew-cfg) | 18 | Read and edit rebrew-project.toml programmatically. |
+| [`rebrew cfg`](#rebrew-cfg) | 18 | Read and edit rebrew-project.toml. |
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
 | [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
@@ -168,7 +168,7 @@ nested operations.
 | [`rebrew binary`](#rebrew-binary) | 39 | Inspect binaries and extract functions or resources. |
 | [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
 | [`rebrew match-lib`](#rebrew-match-lib) | 1 | Match prebuilt archives, objects, or library sources against the target binary. |
-| [`rebrew sync-twins`](#rebrew-sync-twins) | 1 | Find 1:1 exact/reloc function twins between two targets in this project. |
+| [`rebrew sync-twins`](#rebrew-sync-twins) | 1 | Find functions with the same code in two targets of this project. |
 | [`rebrew sig-build`](#rebrew-sig-build) | 1 | Build a JSON signature pack of relocation-normalized hashes from archives. |
 | [`rebrew sig-scan`](#rebrew-sig-scan) | 1 | Scan a target binary against signature packs to identify LIBRARY functions. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
@@ -479,7 +479,7 @@ compiler (`docker run` / `podman run` exit 125, 126, 127), compile killed
 (`kind`, `error_code`, `retryable`, `message`); stored STATUS and cached
 verification result are preserved. A compiler rejection is `COMPILE_ERROR`.
 
-The progress bar and `Verification: passed/total` headline count every checked
+The progress bar and the last line (`8 of 28 functions passed`) count every checked
 function, library-attributed source functions included; with libraries
 included, the next line splits game and library results, and only game
 functions count toward reversing progress (e.g. 262 checks = 260 game + 2
@@ -923,7 +923,7 @@ code tracked as `FUNCTION` stays counted, so set a confirmed vendored row's
 The terminal leads with `Linked file` (linked-file percentage), then
 `Code account` (`byte_coverage_pct` of virtual `.text`), distinct measures; the
 file block notes an on-disk `.text` larger than its virtual size. Game function
-counts list the total, EXACT/RELOC byte-matched, sourced (when different), and
+counts list the total, EXACT/RELOC matched, sourced (when different), and
 no-source counts. Library rows, including a `LIBRARY` row whose `file` lies
 outside the reversed tree (e.g. vendored zlib), stay out of that total but in
 the code account. With known `.text` size the status table lists counts and
@@ -934,7 +934,7 @@ and `.rdata`; the symbol table beside it is a count including `.bss` and prints
 no second percentage while the byte percentage shows.
 
 `decompiled_pct` excludes matched `source = "naked"` assembly reconstructions;
-when any are byte-matched the terminal prints `N/M functions decompiled`. JSON
+when any are matched the terminal prints `N/M functions decompiled`. JSON
 `naked_matched`/`naked_bytes` count them and are already inside the matched
 counts and `matched_bytes`. `source_files` counts source files scanned under
 the reversed tree. `library_bytes` (every library row's extent),
@@ -942,7 +942,7 @@ the reversed tree. `library_bytes` (every library row's extent),
 matched) are filled only under trusted coverage (coverage report, ops worker),
 where a library row matches only with a trusted verdict; `rebrew status`
 reports all three as 0. `library_verified_bytes` is inside `matched_bytes`;
-never add it. `Verify cache` prints `N/M byte-matched` over cached
+never add it. `Verify cache` prints `N/M matched` over cached
 game-function verdicts, including older ones kept by scoped runs; its
 timestamp is the cache's last modification, not per-function. PROVEN is
 semantic evidence and earns no byte-match credit.
@@ -1042,7 +1042,7 @@ Both score 0, below every open item; the coverage header counts them
 
 With virtual `.text` known, the bar is the code account (matched functions,
 identified libraries, alignment padding), the percentage `rebrew status`
-prints; below it is the count `N/M functions byte-matched`. The title says
+prints; below it is the count `N/M functions matched`. The title says
 `of .text` or `of functions` and lists every status with a count; EXACT,
 RELOC, PROVEN, NEAR_MATCHING, and STUB show even at zero. JSON:
 `coverage.pct_matched` is the function ratio; `coverage.byte_coverage_pct` the
@@ -1304,10 +1304,10 @@ Use `rebrew source <operation> --help` for exact arguments and examples.
 | `rebrew source anchors` | Materialize ADDRESS comments for existing canonical bindings. |
 | `rebrew source rename` | Rename a function, global, type or struct member and update every reference. |
 | `rebrew source rename-batch` | Run a list of renames in one process, each line one `rebrew source rename`. |
-| `rebrew source fix` | Make raw decompiler output compilable (DecBench-style fixup). |
+| `rebrew source fix` | Fix the parts of decompiler output that a C compiler rejects. |
 | `rebrew source inline-strings` | Inline string-literal globals from the reference binary: s_<hint>_<ADDR> placeholders and g_<hex> externs bound to storage_kind = "literal" data rows. |
-| `rebrew source document-unmatched` | Document unmatched functions as STUB skeletons + blockers. |
-| `rebrew source graph` | Generate function dependency graph from reversed .c files. |
+| `rebrew source document-unmatched` | Write a STUB skeleton and a blocker for every function without source. |
+| `rebrew source graph` | Print the call graph of the project's functions. |
 | `rebrew source security` | Scan C sources for unsafe API use (unbounded copies, format strings, command execution). |
 | `rebrew source split` | Split multi-function C files into single-function files. |
 | `rebrew source merge` | Merge single-function C files into one multi-function file. |
@@ -2457,11 +2457,11 @@ Use `rebrew match <operation> --help` for exact arguments and examples.
 | `rebrew match batch` | Run matching over selected project functions. |
 | `rebrew match flags` | Search compiler flags for one source function. |
 | `rebrew match toolchains` | Compare compiler profiles, optionally searching flags per profile. |
-| `rebrew match history` | Show recorded GA run history without compiling. |
-| `rebrew match solutions` | Query the GA solutions database (winning fingerprints + run history). |
-| `rebrew match partitions` | Deterministic TU-partition search over cu-map clusters. |
-| `rebrew match climb` | Deterministic single-statement hill-climb for one function. |
-| `rebrew match qualifiers` | Sweep declaration qualifiers over one function, keeping winners. |
+| `rebrew match history` | List saved match runs. |
+| `rebrew match solutions` | List saved matches and the runs that found them. |
+| `rebrew match partitions` | Search for the grouping of functions into source files that matches best. |
+| `rebrew match climb` | Try one-statement changes to a function and keep those that score better. |
+| `rebrew match qualifiers` | Try const, volatile and other qualifiers in one function and keep what helps. |
 
 ### `rebrew match run`
 
@@ -2607,7 +2607,7 @@ rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json
 
 `rebrew match history [OPTIONS]`
 
-Show recorded GA run history without compiling.
+List saved match runs.
 
 
 ```bash
@@ -2760,7 +2760,7 @@ Match prebuilt archives, objects, or library sources against the target binary. 
 
 `rebrew sync-twins --from SOURCE --to DESTINATION`
 
-Find 1:1 exact/reloc function twins between two targets in this project. Use `--apply` to write identified twin bindings for the destination target.
+Find functions with the same code in two targets of this project. Use `--apply` to write identified twin bindings for the destination target.
 
 | Argument or option | Meaning |
 | --- | --- |
@@ -2917,7 +2917,7 @@ Pass a file, directory (every source under it), symbol name, or hex VA.
 `rebrew diagnose probe [OPTIONS] SOURCE`
 
 Compile the source and report the match against the reference bytes:
-`matched` (strict, both-sides reloc rule), `matched-reloc` (generous,
+`matched` (strict, both-sides reloc rule), `matched_reloc` (generous,
 either-side), `aligned_bytes` (of `aligned_bytes_total`; the gradient to climb
 on large functions where fixed-offset saturates), and COMDAT span vs trimmed
 code length. Metadata stays untouched.
@@ -3033,15 +3033,15 @@ Use `rebrew binary <operation> --help` for exact arguments and examples.
 | `rebrew binary switches` | Decode jump-table switch dispatches in a function (case → handler map). |
 | `rebrew binary preview-extents` | Preview differences between native extents and stored byte verdicts. |
 | `rebrew binary repair-extents` | Repair selected native inventory extents from reviewed binary evidence. |
-| `rebrew binary functions` | Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated. |
+| `rebrew binary functions` | List the binary's functions and their sizes. |
 | `rebrew binary unpack-lzexe` | Unpack an LZEXE 0.90/0.91 compressed DOS executable. |
-| `rebrew binary fingerprints` | Fingerprint a binary: file hashes, imphash, export hash, Rich-header hash, section entropy. |
+| `rebrew binary fingerprints` | Print a binary's hashes and section entropy. |
 | `rebrew binary pe` | Dump PE metadata: identity, sections, security flags, loader directories, version info, debug, Rich header. |
 | `rebrew binary crypto` | Detect crypto in a binary: constant tables, crypto imports, and function names. |
 | `rebrew binary strings` | Extract strings from a binary, optionally with cross-references. |
 | `rebrew binary xrefs` | Show cross-references to a target address. |
-| `rebrew binary function` | Per-function recon dossier: callers, callees, strings, globals, imports. |
-| `rebrew binary analyze` | One-shot intelligence dossier for a target binary. |
+| `rebrew binary function` | Print a function's callers, callees, strings, globals and imports. |
+| `rebrew binary analyze` | Print a binary's sections, compiler, strings, imports, coverage and library functions. |
 | `rebrew binary relocs` | Compare PE base relocation sites of the reference and a built image. |
 | `rebrew binary asm` | Inspect function assembly and export single or batch reconstruction artifacts. |
 | `rebrew binary pdb` | Extract compiler version, flags, and function names from a PDB. |
@@ -3492,6 +3492,10 @@ NEAR_MATCHING blockers. Best-effort: a section whose scan raised is `null` and
 named in `unread` (`[{"section", "reason"}]`, reason `scan-failed`); other
 sections are kept. A `null` section absent from `unread` does not apply.
 
+The Markdown report leaves out what does not apply, names every unread part in
+one section at the end, and gives the binary's path from the project root (its
+file name outside a project).
+
 Works **standalone**: `rebrew binary analyze some_unknown.exe --json` runs
 outside a project (the binary argument is then required). Project-scoped
 sections (functions, near-match metadata, FLIRT) are `null` and `library` is
@@ -3861,7 +3865,7 @@ rebrew binary imports mark --dry-run
 
 | Operation | Purpose |
 | --- | --- |
-| `rebrew binary extract list` | List un-reversed candidates. |
+| `rebrew binary extract list` | List unreversed candidates. |
 | `rebrew binary extract show` | Extract and disassemble a single VA. |
 | `rebrew binary extract batch` | Extract and disassemble a batch of functions. |
 
@@ -3869,7 +3873,7 @@ rebrew binary imports mark --dry-run
 
 `rebrew binary extract list [OPTIONS]`
 
-List un-reversed candidates.
+List unreversed candidates.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5173,7 +5177,7 @@ mtimes untouched.
 
 ### `rebrew build warm-sessions`
 
-`rebrew build warm-sessions [OPTIONS] COMMAND...`
+`rebrew build warm-sessions [OPTIONS] COMMAND…`
 
 Run a build command whose `rebrew build driver` runs reuse warm `unshare`
 sandboxes: each boots its Wine session once, then runs one tool at a time.
@@ -5954,7 +5958,7 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 | Operation | Purpose |
 | --- | --- |
 | `rebrew coverage progress-svg` | Render an SVG from status JSON. |
-| `rebrew coverage report` | Generate a static HTML documentation site for a decomp project. |
+| `rebrew coverage report` | Write a static HTML report of the project. |
 | `rebrew coverage export --output snapshots/` | Write explicit portable coverage documents from project inputs. |
 | `rebrew coverage import-history` | Import exported status history without changing current verdicts. |
 | `rebrew coverage serve` | Serve live project coverage or explicitly selected offline snapshots. |
@@ -5968,7 +5972,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 renders the status summary; `--mode map` the address-ordered map; `--mode
 data` separate data-byte and placement accounting. No input path reads
 stdin. The map also checks current project inventory against the snapshot
-and draws Reloc C blocks hollow, distinct from Exact C without hue. `--date`
+and draws RELOC cells hollow and PROVEN cells as two bars, distinct from EXACT
+without hue. "Not compared" is every other status, such as SKIP. `--date`
 sets a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |
@@ -5985,20 +5990,28 @@ sets a fixed snapshot label.
 `rebrew coverage report --decomp-dev report.json [--json]`
 
 Generate a static self-contained HTML site (`index.html`, `strings.html`,
-`imports.html`, `graph.html`). The function index has a `File` column (the
-function's source) and a `Blocker` column (`rebrew diagnose near`/`rebrew diff`
-blocker guidance). A closed `Status reference` disclosure under the index
-cards explains each status the page names, so a bare `NEAR_MATCHING` is not
-the reader's only clue. With no reversed function found, the note names the
-`reversed_dir` the loader read, not the config key.
+`imports.html`, `graph.html`). The function index opens with a map (one cell
+per function, in address order), the count of each state, the matched
+functions and the bytes of the code section they account for. Its table has
+the name, address, size, status and source file of each function. `CFLAGS`
+is a column when the flags differ (one value for all is said once above the
+table), and `Blocker` (`rebrew diagnose near`/`rebrew diff` guidance) when a
+function has one; the text `rebrew intake` writes for untouched code is left
+out. `What the states mean` explains each status the page names. A function
+with a source and no verdict is `STUB`, as in `rebrew status`. With no
+reversed function found, the note names the `reversed_dir` the loader read,
+from the project root.
 Function, string and import tables split across `*-pN.html` past 250 rows.
 Import stubs stay in `imports.html` only while both import and stub tables
 fit in 250 rows; otherwise they move to `import-stubs.html` (paginated as
 `import-stubs-pN.html` past 250 stub rows), keeping the first page to a few
 hundred rows. Function-index and strings pages after the first show their
 rows' address span in the pager.
-A Mermaid call graph over 32 KB goes to `callgraph.mmd`; `graph.html` keeps
-the opening lines and links it. The rebrew mark is written once as
+`graph.html` lists who calls whom, the functions with the most edges first
+(250 rows at most; `adjacency.txt` has all). The Mermaid source is in a
+disclosure, or in `callgraph.mmd` when it is over 32 KiB. Pages follow the
+reader's color scheme; print is light, with the target and page number in the
+foot of each sheet, and landscape when the table has both `CFLAGS` and `Blocker`. The rebrew mark is written once as
 `favicon.svg` beside the pages (not inlined per head), alongside `og.svg`,
 a share card no page names (no `og:image` meta). Each text file also gets
 `.gz` and `.zst` sidecars when smaller. Regenerating deletes pages and
@@ -6109,14 +6122,14 @@ API: `/api/bootstrap`, `/api/targets`, `/api/health`, `/api/metrics`,
 
 `rebrew coverage catalog [OPTIONS]`
 
-The `--summary` progress lines (byte-matched functions, per-status counts,
+The `--summary` progress lines (matched functions, per-status counts,
 library identified, and the code account when the section size is known) are
 `rebrew status`'s own figures, caption included:
 `Matched functions, identified libraries, and alignment padding.` `--json`
 `identified_bytes` / `identified_pct` are the `.text` bytes claimed by any
 bound function (stubs and library code included); the terminal prints them
-as `Identified spans`, then `Inventory functions: N, IAT thunks: M` from the
-one inventory the registry reads. `registry` is the inventory size. The
+as `Identified spans`. The scan line above them counts the annotations and the
+functions of the one inventory the registry reads. `registry` is the inventory size. The
 document `rebrew coverage export --output snapshots/` writes stores the same
 globals: this target's catalog plus annotated globals whose data module is
 visible to the target (the active module and modules no other target owns).
@@ -6346,7 +6359,7 @@ writing anything.
 | Operation | Purpose |
 | --- | --- |
 | `rebrew binsync init` | Initialize a BinSync git repo (root + user branches) for a target. |
-| `rebrew binsync diff` | Show where rebrew and a BinSync state diverge (read-only, no writes). |
+| `rebrew binsync diff` | Show where rebrew and a BinSync state differ. |
 | `rebrew binsync overlay` | Overlay a related target's BinSync data onto structurally-matched functions. |
 | `rebrew binsync push` | Export the project into rebrew's own BinSync branch and commit it. |
 | `rebrew binsync pull` | Import the other BinSync users' branches into the project. |
@@ -6588,7 +6601,7 @@ Export local symbol/PDB/context/objdiff artifacts or create a remote decomp.me s
 | `rebrew export pdb` | Write a synthetic PDB for the target binary from rebrew's symbols. |
 | `rebrew export context` | Emit a universal C context file (types + signatures) for decompiler backends. |
 | `rebrew export objdiff` | Generate an objdiff project (target objects + objdiff.json) for GUI diffing. |
-| `rebrew export decompme` | Upload a function to decomp.me as a collaborative scratch. |
+| `rebrew export decompme` | Upload a function to decomp.me. |
 
 ### `rebrew export symbols`
 
@@ -6782,14 +6795,14 @@ overrides. Preset contents and precedence:
 | `rebrew library adopt` | Record a unique stock-archive match, with or without a prior FUNCTION/STUB claim. |
 | `rebrew library review-native` | Establish exact library callee identities through binary-bound strict proof. |
 | `rebrew library headers` | Refresh managed library inventory headers. |
-| `rebrew library show` | Show the effective library override for a directory (nearest rebrew-libraries.toml walking up toward the project root). |
-| `rebrew library list` | List every rebrew-libraries.toml under root (all library overrides). |
+| `rebrew library show` | Show the library settings that apply to a directory. |
+| `rebrew library list` | List every rebrew-libraries.toml in the project. |
 | `rebrew library set` | Declare (or update) the per-library toolchain/flags override. |
 | `rebrew library remove` | Remove a rebrew-libraries.toml (revert to project defaults). |
-| `rebrew library crt-match` | CRT source cross-reference matcher. |
-| `rebrew library presence` | Locate one COFF object's function bodies in the reference binary and report present/absent per symbol. |
+| `rebrew library crt-match` | Match functions of the binary to C runtime source files. |
+| `rebrew library presence` | Report which functions of a COFF object are in the reference binary. |
 | `rebrew library match` | Byte-compare reversed functions against linked static libraries (.lib/.a). Flags code the linker supplies, so it is not worth reversing. |
-| `rebrew library scan-signatures` | FLIRT signature scanner for binaries. |
+| `rebrew library scan-signatures` | Find known library functions in the binary by FLIRT signature. |
 | `rebrew library init-signatures` | Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies. |
 | `rebrew library identify` | Identify library functions (FLIRT + imports + CRT) into library_*.h. |
 | `rebrew library signatures` | Generate FLIRT .pat files from COFF .lib and ELF .a archives. |
@@ -6933,7 +6946,7 @@ rebrew-libraries.toml walking up toward the project root).
 
 `rebrew library list [OPTIONS] [ROOT]`
 
-List every rebrew-libraries.toml under root (all library overrides).
+List every rebrew-libraries.toml in the project.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -7318,6 +7331,7 @@ List known toolchains and how each is invoked.
 | `--limit` | int | none | Maximum toolchains to list |
 | `--offset` | int | `0` | Skip this many toolchains |
 | `--fields` | str | none | Comma-separated JSON fields |
+| `--verbose, -v` | flag | `False` | Also show the compiler, its flag style and object type |
 | `--json` | flag | `False` | Output results as JSON |
 
 JSON has `items` (canonical collection key, as in every list command) and
@@ -7357,11 +7371,12 @@ image-less toolchain; `null` if neither or the probe failed), `resolved_host`
 
 Detect which compiler/toolchain built a binary; check profile alignment.
 
-`--json` prints `binary`, `family` (`msvc`, `mingw`, `zig`, `delphi`, a plugin family,
-`unknown`), `version_hint`, `confidence` (`low`, `medium`, `high`),
+`--json` prints `binary`, `family` (`msvc`, `mingw` for GCC on PE, `gcc` for GCC on
+ELF and Mach-O, `zig`, `delphi`, a plugin family, `unknown`), `version_hint`,
+`confidence` (`low`, `medium`, `high`),
 `detected_by` (the backend), `arch`, `flags`, `evidence`, `crt`, `crt_linkage`
 (`dynamic`, `static`, or `null` when unknown), `base_cflags_hint` (suggested
-`base_cflags` when the imports identify a CRT), `packed`, `packer`, `codegen`,
+`base_cflags` when an MSVC program imports a CRT DLL), `packed`, `packer`, `codegen`,
 `msvc_version` (the exact compiler version from PE metadata),
 `suggested_profiles` (version-exact profiles) and `compatible_profiles` (every
 profile that can match the detected family); `null` = undetermined. Inside a
@@ -7546,7 +7561,7 @@ Use `rebrew cfg <operation> --help` for exact arguments and examples.
 | --- | --- |
 | `rebrew cfg show` | Show the current config, or a specific key. |
 | `rebrew cfg effective` | Show the config values in force after env and default resolution. |
-| `rebrew cfg raw` | Dump entire rebrew-project.toml as JSON or TOML (raw machine-readable output). |
+| `rebrew cfg raw` | Print rebrew-project.toml as JSON or TOML, credentials redacted. |
 | `rebrew cfg path` | Print the absolute path to rebrew-project.toml. |
 | `rebrew cfg set` | Set a scalar config key. |
 | `rebrew cfg target` | Manage configured targets. |
@@ -7593,7 +7608,7 @@ command diagnoses.
 
 `--format toml` with `--json` is rejected before reading the project.
 
-Dump entire rebrew-project.toml as JSON or TOML (raw machine-readable output).
+Print rebrew-project.toml as JSON or TOML, credentials redacted.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -7969,7 +7984,7 @@ rebrew orphans drop 0x401000 --dry-run --json
 
 A library-family module that no target lists (for example `D3DX8`, the archive-family key `library identify` writes) is reachable only through `--module`: `rebrew orphans drop 0x5eb22b --module D3DX8 --dry-run` previews deleting that module's row and leaves the target's row at the same VA alone. `--module` needs a bare VA and does not combine with `--va` or `--support`.
 
-Retrying a finished drop returns `dropped: 0` and "Already dropped" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and numbered siblings on SQLite) holds the block or support-file purpose. Otherwise (e.g. a mistyped VA or wrong module) it exits 2 with "nothing to drop".
+Retrying a finished drop returns `dropped: 0` and "was dropped before" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and numbered siblings on SQLite) holds the block or support-file purpose. Otherwise (e.g. a mistyped VA or wrong module) it exits 2 with "no metadata record".
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -8040,14 +8055,14 @@ Add them by hand or from version control; there is no `install`/`remove`.
 
 | Operation | Purpose |
 | --- | --- |
-| `rebrew skills list` | List all available agent skills with a short description. |
-| `rebrew skills show` | Pretty-print the SKILL.md for the named skill. |
+| `rebrew skills list` | List the agent skills and what each is for. |
+| `rebrew skills show` | Print the guide of one skill. |
 
 ### `rebrew skills list`
 
 `rebrew skills list [OPTIONS]`
 
-List all available agent skills with a short description. JSON output is
+List the agent skills and what each is for. JSON output is
 `{"items":[{"name","description","origin"}],"total":N,"offset":N,"limit":N,"truncated":bool}`.
 `total` counts all skills before paging; `offset`/`limit` echo the request
 (`limit` `null` when unset); `truncated` is true when skills remain after the
@@ -8064,7 +8079,7 @@ page. The text table goes to stdout, the truncation note to stderr.
 
 `rebrew skills show [OPTIONS] NAME`
 
-Pretty-print the SKILL.md for the named skill.
+Print the guide of one skill.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -8166,7 +8181,8 @@ Binaries are referenced, never sent:
   without `project_id`; a nonempty `project_id` (at most 256 UTF-8 bytes, no
   NUL) selects
   `<workspace>/projects/scopes/<sha256-of-UTF-8-project-id>/<binary-sha256>`,
-  reused for the same ID and binary, isolated across IDs. For a one-target
+  reused for the same ID and binary, isolated across IDs. A project that exists
+  keeps its default target, whatever `name` the request has. For a one-target
   binary the `analysis_capture` holds the analysis report at its `report_path`,
   `.relumea/analysis-report.json` (`rebrew.ops.ANALYSIS_REPORT_PATH`):
   `{version, binary_sha256, target, functions: [{va, name, size}], stubs: [{va,
@@ -8741,7 +8757,7 @@ Use `rebrew similarity <operation> --help` for exact arguments and examples.
 | Operation | Purpose |
 | --- | --- |
 | `rebrew similarity function` | Find structurally similar functions in the target binary. |
-| `rebrew similarity binary` | Whole-binary structural similarity between the target and another binary. |
+| `rebrew similarity binary` | Compare the structure of two binaries, function by function. |
 
 ### `rebrew similarity function`
 
@@ -8847,7 +8863,7 @@ Use `rebrew dev <operation> --help` for exact arguments and examples.
 
 | Operation | Purpose |
 | --- | --- |
-| `rebrew dev refactor` | Analyze the rebrew source tree and suggest refactoring opportunities. |
+| `rebrew dev refactor` | List long files and functions in the rebrew source tree. |
 
 ### `rebrew dev refactor`
 

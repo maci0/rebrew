@@ -6,7 +6,7 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption
+from rebrew.cli import TargetOption, console
 lazy from rebrew.c_syntax.parser import find_extern_variables
 lazy from rebrew.cli import error_exit, print_report, require_config
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
@@ -23,7 +23,7 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.metadata.source_provenance import set_source_file
 lazy from rebrew.source.discovery import iter_sources_and_headers
-lazy from rebrew.utils import preset_module_key, read_source_text
+lazy from rebrew.utils import counted, preset_module_key, read_source_text, untrusted_ident
 
 app = typer.Typer(
     help="Register address-only source bindings, or a support file purpose, in metadata.",
@@ -195,7 +195,20 @@ def main(
             result = {"functions": len(functions), "data": len(data), "dry_run": dry_run}
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    print_report(result, json_output=json_output)
+    if json_output:
+        print_report(result, json_output=True)
+        return
+    kinds = (("functions", "function"), ("data", "global"))
+    counts = [counted(int(result[key]), noun) for key, noun in kinds if result.get(key)]
+    if support is not None:
+        verb = "Dry run: would record" if dry_run else "Recorded"
+        text = f"{verb} {untrusted_ident(result['file'])} as a support file"
+    elif counts:
+        verb = "Dry run: would register" if dry_run else "Registered"
+        text = f"{verb} {' and '.join(counts)}"
+    else:
+        text = "Nothing to register: no source names an address"
+    console.print(text, soft_wrap=True)
 
 
 def main_entry() -> None:

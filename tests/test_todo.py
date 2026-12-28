@@ -900,15 +900,16 @@ class TestCollectors:
         assert items[0].match_percent == 85.0
         assert "register swap" in items[0].description
 
-    def test_active_functions_parses_mutations_from_blocker(self) -> None:
-        """A near-diag-written blocker carries '— try: mut_a, ...'; todo must
-        expose it as structured data and a terminal hint."""
+    @pytest.mark.parametrize("marks", [(":", ";"), (" —", " —")])
+    def test_active_functions_parses_mutations_from_blocker(self, marks: tuple[str, str]) -> None:
+        """A near-diag-written blocker carries '; try: mut_a, ...' ('— try:' in older
+        projects); todo must expose it as structured data and a terminal hint."""
         existing = {
             0x1000: {
                 "status": "NEAR_MATCHING",
                 "symbol": "func_a",
                 "blocker": (
-                    "NEAR_MATCHING — REGISTER (57% of delta) — try: "
+                    f"NEAR_MATCHING{marks[0]} REGISTER (57% of delta){marks[1]} try: "
                     "mut_swap_register_keywords, mut_add_register_keyword, mut_toggle_volatile"
                 ),
             }
@@ -2531,7 +2532,9 @@ class TestTodoCli:
         )
         assert result.exit_code == 0
         assert "Coverage" in result.output
-        assert "EXACT: 1" in result.output
+        assert "1 of 1 function (100.0%)" in result.output
+        row = next(line for line in result.output.splitlines() if line.startswith("EXACT"))
+        assert row.split() == ["EXACT", "1"]
 
     def test_pct_matched_never_exceeds_100(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2714,7 +2717,7 @@ class TestTodoCli:
             args=[],
         )
         assert result.exit_code == 0
-        assert "No action items found" in result.output
+        assert "No actions left" in result.output
 
     def test_load_failure_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = self._invoke(tmp_path, monkeypatch, load_raises=OSError("no project data"))
@@ -3134,9 +3137,7 @@ class TestCallerBoost:
         assert caller_boost("other", counts) == 0.0
         assert caller_boost("helper", None) == 0.0
         assert caller_boost("helper", {"helper": 10}) == 15.0
-        assert "declared by 2 unfinished source file(s)" in caller_suffix(
-            "do work", "helper", counts
-        )
+        assert "declared by 2 unfinished source files" in caller_suffix("do work", "helper", counts)
         assert caller_suffix("do work", "other", counts) == "do work"
 
     def test_underscore_symbol_matches(self, tmp_path: Path) -> None:
@@ -3463,7 +3464,7 @@ def test_todo_table_prints_names_and_descriptions_literally() -> None:
     from rich.console import Console
 
     from rebrew.todo import CAT_COMPILE_ERROR, TodoItem
-    from rebrew.todo.render import render_todo_panel
+    from rebrew.todo.render import render_todo_list
 
     item = TodoItem(
         category=CAT_COMPILE_ERROR,
@@ -3476,8 +3477,84 @@ def test_todo_table_prints_names_and_descriptions_literally() -> None:
         command="rebrew verify",
     )
     console = Console(record=True, width=240, force_terminal=True)
-    render_todo_panel([item], [item], {}, "0%", 0, out_console=console)
+    render_todo_list([item], [item], 0, out_console=console)
     text = console.export_text()
     assert "[bold red]evil[/bold red]" in text
     assert "[link=https://example.invalid]click[/link]" in text
     assert "\\x1b]8;" not in console.export_text(styles=True)
+
+
+@pytest.mark.parametrize("other", [None, "Another reason"])
+def test_todo_table_has_no_empty_column(other: str | None) -> None:
+    """A reason that every row shares stands under the list only."""
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rebrew.todo import CAT_COMPILE_ERROR, TodoItem
+    from rebrew.todo.render import render_todo_list
+
+    reasons = ["Shared reason", "Shared reason", "Shared reason", *([other] if other else [])]
+    items = [
+        TodoItem(
+            category=CAT_COMPILE_ERROR,
+            roi_score=1,
+            va=0x1000 + index,
+            name=f"_f{index}",
+            size=12,
+            filename="a.c",
+            description=reason,
+            command="rebrew verify",
+        )
+        for index, reason in enumerate(reasons)
+    ]
+    buffer = StringIO()
+    render_todo_list(items, items, 0, out_console=Console(file=buffer, width=160))
+    text = buffer.getvalue()
+    assert ("What to do" in text) == (other is not None)
+    assert "Match" not in text and "Delta" not in text
+    assert text.count("Shared reason") == 1
+    assert "Rows 1-3: Shared reason" in text
+
+
+@pytest.mark.parametrize(
+    ("percent", "delta", "columns"),
+    [(97.25, None, ("Match",)), (None, 4, ("Delta",)), (97.25, 4, ("Match", "Delta"))],
+)
+def test_todo_table_prints_the_measured_columns(
+    percent: float | None, delta: int | None, columns: tuple[str, ...]
+) -> None:
+    """One measured row is enough for a column; the other rows have a dash in it."""
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rebrew.todo import CAT_IMPROVE_MATCH, CAT_START_FUNCTION, TodoItem
+    from rebrew.todo.render import render_todo_list
+
+    def item(va: int, category: str, **measured: float | None) -> TodoItem:
+        return TodoItem(
+            category=category,
+            roi_score=1,
+            va=va,
+            name=f"_f{va:x}",
+            size=12,
+            filename="a.c",
+            description=f"Reason {va:x}",
+            command="rebrew verify",
+            **measured,
+        )
+
+    items = [
+        item(0x1000, CAT_IMPROVE_MATCH, match_percent=percent, byte_delta=delta),
+        item(0x2000, CAT_START_FUNCTION),
+    ]
+    buffer = StringIO()
+    render_todo_list(items, items, 0, out_console=Console(file=buffer, width=160))
+    lines = buffer.getvalue().splitlines()
+    header = next(line for line in lines if "Category" in line)
+    assert tuple(name for name in ("Match", "Delta") if name in header) == columns
+    measured = next(line for line in lines if "_f1000" in line)
+    assert ("97.2%" in measured) == (percent is not None)
+    assert ("4 B" in measured) == (delta is not None)
+    assert next(line for line in lines if "_f2000" in line).split().count("-") == len(columns) + 1

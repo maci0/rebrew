@@ -181,7 +181,7 @@ def _dedup_and_sort(
             if key in seen:
                 if warn_duplicates:
                     dup_warnings.append(
-                        f"  [yellow]warning:[/yellow] Duplicate VA {info.va} found in {rel_name} "
+                        f"  [yellow]warning:[/yellow] duplicate VA {info.va} found in {rel_name} "
                         f"(already in {seen[key]}), skipping"
                     )
                 continue
@@ -601,7 +601,7 @@ def update_stub_to_matched(
         atomic_write_text(filepath, original, encoding=encoding)
         raise RuntimeError(
             f"promoted {filepath} to RELOC but the STATUS write failed ({exc}); "
-            f"the source was restored to its stub — fix the metadata store "
+            f"the source was restored to its stub; fix the metadata store "
             f"({meta_root}) and re-run"
         ) from exc
     if not promoted:
@@ -612,19 +612,19 @@ def update_stub_to_matched(
         if stored == "RELOC":
             display = rel_display_path(filepath, filepath.parent.parent)
             console.print(
-                f"  [bold green]Updated[/] {display}: already RELOC (backup: {bak_path.name})"
+                f"  [bold]Updated[/bold] {display}: already RELOC (backup: {bak_path.name})"
             )
             return True
         atomic_write_text(filepath, original, encoding=encoding)
         raise RuntimeError(
             f"{filepath} now compiles to a match, but the promotion policy refused "
             f"RELOC in {meta_root} (the function is parked); "
-            f"the source was restored to its stub — unpark it "
+            f"the source was restored to its stub; unpark it "
             f"or record STATUS by hand, then re-run"
         )
 
     display = rel_display_path(filepath, filepath.parent.parent)
-    console.print(f"  [bold green]Updated[/] {display}: STUB → RELOC (backup: {bak_path.name})")
+    console.print(f"  [bold]Updated[/bold] {display}: STUB → RELOC (backup: {bak_path.name})")
     return True
 
 

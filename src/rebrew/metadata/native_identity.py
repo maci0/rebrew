@@ -53,7 +53,7 @@ def validate_native_identity(value: Any) -> dict[str, Any]:
         or not value["reason"].strip()
         or not within_char_limit(value["reason"], 2000)
     ):
-        raise ValueError("native identity reason must contain 1–2000 characters")
+        raise ValueError("native identity reason must contain 1 to 2,000 characters")
     if not isinstance(value["reviewed_at"], str):
         raise ValueError("native identity review time requires a timezone")
     stamp = parse_stamp(value["reviewed_at"], field="native identity review time")

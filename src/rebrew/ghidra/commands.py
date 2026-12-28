@@ -39,6 +39,8 @@ lazy from rebrew.utils import (
     clamped_nonneg_int,
     console,
     context_thread_pool,
+    counted,
+    error_text,
     strip_generated_timestamp,
     try_parse_int,
 )
@@ -406,7 +408,9 @@ def pull_data(
         binary_info = load_binary(cfg.target_binary, getattr(cfg, "binary_format", "auto"))
         sections = list(binary_info.sections.values())
     except (ImportError, OSError, ValueError, AttributeError) as e:
-        console.print(f"[yellow]warning:[/yellow] Could not load binary sections: {e}")
+        console.print(
+            f"[yellow]warning:[/yellow] could not load binary sections: {error_text(str(e))}"
+        )
 
     with (
         httpx.Client(timeout=MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
@@ -416,7 +420,9 @@ def pull_data(
             session_id = init_mcp_session(client, endpoint)
             session_cleanup.callback(end_mcp_session, client, endpoint, session_id)
         except (httpx.HTTPError, McpError) as e:
-            console.print(f"[yellow]warning:[/yellow] Could not connect to MCP endpoint: {e}")
+            console.print(
+                f"[yellow]warning:[/yellow] could not connect to MCP endpoint: {error_text(str(e))}"
+            )
             _report(error=f"Could not connect to MCP endpoint: {e}")
             return
 
@@ -433,7 +439,9 @@ def pull_data(
                 session_id=session_id,
             )
         except httpx.HTTPError as e:
-            console.print(f"[yellow]warning:[/yellow] Could not fetch symbols count: {e}")
+            console.print(
+                f"[yellow]warning:[/yellow] could not fetch symbols count: {error_text(str(e))}"
+            )
             _report(error=f"Could not fetch symbols count: {e}")
             return
 
@@ -465,7 +473,9 @@ def pull_data(
                     session_id=session_id,
                 )
             except httpx.HTTPError as e:
-                console.print(f"[yellow]warning:[/yellow] Could not fetch symbols page: {e}")
+                console.print(
+                    f"[yellow]warning:[/yellow] could not fetch symbols page: {error_text(str(e))}"
+                )
                 _report(error=f"Could not fetch symbols page: {e}")
                 return
 
@@ -480,7 +490,7 @@ def pull_data(
             # below; the item cap then bounds the list (the page cap does not).
             if len(all_symbols) >= MAX_MCP_ITEMS:
                 console.print(
-                    f"[yellow]warning:[/yellow] Symbol pagination hit the "
+                    f"[yellow]warning:[/yellow] symbol pagination hit the "
                     f"{MAX_MCP_ITEMS}-symbol cap; continuing with a partial list"
                 )
                 break
@@ -490,13 +500,13 @@ def pull_data(
                 break
         else:
             console.print(
-                f"[yellow]warning:[/yellow] Symbol pagination hit {MAX_MCP_PAGES}-page "
+                f"[yellow]warning:[/yellow] symbol pagination hit {MAX_MCP_PAGES}-page "
                 "cap; continuing with a partial list"
             )
 
         data_symbols = [s for s in all_symbols if not s.get("isFunction", False)]
         if not data_symbols:
-            console.print("[yellow]No non-function data symbols found in Ghidra.[/yellow]")
+            console.print("No non-function data symbols found in Ghidra.")
             _report()
             return
 
@@ -546,7 +556,7 @@ def pull_data(
             if fetch_error is not None:
                 failed += 1
                 console.print(
-                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {fetch_error}"
+                    f"[yellow]warning:[/yellow] get-data failed at {sym_addr}: {error_text(str(fetch_error))}"
                 )
                 continue
 
@@ -604,13 +614,15 @@ def pull_data(
     if not rows:
         # Name the tally: losing every symbol would otherwise read as "Ghidra
         # has no data globals".
-        console.print("[yellow]No data declarations generated from Ghidra symbols.[/yellow]")
+        console.print("No data declarations generated from Ghidra symbols.")
         if failed:
             console.print(
-                f"[yellow]warning:[/yellow] all {failed} symbol(s) failed to pull; "
-                f"no data labels were written"
+                f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull "
+                f"and none succeeded; no data labels were written"
             )
-        _report(error=f"All {failed} symbols failed to pull" if failed else None)
+        _report(
+            error=f"{counted(failed, 'symbol')} failed to pull, none succeeded" if failed else None
+        )
         return
 
     rows.sort(key=itemgetter("va"))
@@ -626,7 +638,7 @@ def pull_data(
 
     dup_count = len(rows) - len(deduped)
     if dup_count:
-        console.print(f"  Deduplicated {dup_count} duplicate address(es)")
+        console.print(f"  Deduplicated {counted(dup_count, 'duplicate address')}")
     rows = deduped
 
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -678,7 +690,7 @@ def pull_data(
     header_text = "\n".join(header_lines)
 
     if dry_run:
-        console.print(f"[yellow]Dry run: would write {out_file} with {len(rows)} globals[/yellow]")
+        console.print(f"Dry run: would write {out_file} with {len(rows)} globals")
         console.print(header_text)
         _report(len(rows))
         return
@@ -705,7 +717,7 @@ def pull_data(
         # The header is what the data layout and the compiler read, so a
         # subset is a real loss, not a cosmetic one.
         console.print(
-            f"[yellow]warning:[/yellow] {failed} symbol(s) failed to pull; "
+            f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull; "
             f"{out_file.name} holds {len(rows)} of {len(rows) + failed} data labels"
         )
     console.print(f"Pulled {len(rows)} data labels from Ghidra, wrote {out_file.name}")

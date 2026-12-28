@@ -210,7 +210,7 @@ def main(
             error_exit(str(exc), json_mode=json_output)
         if found is None:
             error_exit(
-                "no build/CMakeFiles/*/link.txt found — pass --link-cmd",
+                "no build/CMakeFiles/*/link.txt found; pass --link-cmd",
                 json_mode=json_output,
             )
         workdir, cmd_tpl = found
@@ -313,11 +313,11 @@ def main(
                 continue
             stamp_only &= set(r["diffs"])
         table = TerminalTable(
-            title="build sweep-link-flags — header fields differing from the reference"
+            title="build sweep-link-flags: header fields differing from the reference"
         )
-        table.add_column("candidate")
-        table.add_column("diffs", justify="right")
-        table.add_column("fields")
+        table.add_column("Candidate")
+        table.add_column("Differences", justify="right")
+        table.add_column("Fields")
         for r in results:
             if r.get("link_failed"):
                 table.add_row(
@@ -332,7 +332,7 @@ def main(
         if not linked_any:
             # Every candidate failed to link; "differ in every candidate" would
             # wrongly blame all fields on the metadata/objects.
-            console.print("\n[yellow]No candidate linked — field classification skipped.[/]")
+            console.print("\nNo candidate linked: field classification skipped.")
             if keep:
                 console.print(f"\n[dim]Scratch DLLs kept in: {scratch_dir}[/]")
             error_exit("no candidate linked", json_mode=json_output)
@@ -351,15 +351,15 @@ def main(
         derived = sorted(stamp_only & _SECTION_DERIVED)
         stamped = sorted(stamp_only - _SECTION_DERIVED)
         if derived:
-            console.print("\n[yellow]Section-derived fields (differ in every candidate):[/]")
+            console.print("\nSection-derived fields (differ in every candidate):")
             console.print("  " + ", ".join(derived))
             console.print("  → fixed by the object content (.data/BSS layout), not link options.")
         if stamped:
-            console.print("\n[yellow]Link-stamped fields (differ in every candidate):[/]")
+            console.print("\nLink-stamped fields (differ in every candidate):")
             console.print("  " + ", ".join(stamped))
             console.print("  → belong in the final metadata fix, not the link line.")
         if not stamp_only:
-            console.print("\n[green]All compared fields reproduced by at least one candidate.[/]")
+            console.print("\nEvery compared field is reproduced by at least one candidate.")
         if keep:
             console.print(f"\n[dim]Scratch DLLs kept in: {scratch_dir}[/]")
     finally:

@@ -50,9 +50,11 @@ lazy from rebrew.coverage.db import (
 )
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
+lazy from rebrew.status_style import STATUS_LEGEND_ORDER
 lazy from rebrew.utils import (
     BARE_TOML_KEY_CHARS,
     console,
+    counted,
     file_lock,
     floor_pct,
     shell_join,
@@ -410,8 +412,8 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
         )
     if bad_va:
         console.print(
-            f"[yellow]warning:[/yellow] {target_name}: skipped {bad_va} "
-            "function row(s) with unparseable VA (no valid key or vaStart)"
+            f"[yellow]warning:[/yellow] {target_name}: skipped "
+            f"{counted(bad_va, 'function row')} without a readable VA (no valid key or vaStart)"
         )
     return rows
 
@@ -451,7 +453,7 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
     if bad_va:
         console.print(
             f"[yellow]warning:[/yellow] {target_name}: skipped "
-            f"{bad_va} global row(s) with unparseable VA "
+            f"{counted(bad_va, 'global row')} without a readable VA "
             "(no valid key or va field)"
         )
     return rows
@@ -1186,7 +1188,7 @@ def write_coverage_toml(
     if not db_directory.is_relative_to(Path(root_dir).resolve()):
         log.warning(
             "coverage export directory %s is outside the project tree; "
-            "rebrew metadata backup will not carry these snapshots — "
+            "rebrew metadata backup will not carry these snapshots; "
             "back them up separately or export inside the tree",
             db_directory,
         )
@@ -1339,12 +1341,22 @@ class Section:
         buckets_get = buckets.get
         bucket_of = BUCKET_OF_STATE.get
         counts = dict.fromkeys(_BUCKET_KEYS, 0)
-        counts["total_cells"] = len(self.cells)
+        prev: Cell | None = None
         for cell in self.cells:
             size = max(cell.end - cell.start, 0)
             state = cell.state
             buckets[state] = buckets_get(state, 0) + size
-            counts[bucket_of(state, "other")] += 1
+            # The grid cuts a function at the end of a row: the next cell goes on with it.
+            if not (
+                prev is not None
+                and cell.functions
+                and cell.functions == prev.functions
+                and state == prev.state
+                and cell.start == prev.end
+            ):
+                counts[bucket_of(state, "other")] += 1
+                counts["total_cells"] += 1
+            prev = cell
         total = sum(buckets.values())
         covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
         object.__setattr__(self, "buckets", MappingProxyType(buckets))
@@ -1568,7 +1580,7 @@ def _check_unknown_keys(
     unknown = sorted(set(row) - allowed)
     if unknown:
         where = f"{what}[{index}]" if index is not None else what
-        raise CoverageTomlError(f"{path}: {where} has unknown key(s) {', '.join(unknown)}")
+        raise CoverageTomlError(f"{path}: {where} has unknown keys {', '.join(unknown)}")
 
 
 def _required_int(row: dict[str, Any], key: str, what: str, path: Path) -> int:
@@ -1730,8 +1742,11 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
         bucket_of = BUCKET_OF_STATE.get
         counts = dict.fromkeys(_BUCKET_KEYS, 0)
         prev_state: str | None = None
+        prev_functions: tuple[str, ...] = ()
+        prev_end = 0
         run_bytes = 0
         run_count = 0
+        continued = 0
         built_cells: list[Cell] = []
         append = built_cells.append
         fast_ok = True
@@ -1792,7 +1807,10 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
             append(cell)
             if state == prev_state:
                 run_bytes += end - start
-                run_count += 1
+                if funcs_tuple and funcs_tuple == prev_functions and start == prev_end:
+                    continued += 1
+                else:
+                    run_count += 1
             else:
                 if prev_state is not None:
                     buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
@@ -1800,12 +1818,14 @@ def _section(name: str, table: dict[str, Any], path: Path) -> Section:
                 prev_state = state
                 run_bytes = end - start
                 run_count = 1
+            prev_functions = funcs_tuple
+            prev_end = end
         if fast_ok:
             if prev_state is not None:
                 buckets[prev_state] = buckets_get(prev_state, 0) + run_bytes
                 counts[bucket_of(prev_state, "other")] += run_count
             cell_count = len(built_cells)
-            counts["total_cells"] = cell_count
+            counts["total_cells"] = cell_count - continued
             total = sum(buckets.values())
             covered = total - buckets.get(_UNCOVERED_CELL_STATE, 0)
             section = obj_new(Section)
@@ -1925,6 +1945,12 @@ def _global(row: dict[str, Any], path: Path, *, what: str = "globals") -> Global
     )
 
 
+def _status_rank(status: str) -> tuple[int, str]:
+    """Sort key of *status*: the canonical order, one without a place there last by name."""
+    order = STATUS_LEGEND_ORDER
+    return (order.index(status) if status in order else len(order), status)
+
+
 def _derive_function_stats(
     functions: tuple[Function, ...], text: Section | None
 ) -> Mapping[str, Any]:
@@ -1934,7 +1960,7 @@ def _derive_function_stats(
     start, and the ``MATCHED_STATUSES`` split: identified bytes (every
     function, STUB included) vs matched bytes (EXACT/RELOC plus any
     ``LIBRARY`` row). Excludes alignment padding (the status code account adds
-    it). Derived, not stored; count maps are sorted for determinism.
+    it). Derived, not stored; the statuses count in canonical order, the modules by name.
     """
     rows = [f for f in functions if f.markerType in FUNCTION_KINDS]
     # ``sorted(set(...))`` paid O(n log n) plus a set on every load even
@@ -1978,7 +2004,9 @@ def _derive_function_stats(
             # EXACT/RELOC bytes plus identified library rows. Padding is absent.
             "matched_bytes": matched_bytes,
             "total_bytes": text.size if text is not None else 0,
-            "by_status": MappingProxyType(dict(sorted(by_status.items()))),
+            "by_status": MappingProxyType(
+                dict(sorted(by_status.items(), key=lambda item: _status_rank(item[0])))
+            ),
             "by_module_counts": MappingProxyType(dict(sorted(by_module_counts.items()))),
         }
     )

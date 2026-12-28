@@ -452,9 +452,9 @@ SP6 removes it.
 
 ## MinGW GCC (mingw-16.2.0 profile, for PE/x86_32 targets)
 
-PE/x86_32 binaries built with MinGW GCC (signs: a `.buildid` section, GNU-style
-multi-byte `0f 1f` nops, call-based stack probe `mov eax, N; call ___chkstk_ms`)
-use the `mingw-16.2.0` profile:
+PE/x86_32 binaries built with MinGW GCC (signs: a `.buildid` or `.eh_frame` section,
+GNU-style multi-byte `0f 1f` nops, call-based stack probe
+`mov eax, N; call ___chkstk_ms`) use the `mingw-16.2.0` profile:
 
 ```toml
 [compiler]
@@ -894,7 +894,7 @@ machine-readable). Layers, best-first:
    falls back to the linker era, as for an unknown build. C1 30729 (VC 2008
    SP1) suggests the offered `msvc-9.0` profile: a compiler candidate, not an
    established byte match.
-4. **Structural heuristics**: `.buildid` section, GNU `0f 1f` nops vs MSVC
+4. **Structural heuristics**: `.buildid` and `.eh_frame` sections, GNU `0f 1f` nops vs MSVC
    alignment nops / int3 padding, imports, Delphi RTL strings, GCC
    arg-passing era (pre-8 push style vs modern accumulate style).
 5. **MSVC optimization fingerprint**: `.text` wrapper-call codegen identifies
@@ -965,13 +965,16 @@ constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 
 The alignment check fails when the detected family has no compatible profile
 and passes with a warning for families that may only match
-structurally (Zig under `mingw-16.2.0`). It is **arch-aware**: a 16-bit
+structurally (Zig under `mingw-16.2.0`). GCC is the family `mingw` on a PE file
+and `gcc` on any other. The `gcc` profiles of the table build for x86-64 ELF; for
+another architecture and for Mach-O rebrew suggests none, and the check passes for a GCC
+profile outside the table, such as `gcc-2.95.2-ps1`. It is **arch-aware**: a 16-bit
 NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry
 `bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
 wcc386 is 32-bit). `msvc-6.0` on an NE project passes the family check but
 would silently yield `COMPILE_ERROR` for every function; the arch check
-catches it with a fix hint ("switch to msvc-1.52 / borland-3.1 / borland-2.0
-or document as blockers"). See `profile_matches_detection` in
+catches it, and `doctor` names the 16-bit profiles to choose from. See
+`profile_matches_detection` in
 [`rebrew.toolchain_detect`](../src/rebrew/toolchain_detect/__init__.py).
 
 ### Extending the registry (third-party / project-local toolchains)
@@ -1034,7 +1037,7 @@ Extension points completing a plugin toolchain's integration:
 - **`rebrew.msvc_versions`**: version-exact MSVC matching. Zero-arg callable
   returning `dict["build:<n>" | "linker:<M>.<m>", list[profile]]` (for example
   `{"build:8168": ["mytc"]}`); the profiles join `suggested_profiles` for
-  that build/linker era, so doctor's "different compiler build" check accepts
+  that build/linker era, so doctor's check of the MSVC build accepts
   an MSVC-derivative plugin for its exact build (union per key: a build
   number is evidence, not an identity).
 - **`rebrew.binary_loaders`**: novel container formats. A callable `(path,
@@ -1456,7 +1459,7 @@ yara .scratch/test.yar target.dll
 ## Python Libraries
 
 Runtime dependencies and optional extras: [package manifest](../pyproject.toml).
-Installation and build prerequisites: [Quick Start](../README.md#quick-start)
+Installation and build prerequisites: [Quick start](../README.md#quick-start)
 and [contributor setup](../CONTRIBUTING.md#bootstrap-clean-clone).
 
 ## Function Discovery

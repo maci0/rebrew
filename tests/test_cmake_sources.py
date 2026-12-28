@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from clock_util import wait_for_tick
 from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
@@ -264,6 +265,8 @@ def test_config_change_regenerates_library_order(tmp_path: Path) -> None:
     build = tmp_path / "build"
     subprocess.run([cmake, "-S", str(tmp_path), "-B", str(build)], check=True, capture_output=True)
     assert (build / "libs.txt").read_text() == "KERNEL32.lib"
+    # CMake regenerates only for an input newer than the files it wrote.
+    wait_for_tick(build / "CMakeFiles" / "cmake.check_cache")
     config.write_text(TOML + libraries.replace("KERNEL32", "USER32"))
     subprocess.run([cmake, "--build", str(build)], check=True, capture_output=True)
     assert (build / "libs.txt").read_text() == "USER32.lib"

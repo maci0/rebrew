@@ -381,7 +381,7 @@ lazy from rebrew.ops.staging import stage_retained_snapshot as stage_retained_sn
 lazy from rebrew.ops.staging import stored_file as stored_file
 lazy from rebrew.ops.staging import target_config as target_config
 lazy from rebrew.ops.staging import target_options as target_options
-lazy from rebrew.utils import exit_for_signal, fold_host
+lazy from rebrew.utils import counted, exit_for_signal, fold_host
 
 logger = logging.getLogger(__name__)
 
@@ -1001,7 +1001,7 @@ SERVE_DRAIN_SECONDS = 30.0
 )
 def serve_command(
     port: int = typer.Option(..., "--port", help="TCP port; 0 picks a free one", min=0, max=65535),
-    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind (loopback by default)"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind"),
     filestore: Path | None = typer.Option(
         None, "--filestore", envvar="REBREW_OPS_FILESTORE", help=_FILESTORE_HELP
     ),
@@ -1095,8 +1095,9 @@ def serve_command(
         raise
     if host not in ("127.0.0.1", "localhost", "::1"):
         console.print(
-            f"serving rebrew ops on http://{host}:{server.server_port} (non-loopback bind: bearer auth required)"
+            "Other machines can reach this address. Every request needs the bearer token."
         )
+    # Callers read the port from this line.
     console.print(f"serving rebrew ops on http://{host}:{server.server_port}")
 
     def stop(_signum: int, _frame: Any) -> None:
@@ -1127,15 +1128,15 @@ def serve_command(
         # mid-answer by the exiting process); nothing else reports them.
         if (left := server.drain(SERVE_DRAIN_SECONDS)) > 0:
             logger.warning(
-                "ops serve stopped with %d call(s) still in flight after %.0fs drain",
-                left,
+                "ops serve stopped with %s still in flight after %.0fs drain",
+                counted(left, "call"),
                 SERVE_DRAIN_SECONDS,
             )
         _stats = telemetry.export_stats()
         if _stats["dropped"] or _stats["failed"]:
             logger.warning(
-                "ops serve stopped with %d trace span(s) dropped and %d failed to export",
-                _stats["dropped"],
+                "ops serve stopped with %s dropped and %d failed to export",
+                counted(_stats["dropped"], "trace span"),
                 _stats["failed"],
             )
         call_scans.clear()

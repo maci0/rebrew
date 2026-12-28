@@ -213,10 +213,7 @@ class TestDocumentUnmatched:
         )
         assert result.exit_code == 0, result.output
         entry = get_entry(project / "src", 0x401010, "SERVER")
-        assert (
-            entry["blocker"]
-            == "Short body or unknown size — pending native review and decompilation"
-        )
+        assert entry["blocker"] == "Short body or unknown size, needs native review"
         assert entry["status"] == "STUB"
 
     def test_backfill_dry_run(self, project: Path) -> None:

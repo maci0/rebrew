@@ -22,13 +22,13 @@ lazy from rebrew.binary.sections import (
 lazy from rebrew.binary.sections import (
     trim_trailing_padding as trim_trailing_padding,
 )
-lazy from rebrew.catalog.loaders import load_ghidra_data_labels
+lazy from rebrew.catalog.loaders import function_size, load_ghidra_data_labels
 lazy from rebrew.catalog.models import GhidraDataLabel
 lazy from rebrew.catalog.registry import JumpTableProbe, RegistryEntry
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.data import DATA_STATUS_UNCHECKED
-lazy from rebrew.utils import floor_pct, merged_span_bytes, try_parse_int
+lazy from rebrew.utils import counted, floor_pct, merged_span_bytes, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, STATUS_ALIASES
 
 log = logging.getLogger(__name__)
@@ -672,14 +672,20 @@ def build_coverage_data(
                 canonical_size = raw_fs if type(raw_fs) is int else try_parse_int(raw_fs)
             else:
                 canonical_size = parsed_e_size
+        elif not trusted:
+            # A matched SIZE past the list's extent (srv_LogWinsockError: 768, not 40)
+            # keeps the case bodies from becoming "none" gaps.
+            canonical_size = function_size(
+                parsed_e_size or 0,
+                canonical_size,
+                matched=e_status in matched_statuses,
+                library=e_kind == "LIBRARY",
+            )
         elif (
             parsed_e_size is not None
             and e_status in matched_statuses
             and parsed_e_size > canonical_size
         ):
-            # A matched annotation's size is measured by `rebrew test`; a sweep
-            # size truncated by a jump-table split (srv_LogWinsockError: 40 of
-            # 768) must not shorten the cell, or case bodies become "none" gaps.
             canonical_size = parsed_e_size
 
         # Skip entries with no resolvable size (e.g. library header markers
@@ -749,7 +755,7 @@ def build_coverage_data(
 
     if layout_omitted:
         log.warning(
-            "%d annotated function%s omitted from the coverage grid — no binary "
+            "%d annotated function%s omitted from the coverage grid; no binary "
             "layout (missing or unloadable target binary)",
             layout_omitted,
             "s" if layout_omitted != 1 else "",
@@ -934,9 +940,8 @@ def build_coverage_data(
                             items_by_off[parent_off].setdefault(
                                 "verified_extent", items_by_off[parent_off]["size"]
                             )
+                        # The cell grows. The function's size stays what was compared.
                         items_by_off[parent_off]["size"] += absorb_size
-                        if not trusted and parent_name in functions:
-                            functions[parent_name]["size"] += absorb_size
                         del end_to_parent[func_end_off]
                         new_end_off = func_end_off + absorb_size
                         end_to_parent[new_end_off] = (parent_name, parent_off)
@@ -1098,9 +1103,9 @@ def build_coverage_data(
         unplaced.sort()
         if unplaced:
             log.warning(
-                "Catalog: %d annotated global(s) fall outside every section and "
+                "Catalog: %s fall outside every section and "
                 "are omitted from the coverage document (check rebrew-data.toml VAs): %s",
-                len(unplaced),
+                counted(len(unplaced), "annotated global"),
                 ", ".join(f"0x{va:08x}" for va in unplaced[:10])
                 + ("…" if len(unplaced) > 10 else ""),
             )

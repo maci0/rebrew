@@ -13,6 +13,7 @@ lazy from rebrew.compiler.toolchain_spec import FlagsStyle
 lazy from rebrew.metadata.storage import metadata_write_lock
 lazy from rebrew.utils import (
     console,
+    error_text,
     untrusted_text,
 )
 lazy from rebrew.workspace.config import CONFIG_NAME
@@ -32,7 +33,7 @@ def config_warn(msg: str) -> None:
 
     warnings.warn(msg, ConfigWarning, stacklevel=2)
     # Quotes rebrew-project.toml values: render literally (no markup, no ESC).
-    console.print(f"[yellow]warning:[/yellow] {untrusted_text(msg)}")
+    console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_text(msg))}")
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +415,7 @@ class LinkConfig:
             return maj, mn
         except ValueError:
             config_warn(
-                f"link.{label} = {ver!r} is not a valid 'N.N' version — "
+                f"link.{label} = {ver!r} is not a valid 'N.N' version: "
                 "the header patch for it will be skipped"
             )
             return None

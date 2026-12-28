@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 lazy import json
 lazy import os
+lazy import re
 lazy import shutil
 lazy import subprocess
 lazy from pathlib import Path
@@ -151,6 +152,36 @@ def _iter_det_values(dets: list[dict[str, object]]) -> list[dict[str, object]]:
     return out
 
 
+def _record_text(string: str) -> str:
+    """A record's ``string`` without the type Detect It Easy starts it with ("Compiler: ").
+
+    GCC's ident string names it again: ``MinGW (GCC: (GNU) 13)`` becomes ``MinGW (GCC 13)``.
+    Detect It Easy puts the version in parentheses. A version that opens with its own pair
+    loses the outer one: ``GCC((Ubuntu 13.3.0) 13.3.0)`` becomes ``GCC (Ubuntu 13.3.0) 13.3.0``.
+    """
+    text = re.sub(r"^(?:compiler|linker)\s*:\s*", "", string, flags=re.IGNORECASE)
+    text = re.sub(r"^GCC\s*\(GCC:\s*", "GCC (", text).replace("GCC: (GNU) ", "GCC ")
+    return re.sub(r"^([^()]+?)\s*\((\(.+)\)(?=\[|$)", r"\1 \2", text)
+
+
+def _is_pe(path: Path) -> bool:
+    """Whether *path* has a PE header behind its MZ stub; an unreadable file has none."""
+    try:
+        with path.open("rb") as handle:
+            stub = handle.read(64)
+            if len(stub) < 64 or not stub.startswith(b"MZ"):
+                return False
+            handle.seek(int.from_bytes(stub[60:], "little"))
+            return handle.read(4) == b"PE\0\0"
+    except OSError:
+        return False
+
+
+def _gcc_version(version: str) -> str:
+    """The version in the ident string of GCC: "GCC: (GNU) 13-win32" is 13-win32."""
+    return version.removeprefix("GCC:").strip().removeprefix("(GNU)").strip()
+
+
 def diec_version_hint(dets: list[dict[str, object]]) -> str:
     """Derive a version hint from DIE's compiler/linker version strings."""
     det_values = _iter_det_values(dets)
@@ -170,7 +201,7 @@ def diec_version_hint(dets: list[dict[str, object]]) -> str:
             return f"Borland C/C++ {ver}"
         if "GNU C" in name or "MinGW" in name:
             if ver:
-                return f"GCC {ver}".strip()
+                return f"GCC {_gcc_version(ver)}".strip()
             return "MinGW GCC" if "MinGW" in name else "GNU C"
     # No compiler record — fall back to the linker version, which still pins
     # the MSVC era.
@@ -206,13 +237,14 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         return info
 
     info = ToolchainInfo(detected_by="die")
+    gcc_version = ""
     for v in _iter_det_values(dets):
         vtype = str(v.get("type") or "")
         name = str(v.get("name") or "")
         string = str(v.get("string") or "")
         # Detect It Easy 4.0 spells the type in lowercase ("compiler", "linker").
         if vtype == "compiler":
-            info.add(f"DIE: compiler {string or name}")
+            info.add(f"Detect It Easy: compiler {_record_text(string) or name}")
             low = name.lower()
             if "visual c/c++" in low or "visual c++" in low:
                 info.family = "msvc"
@@ -223,9 +255,11 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
             elif "borland c" in low or "turbo c" in low:
                 info.family = "borlandc"
             elif "gnu" in low or "mingw" in low or "gcc" in low:
-                info.family = "mingw"
+                # MinGW is GCC for Windows; any other format came from a GCC for its own system.
+                info.family = "mingw" if _is_pe(path) else "gcc"
+                gcc_version = _gcc_version(str(v.get("version") or ""))
         elif vtype == "linker":
-            info.add(f"DIE: linker {string or name}")
+            info.add(f"Detect It Easy: linker {_record_text(string) or name}")
             low = name.lower()
             if info.family == "unknown" and "turbo linker" in low and "delphi" in low:
                 info.family = "delphi"
@@ -236,10 +270,12 @@ def detect_with_die(path: Path, diec: Path | None = None) -> ToolchainInfo | Non
         info.confidence = "high"
         hint_fn = resolve_pkg_hook(diec_version_hint, _ORIG_DIEC_VERSION_HINT, "diec_version_hint")
         info.version_hint = hint_fn(dets)
+        if info.family in ("gcc", "mingw") and gcc_version:
+            info.version_hint = f"GCC {gcc_version}"
     else:
         # DIE found no compiler/linker signature (e.g. MinGW GCC PE builds):
         # report the scan; lower backends decide the family.
-        info.add("DIE: no compiler/linker signature (scanned)")
+        info.add("Detect It Easy: no compiler or linker signature")
         info.family = "unknown"
         info.confidence = "low"
     return info

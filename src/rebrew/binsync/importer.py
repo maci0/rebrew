@@ -81,6 +81,8 @@ lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.utils import (
     atomic_write_text,
     c_comment_safe,
+    counted,
+    counted_kinds,
     file_bytes_equal,
     fold_ident,
     is_safe_c_ident,
@@ -88,10 +90,24 @@ lazy from rebrew.utils import (
     resolved_path,
     strip_body,
     try_parse_int,
+    untrusted_ident,
 )
 lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
+
+#: Result counts of one import, in the order a report names them.
+_IMPORTED = (
+    "applied_names",
+    "applied_prototypes",
+    "applied_globals",
+    "applied_structs",
+    "applied_enums",
+    "applied_typedefs",
+    "applied_locals",
+    "applied_comments",
+    "applied_notes",
+)
 
 #: Collaborator-written prototypes are one declarator line: a body, statement
 #: end, comment, preprocessor, or control character is refused before splicing
@@ -909,7 +925,7 @@ def import_state(
             proposed.append(dict(proto_row))
             if not json_output:
                 # Preview output belongs only to the dry-run path.
-                console.print(f"  Would update prototype 0x{va:08x} (dry-run)")
+                console.print(f"  Dry run: would update prototype 0x{va:08x}")
             applied_protos += 1
         elif proto_differs:
             if not json_output:
@@ -2108,22 +2124,24 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
     if dry_run:
         if proposed or conflict_details:
             console.print(
-                f"[dim]Would apply {len(proposed)} change(s), {len(conflict_details)} conflict(s)[/dim]"
+                f"Dry run: would apply {counted(len(proposed), 'change')}, "
+                f"{counted(len(conflict_details), 'conflict')}"
             )
             # Collaborator-written names: printed literally, like skipped_details.
             for p in proposed[:20]:
                 console.print(
-                    f"  would update {p.get('va')} {p.get('field')}: {p.get('local')!r} -> {p.get('binsync')!r}",
+                    f"  {p.get('va')} {p.get('field')}: {p.get('local') or 'none'} → {p.get('binsync') or 'none'}",
                     markup=False,
                 )
             if len(proposed) > 20:
-                console.print(f"  ... and {len(proposed) - 20} more")
+                console.print(f"  … and {len(proposed) - 20} more")
             for c in conflict_details[:10]:
                 console.print(
-                    f"  CONFLICT {c['va']}: {c['local']!r} vs {c['binsync']!r}", markup=False
+                    f"  conflict {c['va']}: {c['local'] or 'none'} here, {c['binsync'] or 'none'} in BinSync",
+                    markup=False,
                 )
         else:
-            console.print("[green]No changes to import (already in sync or all generic).[/green]")
+            console.print("Dry run: nothing to import. The names are the same or generated.")
         if conflicts and not accept_binsync and not accept_local:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
@@ -2131,37 +2149,33 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
     # Non-dry-run, non-json summary
     if has_applied:
         console.print(
-            f"[green]Imported[/green] {counts['applied_names']} name(s), "
-            f"{counts['applied_prototypes']} prototype(s), "
-            f"{counts['applied_globals']} global(s), {counts['applied_structs']} struct(s), "
-            f"{counts['applied_enums']} enum(s), {counts['applied_typedefs']} typedef(s), "
-            f"{counts['applied_locals']} locals, {counts['applied_comments']} comment(s), "
-            f"{counts['applied_notes']} note(s) from [cyan]{state_dir}[/cyan]"
+            f"Imported {counted_kinds((counts[key], key.removeprefix('applied_').removesuffix('s')) for key in _IMPORTED)} "
+            f"from {untrusted_ident(str(state_dir))}"
         )
     skipped_details = result_rows(result, "skipped_details")
     for item in skipped_details[:10]:
         where = item.get("va") or item.get("type") or "?"
         console.print(
-            f"[yellow]skipped[/yellow] {where} {item.get('field', '')}: {item.get('reason', '')}",
+            f"  skipped {where} {item.get('field', '')}: {item.get('reason', '')}",
             markup=False,
         )
     if len(skipped_details) > 10:
-        console.print(f"  ... and {len(skipped_details) - 10} more; see --json skipped_details")
+        console.print(f"  … and {len(skipped_details) - 10} more; see --json skipped_details")
     if conflicts:
         if accept_binsync or accept_local:
             mode = "accept-binsync" if accept_binsync else "accept-local"
-            console.print(f"[dim]{conflicts} conflict(s) resolved via --{mode}[/dim]")
+            console.print(f"[dim]{counted(conflicts, 'conflict')} resolved via --{mode}[/dim]")
         else:
             console.print(
-                f"[yellow]{conflicts} conflict(s)[/yellow] — re-run with "
-                "[cyan]--accept-binsync[/cyan] or [cyan]--accept-local[/cyan] to resolve"
+                f"[yellow]{counted(conflicts, 'conflict')}[/yellow]; re-run with "
+                "--accept-binsync or --accept-local to resolve"
             )
             raise typer.Exit(code=EXIT_MISMATCH)
     if not has_applied and not conflicts:
         if isinstance(health, dict) and any(health.get("pending", {}).values()):
-            console.print("No changes imported; pending sync decisions remain.")
+            console.print("Nothing imported. The pending changes are the project's own.")
         else:
-            console.print("[green]Already in sync — nothing to import.[/green]")
+            console.print("Nothing to import: the project and the BinSync state agree.")
 
 
 def main_entry() -> None:

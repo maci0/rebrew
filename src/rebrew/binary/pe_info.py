@@ -59,7 +59,8 @@ lazy from rebrew.formats.pe_symbols import (
 lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_ident, va_hex
+lazy from rebrew.present import field_label, field_list
+lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex, when
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -189,10 +190,10 @@ _STRUCTURED_KEYS = frozenset(
 #: thousands). The terminal truncates with an omitted count; ``--json`` keeps all.
 _MAX_TABLE_ROWS = 64
 
-#: Non-PE note, parameterized by format name and what it lacks (ELF has sections).
+#: Note of a file that is no PE: the PE fields its payload leaves out.
 _PE_ONLY_NOTE = (
-    "PE-only metadata ({missing}security flags, Authenticode, debug, "
-    "Rich header) is unavailable for {fmt} binaries"
+    "This is {fmt} file. Only PE files have security flags, an Authenticode "
+    "signature, a debug directory and a Rich header."
 )
 
 #: ELF ``sh_flags`` bits the section map reads.
@@ -669,7 +670,7 @@ def _pe_type(header: Any) -> str | None:
 
 
 def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
-    """ELF identity block, its mapped sections, and the note on what is PE-only."""
+    """ELF identity block, its mapped sections, and the note on what only a PE has."""
     header = getattr(elf, "header", None)
     entry_point = _to_int(getattr(elf, "entrypoint", 0)) or 0
     image_base = _to_int(getattr(elf, "imagebase", 0)) or 0
@@ -682,7 +683,7 @@ def _elf_payload(elf: Any, size: int, arch: str) -> dict[str, object]:
         "entry_bytes": _entry_bytes(elf, entry_point),
         "size": size,
         "sections": _elf_sections(elf, image_base),
-        "note": _PE_ONLY_NOTE.format(missing="", fmt="elf"),
+        "note": _PE_ONLY_NOTE.format(fmt="an ELF"),
     }
 
 
@@ -734,7 +735,7 @@ def _macho_payload(macho: Any, size: int, arch: str) -> dict[str, object]:
         "entry_point": entry_point,
         "entry_bytes": _entry_bytes(binary, entry_point),
         "size": size,
-        "note": _PE_ONLY_NOTE.format(missing="sections, ", fmt="macho"),
+        "note": _PE_ONLY_NOTE.format(fmt="a Mach-O") + " Its sections are not listed.",
     }
 
 
@@ -1143,17 +1144,23 @@ def _counts(pe: Any) -> dict[str, int]:
 
 def _print_human(info: dict[str, object], binary: Path) -> None:
     """Render the payload as Rich tables on stderr."""
-    identity = TerminalTable(
-        title=f"PE info: {untrusted_ident(binary.name)}", expand=False, pad_edge=False
-    )
-    identity.add_column("Field", style="bold")
-    identity.add_column("Value", overflow="fold")
+    fields: list[tuple[str, str]] = []
     for key, value in info.items():
-        if key in _STRUCTURED_KEYS:
+        if key in _STRUCTURED_KEYS or value is None or key == "timestamp_iso":
             continue
-        rendered = va_hex(value) if key in ("image_base", "entry_point") else str(value)
-        identity.add_row(key, untrusted_ident(rendered))
-    console.print(identity)
+        if key in ("image_base", "entry_point"):
+            rendered = va_hex(value)
+        elif key == "size" and isinstance(value, int):
+            rendered = byte_size(value)
+        elif key == "timestamp" and isinstance(stamp := info.get("timestamp_iso"), str):
+            rendered = f"{when(stamp)} ({value})"
+        elif isinstance(value, bool):
+            rendered = "yes" if value else "no"
+        else:
+            rendered = str(value)
+        fields.append((field_label(key), untrusted_ident(rendered)))
+    console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
+    console.print(field_list(fields))
 
     note = info.get("note")
     if isinstance(note, str):
@@ -1161,14 +1168,15 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
 
     sections = info.get("sections")
     if isinstance(sections, list) and sections:
+        console.print()
         table = TerminalTable(title="Sections")
         table.add_column("Name")
-        table.add_column("VA", justify="right")
-        table.add_column("VSize", justify="right")
-        table.add_column("RawSize", justify="right")
-        table.add_column("RawOff", justify="right")
+        table.add_column("RVA")
+        table.add_column("Size", justify="right")
+        table.add_column("Raw size", justify="right")
+        table.add_column("File offset")
         table.add_column("Entropy", justify="right")
-        table.add_column("Prot")
+        table.add_column("Access")
         table.add_column("Characteristics", overflow="fold")
         for section in sections:
             if not isinstance(section, dict):
@@ -1177,14 +1185,14 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             table.add_row(
                 untrusted_ident(section.get("name", "")),
                 va_hex(section.get("virtual_address")),
-                str(section.get("virtual_size")),
-                str(section.get("raw_size")),
+                byte_size(section.get("virtual_size")),
+                byte_size(section.get("raw_size")),
                 va_hex(section.get("raw_offset")),
                 # Floor like _section_entropy: ``:.4f`` nearest reads
                 # 7.99997 (one ulp short of uniform) as a perfect 8.0000,
                 # and a non-finite hand-built row would print verbatim.
                 f"{floor_places(entropy, 4):.4f}"
-                if isinstance(entropy, float) and math.isfinite(entropy)
+                if section.get("raw_size") and isinstance(entropy, float) and math.isfinite(entropy)
                 else "-",
                 _protection_text(section),
                 ", ".join(_names_text(section.get("characteristics"))) or "-",
@@ -1201,24 +1209,16 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 rendered_flag = (
                     f"0x{int(value):04x}" if isinstance(value, int) else untrusted_ident(value)
                 )
-                table.add_row(untrusted_ident(key), rendered_flag)
+                table.add_row(untrusted_ident(field_label(key)), rendered_flag)
             else:
                 table.add_row(
-                    untrusted_ident(key),
-                    "[green]yes[/green]" if value else "[dim]no[/dim]",
+                    untrusted_ident(field_label(key)),
+                    "yes" if value else "[dim]no[/dim]",
                 )
         console.print(table)
-        summary = info.get("flags_summary")
-        if isinstance(summary, list):
-            console.print(
-                f"flags_summary: {untrusted_ident(', '.join(str(item) for item in summary) or '(none)')}"
-            )
 
     checklist = info.get("security")
     if isinstance(checklist, dict):
-        score = info.get("security_score")
-        if isinstance(score, dict):
-            console.print(f"security score: {score.get('enabled')}/{score.get('total')}")
         table = TerminalTable(title="Security checklist")
         table.add_column("Item", style="bold")
         table.add_column("State")
@@ -1227,20 +1227,27 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             if not isinstance(item, dict):
                 continue
             enabled = item.get("enabled")
-            state = "[green]yes[/green]" if enabled else "[dim]no[/dim]"
+            state = "yes" if enabled else "[dim]no[/dim]"
             if enabled is None:
                 state = "[yellow]unknown[/yellow]"
             name = item.get("flag_name")
             raw = item.get("flag")
             raw_text = f"0x{raw:04x}" if isinstance(raw, int) and not isinstance(raw, bool) else "-"
-            table.add_row(untrusted_ident(key), state, f"{untrusted_ident(name or '-')} {raw_text}")
+            table.add_row(
+                untrusted_ident(field_label(key)),
+                state,
+                f"{untrusted_ident(name or '-')} {raw_text}",
+            )
         console.print(table)
+        score = info.get("security_score")
+        if isinstance(score, dict):
+            console.print(f"{score.get('enabled')} of {score.get('total')} are on")
 
     exports = info.get("exports")
     if isinstance(exports, list) and exports:
         table = TerminalTable(title="Exports")
         table.add_column("Name", overflow="fold")
-        table.add_column("VA", justify="right")
+        table.add_column("VA")
         table.add_column("Ordinal", justify="right")
         table.add_column("Forwarder", overflow="fold")
         for entry in exports:
@@ -1279,7 +1286,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         table.add_column("DLL", overflow="fold")
         table.add_column("Name", overflow="fold")
         table.add_column("Ordinal", justify="right")
-        table.add_column("IAT VA", justify="right")
+        table.add_column("IAT VA")
         for entry in delay[:_MAX_TABLE_ROWS]:
             if not isinstance(entry, dict):
                 continue
@@ -1312,7 +1319,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         entries = rich.get("entries")
         if isinstance(entries, list):
             table = TerminalTable(title="Rich header")
-            table.add_column("Id", justify="right")
+            table.add_column("ID", justify="right")
             table.add_column("Build", justify="right")
             table.add_column("Count", justify="right")
             for entry in entries:
@@ -1345,7 +1352,7 @@ def _print_va_table(info: dict[str, object], key: str, title: str) -> None:
         return
     table = TerminalTable(title=title)
     table.add_column("#", justify="right")
-    table.add_column("VA", justify="right")
+    table.add_column("VA")
     for index, value in enumerate(values[:_MAX_TABLE_ROWS]):
         table.add_row(str(index), va_hex(value) if value is not None else "-")
     console.print(table)
@@ -1385,7 +1392,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pe  # Dump the project's target binary\n\n"
         "  rebrew binary pe game.exe  # Dump a specific binary\n\n"
-        "  rebrew binary pe game.exe --json  # Machine-readable payload\n\n"
+        "  rebrew binary pe game.exe --json\n\n"
         "[dim]Also reports identity for ELF, Mach-O, NE and DOS MZ inputs.[/dim]"
     ),
 )

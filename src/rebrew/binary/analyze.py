@@ -21,43 +21,43 @@ from __future__ import annotations
 import logging
 lazy import heapq
 lazy import math
+lazy import re
 lazy import struct
 lazy from collections import Counter
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
 
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
-lazy from rebrew.binary.analysis import SCAN_FAILED
+lazy from rebrew.binary.analysis import SCAN_FAILED, STRING_KIND_NAMES
 lazy from rebrew.cache_scope import PERSISTENT_CACHES
 lazy from rebrew.config import load_config
 lazy from rebrew.fact_cache import command_facts, image_key
 lazy from rebrew.formats.binary_loader import is_ne
 lazy from rebrew.utils import (
     TerminalTable,
+    byte_size,
     clamped_nonneg_int,
+    counted,
     floor_places,
     truncate_text,
     try_parse_int,
+    visible_line,
 )
 
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(
-    help="One-shot intelligence dossier for a target binary.",
+    help="Print a binary's sections, compiler, strings, imports, coverage and library functions.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary analyze  # Analyze the project target\n\n"
         "  rebrew binary analyze other.exe  # Analyze a specific binary\n\n"
-        "  rebrew binary analyze --json  # Machine-readable dossier\n\n"
-        "[bold]Sections:[/bold]\n\n"
-        "  Binary layout (format/sections) · toolchain detection\n"
-        "  Strings + references · imports + IAT stubs · reference profile\n"
-        "  Reversed-function coverage · dispatch tables · FLIRT (when sigs exist)\n\n"
-        "[dim]Best-effort: a missing PDB, diec, or flirt_sigs/ only skips that section.[/dim]"
+        "  rebrew binary analyze --json\n\n"
+        "Without a PDB, diec or flirt_sigs/ the part that needs it is left out."
     ),
 )
 
@@ -298,22 +298,25 @@ def _collect_functions(cfg: Any) -> dict[str, Any] | None:
     if ghidra_funcs:
         total = len(ghidra_funcs)
         total_bytes = sum(getattr(f, "size", 0) or 0 for f in ghidra_funcs)
-        # Count only bindings present in the Ghidra inventory, as status does.
-        # An omitted address may still correspond to a real function.
+        # A share counts only bindings present in the Ghidra inventory; the others
+        # are counted beside it, since the reports list them as functions too.
         covered = len(existing.keys() & {f.va for f in ghidra_funcs})
+        unlisted = len(existing) - covered
     else:
         # The discovery inventory supplies the totals when Ghidra is unavailable.
         total, total_bytes = _function_list_stats(cfg)
         covered = len(existing)
+        unlisted = 0
     return {
         "total": total,
         "covered": covered,
+        "unlisted": unlisted,
         "total_bytes": total_bytes,
     }
 
 
 def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
-    """NEAR_MATCHING functions with their blocker guidance.
+    """The target's NEAR_MATCHING functions with their blocker guidance.
 
     The blocker text (written by ``rebrew diagnose near --fix-blocker`` / ``diff
     --fix-blocker``) carries the dominant verdict + the GA mutation
@@ -322,10 +325,16 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
     metadata_dir = getattr(cfg, "metadata_dir", None)
     if metadata_dir is None:
         return None
+    from rebrew.config.schema import target_module
     from rebrew.metadata.functions import canonical_status, load_metadata
+    from rebrew.utils import preset_module_key
 
+    # The targets of a project share one metadata file.
+    wanted = preset_module_key(target_module(cfg))
     items: list[dict[str, Any]] = []
-    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
+    for (module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
+        if wanted and preset_module_key(module) != wanted:
+            continue
         # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
         # in the NEAR_MATCHING dossier section.
         if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":
@@ -445,10 +454,15 @@ def _collect_flirt(
 def _collect_library(
     cfg: Any, *, include_unknown_architecture: bool = False
 ) -> list[dict[str, Any]]:
-    """Library-glue view: which VAs are library functions (identify-library)."""
+    """Library-glue view: which VAs are library functions (identify-library).
+
+    It reads the signature files :func:`_collect_flirt` read, which named those it left out.
+    """
     from rebrew.library.identify import collect_candidates
 
-    candidates = collect_candidates(cfg, include_unknown_architecture=include_unknown_architecture)
+    candidates = collect_candidates(
+        cfg, include_unknown_architecture=include_unknown_architecture, quiet=True
+    )
     return [candidate.as_dict() for candidate in candidates]
 
 
@@ -695,177 +709,349 @@ def build_dossier(
 # Per-function drill (--function) and Markdown report (--output)
 # ---------------------------------------------------------------------------
 
-#: Sections of the per-function dossier, as ``(markdown label, key)``.
-#: The terminal and Markdown renderers walk the same list.
-_DRILL_SECTIONS: tuple[tuple[str, str], ...] = (
-    ("Callers", "callers"),
-    ("Callees", "callees"),
-    ("Strings", "strings"),
-    ("Globals", "globals"),
-    ("Imports", "imports"),
+#: Sections of the per-function dossier: label, key, then the columns as
+#: ``(head, field)``. The terminal and Markdown renderers walk the same list.
+_DRILL_SECTIONS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+    ("Callers", "callers", (("Call site", "from_va"), ("Name", "name"))),
+    ("Callees", "callees", (("Address", "to_va"), ("Name", "name"), ("Kind", "kind"))),
+    ("Strings", "strings", (("Address", "va"), ("Text", "text"))),
+    ("Globals", "globals", (("Address", "va"), ("Kind", "kind"))),
+    ("Imports", "imports", (("IAT slot", "slot"), ("Name", "name"))),
 )
+
+#: Fields of a drill row that hold an address.
+_DRILL_ADDRESSES = frozenset({"from_va", "to_va", "va", "slot"})
+
+
+def _drill_cells(row: dict[str, Any], columns: tuple[tuple[str, str], ...]) -> list[str]:
+    """One drill row as text, addresses in hex."""
+    return [
+        f"0x{row[field]:08x}" if field in _DRILL_ADDRESSES else str(row[field] or "")
+        for _head, field in columns
+    ]
 
 
 def _render_function_terminal(fn: dict[str, Any]) -> None:
     """Render the --function drill as rich terminal output."""
     console.print(
-        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} ([cyan]0x{fn['va']:08x}[/cyan], "
+        f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} (0x{fn['va']:08x}, "
         f"{fn['size'] or '?'} bytes, {untrusted_ident(fn['status'] or 'no status')})"
     )
     if fn.get("cflags"):
         console.print(f"  [dim]cflags: {untrusted_ident(fn['cflags'])}[/dim]")
     if fn.get("blocker"):
-        console.print(f"  [yellow]blocker: {untrusted_ident(fn['blocker'])}[/yellow]")
+        console.print(f"  [yellow]blocker:[/yellow] {untrusted_ident(fn['blocker'])}")
     if fn.get("note"):
         console.print(f"  [dim]note: {untrusted_ident(fn['note'])}[/dim]")
 
-    for label, key in _DRILL_SECTIONS:
+    unread = {u["section"] for u in fn.get("unread") or []}
+    for label, key, columns in _DRILL_SECTIONS:
         rows = fn.get(key) or []
         console.print(f"[bold]{label}:[/bold]")
         if not rows:
-            console.print("  [dim]none[/dim]")
+            missing = "not read (its scan failed)" if key in unread else "none"
+            console.print(f"  [dim]{missing}[/dim]")
         for r in rows[:12]:
-            console.print(f"  {untrusted_ident(r)}")
+            console.print("  " + "  ".join(map(untrusted_ident, _drill_cells(r, columns))).rstrip())
         if len(rows) > 12:
             console.print(f"  [dim]... and {len(rows) - 12} more[/dim]")
 
 
-def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
-    """Render the full dossier as a Markdown report (for --output)."""
+def _md_text(value: object) -> str:
+    """*value* as one line of Markdown prose: no HTML, link or emphasis starts in it."""
+    return re.sub(r"[<*|]|(?<=\])\(", lambda m: "\\" + m[0], visible_line(value))
+
+
+def _md_code(value: object) -> str:
+    """*value* as a code span that a table cell can hold, or "" for no text."""
+    text = visible_line(value)
+    if not text:
+        return ""
+    # GitHub reads an escaped pipe in a cell before it reads the code span.
+    text = text.replace("|", "\\|")
+    fence = "`" * (max(map(len, re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text[0] in "` " or text[-1] in "` " else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _md_table(
+    heads: Sequence[str], rows: Sequence[Sequence[str]], *, intro: str = "", once: str = ""
+) -> list[str]:
+    """*intro* and a table, a head that starts with ``>`` right-aligned.
+
+    A column named in *once* that would repeat one value in every row is said
+    after *intro* instead. Cells are padded, so the source reads as a table too.
+    """
+    said = [intro] if intro else []
+    keep = list(range(len(heads)))
+    for index, head in enumerate(heads):
+        values = {row[index] for row in rows}
+        if head.lstrip(">") in once.split(", ") and len(rows) > 1 and len(values) == 1:
+            keep.remove(index)
+            if value := values.pop():
+                said.append(f"{head.lstrip('>')}: {value}.")
+    right = [heads[i].startswith(">") for i in keep]
+    lines = [[heads[i].lstrip(">") for i in keep], *([row[i] for i in keep] for row in rows)]
+    # One long cell must not pad every other row.
+    widths = [min(40, max(3, *map(len, column))) for column in zip(*lines, strict=True)]
+    drawn = [
+        "| "
+        + " | ".join(
+            cell.rjust(width) if side else cell.ljust(width)
+            for cell, width, side in zip(cells, widths, right, strict=True)
+        )
+        + " |"
+        for cells in lines
+    ]
+    # A head without a colon is centered on GitHub, above cells that are not.
+    rule = "|".join(
+        ("-" if side else ":") + "-" * width + (":" if side else "-")
+        for width, side in zip(widths, right, strict=True)
+    )
+    return [*([" ".join(said), ""] if said else []), drawn[0], f"|{rule}|", *drawn[1:]]
+
+
+def _md_function(fn: dict[str, Any]) -> list[str]:
+    """The --function drill as the last section of the Markdown report."""
+    out = ["", f"## Function {_md_code(fn['name'])}", "", f"- Address: `0x{fn['va']:08x}`"]
+    if fn["size"]:
+        out.append(f"- Size: {counted(fn['size'], 'byte')}")
+    out.append(f"- Status: {_md_text(fn['status'] or 'none recorded')}")
+    if fn.get("cflags"):
+        out.append(f"- CFLAGS: {_md_code(fn['cflags'])}")
+    out += [
+        f"- {label}: {_md_text(fn[key])}"
+        for label, key in (("Blocker", "blocker"), ("Note", "note"))
+        if fn.get(key)
+    ]
+    unread = [u["section"] for u in fn.get("unread") or []]
+    empty: list[str] = []
+    for label, key, columns in _DRILL_SECTIONS:
+        rows = fn.get(key) or []
+        if not rows:
+            empty += [key] if key not in unread else []
+            continue
+        cells = [[_md_code(cell) for cell in _drill_cells(row, columns)] for row in rows]
+        out += ["", f"### {label}", "", *_md_table([head for head, _field in columns], cells)]
+    if empty:
+        out += ["", f"This function has no {' and no '.join(empty)}."]
+    if unread:
+        out += ["", f"Not read, the scan failed: {', '.join(unread)}."]
+    return out
+
+
+def _render_markdown(
+    dossier: dict[str, Any], fn: dict[str, Any] | None, *, root: Path | None = None
+) -> str:
+    """Render the full dossier as a Markdown report (for --output).
+
+    The binary is named by its path from *root*, or by its file name: the report
+    leaves the machine that wrote it.
+    """
     meta = dossier["meta"]
-    out: list[str] = [
-        f"# Rebrew Analysis — `{dossier['binary']}`",
-        "",
-        f"- Format: `{meta['format']}`, image base `0x{meta['image_base']:x}`",
-        f"- .text: `0x{meta['text_va']:x}` ({meta['text_size']} bytes)",
+    binary = Path(dossier["binary"])
+    out: list[str] = [f"# {_md_text(binary.name)}", ""]
+    if root is not None and binary.is_relative_to(root):
+        out.append(f"- File: {_md_code(binary.relative_to(root).as_posix())}")
+    out += [
+        f"- Format: {_md_text(meta['format']).upper()}, image base `0x{meta['image_base']:08x}`",
+        f"- Code: {counted(meta['text_size'], 'byte')} at `0x{meta['text_va']:08x}`",
         "",
         "## Sections",
         "",
-        "| Name | VA | Size | Raw size | File offset |",
-        "|---|---|---|---|---|",
+        *_md_table(
+            ("Name", "Address", ">Bytes", ">Bytes in file", ">File offset"),
+            [
+                (
+                    _md_code(sec["name"]),
+                    f"`{sec['va']}`",
+                    f"{sec['size']:,}",
+                    f"{sec['raw_size']:,}",
+                    f"`0x{sec['file_offset']:x}`",
+                )
+                for sec in meta["sections"]
+            ],
+        ),
     ]
-    for sec in meta["sections"]:
-        out.append(
-            f"| {sec['name']} | {sec['va']} | {sec['size']} | "
-            f"{sec['raw_size']} | {sec['file_offset']} |"
-        )
 
+    unread = sorted(u["section"] for u in dossier["unread"])
     tc = dossier["toolchain"]
-    out += ["", "## Toolchain"]
-    if tc and tc["family"] != "unknown":
-        from rebrew.toolchain_detect import backend_display_name
+    if "toolchain" not in unread:
+        out += ["", "## Toolchain", ""]
+        if tc and tc["family"] != "unknown":
+            from rebrew.toolchain_detect import backend_display_name, compiler_name
 
-        out.append(
-            f"- Family: `{tc['family']}` ({tc['version_hint'] or 'unknown version'}, {tc['confidence']} confidence)"
-        )
-        if tc["flags"]:
-            out.append(f"- Flags: `{' '.join(tc['flags'])}`")
-        if tc.get("opt_level"):
-            out.append(f"- Optimization: `{tc['opt_level']}` (codegen fingerprint)")
-        out.append(
-            f"- Detected by: `{backend_display_name(tc.get('detected_by') or 'heuristics')}`"
-        )
-        for e in tc["evidence"]:
-            out.append(f"  - {e}")
-    else:
-        out.append("- Not identified")
+            compiler = compiler_name(tc["family"], tc["version_hint"])
+            out.append(f"- Compiler: {_md_text(compiler)} ({tc['confidence']} confidence)")
+            if tc["flags"]:
+                out.append(f"- Flags: {_md_code(' '.join(tc['flags']))}")
+            if tc.get("opt_level"):
+                out.append(f"- Optimization, from the generated code: {_md_code(tc['opt_level'])}")
+            detector = backend_display_name(tc.get("detected_by") or "heuristics")
+            out.append(f"- Detected by: {_md_text(detector)}")
+            if tc["evidence"]:
+                out += ["- Evidence:", *(f"  - {_md_text(e)}" for e in tc["evidence"])]
+        else:
+            out.append("Not identified.")
 
-    unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
-    out += ["", "## Strings", "", f"{strings['count']} found." if strings else "Not read.", ""]
-    if strings and strings["top"]:
-        out += ["| VA | Size | Kind | Refs | Text |", "|---|---|---|---|---|"]
-        for s in strings["top"]:
-            out.append(f"| {s['va']} | {s['size']} | {s['kind']} | {s['refs']} | `{s['text']}` |")
+    if strings:
+        top = strings["top"]
+        intro = counted(strings["count"], "string") + "."
+        if 0 < len(top) < strings["count"]:
+            intro += f" The table has the {len(top):,} with the most references."
+        rows = [
+            (
+                f"`{s['va']}`",
+                f"{s['size']:,}",
+                STRING_KIND_NAMES.get(s["kind"], s["kind"]),
+                f"{s['refs']:,}",
+                _md_code(s["text"]),
+            )
+            for s in top
+        ]
+        heads = ("Address", ">Bytes", "Encoding", ">References", "Text")
+        out += ["", "## Strings", ""]
+        out += _md_table(heads, rows, intro=intro, once="Encoding") if rows else [intro]
 
     imports = dossier["imports"]
-    out += ["", "## Imports", "", f"{imports['count']} APIs." if imports else "Not read."]
-    if imports and imports["dlls"]:
-        out += ["", "| DLL | Count |", "|---|---|"]
-        for d in imports["dlls"]:
-            out.append(f"| {d['dll']} | {d['count']} |")
+    if imports:
+        dlls = imports["dlls"]
+        library = "DLL" if meta["format"] in ("pe", "ne") else "Library"
+        out += ["", "## Imports", ""]
+        if meta["format"] == "ne":
+            # An NE module table names modules; its functions are not counted.
+            out += [
+                counted(len(dlls), "module") + ".",
+                *([""] if dlls else []),
+                *(f"- {_md_code(d['dll'])}" for d in dlls),
+            ]
+        else:
+            stubs = imports.get("iat_stubs", 0)
+            out.append(
+                counted(imports["count"], "function")
+                + (f" and {counted(stubs, 'import stub')}" if stubs else "")
+                + "."
+            )
+            if dlls:
+                out += [
+                    "",
+                    *_md_table(
+                        (library, ">Functions"),
+                        [(_md_code(d["dll"]), f"{d['count']:,}") for d in dlls],
+                    ),
+                ]
 
     refs = dossier["references"]
-    out += ["", "## References", "", f"{refs['total']} total." if refs else "Not read."]
-    if refs and refs["by_kind"]:
-        out.append("")
-        for kind, count in refs["by_kind"].items():
-            out.append(f"- {kind}: {count}")
+    if refs:
+        out += ["", "## References", "", f"{counted(refs['total'], 'reference')} from code."]
+        if refs["by_kind"]:
+            out += [
+                "",
+                *_md_table(
+                    ("Kind", ">Count"),
+                    [(_md_code(kind), f"{count:,}") for kind, count in refs["by_kind"].items()],
+                ),
+            ]
 
     funcs = dossier["functions"]
-    if funcs:
-        out += [
-            "",
-            "## Reversed functions",
-            "",
-            f"{funcs['covered']}/{funcs['total']} covered ({funcs['total_bytes']} bytes).",
-        ]
+    if funcs and (funcs["covered"] or funcs["total"]):
+        out += ["", "## Functions", ""]
+        if funcs["total"]:
+            unlisted = funcs.get("unlisted", 0)
+            size = counted(funcs["total_bytes"], "byte")
+            out += [
+                f"- Function list: {counted(funcs['total'], 'function')}, {size}",
+                f"- With source: {funcs['covered']:,} of {funcs['total']:,}"
+                + (f", and {counted(unlisted, 'function')} outside the list" if unlisted else ""),
+            ]
+        else:
+            out.append(f"- With source: {funcs['covered']:,}. The project has no function list.")
 
     near_match = dossier.get("near_match") or []
     if near_match:
-        out += ["", "## NEAR_MATCHING", ""]
-        for nm in near_match:
-            blocker = nm["blocker"] or "(no blocker documented)"
-            out.append(f"- `{nm['va']}` — {truncate_text(blocker, 100)}")
+        rows = [(f"`{nm['va']}`", _md_text(nm["blocker"] or "")) for nm in near_match]
+        out += ["", "## NEAR_MATCHING", "", f"{counted(len(rows), 'function')}.", ""]
+        if any(blocker for _va, blocker in rows):
+            out += _md_table(("Address", "Blocker"), rows)
+        else:
+            out.append(", ".join(va for va, _blocker in rows))
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
-        out += ["", "## Dispatch tables", ""]
-        for t in dispatch:
-            out.append(
-                f"- `{t['va']}` ({t['section']}) — {t['entries']} entries, {t['resolved']} resolved"
-            )
-
-    library = dossier.get("library") or []
-    if library:
-        out += ["", "## Library functions", ""]
-        for lib in library:
-            out.append(
-                f"- `{lib['va']}` — {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
-                f"conf {floor_places(lib['confidence'], 2):.2f})"
-            )
-
-    flirt_result = dossier["flirt"]
-    out += ["", "## FLIRT"]
-    if flirt_result is not None:
-        out.append(
-            f"{len(flirt_result['matches'])} library function(s) from {flirt_result['signature_count']} signatures."
-        )
-        if flirt_result["skipped_zero_fill"]:
-            out.append(f"{flirt_result['skipped_zero_fill']} match(es) on zero fill skipped.")
-        if flirt_result["skipped_same_name_overlap"]:
-            out.append(
-                f"{flirt_result['skipped_same_name_overlap']} match(es) of a name "
-                "matched just before skipped."
-            )
-        for m in flirt_result["matches"][:50]:
-            out.append(f"- `{m['va']}` — {_match_label(m)} ({m['size']}B)")
-    elif "flirt" not in unread:
-        out.append("Skipped (no `flirt_sigs/` in project).")
-
-    if unread:
-        out += ["", "## Not read", "", *(f"- `{name}`: its scan failed" for name in sorted(unread))]
-
-    if fn is not None:
         out += [
             "",
-            "## Function drill",
+            "## Dispatch tables",
             "",
-            f"### `{fn['name']}` — `0x{fn['va']:08x}` ({fn['size'] or '?'}B, {fn['status'] or 'no status'})",
+            *_md_table(
+                ("Address", "Section", ">Entries", ">Resolved"),
+                [
+                    (
+                        f"`{t['va']}`",
+                        _md_code(t["section"]),
+                        f"{t['entries']:,}",
+                        f"{t['resolved']:,}",
+                    )
+                    for t in dispatch
+                ],
+            ),
         ]
-        if fn.get("cflags"):
-            out.append(f"- cflags: `{fn['cflags']}`")
-        if fn.get("blocker"):
-            out.append(f"- blocker: {fn['blocker']}")
-        if fn.get("note"):
-            out.append(f"- note: {fn['note']}")
-        for label, key in _DRILL_SECTIONS:
-            rows = fn.get(key) or []
-            out += ["", f"### {label}", ""]
-            if not rows:
-                out.append("_none_")
-            for r in rows[:30]:
-                out.append(f"- {r}")
+
+    library_rows = dossier.get("library") or []
+    if library_rows:
+        out += [
+            "",
+            "## Library functions",
+            "",
+            *_md_table(
+                ("Address", "Name", "Library", "Kind", ">Confidence"),
+                [
+                    (
+                        f"`{lib['va']}`",
+                        _md_code(_match_label(lib)),
+                        _md_text(_library_label(lib)),
+                        lib["kind"],
+                        f"{floor_places(lib['confidence'], 2):.2f}",
+                    )
+                    for lib in library_rows
+                ],
+                intro=f"{counted(len(library_rows), 'function')}.",
+                once="Library, Kind, Confidence",
+            ),
+        ]
+
+    flirt_result = dossier["flirt"]
+    if flirt_result is not None:
+        matches = flirt_result["matches"]
+        intro = (
+            f"{counted(len(matches), 'function')} from "
+            f"{counted(flirt_result['signature_count'], 'signature')}."
+        )
+        if skipped := flirt_result["skipped_zero_fill"]:
+            intro += f" Left out: {counted(skipped, 'match')} on zero fill."
+        if skipped := flirt_result["skipped_same_name_overlap"]:
+            intro += f" Left out: {counted(skipped, 'match')} of a name matched just before."
+        out += ["", "## FLIRT", "", intro]
+        if matches:
+            out += [
+                "",
+                *_md_table(
+                    ("Address", ">Bytes", "Name"),
+                    [
+                        (f"`{m['va']}`", f"{m['size']:,}", _md_code(_match_label(m)))
+                        for m in matches
+                    ],
+                ),
+            ]
+    elif "flirt" not in unread:
+        out += ["", "## FLIRT", "", "Not run: no signature file applies to this binary."]
+
+    if unread:
+        out += ["", "## Not read", "", "The scans of these parts failed:", ""]
+        out += [f"- `{name}`" for name in unread]
+
+    if fn is not None:
+        out += _md_function(fn)
 
     out.append("")
     return "\n".join(out)
@@ -904,7 +1090,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """One-shot intelligence dossier for a target binary."""
+    """Print a binary's sections, compiler, strings, imports, coverage and library functions."""
     from rebrew.cli import error_exit, option_default, require_non_negative
 
     top_strings = require_non_negative(
@@ -988,39 +1174,47 @@ def main(
     if output is not None:
         from rebrew.utils import atomic_write_text
 
-        atomic_write_text(output, _render_markdown(dossier, fn_dossier), encoding="utf-8")
-        console.print(f"[green]Wrote {untrusted_ident(output)}[/green]")
+        atomic_write_text(
+            output,
+            _render_markdown(dossier, fn_dossier, root=getattr(cfg, "root", None)),
+            encoding="utf-8",
+        )
+        console.print(f"Wrote {untrusted_ident(output)}")
         if fn_dossier is not None:
-            console.print(f"[green]Included function drill for 0x{fn_dossier['va']:08x}[/green]")
+            console.print(f"The report has a section on the function at 0x{fn_dossier['va']:08x}")
         return
 
     meta = dossier["meta"]
     console.print(
-        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ([cyan]{meta['format']}[/cyan], "
-        f"image base [cyan]0x{meta['image_base']:x}[/cyan])"
+        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format']}, "
+        f"image base 0x{meta['image_base']:08x})"
     )
 
-    table = TerminalTable(title="Sections", box=None)
+    console.print()
+    table = TerminalTable(title="Sections")
     table.add_column("Name")
-    table.add_column("VA", justify="right")
+    table.add_column("VA")
     table.add_column("Size", justify="right")
     table.add_column("Raw size", justify="right")
-    table.add_column("File offset", justify="right")
+    table.add_column("File offset")
     for sec in meta["sections"]:
         table.add_row(
             untrusted_ident(sec["name"]),
             sec["va"],
-            f"{sec['size']:,}",
-            f"{sec['raw_size']:,}",
-            str(sec["file_offset"]),
+            byte_size(sec["size"]),
+            byte_size(sec["raw_size"]),
+            f"0x{sec['file_offset']:08x}",
         )
     console.print(table)
+    console.print()
 
     tc = dossier["toolchain"]
     if tc and tc["family"] != "unknown":
+        from rebrew.toolchain_detect import compiler_name
+
         console.print(
-            f"[bold]Toolchain:[/bold] {tc['family']} ({tc['version_hint'] or 'unknown version'}, "
-            f"{tc['confidence']} confidence)"
+            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])} "
+            f"({tc['confidence']} confidence)"
             + (f", flags: {' '.join(tc['flags'])}" if tc["flags"] else "")
             + (f", opt: {tc['opt_level']}" if tc.get("opt_level") else "")
         )
@@ -1030,34 +1224,36 @@ def main(
     unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
     if strings:
-        console.print(f"[bold]Strings:[/bold] {strings['count']} found")
+        console.print(f"[bold]Strings:[/bold] {strings['count']:,}")
         for s in strings["top"]:
-            console.print(f"  [dim]{s['va']}[/dim] ({s['refs']} refs): {s['text']!r}")
+            console.print(
+                f"  [dim]{s['va']}[/dim] ({counted(s['refs'], 'reference')}): {s['text']!r}"
+            )
 
     imports = dossier["imports"]
     if imports:
         console.print(
-            f"[bold]Imports:[/bold] {imports['count']} APIs from {len(imports['dlls'])} DLLs"
-            + (f", {imports['iat_stubs']} IAT stubs" if imports["iat_stubs"] else "")
+            f"[bold]Imports:[/bold] {imports['count']:,} from {counted(len(imports['dlls']), 'library')}"
+            + (f", {counted(imports['iat_stubs'], 'import stub')}" if imports["iat_stubs"] else "")
         )
         for d in imports["dlls"]:
             console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
 
     refs = dossier["references"]
     if refs and refs["total"]:
-        kinds = ", ".join(f"{k}={c}" for k, c in refs["by_kind"].items())
-        console.print(f"[bold]References:[/bold] {refs['total']} ({kinds})")
+        kinds = ", ".join(f"{c} {k}" for k, c in refs["by_kind"].items())
+        console.print(f"[bold]References:[/bold] {refs['total']:,} ({kinds})")
 
     funcs = dossier["functions"]
     if funcs:
         console.print(
-            f"[bold]Reversed:[/bold] {funcs['covered']}/{funcs['total']} functions "
-            f"({funcs['total_bytes']:,} bytes in function list)"
+            f"[bold]Reversed:[/bold] {funcs['covered']} of {funcs['total']} functions "
+            f"({byte_size(funcs['total_bytes'])} in the function list)"
         )
 
     near_match = dossier.get("near_match") or []
     if near_match:
-        console.print(f"[bold]NEAR_MATCHING:[/bold] {len(near_match)} function(s)")
+        console.print(f"[bold]NEAR_MATCHING:[/bold] {counted(len(near_match), 'function')}")
         for nm in near_match[:10]:
             console.print(
                 f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70))}"
@@ -1067,7 +1263,7 @@ def main(
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
-        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)} detected")
+        console.print(f"[bold]Dispatch tables:[/bold] {len(dispatch)}")
         for t in dispatch[:10]:
             console.print(
                 f"  [dim]{t['va']}[/dim] ({untrusted_ident(t['section'])}, {t['entries']} entries, "
@@ -1076,17 +1272,17 @@ def main(
 
     library = dossier.get("library") or []
     if library:
-        console.print(f"[bold]Library functions:[/bold] {len(library)} identified")
+        console.print(f"[bold]Library functions:[/bold] {len(library)}")
         for lib in library[:10]:
             console.print(
                 f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
-                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {floor_places(lib['confidence'], 2):.2f})"
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, confidence {floor_places(lib['confidence'], 2):.2f})"
             )
 
     flirt_result = dossier["flirt"]
     if flirt_result is not None:
         console.print(
-            f"[bold]FLIRT:[/bold] {len(flirt_result['matches'])} library function(s) "
+            f"[bold]FLIRT:[/bold] {counted(len(flirt_result['matches']), 'library function')} "
             f"identified from {flirt_result['signature_count']} signatures"
         )
         for match in flirt_result["matches"]:

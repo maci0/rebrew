@@ -214,12 +214,12 @@ def main(
             }
         )
         return
-    console.print(f"[green]build link-stubs:[/] wrote {target}")
+    console.print(f"Wrote {target}")
     if preserved:
-        console.print(f"  kept the calibrated {TAIL_SYMBOL} size {tail:#x}")
+        console.print(f"  The calibrated {TAIL_SYMBOL} size {tail:#x} is kept")
     else:
         console.print(
-            f"  {TAIL_SYMBOL}[{tail:#x}] is a placeholder — re-run rebrew build calibrate-bss"
+            f"  {TAIL_SYMBOL}[{tail:#x}] is a placeholder; re-run rebrew build calibrate-bss"
         )
 
 

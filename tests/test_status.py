@@ -1728,7 +1728,7 @@ class TestRenderTerminal:
         assert "SERVER" in out
         assert "server.dll" in out
         assert "EXACT" in out
-        assert "Verify cache  5/6 byte-matched, 1 failed" in out
+        assert "Last verify  5 of 6 matched, 1 failed" in out
         assert "3 source files" in out
 
     def test_binary_and_store_text_is_printed_not_read_as_markup(
@@ -1764,13 +1764,13 @@ class TestRenderTerminal:
         render_terminal(self._report())
         out = buf.getvalue()
         assert "50.0% of virtual .text" in out
-        assert "512B / 1,024B" in out
-        assert "Game functions  10,  5 byte-matched,  6 with source,  4 no source" in out
+        assert "512 B / 1,024 B" in out
+        assert "10 functions: 5 matched, 6 with source, 4 without source" in out
         assert "Count %" in out
         assert "(60.0%)" not in out
         assert "(50.0%)" not in out
         assert out.count("50.0% of virtual .text") == 1
-        assert "1 PROVEN  semantically equivalent, bytes still differ (not byte-matched)" in out
+        assert "1 PROVEN  behaves the same, but its bytes still differ" in out
         assert "blocked" not in out
         assert "reversed" not in out
         assert "Coverage" not in out
@@ -1783,9 +1783,9 @@ class TestRenderTerminal:
         report = self._report(naked_matched=2, naked_bytes=40)
         render_terminal(report)
         out = buf.getvalue()
-        assert "3/10 functions decompiled" in out
-        assert "2 naked reconstructions" in out
-        assert "implement the C bodies" in out
+        assert "3 of 10 functions decompiled" in out
+        assert "2 more (40 B) match as inline assembly" in out
+        assert "still need C bodies" in " ".join(out.split())
         assert "% decompiled" not in out
         assert report.decompiled_pct == 30.0
 
@@ -1819,13 +1819,13 @@ class TestRenderTerminal:
         out = buf.getvalue()
         assert "99.4% of virtual .text" in out
         assert out.count("99.4% of virtual .text") == 1
-        assert "140,590B / 141,382B" in out
-        assert ("Game functions  341,  261 byte-matched,  262 with source,  79 no source") in out
-        assert "Libraries  314, in the code account" in out
+        assert "140,590 B / 141,382 B" in out
+        assert "341 functions: 261 matched, 262 with source, 79 without source" in out
+        assert "314 library functions, counted in the share above" in out
         assert ".text %" not in out
         assert "Count %" not in out
         assert "76.8%" not in out
-        assert "EXACT and RELOC are both byte matches" in out
+        assert "RELOC: same instructions, addresses not compared." in out
         library = next(
             line for line in out.splitlines() if line.replace("│", "").split()[:1] == ["LIBRARY"]
         )
@@ -1867,9 +1867,9 @@ class TestRenderTerminal:
         }
         render_terminal(report)
         out = buf.getvalue()
-        assert "50.0% of .data+.rdata verified (stored verdicts)" in out
-        assert "100B / 200B" in out
-        assert "2/4 verified" in out
+        assert "50.0% of .data and .rdata verified" in out
+        assert "100 B / 200 B" in out
+        assert "2 of 4 symbols verified" in out
         assert "VERIFIED" in out
         assert "UNCHECKED" in out
         assert "DRIFT" not in out
@@ -1901,7 +1901,7 @@ class TestRenderTerminal:
         report.data_total_bytes = 200
         report.data_conflicting_verified_bytes = 12
         render_terminal(report)
-        assert "12B in VERIFIED records overlap DRIFT/UNCHECKED records" in buf.getvalue()
+        assert "12 B are both VERIFIED and DRIFT or UNCHECKED" in buf.getvalue()
 
     def test_status_rows_add_up_to_the_total(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Functions with no source get their own row, so the table sums to the
@@ -1927,8 +1927,24 @@ class TestRenderTerminal:
         buf = self._capture(monkeypatch)
         render_terminal(self._report(status_counts={"EXACT": 4, "STUB": 6}))
         out = buf.getvalue()
-        assert "semantically equivalent" not in out
+        assert "bytes still differ" not in out
         assert "blocked" not in out
+        assert "Next: rebrew todo" in out
+
+    def test_the_reloc_note_needs_a_reloc_row(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.status import render_terminal
+
+        for status, noted in (("RELOC", True), ("EXACT", False)):
+            buf = self._capture(monkeypatch)
+            render_terminal(
+                self._report(
+                    status_counts={status: 1},
+                    status_bytes={status: 10},
+                    matched_bytes=10,
+                    total_text_bytes=20,
+                )
+            )
+            assert ("addresses not compared" in buf.getvalue()) is noted
 
     def test_empty_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.status import render_terminal
@@ -1937,7 +1953,7 @@ class TestRenderTerminal:
         render_terminal(StatusReport(target="X"))  # zeroed → no divide-by-zero
         out = buf.getvalue()
         assert "X" in out
-        assert "0/0 functions  (0.0%)" in out
+        assert "0 of 0" not in out
         # Zero functions is a dead end for todo (nothing to list), so the
         # pointer names the command that creates the first bindings. The
         # non-empty branch keeps its todo pointer instead.
@@ -1955,7 +1971,8 @@ class TestRenderTerminal:
         buf = self._capture(monkeypatch)
         render_terminal(StatusReport(target="X", load_error="bad toml"))
         out = buf.getvalue()
-        assert "inventory load failed" in out
+        assert "The function list did not load" in out
+        assert "0 of 0" not in out
         assert "bad toml" in out
         assert "No functions yet" not in out
         assert "rebrew intake" not in out
@@ -1976,7 +1993,7 @@ class TestRenderTerminal:
         buf = self._capture(monkeypatch)
         render_terminal(self._report(verify_info=None))
         out = buf.getvalue()
-        assert "Verify cache" not in out
+        assert "Last verify" not in out
         assert "SERVER" in out
 
     def test_no_inline_warning(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2016,14 +2033,14 @@ class TestRenderTerminal:
             )
         )
         out = buf.getvalue()
-        assert "Linked file  93.4% same offset" in out
-        assert "267,806B / 286,720B" in out
+        assert "Linked file: 93.4% equal at the same offset" in out
+        assert "267,806 B / 286,720 B" in out
         assert "Code account  56.0% of virtual .text" in out
-        assert "79,305B / 141,382B" in out
-        assert ".text on disk is 143,360B, including file alignment." in out
-        assert "Code accounting uses the virtual size, 141,382B." in out
-        assert "Largest gap: .reloc 16,384B of 18,914B" in out
-        assert "Game functions  309,  260 byte-matched,  49 no source" in out
+        assert "79,305 B / 141,382 B" in out
+        assert ".text on disk is 143,360 B, including file alignment." in out
+        assert "Code accounting uses the virtual size, 141,382 B." in out
+        assert "Largest gap: 16,384 B in .reloc." in out
+        assert "309 functions: 260 matched, 49 without source" in out
         assert "260 with source" not in out
         assert "Content anywhere" not in out
         reloc = next(
@@ -2048,9 +2065,9 @@ class TestRenderTerminal:
             )
         )
         out = buf.getvalue()
-        assert "Linked file  2.3% same offset" in out
-        assert "Content anywhere  78.5%" in out
-        assert "528,733B / 672,992B in 16+ byte runs" in out
+        assert "Linked file: 2.3% equal at the same offset" in out
+        assert "Content anywhere: 78.5%" in out
+        assert "528,733 B / 672,992 B in runs of 16 bytes or more" in out
         assert "Reference bytes found at any offset in the image." in out
 
 
@@ -2410,7 +2427,7 @@ class TestRenderTerminalBarClamping:
         )
         render_terminal(report)
         out = buf.getvalue()
-        assert "150/100 functions  (150.0%)" in out
+        assert "150 of 100 functions matched (150.0%)" in out
         bar = next(
             "".join(ch for ch in line if ch in "█░")
             for line in out.splitlines()
@@ -2439,7 +2456,7 @@ class TestRenderTerminalBarClamping:
             )
         )
         out = buf.getvalue()
-        assert "2/10 functions  (20.0%)" in out
+        assert "2 of 10 functions matched (20.0%)" in out
         bar = next(
             "".join(ch for ch in line if ch in "█░")
             for line in out.splitlines()

@@ -276,7 +276,7 @@ def require_toolchains_repo() -> Path:
     repo = toolchains_repo()
     if not repo.is_dir():
         raise ToolchainError(
-            f"recompile-toolchains checkout not found at {repo} — the docker "
+            f"recompile-toolchains checkout not found at {repo}; the docker "
             f"build source lives there now (clone {TOOLCHAINS_REPO_URL} "
             "into ../recompile-toolchains, or set REBREW_TOOLCHAINS_DIR=<path>)",
             kind="missing",
@@ -320,7 +320,7 @@ def require_toolchains_repo() -> Path:
         if not pinned or pinned != head:
             raise ToolchainError(
                 f"recompile-toolchains checkout at {repo} is not at release v{TOOLCHAINS_RELEASE} "
-                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}) — "
+                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}): "
                 f"check out {tag} (git -C {repo} checkout {tag}) or point "
                 "REBREW_TOOLCHAINS_DIR at a checkout of it",
                 kind="validation",
@@ -347,7 +347,7 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
     unknown = set(table) - known
     if unknown:
         raise RegistryError(
-            f"bad toolchain {name!r} in {source}: unknown field(s) {sorted(unknown)}",
+            f"bad toolchain {name!r} in {source}: unknown fields {sorted(unknown)}",
             group="rebrew.toolchains",
             name=name,
             origin=source,
@@ -676,13 +676,28 @@ def refresh_toolchain_registry() -> Mapping[str, ToolchainSpec]:
         return TOOLCHAINS
 
 
+def unknown_toolchain(name: str, known: Iterable[str] | None = None) -> str:
+    """The message for a toolchain *name* that is not registered: the closest names, then the list."""
+    import difflib
+
+    names = sorted(TOOLCHAINS if known is None else known)
+    # Compare families first: "nope-1.0" and "delphi-1.0" share only the version.
+    families = {known_name.partition("-")[0] for known_name in names}
+    family = difflib.get_close_matches(name.partition("-")[0], families, n=1, cutoff=0.7)
+    close = difflib.get_close_matches(
+        name, [n for n in names if n.partition("-")[0] in family], n=3, cutoff=0.5
+    )
+    nearest = f" Closest: {', '.join(close)}." if close else ""
+    return f"unknown toolchain {name!r}.{nearest} Run 'rebrew toolchain list' to see all."
+
+
 def get_toolchain(name: str) -> ToolchainSpec:
     """Look up a toolchain by name (profile id)."""
     try:
         return TOOLCHAINS[name]
     except KeyError:
         raise ToolchainError(
-            f"unknown toolchain {name!r} (known: {sorted(TOOLCHAINS)})",
+            unknown_toolchain(name),
             kind="unknown",
             name=name,
         ) from None
@@ -1580,7 +1595,7 @@ def _restore_image(tag: str, backup: str) -> str:
         return f"; rollback status indeterminate{detail}; could not verify tag ({exc})"
     if restored:
         return f"; previous image restored{detail}"
-    return f"; previous image NOT restored{detail}; retag {backup} manually"
+    return f"; previous image not restored{detail}; retag {backup} manually"
 
 
 #: Per-tag thread locks pairing with the swap ``flock``. Two concurrent
@@ -1896,8 +1911,8 @@ def _resolve_binary(spec: ToolchainSpec, *, project_root: str | Path | None = No
         return str(hit)
     # No vendored hit: fail closed.  Do not fall back to PATH.
     raise ToolchainError(
-        f"toolchain {spec.name!r}: no native binary ({spec.binary}) found — "
-        "run `rebrew toolchain vendor <name>` into the recompile-toolchains "
+        f"toolchain {spec.name!r}: no native binary ({spec.binary}) found; "
+        "run 'rebrew toolchain vendor <name>' into the recompile-toolchains "
         "checkout",
         kind="missing",
         name=spec.name,
@@ -2579,7 +2594,7 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         elif not image_present(spec.image, **runtime_options):
             raise ToolchainError(
                 f"toolchain {spec.name!r}: docker image {spec.image} not built. "
-                f"run `rebrew toolchain build {spec.name}`",
+                f"run 'rebrew toolchain build {spec.name}'",
                 kind="missing",
                 name=spec.name,
             )
@@ -2650,7 +2665,7 @@ def backend_image_id(image: str, execution_backend: str | None) -> str:
 def host_import_hint(spec: ToolchainSpec) -> str:
     """The command that unpacks *spec*'s image for the host backend."""
     return (
-        f"run `rebrew toolchain host-import {spec.name} --runtime podman` "
+        f"run 'rebrew toolchain host-import {spec.name} --runtime podman' "
         "(or --runtime docker, --archive FILE, --registry-image REPO@sha256:...)"
     )
 
@@ -2867,9 +2882,9 @@ def run_toolchain(
         return _run_native_compiler(run)
 
     raise ToolchainError(
-        f"toolchain {spec.name!r} ({spec.runtime}) has no docker image — every "
+        f"toolchain {spec.name!r} ({spec.runtime}) has no docker image; every "
         "Windows/DOS toolchain runs only through its docker image; "
-        f"run `rebrew toolchain build {spec.name}`",
+        f"run 'rebrew toolchain build {spec.name}'",
         kind="missing",
         name=spec.name,
     )
@@ -2947,7 +2962,7 @@ def pull_toolchain(
             raise ToolchainError(str(exc), kind="invocation", name=name) from exc
     if not docker_available():
         raise ToolchainError(
-            "docker is not available — cannot pull images",
+            "docker is not available; cannot pull images",
             kind="docker",
             name=name,
             retryable=True,
@@ -2978,9 +2993,9 @@ def pull_toolchain(
             ) from exc
         if r.returncode != 0:
             raise ToolchainError(
-                f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}.  "
+                f"{container_runtime()} pull {spec.image} failed: {tail_text(r.stderr, 400)}. "
                 f"rebrew images are BUILT from pinned sources, not pushed to a "
-                f"registry — run `rebrew toolchain build {name}` instead",
+                f"registry; run 'rebrew toolchain build {name}' instead",
                 kind="invocation",
                 name=name,
                 retryable=True,
@@ -3062,6 +3077,7 @@ __all__ = [
     "swap_toolchain_image",
     "toolchain_from_toml",
     "toolchain_link_candidates",
+    "unknown_toolchain",
     "unshare_image_id",
     "vendored_binary",
     "warm_session_scope",

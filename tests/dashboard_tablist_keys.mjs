@@ -91,16 +91,16 @@ const active = () => document.activeElement.id.replace("tab-", "");
 
 assert.equal(active(), "body", "focus starts outside the tablist");
 
-// Manual activation (APG tabs): arrows move focus only; Enter/Space
-// activates the focused tab (WCAG 2.1.1, 3.2.1).
+// Manual activation (APG tabs): arrows move focus only; Enter and Space
+// click the focused button (WCAG 2.1.1, 3.2.1).
 let current = "functions";
 for (const [key, expected] of [
 	["ArrowRight", "sections"],
-	["ArrowDown", "globals"],
+	["ArrowRight", "globals"],
 	["ArrowRight", "history"],
 	["ArrowRight", "functions"], // wraps to the first tab
 	["ArrowLeft", "history"], // and back the other way
-	["ArrowUp", "globals"],
+	["ArrowLeft", "globals"],
 	["Home", "functions"],
 	["End", "history"],
 ]) {
@@ -131,12 +131,14 @@ assert.deepEqual(
 	"the focused tab is the one tab stop, selected or not",
 );
 
-// Enter activates the focused tab.
-assert.ok(press(tabs[3], "Enter"), "Enter is handled");
+// Enter and Space stay with the browser, which clicks the focused button.
+const click = (tab) => views.onclick({ target: tab });
+assert.equal(press(tabs[3], "Enter"), false, "Enter reaches the button");
+click(tabs[3]);
 assert.equal(
 	tabs[3].attributes["aria-selected"],
 	"true",
-	"Enter selects the focused tab",
+	"the click selects the focused tab",
 );
 assert.deepEqual(
 	tabs.map((t) => t.tabIndex),
@@ -144,7 +146,6 @@ assert.deepEqual(
 	"the selected tab is the one tab stop",
 );
 
-// Space activates the focused tab too.
 press(tabs[3], "ArrowLeft");
 assert.equal(active(), "globals", "ArrowLeft moves focus to globals");
 assert.deepEqual(
@@ -152,11 +153,12 @@ assert.deepEqual(
 	[-1, -1, 0, -1],
 	"roving tabindex moved with that focus",
 );
-assert.ok(press(tabs[2], " "), "Space is handled");
+assert.equal(press(tabs[2], " "), false, "Space reaches the button");
+click(tabs[2]);
 assert.equal(
 	tabs[2].attributes["aria-selected"],
 	"true",
-	"Space selects the focused tab",
+	"the click selects the focused tab",
 );
 
 // Let the browser handle unowned keys.

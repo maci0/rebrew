@@ -16,7 +16,14 @@ lazy from rebrew.data.ownership import cached_parse_link_map
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import console, process_env_snapshot, run_process_group
+lazy from rebrew.utils import (
+    TerminalTable,
+    console,
+    counted,
+    process_env_snapshot,
+    run_process_group,
+    untrusted_ident,
+)
 
 
 def coff_object_view(path: Path) -> dict[str, Any]:
@@ -73,8 +80,8 @@ def coff_object_view(path: Path) -> dict[str, Any]:
 
 
 def compare_objects(
-    before: Path,
-    after: Path,
+    before: Path = typer.Argument(..., help="Build directory to compare from"),
+    after: Path = typer.Argument(..., help="Build directory to compare with"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Compare COFF objects at the same relative path across two build directories."""
@@ -118,14 +125,14 @@ def compare_objects(
         json_print(report)
     else:
         for row in items:
-            console.print(f"{row['state']} {row['file']}", markup=False)
-        console.print(f"{report['same']} unchanged, {report['total']} differences")
+            console.print(f"{row['state']:<8} {row['file']}", markup=False)
+        console.print(f"{report['same']:,} unchanged, {counted(report['total'], 'difference')}")
     if items:
         raise typer.Exit(EXIT_MISMATCH)
 
 
 def link_providers(
-    link_map: Path,
+    link_map: Path = typer.Argument(..., help="MSVC link map to read"),
     scaffold: list[str] | None = typer.Option(
         None, "--scaffold-object", help="Object basename to count as scaffold"
     ),
@@ -214,10 +221,17 @@ def link_providers(
     if json_output:
         json_print(report)
     else:
+        table = TerminalTable()
+        table.add_column("Symbol")
+        table.add_column("Provider")
         for item in items:
-            console.print(f"{item['symbol']} {item['provider']}", markup=False)
+            table.add_row(untrusted_ident(item["symbol"]), untrusted_ident(item["provider"]))
+        if items:
+            console.print(table)
+        else:
+            console.print("The link map names no provider.")
         for pattern in missing:
-            console.print(f"missing {pattern}", markup=False)
+            console.print(f"no symbol matches {pattern}", markup=False)
     if missing:
         raise typer.Exit(EXIT_MISMATCH)
 
@@ -245,7 +259,7 @@ int main(int argc, char **argv)
 
 
 def wine_load(
-    binary: Path,
+    binary: Path = typer.Argument(..., help="DLL to load"),
     exports: list[str] = typer.Argument(..., help="Export names to resolve"),
     timeout: int = typer.Option(
         60, "--timeout", min=1, help="Timeout per compiler or Wine call, in seconds"
@@ -261,7 +275,7 @@ def wine_load(
         compiler = compilers[info.arch]
         for tool in (compiler, "wine"):
             if not shutil.which(tool):
-                raise ValueError(f"{tool} is required")
+                raise ValueError(f"{tool} is not on PATH; install it to load a DLL")
         # The short relative DLL name works even for host paths Wine cannot open directly.
         with tempfile.TemporaryDirectory(prefix="rebrew-wine-load-") as directory:
             root = Path(directory)

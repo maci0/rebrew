@@ -8,6 +8,7 @@ projects.
 from __future__ import annotations
 
 import re
+import struct
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,12 +20,14 @@ from parse_util import package_py_text
 
 from rebrew.toolchain_detect import (
     ToolchainInfo,
+    compatible_profiles,
     detect_toolchain,
     detect_with_die,
     detect_with_pdb,
     diec_version_hint,
     gcc_era_hint,
     profile_matches_detection,
+    suggest_profile,
 )
 
 
@@ -51,6 +54,14 @@ class TestDiecVersionHint:
     def test_mingw_without_version(self) -> None:
         dets = [{"values": [{"name": "MinGW", "version": ""}]}]
         assert diec_version_hint(dets) == "MinGW GCC"
+
+    def test_gcc_version_names_the_compiler_once(self) -> None:
+        dets = [{"values": [{"name": "MinGW", "version": "GCC: (GNU) 13-win32"}]}]
+        assert diec_version_hint(dets) == "GCC 13-win32"
+        dets = [{"values": [{"name": "GNU C", "version": "(Ubuntu 13.3.0) 13.3.0"}]}]
+        assert diec_version_hint(dets) == "GCC (Ubuntu 13.3.0) 13.3.0"
+        dets = [{"values": [{"name": "MinGW", "version": "13.2.0"}]}]
+        assert diec_version_hint(dets) == "GCC 13.2.0"
 
     def test_no_compiler(self) -> None:
         assert diec_version_hint([]) == ""
@@ -95,7 +106,10 @@ class TestProfileMatches:
         info = ToolchainInfo(family="mingw")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "mingw-16.2.0" in (expl or "")
+        assert expl == (
+            "Set the compiler profile to mingw-16.2.0. 'msvc-6.0' does not build MinGW GCC code "
+            "(the rebrew repo's docs/TOOLCHAIN.md)."
+        )
 
     def test_delphi_profile_mismatch(self) -> None:
         # Only delphi-1.0 compares Delphi NE spans; another 16-bit-capable
@@ -130,7 +144,7 @@ class TestProfileMatches:
         info = ToolchainInfo(family="symantec")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "symantec" in (expl or "")
+        assert expl == "Document the functions as blockers: no profile builds Symantec C++ code."
 
     def test_zig_is_structural_caveat(self) -> None:
         info = ToolchainInfo(family="zig")
@@ -147,13 +161,13 @@ class TestProfileMatches:
         info = ToolchainInfo(family="watcom")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "watcom" in (expl or "")
+        assert "'msvc-6.0' does not build Watcom C/C++ code" in (expl or "")
 
     def test_borlandc_never_matches(self) -> None:
         info = ToolchainInfo(family="borlandc")
         aligned, expl = profile_matches_detection("mingw-16.2.0", info)
         assert aligned is False
-        assert "borlandc" in (expl or "")
+        assert "'mingw-16.2.0' does not build Borland C/C++ code" in (expl or "")
 
 
 class TestDetectionText:
@@ -226,6 +240,76 @@ class TestDetectWithDie:
         assert info.confidence == "high"
         assert info.version_hint == "MSVC 6.0"
         assert info.detected_by == "die"
+        assert info.evidence == [
+            "Detect It Easy: linker Microsoft Linker(5.12.8034)",
+            "Detect It Easy: compiler Microsoft Visual C/C++(12.00.9782)[C]",
+        ]
+
+    @pytest.mark.parametrize(
+        ("string", "evidence"),
+        [
+            (
+                "Compiler: GCC ((Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0)",
+                "Detect It Easy: compiler GCC (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+            ),
+            (
+                "Compiler: GCC((GNU) 4.8.5)[EXEC AMD64-64]",
+                "Detect It Easy: compiler GCC (GNU) 4.8.5[EXEC AMD64-64]",
+            ),
+            ("compiler: GCC(13.3.0)", "Detect It Easy: compiler GCC(13.3.0)"),
+            (
+                "Compiler: MinGW (GCC: (GNU) 13-win32)",
+                "Detect It Easy: compiler MinGW (GCC 13-win32)",
+            ),
+            ("Compiler: GCC (GCC: (GNU) 13-win32)", "Detect It Easy: compiler GCC (GNU) 13-win32"),
+            ("", "Detect It Easy: compiler GCC"),
+        ],
+    )
+    def test_compiler_evidence_names_the_type_once(
+        self, monkeypatch, string: str, evidence: str
+    ) -> None:
+        dets = [{"values": [{"type": "compiler", "name": "GCC", "string": string}]}]
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
+        info = detect_with_die(Path("x"))
+        assert info is not None
+        assert info.evidence == [evidence]
+
+    @pytest.mark.parametrize(
+        ("version", "hint"),
+        [
+            ("(GNU) 4.8.5", "GCC 4.8.5"),
+            ("(Debian 12.2.0-14) 12.2.0", "GCC (Debian 12.2.0-14) 12.2.0"),
+        ],
+    )
+    def test_a_gcc_version_outside_pe_has_no_gnu(
+        self, monkeypatch, version: str, hint: str
+    ) -> None:
+        dets = [{"values": [{"type": "compiler", "name": "GCC", "version": version}]}]
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
+        info = detect_with_die(Path("x"))
+        assert info is not None
+        assert (info.family, info.version_hint) == ("gcc", hint)
+
+    @pytest.mark.parametrize("name", ["GCC", "MinGW"])
+    def test_gcc_for_windows_keeps_its_version(self, monkeypatch, name: str) -> None:
+        """The report of a MinGW program read "GCC GCC: (GNU) 13-win32"."""
+        value = {
+            "type": "compiler",
+            "name": name,
+            "version": "GCC: (GNU) 13-win32",
+            "string": f"Compiler: {name} (13-win32)",
+        }
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.diec._is_pe", lambda path: True)
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.run_diec", lambda *a, **k: [{"values": [value]}]
+        )
+        info = detect_with_die(Path("x.exe"))
+        assert info is not None
+        assert (info.family, info.version_hint) == ("mingw", "GCC 13-win32")
+        assert info.evidence == [f"Detect It Easy: compiler {name} (13-win32)"]
 
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
@@ -684,6 +768,38 @@ class TestCrtLinkage:
         assert info.crt == "crtdll.dll"
         assert info.crt_linkage == "dynamic"
         assert info.base_cflags == "/MD"
+
+    @pytest.mark.parametrize("dll", ["msvcrt.dll", "crtdll.dll"])
+    @pytest.mark.parametrize(
+        ("name", "family"),
+        [("MinGW", "mingw"), ("Borland C++", "borlandc"), ("Watcom C/C++", "watcom")],
+    )
+    def test_only_msvc_gets_the_crt_flag(
+        self, monkeypatch, tmp_path: Path, name: str, family: str, dll: str
+    ) -> None:
+        """MinGW links msvcrt.dll as well; /MD is a flag of cl."""
+        dets = [{"values": [{"type": "compiler", "name": name, "version": "13"}]}]
+        monkeypatch.setattr(self, "_MSVC_DETS", dets)
+        monkeypatch.setattr("rebrew.toolchain_detect.diec._is_pe", lambda path: True)
+        info = self._detect(monkeypatch, tmp_path, [dll, "KERNEL32.dll"])
+        assert info.family == family
+        assert (info.crt, info.crt_linkage, info.base_cflags) == (dll, "dynamic", "")
+        assert f"{dll} imported (dynamic C runtime)" in info.evidence
+
+    @pytest.mark.parametrize("section", [".buildid", ".eh_frame", ".eh_fram"])
+    def test_heuristics_give_mingw_no_crt_flag(
+        self, monkeypatch, tmp_path: Path, section: str
+    ) -> None:
+        """A MinGW program with unwind tables and no build id was taken for MSVC."""
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: None)
+        monkeypatch.setattr("rebrew.toolchain_detect.detect_with_pdb", lambda *a, **k: None)
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.load_binary",
+            lambda *a, **k: _fake_binary([".text", section], dlls=["msvcrt.dll"]),
+        )
+        monkeypatch.setattr("rebrew.toolchain_detect.scan_strings", lambda *a, **k: [])
+        info = detect_toolchain(tmp_path / "prog.exe")
+        assert (info.family, info.crt, info.base_cflags) == ("mingw", "msvcrt.dll", "")
 
     def test_static_crt_provider_is_unknown(self, monkeypatch, tmp_path: Path) -> None:
         info = self._detect(monkeypatch, tmp_path, ["KERNEL32.dll", "USER32.dll"])
@@ -1193,3 +1309,93 @@ class TestElfNoDelphiFalsePositive:
         )
         result = check_toolchain_alignment(cfg)
         assert result.status == SKIP
+
+
+class TestGccOutsidePe:
+    """MinGW is GCC for Windows. GCC on any other file is the family ``gcc``, with Linux
+    profiles for x86-64 ELF and no suggestion for another architecture or format."""
+
+    VERSION = "(Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+
+    def _detect(
+        self, monkeypatch, path: Path, name: str = "GCC", version: str = VERSION
+    ) -> ToolchainInfo:
+        string = f"Compiler: {name} ({version})" if version else f"Compiler: {name}"
+        record = {"type": "compiler", "name": name, "version": version, "string": string}
+        dets = [{"values": [record]}]
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr("rebrew.toolchain_detect.run_diec", lambda *a, **k: dets)
+        return detect_toolchain(path)
+
+    @staticmethod
+    def _elf(tmp_path: Path, machine: int, bits: int) -> Path:
+        """An ELF header with nothing behind it."""
+        wide = bits == 64
+        head = b"\x7fELF" + bytes((2 if wide else 1, 1, 1)) + b"\0" * 9
+        entry = struct.pack("<QQQ" if wide else "<III", 0, 0, 0)
+        sizes = struct.pack("<IHHHHHH", 0, 64 if wide else 52, 0, 0, 0, 0, 0)
+        path = tmp_path / f"machine{machine}"
+        path.write_bytes(head + struct.pack("<HHI", 2, machine, 1) + entry + sizes)
+        return path
+
+    def test_x86_64_gets_a_linux_gcc_profile(self, monkeypatch, tmp_path: Path) -> None:
+        path = self._elf(tmp_path, 62, 64)
+        info = self._detect(monkeypatch, path)
+        assert (info.family, info.confidence, info.arch) == ("gcc", "high", "x86_64")
+        assert info.version_hint == f"GCC {self.VERSION}"
+        assert suggest_profile(info, path) == "gcc-14.2.0"
+        for profile in ("gcc-16.2.0", "gcc-14.2.0", "gcc-12.3.0"):
+            assert profile_matches_detection(profile, info) == (True, None)
+        assert profile_matches_detection("mingw-16.2.0", info)[0] is False
+
+    def test_pe_stays_mingw(self, monkeypatch, tmp_path: Path) -> None:
+        path = tmp_path / "game.exe"
+        path.write_bytes(b"MZ".ljust(60, b"\0") + struct.pack("<I", 64) + b"PE\0\0")
+        for name in ("GCC", "MinGW"):
+            assert self._detect(monkeypatch, path, name).family == "mingw"
+
+        info = ToolchainInfo(family="mingw", confidence="high", arch="x86_32")
+        assert suggest_profile(info) == "mingw-16.2.0"
+        assert profile_matches_detection("gcc-14.2.0", info)[0] is False
+
+    @pytest.mark.parametrize(
+        ("cpu", "arch"), [(0x01000007, "x86_64"), (0x0100000C, "arm64"), (18, "ppc32")]
+    )
+    def test_macho_is_gcc_without_a_suggestion(
+        self, monkeypatch, tmp_path: Path, cpu: int, arch: str
+    ) -> None:
+        wide = cpu >= 0x01000000
+        path = tmp_path / "tool"
+        path.write_bytes(
+            struct.pack(
+                "<8I" if wide else ">7I",
+                *(0xFEEDFACF if wide else 0xFEEDFACE, cpu, 0, 2, 0, 0, 0),
+                *((0,) if wide else ()),
+            )
+        )
+        # Detect It Easy 4.0 finds libgcc_s in a Mach-O file and gives no version.
+        info = self._detect(monkeypatch, path, "gcc", "")
+        assert (info.family, info.arch, info.format) == ("gcc", arch, "macho")
+        assert info.evidence[0] == "Detect It Easy: compiler gcc"
+        assert compatible_profiles(info) is None
+        assert suggest_profile(info, path) is None
+        aligned, why = profile_matches_detection("gcc-14.2.0", info)
+        assert aligned is False
+        assert (why or "").startswith(f"Choose a profile for GCC on {arch} Mach-O (")
+
+    @pytest.mark.parametrize(("machine", "bits"), [(40, 32), (3, 32), (183, 64)])
+    def test_another_architecture_gets_no_suggestion(
+        self, monkeypatch, tmp_path: Path, machine: int, bits: int
+    ) -> None:
+        path = self._elf(tmp_path, machine, bits)
+        info = self._detect(monkeypatch, path)
+        assert info.family == "gcc"
+        assert info.arch not in (None, "", "x86_64")
+        assert compatible_profiles(info) is None
+        assert suggest_profile(info, path) is None
+        for profile in ("msvc-6.0", "mingw-16.2.0", "gcc-14.2.0"):
+            aligned, why = profile_matches_detection(profile, info)
+            assert aligned is False
+            assert (why or "").startswith(f"Choose a profile for GCC on {info.arch}")
+        # The table does not know which console or embedded GCC fits, so it accepts one.
+        assert profile_matches_detection("gcc-2.95.2-ps1", info) == (True, None)

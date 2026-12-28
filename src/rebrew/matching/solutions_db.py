@@ -25,18 +25,18 @@ lazy from rebrew.cli import (
     require_config,
     select_output_fields,
 )
-lazy from rebrew.utils import TerminalTable, floor_places, untrusted_text
+lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_text
 
 app = typer.Typer(
-    help="Query the GA solutions database (winning fingerprints + run history).",
+    help="List saved matches and the runs that found them.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew match solutions  # List winning solutions\n\n"
+        "  rebrew match solutions\n\n"
         "  rebrew match solutions --symbol malloc  # Filter by symbol\n\n"
         "  rebrew match solutions --best --json  # Best GA score per function\n\n"
         "  rebrew match solutions --offset 20 --limit 10 --json\n\n"
-        "[dim]Reads .rebrew/ga_runs.jsonl (wins + run history).[/dim]"
+        "[dim]Reads .rebrew/ga_runs.jsonl.[/dim]"
     ),
 )
 
@@ -185,7 +185,7 @@ def main(
         if json_output:
             json_print({"ok": True, "file": str(dest), "action": "backup" if backup else "restore"})
         else:
-            console.print(f"[green]{message}[/green]")
+            console.print(f"{message}")
         return
 
     if best:
@@ -238,9 +238,7 @@ def main(
         console.print("[dim]No solutions found.[/dim]")
         return
 
-    table = TerminalTable(
-        title="Best GA outcome per function" if best else "Winning solutions", box=None
-    )
+    table = TerminalTable(title="Best GA outcome per function" if best else "Winning solutions")
     if best:
         table.add_column("Target")
         table.add_column("VA")
@@ -254,7 +252,7 @@ def main(
                 str(r.get("va", "")),
                 untrusted_text(r.get("symbol", "")),
                 "yes" if r.get("matched") else "no",
-                f"{r.get('score', '')}" if r.get("score") is not None else "-",
+                f"{floor_places(r['score'], 2):,.2f}" if r.get("score") is not None else "-",
                 str(r.get("ts", "")),
             )
     else:
@@ -268,11 +266,11 @@ def main(
             table.add_row(
                 untrusted_text(r["target"] or "-"),
                 untrusted_text(r["symbol"]),
-                str(r["size"]),
+                byte_size(r["size"]),
                 untrusted_text(r["cflags"]),
                 # A hand-edited log score floors for display, never nearest:
                 # 0.09997 must not read as the exact-threshold 0.10.
-                f"{floor_places(r['score'], 2):.2f}" if r["score"] is not None else "-",
+                f"{floor_places(r['score'], 2):,.2f}" if r["score"] is not None else "-",
                 r["solved_at"],
             )
     console.print(table)

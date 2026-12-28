@@ -970,7 +970,7 @@ def test_schema_unknown_path_error_follows_declared_format(
     text = _invoke(["-o", "text", "schema", "no-such-command-xyz"], tmp_path, monkeypatch)
     assert text.exit_code == 2
     assert not text.stdout
-    assert text.stderr.startswith("Usage: rebrew schema")
+    assert "\nUsage: rebrew schema" in text.stderr
     assert "Try 'rebrew schema --help' for help." in text.stderr
     assert "no command matches 'no-such-command-xyz'" in text.stderr
 
@@ -1025,7 +1025,7 @@ def test_fast_dispatch_log_lines_use_cli_formatter(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     json.loads(result.stdout)
     line = next(
-        (text for text in result.stderr.splitlines() if "skipping unreadable" in text),
+        (text for text in result.stderr.splitlines() if "skipping source directory" in text),
         "",
     )
     assert " WARNING rebrew.source.discovery: " in line, result.stderr

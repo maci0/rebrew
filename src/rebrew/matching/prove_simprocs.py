@@ -13,6 +13,8 @@ import threading
 lazy from collections.abc import Callable
 lazy from typing import TYPE_CHECKING, Any, Never, cast, override
 
+lazy from rebrew.utils import byte_size
+
 _WIN32_SIMPROCS: dict[str, type] | None = None  # lazily populated
 _SIMPROCS_LOCK = threading.Lock()
 
@@ -87,8 +89,8 @@ def _raise_unbounded_copy() -> Never:
     instead of equating two prefixes.
     """
     raise RuntimeError(
-        f"memcpy/memset length exceeds the {_MEMCPY_MAX_LEN}B copy cap "
-        "(symbolic and unbounded, or a concrete value above it) — cannot prove "
+        f"memcpy/memset length exceeds the {byte_size(_MEMCPY_MAX_LEN)} copy cap "
+        "(symbolic and unbounded, or a concrete value above it); cannot prove "
         "equivalence over the whole copy (bound the length via "
         "prove_constraints or refactor to a bounded copy)"
     )

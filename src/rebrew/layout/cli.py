@@ -50,6 +50,7 @@ lazy from rebrew.layout.project import (
 lazy from rebrew.layout.solve import EDITS, Plan, TargetUnits, read_table, read_units
 lazy from rebrew.layout.steps import step
 lazy from rebrew.layout.unit import check_unit
+lazy from rebrew.utils import counted
 
 app = typer.Typer(
     help="Predict where the linker places code and data, and list what differs from the target.",
@@ -160,7 +161,7 @@ def _print_sections(comparison: Comparison) -> None:
     for row in comparison.sections:
         first = f", first at {row['first']}" if row["first"] else ""
         console.print(
-            f"{row['section']}: {row['findings']} finding(s){first}; {row['in_order']} of "
+            f"{row['section']}: {counted(row['findings'], 'finding')}{first}; {row['in_order']} of "
             f"{row['items']} items in native order, {row['moved']} elsewhere, "
             f"{row['without_address']} without an address",
             markup=False,
@@ -248,7 +249,9 @@ def predict_cmd(
         print_truncated_if(truncated, len(shown), len(chosen), offset_val, limit_val)
         _print_findings(shown)
         _print_sections(comparison)
-        console.print(f"{len(comparison.findings)} finding(s) in {len(inputs.objects)} objects")
+        console.print(
+            f"{counted(len(comparison.findings), 'finding')} in {len(inputs.objects)} objects"
+        )
     if comparison.findings:
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -312,7 +315,7 @@ def check_cmd(
     else:
         for unit in units:
             _print_findings(unit["findings"])
-            found = f"{len(unit['findings'])} finding(s)" if unit["findings"] else "equal"
+            found = f"{counted(len(unit['findings']), 'finding')}" if unit["findings"] else "equal"
             console.print(f"{unit['file']}: {found}", markup=False)
     if different:
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -469,11 +472,11 @@ def solve_cmd(
         "  rebrew layout apply Units/bio/bio.c --units units.tsv --dry-run\n\n"
         "  rebrew layout apply --all-units --units units.tsv --json\n\n"
         "A unit in which a function that matched would not match any more is left out, and the "
-        "exit code is 1. The build lists under mentions still need the new files."
+        "exit code is 1. The output names the build lists that still list a removed file."
     ),
 )
 def apply_cmd(
-    units: list[str] | None = typer.Argument(None, metavar="UNIT...", help="Units of the plan"),
+    units: list[str] | None = typer.Argument(None, metavar="unit", help="Units of the plan"),
     all_units: bool = typer.Option(False, "--all-units", help="Every unit with a source file"),
     table: Path | None = typer.Option(None, "--units", help=_UNITS_HELP),
     pins: Path | None = typer.Option(None, "--pins", help=_PINS_HELP),
@@ -481,7 +484,7 @@ def apply_cmd(
     allow_lost: bool = typer.Option(
         False, "--allow-lost", help="Write the change although functions lose their match"
     ),
-    jobs: int = typer.Option(0, "--jobs", "-j", min=0, help=JOBS_HELP),
+    jobs: int = typer.Option(0, "--jobs", "-j", min=0, show_default=False, help=JOBS_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -570,7 +573,9 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
             files = ", ".join(row["files"])
             console.print(f"{row['target']}: {row['problem']} {row['name']}: {files}", markup=False)
         for row in unit["layout"]:
-            console.print(f"{row['target']}: {row['findings']} layout finding(s)", markup=False)
+            console.print(
+                f"{row['target']}: {counted(row['findings'], 'layout finding')}", markup=False
+            )
         state = unit["error"] or (
             f"{len(unit['functions'])} functions and {len(unit['variables'])} variables moved, "
             f"{unit['equal']} of {unit['compared']} compared functions match"
@@ -579,9 +584,7 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
         console.print(f"{unit['unit']}: {state}{out}", markup=False)
     for target, files in payload["replaced"].items():
         for path, number in files.items():
-            text = (
-                f"{target}: {path} defines {number} name(s) the units have now; generate it again"
-            )
+            text = f"{target}: {path} defines {counted(number, 'name')} the units have now; generate it again"
             console.print(text, markup=False)
     for target in payload["unlinked"]:
         console.print(f"{target}: no build, so missing names stay unseen", markup=False)

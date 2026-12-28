@@ -1780,7 +1780,7 @@ class TestRenderRichBarClamping:
         }
         round_trip._render_rich(report)
         out = buf.getvalue()
-        assert "100/50" in out
+        assert "100 of 50 functions" in out
         assert out.count("█") == 40
         assert "░" not in out
 

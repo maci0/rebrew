@@ -5,7 +5,7 @@ already-reversed VAs from the project's src directory, and lets you
 list/extract/batch the remaining candidates.
 
 Usage:
-    rebrew binary extract list                # List un-reversed candidates
+    rebrew binary extract list                # List unreversed candidates
     rebrew binary extract show 0x10001860     # Extract + disasm one VA
     rebrew binary extract batch 20            # Extract first 20 smallest
     rebrew binary extract batch 20 --start 10 # Offset into sorted list
@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import re
 lazy from operator import itemgetter
 lazy from pathlib import Path
 
@@ -25,6 +26,7 @@ from rebrew.cli import (
     TargetOption,
     console,
     error_exit,
+    error_text,
     json_print,
     option_default,
     page_truncated,
@@ -36,12 +38,12 @@ from rebrew.cli import (
     select_output_fields,
     untrusted_ident,
 )
-lazy from rebrew.binary.asm import disasm_bytes
+lazy from rebrew.binary.asm import disasm_bytes, terminal_listing
 lazy from rebrew.catalog import cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, atomic_write_bytes, try_parse_int
+lazy from rebrew.utils import TerminalTable, atomic_write_bytes, byte_size, counted, try_parse_int
 
 log = logging.getLogger(__name__)
 
@@ -70,8 +72,8 @@ def load_functions(cfg: ProjectConfig) -> list[dict[str, int | str]]:
     inv = inventory_path_for(cfg.reversed_dir, cfg)
     if not inv.exists():
         raise FileNotFoundError(
-            f"No function inventory at {inv} — run `rebrew intake` or "
-            "`rebrew binary functions` first"
+            f"No function inventory at {inv}; run 'rebrew intake' or "
+            "'rebrew binary functions' first"
         )
     functions: list[dict[str, int | str]] = []
     append = functions.append
@@ -112,11 +114,11 @@ def cmd_list(
     total_count = len(candidates) if total is None else total
     table = TerminalTable(title=f"Candidates ({total_count}, sorted by size)")
     table.add_column("#", justify="right", style="bold")
-    table.add_column("VA", style="cyan")
+    table.add_column("VA")
     table.add_column("Size", justify="right")
-    table.add_column("Name", style="magenta")
+    table.add_column("Name")
     for i, (va, size, name) in enumerate(candidates):
-        table.add_row(str(offset + i), f"0x{va:08X}", f"{size}B", untrusted_ident(name))
+        table.add_row(str(offset + i), f"0x{va:08x}", f"{byte_size(size)}", untrusted_ident(name))
     print_truncated_if(
         page_truncated(total_count, offset, len(candidates)),
         len(candidates),
@@ -142,7 +144,7 @@ def cmd_extract(
             code = extract_bytes_at_va(binary_info, va, size) or b""
             if code == b"":
                 error_exit(
-                    f"Failed to extract bytes at VA 0x{va:08X}",
+                    f"Failed to extract bytes at VA 0x{va:08x}",
                     json_mode=json_output,
                     code=EXIT_ERROR,
                 )
@@ -170,18 +172,27 @@ def cmd_extract(
                 return
 
             console.print(
-                f"\n[bold]=== {untrusted_ident(name)} @ 0x{va:08X}, {len(code)} bytes ===[/]"
+                f"[bold]{untrusted_ident(name)}[/bold]  0x{va:08x}  {byte_size(len(code))}"
             )
             console.print(f"Hex: {code.hex()}")
             console.print()
-            console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
-            console.print(f"Saved to {untrusted_ident(bin_path)}")
+            console.print(_shown(asm_text), markup=False, highlight=False, soft_wrap=True)
+            console.print(f"\nWrote {untrusted_ident(bin_path)}")
             return
     error_exit(
-        f"VA 0x{target_va:08X} not found in candidate list",
+        f"VA 0x{target_va:08x} not found in candidate list",
         json_mode=json_output,
         code=EXIT_ERROR,
     )
+
+
+def _shown(asm_text: str) -> str:
+    """Disassembly with its addresses written as in ``binary asm show``."""
+    asm_text = re.sub(r"(?m) +$", "", asm_text)
+    asm_text = re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
+    if console.is_terminal:
+        return terminal_listing(asm_text, console.width).removesuffix("\n")
+    return asm_text
 
 
 def cmd_batch(
@@ -218,7 +229,7 @@ def cmd_batch(
                 }
             )
         else:
-            console.print(f"[red bold]error:[/red bold] {console_msg}")
+            console.print(f"[red bold]error:[/red bold] {error_text(console_msg)}")
 
     for va, size, name in batch:
         code = extract_bytes_at_va(binary_info, va, size) or b""
@@ -228,7 +239,7 @@ def cmd_batch(
                 size,
                 name,
                 "Failed to extract bytes",
-                f"Failed to extract bytes at VA 0x{va:08X}",
+                f"Failed to extract bytes at VA 0x{va:08x}",
             )
             continue
 
@@ -255,8 +266,8 @@ def cmd_batch(
             continue
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would write {untrusted_ident(bin_path.name)} "
-                f"({len(code)} bytes, {untrusted_ident(name)})"
+                f"Dry run: would write {untrusted_ident(bin_path.name)} "
+                f"({byte_size(len(code))}, {untrusted_ident(name)})"
             )
             continue
 
@@ -274,12 +285,10 @@ def cmd_batch(
             )
             continue
 
-        console.print(f"\n[bold]{'=' * 60}[/]")
-        console.print(f"[bold]=== {untrusted_ident(name)} @ 0x{va:08X}, {len(code)} bytes ===[/]")
-        console.print(f"[bold]{'=' * 60}[/]")
+        console.print(f"\n[bold]{untrusted_ident(name)}[/bold]  0x{va:08x}  {byte_size(len(code))}")
         console.print(f"Hex: {code.hex()}")
         console.print()
-        console.print(asm_text, markup=False, highlight=False, soft_wrap=True)
+        console.print(_shown(asm_text), markup=False, highlight=False, soft_wrap=True)
 
     if json_output:
         json_print(
@@ -322,7 +331,7 @@ def _setup_candidates(
 
     reversed_vas = detect_reversed_vas(src_dir, cfg=cfg) if unreversed_only else set()
     if unreversed_only and not json_output:
-        console.print(f"Found {len(reversed_vas)} already-reversed functions")
+        console.print(f"{counted(len(reversed_vas), 'function')} already have source")
 
     candidates: list[tuple[int, int, str]] = []
     append = candidates.append
@@ -358,7 +367,7 @@ app = typer.Typer(
         "  rebrew binary extract show 0x10001860\n\n"
         "  rebrew binary extract batch 20\n\n"
         "  rebrew binary extract batch 20 --start 10\n\n"
-        "[dim]list/batch select unreversed inventory functions. show selects an explicit VA, including already-reversed functions. show/batch write .bin files into the configured bin_dir and print disassembly; --dry-run previews the writes. batch exits 1 when any selected function fails, after processing the whole batch.[/dim]\n\n"
+        "[dim]list/batch select unreversed inventory functions. show selects an explicit VA, including already-reversed functions. show/batch write .bin files into the configured bin_dir and print disassembly. batch exits 1 when any selected function fails, after processing the whole batch.[/dim]"
     ),
 )
 
@@ -390,7 +399,7 @@ def list_candidates(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """List un-reversed candidates."""
+    """List unreversed candidates."""
     selected = select_output_fields(fields, ("va", "size", "name"), json_mode=json_output)
     offset_val, limit_val = page_window(offset, limit, json_mode=json_output)
     _cfg, candidates, _exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)
@@ -421,8 +430,7 @@ def list_candidates(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary extract show 0x401000 --json\n\n"
-        "  rebrew binary extract show 0x401000 --dry-run\n\n"
-        "--dry-run previews the .bin path and size without extracting bytes or writing files."
+        "  rebrew binary extract show 0x401000 --dry-run"
     ),
 )
 def show_candidate(
@@ -452,7 +460,7 @@ def show_candidate(
     if dry_run:
         selected = next((candidate for candidate in candidates if candidate[0] == target_va), None)
         if selected is None:
-            error_exit(f"VA 0x{target_va:08X} not found in inventory", json_mode=json_output)
+            error_exit(f"VA 0x{target_va:08x} not found in inventory", json_mode=json_output)
         _, planned_size, name = selected
         bin_path = cfg.bin_dir / f"func_0x{target_va:08X}.bin"
         if json_output:
@@ -468,7 +476,7 @@ def show_candidate(
             )
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would write {untrusted_ident(bin_path)} "
+                f"Dry run: would write {untrusted_ident(bin_path)} "
                 f"({planned_size} bytes, {untrusted_ident(name)})"
             )
         return

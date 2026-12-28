@@ -42,7 +42,11 @@ const { start } = await loadApp(["start"]);
 await start(); // the module already ran start() on import; this awaits a fresh run
 
 const el = (id) => document.getElementById(id);
-assert.match(el("rows").innerHTML, /WinMain/, "the boot page renders its rows");
+assert.match(
+	el("rows").innerHTML,
+	/Win<wbr>Main/,
+	"the boot page renders its rows",
+);
 assert.equal(
 	document.title,
 	"a.exe - Functions - Rebrew coverage",

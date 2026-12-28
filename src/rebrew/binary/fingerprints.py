@@ -46,7 +46,15 @@ from rebrew.cli import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import lief
-lazy from rebrew.utils import TerminalTable, floor_places, fold_ident, numpy_module, try_parse_int
+lazy from rebrew.present import field_label, field_list
+lazy from rebrew.utils import (
+    TerminalTable,
+    byte_size,
+    floor_places,
+    fold_ident,
+    numpy_module,
+    try_parse_int,
+)
 
 log = logging.getLogger(__name__)
 
@@ -829,20 +837,20 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
 
 
 app = typer.Typer(
-    help="Fingerprint a binary: file hashes, imphash, export hash, Rich-header hash, section entropy.",
+    help="Print a binary's hashes and section entropy.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew binary fingerprints  # Fingerprint the project's target binary\n\n"
+        "  rebrew binary fingerprints\n\n"
         "  # Fingerprint a specific binary\n"
         "  rebrew binary fingerprints original/game.exe\n\n"
-        "  rebrew binary fingerprints game.exe --json  # Machine-readable bundle\n\n"
-        "[bold]What it shows:[/bold]\n\n"
-        "  File hashes · · · · · MD5 / SHA1 / SHA256 / SHA512 / SHA3-224/256/384/512 / CRC32\n\n"
-        "  imphash · · · · · · · Mandiant import hash (DLL.API order)\n\n"
-        "  export_hash · · · · · SHA-256 over the sorted ordinal:name export lines\n\n"
-        "  rich_header_hash · ·  MD5 of the MSVC Rich header (toolchain stamp)\n\n"
-        "  Section entropy · · · Per-section Shannon entropy over raw bytes\n\n"
+        "  rebrew binary fingerprints game.exe --json\n\n"
+        "[bold]Fields:[/bold]\n\n"
+        "  File hashes  MD5 / SHA1 / SHA256 / SHA512 / SHA3-224/256/384/512 / CRC32\n\n"
+        "  imphash  Mandiant import hash (DLL.API order)\n\n"
+        "  export_hash  SHA-256 over the sorted ordinal:name export lines\n\n"
+        "  rich_header_hash  MD5 of the MSVC Rich header (toolchain stamp)\n\n"
+        "  Section entropy  Per-section Shannon entropy over raw bytes\n\n"
         "[dim]TLSH and ssdeep are reported only when their optional backend is installed.[/dim]"
     ),
 )
@@ -868,31 +876,27 @@ def main(
         json_print(bundle)
         return
 
-    table = TerminalTable(
-        title=f"Fingerprint: {untrusted_ident(binary.name)}", expand=False, pad_edge=False
-    )
-    table.add_column("Field", style="bold")
-    table.add_column("Value", overflow="fold")
+    fields: list[tuple[str, str]] = []
     for key, value in bundle.items():
         if key == "section_entropies":
             continue
-        if value is None:
-            rendered = "-"
-        elif isinstance(value, int) and not isinstance(value, bool):
-            rendered = f"{value:,}"
+        if isinstance(value, int) and not isinstance(value, bool):
+            text = byte_size(value) if key == "size" else f"{value:,}"
         else:
-            rendered = str(value)
-        table.add_row(key, rendered)
-    console.print(table)
+            text = str(value) if value else "none"
+        fields.append((field_label(key), text))
+    console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
+    console.print(field_list(fields))
 
     raw_sections = bundle["section_entropies"]
     sections = raw_sections if isinstance(raw_sections, list) else []
     if sections:
+        console.print()
         section_table = TerminalTable(title="Sections")
         section_table.add_column("Name")
         section_table.add_column("VA")
-        section_table.add_column("VSize", justify="right")
-        section_table.add_column("RawSize", justify="right")
+        section_table.add_column("Size", justify="right")
+        section_table.add_column("Raw size", justify="right")
         section_table.add_column("Entropy", justify="right")
         for section in sections:
             if not isinstance(section, dict):
@@ -903,13 +907,14 @@ def main(
             section_table.add_row(
                 untrusted_ident(section.get("name")),
                 va_text,
-                str(section.get("vsize")),
-                str(section.get("raw_size")),
+                byte_size(section.get("vsize")),
+                byte_size(section.get("raw_size")),
                 # Floor like the producers (``floor_places`` at 4dp) and
                 # refuse non-finite rows: ``:.4f`` nearest reads 7.99997
                 # as 8.0000, and NaN/inf would print verbatim.
                 f"{floor_places(float(entropy_value), 4):.4f}"
-                if isinstance(entropy_value, (int, float))
+                if section.get("raw_size")
+                and isinstance(entropy_value, (int, float))
                 and not isinstance(entropy_value, bool)
                 and not (isinstance(entropy_value, float) and not math.isfinite(entropy_value))
                 else "-",

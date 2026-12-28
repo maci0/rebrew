@@ -61,6 +61,7 @@ from rebrew.coverage.toml import (
     snapshot_from_document,
 )
 from rebrew.status_style import STATUS_HEX
+from rebrew.theme import paint
 
 #: Access/error log stamp shape; compile once for the UTC-stamp contract test.
 _UTC_LOG_STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) UTC")
@@ -1121,14 +1122,14 @@ class TestHandle:
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
         # No description/og/twitter block: a loopback shell has no crawler or link preview.
         assert 'name="description"' not in html
-        assert "byte-matched function verdicts per target" not in html
+        assert "function verdicts per target" not in html
         assert 'property="og:' not in html
         assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
         assert '<label for="module">Module</label>' in body
         assert '<label for="gq">Search name or address</label>' in body
         assert 'role="group" aria-label="Coverage filters"' in body
-        assert 'role="group" aria-label="Function coverage metrics"' in body
+        assert 'role="group" aria-label="Functions by status"' in body
         assert 'id="boot-status" role="status"' in body
         # Failed targets offer the same inline Reload as other empty states.
         # boot-status uses textContent, so target/error go in raw (esc() would
@@ -1136,15 +1137,9 @@ class TestHandle:
         assert "empty-r-boot" in body
         assert "esc(target)" not in body and "esc(error)" not in body
         assert '<label for="hq">Search name, address, or status</label>' in body
-        # Live-typing + Escape-clear is keyboard-only behavior: name it in
-        # each search box's description (WCAG 3.3.2, 2.1.1). The hint is
-        # also visible text, so a sighted user discovers the live-search
-        # and Escape affordances without a screen reader.
-        for hint_id in ("q-hint", "gq-hint", "hq-hint"):
-            assert f'aria-describedby="{hint_id}"' in body, hint_id
-            assert f'id="{hint_id}"' in body, hint_id
-            assert f'class="visually-hidden" id="{hint_id}"' not in body, hint_id
-        assert "try another query" in body
+        # A field has its label and nothing that says the same again.
+        assert "placeholder=" not in body
+        assert "aria-describedby" not in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
         assert "<noscript><style>#boot-status{display:none}</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
@@ -1159,18 +1154,23 @@ class TestHandle:
         for empty_id in ("sections-empty", "globals-empty", "history-empty"):
             assert f"id='{empty_id}' role='status'" in body, empty_id
         for wrapper_id in ("empty-fn", "empty-targets", "boot-action"):
-            assert f'id="{wrapper_id}" hidden' in body, wrapper_id
+            assert re.search(f'id="{wrapper_id}"( class="empty")? hidden', body), wrapper_id
         for wrapper_id in ("empty-sections", "empty-gq", "empty-hq"):
-            assert f"id='{wrapper_id}' hidden" in body, wrapper_id
+            assert f"id='{wrapper_id}' class='empty' hidden" in body, wrapper_id
         assert 'id="boot-status" role="status"' in body
         # Static (in-markup) Reloads: sections (lazy chunk) + no-targets (shell).
         assert 'id="empty-r-targets" class="link-button"' in body
-        assert "id='empty-r-sections' class='link-button'" in body
+        # Beside the live region: inside it, the re-assert left a word, no button.
+        assert (
+            "to record them, then</span> <button id='empty-r-sections' class='link-button'" in body
+        )
         assert "function announceEmpty" in body
         # Live regions mutated while hidden can be dropped (WCAG 4.1.3):
         # announceEmpty re-asserts after the reveal, and the boot-status
         # writes reveal before they write (the wire copy drops the spaces).
-        assert "live.textContent=live.textContent" in js
+        # With the markup: textContent dropped the <code> of every command.
+        assert "live.innerHTML=live.innerHTML" in js
+        assert "live.textContent" not in js
         assert """el.querySelector('[role="status"]')""" in js
         # boot-status reveal precedes its textContent writes on the wire
         # (the init reset clears text while hidden, then failures reveal).
@@ -1178,7 +1178,6 @@ class TestHandle:
             '$("boot-status").hidden=!1;$("boot-status").textContent=Object.entries(boot.failures)'
             in js
         )
-        assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
         assert 'aria-label="Function results"' in body
@@ -1198,7 +1197,6 @@ class TestHandle:
         assert body.count('role="tabpanel" tabindex="-1"') == 4
         assert "aria-pressed" in body
         assert "ArrowRight" in body  # tablist keyboard nav
-        assert 'aria-label="Reload and retry"' in body
         assert 'id="reload"' in body  # re-reads the coverage documents without a page reload
         # A reload drops the previous boot's loaded marks, else a revisited view keeps stale rows.
         assert "viewLoaded[name]=!1" in js  # wire copy: ``false`` rides as ``!1``
@@ -1210,7 +1208,7 @@ class TestHandle:
         assert loaded, "viewLoaded object literal not found"
         assert views == sorted(re.findall(r"(\w+):", loaded.group(1)))
         assert (
-            "border:1px solid #6f6259" in body
+            f"border:1px solid {paint('line')}" in body
         )  # WCAG 1.4.11 non-text contrast; warm espresso line
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
@@ -1224,7 +1222,7 @@ class TestHandle:
         assert "forced-colors" in body
         # Disabled controls stay labelled and readable (WCAG 1.4.3 exception
         # noted; the label must not vanish into the pressed ground).
-        assert "button:disabled" in html and "#544940" in html
+        assert f":disabled{{background:{paint('pressed')};color:{paint('faint')}" in html
         # No transition/animation exists, so no reduced-motion guard (dead cold-flight bytes).
         assert "prefers-reduced-motion" not in html
         assert "transition:" not in html and "animation:" not in html
@@ -1237,16 +1235,19 @@ class TestHandle:
         assert 'id="no-targets"' in body
         assert 'id="boot-status"' in body
         assert 'id="empty-state"' in body
-        assert "Showing " in body and "of " in body  # truncation copy in JS
+        assert '" of "+phrase' in js  # "40 of 67 functions"
         assert "aria-busy only" in APP_JS  # loading via aria-busy, not live-region chatter
         assert "Loading functions…" not in body
-        assert "class=value" in body
         assert 'id="clear-filters"' in body
         assert 'id="show-more"' in body
         assert "id='show-more-globals'" in body
         assert "id='show-more-history'" in body
-        assert "id='globals-hint'" in body
-        assert "id='history-hint'" in body
+        # The head of a Module column goes with its cells when every row has one module.
+        assert '[data-modules="1"] .module{display:none}' in html
+        assert '<th scope="col" class="module">Module</th>' in html
+        assert "<th scope='col' class='module'>Module</th>" in views_js
+        # One count line serves every view.
+        assert body.count('id="results-hint"') == 1
         assert "formatWhen" in body
         # Zone-less ISO datetimes get Z (UTC) so a DST-zone browser cannot parse
         # them as local; Date.parse treats "T", "t", and space separators as local.
@@ -1255,16 +1256,18 @@ class TestHandle:
         # The fall-back hour is labeled (EDT vs EST); dateStyle carries no zone
         # name, so the formatter spells fields out.
         assert 'timeZoneName:"short"' in body
-        assert "Reload dashboard" in body
-        # One boot-recovery action: the shared Reload hides while the summary
-        # error shows its own Reload dashboard button.
-        assert "bootFailed" in body
-        assert "!bootFailed" in body
-        assert 'retry-summary").focus()' in body
+        # One recovery action: Retry stands in the error message, and the shared
+        # Reload hides beside a boot failure.
+        assert (
+            '<div id="error" hidden><p id="dashboard-error" role="alert"></p>'
+            '<button class="btn" id="retry">Retry</button></div>'
+        ) in html
+        assert '$("reload").hidden=!0' in js
+        assert '$("retry").focus()' in js
         assert "No status changes recorded for this target yet" in body
         assert "No section stats for this target yet" in body
         # The empty Sections dead end names the command that fills it.
-        assert "coverage export --output snapshots/" in body
+        assert "coverage export <span>--output snapshots/</span>" in body
         # …and no other: the static report writes HTML, not the snapshots
         # Sections reads, so offering it beside Reload looped the reader
         # back to the same empty state.
@@ -1272,11 +1275,13 @@ class TestHandle:
         # The unfiltered functions empty state names its filling command in one
         # sentence ("No functions for this target yet. Match work, run ..." read as two).
         assert "No functions recorded for this target yet" in body
+        # A command is set as code in every empty note.
+        for command in ("source register", "verify", "test"):
+            assert f"<code>rebrew {command}</code>" in body, command
         # An empty result says whether the filters or the target emptied it.
-        assert '(filtered?" match":" yet")' in body
+        assert '(filtered?" match":" yet")' in js
         assert "setGlobalsEmptyMessage" in body
         assert "setFunctionsEmptyMessage" in body
-        assert 'id="retry-summary"' in body
         assert 'id="views"' in body
         assert 'data-view="sections"' in body
         assert 'data-view="globals"' in body
@@ -1303,25 +1308,14 @@ class TestHandle:
         _, _, lazy_js_body = dashboard.handle("GET", VIEWS_JS_URL, {})
         assert "STATUS_REFERENCE" in lazy_js_body
         assert "Compiled bytes match the target exactly" in lazy_js_body
-        assert "Use Show more below" in body
-        assert "display stops at" in body
+        assert "The list ends here: narrow the filters to see the others." in body
         assert "Old status" in body and "New status" in body
         assert body.index('id="results"') < body.index('id="show-more-wrap"')
         assert body.index("id='globals-results'") < body.index("id='globals-show-more-wrap'")
         assert body.index("id='history-results'") < body.index("id='history-show-more-wrap'")
         assert 'clear-filters").disabled' in body
-        assert (
-            "share of .text bytes in byte-matched functions and identified libraries "
-            "(cards below filter the Functions view). Alignment padding is not included."
-        ) in body
-        assert "Retry sections" in body
-        assert "Retry globals" in body
-        assert "Retry history" in body
-        assert "total for this target (cards below filter the Functions view)" in body
-        assert "class=card-hint" in body
-        assert (
-            '"<span class=visually-hidden>, "' not in body
-        )  # non-status card hints are visible, not hidden
+        # The shares are explained once, with the states.
+        assert body.count("without alignment fill") == 1
         assert "/api/bootstrap" in body
         assert "/api/sections" in body
         assert "/api/globals" in body
@@ -1329,44 +1323,33 @@ class TestHandle:
         assert "loadGlobalsWhenReady({append:!0})" in body  # wire ``!0``, see above
         assert "loadHistoryWhenReady({append:!0})" in body
         assert "loadedGlobalsCount" in body
-        assert "Retry summary" in body
         # Errors announce via role=alert only (no double-speaking with status).
         # role=alert speaks on every write and syncError runs per view switch,
         # so an unchanged message is left alone (WCAG 4.1.3).
         assert 'results-status").textContent = message' not in body
-        assert "message!==box.textContent" in body
+        assert "if (message===text.textContent) return" in body
 
     def test_index_html_heading_outline(self, dashboard: Dashboard) -> None:
-        """One h1, then h2s only: a heading outline a screen reader can walk.
+        """One h1, then one h2 that names the view on screen (WCAG 1.3.1, 2.4.6).
 
-        Each of the four view panels needs a heading, or heading navigation
-        stops at the h1 and misses the bulk content (WCAG 1.3.1, 2.4.6).
+        ``paintHead`` writes the count of the view into it ("67 functions"), or the
+        name of the view while no count is known. Each panel is named by its tab.
         """
         _, _, html = dashboard.handle("GET", "/", {})
+        _, _, js = dashboard.handle("GET", "/app.js", {})
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         outline = [
             (int(level), re.sub(r"<[^>]+>", "", text).strip())
             for level, text in re.findall(r"<h([1-6])[^>]*>(.*?)</h\1>", html, re.DOTALL)
         ]
-        assert [text for level, text in outline if level == 1] == ["Rebrew coverage"]
-        assert [level for level, _ in outline[1:]] == [2] * (len(outline) - 1)
-        # Every view panel is named, so tab switches stay in the outline. The
-        # Functions heading rides the shell; lazy panels' headings ride /views.js
-        # (injected on first load, asserted there); the shell keeps only empty
-        # hidden view-* stubs.
-        assert '<h2 class="visually-hidden">Functions</h2>' in html
-        assert re.search(
-            r'id="view-functions"[^>]*>\s*<h2 class="visually-hidden">Functions</h2>', html
-        )
-        for stub, view in (
-            ("sections", "Sections"),
-            ("globals", "Globals"),
-            ("history", "Status history"),
-        ):
-            assert f"<h2 class='visually-hidden'>{view}</h2>" in views_js
-            assert f'id="view-{stub}"' in html
-        # The card row survives tab switches; its heading names what it counts: functions.
-        assert '<h2 id="summary-heading">Function coverage</h2>' in html
+        assert outline == [(1, "Rebrew coverage"), (2, "Functions")]
+        assert "<h2" not in views_js
+        assert '$("heading").textContent=heads[currentView] ||viewTitle(currentView)' in js
+        for view in ("functions", "sections", "globals", "history"):
+            assert re.search(
+                rf'id="view-{view}" role="tabpanel" tabindex="-1" aria-labelledby="tab-{view}"',
+                html,
+            )
 
     def test_app_js_route(self, dashboard: Dashboard) -> None:
         status, content_type, body = dashboard.handle("GET", "/app.js", {})
@@ -1394,7 +1377,7 @@ class TestHandle:
         # the one regex-bearing line.
         assert "/[&<>\"']/" in body
         assert "ESCAPE_RE=/[&<>\"']/" in body
-        assert '"No functions match this search."' in body
+        assert '"No functions match these filters."' in body
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
         """The guard is inline but still ordered after the deferred client."""
@@ -3428,7 +3411,7 @@ class TestEncodingNegotiation:
     # stale-refusal path for a test that still exists.
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11746), ("br", 10436), ("gzip", None)],
+        [("zstd", 12996), ("br", 11686), ("gzip", None)],
         ids=["zstd", "br", "gzip"],
     )
     def test_the_documented_entry_flight_matches_the_wire(
@@ -3485,10 +3468,10 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import APP_JS_WIRE
 
-        # PAGE_STEP is published on globalThis so the lazy /views.js module
+        # moreStep is published on globalThis so the lazy /views.js module
         # import can read the same binding (classic const alone is invisible).
-        assert "globalThis.PAGE_STEP=PAGE_STEP;" in APP_JS_WIRE
-        assert "PAGE_STEP=25," in APP_JS_WIRE
+        assert "globalThis.moreStep=moreStep;" in APP_JS_WIRE
+        assert re.search(r"PAGE_STEP=25\b", APP_JS_WIRE)
         assert "PAGE_LIMIT=100," in APP_JS_WIRE
         assert "const APPEND_CHUNK=25;" in APP_JS_WIRE
         assert "function appendChunkSize(existingCount)" in APP_JS_WIRE
@@ -3516,27 +3499,21 @@ class TestEncodingNegotiation:
         for asset in (INDEX_HTML, APP_JS_WIRE):
             assert "-webkit-overflow-scrolling" not in asset
 
-    def test_va_cells_do_not_wrap_mid_address(self) -> None:
-        """The address column is the one cell the scroll container may not split.
+    def test_names_addresses_sizes_and_states_do_not_wrap(self) -> None:
+        """``overflow-wrap: anywhere`` may split a symbol or a path, not these cells.
 
-        Every ``th`` is ``white-space: nowrap`` and ``table`` is ``width:
-        100%``, so the header row sets a minimum width and the panel scrolls.
-        ``overflow-wrap: anywhere`` on ``th, td`` keeps long demangled names
-        from stretching rows, but lets the VA column (shortest header) shrink
-        below its content, splitting ``0x00401000`` across two lines.
+        A name stays on one line from 64rem unless it is longer than 44 characters
+        (``long``). Chromium breaks at a ``<wbr>`` even under ``nowrap``, so the
+        break points go too.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
-        # One rule carries font-family and nowrap (two selectors cost a cold-flight
-        # repeat of ``td.va{`` for no gain once the properties share a block).
-        va_rule = INDEX_HTML.split("td.va{")[1].split("}")[0]
-        assert "font-family:" in va_rule and "white-space:nowrap" in va_rule
-        # No template (shell, app.js, views.js) paints <code>, so the mono rule
-        # is td.va only; a dead "code" alternative cost 5 B per cold shell per encoding.
-        assert ",code{" not in INDEX_HTML
-        # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
-        assert "th,td{" in INDEX_HTML
-        assert "overflow-wrap:anywhere}" in INDEX_HTML
+        assert "overflow-wrap:anywhere}" in INDEX_HTML.split("th,td{")[1][:120]
+        assert "td.va,td.num,td.st{white-space:nowrap}" in INDEX_HTML
+        wide = INDEX_HTML.split("@media (min-width:64rem){")[1].split("@media")[0]
+        assert "td.name{white-space:nowrap}" in wide
+        assert "td.long{white-space:normal}" in wide
+        assert "td.name:not(.long) wbr{display:none}" in wide
 
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
@@ -3550,23 +3527,25 @@ class TestEncodingNegotiation:
         # Keep the shared reset important so it beats normal author display rules.
         assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", INDEX_HTML)
 
-    def test_selected_card_and_tab_do_not_resize(self) -> None:
-        """Selecting a card or a tab must not re-lay out the row around it.
+    def test_selected_count_and_tab_do_not_resize(self) -> None:
+        """Selecting a count or a tab must not re-lay out the row around it.
 
-        The selection marker is a box-shadow ring; a thicker border would grow
-        the box, shifting later cards and tabs and, on a wrapped tab strip, the
-        control under the pointer.
+        The mark of a count is a ``box-shadow`` ring. The current tab is bold, and
+        every tab holds a hidden bold copy of its name that keeps the width.
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
-        active = INDEX_HTML.split("button.card.active")[1].split("}")[0]
-        assert "box-shadow:0 0 0 2px" in active
-        assert "border-width" not in active
+        active = INDEX_HTML.split(".counts .active{")[1].split("}")[0]
+        assert "box-shadow:-.3rem 0" in active
+        assert not re.search(r"border|padding|margin|font", active)
+        copy = INDEX_HTML.split("#views button::after{")[1].split("}")[0]
+        for rule in ("content:attr(data-view)", "height:0", "visibility:hidden", "font-weight:600"):
+            assert rule in copy
 
     def test_shell_pins_native_controls_and_selection_to_the_chrome(self) -> None:
         """UA defaults must not paint a second palette over the tokens.
 
-        Without ``color-scheme: light``, scrollbars and the search cancel control
+        Without a ``color-scheme``, scrollbars and the search cancel control
         take the OS dark palette against the warm ``sunken`` ground; without
         ``::selection``, selections use platform blue, not the link accent.
         Both rules read shared tokens, so shell and report cannot drift.
@@ -3574,14 +3553,14 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light}" in INDEX_HTML
+        assert ":root{color-scheme:light dark}" in INDEX_HTML
         assert "scroll-behavior" not in INDEX_HTML  # UA default is auto
-        assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
+        assert f"::selection{{background:{paint('accent')};color:{paint('surface')}}}" in (
             INDEX_HTML
         )
-        # The Reload button sits on the ink h1 band, where the brass accent
-        # alone is 2.88:1 (WCAG 1.4.11); the band needs the brass-soft ring.
-        assert f"h1 :focus-visible{{outline-color:{TOKENS['accent-soft']}}}" in INDEX_HTML
+        # The tabs and Reload sit on the title band, where the link accent
+        # is 2.88:1 (WCAG 1.4.11); the band needs the soft ring.
+        assert f"header :focus-visible{{outline-color:{TOKENS['accent-soft']}}}" in INDEX_HTML
 
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
         """A busy table's "Loading…" sits where the reader is, not mid-table.
@@ -3598,50 +3577,65 @@ class TestEncodingNegotiation:
         assert "inset:auto 1rem 1rem auto" in veil
         assert "position:absolute" not in veil
 
-    def test_small_viewport_caps_the_table_and_keeps_the_title_band(self) -> None:
-        """Every viewport bounds table height; phone also keeps the title band.
+    def test_print_says_what_the_page_shows(self) -> None:
+        """A printed list has its count, its filters while they are set, and page numbers.
 
-        An uncapped table pushes Show more a full scroll away and forces
-        layout of every row; the capped region is the content-visibility
-        scrollport and keeps Show more on screen. Phone width also pins the
-        title band.
+        The page held 40 of 67 rows and hid the count with the controls around it.
+        """
+        from rebrew.coverage.dashboard import INDEX_HTML
+        from rebrew.coverage.dashboard_assets import VIEWS_JS
+
+        printed = INDEX_HTML.split("@media print{")[1].split("</style>")[0]
+        hidden = printed.split("{display:none}")[0].rpartition("}")[2].split(",")
+        assert "#filter-target" in hidden
+        assert ":has(>#clear-filters:disabled)>div" in hidden
+        assert not {".filters", ".hint", "#results-hint"} & set(hidden)
+        assert 'content:"Page " counter(page) " of " counter(pages)' in INDEX_HTML
+        # Ten counts and more run off an upright page: the section lists them instead.
+        assert "columns.length > 9" in VIEWS_JS
+        assert "@media print{#sections-rows.wide,.wide tbody{display:block}" in VIEWS_JS
+
+    def test_filter_row_keeps_the_count_beside_the_search(self) -> None:
+        """At 820px the search gives way before the count moves to a line of its own."""
+        from rebrew.coverage.dashboard import INDEX_HTML
+
+        assert ".filters :has(>input){flex:1 1 14rem;max-width:20rem}" in INDEX_HTML
+
+    def test_page_scrolls_and_the_table_head_stays(self) -> None:
+        """The table has no scroll box of its own: the page scrolls, as in the report.
+
+        From 64rem the head is pinned to the window, and ``scroll-padding`` keeps a
+        focused control clear of it (WCAG 2.4.11).
         """
         from rebrew.coverage.dashboard import INDEX_HTML
 
-        # Height cap is on the base rule (all viewports), not only the phone
-        # media query: desktop used to grow unbounded and still hit long tasks.
-        scroll = INDEX_HTML.split(".table-scroll{")[1].split("}")[0]
-        assert "max-height:60vh" in scroll
-        assert "overflow-y:auto" in scroll
-        # Focused disclosures inside the cap land under the sticky th on Tab;
-        # the base rule clears the header row (WCAG 2.4.11), not only phones.
-        assert "scroll-padding-top:2.75rem" in scroll
-        # Margin/padding and sticky share one phone-width ``h1`` rule (a second
-        # ``h1{`` block cost a cold-flight repeat of the selector).
-        assert (
-            "h1{margin:-1rem -1rem 1rem;padding:.75rem 1rem;position:sticky;top:0;z-index:1}"
-            in INDEX_HTML
-        )
-        # The ~3.5rem sticky band (1.5rem padding + title): focused controls scroll clear (WCAG 2.4.11).
-        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
-        # Page padding does not apply inside the capped region, so it needs the
-        # same focus clearance under the sticky band.
-        assert ".table-scroll{scroll-padding-top:6rem}" in INDEX_HTML
-        # Sticky header row: otherwise column names scroll away (Sections has
-        # 15 columns). Its opaque ground hides rows passing under it.
-        header = INDEX_HTML.split("th{")[1].split("}")[0]
-        assert "position:sticky;top:0" in header, header
+        assert "60vh" not in INDEX_HTML
+        wide = INDEX_HTML.split("@media (min-width:64rem){")[1].split("@media")[0]
+        assert ".table-scroll{overflow:visible}" in wide
+        assert "th{position:sticky;top:0}" in wide
+        assert "html{scroll-padding-top:3.5rem}" in INDEX_HTML
 
-    def test_page_hint_never_renders_an_absent_tip(self) -> None:
-        """A view with no Show more button supplies no tip; the hint must omit it.
+    def test_narrow_rows_stack_instead_of_scrolling_sideways(self) -> None:
+        """Below 64rem a row is a block; the head and empty cells stay for a reader."""
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        ``setListPageMessage`` appends the tip to the count. Unpaged Sections
-        passes neither ``tip`` nor ``tipCapped``, so the count stands alone,
-        not ending in ``undefined``.
-        """
-        from rebrew.coverage.dashboard import APP_JS_WIRE
+        narrow = INDEX_HTML.split("@media screen and (max-width:63.99rem){")[1].split("@media")[0]
+        assert "tr{display:grid;" in narrow
+        assert "td:empty{position:absolute}" in narrow
+        head = narrow.split("thead{")[1].split("}")[0]
+        assert "clip-path:inset(50%)" in head and "display:none" not in head
+        # The unit a column head carries on a wide screen follows the number here.
+        assert '.size:not(:empty)::after{content:" B"}' in narrow
 
-        assert "hint.textContent=tail?msg" in APP_JS_WIRE
+    def test_every_count_mark_has_the_form_of_its_map_cell(self) -> None:
+        """RELOC and PROVEN are told apart without color: the count shows the form too."""
+        from rebrew.coverage.dashboard import APP_JS_WIRE, INDEX_HTML
+        from rebrew.status_style import CELL_SHAPES
+
+        for shape in set(CELL_SHAPES.values()):
+            assert f".counts .{shape}::before{{" in INDEX_HTML
+        shapes = re.search(r"CELL_SHAPES=(\{[^}]*\})", APP_JS_WIRE)
+        assert shapes and json.loads(shapes.group(1)) == CELL_SHAPES
 
     def test_history_rows_are_positional_only(self) -> None:
         """``historyRowHtml`` takes the ``cols`` array, not the old object row.
@@ -4566,7 +4560,7 @@ class TestHostValidation:
         # fetch mode misses the preload and downloads bootstrap twice.
         assert "await fetch(path,{signal})" in js
         assert "credentials:" not in js
-        assert "Promise.all([loadSummary()," in js
+        assert "Promise.all([summaryLoad,functionsLoad,viewLoad])" in js
         assert "loadFunctions()" in js
         # Bootstrap reuses the functionsLoad slot so chunked inserts are awaited
         # with summary/view (a bare renderFunctions call would float).
@@ -4581,15 +4575,6 @@ class TestHostValidation:
         assert "renderHistory" in views_js
         assert "renderSections" not in js
         assert f'import("{VIEWS_JS_URL}")' in js
-        # First intent raises the chunk fetch to high priority: ensureLazyViews
-        # inserts a modulepreload link (fetchpriority=high) for the hashed URL
-        # before importing, since import() itself takes no priority. The shell
-        # carries no modulepreload (asserted above), so a Functions-only visit
-        # still downloads none of the chunk.
-        assert 'link.rel="modulepreload"' in js
-        assert f'link.href="{VIEWS_JS_URL}"' in js
-        assert 'link.setAttribute("fetchpriority","high")' in js
-        assert "preloadLazyViews()" in js
 
     @pytest.mark.parametrize(
         ("path", "accept", "encoding", "prefix", "raw_attr"),

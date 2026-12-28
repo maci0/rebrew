@@ -221,7 +221,7 @@ class TestCmdList:
         captured = capsys.readouterr()
         assert "Candidates (2" in captured.err
         assert "0x10001000" in captured.err
-        assert "32B" in captured.err
+        assert "32 B" in captured.err
         assert "func_a" in captured.err
         assert "func_b" in captured.err
 
@@ -239,8 +239,8 @@ class TestCmdList:
         # The index column is the promise of the name: one row per candidate,
         # numbered in order, not just the names appearing somewhere.
         rows = [
-            re.search(r"│\s*(\d)\s*│", line)
+            re.match(r"(\d)\s+0x", line)
             for line in captured.err.splitlines()
-            if re.search(r"│\s*\d+\s*│", line)
+            if re.match(r"\d+\s+0x", line)
         ]
         assert [row.group(1) for row in rows if row] == ["0", "1", "2"]

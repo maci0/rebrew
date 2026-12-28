@@ -10,7 +10,6 @@ lazy from pathlib import Path
 lazy from typing import Any
 lazy from urllib.parse import urlsplit
 
-lazy from rich.panel import Panel
 lazy from rich.text import Text
 
 from rebrew import __version__
@@ -51,7 +50,16 @@ lazy import rebrew.doctor.checks as checks_mod
 lazy from rebrew.cli import console as console
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import TerminalTable, md5_file, read_json_text, try_parse_int
+lazy from rebrew.utils import (
+    TerminalTable,
+    counted,
+    error_text,
+    md5_file,
+    plural,
+    read_json_text,
+    try_parse_int,
+    untrusted_ident,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,15 +71,10 @@ _BINSYNC_STALE_AFTER = timedelta(days=14)
 #: the whole future interval.
 _BINSYNC_FUTURE_TOLERANCE = timedelta(days=1)
 
-_STATUS_ICONS = {
-    OK: "\u2705",
-    FAIL: "\u274c",
-    WARN: "\u26a0\ufe0f",
-    SKIP: "\u23ed\ufe0f",
-}
+_STATUS_WORDS = {OK: "pass", FAIL: "fail", WARN: "warn", SKIP: "skip"}
 
 _STATUS_STYLES = {
-    OK: "green",
+    OK: "",
     FAIL: "red",
     WARN: "yellow",
     SKIP: "dim",
@@ -150,7 +153,7 @@ def check_optional_tools(
         return CheckResult(
             name="Optional tools",
             status=WARN,
-            message="angr installed but claripy is missing — prove will crash",
+            message="angr installed but claripy is missing; prove will crash",
             fix=_prove_install_fix(
                 optional=False, checkout_install=checkout_install, tool_install=tool_install
             ),
@@ -275,7 +278,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
         return CheckResult(
             name="FLIRT signatures",
             status=SKIP,
-            message=f"{len(sig_files)} sig file(s) found, but python-flirt is not installed",
+            message=f"{counted(len(sig_files), 'sig file')} found, but python-flirt is not installed",
             fix=(
                 "Reinstall rebrew so its pinned python-flirt archive builds "
                 f"(uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}); "
@@ -323,13 +326,13 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
         return CheckResult(
             name="FLIRT signatures",
             status=WARN,
-            message=f"{len(sig_files)} file(s), {total} sigs load; {len(problems)} problem file(s)",
+            message=f"{counted(len(sig_files), 'file')}, {total} sigs load; {counted(len(problems), 'problem file')}",
             fix=_flirt_problem_fix(problems),
         )
     return CheckResult(
         name="FLIRT signatures",
         status=OK,
-        message=f"{len(sig_files)} file(s), {total} signatures load",
+        message=f"{counted(len(sig_files), 'file')}, {total} signatures load",
     )
 
 
@@ -357,7 +360,7 @@ def check_ghidra_sync(cfg: ProjectConfig) -> CheckResult:
         missing_msg = f"ghidra-cli found ({found}), but ghidra_program_path is not set"
         ready_msg = f"ghidra-cli backend ready ({found})"
     else:
-        missing_msg = "ghidra_program_path is not set — sync may target the wrong program"
+        missing_msg = "ghidra_program_path is not set; sync may target the wrong program"
         ready_msg = f"ReVa backend ready (program: {program_path})"
 
     if not program_path:
@@ -389,7 +392,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
         return CheckResult(
             name="BinSync sync",
             status=WARN,
-            message="no BinSync state dir configured — field sync requires "
+            message="no BinSync state dir configured; field sync requires "
             "--state-dir or targets.<name>.binsync_state_dir",
             fix="Set targets.<name>.binsync_state_dir in rebrew-project.toml "
             "(or pass --state-dir to rebrew sync push).",
@@ -401,8 +404,9 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             name="BinSync sync",
             status=FAIL,
             message="BinSync state dir configured but declib (the binsync extra) is not "
-            "installed — every sync push/pull/summary exits before writing",
+            "installed: every sync push/pull/summary exits before writing",
             fix=(
+                "Install the binsync extra: "
                 f"uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v{__version__}' "
                 "(or from a checkout: uv sync --extra binsync)."
             ),
@@ -447,7 +451,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} belongs to a different binary "
-                "(binary_hash mismatch) — its addresses do not name this target",
+                "(binary_hash mismatch): its addresses do not name this target",
                 fix="Point binsync_state_dir at this target's state dir, or export "
                 "a fresh one for this binary.",
             )
@@ -458,9 +462,9 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
         return CheckResult(
             name="BinSync sync",
             status=WARN,
-            message=f"BinSync state dir {state} is not a git repository — the "
+            message=f"BinSync state dir {state} is not a git repository; the "
             "plugin workflow expects a versioned shared state",
-            fix="git init the state dir (or clone the team's state repo).",
+            fix="Run 'git init' in the state directory, or clone the team's state repository.",
         )
     # Staleness: if nothing has been committed recently, the plugin (or a
     # collaborator) is not relaying; Ghidra will never see the export.
@@ -495,7 +499,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} has a future-dated last commit "
-                f"({last.date().isoformat()}) — clock skew or a forged "
+                f"({last.date().isoformat()}): clock skew or a forged "
                 "GIT_COMMITTER_DATE; staleness cannot be judged from it",
                 fix="Check the committing host's clock, or make a fresh "
                 "commit with a correct date.",
@@ -510,7 +514,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} has not been committed in "
-                f"{floor_places(age.total_seconds() / 86400, 1):.1f} days — the BinSync Ghidra plugin may not be "
+                f"{floor_places(age.total_seconds() / 86400, 1):.1f} days; the BinSync Ghidra plugin may not be "
                 "relaying (Ghidra will not see exports)",
                 fix="Check that the BinSync Ghidra plugin is installed and "
                 "watching this state dir.",
@@ -521,7 +525,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
         return CheckResult(
             name="BinSync sync",
             status=WARN,
-            message=f"BinSync state dir {state} has no commits yet — sync state "
+            message=f"BinSync state dir {state} has no commits yet; sync state "
             "is unchecked (Ghidra may not see exports)",
             fix="Export once with 'rebrew sync push --state-dir <dir>' and "
             "confirm the BinSync Ghidra plugin is watching this state dir.",
@@ -554,7 +558,13 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
             message="no CRT DLL import; cannot distinguish static LIBC from LIBCMT",
         )
     if not info.base_cflags:
-        return CheckResult(name="CRT linkage", status=SKIP, message="CRT linkage not identifiable")
+        return CheckResult(
+            name="CRT linkage",
+            status=SKIP,
+            message=f"{info.crt} ({info.crt_linkage}): the binary is not from MSVC"
+            if info.crt
+            else "CRT linkage not identifiable",
+        )
 
     detected = info.base_cflags
     # Match whole tokens so release and debug runtime flags stay distinct.
@@ -562,14 +572,14 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="CRT linkage",
             status=OK,
-            message=f"{info.crt} ({info.crt_linkage}) — base_cflags matches ({detected})",
+            message=f"{info.crt} ({info.crt_linkage}): base_cflags matches ({detected})",
         )
     return CheckResult(
         name="CRT linkage",
         status=WARN,
         message=f"{info.crt} ({info.crt_linkage}) needs base_cflags {detected}, "
         f"project has '{base_cflags or '(unset)'}'",
-        fix=f'Set base_cflags = "/nologo /c {detected}" in rebrew-project.toml',
+        fix=f'Set base_cflags = "/nologo /c {detected}" in rebrew-project.toml.',
     )
 
 
@@ -791,9 +801,9 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             return CheckResult(
                 name="Optimization level",
                 status=WARN,
-                message=f"binary shows {opt_level} wrapper styles — project cflags "
+                message=f"binary shows {opt_level} wrapper styles; project cflags "
                 f"'{cflags}' can only match one half; use per-function flag sweeps",
-                fix="rebrew match flags <file>",
+                fix="Run 'rebrew match flags <file>'.",
             )
         # No pinned project flag is not evidence of per-function flags: an
         # unset ``cflags`` still compiles every function with resolve_cflags'
@@ -803,7 +813,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         return CheckResult(
             name="Optimization level",
             status=SKIP,
-            message=f"{opt_level} detected — no pinned project flag, "
+            message=f"{opt_level} detected; no pinned project flag, "
             "and no per-function flag evidence checked",
         )
 
@@ -812,13 +822,13 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         return CheckResult(
             name="Optimization level",
             status=OK,
-            message=f"binary fingerprint shows {detected}{crt_note} — cflags matches",
+            message=f"binary fingerprint shows {detected}{crt_note}; cflags matches",
         )
     return CheckResult(
         name="Optimization level",
         status=WARN,
         message=f"binary fingerprint shows {detected}, project cflags is '{cflags or '(unset)'}'",
-        fix=f'Set compiler cflags to "{detected}" in rebrew-project.toml (or per-function metadata)',
+        fix=f'Set compiler cflags to "{detected}" in rebrew-project.toml (or per-function metadata).',
     )
 
 
@@ -867,6 +877,10 @@ def _resolve_check(name: str) -> Any:
     return resolve_pkg_hook(name, globals()[name], _DEFAULT_INTEGRATION_CHECKS[name])
 
 
+# What the report names while no project configuration could be read.
+_NO_TARGET = "(unknown)"
+
+
 def run_doctor(target: str | None = None) -> DoctorReport:
     """Run all diagnostic checks and return a report."""
     report = DoctorReport()
@@ -874,7 +888,7 @@ def run_doctor(target: str | None = None) -> DoctorReport:
     config_result, cfg = _resolve_check("check_config_parse")(target=target)
     report.checks.append(config_result)
     if cfg is None:
-        report.target = target or "(unknown)"
+        report.target = target or _NO_TARGET
         return report
 
     report.target = cfg.target_name
@@ -980,46 +994,42 @@ def run_doctor(target: str | None = None) -> DoctorReport:
 
 
 def render_doctor(report: DoctorReport) -> None:
-    """Print the doctor panel. The title is the target name, not a filesystem path."""
+    """Print one row per check, each fix under its finding, and the counts last."""
     from rebrew.cli import console as _cli_console
 
     out = resolve_pkg_hook("console", console, _cli_console)
-    table = TerminalTable(show_header=True, header_style="bold", pad_edge=False, expand=False)
-    table.add_column("", width=2, no_wrap=True)
-    table.add_column("Check", width=20, no_wrap=True, overflow="ellipsis")
-    table.add_column("Message", overflow="fold")
-    table.add_column("Fix", overflow="fold", style="dim")
+    table = TerminalTable(
+        title=f"Doctor: {untrusted_ident(report.target)}"
+        if report.target not in ("", _NO_TARGET)
+        else "Doctor",
+        show_header=False,
+    )
+    table.add_column("Result", no_wrap=True)
+    table.add_column("Check", no_wrap=True)
+    table.add_column("Finding", ratio=1)
 
     for check in report.checks:
-        icon = _STATUS_ICONS.get(check.status, "?")
         style = _STATUS_STYLES.get(check.status, "")
+        finding = Text(error_text(check.message))
+        if check.fix:
+            finding.append(f"\nfix: {check.fix}", style="dim")
         table.add_row(
-            icon,
-            Text(check.name, style=style),
-            Text(check.message, style=style),
-            Text(check.fix or ""),
+            Text(_STATUS_WORDS.get(check.status, check.status), style=f"bold {style}".strip()),
+            Text(check.name),
+            finding,
         )
 
-    parts = []
-    if report.pass_count:
-        parts.append(f"[green]{report.pass_count} passed[/green]")
-    if report.fail_count:
-        parts.append(f"[red]{report.fail_count} failed[/red]")
-    if report.warn_count:
-        parts.append(f"[yellow]{report.warn_count} warnings[/yellow]")
-    if report.skip_count:
-        parts.append(f"[dim]{report.skip_count} skipped[/dim]")
-
-    border = "green" if report.passed else "red"
-    panel = Panel(
-        table,
-        title=f"Rebrew Doctor — target: {report.target}",
-        subtitle="  ".join(parts),
-        border_style=border,
-    )
-    out.print(panel)
-
-    if report.passed:
-        out.print("[green]  Project looks healthy![/green]")
-    else:
-        out.print("[red]  Issues found. Fix the failures above and re-run.[/red]")
+    out.print(table)
+    counts = [
+        f"[{style}]{count} {word}[/{style}]"
+        for count, word, style in (
+            (report.pass_count, "passed", "none"),
+            (report.fail_count, "failed", "red"),
+            (report.warn_count, plural(report.warn_count, "warning"), "yellow"),
+            (report.skip_count, "skipped", "dim"),
+        )
+        if count
+    ]
+    out.print(f"\n{', '.join(counts) or 'no checks ran'}")
+    if not report.passed:
+        out.print("Fix the failures above, then run rebrew doctor again.")

@@ -15,11 +15,11 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import json_print
-lazy from rebrew.utils import TerminalTable, console, split_source_lines
+lazy from rebrew.utils import TerminalTable, console, counted, split_source_lines
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew dev refactor  # Suggest refactoring opportunities\n\n"
+    "  rebrew dev refactor\n\n"
     "  # Only large files, machine-readable\n"
     "  rebrew dev refactor --min-lines 400 --json\n\n"
     "  rebrew dev refactor --repository ../rebrew  # Point at a different tree\n"
@@ -27,7 +27,7 @@ _EPILOG = (
 
 
 app = typer.Typer(
-    help="Analyze the rebrew source tree and suggest refactoring opportunities.",
+    help="List long files and functions in the rebrew source tree.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -131,24 +131,20 @@ def _make_suggestions(
 ) -> list[str]:
     suggestions: list[str] = []
     if too_long:
-        suggestions.append("Consider splitting this module into smaller, focused files.")
+        suggestions.append("Split this module into smaller files.")
     if todos:
-        suggestions.append(
-            f"Address {todos} TODO comment(s) – they often indicate unfinished refactoring."
-        )
+        suggestions.append(f"Resolve {counted(todos, 'TODO comment')}.")
     if missing_typing:
         suggestions.append("Add type hints to functions and variables.")
     if for_loops > 10:
         suggestions.append(
-            "Many for-loops detected – check whether order or shared state requires the"
-            " serial form before changing the loop shape; measure any lane or thread split."
+            f"{for_loops} for loops: check whether order or shared state needs the serial form before "
+            "changing one, and measure the change."
         )
     if while_loops > 5:
-        suggestions.append(
-            "Multiple while loops – ensure they have clear exit conditions; consider using functions with early returns."
-        )
+        suggestions.append(f"{while_loops} while loops: check that each has an exit condition.")
     if not suggestions:
-        suggestions.append("No obvious refactoring triggers detected.")
+        suggestions.append("No suggestions.")
     return suggestions
 
 
@@ -187,8 +183,11 @@ def main(
         json_print({"files": results})
         return
 
-    table = TerminalTable(show_header=True, header_style="bold magenta")
-    table.add_column("File", style="dim", width=40)
+    if not results:
+        console.print(f"No suggestions for {counted(len(files), 'file')}.")
+        return
+    table = TerminalTable()
+    table.add_column("File", style="dim")
     table.add_column("Lines", justify="right")
     table.add_column("Suggestions")
     for r in results:

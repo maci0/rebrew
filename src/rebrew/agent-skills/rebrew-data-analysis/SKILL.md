@@ -58,17 +58,17 @@ rebrew data list [--link-map build/server.map] [--summary|--conflicts] --json
 rebrew data resolve 0x10025000 --width 4 --json
 rebrew data dispatch --json [--min-table-len 5] [--max-pointer-stride 8]
 rebrew data bss --json
-rebrew data fix-bss --dry-run   # preview first; then without --dry-run writes bss_padding.c + rows
+rebrew data fix-bss --dry-run                # preview first; then without --dry-run writes bss_padding.c + rows
 rebrew data mark-literals --dry-run --json
 rebrew build check-tu-data --json
-rebrew data header --dry-run    # planned path/counts; --output FILE inspects; --force overwrites
-rebrew data layout audit [--section .rdata]   # default .data; reports SPAN/ORDER
-rebrew data set --type '0x10025000=unsigned char *' --dry-run --json # then apply with --expected-digest DIGEST
-rebrew data set --section 0x10025000=.rdata --dry-run --json        # fixes W016; apply as above
+rebrew data header --dry-run                 # planned path/counts; --output FILE inspects; --force overwrites
+rebrew data layout audit [--section .rdata]  # default .data; reports SPAN/ORDER
+rebrew data set --type '0x10025000=unsigned char *' --dry-run --json  # then apply with --expected-digest DIGEST
+rebrew data set --section 0x10025000=.rdata --dry-run --json  # fixes W016; apply as above
 rebrew data layout fix-ownership --dry-run
-rebrew data layout fill [--dry-run]  # preview first
+rebrew data layout fill [--dry-run]          # preview first
 rebrew data layout own --dry-run
-rebrew data layout converge --dry-run # does not rebuild; rebuild, then verify
+rebrew data layout converge --dry-run        # does not rebuild; rebuild, then verify
 rebrew verify --data --built build/<target>
 rebrew todo --category data-drift --json
 ```

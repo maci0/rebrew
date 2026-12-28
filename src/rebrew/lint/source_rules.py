@@ -229,11 +229,11 @@ def staleness_fix(cfg: ProjectConfig | None) -> str:
     except OSError:
         binary_newer = None
 
-    annotate = "re-annotate the moved functions (`rebrew skeleton <new_va>` or edit the bound VA)"
+    annotate = "re-annotate the moved functions ('rebrew skeleton <new_va>' or edit the bound VA)"
     if binary_newer is True:
         return (
-            "The target binary is newer than the function inventory — it likely changed: "
-            "re-run `rebrew intake` / `rebrew binary functions` to refresh it, then " + annotate
+            "The target binary is newer than the function inventory; it likely changed: "
+            "re-run 'rebrew intake' / 'rebrew binary functions' to refresh it, then " + annotate
         )
     if binary_newer is False:
         return (
@@ -244,7 +244,7 @@ def staleness_fix(cfg: ProjectConfig | None) -> str:
         )
     return (
         "The function inventory no longer matches these annotations: if the target binary "
-        "changed, re-run `rebrew intake` / `rebrew binary functions` to refresh it; "
+        "changed, re-run 'rebrew intake' / 'rebrew binary functions' to refresh it; "
         "otherwise " + annotate + " (or regenerate the inventory if it was built from a "
         "different binary, e.g. a rebuilt artifact)"
     )
@@ -310,16 +310,16 @@ def check_W028_stale_annotation(
             result.binding_line,
             "W028",
             f"annotation VA 0x{va_int:x} points inside function "
-            f"'{host[2] or 'a function'}' (moved/merged) — re-annotate the "
-            "bound VA or refresh the function inventory (`rebrew binary functions`)" + hint,
+            f"'{host[2] or 'a function'}' (moved/merged): re-annotate the "
+            "bound VA or refresh the function inventory ('rebrew binary functions')" + hint,
         )
     else:
         result.warning(
             result.binding_line,
             "W028",
             f"annotation VA 0x{va_int:x} has no function in the current "
-            "function inventory (removed or shifted) — re-annotate the bound VA "
-            "or refresh the function inventory (`rebrew binary functions`)" + hint,
+            "function inventory (removed or shifted); re-annotate the bound VA "
+            "or refresh the function inventory ('rebrew binary functions')" + hint,
         )
 
 
@@ -628,7 +628,7 @@ def check_E023_naked_asm(
     result.error(
         naked_line,
         "E023",
-        f"whole-function __declspec(naked) + __asm/__emit is not allowed{suffix} — "
+        f"whole-function __declspec(naked) + __asm/__emit is not allowed{suffix}; "
         "naked asm is only for minor padding (1-2 alignment bytes: nop / _emit 0x90 / 0xCC); "
         "decompile the function to C instead",
     )
@@ -878,7 +878,7 @@ def check_W020_asm_dump(
         result.warning(
             i,
             "W020",
-            f"{kind} in {name or '<unparsed definition>'}{suffix} — rewrite as C where possible "
+            f"{kind} in {name or '<unparsed definition>'}{suffix}: rewrite as C where possible "
             "or document original assembly provenance with a BLOCKER or "
             "rebrew source document-assembly",
         )
@@ -1215,7 +1215,7 @@ def check_W022_zero_init_bss(
                 int(child.start_point.row) + 1,
                 "W022",
                 "file-scope zero initializer (= {0} / = 0) puts the global in "
-                ".data, not .bss — leave it uninitialized to keep the PE small",
+                ".data, not .bss: leave it uninitialized to keep the PE small",
             )
 
 

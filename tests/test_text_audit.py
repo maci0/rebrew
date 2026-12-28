@@ -274,8 +274,7 @@ class TestTextAuditCli:
         _patch_layout(monkeypatch, objects=[(0x10, {"alpha": 0}), (0x20, {"beta": 0})])
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 1
-        assert "correct-VA: 1" in result.output
-        assert "misplaced: 1" in result.output
+        assert ": 1 at the reference address, 1 at another" in result.output
         assert "beta" in result.output
         assert "exp 0x00001020" in result.output
         assert "our 0x00001010" in result.output

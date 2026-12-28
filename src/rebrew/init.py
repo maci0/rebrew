@@ -21,6 +21,7 @@ import typer
 lazy import tomlkit
 lazy from rich.markup import escape as markup_escape
 lazy from rich.prompt import Confirm, Prompt
+lazy from rich.text import Text
 
 lazy from rebrew.cli import (
     EXIT_INTERRUPTED,
@@ -54,22 +55,26 @@ lazy from rebrew.init_profiles import (
     MSVC_CONSTRAINTS,
     profile_defaults,
     profile_families,
+    profile_families_text,
     profile_hint,
+    profiles_for_binary,
     withdrawn_profile_reason,
 )
 lazy from rebrew.init_skills import agent_skill_files as agent_skill_files
 lazy from rebrew.init_skills import require_packaged_asset as _require_packaged_asset
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.theme import RICH_STYLES
 
 if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo
 lazy from rebrew.compiler.toolchain import toolchain_link_candidates
+lazy from rebrew.present import field_list
 lazy from rebrew.utils import (
     ascii_slug,
     atomic_write_bytes,
     atomic_write_text,
     console,
+    counted,
+    error_text,
     file_bytes_equal,
     file_lock,
     read_json_text,
@@ -91,10 +96,8 @@ app = typer.Typer(
         "  rebrew init --target mygame --binary mygame.exe\n\n"
         "  rebrew init --toolchain gcc-14.2.0\n\n"
         "  rebrew init --refresh-agents\n\n"
-        "[dim]Creates rebrew-project.toml, project instructions and skills, and source/binary directories. Defaults to msvc-6.0 and program.exe. Place reference binaries in original/. --refresh-agents updates generated instructions while preserving the project-owned section. Use rebrew intake for guided binary onboarding.[/dim]\n\n"
-        "[bold]Toolchains:[/bold]\n\n"
-        "  rebrew toolchain list\n\n"
-        "[dim]All shipped profiles compile in Docker. Pull or build the selected image before compiling; there is no host compiler fallback.[/dim]\n\n"
+        "Writes rebrew-project.toml, agent instructions and the source and binary directories. The defaults are msvc-6.0 and program.exe; the binary goes to original/. --refresh-agents rewrites the generated instructions and keeps your own section. rebrew intake does all of this from a binary.\n\n"
+        "Every profile compiles in a container image. Pull it with rebrew toolchain pull before the first compile.\n\n"
     ),
 )
 
@@ -192,6 +195,13 @@ def _scaffold_lock_path(cwd: Path) -> Path:
     return cwd / ".agents" / ".rebrew-scaffold.lock"
 
 
+def _compiler_named(tc: ToolchainInfo) -> str:
+    """The detected compiler of *tc* in words."""
+    from rebrew.toolchain_detect import compiler_name
+
+    return compiler_name(tc.family, getattr(tc, "version_hint", "") or "")
+
+
 def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
     """Warn when a high-confidence compiler-family detection contradicts the
     chosen profile: a Zig-built DLL with an ``msvc-6.0`` profile can never
@@ -202,12 +212,13 @@ def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
         return
     if getattr(tc, "confidence", "") != "high":
         return
-    hint = getattr(tc, "version_hint", "") or ""
-    alt = FAMILY_COUNTERPART.get(family)
-    alt_msg = f" — use --toolchain {alt}" if alt else ""
+    from rebrew.toolchain_detect import suggest_profile
+
+    alt = FAMILY_COUNTERPART.get(family) or suggest_profile(tc)
+    alt_msg = f"; use --toolchain {alt}" if alt else ""
     console.print(
-        f"[yellow]warning:[/yellow] binary looks like {family}"
-        f"{' ' + hint if hint else ''} (high confidence) but profile is "
+        f"[yellow]warning:[/yellow] binary looks like {_compiler_named(tc)} "
+        "(high confidence) but profile is "
         f"'{profile}'{alt_msg}; byte matching will not converge"
     )
 
@@ -234,7 +245,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
         _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
         msg = (
             f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
-            f"'{profile}' is a 32-bit compiler — switch to --toolchain "
+            f"'{profile}' is a 32-bit compiler; switch to --toolchain "
             f"{'/'.join(sorted(_bitness_16))} for byte matching (or document "
             "functions as blockers)"
         )
@@ -243,7 +254,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     else:
         msg = (
             f"profile '{profile}' is a 16-bit compiler but the binary is "
-            f"{binary_format}/{arch} — use a 32-bit profile (e.g. msvc-6.0)"
+            f"{binary_format}/{arch}; use a 32-bit profile (e.g. msvc-6.0)"
         )
         console.print(f"[yellow]warning:[/yellow] {msg}")
 
@@ -437,7 +448,7 @@ def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = Fals
     if not planned:
         if refused:
             console.print(
-                f"[yellow]warning:[/yellow] no agent-skills written ({refused} path(s) skipped)."
+                f"[yellow]warning:[/yellow] no agent-skills written ({counted(refused, 'path')} skipped)."
             )
         return
 
@@ -467,10 +478,10 @@ def _copy_agent_skills(dest: Path, target_name: str, *, json_output: bool = Fals
             )
 
     if written and not json_output:
-        console.print("[green]Created .agents/skills/[/] (workflow instructions)")
+        console.print("Created .agents/skills/ (workflow instructions)")
     if not written and refused:
         console.print(
-            f"[yellow]warning:[/yellow] no agent-skills written ({refused} path(s) skipped)."
+            f"[yellow]warning:[/yellow] no agent-skills written ({counted(refused, 'path')} skipped)."
         )
 
 
@@ -543,7 +554,7 @@ def _link_toolchain(
     if tools_name is None:
         console.print(
             "[yellow]warning:[/yellow] "
-            f"profile '{compiler_profile}' has no vendored toolchain dir — nothing to link"
+            f"profile '{compiler_profile}' has no vendored toolchain dir, nothing to link"
         )
         return None
 
@@ -565,9 +576,7 @@ def _link_toolchain(
     target = cwd / "toolchain" / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or target.exists():
-        console.print(
-            f"[yellow]toolchain/{markup_escape(str(rel))} already exists; leaving it as-is[/]"
-        )
+        console.print(f"toolchain/{markup_escape(str(rel))} exists and is not changed")
         return target
 
     try:
@@ -585,9 +594,7 @@ def _link_toolchain(
             json_mode=json_output,
         )
     if not json_output:
-        console.print(
-            f"[green]Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}[/]"
-        )
+        console.print(f"Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}")
     return target
 
 
@@ -624,6 +631,26 @@ def _rewrite_compiler_paths(toml_content: str, layout: tuple[str, str, str]) -> 
 
 #: Binary candidates the wizard offers when picking the target binary.
 _WIZARD_BINARY_GLOBS = ("*.exe", "*.dll", "*.sys", "*.bin", "*.com")
+#: First bytes of the formats whose files usually have no extension: ELF and Mach-O.
+_EXECUTABLE_MAGICS = frozenset(
+    {
+        b"\x7fELF",
+        b"\xfe\xed\xfa\xce",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+    }
+)
+
+
+def _has_executable_magic(path: Path) -> bool:
+    """True for an ELF or Mach-O file, whatever its name."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) in _EXECUTABLE_MAGICS
+    except OSError:
+        return False
 
 
 def _wizard_active(wizard: bool, json_output: bool, ctx: typer.Context | None) -> bool:
@@ -676,40 +703,24 @@ def _prompt_target_name(binary_name: str, target_name: str) -> str:
             return validate_target_name(answer)
         except ConfigError as exc:
             # Correct at the field, not after every later question in main().
-            console.print(untrusted_ident(exc), style=RICH_STYLES["yellow"], markup=False)
-            console.print(
-                "Use a single name without path separators.",
-                style=RICH_STYLES["yellow"],
-                markup=False,
-            )
+            reason = untrusted_ident(exc)
+            console.print(f"{reason[:1].upper()}{reason[1:]}", markup=False)
+            console.print("Use a single name without path separators.")
             default = target_name
 
 
-def _resolve_manual_binary(cwd: Path, raw: str) -> str:
-    """Validate a manually entered binary path/name and return its name.
-
-    Accepts ``name``, ``original/name``, or a relative/absolute path to an
-    existing file; the returned value is always the bare binary name (an
-    ``original/`` prefix is stripped by the caller's normalization)."""
-    p = Path(raw)
-    candidates = [p] if p.is_absolute() else [p, cwd / "original" / raw]
-    if not any(c.is_file() for c in candidates):
-        console.print(
-            f"[{RICH_STYLES['yellow']}]No such file — keeping the value as-is: "
-            f"{markup_escape(raw)}[/]"
-        )
-    name = Path(raw).name
-    return name or raw
+def _entered_binary_name(raw: str) -> str:
+    """The bare file name of a typed path or name (``original/x.exe`` is ``x.exe``)."""
+    return Path(raw).name or raw
 
 
 def _prompt_binary(cwd: Path, binary_name: str) -> str:
     """Wizard step 1: pick (or enter) the target binary.
 
     Scans ``original/`` first, then the cwd root (non-recursive) for known
-    binary extensions and offers the hits as numbered choices plus an
-    "m" (manual path/name) option; manual input keeps the value on Enter
-    and validates the path with a warning when nothing exists there.  Enter
-    takes the choice the list marks default: the preset binary when listed,
+    binary extensions and ELF or Mach-O files, and offers the hits as numbered
+    choices plus an "m" option for another path or name. The caller reports a
+    name with no file. Enter takes the choice the list marks default: the preset binary when listed,
     else the first listed binary."""
     found: list[Path] = []
     for base in (cwd / "original", cwd):
@@ -718,56 +729,73 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
         for glob in _WIZARD_BINARY_GLOBS:
             # Non-recursive, directory-filtered scan; sorted for stable orders.
             found.extend(sorted(p for p in base.glob(glob) if p.is_file()))
+        listed = set(found)
+        found.extend(
+            p
+            for p in sorted(base.iterdir())
+            if p not in listed and p.is_file() and _has_executable_magic(p)
+        )
     if not found:
         if (cwd / "original" / binary_name).is_file() or (cwd / binary_name).is_file():
             return binary_name
-        return _resolve_manual_binary(
-            cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
+        return _entered_binary_name(
+            Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     labels = [p.relative_to(cwd).as_posix() if p.is_relative_to(cwd) else str(p) for p in found]
     # Enter takes the listed default: the preset binary if listed, else the
     # first listed one (the preset then only via `m`).
     default_index = next((i for i, p in enumerate(found, 1) if p.name == binary_name), 1)
-    console.print("[bold]Select the target binary:[/bold]")
     for i, label in enumerate(labels, 1):
         suffix = " (default)" if i == default_index else ""
         console.print(f"  {i}. {markup_escape(label)}{suffix}")
-    console.print("  m. enter a path/name manually")
+    console.print("  m. another path or name")
     options = [str(i) for i in range(1, len(labels) + 1)] + ["m"]
     choice = Prompt.ask("Binary", choices=options, default=str(default_index), console=console)
     if choice == "m":
-        return _resolve_manual_binary(
-            cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
+        return _entered_binary_name(
+            Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     return Path(labels[int(choice) - 1]).name
 
 
-def _suggested_profile(cwd: Path, binary_name: str) -> tuple[str | None, str]:
+#: Bytes of an MZ header, the shortest header of any supported format.
+_SMALLEST_HEADER = 28
+
+
+def _suggested_profile(
+    cwd: Path, binary_name: str
+) -> tuple[str | None, str, tuple[str, str] | None]:
     """Detect the toolchain of the chosen binary and suggest a profile.
 
-    Returns ``(suggestion, summary)``; ``summary`` is a one-line detection
-    report (family/hint/format/arch) printed by the caller; empty when the
-    binary is missing or detection failed (best-effort)."""
+    Returns ``(suggestion, summary, detected)``; ``summary`` is a one-line
+    detection report (family/hint/format/arch) printed by the caller, empty
+    when the binary is missing; ``detected`` is its ``(format, arch)``, or
+    ``None`` when the format could not be read."""
     from rebrew.toolchain_detect import detect_toolchain
 
     candidates = [cwd / "original" / binary_name, cwd / binary_name]
     binary_path = next((p for p in candidates if p.is_file()), None)
     if binary_path is None:
-        return None, ""
-    summary = f"binary: {binary_path.relative_to(cwd)}"
+        return None, "", None
+    summary = f"{binary_path.relative_to(cwd)}: "
+    if binary_path.stat().st_size < _SMALLEST_HEADER:
+        # Two bytes of "MZ" name a container, but there is no binary to fit.
+        return None, f"{summary}too short to be an executable", None
     detected = _detect_binary_format(binary_path)
     if detected is not None:
-        summary += f" — {detected[0]}/{detected[1]}"
+        summary += f"{detected[0]}/{detected[1]}, "
     try:
         tc = detect_toolchain(binary_path)
     except Exception as exc:  # bad/unknown binaries are fine, but say so
         # Without a suggestion the prompt falls back to the shipped default,
         # so Enter would write a profile detection never endorsed.
-        summary += f"; toolchain detection failed: {exc}"
-        return None, summary
-    if tc.family or tc.version_hint:
-        summary += f"; toolchain: {tc.family} {tc.version_hint} ({tc.confidence})".strip()
-    return _guess_compiler_profile(tc, binary_path), summary
+        summary += f"the compiler could not be detected: {exc}"
+        return None, summary, detected
+    if tc.family in ("", "unknown"):
+        summary += "compiler unknown"
+    else:
+        summary += f"built with {_compiler_named(tc)}, {tc.confidence} confidence"
+    return _guess_compiler_profile(tc, binary_path), summary, detected
 
 
 def _run_wizard(
@@ -795,7 +823,7 @@ def _run_wizard(
         # Fully flagged: nothing to ask, zero prompts even on a TTY.
         return target_name, binary_name, compiler_profile, write_completion_scripts
 
-    console.print("[bold]rebrew init — onboarding wizard[/] (pass --no-wizard to skip)")
+    console.print("[bold]rebrew init, onboarding wizard[/] (pass --no-wizard to skip)")
     # Answers sync into this dict as each prompt returns, so a Ctrl+C mid-flow
     # echoes what was collected rather than the entry defaults.
     answers: dict[str, Any] = {
@@ -811,7 +839,7 @@ def _run_wizard(
         # and the answers let a rerun reproduce it. Say so before re-raising
         # to the shared interrupted report, which names no next step.
         console.print(
-            "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
+            "Canceled. No files were written. To skip the wizard, run:\n  "
             + shell_join(
                 [
                     "rebrew",
@@ -834,6 +862,85 @@ def _run_wizard(
         raise
 
 
+def _prompt_profile(
+    binary_name: str,
+    default: str,
+    suggestion: str | None,
+    detected: tuple[str, str] | None,
+) -> str:
+    """Ask for the compiler profile; the answer is always a known profile.
+
+    Enter takes the detected suggestion, or *default* when no format could be
+    read. With a format but no suggestion there is nothing to take. Two unknown
+    answers fall back to *default* only when it can build the binary; otherwise
+    the wizard stops, since the project would name a compiler that never fits.
+    """
+    if suggestion and suggestion != default:
+        console.print(f"  detection suggests [bold]{markup_escape(suggestion)}[/bold]")
+    fallback: str | None = default
+    # List names before the first ask: someone who types "msvc" should not
+    # have to guess wrong once to learn the spellings.
+    names = [name for name in profile_defaults() if name.startswith("msvc-")]
+    fitting: list[str] | None = None
+    listing = "Profiles, for example:"
+    if detected is not None:
+        binary = "/".join(detected)
+        names = fitting = profiles_for_binary(*detected)
+        listing = (
+            f"Profiles for {binary}:"
+            if names
+            else f"No available compiler profile matches {binary}."
+        )
+        if suggestion is None or default not in names:
+            fallback = None
+    console.print(listing)
+    shown = profile_families_text(names, limit=8, width=console.width)
+    if names:
+        console.print(markup_escape(shown))
+    enter = suggestion or fallback
+    console.print(
+        "Run 'rebrew toolchain list' for all"
+        + (f"; press Enter for {markup_escape(enter)}." if enter else ".")
+    )
+    answer = _ask_profile(enter)
+    if answer in profile_defaults():
+        return answer
+    # Reprompt once. Name the profiles here: --help is not a next step while
+    # the prompt is open.
+    if answer:
+        console.print(f"Unknown profile '{markup_escape(answer)}'.")
+        hint = profile_hint(answer, names=fitting, width=console.width)
+        if not names or shown not in hint:  # the same list is a few lines up
+            console.print(markup_escape(hint))
+    else:
+        console.print("No profile given.")
+    answer = _ask_profile(fallback)
+    if answer in profile_defaults():
+        return answer
+    if fallback is None:
+        error_exit(
+            f"unknown compiler profile {answer!r}. Nothing was written."
+            if answer
+            else "no compiler profile given. Nothing was written.",
+            kind="usage",
+            hint="Run 'rebrew toolchain list' for the names, then "
+            f"'{shell_join(['rebrew', 'init', '--binary', binary_name, '--toolchain', 'NAME'])}'.",
+        )
+    console.print(f"Unknown profile '{markup_escape(answer)}'. {fallback} is kept.")
+    return fallback
+
+
+def _ask_profile(default: str | None) -> str:
+    """One profile prompt; an empty answer or a closed stdin is ``""`` without *default*."""
+    if default is not None:
+        return Prompt.ask("Compiler profile", default=default, console=console)
+    try:
+        return Prompt.ask("Compiler profile", console=console).strip()
+    except EOFError:
+        console.print()
+        return ""
+
+
 def _wizard_questions(
     ctx: typer.Context,
     cwd: Path,
@@ -851,52 +958,20 @@ def _wizard_questions(
     if "binary_name" in needed:
         binary_name = _prompt_binary(cwd, binary_name)
         answers["binary_name"] = binary_name
-        console.print(f"binary: {markup_escape(binary_name)}")
 
-    suggestion, summary = _suggested_profile(cwd, binary_name)
+    suggestion, summary, detected = _suggested_profile(cwd, binary_name)
     if summary:
-        console.print(f"detected {markup_escape(summary)}")
-    elif "compiler_profile" in needed:
-        # A flagged --binary (or a manual entry kept as-is) that does not
-        # exist disables detection; say so before the profile prompt
-        # instead of presenting the shipped default as endorsed.
+        console.print(markup_escape(summary))
+    else:
+        # Once for a flagged and for a typed name. Without a file the shipped
+        # default profile stands, so say that nothing was detected.
+        undetected = ", the compiler is not detected" if "compiler_profile" in needed else ""
         console.print(
-            f"[{RICH_STYLES['yellow']}]binary {markup_escape(binary_name)} not found "
-            f"under original/ — skipping toolchain detection[/]"
+            f"No such file: original/{markup_escape(binary_name)}. The name is kept{undetected}."
         )
 
     if "compiler_profile" in needed:
-        if suggestion and suggestion != compiler_profile:
-            console.print(
-                f"  [{RICH_STYLES['yellow']}]hint:[/] detection suggests [bold]{suggestion}[/bold] "
-                f"(the default is {compiler_profile})"
-            )
-        # Probe hint before the first ask: the reprompt below already names
-        # known profiles, but a first-time user who types "msvc" or "gcc"
-        # should not have to guess wrong once to learn the spellings.
-        probe = "msvc-"
-        console.print(
-            f"  {markup_escape(profile_hint(probe))} "
-            f"Run 'rebrew toolchain list' for all; press Enter for "
-            f"{markup_escape(suggestion or compiler_profile)}."
-        )
-        answer = Prompt.ask(
-            "Compiler profile", default=suggestion or compiler_profile, console=console
-        )
-        if answer not in profile_defaults():
-            # Reprompt once, then fall back to the current value. Name the
-            # profiles here: --help is not a next step while the prompt is open.
-            console.print(
-                f"[{RICH_STYLES['yellow']}]unknown profile '{answer}'.[/]\n{profile_hint(answer)}"
-            )
-            retry = Prompt.ask("Compiler profile", default=compiler_profile, console=console)
-            if retry not in profile_defaults():
-                console.print(
-                    f"[{RICH_STYLES['yellow']}]unknown '{retry}' too — keeping {compiler_profile}[/]"
-                )
-                retry = compiler_profile
-            answer = retry
-        compiler_profile = answer
+        compiler_profile = _prompt_profile(binary_name, compiler_profile, suggestion, detected)
         answers["compiler_profile"] = compiler_profile
 
     if "target_name" in needed:
@@ -912,19 +987,19 @@ def _wizard_questions(
         answers["write_completion_scripts"] = write_completion_scripts
 
     rows = [
-        ("target", target_name),
-        ("binary", f"original/{binary_name}"),
-        ("compiler profile", compiler_profile),
+        ("Target", target_name),
+        ("Binary", f"original/{binary_name}"),
+        ("Compiler profile", compiler_profile),
         (
-            "shell completions",
+            "Shell completions",
             "completions/ (bash, zsh, fish)" if write_completion_scripts else "no",
         ),
     ]
     if suggestion and suggestion != compiler_profile:
-        rows.append(("suggested profile", f"{suggestion} (not used)"))
-    console.print("[bold]Project settings:[/bold]")
-    for key, value in rows:
-        console.print(f"  [{RICH_STYLES['blue']}]{key:>18}:[/] {markup_escape(value)}")
+        rows.append(("Suggested profile", f"{suggestion} (not used)"))
+    console.print()
+    console.print("[bold]Project settings[/bold]")
+    console.print(field_list([(key, Text(value)) for key, value in rows]))
     if not Confirm.ask("Create project with these settings?", default=True, console=console):
         # The recovery line repeats every answer the wizard collected, including
         # the completion choice, so a re-run reproduces the same project.
@@ -942,8 +1017,7 @@ def _wizard_questions(
         if write_completion_scripts:
             flags.append("--write-completions")
         console.print(
-            "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
-            + shell_join(flags)
+            "Canceled. No files were written. To skip the wizard, run:\n  " + shell_join(flags)
         )
         raise typer.Exit(code=EXIT_OK)
 
@@ -964,31 +1038,31 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     image = spec.image
     if image is None:
         console.print(
-            f"[dim]toolchain: {markup_escape(compiler_profile)} runs natively from PATH — nothing to build[/]"
+            f"{markup_escape(compiler_profile)} runs from PATH, there is no image to build"
         )
         return
     try:
         present = image_present(image)
     except ToolchainError as exc:
         console.print(
-            f"[yellow]toolchain: docker daemon not reachable ({markup_escape(str(exc))}) — check later with "
-            f"'rebrew toolchain build {markup_escape(compiler_profile)}'[/]"
+            f"[yellow]warning:[/yellow] toolchain: docker daemon not reachable ({error_text(markup_escape(str(exc)))}); check later with "
+            f"'rebrew toolchain build {markup_escape(compiler_profile)}'"
         )
         return
     if present:
-        console.print(f"[green]toolchain image {markup_escape(image)} present[/]")
+        console.print(f"Toolchain image {markup_escape(image)}: built")
         return
     build_cmd = f"rebrew toolchain build {compiler_profile}"
     console.print(
-        f"[yellow]toolchain image {markup_escape(image)} not present locally[/] — build it with:\n  {markup_escape(build_cmd)}"
+        f"The toolchain image {markup_escape(image)} is not built. To build it, run:\n"
+        f"  {markup_escape(build_cmd)}"
     )
     if not Confirm.ask("Build it now?", default=False, console=console):
-        console.print(f"[dim]later: {markup_escape(build_cmd)}[/]")
         return
     exe = shutil.which("rebrew")
     if exe is None:
         console.print(
-            f"[yellow]rebrew CLI not found on PATH — run '{markup_escape(build_cmd)}' yourself[/]"
+            f"[yellow]warning:[/yellow] rebrew CLI not found on PATH; run '{markup_escape(build_cmd)}' yourself"
         )
         return
     try:
@@ -1001,12 +1075,12 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         )
     except subprocess.TimeoutExpired:
         console.print(
-            f"[yellow]toolchain build exceeded 1h and was stopped — retry: {markup_escape(build_cmd)}[/]"
+            f"[yellow]warning:[/yellow] toolchain build exceeded 1h and was stopped; retry: {markup_escape(build_cmd)}"
         )
         return
     if proc.returncode != 0:
         console.print(
-            f"[yellow]toolchain build failed (exit {proc.returncode}) — retry: {markup_escape(build_cmd)}[/]"
+            f"[yellow]warning:[/yellow] toolchain build failed (exit {proc.returncode}); retry: {markup_escape(build_cmd)}"
         )
 
 
@@ -1136,11 +1210,11 @@ def _refresh_agents(
                 report["dry_run"] = True
             json_print(report)
         elif drift:
-            console.print(f"[yellow]{len(drift)} generated file(s) drifted:[/yellow]")
+            console.print(f"[yellow]{counted(len(drift), 'generated file')} drifted:[/yellow]")
             for item in drift:
                 console.print(f"  {item['path']} ({item['reason']})")
         else:
-            console.print("[green]Generated scaffold matches the packaged sources.[/green]")
+            console.print("Generated scaffold matches the packaged sources.")
         if check:
             raise typer.Exit(code=EXIT_MISMATCH if drift else EXIT_OK)
         return
@@ -1188,11 +1262,11 @@ def _refresh_agents(
         )
         return
     console.print(
-        f"[green]Refreshed {written} scaffold file(s)[/] "
+        f"Refreshed {counted(written, 'scaffold file')} "
         f"(AGENTS.md, PRINCIPLES.md, .agents/skills/) for profile {compiler_profile}"
     )
     if len(stale) - len(kept):
-        console.print(f"[green]Removed {len(stale) - len(kept)} stale skill file(s).[/]")
+        console.print(f"Removed {counted(len(stale) - len(kept), 'stale skill file')}.")
 
 
 def _render_agents_md(
@@ -1297,7 +1371,7 @@ def main(
         False,
         "--guess-compiler",
         help=(
-            "Auto-select the compiler profile from the target binary (diec → PDB → PE metadata → heuristics; prefers the 16-bit profile for DOS/NE binaries).  Requires the binary to be in place"
+            "Auto-select the compiler profile from the target binary (diec → PDB → PE metadata → heuristics; prefers the 16-bit profile for DOS/NE binaries). Requires the binary to be in place"
         ),
     ),
     install_wibo: bool = typer.Option(
@@ -1335,7 +1409,7 @@ def main(
         True,
         "--wizard/--no-wizard",
         help=(
-            "Run the interactive onboarding wizard (TTY only, off under --json).  Only parameters not passed on the CLI are prompted"
+            "Run the interactive onboarding wizard (TTY only, off under --json). Only parameters not passed on the CLI are prompted"
         ),
         rich_help_panel="Interactive setup",
     ),
@@ -1434,7 +1508,7 @@ def main(
                 }
             )
         else:
-            console.print(f"[green]Already initialized:[/green] {toml_path} exists; nothing to do.")
+            console.print(f"[bold]Already initialized:[/bold] {toml_path} exists; nothing to do.")
             console.print(
                 "[dim]Use 'rebrew init --refresh-agents' to refresh generated instructions.[/dim]"
             )
@@ -1453,7 +1527,7 @@ def main(
         # The default-on wizard skips on piped stdin: say why and how to
         # proceed. Silent under `--no-wizard`.
         console.print(
-            "[yellow]note:[/yellow] skipping the onboarding wizard: stdin is not a "
+            "note: skipping the onboarding wizard: stdin is not a "
             "terminal. Pass the answers as flags, or run rebrew init on a terminal."
         )
 
@@ -1483,16 +1557,13 @@ def main(
         if guess is None:
             error_exit(
                 f"cannot guess a compiler profile for {binary_path} "
-                f"(detected family {guess_tc.family!r}). Pass --toolchain "
+                f"(detected compiler: {_compiler_named(guess_tc)}). Pass --toolchain "
                 f"<profile>.\n{profile_hint('')}",
                 json_mode=json_output,
             )
         if guess != compiler_profile:
             if not json_output:
-                console.print(
-                    f"[green]guessed compiler[/green] {guess} "
-                    f"(detected {guess_tc.family} {guess_tc.version_hint or ''})"
-                )
+                console.print(f"guessed compiler {guess} (detected {_compiler_named(guess_tc)})")
             compiler_profile = guess
 
     # Look up compiler defaults for the profile (registry-merged, so every
@@ -1581,16 +1652,13 @@ def main(
         if tc.base_cflags:
             base_cflags = f"/nologo /c {tc.base_cflags}"
             console.print(
-                f"[cyan]CRT linkage:[/cyan] {tc.crt} "
-                f"({tc.crt_linkage}) — base_cflags={tc.base_cflags}"
+                f"[bold]CRT linkage:[/bold] {tc.crt} "
+                f"({tc.crt_linkage}), base_cflags {tc.base_cflags}"
             )
         # /O1 vs /O2 changes wrapper codegen: seed the default from the
         # binary. "mixed" keeps the default (per-function sweeps).
         if tc.opt_level in ("/O1", "/O2") and tc.opt_level != (cflags.split() or [""])[0]:
-            console.print(
-                f"[cyan]Optimization:[/cyan] fingerprint shows {tc.opt_level} — "
-                f"setting compiler cflags"
-            )
+            console.print(f"[bold]Optimization:[/bold] {tc.opt_level}, read from the binary")
             cflags = f"{tc.opt_level} /Gd"
 
     # Render rebrew-project.toml (written after the steps that can fail)
@@ -1628,7 +1696,7 @@ def main(
             )
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would init project {cwd.name!r} "
+                f"Dry run: would init project {cwd.name!r} "
                 f"(target {target_name!r}, binary {binary_name!r}, profile {compiler_profile!r})"
             )
         return
@@ -1645,22 +1713,22 @@ def main(
     )
     atomic_write_text(agents_path, agents_content, encoding="utf-8")
     if not json_output:
-        console.print(f"[green]Created {agents_path.name}[/] (project instructions)")
+        console.print(f"Created {agents_path.name} (project instructions)")
 
     original_dir = cwd / "original"
     original_dir.mkdir(exist_ok=True)
     if not json_output:
-        console.print(f"[green]Created {original_dir.name}/[/] (Place your original binaries here)")
+        console.print(f"Created {original_dir.name}/ (put the original binaries here)")
 
     src_dir = cwd / "src" / target_name
     src_dir.mkdir(parents=True, exist_ok=True)
     if not json_output:
-        console.print(f"[green]Created src/{target_name}/[/]")
+        console.print(f"Created src/{target_name}/")
 
     bin_dir = cwd / "bin" / target_name
     bin_dir.mkdir(parents=True, exist_ok=True)
     if not json_output:
-        console.print(f"[green]Created bin/{target_name}/[/]")
+        console.print(f"Created bin/{target_name}/")
 
     # Discovery inventory is written by intake/discover as
     # src/<target>/function_structure.json, no functions.txt scaffold.
@@ -1681,8 +1749,8 @@ def main(
             if not metadata_store(cwd / "rebrew-data.toml").exists():
                 save_data_metadata(cwd, {}, expected_hash=None)
     if not json_output:
-        console.print("[green]Created rebrew-functions.toml[/]")
-        console.print("[green]Created rebrew-data.toml[/]")
+        console.print("Created rebrew-functions.toml")
+        console.print("Created rebrew-data.toml")
 
     _copy_agent_skills(cwd, target_name, json_output=json_output)
 
@@ -1698,7 +1766,7 @@ def main(
             mode=principles_src.stat().st_mode & 0o777,
         )
         if not json_output:
-            console.print("[green]Created PRINCIPLES.md[/] (Project design principles)")
+            console.print("Created PRINCIPLES.md (project design principles)")
 
     if install_wibo:
         from rebrew.wibo import download_wibo
@@ -1706,7 +1774,7 @@ def main(
         wibo_path = cwd / "tools" / "wibo"
         tag_name = download_wibo(wibo_path)
         if not json_output:
-            console.print(f"[green]Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}[/]")
+            console.print(f"Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}")
 
     linked_toolchain: Path | None = None
     if toolchain_dir is not None:
@@ -1717,9 +1785,7 @@ def main(
         completion_paths = _write_completion_scripts(cwd)
         if not json_output:
             for p in completion_paths:
-                console.print(
-                    f"[green]Created {p.relative_to(cwd)}[/] (source this for completions)"
-                )
+                console.print(f"Created {p.relative_to(cwd)} (source this for completions)")
 
     # The TOML is the "already initialized" guard, so it is written after
     # every fallible step (wibo download, toolchain link, completion render),
@@ -1742,7 +1808,7 @@ def main(
 
     atomic_write_text(toml_path, toml_content, encoding="utf-8")
     if not json_output:
-        console.print(f"[green]Created {toml_path.name}[/]")
+        console.print(f"Created {toml_path.name}")
 
     # Wizard-only: report the toolchain image state (present/build command)
     # right after the project is written.  Non-wizard runs stay untouched.
@@ -1767,24 +1833,26 @@ def main(
             }
         )
     else:
-        console.print("\n[bold cyan]Project initialized. Next steps:[/]")
-        if (original_dir / binary_name).is_file():
-            console.print(f"1. Binary ready at original/{markup_escape(binary_name)}")
-        else:
-            console.print(f"1. Copy your original binary to original/{markup_escape(binary_name)}")
-        console.print("2. Verify your compiler paths in rebrew-project.toml")
-        console.print("3. Run 'rebrew todo' for the next functions to reconstruct")
-        console.print(
-            "4. First time with rebrew? See the rebrew repo's docs/GETTING_STARTED.md"
-            " for the walkthrough"
-        )
+        binary = f"original/{binary_name}"
+        console.print()
+        console.print("[bold]Project created. Next steps[/bold]")
+        if not (original_dir / binary_name).is_file():
+            console.print(f"Copy the binary to {markup_escape(binary)}.")
+        steps = [("rebrew todo", "pick the first function")]
         if wizard_ran:
-            console.print("5. Run 'rebrew doctor' to check project health and toolchain setup")
-            console.print(
-                f"6. Run 'rebrew intake {markup_escape(shell_quote('original/' + binary_name))}' to onboard the binary"
-            )
+            steps = [
+                ("rebrew doctor", "check the compiler and the tools"),
+                (f"rebrew intake {shell_quote(binary)}", "list the functions of the binary"),
+                *steps,
+            ]
+        column = max(len(command) for command, _ in steps)
+        fits = column + 2 + max(len(purpose) for _, purpose in steps) + 2 <= console.width
+        for command, purpose in steps:
+            gap = " " * (column - len(command) + 2) if fits else "\n      "
+            console.print(f"  [bold]{markup_escape(command)}[/bold]{gap}{purpose}", soft_wrap=True)
+        console.print("Walkthrough: docs/GETTING_STARTED.md in the rebrew repository")
         if write_completion_scripts:
-            console.print("\n[bold cyan]Shell completion:[/]")
+            console.print("\n[bold]Shell completion:[/bold]")
             console.print("  bash: source completions/rebrew.bash")
             console.print("  zsh:  source completions/rebrew.zsh")
             console.print("  fish: source completions/rebrew.fish")

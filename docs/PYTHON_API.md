@@ -1,6 +1,6 @@
 # Rebrew Python API
 
-Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.190.0` or
+Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.192.0` or
 `pip install` from the same URL). Pin the tag: an unpinned git URL resolves the moving default branch. Import from the owning submodule.
 Selected entry points, including `load_config`, also load on first use from `rebrew`.
 
@@ -199,7 +199,7 @@ it (`close_response` probes for it). The decomp.me reply protocol requires
 ## Retained snapshots and worker servers
 
 `target_name(display_name: str) -> str` returns the project target key that
-`analyse` derives from an uploaded file's display name. The name is normalized
+`analyse` derives from an uploaded file's display name for a new project. The name is normalized
 to NFC, its final extension is removed, and characters outside
 `[A-Za-z0-9_]` become underscores. Leading and trailing
 underscores are stripped, an empty result becomes `target`, and a leading

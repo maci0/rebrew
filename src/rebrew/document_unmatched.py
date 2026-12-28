@@ -35,10 +35,10 @@ lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.source.discovery import files_with_ext, iter_sources, scan_files
-lazy from rebrew.utils import clamped_nonneg_int
+lazy from rebrew.utils import clamped_nonneg_int, counted
 
 app = typer.Typer(
-    help="Document unmatched functions as STUB skeletons + blockers.",
+    help="Write a STUB skeleton and a blocker for every function without source.",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  # Preview how many functions are undocumented\n"
@@ -108,8 +108,8 @@ def main(
         # []. Documenting nothing because the inventory could not be read would
         # report success for an unreadable target, so fail the command instead.
         error_exit(
-            "No function inventory (unreadable or absent) — run `rebrew intake` or "
-            "`rebrew binary functions` first",
+            "No function inventory (unreadable or absent); run 'rebrew intake' or "
+            "'rebrew binary functions' first",
             json_mode=json_output,
         )
     src_dir = cfg.reversed_dir
@@ -165,9 +165,9 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            action = "Would backfill" if dry_run else "Backfilled"
+            action = "Dry run: would backfill" if dry_run else "Backfilled"
             console.print(
-                f"{action} BLOCKER for {backfilled} STUB function(s) "
+                f"{action} BLOCKER for {counted(backfilled, 'STUB function')} "
                 f"({len(existing)} total documented)"
             )
         return
@@ -189,8 +189,8 @@ def main(
             json_print(payload)
         else:
             console.print(
-                f"[dim]Would document {len(unmatched)} unmatched function(s) "
-                f"({len(funcs) - len(unmatched)} already documented)[/dim]"
+                f"Dry run: would document {counted(len(unmatched), 'unmatched function')}, "
+                f"{len(funcs) - len(unmatched):,} already documented"
             )
         return
 
@@ -215,7 +215,7 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"[green]Documented {written} unmatched function(s)[/green] "
+            f"Documented {counted(written, 'unmatched function')} "
             f"({len(funcs) - len(unmatched)} already documented)"
         )
         if written:

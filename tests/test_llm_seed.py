@@ -271,12 +271,12 @@ class TestLlmConfig:
         if from_env:
             monkeypatch.setenv("REBREW_LLM_ENDPOINT", url)
             cfg.llm_endpoint = ""
-        with pytest.raises(ValueError, match=r"LLM endpoint must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=r"LLM endpoint must be an http or https URL"):
             llm_config(cfg)
 
     def test_invalid_endpoint_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("REBREW_LLM_ENDPOINT", raising=False)
-        with pytest.raises(ValueError, match=r"LLM endpoint must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=r"LLM endpoint must be an http or https URL"):
             llm_config(_cfg(endpoint="ftp://evil.example/v1"))
 
     @pytest.mark.parametrize(
@@ -971,7 +971,7 @@ class TestRequestSeeds:
         with caplog.at_level(logging.WARNING):
             request_seeds(_cfg("https://llm/v1"), "int f(void) { return 0; }", client=client)
         line = caplog.text
-        assert f"2000 fenced block(s), {_MAX_SEED_ATTEMPTS} checked" in line
+        assert f"2,000 fenced blocks, {_MAX_SEED_ATTEMPTS} checked" in line
 
     @pytest.mark.parametrize("finish_reason", ["length", "content_filter", "tool_calls", "error"])
     def test_incomplete_completion_dropped(
@@ -1394,7 +1394,7 @@ class TestRequestSeeds:
         with caplog.at_level(logging.WARNING):
             seeds = request_seeds(_cfg("https://llm/v1"), "int f(void){return 0;}", client=client)
         assert seeds == []
-        assert "1 fenced block(s), 1 checked, none a valid f" in caplog.text
+        assert "1 fenced block, 1 checked, none a valid f" in caplog.text
 
 
 class TestTokenBudget:
@@ -2164,7 +2164,7 @@ class TestSeedUsage:
         usage = seed_usage_total()
         assert usage is not None
         assert (usage.requests, usage.total_tokens, usage.unreported) == (2, 12, 1)
-        assert "1 request(s) unreported" in usage.describe()
+        assert "1 request unreported" in usage.describe()
 
     def test_mixed_models_are_reported_as_mixed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         client = _FakeClient(
@@ -2283,7 +2283,7 @@ class TestSeedUsage:
             rejected=5,
         )
         text = usage.describe()
-        assert "2 seed(s) kept" in text
+        assert "2 seeds kept" in text
         assert "5 rejected by the C gate" in text
 
     def test_describe_omits_the_rejection_count_when_nothing_was_rejected(self) -> None:
@@ -2368,7 +2368,7 @@ class TestSeedUsage:
         usage = seed_usage_total()
         assert usage is not None
         assert (usage.seeds, usage.rejected) == (1, 1)
-        assert "1 seed(s) kept" in usage.describe()
+        assert "1 seed kept" in usage.describe()
 
     def test_ungated_blocks_are_not_reported_as_rejections(self) -> None:
         """The rejection count names only what the C gate actually judged.
@@ -3021,8 +3021,8 @@ class TestLlmSeedDryRun:
         assert llm_calls == []  # endpoint never billed
         out = capsys.readouterr().err
         assert "return b[i]+b[/*x*/0];" in out  # preview is verbatim
-        assert "LLM seed prompt (dry-run)" in out
-        assert "no LLM request" in out
+        assert "LLM seed prompt" in out
+        assert "Dry run: no request to th" in out
 
     def test_dry_run_strips_terminal_controls_from_the_preview(
         self, tmp_path: Path, monkeypatch, capsys

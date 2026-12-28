@@ -194,11 +194,11 @@ CONSOLE_SERVICE = "console"
 class Panel:
     """Rich help panels that group commands in ``--help``."""
 
-    PROJECT_SETUP = "Project Setup"
+    PROJECT_SETUP = "Project setup"
     DEVELOPMENT = "Development"
     ANALYSIS = "Analysis"
     MATCHING = "Matching"
-    EXPORT_SYNC = "Export & Sync"
+    EXPORT_SYNC = "Export and sync"
     PLUGINS = "Plugins"
 
     ALL: tuple[str, ...] = (
@@ -628,7 +628,7 @@ def make_stub_command(module: str, error: Exception, console: Console) -> Callab
         message = f"could not load '{module}': {error}"
         if json_mode_active():
             error_exit(message, json_mode=True)
-        console.print(f"[red]error:[/red] {escape(message)}")
+        console.print(f"[red bold]error:[/red bold] {escape(message)}")
         raise typer.Exit(code=EXIT_ERROR)
 
     return _stub

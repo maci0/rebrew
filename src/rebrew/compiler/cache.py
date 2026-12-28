@@ -120,7 +120,7 @@ def _warn_cache_failure(op: str, exc: Exception) -> None:
         while len(_degraded_logged) > _DEGRADED_LOGGED_MAX:
             del _degraded_logged[next(iter(_degraded_logged))]
     logger.warning(
-        "Compile cache %s failed (%s: %s) — continuing with degraded/no cache; "
+        "Compile cache %s failed (%s: %s), continuing with degraded/no cache; "
         "delete .rebrew/compile_cache/ to reset a corrupted store",
         op,
         type(exc).__name__,
@@ -777,7 +777,7 @@ def include_fingerprint(include_dir: str) -> str:
             # "" is reserved for a missing dir.  Returning it here drops header
             # deps from the cache key and can serve a stale .obj after edits.
             logging.getLogger(__name__).warning(
-                "include fingerprint failed for %s: %s — treating as unreadable",
+                "include fingerprint failed for %s: %s, treating as unreadable",
                 include_dir,
                 exc,
             )
@@ -4334,7 +4334,7 @@ def get_compile_cache(
         factory = _CACHE_BACKENDS.get(backend)
     if factory is None:
         raise ValueError(
-            f"unknown cache backend {backend!r} (known: {available_cache_backends()}) — "
+            f"unknown cache backend {backend!r} (known: {available_cache_backends()}); "
             f"set [cache] backend in rebrew-project.toml"
         )
     cache_dir = str((project_root / ".rebrew" / "compile_cache").resolve())

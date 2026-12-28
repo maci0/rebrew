@@ -51,6 +51,8 @@ lazy from rebrew.matching.climb import function_span as climb_function_span
 lazy from rebrew.utils import (
     SOURCE_BACKUP_DIRNAME,
     atomic_write_text,
+    byte_size,
+    counted,
     filename_component,
     interruptible_pool,
     read_source_text,
@@ -62,7 +64,7 @@ lazy from rebrew.utils import (
 )
 
 app = typer.Typer(
-    help="Sweep declaration qualifiers over one function, keeping winners.",
+    help="Try const, volatile and other qualifiers in one function and keep what helps.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
@@ -71,9 +73,8 @@ app = typer.Typer(
         "  rebrew match qualifiers src/f.c --rounds 5\n\n"
         "  # List declaration candidates without compiling\n"
         "  rebrew match qualifiers src/f.c --dry-run\n\n"
-        "  # Machine-readable winner table to stdout\n"
         "  rebrew match qualifiers src/f.c --json\n\n"
-        "Exit codes: 0 sweep completed; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+        "Exit codes: 0 sweep completed; 2 usage, config or build error; 130 interrupted; 141 output pipe closed."
     ),
 )
 
@@ -305,6 +306,13 @@ def score_fn(
     return float(matched), obj_len
 
 
+def _shown(score: tuple[float, int], size: int) -> str:
+    """A candidate's matched bytes, and its size when that is not the target's."""
+    matched, built = score
+    text = f"{matched:g} matched bytes"
+    return text if built == size else f"{text}, {byte_size(built)} compiled for {byte_size(size)}"
+
+
 @app.callback(invoke_without_command=True)
 def main(
     source: str = typer.Argument(..., help=SOURCE_HELP),
@@ -368,7 +376,10 @@ def main(
     if cur:
         units.append("".join(cur))
     decls = [k for k, u in enumerate(units) if _is_decl(u)]
-    console.print(f"{untrusted_ident(sym)}: {len(units)} statements, {len(decls)} declarations")
+    console.print(
+        f"{untrusted_ident(sym)}: {counted(len(units), 'statement')}, "
+        f"{counted(len(decls), 'declaration')}"
+    )
 
     if dry_run:
         candidates = [
@@ -406,7 +417,7 @@ def main(
     with batch_image_admission(), warm_session_scope(workers=max(1, jobs)):
         base = score_fn(cfg, path, va_int, size, sym, toolchain, cflags, source_dir)
         baseline = base
-        console.print(f"baseline {base[0]} matched, object size {base[1]} vs target {size}")
+        console.print(f"Baseline: {_shown(base, size)}")
         moves: list[dict[str, Any]] = []
 
         sweep_root = Path(cfg.root) / ".rebrew" / "qualsweep"
@@ -429,11 +440,11 @@ def main(
             _restore_source_on_error(path, original, encoding),
         ):
             if backup_path is not None:
-                console.print(f"  [dim]pre-run copy: {untrusted_ident(backup_path)}[/dim]")
+                console.print(f"[dim]Copy of the source: {untrusted_ident(backup_path)}[/dim]")
             else:
                 console.print(
-                    "  [yellow]pre-run copy could not be written;"
-                    " an uncatchable kill loses the pre-run source[/yellow]"
+                    "[yellow]warning:[/yellow] no copy of the source could be written. If the run is"
+                    " killed, the file keeps the last candidate."
                 )
             for rnd in range(rounds):
                 cands = [(k, lab, new) for k in decls for lab, new in variants(units[k])]
@@ -492,7 +503,7 @@ def main(
                         best, best_c = sc, (_k, _lab, _new)
                 if best_c is None:
                     console.print(
-                        f"round {rnd}: no improving qualifier among {len(cands)}; converged at {base[0]}"
+                        f"Round {rnd + 1}: none of {counted(len(cands), 'candidate')} matches more bytes"
                     )
                     break
                 k, lab, new = best_c
@@ -502,9 +513,7 @@ def main(
                     path, "".join(head) + "".join(units) + "".join(tail), encoding=encoding
                 )
                 moves.append({"round": rnd, "index": k, "qualifier": lab, "matched": base[0]})
-                console.print(
-                    f"round {rnd}: {lab} on [{k}] -> {base[0]} matched (object {base[1]})"
-                )
+                console.print(f"Round {rnd + 1}: {lab} on statement {k}: {_shown(base, size)}")
 
     payload = {
         "source": str(path),
@@ -518,8 +527,7 @@ def main(
         json_print(payload)
         return
     console.print(
-        f"{untrusted_ident(sym)}: final {base[0]} matched, object size {base[1]} "
-        f"({len(moves)} move(s))"
+        f"{untrusted_ident(sym)}: {_shown(base, size)} after {counted(len(moves), 'move')}"
     )
 
 

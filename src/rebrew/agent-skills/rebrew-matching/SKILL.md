@@ -49,15 +49,15 @@ register, displacement and mnemonic-only differences, and zeroes a relocation
 to another symbol; `cfg_similarity` compares block shape ([CLI](https://github.com/maci0/rebrew/blob/main/docs/CLI.md#rebrew-test)).
 
 ```bash
-rebrew diff src/<target>/<file>.c --json         # structured diff + structural similarity
-rebrew diff src/<target>/<file>.c --mismatches-only --json      # mismatches only (** lines)
-rebrew diff src/<target>/<file>.c --register-aware --json      # register-aware (mark RR encoding diffs)
-rebrew diff src/<target>/<file>.c --format csv   # CSV for spreadsheet analysis
-rebrew diff 0x10009310 --json                    # resolve a VA directly (no .c path needed)
-rebrew diagnose drift src/<target>/<file>.c --json        # localize branch-target drift windows
-rebrew diagnose near src/<target>/<file>.c --json    # classify WHY it doesn't match (first-mismatch diagnosis)
-rebrew diagnose gap src/<target>/<file>.c --json    # length-gap trace (short body? early table?) when scores stall flat
-rebrew export objdiff --output objdiff.json                # GUI diffing project (objdiff) from target objects
+rebrew diff src/<target>/<file>.c --json                    # structured diff + structural similarity
+rebrew diff src/<target>/<file>.c --mismatches-only --json  # mismatches only (** lines)
+rebrew diff src/<target>/<file>.c --register-aware --json   # register-aware (mark RR encoding diffs)
+rebrew diff src/<target>/<file>.c --format csv              # CSV for spreadsheet analysis
+rebrew diff 0x10009310 --json                               # resolve a VA directly (no .c path needed)
+rebrew diagnose drift src/<target>/<file>.c --json          # localize branch-target drift windows
+rebrew diagnose near src/<target>/<file>.c --json           # classify WHY it doesn't match (first-mismatch diagnosis)
+rebrew diagnose gap src/<target>/<file>.c --json            # length-gap trace (short body? early table?) when scores stall flat
+rebrew export objdiff --output objdiff.json                 # GUI diffing project (objdiff) from target objects
 ```
 
 `rebrew export objdiff` synthesizes one target COFF object per metadata-bound
@@ -100,11 +100,11 @@ prefix diff is not a complete match; `rebrew test` gives the verdict.
 `--fix-blocker` writes them to `rebrew-functions.toml`:
 
 ```bash
-rebrew diff --fix-blocker src/<target>/<file>.c        # auto-write BLOCKER to metadata file
-rebrew diff --fix-blocker --json src/<target>/<file>.c # with JSON output
-rebrew diagnose near src/<target>/<file>.c --fix-blocker   # BLOCKER from the near-miss classification
+rebrew diff --fix-blocker src/<target>/<file>.c           # auto-write BLOCKER to metadata file
+rebrew diff --fix-blocker --json src/<target>/<file>.c    # with JSON output
+rebrew diagnose near src/<target>/<file>.c --fix-blocker  # BLOCKER from the near-miss classification
 # Ad-hoc BLOCKERs that diff cannot classify (needs structs, SEH helper, etc.):
-rebrew blocker set src/<target>/<file>.c "needs RE structs -- see rebrew types recover" --delta 3
+rebrew blocker set src/<target>/<file>.c "needs RE structs, see rebrew types recover" --delta 3
 rebrew blocker clear src/<target>/<file>.c
 ```
 
@@ -145,8 +145,8 @@ defaulting to `match flags` (targeted tier). Escalation tiers, `match batch`
 flags, and safety stops: `references/flag-sweep.md`.
 
 ```bash
-rebrew match flags src/<target>/<file>.c # targeted (default)
-rebrew match flags src/<target>/<file>.c --tier quick # first pass
+rebrew match flags src/<target>/<file>.c               # targeted (default)
+rebrew match flags src/<target>/<file>.c --tier quick  # first pass
 ```
 
 Try `/O2` or `/O1` by hand first. See [codegen hints](references/codegen-hints.md)
@@ -157,9 +157,9 @@ and the [scope rules for long sweeps](references/flag-sweep.md#safety).
 `rebrew diff` outputs a structural similarity breakdown:
 
 ```
-Structural similarity (flags unlikely to help):
-  Instructions: 12 exact, 3 reloc, 2 register, 1 structural (of 18 total)
-  Mnemonic match: 94.4%  |  Structural ratio: 5.6%
+Structural similarity (other flags are unlikely to help):
+  18 instructions: 12 exact, 3 relocation, 2 register, 1 structural
+  Same mnemonics: 94.4%, structural difference: 5.6%
 ```
 
 With `--json`, the output includes a `structural_similarity` object:
@@ -224,13 +224,13 @@ Once a swept or GA'd function reaches EXACT/RELOC:
 `rebrew-libraries.toml` sets shared defaults for a library subtree:
 
 ```bash
-rebrew library set src/<target>/crt --preset msvcrt-static   # /O2 /Gd /MT
+rebrew library set src/<target>/crt --preset msvcrt-static  # /O2 /Gd /MT
 rebrew library set src/<target>/crt --cflags "/O1 /Gd"      # explicit flags win over the preset
 rebrew library set src/<target>/crt --dry-run               # preview the write
-rebrew library show src/<target>/crt                       # effective override (walk-up from here)
-rebrew library list                                        # every rebrew-libraries.toml under the root
+rebrew library show src/<target>/crt                        # effective override (walk-up from here)
+rebrew library list                                         # every rebrew-libraries.toml under the root
 rebrew library remove src/<target>/crt --dry-run            # preview the removal
-rebrew library remove src/<target>/crt                         # drop the override (back to project defaults)
+rebrew library remove src/<target>/crt                      # drop the override (back to project defaults)
 ```
 
 Resolution is most-specific-first: per-function `TOOLCHAIN`/`CFLAGS` in

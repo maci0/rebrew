@@ -18,7 +18,7 @@ from rebrew.cli import (
 )
 from rebrew.verify.checkpoint import VERIFY_TIMEOUT_SECONDS
 lazy from rebrew.metadata_transfer import migrate_metadata
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import counted, untrusted_ident
 
 app = typer.Typer(
     help="Manage metadata storage and preview backend transfers.",
@@ -102,11 +102,18 @@ def migrate_cmd(
         json_print(report)
     else:
         action = (
-            "Would transfer" if dry_run else "Transferred" if report["changed"] else "Already using"
+            "Dry run: would copy"
+            if dry_run
+            else "Copied"
+            if report["changed"]
+            else "Nothing to copy:"
         )
         console.print(
-            f"{action} metadata: {report['source']} → {backend} ({len(report['stores'])} stores)"
+            f"{action} {counted(len(report['stores']), 'metadata store')} from "
+            f"{report['source']} to {backend}"
         )
+        if dry_run and report.get("input_digest"):
+            console.print(f"Input digest: {report['input_digest']}")
 
 
 @app.command(
@@ -141,10 +148,12 @@ def split_functions_cmd(
     if json_output:
         json_print(report)
     else:
-        action = "Would move" if dry_run else "Moved"
+        action = "Dry run: would move" if dry_run else "Moved"
         console.print(
-            f"{action} {report['total']} function records. Input digest {report['input_digest']}"
+            f"{action} {counted(report['total'], 'function record')} into one file per module"
         )
+        if dry_run:
+            console.print(f"Input digest: {report['input_digest']}")
 
 
 @app.command(
@@ -213,12 +222,6 @@ def backup_cmd(
                 "PostgreSQL backups require pg_dump; include the project files separately"
             )
         dest_dir = dest_dir.resolve()
-        if not json_output and dest_dir.is_relative_to(Path(cfg.root).resolve()):
-            console.print(
-                f"[yellow]warning: backup destination {dest_dir} is inside the project tree; "
-                "it shares the tree's failure domain — copy the bundle off-tree "
-                "for a real backup[/yellow]"
-            )
         backend = getattr(cfg, "metadata_backend", "toml")
         if backend == "sqlite":
             dest = backup_metadata_database(Path(cfg.root), dest_dir)
@@ -237,9 +240,8 @@ def backup_cmd(
         # run until the destination fills; the eventual failure is
         # disk-full, not a missed-schedule signal anyone is watching.
         console.print(
-            "[yellow]warning: no --keep given; backup generations in "
-            f"{dest_dir} accumulate without bound — pass --keep N to retain "
-            "only the newest N[/yellow]"
+            f"[yellow]warning:[/yellow] every run adds a backup to {dest_dir}. "
+            "--keep N keeps the newest N."
         )
     if json_output:
         report = {"ok": True, "file": str(dest), "action": "backup"}
@@ -247,9 +249,9 @@ def backup_cmd(
             report["pruned"] = [str(path) for path in pruned]
         json_print(report)
     else:
-        console.print(f"[green]backed up metadata to {dest}[/green]")
+        console.print(f"Wrote {dest}")
         if pruned:
-            console.print(f"pruned {len(pruned)} older backup generation(s)")
+            console.print(f"Deleted {counted(len(pruned), 'older backup')}")
 
 
 @app.command(
@@ -284,13 +286,12 @@ def verify_backup_cmd(
         json_print({"ok": True, **report})
     else:
         detail = (
-            f"{report['documents']} documents"
+            counted(report["documents"], "document")
             if report["backend"] == "sqlite"
-            else f"{report['stores']} store(s)"
+            else counted(report["stores"], "store")
         )
         console.print(
-            f"[green]verified {report['backend']} backup: {report['files']} file(s), "
-            f"{detail}; restorable[/green]"
+            f"The {report['backend']} backup is complete: {counted(report['files'], 'file')}, {detail}"
         )
 
 
@@ -316,17 +317,18 @@ def restore_cmd(
         file = file.resolve()
         if file.is_dir():
             dests = restore_metadata_toml(file, Path(cfg.root))
+            restored = counted(len(dests), "file")
             dest: str = str(dests[0]) if len(dests) == 1 else f"{len(dests)} stores"
             adopt_restored_replicas(cfg, "toml")
         else:
-            dest = str(restore_metadata_database(file, Path(cfg.root)))
+            restored = dest = str(restore_metadata_database(file, Path(cfg.root)))
             adopt_restored_replicas(cfg, "sqlite")
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
         json_print({"ok": True, "file": dest, "action": "restore"})
     else:
-        console.print(f"[green]restored metadata to {dest}[/green]")
+        console.print(f"Restored {restored}. The replaced stores are kept as .before-restore.")
 
 
 def main_entry() -> None:

@@ -1059,7 +1059,7 @@ def test_scan_header_labels_the_inventory(
     _patch(monkeypatch, [_ann(0x1000)])
     verify_mod.prepare_entries(cfg, full=True, json_output=False)
     err = capsys.readouterr().err
-    assert "Found 1 annotations (1 unique VAs); inventory: 0 functions" in err
+    assert "1 annotation, 0 functions in the inventory" in err
 
 
 def test_scan_keeps_only_this_targets_library_headers(tmp_path: Path) -> None:

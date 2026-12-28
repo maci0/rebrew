@@ -64,8 +64,20 @@ lazy from rebrew.cli import (
     honor_force_color_off,
     run_cli,
 )
-lazy from rebrew.theme import RICH_STYLES
-lazy from rebrew.utils import make_stdout_console, process_env_locked, try_parse_int
+lazy from rebrew.help_layout import (
+    EXIT_CODES_LINE,
+    GLOBAL_TITLE,
+    HelpPage,
+    HelpRow,
+    HelpSection,
+    help_color,
+    help_width,
+    option_row,
+    order_options,
+    render_help,
+    summary_row,
+)
+lazy from rebrew.utils import counted, make_stdout_console, process_env_locked, try_parse_int
 
 if TYPE_CHECKING:
     from typer.core import TyperCommand, TyperGroup
@@ -278,7 +290,7 @@ def _new_root() -> typer.Typer:
     """An umbrella app with the global options and no commands mounted."""
     root = typer.Typer(
         cls=_get_root_group_cls(),
-        help="Compiler-in-the-loop decompilation workbench for binary-matching reversing.",
+        help="Write C source for a binary and check every function byte for byte.",
         rich_markup_mode="rich",
         context_settings={"help_option_names": ["--help", "-h"]},
         epilog=_ROOT_EPILOG,
@@ -292,7 +304,8 @@ def _new_root() -> typer.Typer:
     return root
 
 
-_ROOT_HELP = "Compiler-in-the-loop decompilation workbench for binary-matching reversing."
+_ROOT_HELP = "Write C source for a binary and check every function byte for byte."
+_HELP_OPTION_TEXT = "Show this message and exit."
 _ROOT_OUTPUT_HELP = (
     "Format before the subcommand: auto, text, or json. auto stays text."
     " A command's own -o is a path."
@@ -300,7 +313,6 @@ _ROOT_OUTPUT_HELP = (
 
 _ROOT_EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  # Create a project\n"
     "  rebrew init\n\n"
     "  # See reversing progress\n"
     "  rebrew status\n\n"
@@ -314,15 +326,19 @@ _ROOT_EPILOG = (
     "  rebrew verify --compare\n\n"
     "  # Search for a byte match\n"
     "  rebrew match run src/game/f.c\n\n"
-    "  # Machine-readable command document\n"
     "  rebrew schema\n\n"
-    "test checks one function. test --all rechecks every file in the selected target without saved verdicts. verify covers every function and reuses cached verdicts unless --no-cache. --all-targets repeats a command for every configured target. Use test --no-promote to measure without recording metadata.\n\n"
-    "Use rebrew help <command> or rebrew <command> --help for inputs and examples. Commands with --target use the project default unless you select another target; a final --target lists configured targets.\n\n"
-    "Documentation in the rebrew repo https://github.com/maci0/rebrew/blob/main/docs/CLI.md\n\n"
-    "Issues https://github.com/maci0/rebrew/issues\n\n"
-    "The schema command prints the clispec 0.3 document and stays JSON under -o text. Before any other subcommand, -o or --output selects auto, text, or json; auto stays text. "
-    "--help always prints text help on stdout, in every format. Text reports, status, and errors go to stderr; JSON and data exports go to stdout. After a command that writes a file, -o remains the destination path.\n\n"
-    "Exit codes: 0 success; 1 mismatch or failed check; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
+    "[bold]Which check to run:[/bold]\n\n"
+    "  test  Checks one function. --all rechecks every file of the target; --no-promote records nothing.\n\n"
+    "  verify  Checks every function and reuses cached verdicts unless --no-cache.\n\n"
+    "  --all-targets  Repeats a command for every configured target.\n\n"
+    "  --target  Selects one target; as the last word it lists the configured targets.\n\n"
+    "[bold]Where output goes:[/bold]\n\n"
+    "  stdout  JSON, data exports and every --help page.\n\n"
+    "  stderr  Reports, status and errors.\n\n"
+    "[bold]More:[/bold]\n\n"
+    "  help COMMAND  Inputs and examples of one command, same as COMMAND --help.\n\n"
+    "  Reference  https://github.com/maci0/rebrew/blob/main/docs/CLI.md\n\n"
+    "  Issues  https://github.com/maci0/rebrew/issues"
 )
 
 
@@ -1059,142 +1075,49 @@ def _traced_command() -> Generator[None]:
         stop()
 
 
-def _plain_box(title: str, body_lines: list[str], width: int) -> list[str]:
-    """Render a Rich-style rounded box border in pure Python."""
-    inner = width - 4
-    dash_count = max(0, width - len(title) - 5)
-    top = f"╭─ {title} {'─' * dash_count}╮"
-    out = [top]
-    for line in body_lines:
-        pad = inner - len(line)
-        out.append(f"│ {line}{' ' * pad} │" if pad >= 0 else f"│ {line} │")
-    out.append(f"╰{'─' * (width - 2)}╯")
-    return out
-
-
-def _wrap_rich_words(text: str, width: int) -> list[str]:
-    """Word-wrap *text* to *width* matching Rich's default word wrapping."""
-    if not text:
-        return [""]
-    if width <= 0:
-        return [text]
-    lines: list[str] = []
-    for raw_line in text.split("\n"):
-        if not raw_line:
-            lines.append("")
-            continue
-        if len(raw_line) <= width:
-            lines.append(raw_line)
-            continue
-        # Preserve leading indentation on the first line (e.g. epilog examples)
-        pos = 0
-        n = len(raw_line)
-        while pos < n:
-            if n - pos <= width:
-                lines.append(raw_line[pos:].rstrip())
-                break
-            split_at = raw_line.rfind(" ", pos, pos + width + 1)
-            if split_at <= pos:
-                lines.append(raw_line[pos : pos + width])
-                pos += width
-            else:
-                lines.append(raw_line[pos:split_at].rstrip())
-                pos = split_at + 1
-                while pos < n and raw_line[pos] == " ":
-                    pos += 1
-    return lines
-
-
-def _render_root_help_plain(components: list[CliComponent], width: int) -> str:
-    """Render root ``--help`` in pure Python without importing ``rich`` or ``typer``."""
-    lines: list[str] = []
-
-    def _pad_line(text: str, left: int = 1) -> str:
-        s = f"{' ' * left}{text}"
-        rem = width - len(s)
-        return f"{s}{' ' * rem}" if rem > 0 else s
-
-    lines.append(" " * width)
-    for ln in _wrap_rich_words("Usage: rebrew [OPTIONS] COMMAND [ARGS]...", width - 2):
-        lines.append(_pad_line(ln, 1))
-    lines.append(" " * width)
-
-    # Padding(..., (0, 1, 1, 1)))
-    for ln in _wrap_rich_words(_ROOT_HELP, width - 2):
-        lines.append(_pad_line(ln, 1))
-    lines.append(" " * width)
-
-    inner = width - 4
-
-    # Options panel: 6 cols [--help, -h, "", "", "", help], padding=(0,1,0,0), pad_edge=False
-    opt_prefix = "--help -h    "
-    opt_help_w = max(1, inner - len(opt_prefix))
-    opt_wrapped = _wrap_rich_words("Show this message and exit.", opt_help_w)
-    opt_body = [f"{opt_prefix}{opt_wrapped[0]}"] + [
-        f"{' ' * len(opt_prefix)}{w}" for w in opt_wrapped[1:]
+def _root_help_page(components: list[CliComponent]) -> HelpPage:
+    """Fill the root page from the command table, without Typer."""
+    groups: dict[str, list[HelpRow]] = {}
+    for comp in sorted(components, key=lambda comp: comp.panel is not None):
+        title = comp.panel or "Commands"
+        groups.setdefault(title, []).append(summary_row(comp.name, comp.help or ""))
+    options = [
+        option_row(("--help", "-h"), text=_HELP_OPTION_TEXT),
+        option_row(("--output", "-o"), meta="FORMAT", text=_ROOT_OUTPUT_HELP, default="auto"),
+        *_global_option_rows(set()),
     ]
-    lines.extend(_plain_box("Options", opt_body, width))
+    return HelpPage(
+        "rebrew [OPTIONS] COMMAND [ARGS]...",
+        _ROOT_HELP,
+        [HelpSection(title, rows) for title, rows in groups.items()],
+        order_options({GLOBAL_TITLE: options}),
+        f"{_ROOT_EPILOG}\n\n{EXIT_CODES_LINE}",
+    )
 
-    global_specs = [
-        ("--output", "-o", "<str>", f"{_ROOT_OUTPUT_HELP} [default: auto]"),
-        ("--version", "-V", "", "Show version and exit."),
-        ("--verbose", "-v", "", "Increase log verbosity (-v: info, -vv: debug)."),
-        ("--quiet", "-q", "", "Cancel --verbose; leave logs at warning."),
-        ("--no-input", "", "", "Disable interactive prompts and terminal-only modes."),
-        ("--no-color", "", "", "Disable color output (same as NO_COLOR=1)."),
-    ]
-    w_long = max(len(r[0]) for r in global_specs)
-    w_short = max(len(r[1]) for r in global_specs)
-    w_meta = max(len(r[2]) for r in global_specs)
-    # 6 cols with padding=(0,1,0,0): col0 + 1 + col1 + 1 + (0+1) + (0+1) + col4 + 1 + col5
-    g_prefix_w = w_long + 1 + w_short + 3 + w_meta + 1
-    g_help_w = max(1, inner - g_prefix_w)
-    g_body: list[str] = []
-    for long_opt, short_opt, meta, help_str in global_specs:
-        prefix = f"{long_opt:<{w_long}} {short_opt:<{w_short}}   {meta:<{w_meta}} "
-        wrapped = _wrap_rich_words(help_str, g_help_w)
-        g_body.append(f"{prefix}{wrapped[0]}")
-        for cont in wrapped[1:]:
-            g_body.append(f"{' ' * g_prefix_w}{cont}")
-    lines.extend(_plain_box("Global options", g_body, width))
 
-    panels: dict[str, list[CliComponent]] = {}
-    max_cmd_len = 0
-    for comp in components:
-        panel_name = comp.panel or "Commands"
-        panels.setdefault(panel_name, []).append(comp)
-        max_cmd_len = max(max_cmd_len, len(comp.name))
+def _global_option_rows(declared: set[str]) -> list[HelpRow]:
+    """Rows of the injected global options a command does not declare itself."""
+    specs = (
+        (("--version", "-V"), "Show version and exit."),
+        (("--verbose", "-v"), "Increase log verbosity (-v: info, -vv: debug)."),
+        (("--quiet", "-q"), "Cancel --verbose; leave logs at warning."),
+        (("--no-input",), "Disable interactive prompts and terminal-only modes."),
+        (("--no-color",), "Disable color output (same as NO_COLOR=1)."),
+    )
+    return [option_row(opts, text=text) for opts, text in specs if not declared & set(opts)]
 
-    ordered_panels: list[tuple[str, list[CliComponent]]] = []
-    if "Commands" in panels:
-        ordered_panels.append(("Commands", panels["Commands"]))
-    for panel_name, cmds in panels.items():
-        if panel_name != "Commands":
-            ordered_panels.append((panel_name, cmds))
 
-    # Commands table: padding=(0, 1), pad_edge=False -> 2 spaces between col0 and col1
-    cmd_prefix_w = max_cmd_len + 2
-    cmd_help_w = max(1, inner - cmd_prefix_w)
-    for panel_name, cmds in ordered_panels:
-        c_body: list[str] = []
-        for comp in cmds:
-            first_para = (comp.help or "").strip().split("\n\n")[0].strip()
-            wrapped = _wrap_rich_words(first_para, cmd_help_w)
-            c_body.append(f"{comp.name:<{max_cmd_len}}  {wrapped[0]}")
-            for cont in wrapped[1:]:
-                c_body.append(f"{' ' * cmd_prefix_w}{cont}")
-        if c_body:
-            lines.extend(_plain_box(panel_name, c_body, width))
-
-    # Epilog (Padding(..., 1)) — strip [bold]/[/bold] markup in plain text
-    epilog_plain = _ROOT_EPILOG.replace("[bold]", "").replace("[/bold]", "")
-    epilog_blocks = epilog_plain.split("\n\n")
-    epilog_joined = "\n\n".join(block.rstrip() for block in epilog_blocks)
-    lines.append(" " * width)
-    for ln in _wrap_rich_words(epilog_joined, width - 2):
-        lines.append(_pad_line(ln, 1))
-    lines.append(" " * width)
-    return "\n".join(lines) + "\n\n"
+def _write_help_page(page: HelpPage, argv: list[str]) -> None:
+    """Print one page to stdout with the exit codes of a closed pipe and Ctrl+C."""
+    text = render_help(page, help_width(), color=help_color(no_color="--no-color" in argv))
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        _redirect_stdout_to_devnull()
+        sys.exit(141)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def _render_version_fast(argv: list[str]) -> bool:
@@ -1292,261 +1215,16 @@ def _render_version_fast(argv: list[str]) -> bool:
 
 
 def _render_root_help_fast(argv: list[str]) -> bool:
-    """Render top-level root help directly, skipping ``typer`` and ``rich.markdown``.
-
-    ``typer.rich_utils`` imports ``rich.markdown`` + ``markdown_it`` + ``rich.syntax``
-    at module load even when ``rich_markup_mode="rich"`` never renders Markdown.
-    When color is disabled or stdout is not a TTY, renders plain UTF-8 boxes in
-    pure Python without importing ``rich`` at all; when color is active, renders
-    with ``rich`` directly.
-    """
+    """Render the root page from the command table, skipping Typer and rich."""
     prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
     if prog != "rebrew":
         return False
-
-    no_color = "--no-color" in argv or "NO_COLOR" in os.environ
-    force_color_env = os.environ.get("FORCE_COLOR")
-    # Mirror honor_force_color_off: 0/false/no/off (any case) un-forces.
-    force_off = (force_color_env or "").casefold() in {"0", "false", "no", "off"}
-    use_color = False
-    if no_color or force_off:
-        use_color = False
-    elif force_color_env:
-        use_color = True
-    else:
-        try:
-            use_color = sys.stdout.isatty()
-        except OSError:
-            use_color = False
-
     components, warnings = cli_components()
-    if warnings:
-        for warning in warnings:
-            console.print(f"[yellow]warning:[/yellow] {warning}")
-
-    # Typer lists registered_commands before registered_groups; preserve that exact order.
-    ordered_components = [c for c in components if not c.is_group] + [
-        c for c in components if c.is_group
-    ]
-
-    if not use_color and all("[" not in (c.help or "") for c in ordered_components):
-        width = 80
-        cols_env = os.environ.get("COLUMNS")
-        # Bare int() reads ``1_20``/non-ASCII digits as a width nobody set;
-        # only a plain ASCII decimal counts. Cap keeps a forged huge width
-        # from allocating a giant help line.
-        if cols_env and cols_env.isascii() and cols_env.isdigit() and len(cols_env) <= 5:
-            parsed_w = int(cols_env)
-            if 0 < parsed_w <= 10000:
-                width = parsed_w
-        if width >= 40:
-            try:
-                sys.stdout.write(_render_root_help_plain(ordered_components, width))
-                sys.stdout.flush()
-            except BrokenPipeError:
-                _redirect_stdout_to_devnull()
-                sys.exit(141)
-            except KeyboardInterrupt:
-                sys.exit(130)
-            return True
-
-    from typing import Literal
-
-    from rich.align import Align
-    from rich.console import Console
-    from rich.highlighter import RegexHighlighter
-    from rich.padding import Padding
-    from rich.panel import Panel
-    from rich.table import Table
-    from rich.text import Text
-    from rich.theme import Theme
-
-    class _OptionHighlighter(RegexHighlighter):
-        highlights = (
-            r"(^|\W)(?P<switch>\-\w+)(?![a-zA-Z0-9])",
-            r"(^|\W)(?P<option>\-\-[\w\-]+)(?![a-zA-Z0-9])",
-            r"(?P<types>\<[^\>]+\>)",
-            r"(?P<usage>Usage: )",
-        )
-
-    highlighter = _OptionHighlighter()
-    force_terminal: bool | None = None
-    color_system: Literal["auto"] | None = "auto"
-    if no_color:
-        force_terminal = False
-        color_system = None
-    elif force_color_env == "0":
-        force_terminal = False
-    elif force_color_env:
-        force_terminal = True
-
-    out = Console(
-        theme=Theme(
-            {
-                "option": f"bold {RICH_STYLES['blue']}",
-                "switch": f"bold {RICH_STYLES['green']}",
-                "negative_option": f"bold {RICH_STYLES['red']}",
-                "negative_switch": f"bold {RICH_STYLES['red']}",
-                "types": f"bold {RICH_STYLES['yellow']}",
-                "types_sep": "dim",
-                "usage": RICH_STYLES["yellow"],
-            }
-        ),
-        highlighter=highlighter,
-        color_system=color_system,
-        force_terminal=force_terminal,
-    )
-
-    try:
-        out.print(
-            Padding(highlighter("Usage: rebrew [OPTIONS] COMMAND [ARGS]..."), 1), style="bold"
-        )
-        out.print(
-            Padding(
-                Align(highlighter(Text.from_markup(_ROOT_HELP)), pad=False),
-                (0, 1, 1, 1),
-            )
-        )
-
-        opt_table = Table(
-            highlight=True,
-            show_header=False,
-            expand=True,
-            box=None,
-            pad_edge=False,
-            padding=(0, 1, 0, 0),
-        )
-        opt_table.add_row(
-            highlighter("--help"),
-            highlighter("-h"),
-            "",
-            "",
-            Text(style=f"bold {RICH_STYLES['yellow']}", overflow="fold"),
-            highlighter(Text.from_markup("Show this message and exit.")),
-        )
-        out.print(
-            Panel(
-                opt_table,
-                border_style="dim",
-                title="Options",
-                title_align="left",
-            )
-        )
-
-        global_table = Table(
-            highlight=True,
-            show_header=False,
-            expand=True,
-            box=None,
-            pad_edge=False,
-            padding=(0, 1, 0, 0),
-        )
-        output_help = highlighter(Text.from_markup(_ROOT_OUTPUT_HELP))
-        output_help.append(" ")
-        output_help.append("[default: auto]", style="dim")
-        global_rows: list[tuple[str, str, str, Text]] = [
-            ("--output", "-o", "<str>", output_help),
-            ("--version", "-V", "", highlighter(Text.from_markup("Show version and exit."))),
-            (
-                "--verbose",
-                "-v",
-                "",
-                highlighter(Text.from_markup("Increase log verbosity (-v: info, -vv: debug).")),
-            ),
-            (
-                "--quiet",
-                "-q",
-                "",
-                highlighter(Text.from_markup("Cancel --verbose; leave logs at warning.")),
-            ),
-            (
-                "--no-input",
-                "",
-                "",
-                highlighter(
-                    Text.from_markup("Disable interactive prompts and terminal-only modes.")
-                ),
-            ),
-            (
-                "--no-color",
-                "",
-                "",
-                highlighter(Text.from_markup("Disable color output (same as NO_COLOR=1).")),
-            ),
-        ]
-        for long_opt, short_opt, metavar, help_text in global_rows:
-            global_table.add_row(
-                highlighter(long_opt),
-                highlighter(short_opt),
-                "",
-                "",
-                Text(metavar, style=f"bold {RICH_STYLES['yellow']}", overflow="fold"),
-                help_text,
-            )
-        out.print(
-            Panel(
-                global_table,
-                border_style="dim",
-                title="Global options",
-                title_align="left",
-            )
-        )
-
-        panels: dict[str, list[CliComponent]] = {}
-        max_cmd_len = 0
-        for comp in ordered_components:
-            panel_name = comp.panel or "Commands"
-            panels.setdefault(panel_name, []).append(comp)
-            max_cmd_len = max(max_cmd_len, len(comp.name))
-
-        ordered_panels: list[tuple[str, list[CliComponent]]] = []
-        if "Commands" in panels:
-            ordered_panels.append(("Commands", panels["Commands"]))
-        for panel_name, cmds in panels.items():
-            if panel_name != "Commands":
-                ordered_panels.append((panel_name, cmds))
-
-        for panel_name, cmds in ordered_panels:
-            cmd_table = Table(
-                highlight=False,
-                show_header=False,
-                expand=True,
-                box=None,
-                pad_edge=False,
-                padding=(0, 1),
-            )
-            cmd_table.add_column(
-                style=f"bold {RICH_STYLES['blue']}", no_wrap=True, width=max_cmd_len
-            )
-            cmd_table.add_column("Description", justify="left", no_wrap=False, ratio=10)
-            for comp in cmds:
-                first_para = (comp.help or "").strip().split("\n\n")[0].strip()
-                cmd_table.add_row(Text(comp.name), highlighter(Text.from_markup(first_para)))
-            if cmd_table.row_count:
-                out.print(
-                    Panel(
-                        cmd_table,
-                        border_style="dim",
-                        title=panel_name,
-                        title_align="left",
-                    )
-                )
-
-        epilog_lines = _ROOT_EPILOG.split("\n\n")
-        epilog_text = "\n\n".join(line.strip() for line in epilog_lines)
-        out.print(
-            Padding(
-                Align(highlighter(Text.from_markup(epilog_text)), pad=False),
-                1,
-            )
-        )
-        sys.stdout.write("\n")
-        sys.stdout.flush()
-    except BrokenPipeError:
-        _redirect_stdout_to_devnull()
-        sys.exit(141)
-    except KeyboardInterrupt:
-        sys.exit(130)
+    for warning in warnings:
+        console.print(f"[yellow]warning:[/yellow] {warning}")
+    # Typer lists registered commands before registered groups; keep its order.
+    ordered = [c for c in components if not c.is_group] + [c for c in components if c.is_group]
+    _write_help_page(_root_help_page(ordered), argv)
     return True
 
 
@@ -1562,37 +1240,6 @@ _FAST_SCALAR_METAVARS: dict[str, str] = {
     "Path | None": "<Path>",
     "None | Path": "<Path>",
 }
-
-_LEAF_EXIT_CODES_LINE = (
-    "Exit codes: 0 success; 1 mismatch or failed check where applicable; "
-    "2 usage/config/build error; 130 interrupted; 141 output pipe closed."
-)
-
-
-def _use_color_for_help(argv: list[str]) -> bool:
-    """True when help rendering should emit ANSI color."""
-    if "--no-color" in argv or "NO_COLOR" in os.environ:
-        return False
-    force_color_env = os.environ.get("FORCE_COLOR")
-    if (force_color_env or "").casefold() in {"0", "false", "no", "off"}:
-        return False
-    if force_color_env:
-        return True
-    try:
-        return sys.stdout.isatty()
-    except OSError:
-        return False
-
-
-def _plain_help_width() -> int:
-    """Resolve plain-help terminal width from ``COLUMNS``, defaulting to 80."""
-    cols_env = os.environ.get("COLUMNS")
-    if cols_env and cols_env.isascii() and cols_env.isdigit() and len(cols_env) <= 5:
-        parsed_w = int(cols_env)
-        if 0 < parsed_w <= 10000:
-            return parsed_w
-    return 80
-
 
 _SHARED_OPTION_SPECS: dict[str, tuple[str, str, str, str, str]] = {
     "TargetOption": (
@@ -1788,25 +1435,18 @@ def _extract_static_subcommand_help(
 
 
 def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bool:
-    """Render plain help for a single-command built-in without ``typer._adapters`` or ``rich``.
+    """Render help for a single-command built-in without ``typer._adapters`` or ``rich``.
 
-    Handles ``rebrew [valid-root-opts] <cmd> --help|-h`` when color is off,
-    preferring static AST extraction (zero ``typer``/``rebrew.cli``/``rich``
-    imports) and falling back to live module inspection or the full Typer/Rich
-    pipeline for any complex option shape, positional argument, custom markup,
-    or color output.
+    Handles ``rebrew [valid-root-opts] <cmd> --help|-h``, preferring static AST
+    extraction (zero ``typer``/``rebrew.cli``/``rich`` imports) and falling
+    back to live module inspection or the full Typer pipeline for any complex
+    option shape, positional argument, or custom markup.
     """
     if component.is_group or component.attr:
         return False
     prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
     if prog != "rebrew":
         return False
-    if _use_color_for_help(argv):
-        return False
-    width = _plain_help_width()
-    if width < 40:
-        return False
-
     cmd_idx = _root_command_index(argv)
     if cmd_idx is None or cmd_idx + 2 != len(argv) or argv[cmd_idx + 1] not in ("--help", "-h"):
         return False
@@ -1818,20 +1458,12 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
             return False
 
     static = _extract_static_subcommand_help(component.module, component.help or "")
-    panel_rows: dict[str, list[tuple[str, str, str, str]]] = {"Options": []}
-    declared_flags: set[str] = {"--help", "-h"}
+    panel_rows: dict[str, list[HelpRow]] = {}
+    declared_flags: set[str] = set()
 
     if static is not None:
         help_text, epilog_raw, raw_specs = static
         if "[" in help_text:
-            return False
-        epilog_plain = (
-            epilog_raw.replace("[bold]", "")
-            .replace("[/bold]", "")
-            .replace("[dim]", "")
-            .replace("[/dim]", "")
-        )
-        if "[" in epilog_plain:
             return False
         for long_opt, short_opt, meta, opt_help, panel in raw_specs:
             flags = {d for d in (long_opt, short_opt) if d}
@@ -1843,7 +1475,8 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
                     panel = "Output options"
                 else:
                     panel = "Options"
-            panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+            opts = (long_opt, short_opt) if short_opt else (long_opt,)
+            panel_rows.setdefault(panel, []).append(option_row(opts, meta=meta, text=opt_help))
     else:
         import importlib
 
@@ -1860,14 +1493,6 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
         if "[" in help_text:
             return False
         epilog_raw = getattr(module_app.info, "epilog", None) or ""
-        epilog_plain = (
-            epilog_raw.replace("[bold]", "")
-            .replace("[/bold]", "")
-            .replace("[dim]", "")
-            .replace("[/dim]", "")
-        )
-        if "[" in epilog_plain:
-            return False
 
         from typer.models import OptionInfo
 
@@ -1924,77 +1549,21 @@ def _render_subcommand_help_fast(argv: list[str], component: CliComponent) -> bo
                     panel = "Output options"
                 else:
                     panel = "Options"
-            panel_rows.setdefault(panel, []).append((long_opt, short_opt, meta, opt_help))
+            opts = (long_opt, short_opt) if short_opt else (long_opt,)
+            panel_rows.setdefault(panel, []).append(option_row(opts, meta=meta, text=opt_help))
 
-    panel_rows.setdefault("Options", []).append(("--help", "-h", "", "Show this message and exit."))
-
-    global_specs = [
-        ("--version", "-V", "", "Show version and exit."),
-        ("--verbose", "-v", "", "Increase log verbosity (-v: info, -vv: debug)."),
-        ("--quiet", "-q", "", "Cancel --verbose; leave logs at warning."),
-        ("--no-color", "", "", "Disable color output (same as NO_COLOR=1)."),
-        ("--no-input", "", "", "Disable interactive prompts and terminal-only modes."),
-    ]
-    global_rows = [row for row in global_specs if not ({row[0], row[1]} - {""} & declared_flags)]
-    if global_rows:
-        panel_rows.setdefault("Global options", []).extend(global_rows)
-
-    panel_order = {"Options": 0, "Output options": 1, "Project options": 2, "Global options": 3}
-    ordered_panels = sorted(
-        panel_rows.items(),
-        key=lambda item: panel_order.get(item[0], 0),
+    panel_rows.setdefault(GLOBAL_TITLE, []).extend(
+        (option_row(("--help", "-h"), text=_HELP_OPTION_TEXT), *_global_option_rows(declared_flags))
     )
-
-    inner = width - 4
-
-    def _pad_line(text: str, pad: int = 1) -> str:
-        raw = (" " * pad) + text
-        return raw + (" " * max(0, width - len(raw)))
-
-    lines: list[str] = [" " * width]
-    lines.append(_pad_line(f"Usage: rebrew {component.name} [OPTIONS]", 1))
-    lines.append(" " * width)
-    if help_text:
-        for ln in _wrap_rich_words(help_text, width - 2):
-            lines.append(_pad_line(ln, 1))
-        lines.append(" " * width)
-
-    for panel_name, rows in ordered_panels:
-        if not rows:
-            continue
-        w_long = max(len(r[0]) for r in rows)
-        w_short = max(len(r[1]) for r in rows)
-        w_meta = max(len(r[2]) for r in rows)
-        prefix_w = w_long + 1 + w_short + 3 + w_meta + 1
-        help_w = max(1, inner - prefix_w)
-        body: list[str] = []
-        for long_opt, short_opt, meta, opt_help in rows:
-            prefix_str = f"{long_opt:<{w_long}} {short_opt:<{w_short}}   {meta:<{w_meta}} "
-            wrapped = _wrap_rich_words(opt_help, help_w) if opt_help else [""]
-            body.append(f"{prefix_str}{wrapped[0]}")
-            for cont in wrapped[1:]:
-                body.append(f"{' ' * prefix_w}{cont}")
-        lines.extend(_plain_box(panel_name, body, width))
-
-    if "Exit codes:" not in epilog_plain:
-        epilog_plain = (epilog_plain.rstrip() + "\n\n" + _LEAF_EXIT_CODES_LINE).lstrip("\n")
-    else:
-        epilog_plain = epilog_plain.rstrip()
-    epilog_blocks = epilog_plain.split("\n\n")
-    epilog_joined = "\n\n".join(block.rstrip() for block in epilog_blocks)
-    lines.append(" " * width)
-    for ln in _wrap_rich_words(epilog_joined, width - 2):
-        lines.append(_pad_line(ln, 1))
-    lines.append(" " * width)
-
-    try:
-        sys.stdout.write("\n".join(lines) + "\n\n")
-        sys.stdout.flush()
-    except BrokenPipeError:
-        _redirect_stdout_to_devnull()
-        sys.exit(141)
-    except KeyboardInterrupt:
-        sys.exit(130)
+    epilog = epilog_raw.rstrip()
+    if "Exit codes:" not in epilog:
+        epilog = f"{epilog}\n\n{EXIT_CODES_LINE}"
+    _write_help_page(
+        HelpPage(
+            f"rebrew {component.name} [OPTIONS]", help_text, [], order_options(panel_rows), epilog
+        ),
+        argv,
+    )
     return True
 
 
@@ -2158,7 +1727,7 @@ def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> No
         else:
             utils = sys.modules.get("rebrew.utils")
             if utils is not None:
-                utils.console.print("[red]error:[/red] Interrupted by user")
+                utils.console.print("[red bold]error:[/red bold] interrupted by user")
         sys.exit(130)
     except BrokenPipeError:
         _silence_stdout_pipe()
@@ -2200,9 +1769,9 @@ def _run_fast_callable(fn: Callable[[], None], *, json_mode: bool = False) -> No
             else:
                 utils = sys.modules.get("rebrew.utils")
                 if utils is not None:
-                    suffix = f"\n  {hint}" if hint else ""
+                    suffix = f"\n[bold]hint:[/bold] {hint}" if hint else ""
                     utils.console.print(
-                        f"[red]error:[/red] {utils.untrusted_text(message)}{suffix}",
+                        f"[red bold]error:[/red bold] {utils.untrusted_text(message)}{suffix}",
                         soft_wrap=not utils.console.is_terminal,
                     )
             sys.exit(2)
@@ -2618,9 +2187,7 @@ def _fast_cmake_flags_dry_run(
                 else text.count('set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/')
             )
         )
-        utils_mod.console.print(
-            f"[green]cmake-flags:[/green] wrote {output_path} ({count} source files)"
-        )
+        utils_mod.console.print(f"Wrote {output_path} ({utils_mod.counted(count, 'source file')})")
         return True
 
     cache_path: Any = None
@@ -3208,7 +2775,7 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     root_path = _fast_walk_up_project_root(cwd_path)
     if root_path is None:
         return _fast_driver_error_exit(
-            "rebrew build driver: no rebrew-project.toml found above the cwd — run "
+            "rebrew build driver: no rebrew-project.toml found above the cwd; run "
             "CMake from inside the project (build dir under the project root)"
         )
 
@@ -4090,7 +3657,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                     except (ImportError, OSError, KeyError, ValueError) as exc:
                         utils_mod.console.print(
                             f"[yellow]warning:[/yellow] cannot read sections from "
-                            f"{utils_mod.untrusted_ident(bin_path)} ({utils_mod.untrusted_ident(exc)}); "
+                            f"{utils_mod.untrusted_ident(bin_path)} ({utils_mod.error_text(utils_mod.untrusted_ident(exc))}); "
                             "global sections, the out-of-range VA check and the BSS layout "
                             "report are omitted"
                         )
@@ -4104,7 +3671,7 @@ def _fast_dispatch(argv: list[str]) -> bool:
                         ]
                         if out_of_range:
                             utils_mod.console.print(
-                                f"[yellow]warning:[/yellow] {len(out_of_range)} annotated global(s) "
+                                f"[yellow]warning:[/yellow] {counted(len(out_of_range), 'annotated global')} "
                                 "fall outside every PE section range: "
                                 + ", ".join(
                                     f"{utils_mod.untrusted_ident(n)}@0x{va:x}"
@@ -4484,90 +4051,15 @@ def _fast_dispatch(argv: list[str]) -> bool:
         _run_fast_callable(_run_toolchain_list_json, json_mode=True)
         return True
 
-    if cmd == "toolchain" and len(rest) == 1 and rest[0] == "list":
-        is_tty = False
-        try:
-            is_tty = sys.stderr.isatty()
-        except AttributeError, ValueError, OSError:
-            is_tty = False
-        if not is_tty and not os.environ.get("FORCE_COLOR") and not os.environ.get("COLUMNS"):
+    if cmd == "toolchain" and rest in (["list"], ["list", "--verbose"], ["list", "-v"]):
 
-            def _run_toolchain_list_text() -> None:
-                tc_mod = _import_mod("rebrew.compiler.toolchain")
-                rows = tc_mod.list_toolchains()
-                show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
-                headers = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]
-                if show_origin:
-                    headers.append("Origin")
-                headers.append("Withdrawn")
-                width = 80
-                label_width = max(len(h) for h in headers)
-                value_width = width - label_width - 2
-                records: list[list[str]] = []
-                plain = value_width > 0
-                for r in rows:
-                    vals = [
-                        r["name"],
-                        r["image"] or "host-only",
-                        r["binary"],
-                        r["runtime"],
-                        r["flags_style"],
-                        r["obj_ext"],
-                    ]
-                    if show_origin:
-                        vals.append(r.get("origin", "packaged"))
-                    vals.append(r["withdrawn"] or "")
-                    for v in vals:
-                        if (
-                            not isinstance(v, str)
-                            or not v.isascii()
-                            or "[" in v
-                            or "\n" in v
-                            or "\r" in v
-                            or "\t" in v
-                        ):
-                            plain = False
-                            break
-                    if not plain:
-                        break
-                    records.append(vals)
-                if not plain:
-                    tc_cli = _import_mod("rebrew.toolchain_cli")
-                    tc_cli.list_cmd(json_output=False, offset=0, limit=None, fields=None)
-                    return
-                labels = [f"{h:<{label_width}}  " for h in headers]
-                cont_prefix = " " * (label_width + 2)
-                blank = " " * width
-                out: list[str] = ["Toolchains".center(width)]
-                if not records:
-                    for lbl in labels:
-                        out.append(f"{lbl}{'':<{value_width}}")
-                else:
-                    for idx, vals in enumerate(records):
-                        if idx:
-                            out.append(blank)
-                        for lbl, val in zip(labels, vals, strict=True):
-                            if len(val) <= value_width:
-                                out.append(f"{lbl}{val:<{value_width}}")
-                            else:
-                                import textwrap
+        def _run_toolchain_list_text() -> None:
+            _load_cmd_main("rebrew.toolchain_cli", "list_cmd")(
+                limit=None, offset=0, fields=None, verbose=len(rest) > 1, json_output=False
+            )
 
-                                chunks = textwrap.wrap(
-                                    val,
-                                    width=value_width,
-                                    break_long_words=True,
-                                    break_on_hyphens=False,
-                                )
-                                for chunk_idx, chunk in enumerate(chunks):
-                                    prefix = lbl if chunk_idx == 0 else cont_prefix
-                                    out.append(f"{prefix}{chunk:<{value_width}}")
-                status = "available" if tc_mod.docker_available() else "NOT available"
-                out.append(f"container runtime: {status}")
-                sys.stderr.write("\n".join(out) + "\n")
-                sys.stderr.flush()
-
-            _run_fast_callable(_run_toolchain_list_text, json_mode=False)
-            return True
+        _run_fast_callable(_run_toolchain_list_text, json_mode=False)
+        return True
 
     if cmd == "cfg" and len(rest) == 1 and rest[0] == "path":
 

@@ -101,7 +101,7 @@ rebrew diff --fix-blocker src/<target>/<file>.c        # auto-write BLOCKER to m
 rebrew diff --fix-blocker --json src/<target>/<file>.c # with JSON output
 rebrew diagnose near src/<target>/<file>.c --fix-blocker   # BLOCKER from the near-miss classification
 # Ad-hoc BLOCKERs that diff cannot classify (needs structs, SEH helper, etc.):
-rebrew blocker set src/<target>/<file>.c "needs RE structs -- see rebrew types recover" --delta 3
+rebrew blocker set src/<target>/<file>.c "needs RE structs, see rebrew types recover" --delta 3
 rebrew blocker clear src/<target>/<file>.c
 ```
 

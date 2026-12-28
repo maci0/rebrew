@@ -27,6 +27,8 @@ from rebrew.utils import floor_places
 lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.utils import (
     TerminalTable,
+    byte_size,
+    counted,
     numpy_module,
 )
 lazy from rebrew.utils import (
@@ -3684,6 +3686,42 @@ def diff_functions(
     return None
 
 
+def _diff_table(rows: list[tuple[str, str, str, str, str]], width: int) -> TerminalTable:
+    """Both sides next to each other, or below each other where that is wider than *width*.
+
+    Below each other, an instruction that is the same on both sides takes one line.
+    """
+    side_by_side = (
+        "Target bytes",
+        "Target disassembly",
+        "Match",
+        "Candidate bytes",
+        "Candidate disassembly",
+    )
+    needed = sum(
+        max(len(cell) for cell in column) for column in zip(side_by_side, *rows, strict=True)
+    )
+    table = TerminalTable()
+    if needed + 2 * (len(side_by_side) - 1) <= width:
+        for label in side_by_side:
+            table.add_column(label, no_wrap=True)
+        for row in rows:
+            table.add_row(*map(Text, row))
+        return table
+    for label in ("Match", "Side", "Bytes", "Disassembly"):
+        table.add_column(label, no_wrap=True)
+    for target_bytes, target_text, match, candidate_bytes, candidate_text in rows:
+        target, candidate = (target_bytes, target_text), (candidate_bytes, candidate_text)
+        if target == candidate:
+            table.add_row(*map(Text, (match, "", *target)))
+            continue
+        for side, cells in (("target", target), ("candidate", candidate)):
+            if any(cells):
+                table.add_row(*map(Text, (match, side, *cells)))
+                match = ""
+    return table
+
+
 def print_diff_summary(
     summary: dict[str, Any],
     *,
@@ -3711,51 +3749,56 @@ def print_diff_summary(
     exact_count = s.get("exact", 0)
     invalid_reloc_count = s.get("invalid", 0)
     write(
-        f"\nTarget ({summary.get('target_size', '?')}B) vs Candidate ({summary.get('candidate_size', '?')}B)"
+        f"Target {byte_size(summary.get('target_size', '?'))}, "
+        f"candidate {byte_size(summary.get('candidate_size', '?'))}"
     )
     if mismatches_only:
-        write("Showing ** and XX lines only (structural and invalid-relocation mismatches)")
-    table = TerminalTable(pad_edge=False)
-    for label in (
-        "Target bytes",
-        "Target disassembly",
-        "MS",
-        "Candidate bytes",
-        "Candidate disassembly",
-    ):
-        table.add_column(label, no_wrap=True)
+        write("Only ** and XX rows: structural differences and invalid relocations")
+    legend = {
+        "==": "exact match",
+        "~~": "relocation difference (acceptable)",
+        "XX": "invalid relocation",
+        "RR": "register encoding difference",
+        "**": "structural difference",
+    }
+    seen: set[str] = set()
+    rows: list[tuple[str, str, str, str, str]] = []
     for row in summary.get("instructions") or []:
         match = row.get("match")
-        match_char = match if match in ("==", "~~", "XX", "RR", "**") else "  "
+        match_char = match if match in legend else "  "
         if mismatches_only and match_char not in ("**", "XX"):
             continue
+        seen.add(match_char)
         t = row.get("target") or {}
         c = row.get("candidate") or {}
-        table.add_row(
-            Text(t.get("bytes", "")),
-            Text(t.get("disasm") or ""),
-            Text(match_char),
-            Text(c.get("bytes", "")),
-            Text(c.get("disasm") or ""),
+        rows.append(
+            (
+                t.get("bytes", ""),
+                t.get("disasm") or "",
+                match_char,
+                c.get("bytes", ""),
+                c.get("disasm") or "",
+            )
         )
 
     buffer = StringIO()
     terminal = Console(file=buffer, width=width, color_system=None, highlight=False)
-    terminal.print(table)
+    terminal.print(_diff_table(rows, terminal.width))
     for line in buffer.getvalue().splitlines():
         write(line.rstrip())
+    write("")
     if not mismatches_only:
-        write("== : exact match")
-        write("~~ : relocation difference (acceptable)")
-        if register_aware:
-            write("RR : register encoding difference")
-        write("** : structural difference")
-    write(
-        f"Summary: {mismatch_count} structural diff(s), "
-        f"{reg_count} register diff(s), "
-        f"{reloc_count} reloc diff(s), {invalid_reloc_count} invalid reloc(s), "
-        f"{exact_count} exact match(es)"
+        for mark, meaning in legend.items():
+            if mark in seen or (mark == "RR" and register_aware):
+                write(f"{mark}  {meaning}")
+    counts = (
+        (exact_count, "exact match"),
+        (reloc_count, "relocation difference"),
+        (reg_count, "register difference"),
+        (mismatch_count, "structural difference"),
+        (invalid_reloc_count, "invalid relocation"),
     )
+    write(", ".join(counted(count, noun) for count, noun in counts if count) or "No instructions")
 
 
 def structural_similarity(
@@ -3791,7 +3834,7 @@ def structural_similarity(
         )
     if summary is None:
         raise RuntimeError(
-            "diff_functions(as_dict=True) returned None — indicates a bug in the scoring pipeline"
+            "diff_functions(as_dict=True) returned None; indicates a bug in the scoring pipeline"
         )
 
     s = summary["summary"]

@@ -24,6 +24,7 @@ itself all import it.  ``rebrew.compare.near_diag`` owns the CLI.
 from __future__ import annotations
 
 import logging
+import re
 lazy import bisect
 lazy from typing import Any
 
@@ -43,7 +44,7 @@ lazy from rebrew.binary.cfg_ged import cfg_similarity
 lazy from rebrew.compare.pinned_diff import SequenceMatcherWithPins
 lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames
 lazy from rebrew.matching.semantics import is_effective_match
-lazy from rebrew.utils import floor_pct, truncate_text
+lazy from rebrew.utils import agree, counted, floor_pct, truncate_text
 
 _EMPTY_RELOCS: set[int] = set()
 _DEFAULT_ARCH_MODE: tuple[int, int] | None = None
@@ -337,17 +338,17 @@ def align_and_classify(
 #: Suggested next steps by category. Keep them at module scope so the symptom
 #: catalog (:func:`catalog_markdown`) can render it alongside the mutations.
 _VERDICT_SUGGESTIONS: dict[str, str] = {
-    "register": "Register allocation differs — try reordering expressions, "
-    "swapping loop counters, or splitting/merging statements.  Register "
+    "register": "Register allocation differs; try reordering expressions, "
+    "swapping loop counters, or splitting/merging statements. Register "
     "gaps are usually PROVEN-able: run 'rebrew prove' to establish "
     "semantic equivalence without byte changes.",
-    "encoding": "Encoding choice differs — same instructions, same registers, "
-    "different opcode bytes.  Byte-identity needs the original compiler "
+    "encoding": "Encoding choice differs: same instructions, same registers, "
+    "different opcode bytes. Byte-identity needs the original compiler "
     "version's encodings, or 'rebrew prove' for PROVEN equivalence.",
-    "equivalent": "Instruction selection differs — try alternative C constructs "
+    "equivalent": "Instruction selection differs; try alternative C constructs "
     "(e.g. pointer arithmetic vs indexing, cast-based masking).",
-    "reloc": "Difference is confined to relocation sites — the match is RELOC-level.",
-    "structural": "Control flow / block layout differs — try restructuring loops "
+    "reloc": "Difference is confined to relocation sites; the match is RELOC-level.",
+    "structural": "Control flow / block layout differs; try restructuring loops "
     "or if/else; may need a compiler-pattern workaround.",
 }
 
@@ -377,8 +378,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "ENCODING-ONLY (same instructions, different opcode bytes)",
             (
                 "Every differing byte is the same instruction re-encoded with "
-                "a different opcode form — semantically identical, but NOT "
-                "byte-identical.  Byte-identity needs the original compiler "
+                "a different opcode form; the meaning is the same, the "
+                "bytes are not. Byte-identity needs the original compiler "
                 "version's encodings, or 'rebrew prove' for PROVEN "
                 "equivalence."
             ),
@@ -414,8 +415,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         # in this tree's docs/).
         suggestion = (
             "Most of the delta sits at relocation sites, but "
-            f"{non_match - counts['reloc']} real byte(s) differ (instruction-"
-            "granular; compare `rebrew test` for the masked byte delta) — the "
+            f"{counted(non_match - counts['reloc'], 'real byte')} {agree(non_match - counts['reloc'], 'differs', 'differ')} (instruction-"
+            "granular; compare 'rebrew test' for the masked byte delta), so the "
             "match is NEAR_MATCHING-level, not RELOC: inspect the structural "
             "spans (likely a wrong call target or global address)."
         )
@@ -427,7 +428,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     # Exact integer cross-multiply: float division can round a share just
     # below 1/4 up to 0.25 at huge counts, claiming a secondary hint.
     if secondary is not None and non_match > 0 and 4 * counts[secondary] >= non_match:
-        hint = suggestions[secondary].split("—")[0].strip()
+        hint = re.split(r"[;:]", suggestions[secondary], maxsplit=1)[0].strip()
         if hint:
             hint = hint[0].lower() + hint[1:]
         suggestion = f"{suggestion} Also: {hint}."
@@ -501,36 +502,41 @@ def catalog_markdown() -> str:
     """Render the diagnose near symptom index (Kuna-style) as Markdown.
 
     Maps each verdict category to a suggested next step and the GA mutation
-    operators most likely to help.  Generated from the same registry the verdict
+    operators most likely to help. Generated from the same registry the verdict
     logic uses, so it cannot drift.
     """
-    rows: list[str] = []
+    parts = [
+        "# Symptoms of a near match",
+        (
+            "`rebrew diagnose near` names one of these categories: what differs in most of the "
+            "bytes that do not match. The mutations are the GA operators most likely to close "
+            "the gap."
+        ),
+    ]
     for category in ("register", "encoding", "equivalent", "structural", "reloc"):
-        suggestion = _VERDICT_SUGGESTIONS.get(category, "")
-        ops = mutation_suggestions(category)
-        ops_text = ", ".join(f"`{op}`" for op in ops) if ops else "— (no mutation helps)"
-        rows.append(f"| `{category}` | {suggestion} | {ops_text} |")
-    rows.append(
-        "| `effective` | Same instructions, different registers (not "
-        "byte-identical) — `rebrew prove` for PROVEN, or register-nudging C "
-        "tweaks | " + ", ".join(f"`{op}`" for op in mutation_suggestions("register")) + " |"
-    )
-    rows.append("| `match` | Bytes are identical — nothing to fix | — |")
-    return (
-        "# diagnose near symptom index\n\n"
-        "Generated from the verdict registry (`rebrew diagnose near --catalog`).  "
-        "When a function is NEAR_MATCHING, the verdict names the dominant "
-        "delta category. The row below suggests a next step and "
-        "the GA mutation operators most likely to close the gap.\n\n"
-        "| Symptom (verdict category) | What it means / what to do | GA mutations to try |\n"
-        "|---|---|---|\n" + "\n".join(rows) + "\n"
-    )
+        # The terminal has no code spans, so the registry quotes a command.
+        text = _VERDICT_SUGGESTIONS[category].replace("'rebrew prove'", "`rebrew prove`")
+        parts += [f"## `{category}`", text]
+        if ops := mutation_suggestions(category):
+            parts += ["Mutations:", "\n".join(f"- `{op}`" for op in ops)]
+        else:
+            parts.append("No mutation helps.")
+    parts += [
+        "## `effective`",
+        (
+            "Same instructions, different registers; the bytes differ. Run `rebrew prove` for "
+            "PROVEN, or try the mutations of `register`."
+        ),
+        "## `match`",
+        "Bytes are identical.",
+    ]
+    return "\n\n".join(parts) + "\n"
 
 
 def blocker_text(result: dict[str, Any]) -> str:
     """The BLOCKER metadata text for a non-MATCH verdict.
 
-    ``NEAR_MATCHING — <verdict>: <suggestion>`` — with the top GA mutation
+    ``NEAR_MATCHING: <verdict>: <suggestion>`` — with the top GA mutation
     operators inserted between them when present: the mutations are the
     first steps to try, so they outrank the rest of the suggestion
     when the 200-char budget runs out (the full suggestion stays visible in
@@ -539,9 +545,9 @@ def blocker_text(result: dict[str, Any]) -> str:
     verdict = result.get("verdict", "")
     suggestion = result.get("suggestion", "")
     mutations = result.get("mutations") or []
-    text = f"NEAR_MATCHING — {verdict}"
+    text = f"NEAR_MATCHING: {verdict}"
     if mutations:
-        text += " — try: " + ", ".join(mutations[:5])
+        text += "; try: " + ", ".join(mutations[:5])
     if suggestion:
         if len(text) + len(suggestion) + 2 <= 200:
             text += f": {suggestion}"

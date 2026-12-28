@@ -81,11 +81,14 @@ lazy from rebrew.cross_import import (
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     TerminalTable,
+    counted,
+    counted_kinds,
     floor_places,
     fold_ident,
     preset_module_key,
     strip_body,
     try_parse_int,
+    untrusted_ident,
     va_hex,
 )
 
@@ -137,7 +140,7 @@ def _parse_fields(raw: str, *, json_mode: bool) -> set[str]:
     unknown = requested - set(_VALID_FIELDS)
     if unknown:
         error_exit(
-            f"unknown --fields value(s): {', '.join(sorted(unknown))} "
+            f"unknown --fields values: {', '.join(sorted(unknown))} "
             f"(valid: {', '.join(_VALID_FIELDS)})",
             json_mode=json_mode,
         )
@@ -854,12 +857,24 @@ def overlay_state(
     }
 
 
+_APPLIED_KINDS = (
+    ("applied_names", "name"),
+    ("applied_prototypes", "prototype"),
+    ("applied_notes", "note"),
+    ("applied_globals", "global"),
+    ("applied_structs", "struct"),
+    ("applied_enums", "enum"),
+    ("applied_typedefs", "typedef"),
+    ("applied_locals", "local"),
+    ("applied_comments", "comment"),
+    ("applied_ghidra", "Ghidra origin"),
+)
+
+
 def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
     """Render the Rich table plus the one-line summary."""
-    table = TerminalTable(
-        title=f"binsync-overlay {result['from_target']} -> {result['target']}", header_style="bold"
-    )
-    for col in ("Dest VA", "Src VA", "Score", "Fields"):
+    table = TerminalTable(title=f"BinSync overlay, {result['from_target']} to {result['target']}")
+    for col in ("VA", "Source VA", "Score", "Fields"):
         table.add_column(col)
     for row in result.get("rows") or []:
         table.add_row(
@@ -868,27 +883,30 @@ def _print_result(result: dict[str, Any], *, resolved: bool) -> None:
             f"{floor_places(row['score'], 1):.1f}" if row.get("score") is not None else "-",
             row.get("fields") or "-",
         )
-    console.print(table)
+    if table.row_count:
+        console.print(table)
 
     for conflict in result["conflicts"]:
         console.print(
-            f"[yellow]CONFLICT[/yellow] {conflict['va']} {conflict['field']}: "
-            f"local={conflict['local']!r} vs remote={conflict['remote']!r}"
+            f"[yellow]conflict[/yellow] {conflict['va']} {conflict['field']}: "
+            f"{untrusted_ident(conflict['local'] or 'none')} here, "
+            f"{untrusted_ident(conflict['remote'] or 'none')} in {result['from_target']}"
         )
-    verb = "Would apply" if result["dry_run"] else "Applied"
+    if not result["matches"] and not any(result[key] for key, _ in _APPLIED_KINDS):
+        console.print(
+            f"No unmatched function of {result['target']} has the same code as one of "
+            f"{result['from_target']}"
+        )
+        return
+    verb = "Dry run: would apply" if result["dry_run"] else "Applied"
     console.print(
-        f"[green]{verb}[/green] {result['applied_names']} name(s), "
-        f"{result['applied_prototypes']} prototype(s), {result['applied_notes']} note(s), "
-        f"{result['applied_globals']} global(s), {result['applied_structs']} struct(s), "
-        f"{result['applied_enums']} enum(s), {result['applied_typedefs']} typedef(s), "
-        f"{result['applied_locals']} locals, {result['applied_comments']} comment(s), "
-        f"{result['applied_ghidra']} ghidra provenance "
-        f"from [cyan]{result['from_target']}[/cyan]"
+        f"{verb} {counted_kinds((result[key], noun) for key, noun in _APPLIED_KINDS)} "
+        f"from {result['from_target']}, functions with the same code: {result['matches']:,}"
     )
     if result["conflicts"] and not resolved:
         console.print(
-            f"[yellow]{len(result['conflicts'])} conflict(s)[/yellow], re-run with "
-            "[cyan]--accept-binsync[/cyan] or [cyan]--accept-local[/cyan] to resolve"
+            f"[yellow]{counted(len(result['conflicts']), 'conflict')}[/yellow], re-run with "
+            "--accept-binsync or --accept-local to resolve"
         )
 
 

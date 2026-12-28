@@ -1,6 +1,7 @@
 """Tests for rebrew coverage report — static HTML documentation site generation."""
 
 import json
+import re
 import struct
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from rebrew.status_style import (
     STATUS_SUMMARIES,
     status_legend_rows,
 )
+from rebrew.theme import DARK, paint
 from rebrew.workspace.status import COVERAGE_DB_STATUSES
 
 runner = CliRunner()
@@ -157,18 +159,21 @@ class TestReportCli:
         assert "table-scroll" in index
         assert "flex-wrap" in index
         assert "aria-current='page'" in index
+        # The bold form of each label holds its link's width, so none moves
+        # from page to page.
+        assert index.count("data-label='Imports'") == 2
+        assert "content:attr(data-label)" in index
         assert "scope='col'" in index
         assert "Skip to content" in index
         assert "aria-label='Report pages'" in index
-        # The table's size, the way the strings and imports pages open.
-        assert "<p>2 reversed functions.</p>" in index
+        # The heading carries the count; the map, its key and the counts follow.
+        assert "<h2>2 functions</h2><p>1 cell per function, in address order</p>" in index
+        assert "reversed functions." not in index
         assert "tabindex='-1'" in index  # skip-link focus target (WCAG 2.4.1)
-        assert STATUS_HEX["STUB"] in index  # the mark the call graph fills with
+        assert DARK["stub"] in index  # the dark-scheme mark of a stub
         assert "#94a3b8" not in index
         assert "min-height:2.75rem" in index  # nav link touch target (WCAG 2.5.8)
-        assert (
-            "border:1px solid #6f6259" in index
-        )  # WCAG 1.4.11 non-text contrast; warm espresso line
+        assert f"inset 0 -1px 0 {paint('line')}" in index  # the rule under the table head
         assert "var(--rb-" not in index  # theme.TOKENS resolved at build time
         assert "#e2e8f0" not in index
         assert "#64748b" not in index  # no raw Tailwind slate chrome
@@ -178,16 +183,9 @@ class TestReportCli:
         assert "forced-colors" in index
         assert "text-decoration:underline" in index  # nav links not color-only (1.4.1)
         assert "max-width:40rem" in index  # narrow-viewport reflow (1.4.10)
-        # The dashboard's narrow-viewport card rule, verbatim: one card per row
-        # pushed a seven-card summary seven rows down a phone before the table.
-        from rebrew.coverage.dashboard import INDEX_HTML
-
-        rule = ".card{min-width:0;flex:1 1 6rem;padding:.4rem .6rem}"
-        assert rule in index
-        assert rule in INDEX_HTML
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
-        # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
-        assert "html{scroll-padding-block-start:1rem}" in index
+        # A focused row lands clear of the pinned table head (WCAG 2.4.11).
+        assert "html{scroll-padding-block-start:3.5rem}" in index
         from rebrew.coverage.dashboard_assets import FAVICON_VERSION
         from rebrew.theme import FAVICON_SVG, SOCIAL_SVG
 
@@ -205,12 +203,11 @@ class TestReportCli:
         assert "data:image/svg+xml," not in index
         from rebrew.theme import TOKENS
 
-        assert f"<meta name='theme-color' content='{TOKENS['ink']}'>" in index
-        # The description names the verdicts in the mark's voice, not a stock
-        # crawler "welcome". No og/twitter block: its relative og:image was
-        # ignored by scrapers, so it was dead weight on every page.
-        assert "<meta name='description' content='server " in index
-        assert "byte-matched function verdicts" in index
+        assert f"<meta name='theme-color' content='{TOKENS['band']}'>" in index
+        # No og/twitter block: its relative og:image was ignored by scrapers,
+        # so it was dead weight on every page.
+        assert "<title>Functions | server</title>" in index
+        assert "<meta name='description' content='Rebrew report of server: " in index
         assert "property='og:" not in index
         assert "name='twitter:" not in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
@@ -218,18 +215,18 @@ class TestReportCli:
         # Dark-header link colors must not reach the pager nav on the light
         # body: white hover text and a pale focus ring fail 1.4.3 / 1.4.11.
         assert "\nnav a" not in index
-        assert "header nav a:hover,footer nav a:hover{color:#fff}" in index
+        assert f"header nav a:hover,footer nav a:hover{{color:{paint('on-band')}}}" in index
         assert (
-            "header nav a:focus-visible,footer nav a:focus-visible{outline-color:#ffc15b}" in index
+            "header nav a:focus-visible,footer nav a:focus-visible"
+            f"{{outline-color:{paint('accent-soft')}}}" in index
         )
         # The nav repeats in the footer: a 250-row table pushes the header
         # nav off screen, and the bottom pager alone has no page links.
         assert "<footer><nav aria-label='Report pages, footer'>" in index
         graph = (site / "graph.html").read_text(encoding="utf-8")
-        assert "<h2>Call graph</h2>" in graph
-        # Subsection under the page h2, not a second page-level heading.
-        assert "<h3 id='mermaid-heading'>Mermaid source</h3>" in graph
-        assert "<h2 id='mermaid-heading'>" not in graph
+        assert "<h2>No call edges</h2>" in graph
+        assert "An edge appears when the source of one function calls another." in graph
+        assert "<details class='source'><summary>Mermaid source</summary>" in graph
         imports_html = (site / "imports.html").read_text(encoding="utf-8")
         assert "<h2>Imports</h2>" in imports_html
         assert "<h3>" not in imports_html
@@ -247,13 +244,11 @@ class TestReportCli:
         assert ">File</th>" in index
         assert "<td class='file'>func_a.c</td>" in index
         assert "<td class='file'>func_b.c</td>" in index
-        # A long path wraps instead of forcing the page to scroll sideways.
-        assert "td.file{max-width:18rem;overflow-wrap:anywhere}" in index
-        # Mono cells (name, VA, size, CFLAGS) wrap the same way, or a long
-        # symbol or flag string hides the columns beside it behind
-        # horizontal scroll, matching the dashboard's shared th,td rule.
-        assert "td.mono,code{" in index
-        assert "overflow-wrap:anywhere" in index.split("td.mono,code{")[1].split("}")[0]
+        # An address, a size and a status are never broken; a long CFLAGS value is.
+        assert "td.va,td.num,td.st,td.fit{white-space:nowrap}" in index
+        assert "td.mono,td.name,td.va,code{" in index
+        assert "<td class='va'>0x10001000</td><td class='num size'>100</td>" in index
+        assert "th.num,td.num{text-align:end;font-variant-numeric:tabular-nums}" in index
 
     def test_index_shows_blockers(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The function table's Blocker column surfaces near-diag blockers."""
@@ -275,10 +270,9 @@ class TestReportCli:
 
         graph = (site / "graph.html").read_text(encoding="utf-8")
         assert "graph LR" in graph  # mermaid block
-        # Wide source must be keyboard-scrollable and named by its heading.
+        # Wide source must be keyboard-scrollable and named.
         assert (
-            "class='mermaid-scroll' tabindex='0' role='region' aria-labelledby='mermaid-heading'"
-            in graph
+            "class='mermaid-scroll' tabindex='0' role='region' aria-label='Mermaid source'" in graph
         )
         assert "adjacency.txt" in graph  # sidecar link, not inlined
         # Two functions stay under the inline budget; the spill file is absent.
@@ -300,14 +294,14 @@ class TestReportCli:
     def test_cli_invocation_with_temp_cwd(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """CliRunner invocation from a temp cwd prints the out dir and page list."""
+        """CliRunner invocation from a temp cwd prints the page count, the directory and the page to open."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(app, [])
         assert result.exit_code == 0, result.output
-        assert "Report written to" in result.output
-        assert "index.html" in result.output
-        assert "graph.html" in result.output
+        output = " ".join(result.output.split())
+        assert "Wrote 4 pages to " in output
+        assert "Open " in output and output.endswith("index.html")
 
     def test_json_output_shape(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--json prints {out, pages, summary} with totals from the status report."""
@@ -338,7 +332,7 @@ class TestReportCli:
         assert result.exit_code == 0, result.output
 
         strings_html = (site / "strings.html").read_text(encoding="utf-8")
-        assert "no data sections" in strings_html.lower()
+        assert "no .rdata, .data or .rodata section" in strings_html
         assert "then regenerate this report" in strings_html
         imports_html = (site / "imports.html").read_text(encoding="utf-8")
         assert "No import table" in imports_html
@@ -366,7 +360,8 @@ class TestReportCli:
         imports_html = (site / "imports.html").read_text(encoding="utf-8")
         assert "MessageBoxA" in imports_html
         assert "KERNEL32.dll" in imports_html
-        assert "Import stubs" in imports_html
+        assert "<h2>1 imported function</h2>" in imports_html
+        assert "<h2>1 import stub</h2>" in imports_html
 
 
 def _ascii_string(va: int, text: str) -> StringEntry:
@@ -395,13 +390,17 @@ class TestAdjacencyListLabels:
             f"{preview}</summary>" in row
         )
         assert f"{long_text}</details>" in row
-        refs_preview = "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"
+        # The first five are in the summary; opening it adds the rest once.
+        assert "<td class='num'>7</td>" in row
         assert (
-            f"<summary><span class='visually-hidden'>Show all 7 references to string at "
-            f"0x00002000: </span>{refs_preview}</summary>"
-            "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004,"
-            " 0x00001005, 0x00001006</details>" in row
+            "<summary>0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004"
+            "<span class='sep'>,</span> <span class='more'>and 2 more<span class='visually-hidden'> references to the "
+            "string at 0x00002000</span></span></summary>0x00001005, 0x00001006</details>" in row
         )
+        # One reference more than the summary holds takes the room of "and 1 more".
+        row = _string_rows_html([(_ascii_string(0x2000, "short"), xrefs[:6])])
+        assert "0x00001004, 0x00001005</td>" in row
+        assert "<details>" not in row
 
     def test_string_rows_scrub_bidi_and_controls(self) -> None:
         """Binary string text must not reorder its label for AT (WCAG 1.3.1)."""
@@ -416,10 +415,11 @@ class TestAdjacencyListLabels:
 
         row = _string_rows_html([(_ascii_string(0x2000, "a<b"), [])])
         assert "<details>" not in row
-        assert "<td class='mono'>a&lt;b</td>" in row
-        assert "<td class='mono'>none</td>" in row
+        assert "<td class='mono text'>a&lt;b</td>" in row
+        # No reference: the count says so, the list stays empty.
+        assert "<td class='num'>0</td><td class='mono from'></td>" in row
 
-    def test_failed_ref_scan_reads_na_not_zero(
+    def test_failed_ref_scan_is_not_a_zero(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A failed xref scan must not render as '0 refs' (a faked healthy zero)."""
@@ -443,18 +443,16 @@ class TestAdjacencyListLabels:
         monkeypatch.setattr(report_mod, "string_refs", _boom)
         cfg = SimpleNamespace(target_name="T", target_binary=tmp_path / "game.exe")
         ((_, page),) = report_mod._render_strings(cfg)
-        assert "could not be scanned" in page
-        assert "<td>n/a</td><td class='mono'>n/a</td>" in page
-        assert "<td>0</td>" not in page
+        assert "The code references to these strings could not be read." in page
+        assert "References</th>" not in page
+        assert "Referenced from" not in page
+        assert "class='num'>" not in page
+        assert "no code reference found" not in page
 
     def test_failed_ref_scan_note_reaches_every_strings_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Every page prints n/a, so every page says why.
-
-        The note sat on page 1 only, so a reader who opened strings-pN.html
-        from a link or the pager met the n/a with nothing explaining it.
-        """
+        """No page has the reference columns, so every page says why."""
         from types import SimpleNamespace
         from unittest.mock import patch
 
@@ -485,12 +483,11 @@ class TestAdjacencyListLabels:
         assert contexts.call_count <= 8 * len(pages)
         assert "strings-p2.html" in pages
         for name in ("strings.html", "strings-p2.html"):
-            assert "could not be scanned" in pages[name], name
-            assert "n/a" in pages[name], name
+            assert "could not be read" in pages[name], name
 
-    def test_strings_page_states_its_row_count(self, monkeypatch, tmp_path) -> None:
-        """A single-page strings table renders no pager, so the count has to
-        ride in the intro the way the index and imports pages carry theirs."""
+    def test_strings_page_says_a_shared_value_once(self, monkeypatch, tmp_path) -> None:
+        """The heading has the count; a kind, a section or a missing reference
+        that every row shares is in the line beside it, not in a column."""
         from types import SimpleNamespace
 
         import rebrew.coverage.report as report_mod
@@ -508,16 +505,32 @@ class TestAdjacencyListLabels:
         )
         cfg = SimpleNamespace(target_name="T", target_binary=tmp_path / "game.exe")
         pages = dict(report_mod._render_strings(cfg))
-        assert "3 strings extracted" in pages["strings.html"]
+        page = pages["strings.html"]
+        assert (
+            "<h2>3 strings</h2><p>At least 4 printable ASCII characters, from .rdata, "
+            "no code reference found</p>" in page
+        )
+        assert (
+            "<th scope='col' class='va'>Address</th><th scope='col' class='text'>Text</th></tr>"
+            in page
+        )
 
         monkeypatch.setattr(
             report_mod,
             "iter_strings",
             lambda info, min_len: [
-                SimpleNamespace(va=0x2000, section=".rdata", kind="ascii", text="only")
+                SimpleNamespace(va=0x2000, section=".rdata", kind="ascii", text="only"),
+                SimpleNamespace(va=0x3000, section=".data", kind="utf16", text="wide"),
             ],
         )
-        assert "1 string extracted" in dict(report_mod._render_strings(cfg))["strings.html"]
+        monkeypatch.setattr(
+            report_mod, "string_refs", lambda info, s: {0x3000: [Xref("push", 0x1000, 0x3000)]}
+        )
+        page = dict(report_mod._render_strings(cfg))["strings.html"]
+        assert "<p>At least 4 printable characters, from .rdata and .data</p>" in page
+        assert "<td class='fit kind'>UTF-16</td>" in page
+        assert "<td class='fit section'>.data</td>" in page
+        assert "<td class='num'>1</td><td class='mono from'>0x00001000</td>" in page
 
     def test_prints_symbols_not_internal_keys(self) -> None:
         """Node keys are `va:0x…`/`sym:…` internal identifiers; the adjacency
@@ -586,6 +599,41 @@ class TestDecompDevUnitNames:
         generate_decomp_dev_report(cfg, out)
         doc = json.loads(out.read_text(encoding="utf-8"))
         assert sorted(u["name"] for u in doc["units"]) == ["engine/pool.c", "ui/pool.c"]
+
+
+class TestFunctionSizes:
+    @pytest.mark.parametrize(
+        ("status", "stored", "listed", "expected"),
+        [
+            ("RELOC", 66, 1680, 66),
+            ("STUB", 583, 632, 583),
+            ("RELOC", 768, 40, 768),
+            ("STUB", 768, 40, 40),
+            ("STUB", 0, 47, 47),
+        ],
+    )
+    def test_a_row_has_the_size_of_the_coverage_document(
+        self, tmp_path: Path, status: str, stored: int, listed: int, expected: int
+    ) -> None:
+        """The report read SIZE and the dashboard the function list: 66 and 1,680 bytes."""
+        from rebrew.coverage.report import _collect_functions
+
+        cfg = _write_library_header_project(tmp_path)
+        size = {"size": stored} if stored else {}
+        write_source(
+            tmp_path / "src" / "game.c",
+            "/* ADDRESS: SERVER 0x1000 */\nint a(void) { return 0; }\n",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION", "status": status, **size}},
+            metadata_dir=tmp_path,
+        )
+        inventory = [
+            {"va": 0x1000, "size": listed, "name": "a"},
+            {"va": 0x2000, "size": 80, "name": "malloc"},
+        ]
+        (tmp_path / "src" / "function_structure.json").write_text(json.dumps(inventory))
+        sizes = {row["va"]: row["size"] for row in _collect_functions(cfg)}
+        # Either source can cut a library function short: the longer of 64 and 80 stands.
+        assert sizes == {0x1000: expected, 0x2000: 80}
 
 
 class TestLibraryHeaderRows:
@@ -684,11 +732,10 @@ class TestReportPayloadShape:
         assert (site / "index-p2.html").is_file()
         index = (site / "index.html").read_text(encoding="utf-8")
         page2 = (site / "index-p2.html").read_text(encoding="utf-8")
-        assert "Showing 1\u2013" in index  # en-dash range from pager.html.j2
         # The pager names this page's addresses so the reader can pick the
         # page containing a VA without opening every file.
-        assert "functions (0x10001000\u20130x10003f70)" in index
-        assert "functions (0x10003f80\u20130x10003f90)" in page2
+        assert "<p>1 to 250 of 252 functions, <span>0x10001000 to 0x10003f70</span></p>" in index
+        assert "<p>251 to 252 of 252 functions, <span>0x10003f80 to 0x10003f90</span></p>" in page2
         assert "Next" in index
         assert "Previous" in page2
         assert "<div class='pager' aria-label='Table pages' role='group'>" in index
@@ -706,19 +753,18 @@ class TestReportPayloadShape:
         # pinned to the viewport it covered the rows scrolling behind it.
         assert index.count("class='pager pager-end'") == 1
         assert index.count("class='pager'") == 1
-        assert "position: sticky" not in index
+        assert ".pager-end{margin:.75rem 0 0}" in index
         # Every page of the table prints the coloured Status column, so every
         # page carries the key that explains it.
         assert index.count("class='legend'") == 1
         assert page2.count("class='legend'") == 1
-        assert "A placeholder: the function is not written yet." in page2
-        # A reader landing on page 2 from a link gets the same count intro
-        # as page 1, not just the pager line.
-        assert "reversed functions." in page2
-        # Page 1's summary cards ride page 1 only, so a reader landing on
-        # page 2 (a deep link) is one click from them, not a pager walk.
-        assert "<a href='index.html'>Back to Function index page 1 (summary cards)</a>" in page2
-        assert "Back to Function index page 1" not in index
+        assert "Not implemented yet." in page2
+        # Both pages open with the count; the map and its counts are on page 1.
+        assert "<h2>252 functions</h2>" in index
+        assert "<h2>252 functions</h2>" in page2
+        assert "class='map'" in index
+        assert "class='map'" not in page2
+        assert "<title>Functions, page 2 of 2 | server</title>" in page2
 
     def test_pager_offers_first_and_last_on_middle_pages(self) -> None:
         from rebrew.coverage.report import _TABLE_PAGE_SIZE, _page_va_span, _pager_nav
@@ -744,7 +790,7 @@ class TestReportPayloadShape:
         assert "Last</a>" not in last
         assert "Next</a>" not in last
         assert "aria-current='page'>Page 5 of 5</span>" in last
-        # A long report marks each run of skipped pages, so "Previous · 3"
+        # A long report marks each run of skipped pages, so "Previous 3"
         # on page 5 of 10 does not read as consecutive pages; a short
         # report whose window reaches both ends shows no gap.
         long_middle = _pager_nav("index", 5, 10, _TABLE_PAGE_SIZE * 10, "functions")
@@ -754,10 +800,10 @@ class TestReportPayloadShape:
         assert long_first.count("class='gap'") == 1
         assert "<a href='index-p10.html'" in long_first
         assert "class='gap'" not in middle
-        spanned = _pager_nav("index", 3, 5, total, "functions", span="0x10001000\u20130x10002000")
-        assert "(0x10001000\u20130x10002000)" in spanned
+        spanned = _pager_nav("index", 3, 5, total, "functions", span="0x10001000 to 0x10002000")
+        assert "functions, <span>0x10001000 to 0x10002000</span></p>" in spanned
         assert _page_va_span([0x10001000]) == "0x10001000"
-        assert _page_va_span([0x10002000, 0x10001000]) == "0x10001000\u20130x10002000"
+        assert _page_va_span([0x10002000, 0x10001000]) == "0x10001000 to 0x10002000"
 
     def test_a_page_that_stops_compressing_loses_its_sidecars(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -880,10 +926,31 @@ class TestReportPayloadShape:
         assert "Api0250" not in first
         assert "Api0250" in second
         assert first.count("<tr>") < _TABLE_PAGE_SIZE + 5
-        assert "aria-label='Next page of imported APIs'" in first
-        assert "Import stubs" not in first
+        assert "<h2>253 imported functions</h2>" in first
+        assert "aria-label='Next page of imported functions'" in first
+        assert "import stub" not in first
         # Three overflow rows stay off the entry document.
         assert second.count("<tr>") == 4
+
+    def test_an_ne_import_table_lists_modules(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A 16-bit NE file names the modules it loads, without a function or a slot."""
+        from types import SimpleNamespace
+
+        import rebrew.coverage.report as report_mod
+
+        binary = tmp_path / "ski.exe"
+        binary.write_bytes(b"MZ")
+        rows = [{"dll": dll, "name": "", "iat_va": 0} for dll in ("KERNEL", "GDI", "USER")]
+        monkeypatch.setattr(report_mod, "parse_imports", lambda path: rows)
+        monkeypatch.setattr(report_mod, "find_import_stubs", lambda path: {})
+        cfg = SimpleNamespace(target_name="T", target_binary=binary)
+        page = dict(report_mod._render_imports(cfg))["imports.html"]
+        assert "<h2>3 imported modules</h2>" in page
+        assert "<thead><tr><th scope='col'>Module</th></tr></thead>" in page
+        assert "<tr><td class='mono'>KERNEL</td></tr>" in page
+        assert "0x00000000" not in page
 
     def test_stubs_survive_an_unreadable_import_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -907,18 +974,14 @@ class TestReportPayloadShape:
         pages = dict(report_mod._render_imports(cfg))
         imports_html = pages["imports.html"]
         assert "No import table" in imports_html
-        # Subsection under the page h2, not a second page-level heading.
-        assert "<h3>Import stubs (jmp [IAT])</h3>" in imports_html
-        assert "<h2>Import stubs (jmp [IAT])</h2>" not in imports_html
+        assert "<h2>3 import stubs</h2>" in imports_html
         for i in range(3):
             assert f"Stub{i:02d}" in imports_html
         # The stub table is on this page, so no link sends the reader from
         # the table to itself.
         assert "import-stubs.html" not in imports_html
-        # The stub table IS the import data this parser found, so the note
-        # names it as listed below instead of sending the reader to fix a
-        # binary path the stubs just proved readable.
-        assert "listed below" in imports_html
+        # The stub table IS the import data this parser found, so the note does
+        # not send the reader to fix a binary path the stubs proved readable.
         assert "points at the intended PE binary" not in imports_html
 
     def test_long_stub_list_leaves_the_imports_page(
@@ -950,7 +1013,9 @@ class TestReportPayloadShape:
         assert "import-stubs.html" in pages["imports.html"]
         assert "Stub0000" in pages["import-stubs.html"]
         assert "Stub0250" in pages["import-stubs-p2.html"]
-        assert "Back to imported APIs" in pages["import-stubs.html"]
+        assert "<p><a href='import-stubs.html'>251 import stubs</a></p>" in pages["imports.html"]
+        for name in ("import-stubs.html", "import-stubs-p2.html"):
+            assert "<p><a href='imports.html'>1 imported function</a></p>" in pages[name], name
         # Stub pages are not the Imports section: no nav link claims current
         # (the pager's own page marker is separate).
         assert "class='active' aria-current='page'>Imports</a>" not in pages["import-stubs.html"]
@@ -963,10 +1028,9 @@ class TestReportPayloadShape:
     ) -> None:
         """A stub-only Imports page links to the spilled stub pages.
 
-        With no import rows the long-stub shape has no inline table
-        (``extra_first``) and no imports pager, so without ``extra_all`` the
-        stub pages are generated but linked from nowhere, and the note sends
-        the reader to fix a binary path the stubs proved readable.
+        With no import rows the long-stub shape has no inline table and no
+        imports pager, so without the link the stub pages are generated but
+        linked from nowhere.
         """
         from types import SimpleNamespace
 
@@ -1008,9 +1072,13 @@ class TestReportPayloadShape:
         assert spilled is not None
         assert len(spilled.encode()) > report_mod._MERMAID_INLINE_MAX
         assert "callgraph.mmd" in html
-        assert "graph LR" in html
-        assert "func_0" in html
+        assert "graph LR" not in html
+        # The table keeps the page budget; every inner function has two edges, so
+        # the first ones by address are shown and the last one is not.
+        assert html.count("<tr>") == report_mod._TABLE_PAGE_SIZE + 1
+        assert "func_1<" in html
         assert "func_899" not in html
+        assert "The 250 functions with the most edges, of 900." in html
         assert "func_899" in spilled
         assert adjacency is not None and "func_899" in adjacency
         assert len(html.encode()) < len(spilled.encode())
@@ -1034,10 +1102,32 @@ class TestReportPayloadShape:
 
         inline, _, spilled = report_mod._render_graph(cfg)
         assert spilled is None
-        assert "(3 nodes, 1 direct edge, 0 dispatch edges)" in inline
-        assert "Mermaid source below can be rendered" in inline
-        assert "This is Mermaid source, not a rendered diagram." in inline
-        assert "diagram above" not in inline
+        assert "<h2>1 call edge between 2 functions</h2>" in inline
+        assert "<a href='adjacency.txt'>adjacency.txt</a></p>" in inline
+        assert "<summary>Mermaid source</summary>" in inline
+        # Caller and callee name each other; the function without an edge has no row.
+        assert (
+            "<td class='mono calls'><span>func_1</span></td><td class='mono callers'></td>"
+            in inline
+        )
+        assert (
+            "<td class='mono calls'></td><td class='mono callers'><span>func_0</span></td>"
+            in inline
+        )
+        assert "func_2</td>" not in inline
+
+        recursive = [("va:0x00000000", "va:0x00000000")]
+        monkeypatch.setattr(report_mod, "build_graph", lambda *_a, **_k: (nodes, recursive, []))
+        assert "<h2>1 call edge in 1 function</h2>" in report_mod._render_graph(cfg)[0]
+
+        monkeypatch.setattr(
+            report_mod,
+            "build_graph",
+            lambda path, cfg=None: (nodes, edges, [("va:0x00000001", "va:0x00000002")]),
+        )
+        dispatched, _, _ = report_mod._render_graph(cfg)
+        assert "<h2>1 call edge and 1 dispatch edge between 3 functions</h2>" in dispatched
+        assert "<span>func_2 (dispatch)</span>" in dispatched
 
         many = {
             f"va:0x{i:08x}": {"symbol": f"func_{i}", "status": "STUB", "va": i} for i in range(900)
@@ -1048,16 +1138,9 @@ class TestReportPayloadShape:
         )
         over, _, spilled = report_mod._render_graph(cfg)
         assert spilled is not None
-        assert "(900 nodes, 899 direct edges, 0 dispatch edges)" in over
-        assert "to keep the page small" in over
-        # The intro link is the first callgraph.mmd occurrence and precedes
-        # the preview; the trailing link alone satisfies the old ``or``
-        # even if the intro link is deleted, so pin the first occurrence.
-        assert over.index("callgraph.mmd") < over.index("<pre"), (
-            "full source linked before the preview, not only after it"
-        )
-        assert "This is Mermaid source, not a rendered diagram." in over
-        assert "diagram above" not in over
+        assert "<h2>899 call edges between 900 functions</h2>" in over
+        assert "<a href='callgraph.mmd'>callgraph.mmd</a> (Mermaid, " in over
+        assert "<pre" not in over
 
         # A failed graph is a dead end unless the note names the next action,
         # as every sibling empty note does ("then regenerate this report").
@@ -1070,39 +1153,49 @@ class TestReportPayloadShape:
         assert "then regenerate this report" in failed
         # The note is the page's only content until the report is regenerated,
         # so it names the sibling page that still works, as the stubs pages do.
-        assert "<a href='index.html'>function index</a> lists every reversed function" in failed
+        assert "<a href='index.html'>function index</a> lists every function" in failed
 
     def test_table_intros_agree_with_their_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A one-row table reads "1 imported API", not "1 imported APIs"."""
+        """One row reads "1 import stub", not "1 import stubs"; thousands are grouped."""
         from rebrew.coverage.report import _count_phrase
 
-        assert _count_phrase(1, "imported API", "imported APIs") == "1 imported API"
-        assert _count_phrase(0, "imported API", "imported APIs") == "0 imported APIs"
-        assert _count_phrase(12, "imported API", "imported APIs") == "12 imported APIs"
+        assert _count_phrase(1, "import stub", "import stubs") == "1 import stub"
+        assert _count_phrase(0, "import stub", "import stubs") == "0 import stubs"
+        assert _count_phrase(1200, "import stub", "import stubs") == "1,200 import stubs"
 
 
-class TestSummaryCards:
-    def test_cards_pair_each_label_with_its_value(
+def _fact(page: str, label: str) -> str:
+    """The value beside *label* in the line of counts."""
+    head = f"<div><dt>{label}</dt><dd>"
+    assert page.count(head) == 1, label
+    return page.split(head)[1].split("</dd>", maxsplit=1)[0]
+
+
+class TestCounts:
+    def test_counts_pair_each_label_with_its_value(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Summary cards are a <dl> so assistive tech reads each label with its value."""
+        """The counts are a <dl> so assistive tech reads each label with its value."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
         site = tmp_path / "site"
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "<dl class='cards'>" in page
-        assert "<dt class='label'>Total functions</dt><dd class='value'>" in page
-        assert "<dt class='label'>Code account</dt>" in page
-        assert "Of .text" not in page
-        assert "<div class='value'>" not in page
+        assert "<dl class='counts'>" in page
+        assert "<dt class='st s-EXACT c-EXACT'>EXACT</dt><dd>1</dd>" in page
+        assert _fact(page, "Matched") == "1 of 2 (50.0%)"
+        # A state nobody has is not listed, and the heading has the total.
+        assert "s-PROVEN c-PROVEN" not in page
+        assert "Total functions" not in page
+        assert "With source" not in page
 
-    def test_code_account_card_names_its_measure(self) -> None:
-        """The code-account card is that percentage. Byte-matched stays a count."""
-        from rebrew.coverage.report import _render_index
+    def test_matched_code_names_its_measure(self) -> None:
+        """Bytes of the code section with their share; the functions stay a count."""
+        from rebrew.coverage.dashboard_assets import VIEWS_JS
+        from rebrew.coverage.report import _SHARE_MEANINGS, _render_index
         from rebrew.status import StatusReport
 
         known = StatusReport(
@@ -1115,9 +1208,14 @@ class TestSummaryCards:
             padding_bytes=10,
         )
         page = _render_index("T", known, [])[0][1]
-        assert "<dt class='label'>Code account</dt><dd class='value'>30.0%</dd>" in page
-        assert "<dt class='label'>Byte-matched</dt><dd class='value'>2/4</dd>" in page
-        assert "Of .text" not in page
+        # The dashboard prints the same share under the same words.
+        assert _fact(page, "Matched code") == "50 of 200 bytes (25.0%)"
+        assert _fact(page, "With alignment fill") == "60 bytes (30.0%)"
+        [(share, meaning)] = _SHARE_MEANINGS
+        assert f"<dt>{share}</dt><dd>{meaning}</dd>" in page
+        assert f'["{share}", "{meaning}"]' in VIEWS_JS
+        assert _fact(page, "Matched") == "2 of 4 (50.0%)"
+        assert _fact(page, "With source") == "2 of 4"
 
         unknown = StatusReport(
             target="T",
@@ -1126,8 +1224,8 @@ class TestSummaryCards:
             status_counts={"EXACT": 1, "RELOC": 1},
         )
         page = _render_index("T", unknown, [])[0][1]
-        assert "2/4 (50.0% of functions)" in page
-        assert "<dt class='label'>Code account</dt><dd class='value'>n/a</dd>" in page
+        assert _fact(page, "Matched code") == "not measured"
+        assert "and shares" not in page
 
         over = StatusReport(
             target="T",
@@ -1139,8 +1237,15 @@ class TestSummaryCards:
             padding_bytes=0,
         )
         page = _render_index("T", over, [])[0][1]
-        assert "<dt class='label'>Code account</dt><dd class='value'>100%+</dd>" in page
-        assert "The code account counts 300 bytes" in page
+        assert _fact(page, "Matched code") == "300 of 200 bytes (100%+)"
+        assert "With alignment fill" not in page
+        assert "libraries are more than the 200 bytes of the .text section. Check" in page
+
+    def test_a_share_that_exists_is_not_zero_percent(self) -> None:
+        from rebrew.coverage.report import _share
+
+        assert _share(1, 23094, 0.0) == "1 of 23,094 (<0.1%)"
+        assert _share(0, 23094, 0.0) == "0 of 23,094 (0.0%)"
 
     def test_byte_coverage_clips_annotation_to_text_size(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1152,7 +1257,7 @@ class TestSummaryCards:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "<dd class='value'>100.0%</dd>" in page
+        assert _fact(page, "Matched code").endswith(" bytes (100.0%)")
         assert "312.5%" not in page
         assert "100%+" not in page
 
@@ -1172,7 +1277,8 @@ class TestSummaryCards:
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
         assert "100%+" not in page
-        assert "<dd class='value'>1.2%</dd>" in page  # func_a's 100 of 8192, floored
+        # func_a's 100 of 8192, floored
+        assert _fact(page, "Matched code") == "100 of 8,192 bytes (1.2%)"
 
     def test_alignment_fill_excludes_annotations_outside_text(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1184,13 +1290,13 @@ class TestSummaryCards:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "<dd class='value'>100.0%</dd>" in page
+        assert _fact(page, "With alignment fill").endswith(" bytes (100.0%)")
         assert "102.4%" not in page
         assert "100%+" not in page
 
 
 class TestStatusLegend:
-    """The index names the status tokens its own cards and table print."""
+    """The index explains the status tokens its counts and table print."""
 
     def test_every_status_a_report_can_print_is_explained(self) -> None:
         """A new STATUS reaches the report; the reference must follow it."""
@@ -1217,7 +1323,7 @@ class TestStatusLegend:
         assert len(grouped) == len(set(grouped)), "a status in two groups would get two colours"
         for statuses, color in groups:
             for status in statuses:
-                assert STATUS_HEX[status] == color
+                assert color.startswith(f"light-dark({STATUS_HEX[status]},")
         assert len({color for _, color in groups}) == len(groups)
 
     def test_mark_groups_collapse_the_error_red_family(self) -> None:
@@ -1226,10 +1332,10 @@ class TestStatusLegend:
         error_group = next(
             statuses
             for statuses, color in status_mark_groups()
-            if color == STATUS_HEX["COMPILE_ERROR"]
+            if color.startswith(f"light-dark({STATUS_HEX['COMPILE_ERROR']},")
         )
-        # SIZE_MISMATCH compiled: it keeps its own mark, apart from the machine errors.
         assert set(error_group) == {
+            "SIZE_MISMATCH",
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
@@ -1281,23 +1387,21 @@ class TestStatusLegend:
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
         # Closed by default, so the reference does not push the table down.
-        assert "<details class='legend'><summary>Status reference (5)</summary>" in page
-        # The five the page names: the two the fixture's metadata holds, plus
-        # the three the fixed cards print at a hard zero.
+        assert "<details class='legend'><summary>What the states and shares mean</summary>" in page
+        # The two the fixture's metadata holds.
         assert "<dt class='st s-EXACT'>EXACT</dt>" in page
         assert "Compiled bytes match the target exactly." in page
         assert "<dt class='st s-NEAR_MATCHING'>NEAR_MATCHING</dt>" in page
-        assert "<dt class='st s-PROVEN'>PROVEN</dt>" in page
-        # A status no card names gets no line of its own (the stylesheet
+        # A status no function has gets no line of its own (the stylesheet
         # still carries a mark rule for every status, so the check is on the
         # legend's <dt>, not on the class anywhere in the page).
-        assert "<dt class='st s-SKIP'>" not in page
+        assert "<dt class='st s-PROVEN'>" not in page
         assert "<dt class='st s-COMPILE_ERROR'>" not in page
 
-    def test_legend_lists_a_status_the_extra_cards_add(
+    def test_legend_lists_an_error_status(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A non-standard status gets a card, so it also gets a line."""
+        """A status outside the usual five is counted, so it also gets a line."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         write_store_fixture(
             tmp_path / "rebrew-functions.toml",
@@ -1312,10 +1416,10 @@ class TestStatusLegend:
         assert "<dt class='st s-COMPILE_ERROR'>COMPILE_ERROR</dt>" in page
         assert "The source did not compile." in page
 
-    def test_legend_ships_with_the_zero_count_cards(
+    def test_empty_index_has_no_legend_or_map(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """An empty project still prints the four standard cards, so it explains them."""
+        """Without a function there is no state to count, draw or explain."""
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         write_store_fixture(tmp_path / "rebrew-functions.toml", "format = 3\n", encoding="utf-8")
         for source in (tmp_path / "src").glob("*.c"):
@@ -1325,17 +1429,19 @@ class TestStatusLegend:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "No reversed functions found" in page
-        assert "<details class='legend'>" in page
-        assert "<dt class='st s-PROVEN'>PROVEN</dt>" in page
+        assert "No functions recorded under <code>src</code> yet." in page
+        assert "<details class='legend'>" not in page
+        assert "class='map'" not in page
+        assert "Matched</dt>" not in page
 
     def test_empty_project_names_the_directory_it_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The reversed-directory note must not echo the config key.
 
-        The note carries the path the loader read, so a reader can tell an
-        empty directory from the wrong one.  Both pages with the note match.
+        The note carries the path the loader read, from the project root, so a
+        reader can tell an empty directory from the wrong one and a published
+        report does not name the directories above the project.
         """
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         write_store_fixture(tmp_path / "rebrew-functions.toml", "format = 3\n", encoding="utf-8")
@@ -1345,14 +1451,13 @@ class TestStatusLegend:
         site = tmp_path / "site"
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
-        expected = f"<code>{tmp_path / 'src'}</code>"
         for page in ("index.html", "graph.html"):
             text = (site / page).read_text(encoding="utf-8")
-            assert "No reversed functions found." in text, page
-            assert expected in text, page
+            assert "No functions recorded under <code>src</code> yet." in text, page
+            assert str(tmp_path) not in text, page
             assert "the project's reversed directory" not in text, page
-            # The empty dead end names the verdicts + regeneration commands.
-            assert "rebrew test" in text, page
+            # The empty page names the commands that fill it, as the dashboard does.
+            assert "rebrew source register" in text, page
             assert "rebrew verify" in text, page
             assert "coverage report" in text, page
 
@@ -1361,23 +1466,22 @@ class TestChromeTokens:
     """Both HTML surfaces render the shared rebrew.theme token set."""
 
     def test_disclosure_toggle_clears_the_target_minimum(self) -> None:
-        """The strings-table ``<details>`` toggle is a pointer target.
+        """The ``<details>`` toggle in a cell is a pointer target.
 
-        It is the only way to read a full string or every referring VA, and at
-        the 14px cell font its line box sat on the 24px threshold
-        (WCAG 2.2 SC 2.5.8), so the minimum is pinned rather than incidental.
-        Only the strings (plain-table) variant carries the disclosure rules;
-        index, imports, stub, graph and note pages render no ``td``
-        disclosure, so their variants drop them.
+        It is the only way to read a full string or every referring address, and
+        at the 14px cell font its line box is under the 24px threshold
+        (WCAG 2.2 SC 2.5.8), so the padding is pinned rather than incidental.
+        Only the strings and call-graph tables have one.
         """
         from rebrew.coverage.report import _stylesheet
 
-        rule = "td summary{cursor:pointer;padding:0.35rem 0;min-height:2.75rem;display:flex;"
-        assert rule in _stylesheet(plain_table=True)
-        assert "td details{" not in _stylesheet()
-        assert rule not in _stylesheet()
-        assert rule not in _stylesheet(imports_only=True)
-        assert rule not in _stylesheet(continuation=True)
+        rule = "td summary{cursor:pointer;padding:0.15rem 0}"
+        for variant in ("strings", "graph"):
+            assert rule in _stylesheet(variant)
+            # A finger gets 44px.
+            assert "td summary{padding-block:.75rem}" in _stylesheet(variant)
+        for variant in ("index", "continuation", "imports", "note"):
+            assert "td summary" not in _stylesheet(variant)
 
     def test_stylesheet_carries_no_comments(self) -> None:
         """The inlined report stylesheet ships without its template comments.
@@ -1390,101 +1494,44 @@ class TestChromeTokens:
 
         assert "/*" not in _stylesheet()
 
-    def test_non_graph_stylesheet_carries_no_graph_only_rules(self) -> None:
-        """The mermaid rules ship only on ``graph.html``.
-
-        Other pages render no ``pre.mermaid`` or ``.mermaid-scroll``, so the
-        rules never match there (364 B raw, 42 B gzip per paged table page).
-        The print block's shared ``.table-scroll,.mermaid-scroll`` rule keeps
-        its table-scroll half on table pages.
-        """
-        from rebrew.coverage.report import _stylesheet
-
-        plain = _stylesheet()
-        assert "mermaid" not in plain
-        assert ".table-scroll{overflow:visible}" in plain.split("@media print")[-1]
-        graph = _stylesheet(graph_only=True)
-        assert "pre.mermaid{" in graph
-        assert ".mermaid-scroll{" in graph
-        assert ".table-scroll" not in graph
-        # The graph body renders an h3 (Mermaid source under the page h2),
-        # so its rule stays; note/code rules go (see the note stylesheet).
-        assert "h3{" in graph
-        assert ".note{" not in graph
-        assert "code{" not in graph
-
-    def test_plain_table_and_note_stylesheets_drop_unmatched_rules(self) -> None:
-        """Strings/imports and note pages carry only rules their body matches.
-
-        The full stylesheet (1733 gzip B) cost 429 gzip B per strings/imports
-        page for unmatched card/legend/status rules and 810 gzip B per note
-        page for unmatched table/pager rules.  Index pages 2+ drop only the
-        page-1 card rules; their legend stays.  Comma lists keep their
-        surviving half (``td.mono,code`` keeps ``code``).
-        """
+    def test_stylesheet_variants_drop_the_rules_no_body_matches(self) -> None:
+        """Every page inlines its stylesheet, so each kind has only its own parts."""
         from rebrew.compression import precompress
-        from rebrew.coverage.report import _stylesheet
+        from rebrew.coverage.report import _VARIANT_DROPS, _stylesheet
 
-        plain_table = _stylesheet(plain_table=True)
-        assert ".cards" not in plain_table
-        # The function-table cell classes ride only the index function
-        # rows, so plain tables never match them (19 gzip B measured).
-        assert "td.file{" not in plain_table
-        assert "td.blocker{" not in plain_table
-        assert "h3{" not in plain_table
-        assert ".legend" not in plain_table
-        assert ".s-EXACT" not in plain_table
-        assert "table{" in plain_table
-        assert ".pager{" in plain_table
-        assert "code{" in plain_table
-        assert ".note{" in plain_table
+        parts = {
+            ".map{": {"index"},
+            ".c-EXACT": {"index"},
+            ".counts{": {"index"},
+            ".legend{": {"index", "continuation"},
+            ".s-EXACT": {"index", "continuation", "graph"},
+            ".functions tr{": {"index", "continuation"},
+            ".strings tr{": {"strings"},
+            ".graph tr{": {"graph"},
+            ".pair{": {"imports"},
+            "pre.mermaid{": {"graph"},
+            ".source{": {"graph"},
+            ".note{": {"index", "strings", "imports", "note"},
+            ".pager{": {"index", "continuation", "strings", "imports"},
+            "table{": {"index", "continuation", "strings", "imports", "graph"},
+            ".lead{": {"index", "continuation", "strings", "imports", "note", "graph"},
+        }
+        for rule, kinds in parts.items():
+            assert {name for name in _VARIANT_DROPS if rule in _stylesheet(name)} == kinds, rule
 
-        note_only = _stylesheet(note_only=True)
-        assert "h3{" not in note_only
-        assert ".cards" not in note_only
-        assert "table{" not in note_only
-        assert ".pager{" not in note_only
-        assert ".note{" in note_only
-        assert "code{" in note_only
-        # The bare ``td{...}`` rule matches no cell on graph/note bodies
-        # (94 raw B, ~27-30 gzip B per page); ``code{`` keeps its half of
-        # the shared ``td.mono,code`` comma rule on both variants.
-        assert "td{" not in note_only
-        assert "td{" not in _stylesheet(graph_only=True)
+        sizes = {
+            name: len(precompress(_stylesheet(name).encode(), "gzip") or b"")
+            for name in _VARIANT_DROPS
+        }
+        assert max(sizes, key=sizes.__getitem__) == "index"
+        assert min(sizes, key=sizes.__getitem__) == "note"
 
-        continuation = _stylesheet(continuation=True)
-        assert ".cards" not in continuation
-        assert "h3{" not in continuation
-        assert ".note{" not in continuation
-        assert ".legend" in continuation
-        assert ".s-EXACT" in continuation
-        # No index page renders a ``td`` disclosure (the legend's own
-        # ``<details>`` sits outside the table), so the strings-only
-        # disclosure rules ship on strings pages only.
-        assert "td details{" not in continuation
-        assert "td details{" not in _stylesheet()
+    def test_a_dropped_prefix_ends_at_a_whole_name(self) -> None:
+        """``.st`` is the status word; ``.strings`` is a table of its own."""
+        from rebrew.coverage.report import _drop_prefix_rules
 
-        imports_only = _stylesheet(imports_only=True)
-        assert "td details{" not in imports_only
-        assert "td summary{" not in imports_only
-        assert "code{" not in imports_only
-        assert "td.mono{" in imports_only
-        # The inline stub subsection keeps its h3 rule on imports pages.
-        assert "h3{" in imports_only
-        assert ".legend" not in imports_only
-        assert "table{" in imports_only
-        assert ".pager{" in imports_only
-        # Strings keep the disclosure rules the imports variant drops.
-        assert "td details{" in plain_table
-        assert len(precompress(imports_only.encode(), "gzip") or b"") < len(
-            precompress(plain_table.encode(), "gzip") or b""
-        )
-
-        full_gzip = len(precompress(_stylesheet().encode(), "gzip") or b"")
-        assert len(precompress(plain_table.encode(), "gzip") or b"") < full_gzip
-        assert len(precompress(note_only.encode(), "gzip") or b"") < len(
-            precompress(plain_table.encode(), "gzip") or b""
-        )
+        css = ".st{a:b}.st::before{a:b}.strings{a:b}.s-EXACT{a:b}td.st,td.mono{a:b}"
+        assert _drop_prefix_rules(css, (".st", "td.st", ".s-")) == ".strings{a:b}td.mono{a:b}"
 
     def test_css_selectors_tolerates_unbalanced_tail(self) -> None:
         """An unbalanced brace stops collection instead of indexing past EOF."""
@@ -1497,27 +1544,24 @@ class TestChromeTokens:
         assert _css_selectors("@media x{a{b:c}}") == {"a"}
         assert _reduce_rules("@media x{a{b:c}b{d:e}", lambda s: s) == ""
         assert _reduce_rules("@media x{a{b:c}}", lambda s: s) == "@media x{a{b:c}}"
+        nested = "@supports y{@media x{a{b:c}d{e:f}}}"
+        assert _css_selectors(nested) == {"a", "d"}
+        assert (
+            _reduce_rules(nested, lambda s: None if s == "d" else s)
+            == "@supports y{@media x{a{b:c}}}"
+        )
 
     def test_every_stylesheet_variant_keeps_focus_and_target_rules(self) -> None:
         """No variant silently drops the rules keyboard and pointer users need.
 
         Every page has the skip link and focusable links or disclosures, so
         ``:focus-visible`` (WCAG 2.4.7), the skip-link reveal, and the 2.75rem
-        touch-target floor (WCAG 2.5.8) survive in graph, plain-table,
-        note-only, and continuation variants; ``_stylesheet`` also fails the
-        build on any unclassified selector loss.
+        touch-target floor (WCAG 2.5.8) survive in every variant;
+        ``_stylesheet`` also fails the build on any unclassified selector loss.
         """
-        from rebrew.coverage.report import _stylesheet
+        from rebrew.coverage.report import _VARIANT_DROPS, _stylesheet
 
-        variants = (
-            _stylesheet(),
-            _stylesheet(graph_only=True),
-            _stylesheet(plain_table=True),
-            _stylesheet(imports_only=True),
-            _stylesheet(note_only=True),
-            _stylesheet(continuation=True),
-        )
-        for variant in variants:
+        for variant in map(_stylesheet, _VARIANT_DROPS):
             assert ":focus-visible{outline:3px solid" in variant
             assert ".skip-link:focus-visible{" in variant
             assert "min-height:2.75rem" in variant
@@ -1534,7 +1578,7 @@ class TestChromeTokens:
         from rebrew.coverage.report import _stylesheet
 
         report = _stylesheet()
-        report_narrow = report[report.find("@media (max-width:40rem)") :]
+        report_narrow = report[report.find("@media screen and (max-width:40rem)") :]
         assert ".legend dl{grid-template-columns:1fr" in report_narrow
         # Dashboard: the open-contents rules ride the lazy chunk with the
         # meanings; the cold shell keeps only the closed chrome.
@@ -1542,34 +1586,100 @@ class TestChromeTokens:
         assert ".legend dl{display:grid" in VIEWS_JS_WIRE
         assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
 
+    def test_code_shows_the_characters_it_has(self) -> None:
+        """The first code font joins ``!=`` and ``://`` into one glyph unless told not to."""
+        from rebrew.coverage.dashboard import INDEX_HTML
+        from rebrew.coverage.report import _stylesheet
+
+        for variant in ("index", "continuation", "strings", "imports", "graph"):
+            css = _stylesheet(variant)
+            # A page kind without names or code drops those selectors.
+            rule = css.split("{font-variant-ligatures:none}")[0].rpartition("}")[2]
+            assert {"h1", "h2", "td.mono", "td.va"} <= set(rule.split(",")), variant
+            # A later ``font`` shorthand would reset it.
+            assert not re.search(r"[{;]font:", css), variant
+        page = re.sub(r"\s+", "", INDEX_HTML)
+        for selector in ("h1,h2{", "td.va,td.name,td.mono,code{"):
+            assert "font-variant-ligatures:none" in page.split(selector)[1].split("}")[0]
+
+    def test_a_folded_list_prints_as_one_list(self) -> None:
+        """Paper hides "and N more", so a comma has to join the two parts of the list."""
+        from rebrew.coverage.report import _folded, _stylesheet
+
+        plain = _folded(list("abcde"), 2, "refs")
+        assert plain.startswith(
+            "<details><summary>a, b<span class='sep'>,</span> <span class='more'>"
+        )
+        assert plain.endswith("</summary>c, d, e</details>")
+        spans = _folded(list("abcde"), 2, "refs", whole=True)
+        assert (
+            "<span>a,</span> <span>b<span class='sep'>,</span></span> <span class='more'>" in spans
+        )
+        assert spans.endswith("</summary><span>c,</span> <span>d,</span> <span>e</span></details>")
+        assert _folded(["a", "b"], 2, "refs", whole=True) == "<span>a,</span> <span>b</span>"
+        assert _folded([], 2, "refs", whole=True) == ""
+        for variant in ("strings", "graph"):
+            screen, paper = _stylesheet(variant).split("@supports selector(::details-content)")
+            assert ".sep{display:none}" in screen, variant
+            assert ".sep{display:inline}" in paper, variant
+            # A pruned page drops selectors at each comma, one inside ``:is()`` included.
+            assert ":is(" not in paper, variant
+            assert (screen + paper).count("(") == (screen + paper).count(")"), variant
+            # A cell's `pretty` would leave a short line in the middle of a long list.
+            assert "{text-wrap:wrap}" in screen, variant
+
+    def test_the_pager_words_stand_at_one_distance(self) -> None:
+        from rebrew.coverage.report import _stylesheet
+
+        css = _stylesheet("index")
+        assert ".pager a,.pager .here,.pager .gap{min-height:2.75rem;padding-inline:.5rem;" in css
+        assert ".pager .number,.pager .gap{min-width:1.75rem;padding-inline:0}" in css
+        # Each link of the header keeps room for its bold form: one side for all, or the gaps differ.
+        assert "@media (min-width:30rem){header nav a{justify-items:end}}" in css
+        # A blocker's last line is not one short word.
+        assert "text-wrap:pretty}" in css.split("td{border-bottom")[1].split("}")[0] + "}"
+        assert "@media (pointer:coarse){.pager .number{min-width:2.75rem}}" in css
+        # The outer padding stands outside the text edges.
+        assert ".pager>:last-child{margin-inline-end:-.5rem}" in css
+
     def test_tokens_resolve_in_the_report_css(self) -> None:
+        from rebrew.coverage import progress_svg
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.theme import TOKENS
 
-        for shell in (_stylesheet(), INDEX_HTML):
+        report = _stylesheet() + _stylesheet("graph")
+        for shell in (report, INDEX_HTML):
             assert "var(--rb-" not in shell
-        both = _stylesheet() + INDEX_HTML
-        for value in TOKENS.values():
+        both = report + INDEX_HTML
+        svg = Path(progress_svg.__file__).read_text(encoding="utf-8")
+        for name, value in TOKENS.items():
             # The served copy is squeezed, so a multi-part token (the font
             # stacks) renders without the spaces after its commas.
-            assert value.replace(", ", ",") in both, f"{value} is declared but never rendered"
+            assert value.replace(", ", ",") in both or f'_px("{name}")' in svg, (
+                f"{name} is declared but never rendered"
+            )
 
     def test_no_colour_or_size_literal_outside_the_token_set(self) -> None:
         """A surface may not hardcode a colour or a font size.
 
         Chrome values come only from the token set; a literal means drift.
-        Exception: status marks come from ``status_style.STATUS_HEX``, shared
-        by the CLI and both surfaces.
+        Exception: status marks and the cells of the function map come from the
+        verdict palette, shared by the CLI and both surfaces. The print root
+        size is a share of the reader's own.
         """
         import re
 
         from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.status_style import STATUS_HEX
-        from rebrew.theme import TOKENS
+        from rebrew.theme import CELL, CELL_DARK, TOKENS, TOKENS_DARK
 
-        allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
+        allowed = {
+            value
+            for palette in (TOKENS, TOKENS_DARK, STATUS_HEX, DARK, CELL, CELL_DARK)
+            for value in palette.values()
+        } | {"80"}
         for name, shell in (("report", _stylesheet()), ("dashboard", INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
                 re.findall(r"font-size:([0-9][0-9a-z.]*)", shell)
@@ -1605,16 +1715,225 @@ class TestChromeTokens:
         assert "/^[A-Z][A-Z0-9_]*$/" in APP_JS_WIRE
 
 
+class TestFunctionMap:
+    """One cell per function, drawn as one dashed path per state."""
+
+    @staticmethod
+    def _cells(svg: str) -> dict[tuple[int, int], str]:
+        """``{(column, row): state}`` read back from the runs of every state path."""
+        import re
+
+        found: dict[tuple[int, int], str] = {}
+        for cls, inset, d in re.findall(
+            r"<path class='c-(\w+)' stroke-width='([\d.]+)' stroke-dasharray='[\d. ]+' d='([^']+)'",
+            svg,
+        ):
+            for x, y, length in re.findall(r"M([\d.]+) ([\d.]+)h([\d.]+)", d):
+                for step in range(round(float(length) + 1 - float(inset))):
+                    key = (int(float(x)) + step, int(float(y)))
+                    assert key not in found
+                    found[key] = cls
+        return found
+
+    @pytest.mark.parametrize("count", [1, 47, 48, 49, 193, 1097, 5200])
+    @pytest.mark.parametrize("kind", ["wide", "narrow"])
+    def test_every_function_has_its_cell_in_address_order(self, count: int, kind: str) -> None:
+        from rebrew.coverage.report import _map_svg
+
+        vocabulary = ("EXACT", "RELOC", "STUB", "PROVEN", "UNKNOWN")
+        states = [vocabulary[(i * i // 7) % 5] for i in range(count)]
+        svg = _map_svg(states, kind)
+        columns = round(float(svg.split("viewBox='0 0 ")[1].split()[0]) + 0.3)
+        cells = self._cells(svg)
+        assert len(cells) == count
+        assert [cells[i % columns, i // columns] for i in range(count)] == states
+
+    def test_a_map_stays_low_and_shapes_need_room(self) -> None:
+        from rebrew.coverage.report import _MAP_HEIGHT, _map_svg
+
+        for count in (10, 300, 1500, 4000):
+            box = _map_svg(["RELOC"] * count, "wide").split("viewBox='0 0 ")[1].split("'")[0]
+            width, height = map(float, box.split())
+            assert height / width * 1392 <= _MAP_HEIGHT
+        assert "class='hole'" in _map_svg(["RELOC"] * 60, "wide")
+        assert "class='hole'" not in _map_svg(["RELOC"] * 60 + ["STUB"] * 4000, "narrow")
+        assert "class='hole'" in _map_svg(["PROVEN"] * 60, "wide")
+        assert "class='hole'" not in _map_svg(["EXACT"] * 60, "wide")
+
+    @pytest.mark.parametrize("variant", ["index", "strings", "graph"])
+    def test_an_empty_cell_of_a_stacked_row_prints_no_label(self, variant: str) -> None:
+        """An empty cell is out of the flow, so its label would land on the next row."""
+        import re
+
+        from rebrew.coverage.report import _stylesheet
+
+        labels = re.findall(r'([^{}]+)\{content:"[^"\\]*[A-Za-z][^"]*"', _stylesheet(variant))
+        assert labels
+        assert all(":not(:empty)::" in selector for selector in labels), labels
+
+    def test_map_colors_reach_both_schemes(self) -> None:
+        from rebrew.coverage.report import _stylesheet
+        from rebrew.theme import CELL, CELL_DARK
+
+        css = _stylesheet()
+        assert f".c-EXACT{{--c:light-dark({CELL['exact']},{CELL_DARK['exact']})}}" in css
+        assert ".map path{fill:none;stroke:var(--c)}" in css
+
+    def test_a_state_outside_the_vocabulary_is_drawn_as_unknown(self) -> None:
+        from rebrew.coverage.report import _map_svg
+
+        svg = _map_svg(["<b>'"], "wide")
+        assert "class='c-UNKNOWN'" in svg
+        assert "<b>" not in svg
+
+    def test_library_names_are_not_cells(self, tmp_path: Path) -> None:
+        """A header entry without a verdict names an address; no count includes it."""
+        from rebrew.coverage.report import _render_index
+        from rebrew.status import StatusReport
+
+        report = StatusReport(
+            target="T", total_functions=1, covered_functions=1, status_counts={"STUB": 1}
+        )
+        row = {"size": 4, "cflags": "", "file": "a.c", "blocker": ""}
+        functions = [
+            {**row, "name": "a", "va": 0x1000, "status": "STUB"},
+            {**row, "name": "_malloc", "va": 0x2000, "status": "UNKNOWN", "name_only": True},
+        ]
+        page = _render_index("T", report, functions)[0][1]
+        assert "<h2>1 function</h2><p>1 cell per function, in address order</p>" in page
+        assert _fact(page, "Names from library headers") == "1"
+        assert "<dt class='st s-UNKNOWN c-UNKNOWN'>" not in page
+        assert "class='c-UNKNOWN'" not in page
+        assert "_malloc" in page
+        # The table still shows the status, so the legend explains it.
+        assert "<dt class='st s-UNKNOWN'>UNKNOWN</dt>" in page
+
+
+class TestTables:
+    def test_a_sourced_function_without_a_verdict_is_a_stub(self, tmp_path: Path) -> None:
+        """The rows follow ``rebrew status``, which counts it as STUB."""
+        from rebrew.coverage.report import _collect_functions
+
+        cfg = _write_library_header_project(tmp_path)
+        rows = {fn["name"]: fn for fn in _collect_functions(cfg)}
+        assert rows["a"]["status"] == "STUB"
+        # A header entry with a record is a function of the count, like in status.
+        assert not rows["_malloc"].get("name_only")
+
+    def test_intake_blocker_is_not_a_blocker(self) -> None:
+        """What intake writes for untouched code repeats STUB; other text stays."""
+        from rebrew.coverage.report import _blocker_text
+        from rebrew.intake import blocker_reason
+        from rebrew.workspace.status import PENDING_BLOCKERS
+
+        assert blocker_reason("msvc6", 100, "") in PENDING_BLOCKERS
+        for pending in PENDING_BLOCKERS:
+            assert _blocker_text(pending) == ""
+        assert _blocker_text("register swap") == "register swap"
+        assert _blocker_text(None) == ""
+
+    def test_columns_that_say_one_thing_are_left_out(self) -> None:
+        from rebrew.coverage.report import _render_index
+        from rebrew.status import StatusReport
+
+        report = StatusReport(
+            target="T", total_functions=2, covered_functions=2, status_counts={"STUB": 2}
+        )
+        row = {"name": "f", "status": "STUB", "size": 4, "file": "a.c", "blocker": ""}
+        same = [{**row, "va": va, "cflags": "/O2 /Gd"} for va in (0x1000, 0x2000)]
+        page = _render_index("T", report, same)[0][1]
+        assert _fact(page, "CFLAGS") == "<code>/O2 /Gd</code>"
+        assert ">CFLAGS</th>" not in page
+        assert ">Blocker</th>" not in page
+        mixed = [same[0], {**same[1], "cflags": "/O1", "blocker": "register swap"}]
+        page = _render_index("T", report, mixed)[0][1]
+        assert "<dt>CFLAGS</dt>" not in page
+        assert ">CFLAGS</th>" in page
+        assert "<td class='blocker'>register swap</td>" in page
+
+    def test_seven_columns_print_on_a_wide_sheet(self) -> None:
+        """An upright sheet leaves the blocker about five letters a line."""
+        from rebrew.coverage.report import _render_index, _stylesheet
+        from rebrew.status import StatusReport
+
+        report = StatusReport(
+            target="T", total_functions=2, covered_functions=2, status_counts={"STUB": 2}
+        )
+        row = {"name": "f", "status": "STUB", "size": 4, "file": "a.c"}
+        for flags, blocker, wide in (
+            ("/O1", "swap", True),
+            ("/O2", "swap", False),
+            ("/O1", "", False),
+        ):
+            rows = [
+                {**row, "va": 0x1000, "cflags": "/O2", "blocker": ""},
+                {**row, "va": 0x2000, "cflags": flags, "blocker": blocker},
+            ]
+            page = _render_index("T", report, rows)[0][1]
+            assert ("size:landscape" in page) is wide, (flags, blocker)
+        # Only a screen stacks the rows: paper repeats the table's head.
+        assert "@media screen and (max-width:63.99rem)" in _stylesheet("index")
+
+    def test_long_names_break_between_words(self) -> None:
+        from rebrew.coverage.report import _breakable
+
+        assert _breakable("ReadArchiveDirectory") == "ReadArchiveDirectory"
+        assert (
+            _breakable("_LoadArchiveEntryDirectory@4")
+            == "_Load<wbr>Archive<wbr>Entry<wbr>Directory@4"
+        )
+        # A leading "_", a last capital and a number after "@" stay with their word.
+        assert _breakable("CreateFontIndirectW", 14) == "Create<wbr>Font<wbr>IndirectW"
+        assert _breakable("_?Run@CWinApp@@UAEHXZ", 14) == "_?Run@<wbr>CWin<wbr>App@@<wbr>UAEHXZ"
+        assert _breakable("src/engine/audio/mixer_core.c").count("<wbr>") == 4
+        # An entity stays whole, and a run without a word end still breaks.
+        mangled = "&lt;" + "q" * 60
+        assert _breakable(mangled).replace("<wbr>", "") == mangled
+        assert max(map(len, _breakable(mangled).split("<wbr>"))) <= 27
+
+    @pytest.mark.parametrize("variant", ["index", "graph"])
+    def test_a_name_that_fits_stays_on_one_line(self, variant: str) -> None:
+        """A wide page breaks only a name over 44 characters.
+
+        Chromium breaks at a ``<wbr>`` even under ``nowrap``, so the break points go too.
+        """
+        from rebrew.coverage.report import _name_cell, _stylesheet
+
+        assert _name_cell("_LoadArchiveEntryDirectory@4").startswith("<td class='name'>")
+        assert _name_cell("q" * 44).startswith("<td class='name'>")
+        assert _name_cell("q" * 45).startswith("<td class='name long'>")
+        # An entity is one character on the page.
+        assert _name_cell("&lt;" + "q" * 43).startswith("<td class='name'>")
+        wide = _stylesheet(variant).split("@media (min-width:64rem){")[1].split("@media")[0]
+        for rule in (
+            "td.name{white-space:nowrap}",
+            "td.name wbr{display:none}",
+            "td.long{white-space:normal}",
+            "td.long wbr{display:inline}",
+        ):
+            assert rule in wide
+
+    def test_a_printed_page_names_its_target_and_number(self) -> None:
+        from rebrew.coverage.report import _page
+
+        page = _page("T", 'a"}</style><b>', "index.html", "<p>x</p>", variant="note")
+        style = page.split("<style>")[1].split("</style>")[0]
+        assert style.count("{") == style.count("}")
+        assert '@bottom-right{content:"Page " counter(page) " of " counter(pages)' in style
+        assert "@bottom-left{content:" in style
+        assert "<b>" not in page.split("</head>")[0]
+
+
 def _strings_page() -> str:
     """A strings page carrying every cell shape the table can render.
 
     The stub PE a CLI test builds carries no data section, so
-    ``rebrew coverage report`` writes the "nothing to report" note instead of the
-    table.  This is the table, with a plain cell, a cell that escapes its
-    text, a long cell collapsed into a ``<details>`` disclosure, a ref list
-    long enough to collapse, and the ``n/a`` the failed ref scan emits.
+    ``rebrew coverage report`` writes a note instead of the table.  This is the
+    table, with a plain cell, a cell that escapes its text, a long cell
+    collapsed into a ``<details>`` disclosure and a ref list long enough to
+    collapse.
     """
-    from rebrew.coverage.report import _data_table, _page, _string_rows_html
+    from rebrew.coverage.report import _data_table, _lead, _page, _string_rows_html
 
     xrefs = [Xref("push", 0x1000 + i, 0x2030) for i in range(7)]
     rows = _string_rows_html(
@@ -1623,15 +1942,15 @@ def _strings_page() -> str:
             (_ascii_string(0x2010, "a<b"), []),
             (_ascii_string(0x2020, "A" * 100), []),
             (_ascii_string(0x2030, "referenced"), xrefs),
-            (_ascii_string(0x2040, "unscanned"), None),
         ]
     )
     table = _data_table(
-        "Strings from data sections",
-        ["VA", "Section", "Kind", "Text", "Refs", "Referenced from"],
+        "Strings",
+        [("Address", "va"), "Kind", "Text", "Section", ("References", "num"), "Referenced from"],
         rows,
+        kind="strings",
     )
-    return _page("Strings", "server", "strings.html", "<h2>Strings</h2>" + table)
+    return _page("Strings", "server", "strings.html", _lead("4 strings") + table, variant="strings")
 
 
 class TestGeneratedMarkup:
@@ -1658,15 +1977,20 @@ class TestGeneratedMarkup:
         site = tmp_path / "site"
         generate_report(load_config(tmp_path), site)
 
-        # Both call-graph shapes: the inline page, and the one that spills the
-        # source to callgraph.mmd and keeps only the opening lines.
-        mermaid = "graph TD\n" + "".join(f"  a{i}-->a{i + 1}\n" for i in range(4000))
+        # Both call-graph shapes: the inline page, and the one that links the
+        # source in callgraph.mmd and shows part of the functions.
+        nodes: Any = {
+            f"a{i}": {"symbol": f"a{i}", "status": "STUB", "va": 0x1000 + i} for i in range(4000)
+        }
+        edges = [(f"a{i}", f"a{(i * 7) % 90}") for i in range(4000)]
+        mermaid = "graph TD\n" + "".join(f"  {a}-->{b}\n" for a, b in edges)
         (site / "graph-spilled.html").write_text(
             _page(
                 "Call graph",
                 "server",
                 "graph.html",
-                _graph_body(mermaid, spilled=True, nodes=4000, edges=3999, dispatch=0),
+                _graph_body(mermaid, spilled=True, nodes=nodes, edges=edges, dispatch_edges=[]),
+                variant="graph",
             ),
             encoding="utf-8",
         )
@@ -1685,8 +2009,8 @@ class TestGeneratedMarkup:
         assert "<thead>" in (site / "imports.html").read_text(encoding="utf-8")
         assert "aria-label='Next page of functions'" in index
         spilled = (site / "graph-spilled.html").read_text(encoding="utf-8")
-        assert "<h3 id='mermaid-heading'>Mermaid source (opening lines)</h3>" in spilled
-        assert "<h2 id='mermaid-heading'>" not in spilled
+        assert "<h2>4,000 call edges between 4,000 functions</h2>" in spilled
+        assert " more<span class='visually-hidden'> calling</span></span></summary>" in spilled
         (site / "strings-disclosure.html").write_text(_strings_page(), encoding="utf-8")
         assert_valid([*pages, site / "strings-disclosure.html"])
 

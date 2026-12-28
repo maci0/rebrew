@@ -384,9 +384,9 @@ def _probe_capabilities() -> Supervision:
 
     lacking = []
     if importlib.util.find_spec("resource") is None:
-        lacking.append("no `resource` module for resource limits")
+        lacking.append("no 'resource' module for resource limits")
     if "forkserver" not in multiprocessing.get_all_start_methods():
-        lacking.append("no `forkserver` start method")
+        lacking.append("no 'forkserver' start method")
     if lacking:
         supervision = Supervision(lacking=tuple(lacking))
         logger.warning("supervised ops are refused on this host: %s", supervision)
@@ -1011,7 +1011,7 @@ def _child_main(
     if _sigterm is not None:
         signal.signal(
             _sigterm,
-            lambda _signum, _frame: cancellation.cancel(f"{name} was cancelled", CALLER_GONE, 499),
+            lambda _signum, _frame: cancellation.cancel(f"{name} was canceled", CALLER_GONE, 499),
         )
     CANCELLATION_VAR.set(cancellation)
 

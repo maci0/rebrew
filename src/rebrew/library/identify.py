@@ -46,6 +46,8 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
+    error_text,
     floor_places,
     fold_ident,
     library_header_name,
@@ -61,7 +63,7 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library identify  # Identify and write library entries\n\n"
         "  rebrew library identify --dry-run  # Preview without writing\n\n"
-        "  rebrew library identify --json  # Machine-readable report\n\n"
+        "  rebrew library identify --json\n\n"
         "  rebrew library identify --offset 20 --limit 10 --json\n\n"
         "[dim]Records LIBRARY rows in rebrew-functions.toml and keeps a "
         "library_<module>.h so the scan can find them. Existing bindings are preserved. "
@@ -478,7 +480,9 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     try:
         matches = match_all(cfg)
     except Exception as exc:  # best-effort backend
-        console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {untrusted_ident(exc)}")
+        console.print(
+            f"[yellow]warning:[/yellow] CRT matching skipped: {error_text(untrusted_ident(exc))}"
+        )
         return []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
     # parsed definition): the two tools write the same key for the same match.
@@ -539,6 +543,7 @@ def _flirt_candidates(
     *,
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
+    quiet: bool = False,
 ) -> list[LibCandidate]:
     """FLIRT hits over the project's signature roots, the files a scan selects.
 
@@ -572,6 +577,7 @@ def _flirt_candidates(
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
+        UnreadableFiles,
         arch_stride,
         code_regions,
         compile_signatures,
@@ -589,17 +595,19 @@ def _flirt_candidates(
     info = load_binary(cfg.target_binary)
     regions = code_regions(info)
     arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-    selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
+    selected = select_signature_files(
+        signature_roots(cfg.root), arch, unstated=unstated, quiet=quiet
+    )
     if not include_unknown_architecture and unknown_architecture is not None:
         unknown_architecture.extend(key for _base, key in unstated)
+
+    failed = UnreadableFiles(quiet=quiet)
 
     def parsed(base: Path, key: str) -> list[Any]:
         try:
             return parse_signature_file(base / key)
         except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
-            console.print(
-                f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
-            )
+            failed.add(key, exc)
             if unreadable is not None:
                 unreadable.append(key)
             return []
@@ -615,9 +623,7 @@ def _flirt_candidates(
             try:
                 compile_signatures(sigs)
             except SignatureFileError as exc:
-                console.print(
-                    f"[yellow]warning:[/yellow] unreadable signature {untrusted_ident(key)}: {untrusted_ident(exc)}"
-                )
+                failed.add(key, exc)
                 if unreadable is not None:
                     unreadable.append(key)
             else:
@@ -721,6 +727,8 @@ def _flirt_candidates(
                 _module_from_sig_file(Path(key).name, default_module),
             )
 
+    failed.close()
+
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []
     reported: list[tuple[int, frozenset[str]]] = []
@@ -755,7 +763,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
         }
     except Exception as exc:
         console.print(
-            f"[yellow]warning:[/yellow] import-stub detection skipped: {untrusted_ident(exc)}"
+            f"[yellow]warning:[/yellow] import-stub detection skipped: {error_text(untrusted_ident(exc))}"
         )
         return []
 
@@ -809,7 +817,7 @@ def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:
             rows = inspect_archive(path, imports_only=True)
         except (OSError, ValueError) as exc:
             console.print(
-                f"[yellow]warning:[/yellow] cannot read import library {untrusted_ident(path)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] cannot read import library {untrusted_ident(path)}: {error_text(untrusted_ident(exc))}"
             )
             continue
         for row in rows:
@@ -840,6 +848,7 @@ def collect_candidates(
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
     imports_only: bool = False,
+    quiet: bool = False,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
@@ -850,7 +859,8 @@ def collect_candidates(
     signature file whose architecture the index does not state is left out and its
     key goes to *unknown_architecture*, unless *include_unknown_architecture*:
     then a candidate one of whose names rests on it names the file
-    (``signature_file``) and is not written.
+    (``signature_file``) and is not written.  The files it skips are printed,
+    unless *quiet*.
     """
     if not default_module:
         # ``library_modules`` is a set: sort so the default module is stable
@@ -874,6 +884,7 @@ def collect_candidates(
                 same_name,
                 include_unknown_architecture=include_unknown_architecture,
                 unknown_architecture=unknown_architecture,
+                quiet=quiet,
             )
             + _import_candidates(cfg, default_module)
         )
@@ -1073,7 +1084,7 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
     if libs_dir is None:
         console.print(
             "[yellow]warning:[/yellow] no .lib directory found (tried toolchain/msvc/6.0-win32/source/"
-            "VC98/Lib and tools/*/Lib) — pass --lib-dir"
+            "VC98/Lib and tools/*/Lib); pass --lib-dir"
         )
         return 0
     out_dir = cfg.root / "flirt_sigs"
@@ -1089,7 +1100,7 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             # One unparseable .lib must not abort sig generation for the rest.
             skipped += 1
             console.print(
-                f"[yellow]warning:[/yellow] skipped {untrusted_ident(lib.name)}: {untrusted_ident(exc)}"
+                f"[yellow]warning:[/yellow] skipped {untrusted_ident(lib.name)}: {error_text(untrusted_ident(exc))}"
             )
             continue
         if stats["signatures"] == 0:
@@ -1100,13 +1111,15 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             continue
         written += 1
         console.print(
-            f"[green]{out_path.name}[/green]: {stats['signatures']} signatures "
+            f"{out_path.name}: {stats['signatures']} signatures "
             f"({stats['skipped_weak']} weak skipped)"
         )
     if empty:
-        console.print(f"[dim]{empty} .lib file(s) had no signable code; no .pat file kept[/dim]")
+        console.print(
+            f"[dim]{counted(empty, '.lib file')} had no signable code; no .pat file kept[/dim]"
+        )
     if skipped:
-        console.print(f"[dim]{skipped} unparseable .lib file(s) skipped[/dim]")
+        console.print(f"[dim]{counted(skipped, 'unparseable .lib file')} skipped[/dim]")
     return written
 
 
@@ -1245,18 +1258,19 @@ def main(
         console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
     if unknown_architecture:
         console.print(
-            f"[dim]Left out {len(unknown_architecture)} signature file(s) whose architecture "
+            f"[dim]Left out {counted(len(unknown_architecture), 'signature file')} whose architecture "
             "the index does not state; --with-unknown-arch loads them[/dim]"
         )
     if skipped_same_name:
         console.print(
-            f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
+            f"[dim]Skipped {counted(skipped_same_name, 'consecutive FLIRT match')} "
+            "with the same name[/dim]"
         )
     if dry_run:
-        console.print(f"[bold]Identified:[/bold] {total} library functions")
+        console.print(f"{counted(total, 'library function')} identified")
         console.print(f"[dim]{total - len(fresh)} already annotated, {to_write} to write[/dim]")
         if build_sigs:
-            console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
+            console.print(f"[dim]{counted(sigs_written, 'signature')} written[/dim]")
         for c in paged:
             if c.va in existing or not c.writable:
                 continue
@@ -1265,11 +1279,11 @@ def main(
                 # Floored/non-finite-safe like as_dict: raw ``:.2f`` reads
                 # 0.8499 as 0.85 beside the >= 0.85 gate it did not meet,
                 # and ``inf`` as a confidence.
-                f"conf {c.as_dict()['confidence']:.2f})"
+                f"confidence {c.as_dict()['confidence']:.2f})"
             )
     else:
         console.print(
-            f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
+            f"Wrote {counted(written, 'library entry')} "
             f"({total} identified, {total - len(fresh)} already annotated)."
         )
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)

@@ -88,6 +88,49 @@ class TestVerbosity:
             root.setLevel(saved_level)
             logging.basicConfig = saved_basic
 
+    def test_terminal_log_lines_read_like_warnings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A terminal shows the message; the stamp and the traceback stay in retained logs."""
+        import io
+        import logging
+
+        from rich.console import Console
+
+        from rebrew import cli_logging
+
+        buffer = io.StringIO()
+        monkeypatch.setattr(
+            cli_logging,
+            "console",
+            Console(file=buffer, force_terminal=True, color_system=None, width=200),
+        )
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        root.handlers.clear()
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging(0)
+            try:
+                raise ValueError("bad [section]")
+            except ValueError:
+                logging.getLogger("rebrew.test").warning(
+                    "%s failed for /home/alice/f.c", "probe", exc_info=True
+                )
+            cli_mod.configure_logging(1)
+            logging.getLogger("rebrew.test").setLevel(logging.INFO)
+            root.setLevel(logging.INFO)
+            logging.getLogger("rebrew.test").info("three files")
+        finally:
+            logging.getLogger("rebrew.test").setLevel(logging.NOTSET)
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            cli_mod.reset_verbosity()
+        first, second = buffer.getvalue().splitlines()
+        assert first.startswith("warning: probe failed for ")
+        assert first.endswith("(ValueError: bad [section])")
+        assert "alice" not in first and "UTC" not in first
+        assert second == "info: rebrew.test: three files"
+
     def test_log_lines_carry_trace_id_inside_a_span(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -147,6 +190,48 @@ class TestVerbosity:
             assert "\nforged line" not in out
             assert "\\x0a" in out
         finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            warnings.showwarning = saved_showwarning
+
+    def test_a_warning_at_a_terminal_is_one_warning_line(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No file, line number or class name: those stay in redirected output and under -v."""
+        import io
+        import logging
+        import warnings
+
+        from rich.console import Console
+
+        from rebrew import cli_logging
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_showwarning = warnings.showwarning
+        buffer = io.StringIO()
+        monkeypatch.setattr(
+            cli_logging,
+            "console",
+            Console(file=buffer, force_terminal=True, color_system=None, width=200),
+        )
+        root.handlers.clear()
+        try:
+            for verbose, start in ((0, "warning: m2c failed"), (1, "warning: ")):
+                buffer.seek(0)
+                buffer.truncate()
+                cli_mod.reset_verbosity()
+                cli_mod.configure_logging(verbose)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("always")
+                    warnings.warn("m2c failed decompiling 0x00401000: exit 1", stacklevel=1)
+                printed = buffer.getvalue()
+                assert printed.startswith(start)
+                assert "UserWarning" not in printed
+                assert ("test_main_extended.py:" in printed) is bool(verbose)
+        finally:
+            cli_mod.reset_verbosity()
             root.handlers[:] = saved_handlers
             root.setLevel(saved_level)
             warnings.showwarning = saved_showwarning

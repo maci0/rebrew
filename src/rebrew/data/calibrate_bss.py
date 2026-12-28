@@ -106,7 +106,7 @@ def find_link_cmd(
     hits = sorted((root / "build/CMakeFiles").glob("*/link.txt"))
     if not hits:
         error_exit(
-            "no build/CMakeFiles/*/link.txt found — build the project first",
+            "no build/CMakeFiles/*/link.txt found; build the project first",
             json_mode=json_mode,
         )
     link_txt = hits[0]
@@ -190,7 +190,7 @@ def main(
         error_exit("no rebrew-project.toml found above the cwd", json_mode=json_output)
     stub = stub if stub.is_absolute() else root / stub
     if not stub.exists():
-        error_exit(f"stub file not found: {stub}", json_mode=json_output)
+        error_exit(f"stub file not found: {stub}; pass --stub FILE", json_mode=json_output)
     if target_vs is None:
         try:
             target_vs_int = _layout_data_vs(root, target=target)
@@ -233,7 +233,7 @@ def main(
             )
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
+                f"Dry run: would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
                 f"to .data VS=0x{target_vs_int:x}"
             )
         return
@@ -290,7 +290,7 @@ def main(
             new_tail = int(m.group(1), 16) + delta
             if new_tail <= 0:
                 error_exit(
-                    f"tail would go non-positive ({new_tail:#x}) — manual fix needed",
+                    f"tail would go non-positive ({new_tail:#x}); manual fix needed",
                     json_mode=json_output,
                 )
             atomic_write_text(
@@ -333,7 +333,7 @@ def main(
             atomic_write_text(stub, original_stub, encoding=stub_encoding)
         except OSError as exc:
             console.print(
-                f"[red]error:[/red] could not restore {untrusted_ident(stub)} to its "
+                f"[red bold]error:[/red bold] could not restore {untrusted_ident(stub)} to its "
                 f"pre-calibration text: {exc}. It holds the last calibrated tail; "
                 "restore it by hand before editing."
             )
@@ -348,7 +348,7 @@ def main(
             console.print(
                 f"iter {row['iter']}: raw .data VS=0x{row['vs']:x} delta={row['delta']:+d}"
             )
-        console.print(f"calibrated OK (target 0x{target_vs_int:x})")
+        console.print(f"Calibrated (target 0x{target_vs_int:x})")
 
 
 def main_entry() -> None:

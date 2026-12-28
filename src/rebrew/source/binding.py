@@ -17,9 +17,10 @@ from rebrew.cli import (
     EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
     TargetOption,
+    console,
     error_exit,
+    json_print,
     parse_va,
-    print_report,
     require_config,
 )
 lazy from rebrew.c_syntax.parser import (
@@ -40,7 +41,10 @@ lazy from rebrew.source.c_rename import ORDINARY_ROLES, ParsedSource, definition
 lazy from rebrew.source.discovery import fold_suffix, is_folded_suffix, iter_sources
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
+    agree,
+    counted,
     detect_source_encoding,
     file_bytes_equal,
     numpy_module,
@@ -51,6 +55,7 @@ lazy from rebrew.utils import (
     shell_quote,
     split_source_lines,
     try_parse_int,
+    untrusted_ident,
 )
 
 app = typer.Typer(
@@ -304,9 +309,9 @@ def _rename_first_hint(cfg: ProjectConfig, name: str) -> str:
     """The command that clears a name refusal: rename the replacement definition, then rebind."""
     target = f" --target {shell_quote(cfg.target_name)}" if getattr(cfg, "target_name", "") else ""
     return (
-        f"rename the replacement definition first: `rebrew source rename {name} <new name>{target}"
-        " --dry-run` (rows of other targets bound to that definition follow the rename), then"
-        " repeat the rebind with `--name <new name>`"
+        f"rename the replacement definition first: 'rebrew source rename {name} <new name>{target}"
+        " --dry-run' (rows of other targets bound to that definition follow the rename), then"
+        " repeat the rebind with '--name <new name>'"
     )
 
 
@@ -422,7 +427,7 @@ def _refuse_conflicting_prototype(
             compatible = _call_layout(key) == _call_layout(other)
         if other is not None and not compatible:
             raise ValueError(
-                f"{name} is already declared as `{line.strip()}` in "
+                f"{name} is already declared as '{line.strip()}' in "
                 f"{identity_file(path, cfg.root)}; {_rename_first_hint(cfg, name)}"
             )
 
@@ -1078,8 +1083,58 @@ def _change(
     }
 
 
+def _print_binding(item: dict[str, Any]) -> None:
+    """One retired or rebound function: what it was, what it is, and what names it."""
+    va = f"0x{int(str(item['va']), 16):08x}"
+    if error := item.get("error"):
+        console.print(f"[red bold]error:[/red bold] {va}: {untrusted_ident(error)}")
+        return
+    previous, replacement = item.get("previous") or {}, item.get("replacement") or {}
+    verb, done = ("retire", "Retired") if item["action"] == "retire" else ("rebind", "Rebound")
+    lead = f"Dry run: would {verb}" if item.get("dry_run") else done
+    console.print(f"{lead} {va} in {untrusted_ident(item['module'])}")
+
+    def claim(row: dict[str, Any]) -> str:
+        parts = [
+            untrusted_ident(part)
+            for part in (row.get("name") or row.get("symbol"), row.get("file"))
+            if part
+        ]
+        if status := row.get("status"):
+            parts.append(f"[{STATUS_COLORS.get(status, 'none')}]{untrusted_ident(status)}[/]")
+        return ", ".join(parts) or "no source"
+
+    rows = [("From", claim(previous)), ("To", claim(replacement) if replacement else "no source")]
+    rows.append(("Reason", untrusted_ident(item.get("reason") or "")))
+    for reference in item.get("source_references") or []:
+        lines = reference["lines"]
+        rows.append(
+            (
+                "Named in",
+                f"{untrusted_ident(reference['file'])}, {agree(len(lines), 'line', 'lines')} "
+                + ", ".join(str(line) for line in lines),
+            )
+        )
+    rows += [
+        (str(change["action"]).capitalize(), untrusted_ident(change["file"]))
+        for change in item.get("file_changes") or []
+    ]
+    for label, text in rows:
+        console.print(f"  [dim]{label:<8}[/dim]  {text}")
+
+
 def _emit(result: dict[str, Any], json_output: bool) -> None:
-    print_report(result, json_output=json_output)
+    if json_output:
+        json_print(result)
+        return
+    for item in result.get("items", [result]):
+        _print_binding(item)
+    if "items" in result:
+        console.print(
+            counted(result["total"], "binding") + ("" if result["applied"] else ", preview only")
+        )
+    if result.get("dry_run") or not result.get("applied", True):
+        console.print(f"Input digest: {result['input_digest']}")
 
 
 def _run_binding_command(

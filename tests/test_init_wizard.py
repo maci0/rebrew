@@ -50,25 +50,20 @@ def _place_mini_pe(path: Path) -> None:
 
 
 class TestWizardPromptStyles:
-    """Wizard guidance must not use terminal-default styles (WCAG 1.4.3).
+    """Wizard guidance reads on every background (WCAG 1.4.3).
 
-    The balanced palette in RICH_STYLES is pinned to clear 4.5:1 on both
-    black and white grounds; bare yellow/cyan/dim resolve to
-    terminal defaults that vanish on a light terminal.
+    A whole sentence prints in the terminal's own ink; a color marks a label.
     """
 
-    def test_wizard_lines_use_the_balanced_palette(self) -> None:
-        from rebrew.theme import RICH_STYLES
-
+    def test_wizard_lines_have_no_color(self) -> None:
         source = (
             Path(__file__).parent.parent.joinpath("src/rebrew/init.py").read_text(encoding="utf-8")
         )
-        wizard = source.split("def _wizard_questions(", 1)[1].split(
+        wizard = source.split("def _prompt_target_name(", 1)[1].split(
             "def _toolchain_image_followup(", 1
         )[0]
-        assert "[dim]" not in wizard and "[yellow]" not in wizard and "[cyan]" not in wizard
-        assert "RICH_STYLES" in wizard
-        assert RICH_STYLES["yellow"].startswith("#") and RICH_STYLES["blue"].startswith("#")
+        for tag in ("[dim]", "[yellow]", "[cyan]", "style="):
+            assert tag not in wizard
 
 
 class TestWizardGating:
@@ -192,9 +187,10 @@ class TestWizardFlow:
         assert 'binary = "original/mini_pe.exe"' in content
         assert not (tmp_path / "completions").exists()
         assert "msvc-8.0" in result.stderr  # detection summary surfaced
-        assert "Binary ready at original/mini_pe.exe" in result.stderr
-        assert "Copy your original binary" not in result.stderr
-        assert "Run 'rebrew intake original/mini_pe.exe'" in result.stderr
+        assert "Copy the binary to" not in result.stderr
+        steps = result.stderr.partition("Next steps")[2]
+        assert steps.index("rebrew doctor") < steps.index("rebrew intake original/mini_pe.exe")
+        assert steps.index("rebrew intake") < steps.index("rebrew todo")
 
     def test_explicit_compiler_flag_skips_profile_prompt(self, tmp_path: Path, monkeypatch) -> None:
         """--toolchain counts as explicit: its prompt is skipped and the
@@ -222,8 +218,8 @@ class TestWizardFlow:
         # completions n, confirm y.
         result = CliRunner().invoke(app, ["--binary", "typo.exe"], input="\n\nn\ny\n")
         assert result.exit_code == 0, result.output + result.stderr
-        assert "typo.exe not found" in result.stderr
-        assert "skipping toolchain detection" in result.stderr
+        assert "No such file: original/typo.exe. " in result.stderr
+        assert "the compiler is not detected" in " ".join(result.stderr.split())
         assert "detected binary:" not in result.stderr
 
     def test_typed_profile_overrides_suggestion(self, tmp_path: Path, monkeypatch) -> None:
@@ -249,12 +245,13 @@ class TestWizardFlow:
         assert result.exit_code == 0, result.output + result.stderr
         content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
         assert 'profile = "msvc-6.0"' in content  # fallback: the current default
-        assert "unknown profile 'junk1'" in result.stderr
-        assert "unknown 'junk2'" in result.stderr
+        assert "Unknown profile 'junk1'." in result.stderr
+        assert "Unknown profile 'junk2'. msvc-6.0 is kept." in result.stderr
         # The reprompt lists profiles the wizard will accept. --help is not
         # reachable without leaving the prompt.
         assert "Known profiles:" in result.stderr
-        assert "ido-5.3" in result.stderr
+        assert "borland-5.0" in result.stderr
+        assert "ido-5.3" not in result.stderr  # it cannot build a PE file
         assert "see --help" not in result.stderr
 
     def test_invalid_target_name_reprompts_before_confirmation(
@@ -286,7 +283,8 @@ class TestWizardFlow:
         content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
         assert 'binary = "original/custom.exe"' in content
         assert 'default_target = "custom"' in content
-        assert "No such file" in result.stderr
+        assert result.stderr.count("custom.exe. The name is kept") == 1
+        assert "not found, skipping" not in result.stderr
 
     def test_bracketed_binary_name_shown_verbatim(self, tmp_path: Path, monkeypatch) -> None:
         """A filename Rich would read as markup is shown as typed, not styled away.
@@ -303,10 +301,100 @@ class TestWizardFlow:
         result = CliRunner().invoke(app, [], input="1\n\n\nn\ny\n")
         assert result.exit_code == 0, result.output + result.stderr
         assert "original/[game] (2024).exe" in result.stderr
-        assert "Binary ready at original/[game] (2024).exe" in result.stderr
         assert "rebrew intake 'original/[game] (2024).exe'" in result.stderr
         content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
         assert 'binary = "original/[game] (2024).exe"' in content
+
+
+class TestWizardUnknownCompiler:
+    """The format is read but nothing names the compiler: Enter picks no profile."""
+
+    @staticmethod
+    def _start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        (tmp_path / "original").mkdir()
+        shutil.copy(_FIXTURES / "mini_mips32.elf", tmp_path / "original" / "game")
+        _force_wizard(monkeypatch)
+        image_present(monkeypatch, True)
+        monkeypatch.setattr("rebrew.init._guess_compiler_profile", lambda *args: None)
+        monkeypatch.chdir(tmp_path)
+
+    def test_lists_only_profiles_that_fit(self, tmp_path: Path, monkeypatch) -> None:
+        self._start(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, [], input="1\nido-5.3\n\nn\ny\n")
+        assert result.exit_code == 0, result.output + result.stderr
+        listed = result.stderr.partition("Profiles for elf/mips32:")[2].partition("Run 'rebrew")[0]
+        assert "ido-5.3" in listed
+        assert "msvc" not in listed and "mwcc-" not in listed
+        assert "press Enter" not in result.stderr
+        content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert 'profile = "ido-5.3"' in content
+
+    @pytest.mark.parametrize("answers", ["junk1\njunk2\n", "\n\n", "junk1\n\n", ""])
+    def test_two_unusable_answers_stop_with_nothing_written(
+        self, tmp_path: Path, monkeypatch, answers: str
+    ) -> None:
+        """Also a closed stdin, which must not ask forever."""
+        self._start(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, [], input="1\n" + answers)
+        assert result.exit_code == 2, result.output + result.stderr
+        flat = " ".join(result.stderr.split())
+        assert "Nothing was written." in flat
+        assert "rebrew toolchain list" in flat
+        assert "msvc" not in flat  # it cannot build an ELF file, whatever was typed
+        assert "--binary game --toolchain NAME" in flat
+        assert result.stderr.count("Compiler profile") == 2
+        assert not (tmp_path / "rebrew-project.toml").exists()
+        assert not (tmp_path / "src").exists()
+
+    def test_a_complete_list_is_not_printed_twice(self, tmp_path: Path, monkeypatch) -> None:
+        self._start(tmp_path, monkeypatch)
+        monkeypatch.setattr("rebrew.init.profiles_for_binary", lambda *args: ["gcc-14.2.0"])
+        result = CliRunner().invoke(app, [], input="1\njunk1\njunk2\n")
+        assert result.exit_code == 2, result.output + result.stderr
+        assert result.stderr.count("gcc-14.2.0") == 1
+
+    def test_known_compiler_that_msvc_cannot_replace(self, tmp_path: Path, monkeypatch) -> None:
+        """A suggestion is offered, but two typos still do not become msvc-6.0."""
+        self._start(tmp_path, monkeypatch)
+        monkeypatch.setattr("rebrew.init._guess_compiler_profile", lambda *args: "ido-7.1")
+        result = CliRunner().invoke(app, [], input="1\njunk1\njunk2\n")
+        assert result.exit_code == 2, result.output + result.stderr
+        assert "press Enter for ido-7.1" in " ".join(result.stderr.split())
+        assert not (tmp_path / "rebrew-project.toml").exists()
+
+
+class TestProfilesForBinary:
+    @pytest.mark.parametrize(
+        ("binary_format", "arch", "fits", "not_fits"),
+        [
+            ("pe", "x86_32", "msvc-6.0", "gcc-3.2-rh8"),
+            ("pe", "ppc32", "msvc-ppc-14.00.2110", "msvc-6.0"),
+            ("elf", "x86_64", "gcc-14.2.0", "mingw-16.2.0"),
+            ("elf", "arm32", "devkitarm-16.1.0-1", "gcc-14.2.0"),
+            ("ne", "x86_16", "msvc-1.52", "msvc-6.0"),
+            ("macho", "ppc32", "gcc-3.1-1041", "mwcc-2.3.3-144"),
+        ],
+    )
+    def test_format_and_arch_decide(
+        self, binary_format: str, arch: str, fits: str, not_fits: str
+    ) -> None:
+        from rebrew.init_profiles import profile_defaults, profiles_for_binary
+
+        names = profiles_for_binary(binary_format, arch)
+        assert fits in names
+        assert not_fits not in names
+        assert not_fits in profile_defaults()
+
+    def test_unknown_arch_fits_nothing_packaged(self) -> None:
+        from rebrew.init_profiles import profiles_for_binary
+
+        assert "gcc-14.2.0" not in profiles_for_binary("elf", "ia64")
+
+    def test_long_families_are_cut_with_a_count(self) -> None:
+        from rebrew.init_profiles import profile_families_text
+
+        text = profile_families_text([f"gcc-{i}" for i in range(9)] + ["ido-5.3"], limit=3)
+        assert text == "  gcc: gcc-0, gcc-1, gcc-2 and 6 more\n  ido: ido-5.3"
 
 
 class TestWizardConfirmAbort:
@@ -332,7 +420,7 @@ class TestWizardConfirmAbort:
         # then decline the settings summary.
         result = CliRunner().invoke(app, [], input="1\n\n\nn\nn\n")
         assert result.exit_code == 0
-        assert "Aborted" in result.stderr
+        assert "Canceled" in result.stderr
         assert not (tmp_path / "rebrew-project.toml").exists()
         assert not (tmp_path / "src").exists()
         assert not (tmp_path / "completions").exists()
@@ -362,7 +450,7 @@ class TestWizardInterrupt:
         result = CliRunner().invoke(app, [])
         # The shared interrupt report turns Ctrl+C into exit 130.
         assert result.exit_code == 130, result.output + result.stderr
-        assert "Aborted — nothing was written" in result.stderr
+        assert "Canceled. No files were written." in result.stderr
         assert "--binary mini_pe.exe --toolchain msvc-6.0-sp6" in " ".join(result.stderr.split())
         assert not (tmp_path / "rebrew-project.toml").exists()
 
@@ -386,7 +474,7 @@ class TestWizardInterrupt:
         monkeypatch.setattr(Prompt, "ask", staticmethod(eof_at_first))
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 130, result.output + result.stderr
-        assert "Aborted — nothing was written" in result.stderr
+        assert "Canceled. No files were written." in result.stderr
         assert "--no-wizard" in result.stderr
         assert not (tmp_path / "rebrew-project.toml").exists()
 
@@ -417,7 +505,7 @@ class TestWizardFullyFlagged:
         assert 'default_target = "mytarget"' in content
         assert 'profile = "msvc-6.0"' in content
         # wizard-active extras still fire on the forced-on gate
-        assert "toolchain image rebrew/msvc:6.0-win32 present" in result.stderr
+        assert "Toolchain image rebrew/msvc:6.0-win32: built" in result.stderr
         assert "rebrew doctor" in result.stderr
         assert "rebrew intake" in result.stderr
 
@@ -447,7 +535,7 @@ class TestToolchainImageStep:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, _FLAGGED, input="n\n")
         assert result.exit_code == 0, result.output + result.stderr
-        assert "not present" in result.stderr
+        assert "is not built" in result.stderr
         assert "rebrew toolchain build msvc-6.0" in result.stderr
 
     def test_daemon_error_reports_cause(self, tmp_path: Path, monkeypatch) -> None:
@@ -540,6 +628,6 @@ class TestToolchainImageStep:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 0, result.output + result.stderr
-        assert "toolchain image" not in result.stderr
+        assert "toolchain image" not in result.stderr.lower()
         assert "rebrew doctor" not in result.stderr
         assert "rebrew intake" not in result.stderr

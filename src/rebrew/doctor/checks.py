@@ -25,7 +25,14 @@ from rebrew.config import (
 from rebrew.errors import RebrewError
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import process_env_snapshot, resolved_path, shell_quote, try_parse_int
+lazy from rebrew.utils import (
+    agree,
+    counted,
+    process_env_snapshot,
+    resolved_path,
+    shell_quote,
+    try_parse_int,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -220,8 +227,8 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
             status=OK,
             message=(
                 f"Loaded {cfg.binary_format.upper()} "
-                f"(base=0x{info.image_base:X}, "
-                f".text=0x{info.text_va:X}, "
+                f"(base=0x{info.image_base:08x}, "
+                f".text=0x{info.text_va:08x}, "
                 f"{sections} sections)"
             ),
         )
@@ -451,7 +458,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Compiler",
             status=WARN,
-            message="16-bit target — configure a 16-bit compiler profile for "
+            message="16-bit target; configure a 16-bit compiler profile for "
             f"byte matching (e.g. '{hint}')",
             fix=f'Set compiler.profile = "{hint}"; analysis/docs work either way.',
         )
@@ -474,14 +481,14 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
             name="Compiler",
             status=FAIL,
             message=f"{_profile} toolchain image {_spec.image} not built",
-            fix=f"Run `rebrew toolchain build {_profile}`.",
+            fix=f"Run 'rebrew toolchain build {_profile}'.",
         )
     if _spec is not None and _spec.runtime != "native":
         return CheckResult(
             name="Compiler",
             status=FAIL,
-            message=f"{_profile} has no toolchain image — host execution is unsupported",
-            fix=f"Run `rebrew toolchain build {_profile}` first.",
+            message=f"{_profile} has no toolchain image; host execution is unsupported",
+            fix=f"Run 'rebrew toolchain build {_profile}' first.",
         )
 
     cmd_str = cfg.compiler_command
@@ -667,10 +674,10 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                 note = ""
                 if exe == "wine":
                     if shutil.which("Xvfb") is not None:
-                        note = " — headless (Xvfb)"
+                        note = "; headless (Xvfb)"
                     else:
                         note = (
-                            " — a virtual-desktop window may pop; install xvfb "
+                            "; a virtual-desktop window may pop; install xvfb "
                             "for headless, or use wibo (rebrew init --install-wibo)"
                         )
                 return CheckResult(
@@ -738,6 +745,7 @@ def check_toolchain_alignment(
 
     from rebrew.toolchain_detect import (
         DIE_UNAVAILABLE,
+        compiler_name,
         profile_matches_detection,
     )
 
@@ -760,7 +768,7 @@ def check_toolchain_alignment(
         )
 
     aligned, explanation = profile_matches_detection(profile, info)
-    detail = f"detected {info.family} ({info.version_hint or 'unknown version'})"
+    detail = f"detected {compiler_name(info.family, info.version_hint)}"
     if info.codegen:
         detail += f"; code generator: {info.codegen}"
     if info.detected_by:
@@ -812,7 +820,7 @@ def check_objconv() -> CheckResult:
         message="objconv not found (needed only for 32-bit OMF objects)",
         fix=(
             "Install objconv on PATH, or in a rebrew checkout run "
-            "`make build-objconv` for the vendored copy."
+            "'make build-objconv' for the vendored copy."
         ),
     )
 
@@ -832,7 +840,7 @@ def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
             name="Toolchain",
             status=FAIL,
             message=f"{profile} is withdrawn: {spec.withdrawn}",
-            fix="Choose another [compiler] profile (`rebrew toolchain list`).",
+            fix="Choose another [compiler] profile ('rebrew toolchain list').",
         )
     if spec.image is None:
         return CheckResult(
@@ -841,13 +849,13 @@ def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
 
     image_ok = image_available(cfg, spec.image)
     host_present = spec.host_path is not None and Path(spec.host_path).exists()
-    bits = [f"image {spec.image} pulled"] if image_ok else []
+    bits = [f"image {spec.image} {'pulled' if image_ok else 'not built'}"]
     if host_present:
         bits.append(f"vendored tree {spec.host_path} present (build source)")
     ready = image_ok
     status = OK if ready else FAIL
-    message = f"{profile}: {' + '.join(bits) if bits else 'toolchain image not built'}"
-    fix = "" if ready else f"Run `rebrew toolchain build {profile}`."
+    message = f"{profile}: {', '.join(bits)}"
+    fix = "" if ready else f"Run 'rebrew toolchain build {profile}'."
     return CheckResult(name="Toolchain", status=status, message=message, fix=fix)
 
 
@@ -875,8 +883,8 @@ def check_cache_backend(cfg: ProjectConfig) -> CheckResult:
         status=FAIL,
         message=f"[cache] backend = {backend!r} is not a registered backend",
         fix=(
-            f"Known backends: {', '.join(known)} — set [cache] backend in "
-            "rebrew-project.toml or install the plugin that provides it"
+            f"Set [cache] backend in rebrew-project.toml to one of {', '.join(known)}, or "
+            "install the plugin that provides it."
         ),
     )
 
@@ -905,7 +913,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             name="Runner",
             status=WARN,
             message=f"{backend}: image {_spec.image} not built",
-            fix=f"Run `rebrew toolchain build {_profile}`.",
+            fix=f"Run 'rebrew toolchain build {_profile}'.",
         )
 
     runner = str(getattr(cfg, "compiler_runner", "")).strip()
@@ -936,8 +944,8 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message="wibo not found",
             fix=(
-                "Run 'rebrew init --install-wibo' or download manually from "
-                "https://github.com/decompals/wibo"
+                "Run 'rebrew init --install-wibo' or download it manually "
+                "(https://github.com/decompals/wibo)."
             ),
         )
 
@@ -955,7 +963,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
                 status=OK,
                 message=(
                     "Wine (checked by compiler check); wibo also available in "
-                    "tools/ — wibo is faster but fails on some tools, wine "
+                    "tools/: wibo is faster but fails on some tools, wine "
                     "remains the default"
                 ),
             )
@@ -985,7 +993,7 @@ def image_toolchain_check(cfg: ProjectConfig, name: str, what: str) -> CheckResu
         name=name,
         status=WARN,
         message=f"{profile}: toolchain image {spec.image} not built",
-        fix=f"Run `rebrew toolchain build {profile}`.",
+        fix=f"Run 'rebrew toolchain build {profile}'.",
     )
 
 
@@ -1042,7 +1050,7 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Include path",
             status=WARN,
-            message="16-bit NE target — configure a 16-bit profile for includes",
+            message="16-bit NE target; configure a 16-bit profile for includes",
             fix="Set compiler.profile to one of "
             + ", ".join(profiles_16)
             + " (its vendored INCLUDE is staged as C:\\INCLUDE in the sandbox).",
@@ -1087,8 +1095,8 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=f"Not found: {inv_path}",
             fix=(
-                "Run `rebrew intake` or `rebrew binary functions "
-                "--output src/<target>/function_structure.json`."
+                "Run 'rebrew intake' or 'rebrew binary functions "
+                "--output src/<target>/function_structure.json'."
             ),
         )
 
@@ -1103,7 +1111,7 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
                 name="Function inventory",
                 status=WARN,
                 message=f"{inv_path.name} has no parseable entries",
-                fix="Regenerate it with `rebrew binary functions`.",
+                fix="Regenerate it with 'rebrew binary functions'.",
             )
         return CheckResult(
             name="Function inventory",
@@ -1182,7 +1190,7 @@ def check_source_files(cfg: ProjectConfig, *, scanned: Sequence[Path] | None = N
     return CheckResult(
         name="Source files",
         status=OK,
-        message=f"{len(sources)} source file(s) in {reversed_dir}",
+        message=f"{counted(len(sources), 'source file')} in {reversed_dir}",
     )
 
 
@@ -1225,7 +1233,7 @@ def check_function_bindings(
         name=name,
         status=WARN,
         message=(
-            f"{len(keys)} function record(s) disagree with their source's address anchor and "
+            f"{counted(len(keys), 'function record')} {agree(len(keys), 'disagrees', 'disagree')} with their source's address anchor and "
             f"are skipped by every read: {shown}{f', and {more} more' if more > 0 else ''}"
         ),
         fix=(
@@ -1293,7 +1301,7 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Shared sources",
             status=SKIP,
-            message="Single-target project — no shared sources needed",
+            message="Single-target project; no shared sources needed",
         )
     shared = getattr(cfg, "shared_dir", None)
     if shared is None:
@@ -1301,8 +1309,8 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             name="Shared sources",
             status=WARN,
             message=f"{len(targets)} targets but shared_dir is disabled",
-            fix="Enable with `rebrew cfg set project.shared_dir 'src/shared'` "
-            "and `rebrew source import-related --from <src> --shared` for shared functions.",
+            fix="Enable with 'rebrew cfg set project.shared_dir src/shared' "
+            "and 'rebrew source import-related --from <src> --shared' for shared functions.",
         )
     if not Path(shared).is_dir():
         return CheckResult(
@@ -1310,8 +1318,8 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message=f"{len(targets)} targets sharing one codebase but {shared} is missing",
             fix=_mkdir_fix(Path(shared), prefix="Create with: ")
-            + " — then `rebrew source import-related "
-            "--from <src> --shared` stacks one address anchor per target on one file.",
+            + "; then 'rebrew source import-related "
+            "--from <src> --shared' stacks one address anchor per target on one file.",
         )
     return CheckResult(
         name="Shared sources",
@@ -1349,7 +1357,7 @@ def check_external_libs(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="External libraries",
             status=WARN,
-            message=f"{len(libs)} flagged module(s); archive(s) not found: {', '.join(missing)}",
+            message=f"{counted(len(libs), 'flagged module')}; archives not found: {', '.join(missing)}",
             fix="Point each external_libs spec at the archive to link "
             '(or "" for identified-only modules).',
         )
@@ -1357,7 +1365,7 @@ def check_external_libs(cfg: ProjectConfig) -> CheckResult:
     return CheckResult(
         name="External libraries",
         status=OK,
-        message=f"{len(libs)} flagged module(s); {linked} link as stock archives",
+        message=f"{counted(len(libs), 'flagged module')}; {linked} linked as stock archives",
     )
 
 
@@ -1375,7 +1383,7 @@ def check_layout_package(cfg: ProjectConfig) -> CheckResult:
         name="Layout package",
         status=WARN,
         message=f"Not found: {pkg}",
-        fix=f"Run `rebrew build layout --target {cfg.target_name}`.",
+        fix=f"Run 'rebrew build layout --target {cfg.target_name}'.",
     )
 
 
@@ -1416,60 +1424,35 @@ def _named_as_skipped(root: Path, skipped: tuple[Path, ...], path: Path) -> bool
     return False
 
 
-def _backup_notes(
+def _outside_backup(
     cfg: ProjectConfig,
     root: Path,
     skipped_binaries: tuple[Path, ...],
     skipped_sync: tuple[Path, ...],
-    bundle: str,
-) -> tuple[str, str, str, bool]:
-    """``(binsync note, binary note, fix suffix, has_fix)`` for backup readiness.
-
-    *bundle* names the backup in the carried note ("SQLite" / "TOML").
-    """
+) -> list[str]:
+    """The binary and the BinSync state outside the project that no skip list names yet."""
     from rebrew.metadata.sqlite import binsync_state_relpaths, target_binary_relpaths
 
+    outside: list[str] = []
     binary = getattr(cfg, "target_binary", None)
-    carried_binary = {root / rel for rel in target_binary_relpaths(root)}
-    binary_note = ""
-    binary_fix = ""
-    if binary is not None and Path(binary).exists():
-        if Path(binary) in carried_binary:
-            binary_note = (
-                f" Target binary {Path(binary).name} is not regenerable — "
-                f"it rides in the {bundle} backup bundle; copy the bundle off-tree."
-            )
-        elif not _in_tree(root, Path(binary)) and not _named_as_skipped(
-            root, skipped_binaries, Path(binary)
-        ):
-            binary_note = (
-                f" Target binary {Path(binary).name} is not regenerable and outside "
-                "the project tree — the backup bundle skips it; back it up separately."
-            )
-            binary_fix = (
-                "Back up the target binary separately (absolute/parent-relative paths are skipped)."
-            )
+    if (
+        binary is not None
+        and Path(binary).exists()
+        and Path(binary) not in {root / rel for rel in target_binary_relpaths(root)}
+        and not _in_tree(root, Path(binary))
+        and not _named_as_skipped(root, skipped_binaries, Path(binary))
+    ):
+        outside.append(f"target binary {binary}")
     binsync_dir = getattr(cfg, "binsync_state_dir", "") or ""
-    carried_sync = {root / rel for rel in binsync_state_relpaths(root)}
-    binsync_note = ""
-    binsync_fix = ""
-    if binsync_dir and Path(binsync_dir).expanduser().is_dir():
-        if Path(binsync_dir) in carried_sync:
-            binsync_note = f" + BinSync state dir {binsync_dir} (rides in the backup bundle)"
-        elif not _in_tree(root, Path(binsync_dir).expanduser()) and not _named_as_skipped(
-            root, skipped_sync, Path(binsync_dir)
-        ):
-            binsync_note = (
-                f" + BinSync state dir {binsync_dir} (outside the project tree — "
-                "the backup bundle skips it; back it up separately)"
-            )
-            binsync_fix = "Back up the BinSync state dir separately."
-    return (
-        binsync_note,
-        binary_note,
-        " ".join(p for p in (binary_fix, binsync_fix) if p),
-        bool(binary_fix or binsync_fix),
-    )
+    if (
+        binsync_dir
+        and Path(binsync_dir).expanduser().is_dir()
+        and Path(binsync_dir) not in {root / rel for rel in binsync_state_relpaths(root)}
+        and not _in_tree(root, Path(binsync_dir).expanduser())
+        and not _named_as_skipped(root, skipped_sync, Path(binsync_dir))
+    ):
+        outside.append(f"BinSync state {binsync_dir}")
+    return outside
 
 
 def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
@@ -1505,6 +1488,16 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             fix="Fix rebrew-project.toml, then re-run doctor.",
         )
 
+    left_out = [
+        *(f"target binary {p}" for p in skipped_binaries),
+        *(f"BinSync state {p}" for p in skipped_sync),
+        *(f"GA output dir {p}" for p in skipped_ga),
+        *(f"source tree {p}" for p in skipped_sources),
+        *(f"coverage export dir {p}" for p in off_tree_coverage_exports(root)),
+        *_outside_backup(cfg, root, skipped_binaries, skipped_sync),
+    ]
+    left_out_note = f" Not in the backup: {', '.join(left_out)}." if left_out else ""
+
     if backend == "pgsql":
         # Any `.rebrew/pgsql-before-transfer/` snapshot is the only copy
         # of the destination a migrate replaced. `rebrew metadata backup`
@@ -1524,54 +1517,19 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             else 0
         )
         snapshot_note = (
-            f" + {snapshot_count} before-transfer snapshot(s) — only copy of "
-            "what a migrate replaced; include them in the manual project-file "
-            "copy (no metadata backup bundle carries them)"
+            f" {counted(snapshot_count, 'before-transfer snapshot')} in .rebrew/ are the only copy "
+            "of what a migrate replaced: include them in the manual project-file copy."
             if snapshot_is_dir
             else ""
         )
-        skipped_note = " ".join(
-            [
-                *(
-                    f"Target binary {p} is not regenerable and is not carried by any "
-                    "metadata backup (absolute or parent-relative path) — back it up separately."
-                    for p in skipped_binaries
-                ),
-                *(
-                    f"BinSync state {p} is outside the project tree and is not carried by any "
-                    "metadata backup — back it up separately."
-                    for p in skipped_sync
-                ),
-                *(
-                    f"GA output dir {p} is outside the project tree and its ga_runs "
-                    "checkpoints are not carried by any metadata backup — back it up separately."
-                    for p in skipped_ga
-                ),
-                *(
-                    f"Source tree {p} is not carried by the metadata backup bundle "
-                    "— the bundle alone does not recover the project; back it up separately."
-                    for p in skipped_sources
-                ),
-                *(
-                    f"Coverage export dir {p} is outside the project tree and is "
-                    "not carried by any metadata backup — back it up separately."
-                    for p in off_tree_coverage_exports(root)
-                ),
-            ]
-        )
-        message = "PostgreSQL backend has no rebrew-side backup command" + snapshot_note
-        if skipped_note:
-            message += f" Uncarried: {skipped_note}"
+        message = "rebrew has no backup command for PostgreSQL." + snapshot_note + left_out_note
         return CheckResult(
             name="Backup readiness",
             status=WARN,
             message=message,
-            fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
-            "the project-file copy is a manual tree copy, not `rebrew metadata backup` — "
-            "include the `.rebrew/` extras (ga_runs log, journal, "
-            "pgsql-before-transfer/ and prune snapshots) in that copy. "
-            "Back up the target binary, any out-of-tree BinSync state and the "
-            "source trees separately (see docs/METADATA.md#backup-and-restore).",
+            fix="Back up the database with pg_dump and copy the project directory, "
+            ".rebrew/ included. Copy what is outside it separately "
+            "(docs/METADATA.md#postgresql-backup-and-restore in the rebrew repository).",
         )
 
     def _extras_count() -> int:
@@ -1588,14 +1546,14 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     receipt_note = ""
     receipt_stale = False
     if receipt is None:
-        receipt_note = " No recorded backup: .rebrew/backup-receipt.json is absent."
+        receipt_note = " No backup is recorded."
         receipt_stale = True
     else:
         _age, _receipt_backend = receipt
         if _receipt_backend != backend:
             receipt_note = (
-                f" Last recorded backup is for backend {_receipt_backend!r}, "
-                f"not the active {backend!r} backend; take a fresh backup."
+                f" The last recorded backup is for the {_receipt_backend!r} backend, "
+                f"not the active {backend!r} backend."
             )
             receipt_stale = True
         elif _age > BACKUP_RECEIPT_STALE_SECONDS:
@@ -1604,14 +1562,14 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             from rebrew.utils import floor_places
 
             receipt_note = (
-                f" Last recorded backup is {floor_places(_age / 86400, 1):.1f} day(s) old "
-                f"(.rebrew/backup-receipt.json); RPO is bounded by that age."
+                f" The last backup is {floor_places(_age / 86400, 1):.1f} days old "
+                "and misses the work since then."
             )
             receipt_stale = True
         else:
             from rebrew.utils import floor_places
 
-            receipt_note = f" Last backup recorded {floor_places(_age / 3600, 1):.1f} hour(s) ago."
+            receipt_note = f" Last backup: {floor_places(_age / 3600, 1):.1f} hours ago."
         # A fresh receipt proves a bundle published once, not that it
         # still exists intact: verify the recorded bundle's manifest.
         recorded_bundle = backup_receipt_bundle(root)
@@ -1622,43 +1580,8 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             try:
                 verify_backup_manifest(bundle_dir)
             except (MetadataStorageError, OSError) as exc:
-                receipt_note += (
-                    f" Recorded backup bundle {recorded_bundle} no longer verifies: {exc}"
-                )
+                receipt_note += f" The backup {recorded_bundle} no longer verifies: {exc}."
                 receipt_stale = True
-
-    # ``skipped_*`` already probed above (it raises on an unreadable
-    # config, handled there); reuse those values here.
-    skipped_note = " ".join(
-        [
-            *(
-                f"Target binary {p} is not regenerable and is not carried by the backup "
-                "bundle (absolute or parent-relative path) — back it up separately."
-                for p in skipped_binaries
-            ),
-            *(
-                f"BinSync state dir {p} is not carried by the backup bundle "
-                "(absolute or parent-relative path) — back it up separately."
-                for p in skipped_sync
-            ),
-            *(
-                f"GA output dir {p} is not carried by the backup bundle "
-                "(absolute or parent-relative output_dir; ga_runs checkpoints "
-                "would be lost) — back it up separately."
-                for p in skipped_ga
-            ),
-            *(
-                f"Source tree {p} is not carried by the backup bundle "
-                "— the bundle alone does not recover the project; back it up separately."
-                for p in skipped_sources
-            ),
-            *(
-                f"Coverage export dir {p} is outside the project tree and is "
-                "not carried by the backup bundle — back it up separately."
-                for p in off_tree_coverage_exports(root)
-            ),
-        ]
-    )
 
     if backend == "sqlite":
         database = root / "rebrew-metadata.sqlite3"
@@ -1667,31 +1590,19 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 name="Backup readiness",
                 status=WARN,
                 message=f"Metadata database not found: {database}",
-                fix="Create it with `rebrew metadata migrate sqlite`.",
+                fix="Create it with 'rebrew metadata migrate sqlite'.",
             )
-        binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
-            cfg, root, skipped_binaries, skipped_sync, "SQLite"
-        )
-        store_label = "SQLite database"
+        store_label = "The SQLite database"
     else:
-        # The target binary is not regenerable from anything rebrew holds:
-        # an operator who loses it loses the reference the whole project
-        # verifies against.  Warn when it is not backed up alongside the
-        # stores so the gap is visible before the tree is lost.
-        binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
-            cfg, root, skipped_binaries, skipped_sync, "TOML"
-        )
         trees = toml_store_trees(root)
         if not trees:
             return CheckResult(
                 name="Backup readiness",
                 status=WARN,
-                message=f"No managed TOML stores under {root}"
-                + binary_note
-                + (f" {skipped_note}" if skipped_note else ""),
-                fix="Create them with `rebrew intake` or restore an existing backup.",
+                message=f"No managed TOML stores under {root}.{left_out_note}",
+                fix="Create them with 'rebrew intake' or restore an existing backup.",
             )
-        store_label = f"{len(trees)} TOML store tree(s)"
+        store_label = counted(len(trees), "TOML store tree")
     try:
         extras = _extras_count()
     except _BackupConfigUnreadable as exc:
@@ -1701,20 +1612,17 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             message=f"Project config unreadable; backup coverage cannot be verified: {exc.__cause__}",
             fix="Fix rebrew-project.toml, then re-run doctor.",
         )
-    fix_parts = [fix_suffix]
-    if skipped_note:
-        fix_parts.insert(
-            0,
-            "Back up the skipped reference(s) separately, or make their paths "
-            "project-relative so the bundle carries them.",
+    fixes = []
+    if receipt_stale:
+        fixes.append(
+            "Run 'rebrew metadata backup --dir <directory>' with a directory on another disk."
         )
+    if left_out:
+        fixes.append("Copy what is not in the backup separately.")
     return CheckResult(
         name="Backup readiness",
-        status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
-        message=f"{store_label} + {extras} .rebrew/ extra(s) back up with "
-        f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
-        + binary_note
-        + receipt_note
-        + (f" {skipped_note}" if skipped_note else ""),
-        fix=" ".join(p for p in fix_parts if p),
+        status=WARN if fixes else OK,
+        message=f"{store_label} and {counted(extras, '.rebrew/ file')} go into a backup."
+        f"{receipt_note}{left_out_note}",
+        fix=" ".join(fixes),
     )

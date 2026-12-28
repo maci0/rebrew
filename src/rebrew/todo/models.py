@@ -10,6 +10,7 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.utils import (
+    counted,
     floor_places,
     is_racy_stat,
     posix_child,
@@ -522,7 +523,7 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
         first.affected_functions = n_affected
         if n_affected > 1:
             first.description = (
-                f"{first.description} — {n_affected} unfinished functions in {filename}"
+                f"{first.description}: {n_affected} unfinished functions in {filename}"
             )
 
     tier_get = _TIER_BY_CAT.get
@@ -995,7 +996,7 @@ def caller_suffix(
         callers = caller_count(name, caller_counts_map)
     if callers <= 0:
         return desc
-    return f"{desc} — declared by {callers} unfinished source file(s)"
+    return f"{desc}, declared by {counted(callers, 'unfinished source file')}"
 
 
 def caller_boost_for_count(callers: int) -> float:

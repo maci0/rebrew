@@ -19,6 +19,7 @@ lazy import concurrent.futures
 lazy from collections.abc import Generator, Iterator
 
 import pytest
+from clock_util import wait_for_tick
 from source_util import SourceFixture, write_source
 
 import rebrew.matching.qual_sweep
@@ -198,6 +199,7 @@ class TestTargetBytesCache:
                 first = qual._target_bytes_for(cfg, 7, 4)
                 assert first == b"AAAA"
                 # Same-size rewrite, mtime restored: ctime differs.
+                wait_for_tick(binary)
                 binary.write_bytes(b"OBJECT-BBBB")
                 os.utime(binary, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
                 second = qual._target_bytes_for(cfg, 7, 4)

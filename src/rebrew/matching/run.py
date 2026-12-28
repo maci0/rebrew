@@ -45,7 +45,9 @@ lazy from rebrew.matching.batch import (
     update_stub_to_matched,
 )
 lazy from rebrew.matching.ga import (
+    COMPILE_FAILED_SCORE,
     MUTATION_FOCUS_WEIGHT,
+    TOO_SMALL_SCORE,
     BinaryMatchingGA,
     ga_runs_dir,
     read_ga_checkpoint,
@@ -59,7 +61,11 @@ lazy from rebrew.matching.sweep import (
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.storage import metadata_write_lock
 lazy from rebrew.utils import (
+    TerminalTable,
     atomic_write_text,
+    byte_size,
+    counted,
+    error_text,
     filename_component,
     floor_pct,
     floor_places,
@@ -217,7 +223,9 @@ def run_single_ga(
             # verbatim, so it is sanitized before it reaches the console (which
             # also reads [...] as Rich markup) exactly as it is before logging.
             detail = sanitize_log_value(exc)
-            console.print(f"[red]error:[/red] LLM seeding misconfigured: {escape(detail)}")
+            console.print(
+                f"[red bold]error:[/red bold] LLM seeding misconfigured: {escape(detail)}"
+            )
             console.print("[yellow]warning:[/yellow] running without LLM seeds")
             # Nothing to bill and nothing to preview, so --dry-run stops here
             # for the same reason an absent endpoint does.
@@ -227,20 +235,20 @@ def run_single_ga(
             if conf is None:
                 console.print(
                     "[yellow]warning:[/yellow] --seed-llm set but no LLM endpoint configured "
-                    "(set \\[llm] endpoint or REBREW_LLM_ENDPOINT) — running without LLM seeds"
+                    "(set \\[llm] endpoint or REBREW_LLM_ENDPOINT), running without LLM seeds"
                 )
                 # --dry-run promised "preview, no GA": without an endpoint there
                 # is nothing to preview and the GA must NOT run (falling through
                 # would burn hours of Wine compiles despite --dry-run).
                 if dry_run:
                     console.print(
-                        "\n[bold]Dry run:[/bold] --seed-llm with no LLM endpoint — "
+                        "Dry run: --seed-llm with no LLM endpoint; "
                         "nothing to preview; skipping the GA run."
                     )
                     return
             elif dry_run:
                 # Prompt preview only: never bill the endpoint or run the GA.
-                console.print("\n[bold]LLM seed prompt (dry-run):[/bold]\n")
+                console.print("[bold]LLM seed prompt[/bold]\n")
                 # Verbatim: C subscripts like b[i] would otherwise parse as
                 # markup.  Stripped of terminal controls and invisible
                 # bidi first, so an ESC or RLO pasted into the source cannot
@@ -248,13 +256,14 @@ def run_single_ga(
                 console.print(
                     untrusted_literal(build_prompt(p.seed_src)), markup=False, highlight=False
                 )
-                console.print("\n[dim]Dry run: prompt only — no LLM request and no GA run.[/dim]")
+                console.print("\nDry run: no request to the LLM and no GA run.")
                 return
             llm_snippets = request_seeds(p.cfg, p.seed_src, clock=clock)
             if llm_snippets:
                 console.print(
-                    f"[dim]LLM seeding:[/dim] {len(llm_snippets)} valid alternative "
-                    "implementation(s) added to the initial population"
+                    f"[dim]LLM seeding:[/dim] "
+                    f"{counted(len(llm_snippets), 'valid alternative implementation')} "
+                    "added to the initial population"
                 )
                 loaded_seeds.extend(llm_snippets)
             # Report potentially billed requests accumulated on this thread.
@@ -316,15 +325,14 @@ def run_single_ga(
                 )
             if dry_run:
                 console.print(
-                    "\n[bold]Dry run:[/bold] no kuna seed available — "
-                    "nothing to preview; skipping the GA run."
+                    "Dry run: no kuna seed available; nothing to preview; skipping the GA run."
                 )
                 return
         else:
             console.print("[dim]Kuna seeding:[/dim] decompilation added to the initial population")
             loaded_seeds.append(kuna_snippet)
         if dry_run:
-            console.print("\n[bold]Kuna seed (dry-run):[/bold]\n")
+            console.print("[bold]Kuna seed[/bold]\n")
             console.print(untrusted_literal(kuna_snippet), markup=False, highlight=False)
             return
 
@@ -401,7 +409,7 @@ def run_single_ga(
 
     if collect_pairs and ga.pairs_count > 0:
         console.print(
-            f"[bold green]Collected {ga.pairs_count} source-binary pairs[/] "
+            f"[bold]Collected {ga.pairs_count} source-binary pairs[/bold] "
             f"→ {untrusted_ident(collect_pairs)}"
         )
 
@@ -432,10 +440,10 @@ def run_single_ga(
     else:
         # Floor like the JSON lane: ``:.2f`` nearest would print an inexact
         # 0.09997 as the exact-threshold 0.10 beside the mismatch verdict.
-        score_text = f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
+        score_text = f"{floor_places(best_score, 2):,.2f}" if math.isfinite(best_score) else "n/a"
         console.print(f"\nDone. Best score: {score_text}")
         if best_score < EXACT_SCORE_THRESHOLD:
-            console.print("[bold green]EXACT MATCH[/]")
+            console.print("[bold green]EXACT[/]")
 
     if best_score < EXACT_SCORE_THRESHOLD:
         _save_solution(
@@ -453,17 +461,14 @@ def run_single_ga(
         # Documented exit-code contract: 0 = match, 1 = no match, 2 = build
         # or config error.
         console.print(
-            "\n[yellow]No match found.[/yellow] If the delta is register/structural "
-            "class, `rebrew prove` can often establish semantic equivalence "
-            "(smygb: 7/7 NEAR_MATCHING promoted) — or run "
-            "`rebrew diagnose near --fix-blocker` to classify + document."
+            "\nNo match found. For a register or structural difference, 'rebrew prove' can "
+            "establish semantic equivalence. 'rebrew diagnose near --fix-blocker' records "
+            "the kind of difference."
         )
         if ceiling_blocker:
             console.print(
-                "[dim]Documented GA ceiling: further GA runs on this function "
-                "will be skipped; `rebrew prove` is the sanctioned next step "
-                "(for an encoding delta, `rebrew match toolchains` "
-                "as well).[/dim]"
+                "GA ceiling recorded: later GA runs skip this function. Next is "
+                "'rebrew prove', and for an encoding difference 'rebrew match toolchains'."
             )
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -552,6 +557,17 @@ def _save_solution(
 # ---------------------------------------------------------------------------
 # Batch: in-process GA runner
 # ---------------------------------------------------------------------------
+
+
+def _score_text(best_score: float) -> str:
+    """The best score of a run, or why no candidate has one."""
+    if not math.isfinite(best_score):
+        return "no candidate was scored"
+    if best_score == COMPILE_FAILED_SCORE:
+        return "no candidate compiled"
+    if best_score == TOO_SMALL_SCORE:
+        return "no candidate has half of the target's size"
+    return f"best score {floor_places(best_score, 2):,.2f} (a match is 0 or less)"
 
 
 def _run_one_stub_ga(
@@ -691,11 +707,7 @@ def _run_one_stub_ga(
         ):
             best_src, best_score = ga.run(deadline=deadline, clock=clock)
             matched = best_score < EXACT_SCORE_THRESHOLD
-            output_summary = (
-                f"best_score={floor_places(best_score, 2):.2f}"
-                if math.isfinite(best_score)
-                else "best_score=n/a"
-            )
+            output_summary = _score_text(best_score)
 
             if matched and best_src is not None:
                 # Validate this stub's own champion, not the shared ``best.c``:
@@ -737,7 +749,7 @@ def _run_one_stub_ga(
                         if not confirmed:
                             log.warning(
                                 "GA match for %s not confirmed by reloc validation "
-                                "(%s: %s) — not promoting",
+                                "(%s: %s); not promoting",
                                 stub.symbol,
                                 cmp_res.status,
                                 truncate_text(cmp_res.message, 120),
@@ -748,10 +760,7 @@ def _run_one_stub_ga(
         if matched and best_src is not None:
             if not confirmed:
                 matched = False
-                score_text = (
-                    f"{floor_places(best_score, 2):.2f}" if math.isfinite(best_score) else "n/a"
-                )
-                output_summary = f"best_score={score_text} (reloc-masked only, not confirmed)"
+                output_summary = f"{_score_text(best_score)}, addresses not confirmed"
             spliced_ok = False
             # Only splice a CONFIRMED champion: ``update_stub_to_matched``
             # promotes STATUS to RELOC, and an unconfirmed (reloc-masked-only)
@@ -809,7 +818,7 @@ def _run_one_stub_ga(
                             )
                 except (RuntimeError, OSError) as e:
                     console.print(
-                        f"  [yellow]warning:[/yellow] GA matched but failed to update source: {e}"
+                        f"  [yellow]warning:[/yellow] GA matched but failed to update source: {error_text(str(e))}"
                     )
                 # Keep status/todo in sync after releasing the metadata lock
                 # (verify-cache has its own cross-process lock).  Best-effort:
@@ -858,7 +867,7 @@ def _run_one_stub_ga(
                 now=now,
             )
             if ceiling:
-                output_summary += " [GA ceiling documented]"
+                output_summary += ", GA ceiling recorded"
     finally:
         ga.close()
 
@@ -935,15 +944,15 @@ _CEILING_TEXTS: dict[str, str] = {
     "register": (
         "register-only byte delta (effective match), not byte-reproducible "
         "from portable C (compiler register allocation); GA exhausted "
-        "{generations} generations at best score {score}; run `rebrew "
-        "prove` for PROVEN"
+        "{generations} generations at best score {score}; run 'rebrew "
+        "prove' for PROVEN"
     ),
     "encoding": (
         "encoding-only byte delta (same instructions, different opcode "
         "bytes), so byte identity needs the original compiler build's "
         "encodings, not a C change; GA exhausted {generations} generations at "
-        "best score {score}; try `rebrew match toolchains`, "
-        "or `rebrew prove` for PROVEN"
+        "best score {score}; try 'rebrew match toolchains', "
+        "or 'rebrew prove' for PROVEN"
     ),
 }
 
@@ -1123,24 +1132,29 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         return
     from rebrew.present import ratio_bar
 
-    console.print(f"[bold]GA run history[/bold] ({untrusted_ident(target or 'all targets')}):")
+    scope = untrusted_ident(target or "all targets")
+    if not total:
+        console.print(f"No GA runs recorded for {scope}.")
+        return
     console.print(
-        f"  Total runs: {total}   Matched: {matched} ({summary['matched_pct']:.1f}% of runs)"
+        f"[bold]{scope}[/bold]  {counted(total, 'GA run')}, {matched:,} matched "
+        f"({summary['matched_pct']:.1f}%)"
     )
-    if total:
-        console.print(ratio_bar(matched, total))
+    console.print(ratio_bar(matched, total, verified=True))
     if scored_count:
         avg_score = summary["avg_score"]
         best = summary["best_score"]
         assert isinstance(avg_score, float)
         assert isinstance(best, float)
         console.print(
-            f"  Score (0 = exact): avg {floor_places(avg_score, 2):.2f}, "
-            f"best {floor_places(best, 2):.2f}"
+            f"  Score (0 = exact): avg {floor_places(avg_score, 2):,.2f}, "
+            f"best {floor_places(best, 2):,.2f}"
         )
     for rec in records:
         mark = "[green]MATCH[/green]" if rec.get("matched") else "[dim]no match[/dim]"
-        score = f" score={rec['score']}" if rec.get("score") is not None else ""
+        score = (
+            f"  score {floor_places(rec['score'], 2):,.2f}" if rec.get("score") is not None else ""
+        )
         console.print(
             f"  {mark}  {_display_instant(rec.get('ts', ''))}  "
             f"{untrusted_ident(rec.get('symbol', '?'))}{score}"
@@ -1210,7 +1224,7 @@ def _filter_recently_run(
     kept = [s for s in stubs if s.va not in recent_vas]
     skipped = len(stubs) - len(kept)
     if skipped and not json_output:
-        console.print(f"[dim]Skipping {skipped} stub(s) run in the last {hours}h[/dim]")
+        console.print(f"[dim]Skipping {counted(skipped, 'stub')} run in the last {hours}h[/dim]")
     return kept
 
 
@@ -1304,23 +1318,32 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        console.print(f"\nFound [bold]{len(stubs)}[/] {mode_label} function(s) to process:\n")
+        table = TerminalTable(title=counted(len(stubs), f"{mode_label} function"))
+        table.add_column("#", style="dim", justify="right", no_wrap=True)
+        table.add_column("VA", no_wrap=True)
+        table.add_column("Symbol")
+        table.add_column("Size", justify="right", no_wrap=True)
+        table.add_column("Delta", justify="right", no_wrap=True)
+        table.add_column("CFLAGS")
+        table.add_column("Source", style="dim")
         for i, stub in enumerate(stubs, 1):
-            delta_str = f"  Δ{stub.delta}B" if stub.delta != NO_DELTA else ""
-            display = rel_display_path(stub.filepath, reversed_dir)
-            console.print(
-                f"  {i:3d}. [magenta]{untrusted_ident(display):45s}[/]  {stub.size:4d}B  "
-                f"[cyan]{stub.va}[/]  {untrusted_ident(stub.symbol):30s}  "
-                f"[dim]{untrusted_ident(stub.cflags)}{delta_str}[/]"
+            table.add_row(
+                str(i),
+                f"0x{int(stub.va, 16):08x}",
+                untrusted_ident(stub.symbol),
+                byte_size(stub.size),
+                byte_size(stub.delta) if stub.delta != NO_DELTA else "-",
+                untrusted_ident(stub.cflags) or "-",
+                untrusted_ident(rel_display_path(stub.filepath, reversed_dir)),
             )
-        console.print()
+        console.print(table)
 
     if dry_run:
         if json_output:
             items = [_stub_row(stub, cflags=stub.cflags) for stub in stubs]
             json_print({"mode": mode_label, "dry_run": True, "count": len(stubs), "items": items})
         else:
-            console.print("Dry run — exiting.")
+            console.print("\nDry run: nothing was compiled.")
         return 0, 0
 
     if not stubs:
@@ -1372,18 +1395,13 @@ def run_all(
     batch_catalog: list[dict[str, int]] = []
     batch_iat: list[frozenset[int]] = []
 
-    # Print the run header for every stub up front (deterministic order).
-    for i, stub in enumerate(stubs, 1):
-        display = rel_display_path(stub.filepath, reversed_dir)
-        if not json_output:
-            console.print(f"\n[bold]{'=' * 60}[/]")
+    # With --json the list above is not printed: name the stubs on stderr.
+    if json_output:
+        for i, stub in enumerate(stubs, 1):
+            display = rel_display_path(stub.filepath, reversed_dir)
             console.print(
-                f"\\[{i}/{len(stubs)}] [magenta]{untrusted_ident(display)}[/] ({stub.size}B) "
-                f"symbol={untrusted_ident(stub.symbol)}"
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
             )
-            console.print(f"[bold]{'=' * 60}[/]")
-        else:
-            console.print(f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({stub.size}B)")
 
     # Precompute cross-function seeding (read-only; main thread, so the
     # dim "Seeding from solved" lines stay deterministic).  Load the
@@ -1413,7 +1431,7 @@ def run_all(
             # Seeding is a batch-time enhancement, but a failed load silently
             # disables --seed-solved for the whole batch, so warn at
             # WARNING so the user knows the run was not seed-informed.
-            log.warning("Solution list load failed — cross-project seeding disabled", exc_info=True)
+            log.warning("Solution list load failed; cross-project seeding disabled", exc_info=True)
 
     stub_seeds: list[list[str]] = []
     stub_seed_cflags: list[str | None] = []
@@ -1446,7 +1464,7 @@ def run_all(
                         if not json_output:
                             console.print(
                                 f"  [dim]Seeding from solved:[/] {untrusted_ident(sol.symbol)} "
-                                f"({sol.size}B)"
+                                f"({byte_size(sol.size)})"
                             )
                     elif seed_cflags is None and sol.cflags:
                         # Cross-project: the source file lives in another
@@ -1457,7 +1475,7 @@ def run_all(
                             console.print(
                                 f"  [dim]Seeding cflags from solved:[/] "
                                 f"{untrusted_ident(sol.symbol)} "
-                                f"({sol.size}B, {untrusted_ident(sol.cflags)})"
+                                f"({byte_size(sol.size)}, {untrusted_ident(sol.cflags)})"
                             )
                     # The winning run's mutation operators transfer too: bias
                     # this GA toward what solved the lookalike.  First usable
@@ -1565,7 +1583,7 @@ def run_all(
                 # DEBUG), so the user can tell the result was not
                 # sweep-informed.
                 log.warning(
-                    "Flag sweep failed for %s — GA will run with stub cflags",
+                    "Flag sweep failed for %s; GA will run with stub cflags",
                     stub.symbol,
                     exc_info=True,
                 )
@@ -1608,7 +1626,7 @@ def run_all(
             log.warning("GA run failed for %s", stub.symbol, exc_info=True)
             console.print(
                 f"  [yellow]warning:[/yellow] GA run failed for {untrusted_ident(stub.symbol)}: "
-                f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
             )
             return stub, False, f"error: {exc.__class__.__name__}: {exc}", None, []
         # The stamp is taken here, where the run just finished.  A batch
@@ -1652,7 +1670,7 @@ def run_all(
                         console.print(
                             f"  [yellow]warning:[/yellow] GA run record failed for "
                             f"{untrusted_ident(stub.symbol)}: "
-                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                            f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                         )
             if stub_solutions:
                 try:
@@ -1663,8 +1681,8 @@ def run_all(
                     log.warning("Batch solution save failed", exc_info=True)
                     if not json_output:
                         console.print(
-                            f"  [yellow]warning:[/yellow] Batch solution save failed: "
-                            f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                            f"  [yellow]warning:[/yellow] batch solution save failed: "
+                            f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                         )
                 else:
                     solutions_out.extend(stub_solutions)
@@ -1733,7 +1751,7 @@ def run_all(
                     console.print(
                         f"  [yellow]warning:[/yellow] GA run record failed for "
                         f"{untrusted_ident(_outcome_stub.symbol)}: "
-                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                     )
     pending_solutions: list[SolutionEntry] = []
     for _outcome_stub, _matched, _summary, _record, stub_solutions in outcomes:
@@ -1745,11 +1763,13 @@ def run_all(
         if matched:
             matched_count += 1
             if not json_output:
-                console.print(f"  [bold green]MATCHED[/] ({matched_count} total matches)")
+                console.print(f"  [bold green]MATCHED[/]  {untrusted_ident(stub.symbol)}")
         else:
             failed_count += 1
             if not json_output:
-                console.print(f"  [red]No match.[/] {untrusted_ident(output_summary)}")
+                console.print(
+                    f"  No match  {untrusted_ident(stub.symbol)}: {untrusted_ident(output_summary)}"
+                )
 
         ga_results.append(result_entry)
 
@@ -1765,11 +1785,10 @@ def run_all(
             }
         )
     else:
-        console.print(f"\n[bold]{'=' * 60}[/]")
         console.print(
-            f"Results: [green]{matched_count} matched[/], [red]{failed_count} failed[/], {len(stubs)} total"
+            f"\n{matched_count:,} of {counted(len(stubs), 'function')} matched, "
+            f"{failed_count:,} without a match"
         )
-        console.print(f"[bold]{'=' * 60}[/]")
 
     # Flush any solutions whose incremental per-stub save failed, in stub
     # order: mirrors the batch flag-sweep path.
@@ -1785,8 +1804,8 @@ def run_all(
             log.warning("Batch solution save failed", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
-                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
+                    f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                 )
     return matched_count, failed_count
 
@@ -1842,7 +1861,7 @@ def _run_batch_flag_sweep(
     # one final retry.
     solved_entries: list[SolutionEntry] = []
     console.print(
-        f"\n[bold green]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers...[/bold green]"
+        f"[bold]{mode_label} flag sweep[/bold]: {counted(len(stubs), 'NEAR_MATCHING function')}, {counted(jobs, 'worker')}"
     )
     improved_count = 0
     exact_count = 0
@@ -1851,15 +1870,15 @@ def _run_batch_flag_sweep(
     for i, stub in enumerate(stubs, 1):
         display = rel_display_path(stub.filepath, reversed_dir)
         if not json_output:
-            console.print(f"\n[bold]{'=' * 60}[/]")
             console.print(
-                f"\\[{i}/{len(stubs)}] [magenta]{untrusted_ident(display)}[/] ({stub.size}B) "
-                f"symbol={untrusted_ident(stub.symbol)}"
+                f"\n\\[{i}/{len(stubs)}] [bold]{untrusted_ident(display)}[/bold]  "
+                f"{byte_size(stub.size)}  {untrusted_ident(stub.symbol)}"
             )
-            console.print(f"  Current flags: [dim]{untrusted_ident(stub.cflags)}[/]")
-            console.print(f"[bold]{'=' * 60}[/]")
+            console.print(f"  Current flags: {untrusted_ident(stub.cflags) or 'none'}")
         else:
-            console.print(f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({stub.size}B)")
+            console.print(
+                f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({byte_size(stub.size)})"
+            )
 
         # Bound the sweep itself. Nonpositive budgets are unbounded,
         # as in the single-function sweep and GA paths.
@@ -1976,10 +1995,10 @@ def _run_batch_flag_sweep(
                             f"  [yellow]sweep exact not confirmed:[/] "
                             f"{untrusted_ident(stub.symbol)} "
                             f"({untrusted_ident(cmp_res.status)}: "
-                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}) — not promoting"
+                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}); not promoting"
                         )
             except Exception as exc:  # validation is best-effort
-                log.warning("Match validation failed for %s — not promoting: %s", stub.symbol, exc)
+                log.warning("Match validation failed for %s; not promoting: %s", stub.symbol, exc)
         # The report's `exact` field is the sweep's score-based finding and is
         # NEVER downgraded: the console marks every row scoring below
         # EXACT_SCORE_THRESHOLD as EXACT, so the JSON must agree.  Promotion is the
@@ -2017,7 +2036,7 @@ def _run_batch_flag_sweep(
                     now=now() if now is not None else None,
                 )
             except (OSError, ValueError) as exc:
-                log.warning("STATUS write failed for %s — not promoting: %s", stub.symbol, exc)
+                log.warning("STATUS write failed for %s; not promoting: %s", stub.symbol, exc)
                 recorded = False
             if not recorded:
                 # The promotion policy refused (parked SKIP):
@@ -2027,7 +2046,7 @@ def _run_batch_flag_sweep(
                 # not land.
                 result_entry["promoted"] = False
                 log.warning(
-                    "promotion policy refused %s for %s — the function is parked",
+                    "promotion policy refused %s for %s; the function is parked",
                     verdict,
                     stub.symbol,
                 )
@@ -2051,8 +2070,8 @@ def _run_batch_flag_sweep(
                 log.warning("Batch solution save failed (metadata-only)", exc_info=True)
                 if not json_output:
                     console.print(
-                        f"  [yellow]warning:[/yellow] Batch solution save failed: "
-                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                        f"  [yellow]warning:[/yellow] batch solution save failed: "
+                        f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                     )
                 solved_entries.append(entry)
 
@@ -2065,21 +2084,21 @@ def _run_batch_flag_sweep(
             else:
                 top_n = min(5, len(all_results))
                 for score, flags_str in all_results[:top_n]:
-                    marker = " ← [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
+                    marker = "  [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
                     console.print(
-                        f"  {floor_places(score, 2):8.2f}: [dim]{untrusted_ident(flags_str)}[/]{marker}"
+                        f"  {floor_places(score, 2):10,.2f}: [dim]{untrusted_ident(flags_str) or '(none)'}[/]{marker}"
                     )
                 if is_exact:
                     console.print(
-                        f"  [bold green]EXACT MATCH[/] with flags: {untrusted_ident(best_flags)}"
+                        f"  [bold green]EXACT[/] with flags: {untrusted_ident(best_flags)}"
                     )
                     if cflags_updated:
-                        console.print(f"  [bold]Updated CFLAGS → {untrusted_ident(best_flags)}[/]")
+                        console.print(f"  [bold]Updated CFLAGS: {untrusted_ident(best_flags)}[/]")
                     elif confirmed:
-                        console.print("  [dim](flags unchanged — already exact)[/dim]")
+                        console.print("  [dim](flags unchanged: already exact)[/dim]")
                     else:
                         console.print(
-                            "  [dim](not promoted — unconfirmed or --fix-cflags not set)[/dim]"
+                            "  [dim](not promoted: unconfirmed or --fix-cflags not set)[/dim]"
                         )
 
         sweep_results.append(result_entry)
@@ -2094,8 +2113,8 @@ def _run_batch_flag_sweep(
             log.warning("Batch solution save failed (metadata-only)", exc_info=True)
             if not json_output:
                 console.print(
-                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
-                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    f"  [yellow]warning:[/yellow] batch solution save failed: "
+                    f"{exc.__class__.__name__}: {error_text(untrusted_ident(exc))}"
                 )
 
     if json_output:
@@ -2110,11 +2129,9 @@ def _run_batch_flag_sweep(
             }
         )
     else:
-        console.print(f"\n[bold]{'=' * 60}[/]")
         console.print(
-            f"Flag sweep results: [green]{exact_count} exact[/], "
-            f"{improved_count} compilable, {len(stubs)} total (tier={tier})"
+            f"\n{exact_count:,} of {counted(len(stubs), 'function')} exact, "
+            f"{improved_count:,} compiled, tier {tier}"
         )
-        console.print(f"[bold]{'=' * 60}[/]")
 
     return exact_count, len(stubs) - exact_count

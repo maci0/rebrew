@@ -150,9 +150,9 @@ def test_text_report_names_each_line_and_the_totals(
     root = _project(tmp_path)
     result = _batch(root, monkeypatch, "srv_Tick srv_Step\nno_such_function whatever\n")
     assert result.exit_code == 1, result.output
-    assert "line 1: renamed srv_Tick → srv_Step (1 files)" in result.output
+    assert "line 1: srv_Tick → srv_Step (1 file)" in result.output
     assert "line 2: refused" in result.output
-    assert "1 renamed, 1 refused" in result.output
+    assert "Renamed 1 name from renames.txt, 1 refused" in result.output
 
 
 def test_an_empty_plan_renames_nothing_and_succeeds(

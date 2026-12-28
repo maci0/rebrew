@@ -123,11 +123,11 @@ def _console(monkeypatch: pytest.MonkeyPatch, module: object) -> StringIO:
     return buf
 
 
-def _bar_line(text: str) -> str:
+def _bar_line(text: str, width: int = BAR_WIDTH) -> str:
     for line in text.splitlines():
         blocks = "".join(ch for ch in line if ch in "█░")
-        if len(blocks) >= BAR_WIDTH and set(blocks) <= {"█", "░"}:
-            return blocks[:BAR_WIDTH]
+        if len(blocks) >= width and set(blocks) <= {"█", "░"}:
+            return blocks[:width]
     raise AssertionError("no bar line in:\n" + text)
 
 
@@ -213,18 +213,23 @@ def test_bar_rejects_invalid_width_without_crashing() -> None:
 
 
 def test_ratio_bar_spans_match_filled_cells() -> None:
-    bar = ratio_bar(1, 2)
+    bar = ratio_bar(1, 2, verified=True)
     assert str(bar) == bar_plain(1, 2)
     assert [(s.start, s.end, s.style) for s in bar.spans] == [(0, 20, "green"), (20, 40, "dim")]
 
 
 def test_ratio_bar_full_and_empty() -> None:
-    full = ratio_bar(10, 10)
+    full = ratio_bar(10, 10, verified=True)
     assert str(full) == "█" * BAR_WIDTH
     assert [(s.start, s.end, s.style) for s in full.spans] == [(0, BAR_WIDTH, "green")]
     empty = ratio_bar(0, 10)
     assert str(empty) == "░" * BAR_WIDTH
     assert [(s.start, s.end, s.style) for s in empty.spans] == [(0, BAR_WIDTH, "dim")]
+
+
+def test_ratio_bar_is_green_only_for_verified_bytes() -> None:
+    """Green means byte-identical, so a share of anything else keeps the text color."""
+    assert "green" not in {span.style for span in ratio_bar(1, 2).spans}
 
 
 def test_count_column_is_fixed_width_right_aligned() -> None:
@@ -255,9 +260,9 @@ def test_status_explains_unverified_data(monkeypatch: pytest.MonkeyPatch) -> Non
         )
     )
     output = buf.getvalue()
-    assert "no verified bytes recorded" in output
-    assert "Function matches do not verify data bytes" in output
-    assert "0.0% of .data+.rdata verified" in output
+    assert "No data bytes are verified yet" in output
+    assert "A matching function says nothing about data" in output
+    assert "0.0% of .data and .rdata verified" in output
 
 
 def test_partial_bar_is_mixed() -> None:
@@ -293,7 +298,7 @@ def test_status_bars_are_labeled(monkeypatch: pytest.MonkeyPatch) -> None:
     out = buf.getvalue()
     assert "/home/" not in out.split("╮", 1)[0]
     assert "50.0% of virtual .text" in out
-    assert "25.0% of .data+.rdata verified (stored verdicts)" in out
+    assert "25.0% of .data and .rdata verified" in out
     text_bar = _bar_line(out)
     assert "█" in text_bar and "░" in text_bar
 
@@ -340,10 +345,10 @@ def test_data_summary_bar_matches_section(monkeypatch: pytest.MonkeyPatch) -> No
     # floor_pct: 4 of 256 bytes is 1.5625%; progress never rounds up, so
     # the table and bar line both report 1.5%.
     assert "1.5%" in out
-    assert "Annotated %" in out
+    assert "Of the section" in out
     assert "% Coverage" not in out
     assert ".data" in out
-    bar = _bar_line(out)
+    bar = _bar_line(out, 20)
     assert "█" in bar and "░" in bar
 
 
@@ -365,7 +370,7 @@ def test_data_summary_full_section_bar_is_solid() -> None:
         }
     )
     render_summary(console, scan, {".data": {"va": 0x1000, "size": 4}})
-    bar = _bar_line(buf.getvalue())
+    bar = _bar_line(buf.getvalue(), 20)
     assert "░" not in bar
     assert "█" in bar
     assert "100.0%" in buf.getvalue()
@@ -378,14 +383,14 @@ def test_todo_headline_bar(monkeypatch: pytest.MonkeyPatch) -> None:
     buf = _console(monkeypatch, todo_mod)
     render_matched_headline(1, 2)
     out = buf.getvalue()
-    assert "1/2 functions  (50.0%)" in out
+    assert "1 of 2 functions (50.0%)" in out
     assert "byte-matched" not in out
     bar = _bar_line(out)
     assert "█" in bar and "░" in bar
     assert "/home/" not in out
 
 
-def test_verify_summary_bar_and_short_title(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_verify_summary_counts_every_status(monkeypatch: pytest.MonkeyPatch) -> None:
     import rebrew.verify.cli as verify_mod
     from rebrew.verify.cli import render_verify_summary
 
@@ -424,11 +429,10 @@ def test_verify_summary_bar_and_short_title(monkeypatch: pytest.MonkeyPatch) -> 
         ]
     )
     out = buf.getvalue()
-    assert "Verification Summary" in out
+    assert "Verification summary" in out
     assert "/home/" not in out
     assert "40.0%" in out
-    assert "█" in out and "░" in out
-    breakdown = out.split("STATUS Breakdown", 1)[1]
+    breakdown = out.rsplit("Functions", 1)[1]
     assert "PROVEN" not in breakdown
     for status, count in {
         "EXACT": 1,
@@ -440,7 +444,7 @@ def test_verify_summary_bar_and_short_title(monkeypatch: pytest.MonkeyPatch) -> 
         "INTERNAL_ERROR": 2,
     }.items():
         row = next(line for line in breakdown.splitlines() if status in line)
-        assert row.split("│")[2].strip() == str(count)
+        assert row.split()[-1] == str(count)
 
 
 def test_batch_summary_uses_the_shared_bar(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,6 +464,65 @@ def test_batch_summary_uses_the_shared_bar(monkeypatch: pytest.MonkeyPatch) -> N
     solid = _bar_line(buf2.getvalue())
     assert "░" not in solid
     assert solid.count("█") == BAR_WIDTH
+
+
+def test_bars_and_sizes_stay_whole_on_40_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bar of 40 cells below an indented row ended in a second line of two cells."""
+    import rebrew.status.render as status_render
+    import rebrew.verify.test as test_mod
+    from rebrew.status import StatusReport
+
+    batch = StringIO()
+    monkeypatch.setattr(test_mod, "console", Console(file=batch, width=40, height=50))
+    test_mod.print_batch_status_rows({"EXACT": 1, "STUB": 3}, 4)
+    bars = [line for line in batch.getvalue().splitlines() if "░" in line]
+    assert [len(line.strip()) for line in bars] == [38, 38]
+
+    status = StringIO()
+    narrow = Console(file=status, width=40, height=50)
+    monkeypatch.setattr(status_render, "console", narrow)
+    report = StatusReport(
+        target="game",
+        data_total_bytes=68,
+        data_bytes={"drift": 0, "unchecked": 0, "untracked": 68},
+    )
+    for part in status_render.data_block(report):
+        narrow.print(part)
+    lines = status.getvalue().splitlines()
+    assert "0.0% of .data and .rdata verified" in lines
+    assert "0 B / 68 B" in lines
+    assert "untracked 68 B" in lines
+
+
+def test_failures_stand_in_the_order_of_the_legends(monkeypatch: pytest.MonkeyPatch) -> None:
+    import rebrew.todo.render as todo_mod
+    import rebrew.verify.test as test_mod
+
+    counts = {"COMPILE_ERROR": 1, "ODD": 1, "SIZE_MISMATCH": 3, "EXACT": 5}
+    batch = _console(monkeypatch, test_mod)
+    test_mod.print_batch_status_rows(counts, 10)
+    stats = StringIO()
+    todo_mod.render_stats_header(
+        counts,
+        covered=10,
+        total_funcs=10,
+        exact=5,
+        reloc=0,
+        proven=0,
+        matching=0,
+        stub=0,
+        documented=0,
+        out_console=Console(file=stats, width=100),
+    )
+    assert "\n10 of 10 functions have source.\n" in stats.getvalue()
+    for text in (batch.getvalue(), stats.getvalue()):
+        shown = [line.split()[0] for line in text.splitlines() if line.strip()]
+        assert [name for name in shown if name in counts] == [
+            "EXACT",
+            "SIZE_MISMATCH",
+            "COMPILE_ERROR",
+            "ODD",
+        ]
 
 
 def test_doctor_title_is_the_target_name(monkeypatch: pytest.MonkeyPatch) -> None:

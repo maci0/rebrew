@@ -583,7 +583,7 @@ class TestPullDataCountsDroppedSymbols:
 
         out = capsys.readouterr().err
         assert "unparseable address" in out, out
-        assert "all 1 symbol(s) failed to pull" in out, out
+        assert "1 symbol failed to pull and none succeeded" in out, out
 
 
 #: Ghidra type names and whether the generated header may declare them.

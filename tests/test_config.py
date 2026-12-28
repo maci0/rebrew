@@ -1067,7 +1067,7 @@ binary = "test.exe"
 endpoint = "not-a-url"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.raises(ValueError, match=r"llm\.endpoint must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=r"llm\.endpoint must be an http or https URL"):
             load_config(root)
 
     def test_recompile_url_invalid_raises(self, tmp_path: Path) -> None:
@@ -1082,7 +1082,9 @@ binary = "test.exe"
 recompile_url = "ftp://example.com"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.raises(ValueError, match=r"compiler\.recompile_url must be an http\(s\) URL"):
+        with pytest.raises(
+            ValueError, match=r"compiler\.recompile_url must be an http or https URL"
+        ):
             load_config(root)
 
     @pytest.mark.parametrize("section, key", [("compiler", "recompile_url"), ("llm", "endpoint")])
@@ -1106,7 +1108,7 @@ recompile_url = "ftp://example.com"
             '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n'
             f'[{section}]\n{key} = "{url}"\n',
         )
-        with pytest.raises(ValueError, match=rf"{section}\.{key} must be an http\(s\) URL"):
+        with pytest.raises(ValueError, match=rf"{section}\.{key} must be an http or https URL"):
             load_config(root)
 
     @pytest.mark.parametrize(
@@ -2683,7 +2685,7 @@ profile = "msvc-6.0"
             (
                 "REBREW_RECOMPILE_URL",
                 "ftp://invalid",
-                r"REBREW_RECOMPILE_URL must be an http\(s\) URL",
+                r"REBREW_RECOMPILE_URL must be an http or https URL",
             ),
             ("REBREW_LLM_MAX_REQUESTS", "-5", r"REBREW_LLM_MAX_REQUESTS='-5' must be >= 0"),
             ("REBREW_LLM_MAX_TOKENS", "-5", r"REBREW_LLM_MAX_TOKENS='-5' must be >= 0"),
@@ -2930,7 +2932,11 @@ profile = "msvc-6.0"
     @pytest.mark.parametrize(
         ("field", "value", "message"),
         [
-            ("recompile_url", "ftp://invalid", r"compiler\.recompile_url must be an http\(s\) URL"),
+            (
+                "recompile_url",
+                "ftp://invalid",
+                r"compiler\.recompile_url must be an http or https URL",
+            ),
             ("binary_format", "invalid_format", r"unknown format 'invalid_format'"),
             ("ghidra_backend", "invalid_backend", r"unknown ghidra_backend 'invalid_backend'"),
             (
@@ -3297,7 +3303,7 @@ class TestEnvKnobValidators:
         assert check_env_toolchain_pin("") is None
         assert check_env_toolchain_pin("  ") is None
         check_env_toolchain_pin("msvc-6.0")
-        with pytest.raises(ConfigError, match="not a known toolchain"):
+        with pytest.raises(ConfigError, match="unknown toolchain"):
             check_env_toolchain_pin("msvc-6.0-oops")
         assert env_knob_errors({"REBREW_TOOLCHAIN": "  "}) == {}
         assert "REBREW_TOOLCHAIN" in env_knob_errors({"REBREW_TOOLCHAIN": "msvc-6.0-oops"})
@@ -3318,7 +3324,7 @@ class TestEnvKnobValidators:
         assert "is not a boolean" in errors[LLM_PROJECT_ENDPOINT_TRUST_ENV]
 
     def test_decompme_api_knob_is_reported(self) -> None:
-        """`REBREW_DECOMPME_API` is an http(s) URL, checked before an upload.
+        """`REBREW_DECOMPME_API` is an http or https URL, checked before an upload.
 
         The answering server issues the scratch claim token, so a host typo
         must be named, not surface as a POST connection error. Blank means
@@ -3330,7 +3336,7 @@ class TestEnvKnobValidators:
         assert env_knob_errors({DECOMPME_API_ENV: "https://dmp.example.test"}) == {}
         errors = env_knob_errors({DECOMPME_API_ENV: "decomp,me"})
         assert DECOMPME_API_ENV in errors
-        assert "http(s) URL" in errors[DECOMPME_API_ENV]
+        assert "http or https URL" in errors[DECOMPME_API_ENV]
 
     def test_allow_private_download_knob_is_reported(self) -> None:
         """The private-download opt-in is a strict boolean, reported before use."""
@@ -3351,7 +3357,7 @@ class TestEnvKnobValidators:
         assert env_knob_errors({OTLP_ENDPOINT_ENV: "https://collector:4318"}) == {}
         errors = env_knob_errors({OTLP_ENDPOINT_ENV: "ftp://collector"})
         assert OTLP_ENDPOINT_ENV in errors
-        assert "http(s) URL" in errors[OTLP_ENDPOINT_ENV]
+        assert "http or https URL" in errors[OTLP_ENDPOINT_ENV]
 
     def test_kuna_specs_knob_is_reported(self, tmp_path: Path) -> None:
         """`KUNA_SPECS` is checked like every other directory knob.

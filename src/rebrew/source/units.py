@@ -38,7 +38,7 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import counted, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -331,16 +331,19 @@ def main(
         return
     print_truncated_if(truncated, len(paged), total, offset_val, limit_val)
     for path in paged:
-        console.print(f"{path['path']}  string 0x{path['string_va']:x}", markup=False)
+        console.print(f"{path['path']}  string 0x{path['string_va']:08x}", markup=False)
         for ref in path["references"]:
             console.print(
-                f"  function 0x{ref['function_va']:x}, instruction 0x{ref['instruction_va']:x}: "
+                f"  function 0x{ref['function_va']:08x}, "
+                f"instruction 0x{ref['instruction_va']:08x}: "
                 f"{ref['instruction']}",
                 markup=False,
             )
     console.print(
-        f"{len(result['conflicts'])} path conflict(s); {len(result['refused'])} unbounded function(s); "
-        f"{len(result['unattributed_references'])} reference(s) without a confirmed function owner"
+        f"{counted(len(result['paths']), 'source path')} found, "
+        f"{counted(len(result['conflicts']), 'conflict')}, "
+        f"{counted(len(result['refused']), 'function')} of unknown extent, "
+        f"{counted(len(result['unattributed_references']), 'reference')} outside a known function"
     )
 
 

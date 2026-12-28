@@ -61,6 +61,7 @@ lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     atomic_write_text,
+    counted,
     csv_safe_cell,
     parse_int_literal,
     try_parse_int,
@@ -569,10 +570,10 @@ def main(
         )
         return
     console.print(
-        f"[green]Wrote {len(rows)} symbol(s) to {output}[/green]"
+        f"Wrote {counted(len(rows), 'symbol')} to {output}"
         + (f" ({skipped} unnamed skipped)" if skipped else "")
         + (f" ({skipped_va} below-VA-floor skipped)" if skipped_va else "")
-        + (f" ({len(collisions)} PE collision(s) dropped)" if collisions else "")
+        + (f" ({counted(len(collisions), 'PE collision')} dropped)" if collisions else "")
     )
 
 

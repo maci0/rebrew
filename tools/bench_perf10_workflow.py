@@ -121,7 +121,7 @@ EXPECTED: dict[str, Any] = {
             "naked-reconstruction": 73,
             "run-prover": 1019,
         },
-        "digest": "6eae8e0c0a9dce8c4eda5a9e7264d65ab10fa923abb83f8cf26469daa5f78ffb",
+        "digest": "2d17e81003adca5c8ad5d6c33c8a1934edde8221b882bb02531572fbf6c9db8a",
     },
     "data_inventory": {
         "sections": 4,

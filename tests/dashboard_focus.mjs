@@ -72,8 +72,8 @@ const row = (i) => [`0x${i.toString(16)}`, `f${i}`, "", 1, "EXACT", "", ""];
 const page = (n) => Array.from({ length: n }, (_, i) => row(i));
 const summary = {
 	function_stats: {
-		total: 125,
-		by_status: { EXACT: 125 },
+		total: 127,
+		by_status: { EXACT: 127 },
 		by_module_counts: {},
 	},
 };
@@ -84,14 +84,14 @@ globalThis.fetch = async (path) => {
 		payload = {
 			targets: ["a"],
 			summary,
-			functions: { functions: page(100), count: 100, total: 125 },
+			functions: { functions: page(100), count: 100, total: 127 },
 		};
 	} else if (path.startsWith("/api/functions")) {
 		await new Promise((resolve) => {
 			releaseMore = resolve;
 		});
-		// One PAGE_STEP (25) finishes the 125-row list from the first 100.
-		payload = { functions: page(25), count: 25, total: 125 };
+		assert.equal(new URLSearchParams(path.split("?")[1]).get("limit"), "27");
+		payload = { functions: page(27), count: 27, total: 127 };
 	}
 	return { ok: true, json: async () => payload };
 };
@@ -108,8 +108,8 @@ assert.equal(
 );
 assert.equal(
 	el("show-more").textContent,
-	"Show 25 more functions",
-	"the label counts the rows the click adds, not the running total",
+	"Show 27 more functions",
+	"a rest of less than two steps comes in one click, and the label counts it",
 );
 el("show-more").focus();
 const click = el("show-more").onclick();

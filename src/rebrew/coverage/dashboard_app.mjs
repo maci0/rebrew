@@ -28,10 +28,18 @@ let pendingStatus = "";
 let pendingModule = "";
 // Hash ``module=`` (present, empty) restores the blank-module filter.
 let pendingModuleBlank = false;
+// A target with one module gets no Module filter and no Module column.
+let moduleCount = 0;
 // Hash writes start once init has restored state, so a reload keeps it.
 let hashReady = false;
 let lastNav = "";
 const VIEWS = ["functions", "sections", "globals", "history"];
+// From status_style.py.
+const CELL_SHAPES = __CELL_SHAPES__;
+// Heading and count line of each view: a visited view keeps its own.
+const heads = {};
+const hints = {};
+let summaryShown = false;
 // Show-more used to request 500, then 250, then 100, then 50 rows; at 390 px
 // with 4× CPU throttling the larger steps still recorded a long task on every
 // sample (docs/PERFORMANCE.md). 25 matches one cold APPEND_CHUNK so each click
@@ -40,7 +48,7 @@ const VIEWS = ["functions", "sections", "globals", "history"];
 // stays at PAGE_LIMIT (100) so a status/module/search change still fills the
 // scrollport in one round trip.
 const loadErrors = { summary: "", functions: "", view: "" };
-const busyCounts = new Map();
+const busy = {};
 // Chunk-shared state: bare names in /views.js resolve on the global object.
 // The lazy views chunk owns lz.globalsSearchTimer/historySearchTimer/viewController
 // (it is their only reassigner); the core reads them through this holder.
@@ -48,6 +56,8 @@ const busyCounts = new Map();
 // would trip useNamingConvention, so they are assigned as properties next.
 const PAGE_LIMIT = 100;
 const PAGE_STEP = 25;
+/** Rows of a view's next Show-more click: the whole rest when it is less than two steps. */
+const moreStep = {};
 const PAGE_MAX = 5000;
 Object.assign(globalThis, {
   $: (id) => document.getElementById(id),
@@ -65,7 +75,7 @@ Object.assign(globalThis, {
   statusReferenceByStatus: null,
 });
 globalThis.PAGE_LIMIT = PAGE_LIMIT;
-globalThis.PAGE_STEP = PAGE_STEP;
+globalThis.moreStep = moreStep;
 globalThis.PAGE_MAX = PAGE_MAX;
 async function get(path, signal) {
   let r;
@@ -88,15 +98,14 @@ async function get(path, signal) {
 }
 async function whileBusy(id, operation) {
   const element = $(id);
-  const count = (busyCounts.get(id) || 0) + 1;
-  busyCounts.set(id, count);
+  const turn = {};
+  busy[id] = turn;
   element.setAttribute("aria-busy", "true");
   try {
     return await operation();
   } finally {
-    const remaining = (busyCounts.get(id) || 1) - 1;
-    busyCounts.set(id, remaining);
-    if (remaining === 0) element.setAttribute("aria-busy", "false");
+    // A later load of the same region is still running and clears the mark itself.
+    if (busy[id] === turn) element.setAttribute("aria-busy", "false");
   }
 }
 // One table, not one per matched character: esc() runs per cell per row.
@@ -104,6 +113,44 @@ const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&
 const ESCAPE_RE = /[&<>"']/g;
 function esc(s) {
   return String(s).replace(ESCAPE_RE, (c) => ESCAPES[c]);
+}
+/** *value* with thousands separators; anything but a number stays as it is. */
+function num(value) {
+  return typeof value === "number" ? value.toLocaleString("en-US") : esc(value ?? "");
+}
+/**
+ * Run *operation* with the button disabled and its label naming the wait. A landed load
+ * relabels the button itself, so the old label returns only where the busy one still stands.
+ */
+async function busyButton(id, operation, focusIds, wait) {
+  const btn = $(id);
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = wait;
+  try {
+    await operation();
+  } finally {
+    btn.disabled = false;
+    if (btn.textContent === wait) btn.textContent = label;
+  }
+  restoreFocus(focusIds);
+}
+function viewTitle(view) {
+  return view[0].toUpperCase() + view.slice(1);
+}
+function clearSearchTimers() {
+  clearTimeout(searchTimer);
+  clearTimeout(lz.globalsSearchTimer);
+  clearTimeout(lz.historySearchTimer);
+}
+/** Drop the Functions filters and the page they led to; the caller loads. */
+function clearFunctionFilters() {
+  $("status").value = "";
+  selectAnyModule();
+  pendingStatus = "";
+  $("q").value = "";
+  clearTimeout(searchTimer);
+  resetPaging();
 }
 function announceEmpty(el) {
   // An empty result replaces the table, so a reader still needs the spoken
@@ -113,73 +160,40 @@ function announceEmpty(el) {
   // mutated while display:none is outside the accessibility tree and its
   // update can be dropped, while the same write after the reveal speaks.
   // No focusable control lives inside the live region: the Clear/Reload
-  // action is its sibling, so the announcement stays plain text and the
-  // control is reached by tabbing on from the sentences that name it.
-  // Already visible means this reveal already spoke; a later textContent
-  // change announces on its own.
+  // action is its sibling, reached by tabbing on from the sentences that name
+  // it. The sentence names commands in <code>, so its markup is written back.
+  // Already visible means this reveal already spoke; a later change
+  // announces on its own.
   if (!el.hidden) return;
   el.hidden = false;
   const live = (el.querySelector && el.querySelector('[role="status"]')) || el;
   // biome-ignore lint/correctness/noSelfAssign: Reannounce the now-visible status.
-  if (live.textContent) live.textContent = live.textContent;
+  if (live.innerHTML) live.innerHTML = live.innerHTML;
 }
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
   const action = $("empty-fn-action");
   if (filtersActive("functions")) {
-    const m = moduleFilterState();
-    const onlyQuery = !$("status").value && !m.blank && !m.value && !!$("q").value.trim();
-    if (onlyQuery) {
-      el.textContent = "No functions match this search.";
-      action.innerHTML = "<button id='empty-clear-fn' class='link-button'>Clear filters</button> or try another query.";
-    } else {
-      el.textContent = "No functions match these filters.";
-      action.innerHTML = "<button id='empty-clear-fn' class='link-button'>Clear filters</button>, or broaden Status and Module.";
-    }
-    bindEmptyClear("empty-clear-fn", "q");
+    // Clear filters stands in the filter row above.
+    el.textContent = "No functions match these filters.";
+    action.innerHTML = "";
   } else {
-    el.textContent = "No functions recorded for this target yet. Register source files with rebrew source register, run rebrew test or rebrew verify to record verdicts, then";
+    el.innerHTML = "No functions recorded for this target yet. Register sources with <code>rebrew source register</code>, run <code>rebrew verify</code>, then";
     action.innerHTML = "<button id='empty-r-fn' class='link-button' aria-label='Reload and show functions for this target'>Reload</button>.";
   }
 }
-function bindEmptyClear(btnId, inputId) {
-  const btn = $(btnId);
-  if (btn) btn.onclick = () => { $(inputId).focus(); $("clear-filters").click(); };
-}
+/** The error of what is on screen, with its Retry; the summary's comes first. */
 function syncError() {
-  const message = loadErrors.summary
-    || (currentView === "functions" ? loadErrors.functions : "")
-    || (currentView !== "functions" ? loadErrors.view : "");
-  const box = $("dashboard-error");
-  // A new alert scrolls into view: it renders above the tables, off screen.
+  const message = loadErrors.summary || loadErrors[currentView === "functions" ? "functions" : "view"];
+  const box = $("error");
+  const text = $("dashboard-error");
+  box.hidden = !message;
   // role=alert announces every textContent write, and this runs on every view
   // switch, so an unchanged message must not be rewritten (WCAG 4.1.3).
-  if (message && message !== box.textContent) {
-    box.textContent = message;
-    box.hidden = false;
-    box.scrollIntoView?.({ block: "nearest", behavior: "auto" });
-  } else if (message) {
-    box.hidden = false;
-  } else {
-    box.textContent = "";
-    box.hidden = true;
-  }
-  // Reload re-reads every input, so it is the way out of any load failure.
-  // A failed bootstrap is the exception however it was reached: on the cold
-  // flight targets is still empty, but a Reload pressed after a successful
-  // boot keeps the loaded targets while its bootstrap fails, and the summary
-  // error then names its own "Reload dashboard" button. Keying the exception
-  // on targets alone showed that same action twice beside it (and focus
-  // could land on either).
-  const bootFailed = !!loadErrors.summary && !loadErrors.functions && !loadErrors.view
-    && $("retry-summary").textContent === "Reload dashboard";
-  if ((loadErrors.summary || loadErrors.functions || loadErrors.view) && !bootFailed) $("reload").hidden = false;
-  $("retry-summary").hidden = !loadErrors.summary;
-  $("retry-functions").hidden = !(loadErrors.functions && currentView === "functions");
-  const showViewRetry = !!(loadErrors.view && currentView !== "functions");
-  $("retry-view").hidden = !showViewRetry;
-  // The one view whose load reports through its own button never shows this.
-  $("retry-view").textContent = "Retry" + (currentView === "functions" ? "" : " " + currentView);
+  if (message === text.textContent) return;
+  text.textContent = message;
+  // The box stands above the tables, which can be off screen.
+  if (message) box.scrollIntoView?.({ block: "nearest", behavior: "auto" });
 }
 // Hiding or disabling the focused control drops focus to <body> (WCAG 2.4.3),
 // so move it to the first usable id.  No-op when focus is held.
@@ -223,16 +237,13 @@ function filtersActive(view = currentView) {
   return !!($("status").value || moduleState.blank || moduleState.value || $("q").value.trim());
 }
 function updateFilterActions() {
-  // Mounted even when hidden, so enabling Clear never moves the tabs.
-  const canFilter = currentView === "functions" || currentView === "globals" || currentView === "history";
-  $("filter-actions").hidden = !canFilter;
   $("clear-filters").disabled = !filtersActive();
   $("clear-filters").textContent = currentView === "functions" ? "Clear filters" : "Clear search";
-  // With a target per tab, the title is the only orientation cue.
   const t = $("target").value;
   if (t) {
-    document.title = t + " - " + currentView[0].toUpperCase() + currentView.slice(1)
-      + " - Rebrew coverage";
+    $("name").textContent = t;
+    $("sub").textContent = "Rebrew coverage";
+    document.title = t + " - " + viewTitle(currentView) + " - Rebrew coverage";
   }
   writeHash();
 }
@@ -245,9 +256,7 @@ function writeHash() {
   if (status) params.set("status", status);
   if (moduleState.blank || pendingModuleBlank) params.set("module", "");
   else if (moduleState.value || pendingModule) params.set("module", moduleState.value || pendingModule);
-  if ($("q").value.trim()) params.set("q", $("q").value.trim());
-  if ($("gq").value.trim()) params.set("gq", $("gq").value.trim());
-  if ($("hq").value.trim()) params.set("hq", $("hq").value.trim());
+  for (const key of ["q", "gq", "hq"]) if ($(key).value.trim()) params.set(key, $(key).value.trim());
   // A view or target change is a place Back can return to, so it gets its
   // own entry; filter edits replace it, or typing floods the history.
   const url = "#" + params;
@@ -258,14 +267,6 @@ function writeHash() {
   }
 }
 function syncViewChrome() {
-  const isFunctions = currentView === "functions";
-  const isGlobals = currentView === "globals";
-  const isHistory = currentView === "history";
-  $("filter-status").hidden = !isFunctions;
-  $("filter-module").hidden = !isFunctions;
-  $("filter-q").hidden = !isFunctions;
-  $("filter-gq").hidden = !isGlobals;
-  $("filter-hq").hidden = !isHistory;
   VIEWS.forEach(name => {
     $("view-" + name).hidden = name !== currentView;
   });
@@ -276,11 +277,40 @@ function syncViewChrome() {
     btn.tabIndex = on ? 0 : -1;
   });
   updateFilterActions();
-  syncCardActive();
+  paintHead();
   syncError();
 }
+/** The heading, its note and the count line of the current view; the map goes with Functions. */
+function paintHead() {
+  const isFunctions = currentView === "functions";
+  // Sections has no filter, and an empty list nothing to filter: the row is then there for the target alone.
+  const bare = !filtersActive() && (currentView === "sections" || heads[currentView] === "");
+  $("controls").hidden = bare && targets.length < 2;
+  $("filter-status").hidden = $("filter-q").hidden = bare || !isFunctions;
+  $("filter-module").hidden = bare || !isFunctions || moduleCount < 2;
+  $("filter-gq").hidden = bare || currentView !== "globals";
+  $("filter-hq").hidden = bare || currentView !== "history";
+  $("heading").hidden = false;
+  $("heading").textContent = heads[currentView] || viewTitle(currentView);
+  $("summary").hidden = !(isFunctions && summaryShown);
+  let note = "";
+  if (isFunctions && heads.functions) note = "1 cell per function, by status";
+  else if (currentView === "sections" && heads.sections) note = "1 cell per function, global or block of other bytes";
+  $("note").textContent = note;
+  $("results-hint").textContent = hints[currentView] || "";
+  $("results-hint").hidden = !hints[currentView];
+}
+function setHint(view, text) {
+  hints[view] = text;
+  paintHead();
+}
+/** Without rows on screen the heading and the hint count nothing. */
+function dropCounts(view) {
+  heads[view] = null;
+  setHint(view, "");
+}
 function syncCardActive() {
-  const current = currentView === "functions" ? $("status").value : "";
+  const current = $("status").value;
   document.querySelectorAll("#cards button[data-status]").forEach(btn => {
     const on = btn.getAttribute("data-status") === current;
     btn.classList.toggle("active", on);
@@ -298,8 +328,9 @@ function syncCardActive() {
 function setStatusOptions(byStatus) {
   const select = $("status");
   const previous = select.value || pendingStatus;
-  const names = Object.keys(byStatus || {}).sort();
-  select.innerHTML = "<option value=''>any</option>"
+  // The server lists the statuses in canonical order.
+  const names = Object.keys(byStatus);
+  select.innerHTML = "<option value=''>Any</option>"
     + names.map(s => "<option value='" + esc(s) + "'>" + esc(s) + "</option>").join("");
   if (previous && names.includes(previous)) select.value = previous;
   else select.value = "";
@@ -310,7 +341,7 @@ function setModuleOptions(byModule) {
   const wasBlank = pendingModuleBlank || moduleFilterState().blank;
   const names = Object.keys(byModule || {}).filter((m) => m !== "").sort();
   const hasBlank = !!(byModule && Object.hasOwn(byModule, ""));
-  let html = "<option value=''>any</option>";
+  let html = "<option value=''>Any</option>";
   if (hasBlank) html += "<option value='' data-filter='blank'>(no module)</option>";
   html += names.map((m) => "<option value='" + esc(m) + "'>" + esc(m) + "</option>").join("");
   select.innerHTML = html;
@@ -323,56 +354,39 @@ function setModuleOptions(byModule) {
   // Pending stays until renderSummary: loadSummary paints an empty menu first.
 }
 function setListPageMessage(opts) {
-  const { count, total, noun, nounOne, hintId, moreWrapId, moreBtnId, tip, tipCapped, filtered } = opts;
-  const hint = $(hintId);
+  const { view, count, total, noun, nounOne, moreWrapId, moreBtnId, filtered } = opts;
   const more = moreWrapId ? $(moreWrapId) : null;  // null: sections is unpaged
-  if (!total) {
-    // "No functions match" is a claim about the filters, not the target.
-    $("results-status").textContent = "No " + noun + (filtered ? " match" : " yet");
-    hint.hidden = true;
-    hint.textContent = "";
-    if (more) more.hidden = true;
-    return;
-  }
-  if (count < total) {
-    const msg = "Showing " + count + " of " + total + " " + noun;
-    const capped = count >= PAGE_MAX;
-    $("results-status").textContent = msg;
-    const tail = capped ? tipCapped : tip;
-    hint.textContent = tail ? msg + ". " + tail : msg;
-    hint.hidden = false;
-    const next = Math.min(count + PAGE_STEP, total, PAGE_MAX);
-    if (more) {
-      more.hidden = capped;
-      // The label counts this click; the running total is in the hint.
-      const step = next - count;
-      $(moreBtnId).textContent = "Show " + step + " more " + (step === 1 ? nounOne : noun);
-    }
-  } else {
-    $("results-status").textContent = count + " " + (count === 1 ? nounOne : noun) + " shown";
-    hint.textContent = "Showing " + (count === 1 ? ("1 " + nounOne) : (count + " " + noun));
-    hint.hidden = false;
-    if (more) more.hidden = true;
+  const phrase = num(total) + " " + (total === 1 ? nounOne : noun);
+  const partial = count < total;
+  const capped = partial && count >= PAGE_MAX;
+  // The summary counts the functions of the target; the other lists count their own rows.
+  if (view !== "functions") heads[view] = total ? phrase : "";
+  let hint = "";
+  if (partial) hint = num(count) + " of " + phrase + (capped ? ". The list ends here: narrow the filters to see the others." : "");
+  else if (total && filtered && view === "functions") hint = phrase;
+  setHint(view, hint);
+  // "No functions match" is a claim about the filters, not the target.
+  $("results-status").textContent = total ? hint || phrase : "No " + noun + (filtered ? " match" : " yet");
+  if (!more) return;
+  more.hidden = !partial || capped;
+  if (partial) {
+    // The label counts this click; the running total is in the hint.
+    const rest = Math.min(total, PAGE_MAX) - count;
+    const step = rest < 2 * PAGE_STEP ? rest : PAGE_STEP;
+    moreStep[view] = step;
+    $(moreBtnId).textContent = "Show " + step + " more " + (step === 1 ? nounOne : noun);
   }
 }
 // Drop rows, hint, and Show more before a fresh load: the busy veil is
 // translucent, so stale rows would read as the new page's data.
-function resetList(tableId, hintId, moreWrapId) {
+function resetList(tableId, view, moreWrapId) {
   $(tableId).querySelector("tbody").innerHTML = "";
-  $(hintId).hidden = true;
+  setHint(view, "");
   if (moreWrapId) $(moreWrapId).hidden = true;
 }
 function resetPaging() {
   loadedCount = 0;
   retryAppend = false;
-}
-function resetGlobalsPaging() {
-  loadedGlobalsCount = 0;
-  retryGlobalsAppend = false;
-}
-function resetHistoryPaging() {
-  loadedHistoryCount = 0;
-  retryHistoryAppend = false;
 }
 const STATUS_MARK_RE = /^[A-Z][A-Z0-9_]*$/;
 function statusMark(s) {
@@ -384,11 +398,19 @@ function statusCell(s) {
 }
 // Rows are positional arrays named by the response's ``cols``.
 const rowHtml = (r) => {
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
-    + "</td>" + statusCell(r[4] || "") + "<td>" + esc(r[5] || "")
-    + "</td><td>" + esc(r[6] || "") + "</td></tr>";
+  return "<tr>" + nameCell(r[1]) + "<td class=va>" + esc(r[0] ?? "") + "</td><td class='num size'>" + num(r[3])
+    + "</td>" + statusCell(r[4] || "") + "<td class=mono>" + breakable(r[2] || "") + "</td><td class=file>"
+    + breakable(r[6] || "") + "</td><td class='module'>" + esc(r[5] || "") + "</td></tr>";
 };
+/** A name past 44 characters may break on a wide screen too. */
+function nameCell(name) {
+  const text = String(name || "");
+  return "<td class='name" + (text.length > 44 ? " long" : "") + "'>" + breakable(text) + "</td>";
+}
+/** Escaped *text* that may break between the words of a name. */
+function breakable(text) {
+  return esc(text).replace(/(?<=.)[_$/\\:](?=\w)|@(?=[^\W\d])|[a-z0-9](?=[A-Z]\w)/g, "$&<wbr>");
+}
 // One Show-more page is PAGE_STEP rows: inserting and laying out hundreds of
 // them in a single task measured 148-155 ms at 4x CPU / 390 px (Chromium
 // longtask; see docs/PERFORMANCE.md), blocking the click's own feedback.
@@ -475,13 +497,11 @@ async function renderFunctions(data, options) {
   setListPageMessage({
     count: shown,
     total,
+    view: "functions",
     noun: "functions",
     nounOne: "function",
-    hintId: "results-hint",
     moreWrapId: "show-more-wrap",
     moreBtnId: "show-more",
-    tip: "Use Show more below, or narrow Status, Module, or Search.",
-    tipCapped: "Narrow Status, Module, or Search: display stops at " + PAGE_MAX + " rows.",
     filtered: filtersActive("functions"),
   });
   setFunctionsEmptyMessage();
@@ -502,7 +522,7 @@ async function loadFunctions(options) {
   const offset = grow ? loadedCount : 0;
   const params = new URLSearchParams({
     target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    limit: String(grow ? moreStep.functions : PAGE_LIMIT),
     offset: String(offset),
   });
   if ($("status").value) params.set("status", $("status").value);
@@ -518,7 +538,7 @@ async function loadFunctions(options) {
     if (!grow) {
       resetPaging();
       viewLoaded.functions = false;
-      resetList("rows", "results-hint", "show-more-wrap");
+      resetList("rows", "functions", "show-more-wrap");
     }
     // aria-busy only: a polite-live "Loading…" per debounced keystroke is
     // chatter (WCAG 4.1.3).
@@ -540,12 +560,41 @@ async function loadFunctions(options) {
     // Loaded rows keep the count that hints at them.
     if (!loadedCount) {
       $("show-more-wrap").hidden = true;
-      $("results-hint").hidden = true;
+      setHint("functions", "");
     }
-    setLoadError("functions", grow && loadedCount > 0
-      ? "Could not load more functions" + reason(error) + ". The rows already shown are unchanged; use Retry functions to fetch the next page again."
-      : "Functions could not be loaded" + reason(error) + ". Use Retry functions to try again with the same filters.");
+    setLoadError("functions", "Could not load the " + (loadedCount ? "next page" : "functions") + reason(error) + ".");
   }
+}
+// Columns of the map, largest cell first, as in report.py: the next number is tried
+// when the map would stand taller than 140px at *width*. A cell has a shape from 8px.
+const MAP_WIDE = [48, 64, 88, 116, 174, 232];
+const MAP_NARROW = [16, 22, 32, 44, 60, 90, 120];
+/** One drawing of the map: a dashed line per row of one status, a dash per function. */
+function mapSvg(runs, total, kind, width, grids) {
+  const columns = grids.find((c) => Math.ceil(total / c) * width <= 140 * c) || grids[grids.length - 1];
+  const shaped = width / columns >= 8;
+  const gap = shaped ? .125 : .25;
+  const side = 1 - gap;
+  let at = 0;
+  const parts = runs.map(([status, count]) => {
+    const lines = [];
+    for (const end = at + count; at < end; ) {
+      const x = at % columns;
+      const cells = Math.min(columns - x, end - at);
+      lines.push([x, (at - x) / columns + side / 2, cells]);
+      at += cells;
+    }
+    const draw = (mark, inset, height) => "<path class='" + mark + "' stroke-width='" + height + "' stroke-dasharray='"
+      + (side - 2 * inset) + " " + (gap + 2 * inset) + "' d='"
+      + lines.map(([x, y, cells]) => "M" + (x + inset) + " " + y + "h" + (cells - gap - 2 * inset)).join("") + "'/>";
+    const shape = shaped && CELL_SHAPES[status];
+    // The gap between two bars runs through the cells, or their sides leave a hairline.
+    const inner = shape === "bars" ? [-gap / 2, side / 4] : [side / 4, side / 2];
+    if (shape === "dot") return draw(statusMark(status), ...inner);
+    return draw(statusMark(status), 0, side) + (shape ? draw("hole", ...inner) : "");
+  });
+  return "<svg class=" + kind + " viewBox='0 0 " + (columns - gap) + " " + (Math.ceil(total / columns) - gap)
+    + "' aria-hidden=true>" + parts.join("") + "</svg>";
 }
 function renderSummary(s) {
   const byStatus = s.function_stats.by_status || {};
@@ -561,7 +610,10 @@ function renderSummary(s) {
     $("status-reference").hidden = false;
   }
   setStatusOptions(byStatus);
-  setModuleOptions(s.function_stats.by_module_counts || {});
+  const modules = s.function_stats.by_module_counts || {};
+  setModuleOptions(modules);
+  moduleCount = Object.keys(modules).length;
+  $("rows").setAttribute("data-modules", moduleCount < 2 ? 1 : 2);
   pendingStatus = "";
   pendingModule = "";
   pendingModuleBlank = false;
@@ -580,43 +632,27 @@ function renderSummary(s) {
   // (0.29 * 100 = 28.999999999999996). The nudge sits between the two:
   // dust is ~1e-14 below the boundary, a genuine below-tenth share
   // from byte counts is a whole scaled unit below it.
-  const coverageText = (v) => {
+  const share = (v, part) => {
     const n = Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0;
     const tenths = Math.floor(n * 10 + 1e-10);
-    return (tenths / 10).toFixed(1) + "%";
+    return (part && !tenths ? "<0.1" : (tenths / 10).toFixed(1)) + "%";
   };
-  const cards = [
-    ["Functions", s.function_stats.total, null,
-      "Functions — total for this target (cards below filter the Functions view)"],
-    ["Matched coverage", coverageText(s.coverage_pct), null,
-      "Matched coverage — share of .text bytes in byte-matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
-    ["Identified coverage", coverageText(s.identified_pct), null,
-      "Identified coverage — share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
-  ];
-  // Same order as the Status select.
-  for (const k of Object.keys(byStatus).sort()) cards.push([k, byStatus[k], k, "Filter Functions by " + k]);
-  // A div cannot be named, so title rides in a visually-hidden span after the
-  // visible text (WCAG 2.5.3); a button names itself with its visible text
-  // (aria-label) and takes the hint as its accessible description, since
-  // name-from-content would fold the hidden hint into the name and repeat it.
-  $("cards").innerHTML = cards.map(([k, v, status, title], i) => {
-    const mark = status ? statusMark(status) : "";
-    const label = mark ? "<span class='label " + mark + "'>" : "<span class=label>";
-    const inner = "<span class=value>" + esc(v) + "</span> " + label + esc(k) + "</span>";
-    const hintId = "card-desc-" + i;
-    if (status) {
-      const pressed = currentView === "functions" && $("status").value === status;
-      const active = pressed ? " active" : "";
-      return "<button class='card" + active + "' data-status='" + esc(status)
-        + "' aria-label='" + esc(v + " " + k) + "' aria-describedby='" + hintId
-        + "' aria-pressed='" + (pressed ? "true" : "false") + "'>"
-        + inner + "<span class=visually-hidden id='" + hintId + "'>" + esc(title) + "</span></button>";
-    }
-    return "<div class=card>" + inner
-      + "<span class=card-hint>" + esc(title) + "</span></div>";
+  const { total, matched_bytes: matchedBytes, covered_bytes: coveredBytes, total_bytes: textBytes } = s.function_stats;
+  $("cards").innerHTML = Object.keys(byStatus).map((k) => {
+    const pressed = $("status").value === k;
+    return "<button class='" + [statusMark(k), CELL_SHAPES[k], pressed ? "active" : ""].join(" ").trim() + "' data-status='" + esc(k) + "' aria-pressed='" + pressed
+      + "'><u>" + esc(k) + "</u> <b>" + num(byStatus[k]) + "</b></button>";
   }).join("");
-  $("summary").hidden = false;
-  updateFilterActions();
+  const matched = (byStatus.EXACT || 0) + (byStatus.RELOC || 0);
+  const bytes = (part, v) => (textBytes ? num(part) + " of " + num(textBytes) + " bytes (" + share(v, part) + ")" : share(v, 0));
+  const shares = [["Matched code", bytes(matchedBytes, s.coverage_pct)], ["Identified code", bytes(coveredBytes, s.identified_pct)]];
+  if (total) shares.unshift(["Matched", num(matched) + " of " + num(total) + " (" + share(matched * 100 / total, matched) + ")"]);
+  $("shares").innerHTML = shares.map(([k, v]) => "<span>" + k + " <b>" + esc(v) + "</b></span>").join("");
+  const runs = Object.entries(byStatus);
+  $("map").innerHTML = total ? mapSvg(runs, total, "wide", 1392, MAP_WIDE) + mapSvg(runs, total, "narrow", 358, MAP_NARROW) : "";
+  heads.functions = total ? num(total) + (total === 1 ? " function" : " functions") : "";
+  summaryShown = true;
+  syncViewChrome();
 }
 async function loadSummary() {
   const t = $("target").value; if (!t) return;
@@ -630,7 +666,9 @@ async function loadSummary() {
   $("status").disabled = true;
   $("module").disabled = true;
   $("cards").innerHTML = "<p>Loading coverage summary…</p>";
-  $("summary").hidden = false;
+  $("map").innerHTML = $("shares").innerHTML = "";
+  summaryShown = true;
+  dropCounts("functions");
   updateFilterActions();
   try {
     setLoadError("summary", "");
@@ -642,10 +680,11 @@ async function loadSummary() {
   } catch (error) {
     if (seq !== summarySeq || signal.aborted) return;
     $("cards").innerHTML = "";
-    $("summary").hidden = true;
+    summaryShown = false;
+    paintHead();
     $("status").disabled = false;  // loadSummary disabled them
     $("module").disabled = false;
-    setLoadError("summary", "Function coverage could not be loaded" + reason(error) + ". Use Retry summary to try again.");
+    setLoadError("summary", "Could not load the coverage summary" + reason(error) + ".");
     return false;
   }
 }
@@ -673,11 +712,6 @@ function onStatusChange() {
   updateFilterActions();
   loadFunctions();
 }
-function onModuleChange() {
-  resetPaging();
-  updateFilterActions();
-  loadFunctions();
-}
 // The Sections, Globals and History loaders ride a second content-hashed
 // chunk (/views.js) fetched on first use, so the Functions first paint does
 // not pay their bytes in the initial congestion window. A failed chunk is a
@@ -687,25 +721,8 @@ let lazyViewsPromise = null;
 function viewsChunkReady() {
   return typeof loadSections === "function";
 }
-// A dynamic import() has no priority knob, so the chunk (3789 B br) fetched
-// on first intent rode at default priority behind whatever else the browser
-// was doing. A modulepreload link inserted at that same intent fetches it
-// at high priority and the import reuses that fetch; inserting it here (not
-// in the shell) keeps a Functions-only visit free of the chunk entirely.
-// Guarded for the stub DOM, which has neither createElement nor a head.
-function preloadLazyViews() {
-  if (!document.createElement || !document.head || !document.head.appendChild) return;
-  if (document.getElementById("views-preload")) return;
-  const link = document.createElement("link");
-  link.id = "views-preload";
-  link.rel = "modulepreload";
-  link.href = "__VIEWS_JS_URL__";
-  link.setAttribute("fetchpriority", "high");
-  document.head.appendChild(link);
-}
 async function ensureLazyViews() {
   if (viewsChunkReady()) return true;
-  preloadLazyViews();
   lazyViewsPromise ??= import("__VIEWS_JS_URL__").then(() => viewsChunkReady());
   try {
     return await lazyViewsPromise;
@@ -714,67 +731,34 @@ async function ensureLazyViews() {
     return false;
   }
 }
-function failViewsChunk(view) {
-  const label = view[0].toUpperCase() + view.slice(1);
-  setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + view + " to try again, or Reload.");
-  $("retry-view").textContent = "Retry " + view;
-}
-// First switch to a lazy view: the panel is an empty shell stub until the
-// chunk lands and its loader injects the real panel, so a click on a slow
-// network left a blank area with no sign anything was loading (warm-on-
-// intent usually hides the gap for hover/focus, never for a quick tap).
-// Paint the wait into the panel itself; the loader's ensureLazyPanels
-// replaces it (it keys on the missing *-results node), and a failed chunk
-// clears it so the error + Retry below is not under a stale Loading….
-function paintLazyLoading(view) {
-  const label = view[0].toUpperCase() + view.slice(1);
-  $("view-" + view).innerHTML = "<p role='status'>Loading " + label.toLowerCase() + "…</p>";
-}
-function clearLazyLoading(view) {
-  const panel = $("view-" + view);
-  if (panel.innerHTML.includes("Loading ")) panel.innerHTML = "";
-}
-async function loadGlobalsWhenReady(options) {
-  if (viewsChunkReady()) return loadGlobals(options);
-  paintLazyLoading("globals");
-  if (await ensureLazyViews()) return loadGlobals(options);
-  if (currentView === "globals") clearLazyLoading("globals");
-  // Typing, Enter, Clear search and Show more reach this wrapper directly:
-  // a failed chunk must say so here too, not silently swallow the keystroke.
-  failViewsChunk("globals");
-}
-async function loadHistoryWhenReady(options) {
-  if (viewsChunkReady()) return loadHistory(options);
-  paintLazyLoading("history");
-  if (await ensureLazyViews()) return loadHistory(options);
-  if (currentView === "history") clearLazyLoading("history");
-  failViewsChunk("history");
-}
-async function loadCurrentView(force) {
-  if (currentView === "functions") {
-    if (force || !viewLoaded.functions) { resetPaging(); return loadFunctions(); }
-    return;
-  }
-  if (!force && viewLoaded[currentView]) return;
+/** Load *view* through its chunk; a failed download says so in the view and offers Retry. */
+async function loadLazyView(view, options) {
   if (!viewsChunkReady()) {
-    const view = currentView;
-    paintLazyLoading(view);
+    // The panel is an empty stub until the chunk paints it, so the wait goes into it.
+    const panel = $("view-" + view);
+    panel.innerHTML = "<p role='status'>Loading " + view + "…</p>";
     if (!(await ensureLazyViews())) {
-      if (currentView === view) clearLazyLoading(view);
-      failViewsChunk(view);
+      panel.innerHTML = "";
+      setLoadError("view", "Could not load the " + view + " (the script did not download).");
       return;
     }
+    // Not the view on screen any more: it loads when the reader returns to it.
     if (currentView !== view) return;
   }
-  if (currentView === "sections") return loadSections();
-  if (currentView === "globals") {
-    if (force) resetGlobalsPaging();
-    return loadGlobals();
-  }
-  if (currentView === "history") {
-    if (force) resetHistoryPaging();
-    return loadHistory();
-  }
+  return globalThis["load" + viewTitle(view)](options);
+}
+// Typing, Enter, Clear search and Show more reach these directly.
+function loadGlobalsWhenReady(options) {
+  return loadLazyView("globals", options);
+}
+function loadHistoryWhenReady(options) {
+  return loadLazyView("history", options);
+}
+function loadCurrentView(force) {
+  if (!force && viewLoaded[currentView]) return null;
+  if (currentView !== "functions") return loadLazyView(currentView);
+  resetPaging();
+  return loadFunctions();
 }
 function setView(name) {
   if (!VIEWS.includes(name)) return;
@@ -786,9 +770,7 @@ function setView(name) {
     if (lz.viewController) lz.viewController.abort();
   }
   currentView = name;
-  if (currentView !== "functions") clearTimeout(searchTimer);
-  if (currentView !== "globals") clearTimeout(lz.globalsSearchTimer);
-  if (currentView !== "history") clearTimeout(lz.historySearchTimer);
+  clearSearchTimers();
   setLoadError("view", "");
   syncViewChrome();
   loadCurrentView(false);
@@ -800,30 +782,21 @@ function bindControls() {
   // drops focus to <body> (WCAG 2.4.3).
   globalThis.onpopstate = () => { void start().then(() => restoreFocus(["main"])); };
   $("target").onchange = () => {
-    $("status").value = "";
-    selectAnyModule();
-    pendingStatus = "";
-    $("q").value = "";
+    clearFunctionFilters();
     $("gq").value = "";
     $("hq").value = "";
     // Every view now shows the old target; each reloads when next shown.
     VIEWS.forEach((name) => {
       viewLoaded[name] = false;
+      heads[name] = null;
     });
-    resetPaging();
-    resetGlobalsPaging();
-    resetHistoryPaging();
     updateFilterActions();
-    clearTimeout(searchTimer);
-    clearTimeout(lz.globalsSearchTimer);
-    clearTimeout(lz.historySearchTimer);
-    void Promise.all([loadSummary(), (async () => {
-      if (currentView === "functions") await loadFunctions();
-      else await loadCurrentView(true);
-    })()]);
+    clearSearchTimers();
+    void loadSummary();
+    void loadCurrentView(true);
   };
   $("status").onchange = onStatusChange;
-  $("module").onchange = onModuleChange;
+  $("module").onchange = onStatusChange;
   $("q").oninput = scheduleSearch;
   $("q").onkeydown = (ev) => {
     if (ev.key === "Enter") {
@@ -832,144 +805,50 @@ function bindControls() {
       loadFunctions();
     } else if (ev.key === "Escape" && ($("q").value || filtersActive("functions"))) {
       if (ev.preventDefault) ev.preventDefault();
-      $("status").value = "";
-      selectAnyModule();
-      pendingStatus = "";
-      $("q").value = "";
-      clearTimeout(searchTimer);
-      resetPaging();
-      syncCardActive();
-      updateFilterActions();
-      loadFunctions();
-      $("q").focus();
+      $("clear-filters").onclick();
     }
   };
   // The gq/hq search bindings ride the lazy chunk (ensureLazyPanels binds
   // and enables them with the loaders they call); bindControls binds only
   // what the shell carries enabled.
   $("clear-filters").onclick = () => {
-    if (currentView === "globals") {
-      $("gq").value = "";
-      clearTimeout(lz.globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
+    const lazy = { globals: ["gq", loadGlobalsWhenReady], history: ["hq", loadHistoryWhenReady] }[currentView];
+    if (lazy) {
+      const [box, load] = lazy;
+      $(box).value = "";
+      clearSearchTimers();
+      load();
       updateFilterActions();
-      restoreFocus(["gq", "main"]);
+      $(box).focus();
       return;
     }
-    if (currentView === "history") {
-      $("hq").value = "";
-      clearTimeout(lz.historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-      updateFilterActions();
-      restoreFocus(["hq", "main"]);
-      return;
-    }
-    $("status").value = "";
-    selectAnyModule();
-    pendingStatus = "";
-    $("q").value = "";
-    resetPaging();
+    clearFunctionFilters();
     syncCardActive();
     updateFilterActions();
-    clearTimeout(searchTimer);
     loadFunctions();
-    restoreFocus(["q", "main"]);
+    // The button has just hidden itself, and the browser drops its focus only later.
+    $("q").focus();
   };
-  $("reload").onclick = async () => {
-    $("reload").disabled = true;
-    $("reload").textContent = "Reloading…";
-    try {
-      await start();
-    } finally {
-      $("reload").disabled = false;
-      $("reload").textContent = "Reload";
-    }
-    restoreFocus(["target", "main"]);
-  };
-  $("retry-summary").onclick = async () => {
-    const btn = $("retry-summary");
-    const label = btn.textContent;
-    const busyLabel = label.replace("Retry", "Retrying") + "…";
-    btn.disabled = true;
-    btn.textContent = busyLabel;
-    try {
-      const loaded = await loadSummary();
+  $("reload").onclick = () => busyButton("reload", start, ["target", "main"], "Reloading…");
+  $("retry").onclick = () => busyButton("retry", async () => {
+    if (loadErrors.summary) {
       // Saved Status and Module filters become usable only when the summary
       // restores their options. Reload rows that may have used the empty fallback.
-      if (loaded) {
-        viewLoaded.functions = false;
-        if (currentView === "functions") {
-          resetPaging();
-          await loadFunctions();
-        }
-      }
-    } finally {
-      btn.disabled = false;
-      // A landed summary clears the error and syncError hides this button,
-      // leaving the in-flight label on a hidden control; restore ours only
-      // when it still stands (a failed summary keeps the button visible).
-      if (btn.textContent === busyLabel) btn.textContent = label;
+      if (!(await loadSummary())) return null;
+      viewLoaded.functions = false;
+      return currentView === "functions" ? loadCurrentView(true) : null;
     }
-    restoreFocus(["retry-summary", "main"]);
-  };
-  $("retry-functions").onclick = async () => {
-    const btn = $("retry-functions");
-    const label = btn.textContent;
-    const busyLabel = label.replace("Retry", "Retrying") + "…";
-    btn.disabled = true;
-    // As on Retry view: name the wait on the button itself. A landed load
-    // clears the error and syncError hides (never relabels) this button, so
-    // restore only when this click's label still stands.
-    btn.textContent = busyLabel;
-    try {
-      await loadFunctions({ append: retryAppend });
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === busyLabel) btn.textContent = label;
-    }
-    restoreFocus(["retry-functions", "results", "main"]);
-  };
-  $("retry-view").onclick = async () => {
-    const btn = $("retry-view");
-    const label = btn.textContent;
-    const busyLabel = label.replace("Retry", "Retrying") + "…";
-    btn.disabled = true;
-    // A chunk re-download is awaited before any loader paints its busy veil,
-    // so the greyed label is the only progress signal in that gap. Once a
-    // loader starts it clears the view error and syncError repaints (then
-    // hides) this button; a failed chunk repaints "Retry …" itself. Restore
-    // only the label this click set, as Show more does.
-    btn.textContent = busyLabel;
-    try {
-      if (currentView === "globals" && retryGlobalsAppend && loadedGlobalsCount > 0) {
-        await loadGlobalsWhenReady({ append: true });
-      } else if (currentView === "history" && retryHistoryAppend && loadedHistoryCount > 0) {
-        await loadHistoryWhenReady({ append: true });
-      } else {
-        await loadCurrentView(true);
-      }
-    } finally {
-      btn.disabled = false;
-      if (btn.textContent === busyLabel) btn.textContent = label;
-    }
-    restoreFocus(["retry-view", currentView + "-results", "results", "main"]);
-  };
-  $("show-more").onclick = async () => {
+    if (currentView === "functions") return loadFunctions({ append: retryAppend });
+    if (currentView === "globals" && retryGlobalsAppend && loadedGlobalsCount > 0) return loadGlobalsWhenReady({ append: true });
+    if (currentView === "history" && retryHistoryAppend && loadedHistoryCount > 0) return loadHistoryWhenReady({ append: true });
+    return loadCurrentView(true);
+  }, ["retry", "show-more" + (currentView === "functions" ? "" : "-" + currentView),
+    currentView === "functions" ? "results" : currentView + "-results", "main"], "Retrying…");
+  $("show-more").onclick = () => {
     retryAppend = true;
-    const btn = $("show-more");
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Loading more functions…";
-    try {
-      await loadFunctions({ append: true });
-    } finally {
-      btn.disabled = false;
-      // A landed page repaints the counted label; restore only on failure.
-      if (btn.textContent === "Loading more functions…") btn.textContent = label;
-    }
-    restoreFocus(["show-more", "retry-functions", "results", "main"]);
+    return busyButton("show-more", () => loadFunctions({ append: true }),
+      // A failed page says so above the table: focus goes there, beside the message.
+      ["retry", "show-more", "results", "main"], "Loading more functions…");
   };
   // The Globals/History Show more buttons ride the lazy /views.js chunk
   // with their panels (bound there): a Functions-only cold visit never
@@ -977,12 +856,8 @@ function bindControls() {
   $("cards").onclick = (ev) => {
     const btn = ev.target.closest("button[data-status]");
     if (!btn) return;
-    const wasFunctions = currentView === "functions";
-    if (!wasFunctions) setView("functions");
     const status = btn.getAttribute("data-status");
-    // Cards read as unpressed outside Functions, so clicking one there applies
-    // that status even when the hidden Functions view already had it selected.
-    $("status").value = wasFunctions && $("status").value === status ? "" : status;
+    $("status").value = $("status").value === status ? "" : status;
     onStatusChange();
   };
   $("views").onclick = (ev) => {
@@ -1009,21 +884,12 @@ function bindControls() {
   $("views").onfocusin = warmOnIntent;
   $("status-reference").ontoggle = (ev) => {
     if (!(ev.newState === "open" || $("status-reference").open)) return;
-    // Opening the disclosure is first intent: fetch the chunk through the
-    // same gate as a lazy-tab switch, then paint. A failed chunk swaps in
-    // the visible failure note rather than leaving the loading row spinning.
-    if (globalThis.STATUS_REFERENCE && typeof renderStatusReference === "function") {
-      renderStatusReference(statusReferenceByStatus);
-    } else {
-      void ensureLazyViews().then((ready) => {
-        if (ready && typeof renderStatusReference === "function") {
-          renderStatusReference(statusReferenceByStatus);
-        } else {
-          $("status-reference-list").innerHTML =
-            "<dt>Status meanings</dt><dd>Failed to load. <button id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
-        }
-      });
-    }
+    // Opening the disclosure is first intent: the chunk paints the meanings when it
+    // lands. A failed one swaps in the visible note rather than leaving the loading row.
+    void ensureLazyViews().then((ready) => {
+      if (!ready) $("status-reference-list").innerHTML =
+        "<dt>Status meanings</dt><dd>Could not load them. <button id='empty-r-ref' class='link-button'>Reload</button></dd>";
+    });
   };
   $("views").onkeydown = (ev) => {
     const tab = ev.target.closest("button[data-view]");
@@ -1038,15 +904,11 @@ function bindControls() {
     // to each one (WCAG 2.1.1, 3.2.1). Native <button> Space/Enter click
     // handling still fires onclick for the focused tab.
     let next;
-    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (current + 1) % tabs.length;
-    else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (current - 1 + tabs.length) % tabs.length;
+    if (ev.key === "ArrowRight") next = (current + 1) % tabs.length;
+    else if (ev.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length;
     else if (ev.key === "Home") next = 0;
     else if (ev.key === "End") next = tabs.length - 1;
-    else if (ev.key === "Enter" || ev.key === " ") {
-      ev.preventDefault();
-      setView(tab.getAttribute("data-view"));
-      return;
-    } else return;
+    else return;
     ev.preventDefault();
     // Roving tabindex follows focus, not selection (APG tabs): Tab back into
     // the tablist lands on the tab the reader left, selected or not.
@@ -1063,12 +925,8 @@ async function init() {
   functionsSeq++;
   summarySeq++;
   viewSeq++;
-  if (functionsController) functionsController.abort();
-  if (summaryController) summaryController.abort();
-  if (lz.viewController) lz.viewController.abort();
-  clearTimeout(searchTimer);
-  clearTimeout(lz.globalsSearchTimer);
-  clearTimeout(lz.historySearchTimer);
+  for (const controller of [functionsController, summaryController, lz.viewController]) controller?.abort();
+  clearSearchTimers();
   let boot;
   try {
     boot = await get("/api/bootstrap");
@@ -1081,8 +939,11 @@ async function init() {
   $("boot-status").textContent = "";
   $("boot-action").hidden = true;
   $("boot-action").innerHTML = "";
+  // syncViewChrome shows the current one again; without a target none is left.
   VIEWS.forEach((name) => {
     viewLoaded[name] = false;
+    $("view-" + name).hidden = true;
+    heads[name] = null;
   });
   $("reload").hidden = false;
   targets = boot.targets || [];
@@ -1109,21 +970,11 @@ async function init() {
     if (noTargets && noTargets.textContent) noTargets.textContent = noTargets.textContent;
     $("controls").hidden = true;
     $("views").hidden = true;
-    $("summary").hidden = true;
-    // Every view is hidden, but their hints and empty states sit outside the
-    // panels: a Reload that lands here must not leave the old target's
-    // "Showing N functions" (or an empty state) speaking beside "No readable
-    // targets".  filter-actions is hidden with the controls it drives.
-    VIEWS.forEach((name) => {
-      $("view-" + name).hidden = true;
-    });
-    // The lazy panels' inners ride /views.js, so they may not exist yet;
-    // a missing node is already hidden (it has not been injected).
-    ["results-hint", "globals-hint", "history-hint", "sections-hint",
-     "empty-fn", "empty-sections", "empty-gq", "empty-hq",
-     "filter-actions"].forEach((id) => { const el = $(id); if (el) el.hidden = true; });
-    ["show-more-wrap", "globals-show-more-wrap", "history-show-more-wrap"]
-      .forEach((id) => { const el = $(id); if (el) el.hidden = true; });
+    summaryShown = false;
+    $("summary").hidden = $("heading").hidden = true;
+    $("note").textContent = "";
+    $("name").textContent = "Rebrew coverage";
+    $("sub").textContent = "";
     $("cards").innerHTML = "";
     $("target").innerHTML = "";
     $("target").disabled = true;
@@ -1134,6 +985,7 @@ async function init() {
     return;
   }
   $("controls").hidden = false;
+  $("filter-target").hidden = targets.length < 2;
   $("views").hidden = false;
   $("target").innerHTML = targets.map(t =>
     "<option value='" + esc(t) + "'>" + esc(t) + "</option>").join("");
@@ -1150,7 +1002,7 @@ async function init() {
   // belong on screen: keep the failure line (with its Reload) and append the
   // stale-link sentence after it instead of replacing it.
   if (savedTarget && !targetRestored) {
-    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target in the Target list below.";
+    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters.";
     // boot.failures already filled the line with its own Reload button, so the
     // stale-link sentence appends after it rather than replacing it. Reveal
     // first (WCAG 4.1.3), as the failures write above: boot-status starts
@@ -1165,12 +1017,11 @@ async function init() {
   currentView = VIEWS.includes(saved.get("view")) ? saved.get("view") : "functions";
   // Filters belong to the named target. A stale link must not silently apply
   // them to the first target in the list.
-  pendingStatus = targetRestored ? saved.get("status") || "" : "";
-  pendingModule = targetRestored ? saved.get("module") || "" : "";
+  const restored = (key) => (targetRestored && saved.get(key)) || "";
+  pendingStatus = restored("status");
+  pendingModule = restored("module");
   pendingModuleBlank = targetRestored && saved.has("module") && !saved.get("module");
-  $("q").value = targetRestored ? saved.get("q") || "" : "";
-  $("gq").value = targetRestored ? saved.get("gq") || "" : "";
-  $("hq").value = targetRestored ? saved.get("hq") || "" : "";
+  for (const key of ["q", "gq", "hq"]) $(key).value = restored(key);
   // The hash is authoritative. Drop values left by the entry being navigated
   // away from before the summary restores the saved options.
   $("status").value = "";
@@ -1232,45 +1083,16 @@ function start() {
     $("boot-status").hidden = true;
     $("boot-action").hidden = true;
     $("reload").hidden = true;
-    $("retry-summary").textContent = "Reload dashboard";
-    setLoadError("summary", "Dashboard failed to load" + reason(error)
-      + ". Use Reload dashboard to try again.");
-    $("retry-summary").onclick = async () => {
+    setLoadError("summary", "Could not load the dashboard" + reason(error) + ".");
+    // This runs before bindControls() on the first failure. Reload in the title band stays
+    // hidden: Retry stands in the message and does the same.
+    $("retry").onclick = () => {
       setLoadError("summary", "");
-      // Name the wait on the button itself, as the shared Reload handler
-      // does ("Reloading…"), and disable both recovery buttons: a merely
-      // disabled-looking or still-enabled button invites a second click
-      // while a slow boot is already running.
-      $("retry-summary").textContent = "Reloading…";
-      $("retry-summary").disabled = true;
-      $("reload").disabled = true;
       $("boot-status").hidden = false;
       $("boot-status").textContent = "Loading coverage…";
-      try {
-        await start();
-      } finally {
-        $("retry-summary").disabled = false;
-        $("reload").disabled = false;
-        // A landed boot repaints through bindControls/init; a failed one
-        // relabels this button "Reload dashboard" again in the catch above.
-        // Restore the plain label only when neither repainted it.
-        if ($("retry-summary").textContent === "Reloading…") {
-          $("retry-summary").textContent = "Retry summary";
-        }
-      }
-      restoreFocus(["target", "main"]);
+      return busyButton("retry", start, ["target", "main"], "Retrying…");
     };
-    // syncError reveals the shared Reload button for every load failure, but a
-    // failed bootstrap runs before bindControls(). Give it the same recovery
-    // action so the visible button is not inert on the first failure.
-    $("reload").onclick = $("retry-summary").onclick;
-    // Two buttons run the same recovery, but only one is visible: syncError
-    // keeps the shared Reload hidden while retry-summary carries the
-    // "Reload dashboard" label above, in every boot-failure case. Focusing
-    // the hidden shared Reload would strand the reader on <body> with the
-    // alert beside it and no visible control.
-    if (!$("retry-summary").hidden) $("retry-summary").focus();
-    else $("reload").focus();
+    $("retry").focus();
   });
 }
 document.addEventListener?.("click", (ev) => {

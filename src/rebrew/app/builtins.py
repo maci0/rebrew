@@ -85,7 +85,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="fix",
             module="rebrew.c_syntax.fixup",
-            help="Make raw decompiler output compilable (DecBench-style fixup).",
+            help="Fix the parts of decompiler output that a C compiler rejects.",
             panel="",
         ),
         CliComponent(
@@ -97,13 +97,13 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="document-unmatched",
             module="rebrew.document_unmatched",
-            help="Document unmatched functions as STUB skeletons + blockers.",
+            help="Write a STUB skeleton and a blocker for every function without source.",
             panel="",
         ),
         CliComponent(
             name="graph",
             module="rebrew.depgraph",
-            help="Generate function dependency graph from reversed .c files.",
+            help="Print the call graph of the project's functions.",
             panel="",
         ),
         CliComponent(
@@ -490,7 +490,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="functions",
             module="rebrew.binary.discover",
-            help="Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated.",
+            help="List the binary's functions and their sizes.",
             panel="",
         ),
         CliComponent(
@@ -509,7 +509,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="fingerprints",
             module="rebrew.binary.fingerprints",
-            help="Fingerprint a binary: file hashes, imphash, export hash, Rich-header hash, section entropy.",
+            help="Print a binary's hashes and section entropy.",
             panel="",
         ),
         CliComponent(
@@ -539,13 +539,13 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="function",
             module="rebrew.binary.describe",
-            help="Per-function recon dossier: callers, callees, strings, globals, imports.",
+            help="Print a function's callers, callees, strings, globals and imports.",
             panel="",
         ),
         CliComponent(
             name="analyze",
             module="rebrew.binary.analyze",
-            help="One-shot intelligence dossier for a target binary.",
+            help="Print a binary's sections, compiler, strings, imports, coverage and library functions.",
             panel="",
         ),
         CliComponent(
@@ -585,7 +585,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="crt-match",
             module="rebrew.library.crt_match",
-            help="CRT source cross-reference matcher.",
+            help="Match functions of the binary to C runtime source files.",
             panel="",
             epilog=(
                 "[bold]Examples:[/bold]\n\n"
@@ -597,7 +597,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="presence",
             module="rebrew.library.presence",
-            help="Locate one COFF object's function bodies in the reference binary and report present/absent per symbol.",
+            help="Report which functions of a COFF object are in the reference binary.",
             panel="",
         ),
         CliComponent(
@@ -609,7 +609,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="scan-signatures",
             module="rebrew.library.flirt",
-            help="FLIRT signature scanner for binaries.",
+            help="Find known library functions in the binary by FLIRT signature.",
             panel="",
         ),
         CliComponent(
@@ -640,7 +640,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="inspect",
             module="rebrew.library.inspect",
-            help="List OMF modules or COFF archive members: sections (size, alignment, COMDAT), defined, COMMON, and undefined symbols, and short import members.",
+            help="List the members of a library archive with their sections, symbols and imports.",
             panel="",
         ),
         CliComponent(
@@ -660,7 +660,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="report",
             module="rebrew.coverage.report",
-            help="Generate a static HTML documentation site for a decomp project.",
+            help="Write a static HTML report of the project.",
             panel="",
         ),
         CliComponent(
@@ -694,25 +694,25 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="solutions",
             module="rebrew.matching.solutions_db",
-            help="Query the GA solutions database (winning fingerprints + run history).",
+            help="List saved matches and the runs that found them.",
             panel="",
         ),
         CliComponent(
             name="partitions",
             module="rebrew.source.merge_sweep",
-            help="Deterministic TU-partition search over cu-map clusters.",
+            help="Search for the grouping of functions into source files that matches best.",
             panel="",
         ),
         CliComponent(
             name="climb",
             module="rebrew.matching.climb",
-            help="Deterministic single-statement hill-climb for one function.",
+            help="Try one-statement changes to a function and keep those that score better.",
             panel="",
         ),
         CliComponent(
             name="qualifiers",
             module="rebrew.matching.qual_sweep",
-            help="Sweep declaration qualifiers over one function, keeping winners.",
+            help="Try const, volatile and other qualifiers in one function and keep what helps.",
             panel="",
         ),
     ),
@@ -740,7 +740,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="binary",
             module="rebrew.binary.similarity",
-            help="Whole-binary structural similarity between the target and another binary.",
+            help="Compare the structure of two binaries, function by function.",
             panel="",
         ),
     ),
@@ -748,7 +748,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="refactor",
             module="rebrew.source.refactor",
-            help="Analyze the rebrew source tree and suggest refactoring opportunities.",
+            help="List long files and functions in the rebrew source tree.",
             panel="",
         ),
     ),
@@ -780,7 +780,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="decompme",
             module="rebrew.decompme",
-            help="Upload a function to decomp.me as a collaborative scratch.",
+            help="Upload a function to decomp.me.",
             panel="",
         ),
     ),
@@ -854,10 +854,7 @@ def _domain_app(name: str, *, base: typer.Typer | None = None) -> typer.Typer:
             else typer.Typer(
                 help=guidance[0],
                 rich_markup_mode="rich",
-                epilog=(
-                    f"[bold]Examples:[/bold]\n\n  {guidance[1]}\n\n"
-                    f"Use rebrew {name} <operation> --help for inputs and examples."
-                ),
+                epilog=f"[bold]Examples:[/bold]\n\n  {guidance[1]}",
             )
         )
         ctx = Context()
@@ -918,7 +915,7 @@ def single_domain_app(
     domain_app = typer.Typer(
         help=guidance[0],
         rich_markup_mode="rich",
-        epilog=f"[bold]Examples:[/bold]\n\n  {guidance[1]}\n\nUse rebrew {name} <operation> --help for inputs and examples.",
+        epilog=f"[bold]Examples:[/bold]\n\n  {guidance[1]}",
     )
     ctx = Context()
     ctx.provide(CLI_SERVICE, domain_app)
@@ -949,19 +946,19 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="test",
         module="rebrew.verify.test",
-        help="Compile-and-compare for reversed functions (auto-updates STATUS by default).",
+        help="Compile a function, compare its bytes with the binary and record the verdict.",
         panel=Panel.DEVELOPMENT,
     ),
     CliComponent(
         name="verify",
         module="rebrew.verify.cli",
-        help="Rebrew verification pipeline: compile each .c and verify bytes match.",
+        help="Compile every function and compare its bytes with the binary.",
         panel=Panel.DEVELOPMENT,
     ),
     CliComponent(
         name="skeleton",
         module="rebrew.skeleton",
-        help="Generate .c skeleton files for uncovered functions in the target binary.",
+        help="Write a .c skeleton for functions that have no source.",
         panel=Panel.DEVELOPMENT,
     ),
     CliComponent(
@@ -998,7 +995,7 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="intake",
         module="rebrew.intake",
-        help="One-shot binary onboarding: init + detect + functions + document.",
+        help="Set up a project from a binary: find its compiler, list its functions, write stubs.",
         panel=Panel.PROJECT_SETUP,
     ),
     CliComponent(
@@ -1011,19 +1008,19 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="status",
         module="rebrew.status.cli",
-        help="At-a-glance reversing progress overview.",
+        help="Print how many functions and bytes match, by status.",
         panel=Panel.ANALYSIS,
     ),
     CliComponent(
         name="todo",
         module="rebrew.todo.cli",
-        help="Prioritized actions by overall impact, then estimated effort.",
+        help="List the functions to work on next, most affected bytes first.",
         panel=Panel.ANALYSIS,
     ),
     CliComponent(
         name="doctor",
         module="rebrew.doctor",
-        help="Diagnostic checks for rebrew project health.",
+        help="Check the project, its toolchain and its tools, with a fix for each problem.",
         panel=Panel.PROJECT_SETUP,
     ),
     CliComponent(
@@ -1048,7 +1045,7 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="recommend",
         module="rebrew.recommend",
-        help="Deterministic project advice: TU layout, hygiene, next steps.",
+        help="List problems in source layout and metadata, each with a command to run.",
         panel=Panel.ANALYSIS,
     ),
     CliComponent(
@@ -1083,7 +1080,7 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
     CliComponent(
         name="cfg",
         module="rebrew.binary.cfg",
-        help="Read and edit rebrew-project.toml programmatically.",
+        help="Read and edit rebrew-project.toml.",
         panel=Panel.PROJECT_SETUP,
         is_group=True,
     ),
@@ -1189,7 +1186,7 @@ BUILTIN_COMPONENTS: tuple[CliComponent, ...] = (
         name="sync-twins",
         module="rebrew.twins",
         attr="sync_twins_main",
-        help="Find 1:1 exact/reloc function twins between two targets in this project.",
+        help="Find functions with the same code in two targets of this project.",
         panel=Panel.MATCHING,
         epilog=(
             "[bold]Examples:[/bold]\n\n"

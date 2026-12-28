@@ -92,19 +92,21 @@ class TestNamesAtStart:
 
 
 class TestLoadSignaturesErrors:
-    def test_bad_file_warns(self, tmp_path: Path) -> None:
+    def test_bad_file_warns(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.library.flirt import load_signatures_for
 
         (tmp_path / "bad.pat").write_text("not a pat file", encoding="utf-8")
-        with pytest.warns(UserWarning, match="Error loading"):
-            assert load_signatures_for([tmp_path]) == []
+        assert load_signatures_for([tmp_path]) == []
+        assert "warning: unreadable signature" in capsys.readouterr().err
 
-    def test_unreadable_file_warns(self, tmp_path: Path) -> None:
+    def test_unreadable_file_warns(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         from rebrew.library.flirt import load_signatures_for
 
         (tmp_path / "broken.sig").write_bytes(b"")
-        with pytest.warns(UserWarning, match="Error loading"):
-            assert load_signatures_for([tmp_path]) == []
+        assert load_signatures_for([tmp_path]) == []
+        assert "warning: unreadable signature" in capsys.readouterr().err
 
 
 class TestUndecodableByteEndsScan:

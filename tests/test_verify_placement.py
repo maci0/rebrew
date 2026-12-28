@@ -227,7 +227,7 @@ class TestVerifyPlacement:
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 2
         assert "build/server" in result.output
-        assert "not found — build the project first" in result.output
+        assert "not found; build the project first" in result.output
 
     def test_outside_a_project_reports_the_config_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -441,8 +441,7 @@ class TestVerifyPlacement:
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 1
         assert result.stdout == ""
-        assert "correct-VA: 1" in result.stderr
-        assert "misplaced: 1" in result.output
+        assert ": 1 at the reference address, 1 at another" in result.stderr
         assert "sym_b" in result.output
         assert "exp 0x00003020" in result.output
         assert "our 0x00003018" in result.output
@@ -463,7 +462,7 @@ class TestVerifyPlacement:
         )
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 1
-        assert "mean delta -0.50B" in result.output
+        assert "mean delta -0.50 B" in result.output
 
     def test_huge_expected_va_saturates_mean_delta(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

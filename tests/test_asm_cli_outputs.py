@@ -12,7 +12,7 @@ from source_util import write_source
 from tree_snapshot import project_files
 from typer.testing import CliRunner
 
-from rebrew.binary.asm import app
+from rebrew.binary.asm import app, terminal_listing
 from rebrew.metadata.functions import get_entry
 from rebrew.utils import redact_log_personal_data
 
@@ -579,3 +579,54 @@ class TestInspectionArtifacts:
         }
         assert result.stdout == ""
         assert blocked.read_text() == "Keep this file\n"
+
+    @pytest.mark.parametrize("terminal", [False, True])
+    def test_only_a_terminal_gets_lines_without_padding(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool
+    ) -> None:
+        cfg = _project(tmp_path, monkeypatch)
+        cfg.target_binary.write_bytes(_CODE)
+        cfg.capstone_arch = capstone.CS_ARCH_X86
+        cfg.capstone_mode = capstone.CS_MODE_32
+        monkeypatch.setattr(
+            "rebrew.formats.binary_loader.function_extent_from_disasm", lambda *a, **kw: None
+        )
+        monkeypatch.setattr("rebrew.binary.asm.next_function_va", lambda *a: None)
+        stdout = SimpleNamespace(isatty=lambda: terminal)
+        monkeypatch.setattr("rebrew.binary.asm.sys", SimpleNamespace(stdout=stdout))
+        args = ["show", "1000", "--size", str(len(_CODE)), "--format", "hex", "--no-annotate"]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        last = result.stdout.splitlines()[-1]
+        assert last.rstrip().endswith("ret")
+        assert (last == last.rstrip()) is terminal
+
+
+_LISTING = (
+    "  0x004012c0:  6905b62d00006d4ec641  imul     eax, dword ptr [rip + 0x2db6], 0x41c64e6d\n"
+    "  0x004012ca:  0539300000            add      eax, 0x3039\n"
+    "  0x004012dd:  c3                    ret      \n"
+)
+
+
+def test_a_narrow_terminal_gets_each_instruction_on_its_own_row() -> None:
+    assert terminal_listing(_LISTING, 40).splitlines() == [
+        "  0x004012c0:  6905b62d00006d4ec641",
+        "    imul eax, dword ptr [rip + 0x2db6],",
+        "      0x41c64e6d",
+        "  0x004012ca:  0539300000",
+        "    add eax, 0x3039",
+        "  0x004012dd:  c3",
+        "    ret",
+    ]
+
+
+def test_a_long_instruction_goes_on_below_its_operands() -> None:
+    assert terminal_listing(_LISTING, 80).splitlines() == [
+        "  0x004012c0:  6905b62d00006d4ec641  imul     eax, dword ptr [rip + 0x2db6],",
+        " " * 46 + "0x41c64e6d",
+        "  0x004012ca:  0539300000            add      eax, 0x3039",
+        "  0x004012dd:  c3                    ret",
+    ]
+    dump = "  0x00401000:  55 8b ec 5d c3                                    U..].\n"
+    assert terminal_listing(dump, 40) == dump

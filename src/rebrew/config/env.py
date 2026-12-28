@@ -65,7 +65,7 @@ def validate_http_url(value: str, field_name: str) -> str:
     text = value.strip()
     if not text:
         return ""
-    message = f"{field_name} must be an http(s) URL with a host and a valid port"
+    message = f"{field_name} must be an http or https URL with a host and a valid port"
     try:
         parsed = urlparse(text)
         if (
@@ -1056,14 +1056,11 @@ def check_env_toolchain_pin(raw: str) -> None:
     value = raw.strip()
     if not value:
         return
-    from rebrew.compiler.toolchain import registry_snapshot
+    from rebrew.compiler.toolchain import registry_snapshot, unknown_toolchain
 
     registry, _origins = registry_snapshot()
     if value not in registry:
-        raise ConfigError(
-            f"REBREW_TOOLCHAIN={value!r} is not a known toolchain "
-            f"(known: {', '.join(sorted(registry))})"
-        )
+        raise ConfigError(f"REBREW_TOOLCHAIN: {unknown_toolchain(value, registry)}")
 
 
 #: ``REBREW_*`` knobs read only at point of use (``load_config`` never sees

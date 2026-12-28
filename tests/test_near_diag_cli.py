@@ -215,7 +215,7 @@ class TestNearDiagCli:
         )
         result = CliRunner().invoke(app, [str(p)])
         assert result.exit_code == 0
-        assert "Delta classification" in result.output
+        assert "Differences at 0x00001000" in result.output
 
 
 class TestVAPositionalResolution:

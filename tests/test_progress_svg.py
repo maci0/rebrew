@@ -6,6 +6,7 @@
 import io
 import itertools
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -17,8 +18,7 @@ from typer.testing import CliRunner
 
 from rebrew.app.main import app
 from rebrew.coverage.progress_svg import MAP_COLORS, main, render, render_map
-from rebrew.status_style import STATUS_HEX
-from rebrew.theme import LIGHT, TOKENS
+from rebrew.theme import CELL, CELL_DARK, TOKENS, TOKENS_DARK
 
 _SVG = "{http://www.w3.org/2000/svg}"
 
@@ -27,7 +27,7 @@ _SVG = "{http://www.w3.org/2000/svg}"
 _MONO_ADVANCE = 1233 / 2048
 
 #: The figure margins the header date and the panels align to.
-_LEFT, _RIGHT = 24, 691
+_LEFT, _RIGHT = 24, 694
 
 _PROJECT_TOML = """\
 [project]
@@ -111,10 +111,24 @@ def _legend(root: ET.Element) -> dict[str, ET.Element]:
     }
 
 
+def _mark(root: ET.Element) -> set[ET.Element]:
+    """The espresso mark, drawn in its own colors."""
+    mark = root.find(f".//{_SVG}g[@class='mark']")
+    assert mark is not None
+    return set(mark.iter())
+
+
 def _cells(root: ET.Element) -> list[ET.Element]:
-    """The map's block paths: every path outside the legend."""
-    legend = set(_legend(root).values())
-    return [path for path in root.iter(f"{_SVG}path") if path not in legend]
+    """The map's block paths: every path outside the legend and the mark."""
+    other = set(_legend(root).values()) | _mark(root)
+    return [path for path in root.iter(f"{_SVG}path") if path not in other]
+
+
+def _words(figure: ET.Element | str) -> str:
+    """The printed text of *figure*, one space between runs."""
+    root = ET.fromstring(figure) if isinstance(figure, str) else figure
+    printed = root.iter(f"{_SVG}text")
+    return " ".join(" ".join("".join(text.itertext()) for text in printed).split())
 
 
 def _assert_text_fits(root: ET.Element) -> list[str]:
@@ -122,7 +136,7 @@ def _assert_text_fits(root: ET.Element) -> list[str]:
 
     Widths use the widest advance of the named mono faces. Returns the lines.
     """
-    assert root.attrib["width"] == "715"
+    assert root.attrib["width"] == "718"
     height = float(root.attrib["height"])
     placed: list[tuple[float, float, float, str]] = []
     by_baseline: dict[float, list[tuple[float, float, str]]] = {}
@@ -174,54 +188,80 @@ class TestCliFigures:
             app, ["coverage", "progress-svg", "status.json", "-o", "epoch.svg"]
         )
         assert result.exit_code == 0, result.output
+        assert "Wrote epoch.svg" in result.output
         assert "1970-01-01 00:00:00 UTC" in Path("epoch.svg").read_text(encoding="utf-8")
 
-    def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
-        """Two legend entries on one swatch make the map unreadable for both."""
-        root = _figure("map")
-        legend = {label: swatch.attrib["fill"] for label, swatch in _legend(root).items()}
-        assert set(legend) == {label for _color, label in MAP_COLORS.values()}
-        assert len(set(legend.values())) == len(legend), legend
-        cells = {path.attrib["fill"] for path in _cells(root)}
-        assert {legend["Size differs"], legend["Compile error"]} <= cells
+    def test_map_legend_tells_every_drawn_state_apart(self, project: Path) -> None:
+        """The legend names the states that are drawn, with their count.
+
+        SIZE_MISMATCH and COMPILE_ERROR share the failure color, so the shape
+        tells them apart.
+        """
+        legend = _legend(_figure("map"))
+        assert set(legend) == {
+            "EXACT 1",
+            "RELOC 1",
+            "SIZE_MISMATCH 1",
+            "COMPILE_ERROR 1",
+            "STUB 1",
+        }
+        looks = {(mark.attrib["fill"], mark.attrib.get("class")) for mark in legend.values()}
+        assert len(looks) == len(legend), looks
+        cells = {path.attrib["fill"] for path in _cells(_figure("map"))}
+        assert {mark.attrib["fill"] for mark in legend.values()} == cells
 
     def test_reloc_blocks_are_hollow_so_they_read_apart_from_exact(self, project: Path) -> None:
         """EXACT and RELOC differ mostly on the blue-yellow axis, which a 4px block loses.
 
-        A RELOC block is a 4px square with a 2px hole, and its legend swatch has
-        the same hole, so the two read apart without hue.
+        A RELOC block is a square with a hole, and its legend swatch has one
+        too, so the two read apart without hue.
         """
         root = _figure("map")
         swatches = _legend(root)
         cells = {path.attrib["fill"]: path.attrib["d"] for path in _cells(root)}
         exact, reloc = (
-            cells[swatches["Exact C"].attrib["fill"]],
-            cells[swatches["Reloc C"].attrib["fill"]],
+            cells[swatches["EXACT 1"].attrib["fill"]],
+            cells[swatches["RELOC 1"].attrib["fill"]],
         )
         # One outer square per block; a hollow block adds one inner subpath.
         assert (exact.count("M"), exact.count("m")) == (1, 0), exact
         assert (reloc.count("M"), reloc.count("m")) == (1, 1), reloc
-        assert "m" not in swatches["Exact C"].attrib["d"]
-        assert "m" in swatches["Reloc C"].attrib["d"]
+        assert "m" not in swatches["EXACT 1"].attrib["d"]
+        assert "m" in swatches["RELOC 1"].attrib["d"]
         desc = root.find(f"{_SVG}desc")
-        assert desc is not None and "Reloc C blocks are hollow" in "".join(desc.itertext())
+        assert desc is not None and "RELOC and SIZE_MISMATCH cells are hollow" in "".join(
+            desc.itertext()
+        )
+
+    @pytest.mark.parametrize("side", [4, 5, 6, 10, 19])
+    def test_a_proven_cell_is_two_equal_bars(self, side: int) -> None:
+        """EXACT and PROVEN are both green, so the shape tells them apart."""
+        from rebrew.coverage.progress_svg import _cell
+
+        first, second = _cell(0, 0, side, "PROVEN").removeprefix("M0 0").split("m0 ")
+        offset, bar = second.split("h", 1)
+        assert f"h{bar}" == first
+        height = int(first.split("v")[1].split("h")[0])
+        # The second bar ends on the lower edge of the cell, clear of the first.
+        assert int(offset) + height == side
+        assert int(offset) > height
+        assert "m" not in _cell(0, 0, side, "EXACT")
 
     @pytest.mark.parametrize(
         ("mode", "note"),
         [
             (
                 "map",
-                "Library and PROVEN blocks do not count as C byte matches. "
-                "Blocks do not measure code size.",
+                "1 cell per function, in address order",
             ),
             (
                 "summary",
-                "Code accounting includes libraries and padding. "
-                "C counts exclude whole-function assembly.",
+                "Matched code includes identified libraries. "
+                "C function matches exclude whole-function assembly and PROVEN.",
             ),
             (
                 "data",
-                "Stored verdicts; records include BSS/views. "
+                "Placement: map/COFF symbols, bounded aliases and section-relative layout spans. "
                 "Content checks do not establish storage ownership.",
             ),
         ],
@@ -231,7 +271,7 @@ class TestCliFigures:
     ) -> None:
         """Measured with the widest advance of the named mono faces, not by eye.
 
-        Each *note* ran past the 715px canvas on one line; it now spans
+        Each *note* ran past the canvas on one line; it now spans
         lines that fit and still reads in full.
         """
         lines = _assert_text_fits(_figure(mode))
@@ -250,7 +290,7 @@ class TestCliFigures:
         root = _figure("map")
         lines = _assert_text_fits(root)
         assert name in "".join(lines), lines
-        assert "5 blocks, including libraries" in lines
+        assert "5 functions" in lines
         names = [t for t in root.iter(f"{_SVG}text") if t.attrib["font-size"] == "15"]
         first_block = min(
             float(path.attrib["d"][1:].split()[1].split("h")[0]) for path in _cells(root)
@@ -288,11 +328,15 @@ class TestCliFigures:
             json.dumps({"targets": {"GAME": target, "TOOL": target}}), encoding="utf-8"
         )
         lines = " ".join(_assert_text_fits(_figure(mode)))
-        digits = f"{big:,} / {big:,}"
+        digits = f"{big:,} of {big:,}"
         labels = (
             ["Initialized data bytes verified", "Verified records (incl. BSS/views)"]
             if mode == "data"
-            else ["Code accounting", "C function matches", "Raw file, original offsets"]
+            else [
+                "Matched code with alignment fill",
+                "C function matches",
+                "Raw file, original offsets",
+            ]
         )
         for label in labels:
             assert label in lines
@@ -377,24 +421,24 @@ def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     }
     report = {"targets": {"test<&>.exe": target}}
     root = ET.fromstring(render(report, "2026-10-18"))
-    text = " ".join(root.itertext())
+    text = _words(root)
     assert "test<&>.exe" in text
     assert "50.0%" in text
     assert "90.0%" in text
     assert "99.0%" in text
-    assert "Code accounting · 90 / 100 bytes" in text
-    assert "C function matches · 5 / 10 functions" in text
-    assert "Raw file, original offsets · 99 / 100 bytes" in text
+    assert "Matched code with alignment fill 90 of 100 bytes" in text
+    assert "C function matches 5 of 10 functions" in text
+    assert "Raw file, original offsets 99 of 100 bytes" in text
     rects = root.findall(".//{http://www.w3.org/2000/svg}rect")
     assert [r.attrib["width"] for r in rects if r.attrib.get("height") == "10"] == [
-        "635",
-        "571.50",
-        "635",
-        "317.50",
-        "635",
-        "628.65",
+        "638",
+        "574.20",
+        "638",
+        "319.00",
+        "638",
+        "631.62",
     ]
-    assert "2 assembly matches · 3 functions still to match" in text
+    assert "Functions: 2 matched as assembly, 3 still to match" in text
     assert "Raw file differs from reference" in text
     assert "comparison scaffold" not in text
     target["file"]["matched_bytes"] = 100
@@ -404,9 +448,9 @@ def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
     assert "test<&>.exe:" in desc.text
-    assert "Code accounting: 90 / 100 bytes (90.0%)." in desc.text
+    assert "Matched code with alignment fill: 90 of 100 bytes (90.0%)." in desc.text
     target["functions"]["total"] = 8
-    assert "1 function still to match" in render(report, "2026-10-18")
+    assert "1 still to match" in render(report, "2026-10-18")
     target["naked_matched"] = 8
     with pytest.raises(ValueError, match="Inconsistent function counts"):
         render(report, "2026-10-18")
@@ -423,17 +467,23 @@ def test_progress_missing_image_is_uncompared_not_zero_agreement(image: dict) ->
         **image,
     }
     root = ET.fromstring(render({"targets": {"game": target}}, "2026-10-20"))
-    text = " ".join(root.itertext())
-    assert "Raw file, original offsets · no image compared" in text
-    assert "N/A" in text
+    text = _words(root)
+    assert "Raw file, original offsets no image compared" in text
+    assert "%" not in text.split("no image compared")[1]
     assert "Raw file equals reference" not in text
 
 
 def test_progress_retains_a_target_without_reference_text() -> None:
     target = {"functions": {"total": 1}, "status": {"STUB": 1}, "naked_matched": 0}
-    svg = render({"targets": {"game": target}}, "2026-10-20")
-    assert "Code accounting · 0 / 0 bytes" in svg
-    assert "C function matches · 0 / 1 functions" in svg
+    text = _words(render({"targets": {"game": target}}, "2026-10-20"))
+    assert "Matched code with alignment fill no bytes" in text
+    assert "C function matches 0 of 1 function 0.0%" in text
+
+
+def test_progress_never_rounds_a_match_away() -> None:
+    target = {"functions": {"total": 2810}, "status": {"EXACT": 1}, "naked_matched": 0}
+    text = _words(render({"targets": {"game": target}}, "2026-10-20"))
+    assert "C function matches 1 of 2,810 functions <0.1%" in text
 
 
 @pytest.mark.parametrize(
@@ -471,15 +521,58 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
     assert sum(p.attrib["d"].count("M") for p in paths) == 5
     assert len({p.attrib["fill"] for p in paths}) == 5
     assert paths[0].attrib["d"].startswith("M24 ")
-    assert paths[1].attrib["d"].startswith("M29 ")
-    text = " ".join(root.itertext())
+    assert paths[1].attrib["d"].startswith("M45 ")
+    text = _words(root)
     assert "game<&>.exe" in text
-    assert "5 blocks, including libraries" in text
+    assert "5 functions, libraries included" in text
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
-    assert "5 blocks including libraries, 1 library" in desc.text
-    assert "1 exact c" in desc.text
-    assert "1 pending." in desc.text
+    # In the legend's order. Assembly that matches is EXACT too, so the word
+    # beside it counts C alone.
+    assert "5 functions, libraries included, 1 EXACT C, 1 Assembly" in desc.text
+    assert "1 LIBRARY, 1 Not compared." in desc.text
+    assert "1 Not compared." in desc.text
+
+
+def test_function_map_uses_the_status_words() -> None:
+    """The figure said "Pending" where the report and the dashboard say STUB."""
+    states = ("EXACT", "RELOC", "PROVEN", "NEAR_MATCHING", "STUB", "SIZE_MISMATCH", "COMPILE_ERROR")
+    rows = [(0x401000 + i, state) for i, state in enumerate(states)]
+    root = ET.fromstring(render_map({"game": [*rows, (0x402000, "PENDING")]}, "2026-10-18"))
+    legend = _legend(root)
+    assert list(legend) == [*(f"{state} 1" for state in states), "Not compared 1"]
+    looks = {(mark.attrib["fill"], mark.attrib.get("class")) for mark in legend.values()}
+    assert len(looks) == len(legend)
+
+
+def test_function_map_note_names_only_the_states_it_draws() -> None:
+    def words(*states: str) -> str:
+        rows = [(0x401000 + i, state) for i, state in enumerate(states)]
+        return _words(ET.fromstring(render_map({"game": rows}, "2026-10-18")))
+
+    assert "PROVEN functions are not C byte matches." in words("EXACT", "PROVEN")
+    assert "LIBRARY functions are not C byte matches." in words("LIBRARY")
+    assert "not C byte matches" not in words("EXACT", "PENDING")
+
+
+def test_function_map_without_functions_draws_no_empty_grid() -> None:
+    root = ET.fromstring(render_map({"game": []}, "2026-10-18"))
+    text = _words(root)
+    assert "no functions" in text
+    assert "1 cell per function" not in text
+    assert root.find(f".//{_SVG}g[@id='legend']") is None
+    assert {*root.iter(f"{_SVG}path")} <= _mark(root)
+    last = max(float(t.attrib["y"]) for t in root.iter(f"{_SVG}text"))
+    assert float(root.attrib["height"]) == last + 24
+
+
+@pytest.mark.parametrize("count", [40, 300, 400, 500, 600, 700, 5000])
+def test_function_map_row_ends_on_the_text_edge(count: int) -> None:
+    """Every pitch fills the width that the header and the legend use."""
+    rows = [(0x401000 + i, "EXACT") for i in range(count)]
+    root = ET.fromstring(render_map({"game": rows}, "2026-10-18"))
+    cells = re.findall(r"M(\d+) \d+h(\d+)", _cells(root)[0].attrib["d"])
+    assert max(int(x) + int(side) for x, side in cells) == _RIGHT
 
 
 def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
@@ -495,33 +588,33 @@ def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
         "bytes": {"verified": 10, "drift": 60, "unchecked": 20, "untracked": 10},
     }
     root = ET.fromstring(render({"targets": {"game<&>": {"data": data}}}, "today", data=True))
-    text = " ".join(root.itertext())
+    text = _words(root)
     assert "game<&>" in text
-    assert "Initialized data bytes verified · 10 / 100 bytes" in text
-    assert "Verified records (incl. BSS/views) · 4 / 10 records" in text
-    assert "EXACT records at reference VA · 2 / 10 records" in text
+    assert "Initialized data bytes verified 10 of 100 bytes" in text
+    assert "Verified records (incl. BSS/views) 4 of 10 records" in text
+    assert "EXACT records at reference VA 2 of 10 records" in text
     assert "Placement: map/COFF symbols, bounded aliases and section-relative layout spans." in text
-    assert "3 displaced · 1 other drift · 2 unchecked records" in text
+    assert "Records: 3 displaced, 1 other drift, 2 unchecked" in text
     desc = root.find(".//{http://www.w3.org/2000/svg}desc")
     assert desc is not None
-    assert "Initialized data bytes verified: 10 / 100 bytes (10.0%)." in desc.text
-    assert "3 displaced, 1 other drift, 2 unchecked records." in desc.text
-    assert "Bytes: 60 drift · 20 unchecked · 10 untracked" in text
+    assert "Initialized data bytes verified: 10 of 100 bytes (10.0%)." in desc.text
+    assert "Records: 3 displaced, 1 other drift, 2 unchecked." in desc.text
+    assert "Bytes: 60 drift, 20 unchecked, 10 untracked" in text
     rects = root.findall(".//{http://www.w3.org/2000/svg}rect")
     assert [r.attrib["width"] for r in rects if r.attrib.get("height") == "10"] == [
-        "635",
-        "63.50",
-        "635",
-        "254.00",
-        "635",
-        "127.00",
+        "638",
+        "63.80",
+        "638",
+        "255.20",
+        "638",
+        "127.60",
     ]
     # A verified BSS/view record does not imply initialized byte coverage.
     data["verified_bytes"] = data["bytes"]["verified"] = 0
     data["bytes"]["untracked"] = 20
     chart = render({"targets": {"game": {"data": data}}}, "today", data=True)
-    assert "Initialized data bytes verified · 0 / 100 bytes" in chart
-    assert "Verified records (incl. BSS/views) · 4 / 10 records" in chart
+    assert "Initialized data bytes verified 0 of 100 bytes" in _words(chart)
+    assert "Verified records (incl. BSS/views) 4 of 10 records" in _words(chart)
 
 
 def test_progress_bar_width_floors_instead_of_rounding_to_full_track() -> None:
@@ -537,14 +630,29 @@ def test_progress_bar_width_floors_instead_of_rounding_to_full_track() -> None:
         },
         "today",
     )
-    assert 'width="634.99"' in chart
-    assert 'width="635.00"' not in chart
+    assert 'width="637.99"' in chart
+    assert 'width="638.00"' not in chart
 
 
-def test_data_chart_without_data_reports_unavailable_percentages() -> None:
+@pytest.mark.parametrize("status", [{"EXACT": 2}, {"EXACT": 1, "STUB": 1}])
+def test_a_card_ends_as_far_below_its_last_line_with_and_without_counts(status: dict) -> None:
+    """Without a "still to match" line the card was 9px deeper."""
+    target = {"functions": {"total": 2}, "status": status, "naked_matched": 0}
+    root = ET.fromstring(render({"targets": {"game": target}}, "today"))
+    card = next(r for r in root.iter(f"{_SVG}rect") if "stroke" in r.attrib)
+    bottom = float(card.attrib["y"]) + float(card.attrib["height"])
+    lines = (float(t.attrib["y"]) for t in root.iter(f"{_SVG}text"))
+    assert bottom - max(y for y in lines if y < bottom) == 18
+
+
+def test_data_chart_without_data_has_no_percentage_and_no_bar() -> None:
+    """An empty track reads as 0%: nothing to measure draws none."""
     chart = render({"targets": {"game": {}}}, "today", data=True)
-    assert chart.count("(N/A)") == 3  # once per bar in <desc>, plus the printed percent
-    assert "100.0%" not in chart
+    text = _words(chart)
+    assert "Initialized data bytes verified no bytes" in text
+    assert text.count("no records") == 2
+    assert "%" not in text.split("no bytes")[1]
+    assert 'height="10"' not in chart
 
 
 @pytest.mark.parametrize(
@@ -576,23 +684,26 @@ def test_data_chart_rejects_inconsistent_accounting(change: dict) -> None:
 
 
 def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
-    """No second palette: every fill is a theme token or a status mark.
+    """No second palette: every fill is a theme token or a brand cell.
 
     The graphic ships beside the report, so a slate ground, a neon status
-    hue, a 16px radius or a sans stack reads as a different tool.  The
-    ``0x`` mug chip is the one token pair the favicon already defines
-    (``mark`` on ``ink``).
+    hue, a 16px radius or a sans stack reads as a different tool.
     """
-    assert MAP_COLORS["EXACT"] == (STATUS_HEX["EXACT"], "Exact C")
-    assert MAP_COLORS["RELOC"] == (STATUS_HEX["RELOC"], "Reloc C")
-    assert MAP_COLORS["LIBRARY"] == (STATUS_HEX["LIBRARY"], "Library")
-    assert MAP_COLORS["PROVEN"] == (STATUS_HEX["PROVEN"], "Proven only")
-    assert MAP_COLORS["NEAR_MATCHING"] == (STATUS_HEX["NEAR_MATCHING"], "Near match")
-    assert MAP_COLORS["SIZE_MISMATCH"] == (STATUS_HEX["SIZE_MISMATCH"], "Size differs")
-    assert MAP_COLORS["PENDING"] == (STATUS_HEX["SKIP"], "Pending")
-    assert MAP_COLORS["COMPILE_ERROR"] == (STATUS_HEX["COMPILE_ERROR"], "Compile error")
-    # ASSEMBLY has no status mark; it keeps the brand thunk purple.
-    assert MAP_COLORS["ASSEMBLY"] == (LIGHT["thunk"], "Assembly")
+    roles = {
+        "EXACT": "exact",
+        "RELOC": "reloc",
+        "ASSEMBLY": "thunk",
+        "LIBRARY": "library",
+        "PROVEN": "proven",
+        "NEAR_MATCHING": "near",
+        "SIZE_MISMATCH": "fail",
+        "COMPILE_ERROR": "fail",
+        "STUB": "stub",
+        "PENDING": "stub",
+    }
+    assert {state: color for state, (color, _) in MAP_COLORS.items()} == {
+        state: CELL[role] for state, role in roles.items()
+    }
 
     chart = render(
         {
@@ -609,13 +720,20 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
         TOKENS["sunken"],
         TOKENS["pressed"],
         TOKENS["line"],
-        TOKENS["mark"],
     }
     allowed = chrome | {color for color, _label in MAP_COLORS.values()}
     root = ET.fromstring(chart)
     namespace = "{http://www.w3.org/2000/svg}"
-    fills = {el.attrib["fill"] for el in root.iter() if "fill" in el.attrib}
+    painted = set(root.iter()) - _mark(root)
+    fills = {el.attrib["fill"] for el in painted if "fill" in el.attrib}
     assert fills <= allowed, fills - allowed
+    # Every light fill has its dark one, keyed on the attribute.
+    for name in ("surface", "sunken", "pressed", "faint", "line"):
+        assert f'[fill="{TOKENS[name]}"] {{ fill: {TOKENS_DARK[name]}; }}' in chart
+    for role, color in CELL.items():
+        assert f'[fill="{color}"] {{ fill: {CELL_DARK[role]}; }}' in chart
+    # Green is a byte-identical function, and a bar is not one.
+    assert CELL["exact"] not in fills
     # Every step comes from the shared type scale (rem x 16), no near-miss
     # literals between the caption and heading steps.
     # Mirror production _px(): Decimal half-up, not float round() (banker's).
@@ -637,15 +755,16 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
         str(size) for size in scale
     }
     # The shared 2px radius, and the mono stack: no 16px filler, no sans.
-    assert {el.attrib["rx"] for el in root.iter(f"{namespace}rect") if "rx" in el.attrib} == {"2"}
-    assert {el.attrib["font-family"] for el in root.iter(f"{namespace}g")} == {TOKENS["mono"]}
+    assert {el.attrib["rx"] for el in painted if "rx" in el.attrib} == {"2"}
+    families = [el.attrib.get("font-family") for el in root.iter(f"{namespace}g")]
+    assert set(families) - {None} == {TOKENS["mono"]}
     # A standalone SVG has no host <html lang> to inherit (WCAG 3.1.1).
     # Only xml:lang is conforming on <svg>;
     # the namespace form is the assertion, bare lang must stay absent.
     assert root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "en"
     assert "lang" not in root.attrib
     assert "xml:lang" in render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")
-    # Fluid width (WCAG 1.4.10): the fixed 715px intrinsic width must not
+    # Fluid width (WCAG 1.4.10): the fixed intrinsic width must not
     # force horizontal scrolling at a 320px reflow, so the SVG caps itself
     # at the containing block while keeping its aspect ratio.
     assert root.attrib.get("style") == "max-width:100%;height:auto"
@@ -661,7 +780,8 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     for svg in (chart, render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")):
         assert (
             "@media (forced-colors: active) { text, path { fill: CanvasText; } "
-            "path.hollow { fill-rule: evenodd; } rect { fill: none; stroke: CanvasText; } }"
+            "path.hollow { fill-rule: evenodd; } rect { fill: none; stroke: CanvasText; } "
+            ".mark { forced-color-adjust: none; }"
         ) in svg
 
 
@@ -682,14 +802,13 @@ def test_svg_chrome_and_status_colors_meet_text_contrast() -> None:
         hi, lo = sorted((lum(a), lum(b)), reverse=True)
         return (hi + 0.05) / (lo + 0.05)
 
-    ground, panel, track = TOKENS["sunken"], TOKENS["surface"], TOKENS["pressed"]
-    # 11-12px chrome text and the 17px bar percentages are normal text
-    # (WCAG 1.4.3): 4.5:1 on both grounds the SVG paints on.
-    for fg in (TOKENS["faint"], TOKENS["ink"]):
-        assert ratio(fg, ground) >= 4.5, fg
-        assert ratio(fg, panel) >= 4.5, fg
-    for name, (fill, _label) in MAP_COLORS.items():
-        assert ratio(fill, panel) >= 4.5, (name, fill)
-        assert ratio(fill, ground) >= 4.5, (name, fill)
-        # Bar segments read against the track they replace (WCAG 1.4.11).
-        assert ratio(fill, track) >= 3.0, (name, fill)
+    for tokens, cells in ((dict(TOKENS), CELL), ({**TOKENS, **TOKENS_DARK}, CELL_DARK)):
+        ground, panel, track = tokens["sunken"], tokens["surface"], tokens["pressed"]
+        for name in ("faint", "ink"):
+            assert ratio(tokens[name], ground) >= 4.5, name
+            assert ratio(tokens[name], panel) >= 4.5, name
+        # A block is a graphic with its state in the legend beside it (WCAG 1.4.11).
+        for role, fill in cells.items():
+            assert ratio(fill, ground) >= 3.0, (role, fill)
+        # A bar reads against the track it covers.
+        assert ratio(tokens["line"], track) >= 3.0

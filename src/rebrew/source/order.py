@@ -23,7 +23,6 @@ _EPILOG = (
     "  rebrew build order-sources src/*.c  # Print the VA-ordered source list\n\n"
     "  # Supply a missing first address\n"
     "  rebrew build order-sources src/*.c --first-va helpers.c=0x10001000\n\n"
-    "  # Machine-readable order\n"
     "  rebrew build order-sources src/*.c --exclude test_helpers.c --json\n"
 )
 
@@ -136,8 +135,8 @@ def main(
             print(f)
         if excluded:
             console.print(
-                f"[yellow]# excluded (absent from original):"
-                f" {sorted(untrusted_ident(name) for name in excluded)}[/yellow]"
+                f"[yellow]# excluded (absent from original):[/yellow]"
+                f" {sorted(untrusted_ident(name) for name in excluded)}"
             )
 
 

@@ -8,7 +8,7 @@ const elements = installDom(
 		// whether the bootstrap payload already covers the on-screen view.
 		value: id === "target" ? "t" : "",
 		innerHTML: "",
-		textContent: "",
+		textContent: id === "reload" ? "Reload" : "",
 		hidden: true,
 		attributes: {},
 		setAttribute(name, value) {

@@ -279,7 +279,7 @@ class TestVerifyText:
         _make_built(tmp_path)
         result = CliRunner().invoke(app, ["--text"])
         assert result.exit_code == EXIT_MISMATCH
-        assert "misplaced: 1" in result.output
+        assert "0 at the reference address, 1 at another" in result.output
         assert "MISPLACED" in result.output
 
     def test_missing_built_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

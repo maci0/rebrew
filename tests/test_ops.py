@@ -3873,6 +3873,24 @@ class TestReconstructionOps:
         assert status == 400
         assert cached_capture.cache_info().misses == 1
 
+    @pytest.mark.parametrize("stored", ["mini", "server.dll"])
+    def test_analyse_keeps_the_target_of_a_file_renamed_since(
+        self, tmp_path: Path, stored: str
+    ) -> None:
+        from rebrew.ops import run_intake
+
+        filestore, workspace = _worker_dirs(tmp_path)
+        config = WorkerConfig(filestore.resolve(), workspace.resolve())
+        project = workspace / "projects" / SHA256
+        project.mkdir(parents=True)
+        run_intake(BINARY, project, stored)
+        request = {**_analyse_request(), "name": "another name.exe"}
+        status, body = dispatch(config, "rebrew.analyse", json.dumps(request).encode())
+        assert status == 200, body
+        report = json.loads(body)
+        assert [target["name"] for target in report["targets"]] == [stored]
+        assert report["analysis_capture"]["target"] == stored
+
     def test_analyse_rejects_scope_symlink_to_another_project(self, tmp_path: Path) -> None:
         filestore, workspace = _worker_dirs(tmp_path)
         target = workspace / "other"
@@ -4454,7 +4472,7 @@ class TestReconstructionOps:
         entries[1]["name"] = "g\n@8"
         inventory.write_text(json.dumps(entries), encoding="utf-8")
         source = _call(config, "rebrew.skeleton", request)["source"]
-        assert unread in source and "ends in a tail call — write the body" in source, source
+        assert unread in source and "ends in a tail call; write the body" in source, source
 
     def test_a_call_past_its_ceiling_is_refused_while_the_worker_answers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -10476,7 +10494,7 @@ class TestDecompilersOffered:
 
         def refused(*_args: Any, **_kwargs: Any) -> Any:
             raise McpError(
-                "Failed to initialize MCP session: [Errno 111] Connection refused", kind="network"
+                "cannot open an MCP session: [Errno 111] Connection refused", kind="network"
             )
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", refused)

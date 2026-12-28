@@ -23,12 +23,12 @@ without compiling.
 ## Single-function sweep
 
 ```bash
-rebrew match flags src/<target>/<file>.c # targeted tier (default)
-rebrew match flags src/<target>/<file>.c --tier quick # first pass
+rebrew match flags src/<target>/<file>.c                  # targeted tier (default)
+rebrew match flags src/<target>/<file>.c --tier quick     # first pass
 rebrew match flags src/<target>/<file>.c --tier targeted
 rebrew match flags src/<target>/<file>.c --tier normal
-rebrew match flags src/<target>/<file>.c --tier thorough # requires authorized long-run scope
-rebrew match flags src/<target>/<file>.c --tier full # requires authorized long-run scope
+rebrew match flags src/<target>/<file>.c --tier thorough  # requires authorized long-run scope
+rebrew match flags src/<target>/<file>.c --tier full      # requires authorized long-run scope
 ```
 
 | Tier | MSVC 6.0 combinations before sampling | When to use |
@@ -51,21 +51,21 @@ blind sweep; heuristics: `codegen-hints.md` (same directory).
 ## Batch matching (`match batch`)
 
 ```bash
-rebrew match batch --algorithm flags # batch: all NEAR_MATCHING
-rebrew match batch --algorithm flags --fix-cflags # update CFLAGS after validating winning flags
-rebrew match batch --algorithm flags-then-ga # sweep, then GA with best flags
-rebrew match batch --algorithm flags-then-ga --skip-recent 24 # skip recent GA runs
+rebrew match batch --algorithm flags          # batch: all NEAR_MATCHING
+rebrew match batch --algorithm flags --fix-cflags  # update CFLAGS after validating winning flags
+rebrew match batch --algorithm flags-then-ga  # sweep, then GA with best flags
+rebrew match batch --algorithm flags-then-ga --skip-recent 24  # skip recent GA runs
 rebrew match batch --near-miss
 rebrew match batch --improve
 rebrew match batch --threshold 8
 rebrew match batch --max-stubs 10
 rebrew match batch --min-size 32 --max-size 512
-rebrew match batch --filter "render" # source-path substring
+rebrew match batch --filter "render"          # source-path substring
 rebrew match batch --timeout-min 5
 rebrew match batch --dry-run
 rebrew match history --json
-rebrew match solutions --best --json                       # best GA score per function from .rebrew/ga_runs.jsonl
-rebrew match partitions --dry-run                         # TU-partition search (original was amalgamated)
+rebrew match solutions --best --json          # best GA score per function from .rebrew/ga_runs.jsonl
+rebrew match partitions --dry-run             # TU-partition search (original was amalgamated)
 ```
 
 Check `rebrew match history` before long batches. `--skip-recent N` skips
