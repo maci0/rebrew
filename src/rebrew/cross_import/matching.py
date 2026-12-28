@@ -104,6 +104,7 @@ __all__ = [
     "library_vas",
     "matched_source_bytes",
     "merge_sizeless_warning",
+    "no_destination_reason",
     "range_contains_factory",
     "rank_source_candidates",
     "registry",
