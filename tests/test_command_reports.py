@@ -587,7 +587,7 @@ def test_rehome_prints_the_rows_that_change(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(rehome, "require_config", lambda **_kwargs: None)
     monkeypatch.setattr(rehome, "rehome_functions", lambda *_args, **_kwargs: rows)
     shown = CliRunner().invoke(rehome.app, ["--dry-run", "0x401290=src/actor.c"]).output
-    assert shown == "Dry run: would update 1 row\n0x00401290 hit: src/hit.c -> src/actor.c\n"
+    assert shown == "Dry run: would update 1 row\n0x00401290 hit: src/hit.c → src/actor.c\n"
     del rows[0]
     shown = CliRunner().invoke(rehome.app, ["0x401290=src/hit.c"]).output
     assert shown == "Nothing to update: every row names its new file already\n"

@@ -241,7 +241,7 @@ def instruction_listing(config: WorkerConfig, req: SizedAddressRequest) -> dict[
     from rebrew.formats.binary_loader import extract_raw_bytes
 
     if not 1 <= req.size <= MAX_BYTES:
-        raise invalid_request(f"size must be 1 to {MAX_BYTES} bytes, got {req.size}")
+        raise invalid_request(f"size must be 1 to {MAX_BYTES:,} bytes, got {req.size}")
     va = address_va(req.va)
     cfg = target_config(project_root(config, req.project_dir), req.sha256)
     code = extract_raw_bytes(cfg.target_binary, va, req.size)
@@ -877,7 +877,7 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
                         if len(entries) >= max_files or size > max_bytes:
                             raise report_output_invalid(
                                 f"the generated report is over {max_files} files "
-                                f"or {max_bytes} bytes"
+                                f"or {max_bytes:,} bytes"
                             )
                         relative = path.relative_to(out).as_posix()
                         if relative not in kinds:

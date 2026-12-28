@@ -320,7 +320,7 @@ class LayoutComparison:
         names = self._rows_between(number, expected, native)
         what = "rows inside: " + ", ".join(names) if names else self._content(expected, size)
         detail = (
-            f"{size} bytes between {self.label(before)} of {self.object_path(before)} and "
+            f"{size:,} bytes between {self.label(before)} of {self.object_path(before)} and "
             f"{self.label(after)}; {what}"
         )
         self._add("hole", [after], expected, detail, size)

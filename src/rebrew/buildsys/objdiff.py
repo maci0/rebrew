@@ -118,7 +118,7 @@ def _pack_placed_functions(
             raise ValueError(f"negative placement offset {offset} for {name!r}")
         if offset + len(blob) > _MAX_PLACED_SECTION_BYTES:
             raise ValueError(
-                f"placement for {name!r} at offset {offset} ({len(blob)} bytes) exceeds the {_MAX_PLACED_SECTION_BYTES}-byte section limit"
+                f"placement for {name!r} at offset {offset} ({len(blob):,} bytes) exceeds the {_MAX_PLACED_SECTION_BYTES}-byte section limit"
             )
         pad = offset - len(body)
         if pad > 0:
@@ -126,7 +126,7 @@ def _pack_placed_functions(
         elif pad < 0:
             raise ValueError(
                 f"overlapping placement for {name!r} at offset {offset} "
-                f"(section already {len(body)} bytes)"
+                f"(section already {len(body):,} bytes)"
             )
         body += blob
         symbols.append((name, offset, len(blob)))

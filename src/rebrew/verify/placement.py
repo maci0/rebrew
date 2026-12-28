@@ -335,11 +335,11 @@ def main(
                     f"    shift {row['shift']:+d}  {counted(row['matches'], 'matching byte')}{mark}"
                 )
         if drifted:
-            console.print("  [dim]placement drift by object:[/dim]")
+            console.print("  [dim]Placement drift by object:[/dim]")
             for stats in drifted[:limit]:
                 console.print(
                     f"    {untrusted_ident(Path(stats['object']).name):32} "
-                    f"{stats['misplaced']} of {stats['symbols']} misplaced  "
+                    f"{stats['misplaced']:,} of {stats['symbols']:,} misplaced  "
                     f"mean delta {stats['mean_delta']:+.2f} B"
                 )
     if bad:
@@ -378,7 +378,7 @@ def _check_operands(
             console.print(f"  [dim]skipped {count}: {reason}[/dim]")
         for finding in shown:
             console.print(
-                f"  {finding['kind']:9} {untrusted_ident(finding['symbol'])} for "
+                f"  {finding['kind'].replace('neighbour', 'neighbor'):9} {untrusted_ident(finding['symbol'])} for "
                 f"{untrusted_ident(finding['variable'])} at {finding['variable_va']}"
             )
             if finding["kind"] == "code":

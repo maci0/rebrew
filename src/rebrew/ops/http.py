@@ -1636,7 +1636,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             self._refuse(INVALID_REQUEST, "Content-Length is required", 411)
             return
         if length > MAX_REQUEST_BYTES:
-            self._refuse(INVALID_REQUEST, f"request exceeds {MAX_REQUEST_BYTES} bytes", 413)
+            self._refuse(INVALID_REQUEST, f"request exceeds {MAX_REQUEST_BYTES:,} bytes", 413)
             return
         cancellation = Cancellation()
         if (seconds := self.headers.get(TIMEOUT_HEADER)) is not None:

@@ -64,7 +64,7 @@ def initial_value(kind: str, data: bytes, pointer: Callable[[int], str]) -> str:
         raise ValueError(f"the initial value of {kind} needs its layout")
     size = element_size(kind)
     if not data or len(data) % size:
-        raise ValueError(f"{len(data)} bytes do not fit {kind}")
+        raise ValueError(f"{len(data):,} bytes do not fit {kind}")
     text = data.rstrip(b"\0")
     if base.rstrip().endswith("*"):
         values = [pointer(word) for word in struct.unpack(f"<{len(data) // 4}I", data)]
@@ -76,7 +76,7 @@ def initial_value(kind: str, data: bytes, pointer: Callable[[int], str]) -> str:
         values = [word.strip() for word in words if word.strip()]
     if not bracket:
         if len(values) != 1:
-            raise ValueError(f"{len(data)} bytes do not fit {kind}")
+            raise ValueError(f"{len(data):,} bytes do not fit {kind}")
         return values[0]
     lines = [", ".join(values[at : at + 12]) for at in range(0, len(values), 12)]
     return "{" + ",\n    ".join(lines) + "}"

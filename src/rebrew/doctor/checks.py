@@ -227,9 +227,9 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
             status=OK,
             message=(
                 f"Loaded {cfg.binary_format.upper()} "
-                f"(base=0x{info.image_base:08x}, "
-                f".text=0x{info.text_va:08x}, "
-                f"{sections} sections)"
+                f"(image base 0x{info.image_base:08x}, "
+                f".text at 0x{info.text_va:08x}, "
+                f"{counted(sections, 'section')})"
             ),
         )
     except (ValueError, OSError) as e:
@@ -261,7 +261,7 @@ def check_arch_format(cfg: ProjectConfig) -> CheckResult:
     return CheckResult(
         name="Arch / Format",
         status=OK,
-        message=f"arch={cfg.arch}, format={cfg.binary_format}",
+        message=f"{cfg.arch}, {cfg.binary_format}",
     )
 
 

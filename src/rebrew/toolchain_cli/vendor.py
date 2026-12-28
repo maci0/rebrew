@@ -421,7 +421,7 @@ def download_pinned_url(
                         received += len(chunk)
                         if received > MAX_PINNED_DOWNLOAD_BYTES:
                             raise ToolchainError(
-                                f"toolchain download exceeds {MAX_PINNED_DOWNLOAD_BYTES} bytes from {hop_url!r}",
+                                f"toolchain download exceeds {MAX_PINNED_DOWNLOAD_BYTES:,} bytes from {hop_url!r}",
                                 kind="validation",
                             )
                         fh.write(chunk)

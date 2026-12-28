@@ -1200,19 +1200,19 @@ def _download_artifact(
             raise RecompileError("recompile artifact Content-Length is invalid", kind="protocol")
         if digits and len(digits) > len(str(_MAX_ARTIFACT_BYTES)):
             raise RecompileError(
-                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES:,} bytes",
                 kind="protocol",
             )
         if digits and int(digits) > _MAX_ARTIFACT_BYTES:
             raise RecompileError(
-                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES:,} bytes",
                 kind="protocol",
             )
     # The cap ran while reading (streaming) or over the buffered stand-in
     # body, so the artifact never exceeds the limit in memory or on disk.
     if art.body is None:
         raise RecompileError(
-            f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+            f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES:,} bytes",
             kind="protocol",
         )
     if not art.body:
@@ -1264,13 +1264,13 @@ def _check_bundle(includes: Mapping[str, str], source_dir: str) -> None:
         size = len(text.encode("utf-8"))
         if size > MAX_INCLUDE_FILE_BYTES:
             raise RecompileError(
-                f"{path} is {size} bytes, over the service's {MAX_INCLUDE_FILE_BYTES} per file",
+                f"{path} is {size:,} bytes, over the service's {MAX_INCLUDE_FILE_BYTES:,} per file",
                 kind="validation",
             )
         total += size
     if total > MAX_INCLUDE_TOTAL_BYTES:
         raise RecompileError(
-            f"include files total {total} bytes, over the service's {MAX_INCLUDE_TOTAL_BYTES}",
+            f"include files total {total:,} bytes, over the service's {MAX_INCLUDE_TOTAL_BYTES:,}",
             kind="validation",
         )
 
@@ -1828,7 +1828,7 @@ def compile_source(
                     read(_LOST_REPLY)
                     if resp.body is None:
                         raise RecompileError(
-                            f"recompile compile reply exceeds {_MAX_COMPILE_REPLY_BYTES} bytes",
+                            f"recompile compile reply exceeds {_MAX_COMPILE_REPLY_BYTES:,} bytes",
                             kind="protocol",
                             retryable=True,
                         )

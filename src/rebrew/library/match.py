@@ -89,6 +89,7 @@ lazy from rebrew.library.gen_flirt_pat import (
     parse_coff_obj,
 )
 lazy from rebrew.utils import (
+    agree,
     atomic_write_text,
     container_runtime,
     counted,
@@ -1074,7 +1075,7 @@ def _findings(
                 raise binary_error or RuntimeError("target binary unavailable")
             data = extract_bytes_at_va(binary_info, va, size, trim_padding=False)
             if data is None:
-                raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
+                raise ValueError(f"VA 0x{va:08x} ({size:,} bytes) not found in binary")
         except Exception as exc:
             unchecked.append(
                 {
@@ -1823,8 +1824,8 @@ def main(
             if f["symbol"] is None:
                 console.print("              Masked bytes do not resolve a unique symbol.")
         console.print(
-            f"\n{counted(len(found), 'function')}. These do not need reversing: the linker supplies "
-            "them. Delete the source, or add the VA to the --allow file with a reason "
+            f"\n{counted(len(found), 'function')} {agree(len(found), 'needs', 'need')} no reversing: "
+            f"the linker supplies {agree(len(found), 'it', 'them')}. Delete the source, or add the VA to the --allow file with a reason "
             "if the file must stay for link reasons."
         )
     if unchecked and not json_output:

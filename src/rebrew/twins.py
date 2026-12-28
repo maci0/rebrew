@@ -868,7 +868,8 @@ def sync_twins_main(
     )
     if apply and not dry_run:
         console.print(
-            f"Applied {applied} rows to {cfg_to.module} (skipped {skipped_existing} existing)."
+            f"Recorded {counted(applied, 'twin entry')} in {cfg_to.module}"
+            + (f", {skipped_existing:,} were there already" if skipped_existing else "")
         )
 
     if twins:
@@ -1022,7 +1023,10 @@ def sig_scan_main(
         f"{byte_size(total_bytes)}: {exact_count} EXACT, {reloc_count} RELOC"
     )
     if apply and not dry_run:
-        console.print(f"Applied {applied} LIBRARY entries (skipped {skipped_existing} existing).")
+        console.print(
+            f"Recorded {counted(applied, 'LIBRARY entry')} in {cfg.module}"
+            + (f", {skipped_existing:,} were there already" if skipped_existing else "")
+        )
 
     if matches:
         table = TerminalTable()

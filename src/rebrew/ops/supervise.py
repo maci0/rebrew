@@ -296,8 +296,8 @@ def check_local_compile_ceiling() -> None:
     if COMPILE_CEILINGS.address_space_bytes < LOCAL_COMPILE_ADDRESS_SPACE_BYTES:
         raise OpsError(
             f"this worker compiles locally (REBREW_RECOMPILE_URL is unset), and the compiling "
-            f"ops' address-space ceiling of {COMPILE_CEILINGS.address_space_bytes} bytes is "
-            f"below the {LOCAL_COMPILE_ADDRESS_SPACE_BYTES} bytes a local wine toolchain needs"
+            f"ops' address-space ceiling of {COMPILE_CEILINGS.address_space_bytes:,} bytes is "
+            f"below the {LOCAL_COMPILE_ADDRESS_SPACE_BYTES:,} bytes a local wine toolchain needs"
         )
 
 
@@ -355,7 +355,7 @@ class Supervision:
             space = self.address_space_bytes.get(ceilings.address_space_bytes, "not probed")
             if space is not None:
                 missing.append(
-                    f"address-space ceiling of {ceilings.address_space_bytes} bytes: {space}"
+                    f"address-space ceiling of {ceilings.address_space_bytes:,} bytes: {space}"
                 )
             if commands != "none" and self.sweep is not None:
                 missing.append(self.sweep)
@@ -933,7 +933,7 @@ def _without_answer(name: str, ceilings: Ceilings, exitcode: int | None) -> OpsE
     """The refusal of a child that ended on its own without an answer, by how it ended."""
     if exitcode == ADDRESS_SPACE_EXIT:
         detail = (
-            f"{name} exceeded its address-space ceiling of {ceilings.address_space_bytes} bytes"
+            f"{name} exceeded its address-space ceiling of {ceilings.address_space_bytes:,} bytes"
         )
     elif getattr(signal, "SIGXCPU", None) is not None and exitcode == -signal.SIGXCPU:
         detail = f"{name} exceeded its CPU-time ceiling of {ceilings.cpu_seconds} s"
@@ -942,7 +942,7 @@ def _without_answer(name: str, ceilings: Ceilings, exitcode: int | None) -> OpsE
         # the exit status cannot tell which, so the detail names both ceilings.
         detail = (
             f"{name} was killed by signal {-exitcode}; its ceilings are {ceilings.cpu_seconds} s "
-            f"of CPU time and {ceilings.address_space_bytes} bytes of address space"
+            f"of CPU time and {ceilings.address_space_bytes:,} bytes of address space"
         )
     else:
         return OpsError(f"{name} failed: its process exited with status {exitcode}")

@@ -2018,7 +2018,7 @@ class TestSizeMismatchMatchPercentNone:
         out = capsys.readouterr().err
         reloc_set = _expand_reloc_offsets(list(relocs), n)
         want = [
-            f"  0x{i:04x}  {target[i]:02x} -> {obj[i]:02x}"
+            f"  0x{i:04x}  {target[i]:02x} → {obj[i]:02x}"
             for i in range(n)
             if target[i] != obj[i] and i not in reloc_set
         ][:20]
@@ -2078,7 +2078,7 @@ class TestSizeMismatchMatchPercentNone:
             reloc_set = _expand_reloc_offsets(list(cmp.reloc_offsets or []), n)
             inv_set = _expand_reloc_offsets(list(cmp.inv_reloc_offsets or []), n)
             want = [
-                f"  0x{i:04x}  {target[i]:02x} -> {obj[i]:02x}"
+                f"  0x{i:04x}  {target[i]:02x} → {obj[i]:02x}"
                 for i in range(n)
                 if (target[i] != obj[i] or i in inv_set) and i not in reloc_set
             ][:20]

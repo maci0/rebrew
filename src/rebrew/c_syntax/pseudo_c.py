@@ -114,7 +114,7 @@ def sanitize_tokens(source: str) -> tuple[str, list[str]]:
     out = _sub_outside_literals(out, _JUNK_SPECIFIER_RE, _sub_junk)
 
     def _sub_star(m: re.Match[str]) -> str:
-        changes.append("normalized leading '* cast")
+        changes.append("removed the stray quote before a '*' cast")
         return f"{m.group(1)}"
 
     out = _LEADING_STAR_RE.sub(_sub_star, out)

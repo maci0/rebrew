@@ -198,7 +198,7 @@ def _build_win32_simprocs() -> dict[str, type]:
             local.memory.store(addr + offset, unit)
             if state.solver.is_true(unit == 0):
                 return claripy.BVV(addr, state.arch.bits)
-        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit:,} bytes")
 
     def string_result(state: Any, local: Any, name: str, args: list[Any], **kwargs: Any) -> Any:
         call = angr.SIM_PROCEDURES["libc"][name](**kwargs).execute(local, arguments=args)
@@ -248,7 +248,7 @@ def _build_win32_simprocs() -> dict[str, type]:
             elif is_true(unit == 0):
                 return addr, raw
             raw.append(unit)
-        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit:,} bytes")
 
     def _concrete_charset(state: Any, ptr: Any) -> list[int]:
         """Load concrete non-NUL byte values from *ptr*."""
@@ -269,7 +269,7 @@ def _build_win32_simprocs() -> dict[str, type]:
             if val not in seen:
                 seen.add(val)
                 chars.append(val)
-        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit:,} bytes")
 
     class StringSearch(angr.SimProcedure):
         """strrchr, strspn, strcspn, strpbrk over the bytes before *ptr*'s definite NUL.

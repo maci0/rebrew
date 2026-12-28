@@ -36,7 +36,7 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.formats.pe_image import derive_link_options, parse_pe
 lazy from rebrew.utils import (
     TerminalTable,
@@ -312,9 +312,7 @@ def main(
             if r.get("link_failed"):
                 continue
             stamp_only &= set(r["diffs"])
-        table = TerminalTable(
-            title="build sweep-link-flags: header fields differing from the reference"
-        )
+        table = TerminalTable(title="Header fields that differ from the reference")
         table.add_column("Candidate")
         table.add_column("Differences", justify="right")
         table.add_column("Fields")
@@ -322,7 +320,7 @@ def main(
             if r.get("link_failed"):
                 table.add_row(
                     r["candidate"],
-                    "LINK FAILED",
+                    "link failed",
                     untrusted_ident(truncate_text(r.get("stderr") or "", 80, mark="…")),
                 )
                 continue
@@ -332,10 +330,12 @@ def main(
         if not linked_any:
             # Every candidate failed to link; "differ in every candidate" would
             # wrongly blame all fields on the metadata/objects.
-            console.print("\nNo candidate linked: field classification skipped.")
+            console.print(
+                "\n[red bold]error:[/red bold] no candidate linked, so no field is classified"
+            )
             if keep:
                 console.print(f"\n[dim]Scratch DLLs kept in: {scratch_dir}[/]")
-            error_exit("no candidate linked", json_mode=json_output)
+            raise typer.Exit(code=EXIT_ERROR)
         # classify the stamp-only set: section-derived fields are fixed by the
         # *objects* (data-restore/BSS work), not by link options or header stamps.
         _SECTION_DERIVED = {

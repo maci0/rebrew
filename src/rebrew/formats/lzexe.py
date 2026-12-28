@@ -288,7 +288,7 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
                 bits -= 1
             if out_len >= max_out:
                 raise NotLzexeError(
-                    f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes"
+                    f"corrupt LZEXE stream: decompressed size exceeds {max_out:,} bytes"
                 )
             append(data[si])  # literal
             out_len += 1
@@ -415,7 +415,9 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
                 f"{out_len} bytes of output at position {out_len}"
             )
         if out_len + length > max_out:
-            raise NotLzexeError(f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes")
+            raise NotLzexeError(
+                f"corrupt LZEXE stream: decompressed size exceeds {max_out:,} bytes"
+            )
         start = out_len - dist
         if dist >= length:
             out_extend(out[start : start + length])

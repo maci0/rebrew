@@ -613,9 +613,9 @@ def run_diff(
         else:
             if missing_globals:
                 console.print(
-                    f"\n[bold]hint:[/bold] {len(missing_globals)} unresolved global "
-                    "references ([0] operand); add a GLOBAL annotation for the "
-                    "target address"
+                    f"\n[bold]hint:[/bold] "
+                    f"{counted(len(missing_globals), 'unresolved global reference')} "
+                    "([0] operand); add a GLOBAL annotation for the target address"
                 )
             if blockers:
                 console.print("\nAuto-classified blockers:")

@@ -85,7 +85,7 @@ def build_catalog_data(
             if progress:
                 console.print(
                     f"[yellow]warning:[/yellow] target binary missing ({bin_path}); "
-                    "text_size=0, identified bytes reported as 0%",
+                    "the size of .text is unknown, so identified bytes count as 0%",
                     style="dim",
                 )
             text_size = 0

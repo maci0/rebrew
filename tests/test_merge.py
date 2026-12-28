@@ -288,7 +288,9 @@ class TestMergeBasic:
         # and the bodies keep their markers
         assert text.count("ADDRESS: SERVER") == 2
         # conflicting externs are warned on stderr with the kept spelling
-        assert "conflicting externs for helper" in result.output
+        assert "conflicting externs for helper: kept 'extern int helper(void);', dropped" in (
+            result.output
+        )
 
     def test_consolidate_merges_intrinsics(self, tmp_path: Path, monkeypatch: Any) -> None:
         a = _write(
@@ -356,6 +358,10 @@ class TestMergeBasic:
         assert "fcn_005356e0" in conflicts
         assert len(conflicts["fcn_005356e0"]) == 2
         assert not out.exists()
+        assert (
+            "warning: conflicting declarations of fcn_005356e0: 'extern int fcn_005356e0(void);' "
+            "and 'void fcn_005356e0(void);'. The merge refuses them without --consolidate."
+        ) in " ".join(dry.stderr.split())
 
         apply, out = _invoke(tmp_path, monkeypatch, "--force", str(a), str(b))
         assert apply.exit_code != 0

@@ -5319,7 +5319,7 @@ def watch_files(
 
     last = _stat_keys()
     console.print(
-        f"[dim]Watching {counted(len(last), 'file')}; re-run on every save (Ctrl+C to stop)...[/dim]"
+        f"[dim]Watching {counted(len(last), 'file')}; re-run on every save (Ctrl+C to stop)…[/dim]"
     )
     try:
         while True:
@@ -5334,7 +5334,7 @@ def watch_files(
                 if isinstance(exc, KeyboardInterrupt):
                     raise
                 console.print(
-                    f"[dim]Run failed ({exc.__class__.__name__}), waiting for a fix...[/dim]"
+                    f"[dim]Run failed ({exc.__class__.__name__}), waiting for a fix…[/dim]"
                 )
     except KeyboardInterrupt:
         console.print("[dim]Watch stopped.[/dim]")

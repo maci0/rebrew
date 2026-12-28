@@ -1537,8 +1537,8 @@ def main(
             if data_report["not_comparable"]:
                 console.print(
                     f"  [dim]{counted(data_report['not_comparable'], 'symbol')} not comparable: no file bytes "
-                    f"(zero-fill tail), outside {'.data/.rdata'}, or not in the link map of an image with "
-                    f"displaced data. A zero above bounds only what was compared[/dim]"
+                    f"(zero-fill tail), outside .data/.rdata, or not in the link map of an image with "
+                    f"displaced data. The counts above leave them out[/dim]"
                 )
             for m in data_report["mismatched"][:_DISPLAY_ROWS_MAX]:
                 console.print(
@@ -1551,7 +1551,7 @@ def main(
                     row = displaced_names[name]
                     console.print(
                         f"  [yellow]DISPLACED[/yellow] {untrusted_ident(name)} "
-                        f"({row['va']} -> {row['built_va']}; no bytes at reference VA)"
+                        f"({row['va']} → {row['built_va']}; no bytes at reference VA)"
                     )
                 else:
                     console.print(

@@ -103,7 +103,9 @@ def reconcile_metadata(cfg: ProjectConfig, *, dry_run: bool = False) -> dict[str
 
     selected = metadata_store(cfg.root.resolve() / "rebrew-functions.toml")
     if not isinstance(selected, RoutedStore):
-        raise ValueError("configure multiple metadata read_backends/write_backends to reconcile")
+        raise ValueError(
+            "nothing to reconcile: read_backends and write_backends name one metadata backend"
+        )
     return selected.reconcile(dry_run=dry_run, validate=validate_store_document)
 
 

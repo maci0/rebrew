@@ -69,6 +69,7 @@ lazy from rebrew.cli import (
 )
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
+    agree,
     atomic_write_text,
     counted,
     detect_source_encoding,
@@ -2922,7 +2923,7 @@ def main(
         linker_output_bytes = sys.stdin.buffer.read(_MAX_LINKER_OUTPUT_BYTES + 1)
         if len(linker_output_bytes) > _MAX_LINKER_OUTPUT_BYTES:
             error_exit(
-                f"linker output exceeds {_MAX_LINKER_OUTPUT_BYTES} bytes",
+                f"linker output exceeds {_MAX_LINKER_OUTPUT_BYTES:,} bytes",
                 json_mode=json_output,
             )
         linker_output = linker_output_bytes.decode("utf-8", errors="replace")
@@ -2998,7 +2999,7 @@ def main(
         if dropped and not json_output:
             console.print(
                 f"[yellow]warning:[/] {counted(len(dropped), 'symbol')} defined in "
-                f"{target.name} are not reproduced by this run and will be dropped: "
+                f"{target.name} {agree(len(dropped), 'is', 'are')} not reproduced by this run and will be dropped: "
                 + ", ".join(dropped[:8])
                 + (" …" if len(dropped) > 8 else "")
             )

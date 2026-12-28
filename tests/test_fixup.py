@@ -82,7 +82,7 @@ class TestSanitizeTokens:
             "pseudo-type 'dword' -> 'unsigned int'",
             "qualified name 'GLIBC_2.2.5::stderr' -> 'stderr'",
             "removed specifier '__unaligned'",
-            "normalized leading '* cast",
+            "removed the stray quote before a '*' cast",
         ]
         assert twice == once
         assert changes2 == []

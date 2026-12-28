@@ -1389,7 +1389,7 @@ def recover_project_structs(
     skipped = 0
     if not json_output:
         console.print(
-            f"[bold]Decompiling {counted(len(funcs), 'function')} via {decompiler}...[/bold]"
+            f"[bold]Decompiling {counted(len(funcs), 'function')} via {decompiler}…[/bold]"
         )
 
     def _fetch_one(item: tuple[int, str]) -> tuple[int, str, str | None]:

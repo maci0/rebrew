@@ -594,7 +594,10 @@ class TestNoConfig:
 
         from rebrew.lint import app
 
-        (tmp_path / "rebrew-project.toml").write_text("[project]\n", encoding="utf-8")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "t"\n\n[targets.t]\nbinary = "a.exe"\narch = "nope"\n',
+            encoding="utf-8",
+        )
         vendored = tmp_path / ".venv" / "lib"
         vendored.mkdir(parents=True)
         (vendored / "x.c").write_text("int f(void) { return 0; }\n", encoding="utf-8")
@@ -604,6 +607,9 @@ class TestNoConfig:
         flat = " ".join(result.output.split())
         assert "rebrew lint path/to/file.c" in flat
         assert "x.c" not in result.output
+        # The reason stands once, with its brackets as they are.
+        assert flat.count("[targets.t]: unknown arch 'nope'") == 1
+        assert chr(92) not in flat
 
     def test_bare_lint_without_config_json_envelope(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

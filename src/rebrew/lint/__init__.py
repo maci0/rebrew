@@ -369,10 +369,11 @@ def run_lint(
     except FileNotFoundError:
         no_config = True
     except (KeyError, ValueError) as exc:
-        config_error = untrusted_ident(exc)
-        console.print(
-            f"[yellow]warning:[/yellow] config error ({error_text(config_error)}); config-aware rules disabled"
-        )
+        config_error = str(exc)
+        if files:
+            console.print(
+                f"[yellow]warning:[/yellow] config error ({error_text(untrusted_ident(config_error))}); config-aware rules disabled"
+            )
 
     reversed_dir = cfg.reversed_dir if cfg else None
 

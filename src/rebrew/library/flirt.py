@@ -609,7 +609,7 @@ def inflated_sig(content: bytes, name: str) -> bytes:
     except zlib.error as exc:
         raise SignatureFileError(f"{name} has a body that does not inflate") from exc
     if len(body) > MAX_SIG_INFLATED_BYTES:
-        raise SignatureFileError(f"{name} inflates past {MAX_SIG_INFLATED_BYTES} bytes")
+        raise SignatureFileError(f"{name} inflates past {MAX_SIG_INFLATED_BYTES:,} bytes")
     if not inflater.eof:
         raise SignatureFileError(f"{name} has a truncated compressed body")
     header = bytearray(content[:header_size])
@@ -1557,7 +1557,7 @@ def main(
     if flirt is None:
         error_exit(FLIRT_MISSING_MSG, json_mode=json_output)
 
-    console.print(f"Analyzing {final_exe}...")
+    console.print(f"Analyzing {final_exe}…")
     info = load_binary(final_exe)
     # Two arch strings, deliberately: the *family* ("mips") selects which
     # signatures to load, while capstone and the probe stride need the native
@@ -1588,7 +1588,7 @@ def main(
             )
         error_exit("No signatures loaded", json_mode=json_output)
 
-    console.print("Compiling FLIRT matching engine...")
+    console.print("Compiling FLIRT matching engine…")
     # Each match names the matcher's source: "" for the stated set, else the file's key.
     matchers: list[tuple[Any, str]] = []
     try:
@@ -1615,12 +1615,12 @@ def main(
     if len(regions) == 1:
         console.print(
             f"Searching for signature matches in {byte_size(total_code)} "
-            f"(min function size: {byte_size(min_size)})..."
+            f"(min function size: {byte_size(min_size)})…"
         )
     else:
         console.print(
             f"Searching for signature matches in {byte_size(total_code)} of "
-            f"{counted(len(regions), 'executable section')} (min function size: {byte_size(min_size)})..."
+            f"{counted(len(regions), 'executable section')} (min function size: {byte_size(min_size)})…"
         )
 
     found = 0
@@ -1640,7 +1640,7 @@ def main(
     # the full schema (and the --va single-function check still runs).
     if total_code < _MIN_MATCH_WINDOW:
         console.print(
-            f"[yellow]warning:[/yellow] code sections too small ({total_code} bytes) "
+            f"[yellow]warning:[/yellow] code sections too small ({byte_size(total_code)}) "
             "for FLIRT matching"
         )
 
@@ -1754,7 +1754,7 @@ def main(
             "ambiguous_matches": ambiguous_list,
         }
         if total_code < _MIN_MATCH_WINDOW:
-            output["warning"] = f"code sections too small ({total_code} bytes)"
+            output["warning"] = f"code sections too small ({byte_size(total_code)})"
         json_print(output)
     else:
         console.print(f"\n{counted(found, 'match')} found")

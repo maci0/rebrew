@@ -402,7 +402,7 @@ def pull_data(
             idx -= 1
         return ""
 
-    console.print("Pulling data labels from Ghidra...")
+    console.print("Pulling data labels from Ghidra…")
 
     sections: list[Any] = []
     try:
@@ -568,8 +568,7 @@ def pull_data(
             if not isinstance(data_info, dict):
                 failed += 1
                 console.print(
-                    f"[yellow]warning:[/yellow] get-data at {sym_addr} returned "
-                    f"{type(data_info).__name__}, not a symbol: dropped"
+                    f"[yellow]warning:[/yellow] get-data at {sym_addr} returned no symbol; dropped"
                 )
                 continue
 

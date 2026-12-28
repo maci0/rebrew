@@ -251,7 +251,7 @@ def live_commit_sha(
             raw = read_capped_body(resp, MAX_LIVE_SHA_BYTES)
         if raw is None:
             raise ToolchainError(
-                f"GitHub API reply for {owner}/{repo}@{branch} exceeds {MAX_LIVE_SHA_BYTES} bytes",
+                f"GitHub API reply for {owner}/{repo}@{branch} exceeds {MAX_LIVE_SHA_BYTES:,} bytes",
                 kind="validation",
             )
         sha = raw.decode("ascii", errors="replace").strip()

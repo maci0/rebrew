@@ -670,7 +670,7 @@ def _has_lone_surrogate(value: Any) -> bool:
 
 def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str, Any]:
     if len(body) > MAX_REQUEST_BYTES:
-        detail = f"request exceeds {MAX_REQUEST_BYTES} bytes"
+        detail = f"request exceeds {MAX_REQUEST_BYTES:,} bytes"
         raise OpsError(detail, code=INVALID_REQUEST, status=413)
     try:
         from rebrew.ops.named_snapshot import unique_json_object
@@ -842,7 +842,7 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
                 MAX_REPLY_BYTES,
                 trace_id(),
             )
-            detail = f"reply exceeds {MAX_REPLY_BYTES} bytes"
+            detail = f"reply exceeds {MAX_REPLY_BYTES:,} bytes"
         elif violation := reply_schema_error(name, reply):
             logger.error(
                 "%s %s produced a reply outside its schema (%s) trace_id=%s",

@@ -95,8 +95,7 @@ def _emit_text(windows: list[DriftWindow], derived: list[DerivedRegion]) -> None
 
     console.print(
         "\n[dim]A positive drift means the compiled code is longer across that span; "
-        "negative means shorter, which is evidence about register pressure rather "
-        "than a defect to fix.[/dim]"
+        "negative means shorter, a sign of different register pressure.[/dim]"
     )
 
 

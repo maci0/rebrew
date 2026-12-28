@@ -364,12 +364,12 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
                         raise invalid_request(f"url answered HTTP {response.status_code}")
                     declared = response.headers.get("Content-Length", "")
                     if declared_length_over_limit(declared, limit):
-                        raise invalid_request(f"url names more than {limit} bytes")
+                        raise invalid_request(f"url names more than {limit:,} bytes")
                     for chunk in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
                         check_cancelled()
                         received += len(chunk)
                         if received > limit:
-                            raise invalid_request(f"url names more than {limit} bytes")
+                            raise invalid_request(f"url names more than {limit:,} bytes")
                         digest.update(chunk)
                         out.write(chunk)
             except OpsError as exc:

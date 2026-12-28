@@ -1070,9 +1070,10 @@ def _warn_externs(report: ExternReport) -> None:
             resolved_by_name.setdefault(decl_name, decl)
     for name, variants in report.conflicts.items():
         kept = resolved_by_name.get(name, "")
+        dropped = ", ".join(repr(v) for v in variants if v != kept)
         console.print(
             f"[yellow]warning:[/yellow] merge: conflicting externs for {name}: "
-            f"kept {kept!r} over {', '.join(repr(v) for v in variants if v != kept)}"
+            + (f"kept {kept!r}, dropped {dropped}" if kept else f"dropped {dropped}")
         )
 
 
@@ -1181,7 +1182,9 @@ def _refuse_prototype_conflicts(conflicts: dict[str, list[str]], *, json_output:
     cannot compile.  The caller names each conflicting symbol and its
     variants; nothing is written.
     """
-    detail = "; ".join(f"{name}: {' vs '.join(variants)}" for name, variants in conflicts.items())
+    detail = "; ".join(
+        f"{name}: {' and '.join(repr(v) for v in variants)}" for name, variants in conflicts.items()
+    )
     error_exit(
         f"Cannot merge: conflicting extern/prototype declarations for {detail}. "
         "Nothing was written. Fix the declarations or merge with --consolidate.",
@@ -1790,7 +1793,13 @@ def _merge_definitions(
         # Report only: a plain merge keeps declarations verbatim. Conflicts go
         # into the dry-run payload; apply below refuses an uncompilable output.
         extern_report = ExternReport(conflicts=_prototype_conflicts(merged_text))
-        _warn_externs(extern_report)
+        if dry_run:
+            for name, variants in extern_report.conflicts.items():
+                console.print(
+                    f"[yellow]warning:[/yellow] conflicting declarations of {name}: "
+                    f"{' and '.join(repr(v) for v in variants)}. The merge refuses them "
+                    "without --consolidate."
+                )
     payload = _merge_payload(
         output_path=output_path,
         func_out=func_out,

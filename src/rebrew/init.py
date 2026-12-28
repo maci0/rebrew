@@ -222,15 +222,18 @@ def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
     )
 
 
+#: The 16-bit profiles a warning names; the registry has more.
+_COMMON_16_BIT = ("msvc-1.52", "borland-3.1", "watcom-2.0-win16")
+
+
 def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     """Warn when the chosen compiler profile contradicts the detected binary.
 
     The config is still written with the detected format/arch (so doctor's
     alignment check sees the truth), but the user is told up front: a
     16-bit binary with a 32-bit profile would otherwise fail doctor
-    immediately after init.  The 16-bit profile set is derived from the
-    registry-merged defaults so newly added 16-bit profiles (borland-3.1,
-    watcom-2.0-win16, ...) are covered automatically instead of a hardcoded list.
+    immediately after init.  The warning names the common 16-bit profiles and
+    counts the rest from the registry-merged defaults.
     """
     defaults = profile_defaults()
     profile_arch = defaults.get(profile, {}).get("arch", "")
@@ -241,12 +244,12 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     if is_16_arch == is_16_profile:
         return
     if is_16_arch:
-        _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
+        others = sum(cfg.get("arch") == "x86_16" for cfg in defaults.values()) - len(_COMMON_16_BIT)
         msg = (
             f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
             f"'{profile}' is a 32-bit compiler; switch to --toolchain "
-            f"{'/'.join(sorted(_bitness_16))} for byte matching (or document "
-            "functions as blockers)"
+            f"{', '.join(_COMMON_16_BIT[:-1])} or {_COMMON_16_BIT[-1]} for byte matching "
+            f"('rebrew toolchain list' names {others:,} more), or document the functions as blockers"
         )
         # Console is stderr, the --json stdout payload stays pure JSON.
         console.print(f"[yellow]warning:[/yellow] {msg}")
@@ -585,7 +588,7 @@ def _link_toolchain(
         # lack symlink(2). compiler.command will point at toolchain/<rel>, so
         # fail loud naming the constraint, not with a traceback.
         error_exit(
-            f"cannot symlink toolchain/{rel} -> {source}: {exc}. "
+            f"cannot link toolchain/{rel} to {source}: {exc.strerror or exc}. "
             "The project filesystem has no symlink support "
             "(exFAT/FAT32 volumes and some network mounts cannot create one). "
             "Init the project on a filesystem that does, or copy the toolchain "
@@ -593,7 +596,7 @@ def _link_toolchain(
             json_mode=json_output,
         )
     if not json_output:
-        console.print(f"Linked toolchain/{markup_escape(str(rel))} -> {markup_escape(str(source))}")
+        console.print(f"Linked toolchain/{markup_escape(str(rel))} → {markup_escape(str(source))}")
     return target
 
 
@@ -1582,7 +1585,9 @@ def main(
             )
         if guess != compiler_profile:
             if not json_output:
-                console.print(f"guessed compiler {guess} (detected {_compiler_named(guess_tc)})")
+                console.print(
+                    f"Compiler profile {guess}, from the detected {_compiler_named(guess_tc)}"
+                )
             compiler_profile = guess
 
     # Look up compiler defaults for the profile (registry-merged, so every

@@ -96,7 +96,7 @@ def main(
     for kind, r in changed:
         console.print(
             f"{kind}0x{int(r['va'], 16):08x} {untrusted_ident(r['name'] or '-')}:"
-            f" {untrusted_ident(r['old_file'] or '-')} -> {untrusted_ident(r['file'])}"
+            f" {untrusted_ident(r['old_file'] or '-')} → {untrusted_ident(r['file'])}"
         )
 
 

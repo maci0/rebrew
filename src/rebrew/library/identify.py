@@ -1111,8 +1111,8 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             continue
         written += 1
         console.print(
-            f"{out_path.name}: {counted(stats['signatures'], 'signature')} "
-            f"({stats['skipped_weak']} weak skipped)"
+            f"{out_path.name}: {counted(stats['signatures'], 'signature')}"
+            + (f", {stats['skipped_weak']:,} weak skipped" if stats["skipped_weak"] else "")
         )
     if empty:
         console.print(

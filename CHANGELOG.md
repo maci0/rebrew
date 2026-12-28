@@ -10,9 +10,14 @@
 - **Changed:** `binary preview-extents` prints a table with the size in the inventory, the size of the stored match and what differs, and names the command that changes a row. It printed the state of its JSON ("review-trailing-code  size=64").
 - **Changed:** `binary resource`, `binary score`, `binary asm show --stats`, `binary extract`, `binary unpack-lzexe`, `similarity binary`, `export decompme` and `build delphi` print a size with its unit and thousands separators ("1,391 B"), and similarity in percent. Every "exceeds N bytes" has separators.
 - **Changed:** `match partitions` and `match climb` name addresses and scores in words. `partitions` printed Python lists ("['0x10001000'] + ['0x10002000']"), and `climb --dry-run` begins with "Dry run:".
+- **Changed:** `toolchain smoke` says "timed out after 300 s" and names both digests of an image that differs from the record. `toolchain update` prints the change of the digest and of the commit on a line each.
 - **Changed:** The cost line of an LLM seed reads "33 tokens (prompt 11, completion 22), 1.2 s", with thousands separators. `match run` reports a restart as "Restart 1: 2 new candidates from the seed after 3 generations without progress".
 - **Changed:** `orphans prune` names what it keeps ("Kept 1 orphaned block with a matched or proven status") and how to delete it. It said "earned orphan".
+- **Fix:** A count has its noun in the right number in `coverage catalog --fix-sizes`, `todo --stats` ("1 of 4 functions has source"), `build symbol-stubs`, `library match`, `library signatures` and `metadata reconcile`, and a part that is zero is left out.
 - **Fix:** `similarity binary` lists functions below 100% only. It listed identical functions as the least similar ones.
+- **Fix:** `lint` without files prints the reason why the project file did not load once and as it is. It printed the reason twice, with a backslash before a square bracket.
+- **Fix:** `build sweep-link-flags` says once that no candidate linked, and `build cmake-toolchain` names the prefix whose start timed out without the docker command. `source merge --dry-run` says that a merge without `--consolidate` refuses two conflicting declarations; it said that it kept ''. `similarity binary` names the command that writes a missing function list.
+- **Fix:** `init` names three 16-bit profiles and counts the rest for a DOS binary. It printed 23 names joined with slashes.
 
 ## [6.193.0] - 2026-12-28
 

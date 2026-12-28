@@ -1434,7 +1434,7 @@ def _run_batch_mode(
                 f"Dry run: would create {untrusted_ident(rel_path)} ({byte_size(size_val)})"
             )
             created.append(record)
-            console.print(f"  [dim]TEST:[/] {untrusted_ident(test_cmd)}")
+            console.print(f"  [dim]Test:[/] {untrusted_ident(test_cmd)}")
             if size_warning:
                 console.print(f"  [yellow]warning:[/yellow] {size_warning}")
             continue

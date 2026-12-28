@@ -1010,7 +1010,7 @@ class TestReplicaDivergence:
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, ["reconcile", "--dry-run"])
         assert result.exit_code == 0, result.output
-        assert "sqlite: previewed (1 document, 1 differ: rebrew-functions.toml)" in result.output
+        assert "sqlite: previewed (1 document, 1 differs: rebrew-functions.toml)" in result.output
 
     def test_restore_leaves_both_replicas_equal(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

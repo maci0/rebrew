@@ -842,7 +842,7 @@ class TestArtifactLength:
         artifact = _Resp(200, content=obj, headers={"content-length": str(limit)})
         client = _FakeClient(post, artifact)
         if oversized:
-            with pytest.raises(RecompileError, match=f"exceeds {limit} bytes") as error:
+            with pytest.raises(RecompileError, match=f"exceeds {limit:,} bytes") as error:
                 compile_source(
                     "https://compiler.invalid", "msvc-6.0", "int f(void){}", [], client=client
                 )

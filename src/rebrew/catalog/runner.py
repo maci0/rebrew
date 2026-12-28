@@ -214,7 +214,14 @@ def run_catalog(
                     f"SIZE not written (no module key, or metadata already at {canonical})"
                 )
                 skipped += 1
-        console.print(f"Updated {updated} SIZE annotations ({skipped} skipped)")
+        console.print(
+            (
+                f"Updated {counted(updated, 'SIZE annotation')}"
+                if updated
+                else "No SIZE annotation to update"
+            )
+            + (f", {skipped:,} skipped" if skipped else "")
+        )
 
     payload: dict[str, Any] = {
         "target": target,
@@ -226,5 +233,8 @@ def run_catalog(
         "identified_pct": identified_pct,
     }
     if binary_missing:
-        payload["warning"] = f"target binary missing ({bin_path}); text_size=0, identified is 0%"
+        payload["warning"] = (
+            f"target binary missing ({bin_path}); the size of .text is unknown, "
+            "so identified bytes count as 0%"
+        )
     return payload

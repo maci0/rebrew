@@ -1344,7 +1344,7 @@ def apply_commands_via_mcp(
             if tool != current_phase:
                 if current_phase:
                     console.print()  # newline after previous phase progress
-                console.print(f"  {_PHASE_LABELS.get(tool, tool)}...")
+                console.print(f"  {_PHASE_LABELS.get(tool, tool)}…")
                 current_phase = tool
 
             va = cmd["args"].get("addressOrSymbol", cmd["args"].get("address", "?"))
@@ -1403,7 +1403,7 @@ def apply_commands_via_mcp(
             if not struct_failures:
                 break
             console.print(
-                f"\n  Sending {counted(len(struct_failures), 'struct definition')} again (pass {retry + 2})..."
+                f"\n  Sending {counted(len(struct_failures), 'struct definition')} again (pass {retry + 2})…"
             )
             still_failing: list[dict[str, Any]] = []
             for cmd in struct_failures:

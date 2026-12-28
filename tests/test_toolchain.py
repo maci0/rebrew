@@ -2794,7 +2794,7 @@ class TestSmokePrintGoldens:
         monkeypatch.setattr("rebrew.utils.kill_process_group", lambda proc: killed.append("group"))
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         payload = cli_payload(result)
-        assert payload["results"] == {"msvc-6.0": "FAIL (docker run timed out after 300s)"}
+        assert payload["results"] == {"msvc-6.0": "FAIL (docker run timed out after 300 s)"}
         assert payload["passed"] is False
         assert killed == []  # group-kill is inside run_process_group; no docker-kill wrapper
         assert names[0].startswith("rebrew-smoke-msvc-6.0-")
@@ -2837,7 +2837,7 @@ class TestSmokePrintGoldens:
         result = CliRunner().invoke(umbrella, ["toolchain", "smoke", "msvc-6.0", "--json"])
         assert result.exit_code == 2, result.output
         payload = cli_payload(result)
-        assert payload["results"] == {"msvc-6.0": "FAIL (docker run timed out after 300s)"}
+        assert payload["results"] == {"msvc-6.0": "FAIL (docker run timed out after 300 s)"}
         assert payload["passed"] is False
 
 

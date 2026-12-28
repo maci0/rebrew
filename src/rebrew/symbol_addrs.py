@@ -569,11 +569,18 @@ def main(
             }
         )
         return
+    left_out = [
+        text
+        for count, text in (
+            (skipped, f"{skipped:,} without a name"),
+            (skipped_va, f"{skipped_va:,} without a valid VA"),
+            (len(collisions), counted(len(collisions), "PE collision")),
+        )
+        if count
+    ]
     console.print(
-        f"Wrote {counted(len(rows), 'symbol')} to {output}"
-        + (f" ({skipped} unnamed skipped)" if skipped else "")
-        + (f" ({skipped_va} below-VA-floor skipped)" if skipped_va else "")
-        + (f" ({counted(len(collisions), 'PE collision')} dropped)" if collisions else "")
+        f"Wrote {counted(len(rows), 'symbol')} to {untrusted_text(str(output))}"
+        + (f". Left out: {', '.join(left_out)}" if left_out else "")
     )
 
 

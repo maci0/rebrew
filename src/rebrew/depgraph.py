@@ -1534,7 +1534,7 @@ def main(
         return
 
     if output:
-        console.print(f"Written to {output}")
+        console.print(f"Wrote {output}")
     else:
         print(result)
 

@@ -149,7 +149,7 @@ def _download_with_trusted_redirects(url: str, asset_name: str) -> bytes:
         "download",
     )
     if body is None:
-        raise WiboError(f"wibo asset exceeds {_MAX_WIBO_DOWNLOAD_BYTES} bytes: {asset_name}")
+        raise WiboError(f"wibo asset exceeds {_MAX_WIBO_DOWNLOAD_BYTES:,} bytes: {asset_name}")
     return body
 
 
@@ -177,7 +177,7 @@ def _read_release_metadata() -> dict[str, Any]:
         "fetch",
     )
     if body is None:
-        raise WiboError(f"wibo release metadata exceeds {_MAX_WIBO_METADATA_BYTES} bytes")
+        raise WiboError(f"wibo release metadata exceeds {_MAX_WIBO_METADATA_BYTES:,} bytes")
     try:
         data = json.loads(body)
     except ValueError as exc:

@@ -30,7 +30,13 @@ lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.archives import parse_archive as parse_archive
 lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.coff import load_coff
-lazy from rebrew.utils import atomic_write_text, file_lock, fold_ident, try_parse_int
+lazy from rebrew.utils import (
+    atomic_write_text,
+    counted,
+    file_lock,
+    fold_ident,
+    try_parse_int,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1010,11 +1016,11 @@ def main(
     if stats["signatures"] == 0:
         msg = f"{lib_file}: 0 signatures, no pattern file written"
     else:
-        msg = f"Generated {out_path}: {stats['signatures']} signatures from {lib_file}"
+        msg = f"Wrote {out_path}: {counted(stats['signatures'], 'signature')} from {lib_file}"
     if skipped:
-        msg += f" ({skipped} corrupt members skipped)"
+        msg += f", {counted(skipped, 'corrupt member')} skipped"
     if weak_skipped:
-        msg += f" ({weak_skipped} weak signatures skipped)"
+        msg += f", {counted(weak_skipped, 'weak signature')} skipped"
     console.print(msg)
 
 

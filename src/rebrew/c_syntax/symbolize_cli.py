@@ -64,12 +64,13 @@ def main(
     for row in report["rewrites"]:
         note = " (skipped)" if row["skipped"] else ""
         console.print(
-            f"{row['value']} {row['expression']} in {row['function']}: {row['count']}{note}",
+            f"{row['value']} → {row['expression']} in {row['function']}, "
+            f"{counted(row['count'], 'use')}{note}",
             markup=False,
         )
     for row in report["unresolved"]:
         console.print(
-            f"{row['site']} -> {row['value']} in {row['function']}: {row.get('reason', 'no eligible symbol')}",
+            f"{row['site']} → {row['value']} in {row['function']}: {row.get('reason', 'no eligible symbol')}",
             markup=False,
         )
     for symbol in report["unlinked"]:

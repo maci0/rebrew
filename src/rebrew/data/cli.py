@@ -237,7 +237,7 @@ def _generate_bss_fix(
             return
         console.print(
             f"Dry run: would write {out_file.name} with "
-            f"{len(existing_decls)} existing + {counted(len(new_gaps), 'new padding array')}:"
+            f"{len(existing_decls):,} existing and {counted(len(new_gaps), 'new padding array')}:"
         )
         for line in lines:
             if line.startswith("char gap_"):
@@ -304,7 +304,7 @@ def _generate_bss_fix(
             ],
         )
         console.print(
-            f"Updated {out_file.name}: {len(existing_decls)} existing + "
+            f"Updated {out_file.name}: {len(existing_decls):,} existing and "
             f"{counted(len(new_gaps), 'new padding array')}."
         )
         console.print(
@@ -625,7 +625,7 @@ def _execute_data(
             console.print(f"{counted(total, 'row')} bound")
             if skipped_unnamed:
                 console.print(
-                    f"[yellow]warning:[/yellow] {skipped_unnamed} metadata entr{'y' if skipped_unnamed == 1 else 'ies'}"
+                    f"[yellow]warning:[/yellow] {counted(skipped_unnamed, 'metadata entry')}"
                     " skipped; no 'name' field in rebrew-data.toml (the declaration"
                     " names the row)"
                 )

@@ -188,7 +188,7 @@ def main(
 
     console.print(f"[bold]{source_file.name}[/bold]:")
     for c in result.changes:
-        console.print(f"  [dim]fix:[/dim] {untrusted_text(c)}")
+        console.print(f"  [dim]fix:[/dim] {untrusted_text(c.replace(' -> ', ' → '))}")
     if not result.changes:
         console.print("  [dim]no fixes applied[/dim]")
 

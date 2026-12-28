@@ -493,9 +493,9 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                 capture_output=True,
                 timeout=300,
             )
-        except subprocess.TimeoutExpired as exc:
+        except subprocess.TimeoutExpired:
             kill_container(name, runtime=runtime)
-            error_exit(f"wineprefix init timed out after 300 s ({prefix}): {exc}")
+            error_exit(f"wineprefix init timed out after 300 s: {prefix}")
         except KeyboardInterrupt, SystemExit:
             # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal);
             # without the kill the wineboot container outlives this process.
@@ -586,7 +586,7 @@ def _response_source(raw: str, root: Path) -> Path:
     if not inside:
         raise ValueError(f"response file escapes the project: {source}")
     if info.st_size > _MAX_RESPONSE_BYTES:
-        raise ValueError(f"response file exceeds {_MAX_RESPONSE_BYTES} bytes: {source}")
+        raise ValueError(f"response file exceeds {_MAX_RESPONSE_BYTES:,} bytes: {source}")
     return source
 
 
@@ -620,7 +620,7 @@ def _rewrite_response_files(
         except OSError as exc:
             raise ValueError(f"cannot read response file: {source}") from exc
         if len(raw) > _MAX_RESPONSE_BYTES:
-            raise ValueError(f"response file exceeds {_MAX_RESPONSE_BYTES} bytes: {source}")
+            raise ValueError(f"response file exceeds {_MAX_RESPONSE_BYTES:,} bytes: {source}")
         content = raw.decode("utf-8", errors="surrogateescape")
 
         # Rewrite whole quoted/unquoted tokens, retaining response-file quoting.

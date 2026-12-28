@@ -97,7 +97,7 @@ def _blocker_text(blocker: str) -> str:
     if len(blocker) <= _BLOCKER_TEXT:
         return blocker
     head = truncate_text(blocker, _BLOCKER_TEXT)
-    return f"{head.rsplit(None, 1)[0].rstrip(' ,;:')}..."
+    return f"{head.rsplit(None, 1)[0].rstrip(' ,;:')}…"
 
 
 def _default_angr_available() -> bool:

@@ -450,7 +450,7 @@ def load_coverage_datasets(
             tgt_cfg = load_config(root_dir, target=tgt)
         except (FileNotFoundError, KeyError, ValueError, TypeError) as exc:
             error_exit(f"Config error for target {tgt!r}: {exc}", json_mode=json_output)
-        console.print(f"Processing {tgt}...")
+        console.print(f"Processing {tgt}…")
         datasets.append(
             (
                 tgt if tgt.isascii() else unicodedata.normalize("NFC", tgt),

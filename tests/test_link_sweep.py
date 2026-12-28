@@ -101,5 +101,5 @@ def test_all_failed_links_exit_two_after_reporting(
         assert error["message"] == "no candidate linked"
     else:
         assert result.stdout == ""
-        assert "No candidate linked" in result.stderr
-        assert "error: no candidate linked" in result.stderr
+        assert result.stderr.count("no candidate linked") == 1
+        assert "error: no candidate linked, so no field is classified" in result.stderr

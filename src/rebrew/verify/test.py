@@ -1140,13 +1140,13 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
                         mask[i] = False
             for idx in np.flatnonzero(mask):
                 i = int(idx)
-                diff.append(f"  {i:#06x}  {target_bytes[i]:02x} -> {obj_bytes[i]:02x}")
+                diff.append(f"  {i:#06x}  {target_bytes[i]:02x} → {obj_bytes[i]:02x}")
                 if len(diff) == 20:
                     break
         else:
             for i in range(n):
                 if (target_bytes[i] != obj_bytes[i] or i in inv_reloc_set) and i not in reloc_set:
-                    diff.append(f"  {i:#06x}  {target_bytes[i]:02x} -> {obj_bytes[i]:02x}")
+                    diff.append(f"  {i:#06x}  {target_bytes[i]:02x} → {obj_bytes[i]:02x}")
                     if len(diff) == 20:
                         break
         if diff:
@@ -2035,7 +2035,7 @@ def _run_test_impl(
                     anno_module,
                     updated_by="test",
                 )
-                console.print(f"[dim]SIZE persisted → {int(size_val)}[/dim]")
+                console.print(f"[dim]SIZE → {int(size_val)}[/dim]")
             except Exception as exc:
                 log.warning(
                     "Could not persist SIZE for 0x%x: %s; refusing to record a verdict "

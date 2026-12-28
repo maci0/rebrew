@@ -668,7 +668,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
             # so the next vendor run reports already_present over a host
             # that cannot link.
             atomic_write_bytes(bin_dll, ide_dll.read_bytes())
-            console.print("[dim]Relocated MSPDB60.DLL -> VC98/Bin (CL requires it in-dir)[/dim]")
+            console.print("[dim]Relocated MSPDB60.DLL → VC98/Bin (CL requires it in-dir)[/dim]")
     except OSError as exc:
         vendor.abort_incomplete_vendor(
             extract_dir,
@@ -691,7 +691,7 @@ def _vendor_install(name: str, json_output: bool, host: Path, src: Any) -> None:
     if json_output:
         json_print({"vendored": src.host_dir, "binary": str(probe), "already_present": False})
     else:
-        console.print(f"Vendored {src.host_dir} -> {probe}")
+        console.print(f"Vendored {src.host_dir} → {probe}")
 
 
 def _print_smoke_results(results: dict[str, str]) -> None:
@@ -807,7 +807,7 @@ def smoke_cmd(
                         runner=runner,
                     )
                 except subprocess.TimeoutExpired:
-                    results[tool] = f"FAIL (docker run timed out after {smoke.SMOKE_TIMEOUT_S}s)"
+                    results[tool] = f"FAIL (docker run timed out after {smoke.SMOKE_TIMEOUT_S} s)"
                     infra_ok = False
                     continue
                 except OSError as exc:
@@ -862,7 +862,11 @@ def smoke_cmd(
                 results[tool] = actual
                 obj.unlink(missing_ok=True)
                 continue
-            results[tool] = "OK" if actual == golden else f"MISMATCH ({actual[:12]}…)"
+            results[tool] = (
+                "OK"
+                if actual == golden
+                else f"MISMATCH (SHA-256 {actual[:12]}…, recorded {golden[:12]}…)"
+            )
             reproducible = reproducible and actual == golden
             obj.unlink(missing_ok=True)
         # An infrastructure failure outranks a reproducibility finding: the
@@ -1238,7 +1242,7 @@ def update_cmd(
             error_exit(str(exc), json_mode=json_output)
         actual_sha = sha256_file(archive)
     if actual_sha == src.sha256:
-        msg = f"toolchain {name!r} is already current (sha256 {src.sha256[:16]}…)"
+        msg = f"toolchain {name!r} is already current (SHA-256 {src.sha256[:16]}…)"
         if json_output:
             json_print({"toolchain": name, "status": "current", "sha256": src.sha256})
         else:
@@ -1265,9 +1269,10 @@ def update_cmd(
             }
         )
         return
-    old_pin = f"sha256={src.sha256[:12]}…" + (f" commit={src.commit[:12]}" if src.commit else "")
-    new_pin = f"sha256={actual_sha} " + (f"commit={live_commit}" if live_commit else "")
-    console.print(f"[yellow]{name}:[/yellow] {old_pin} -> {new_pin.strip()}")
+    console.print(f"[yellow]The source of {name} changed.[/yellow]")
+    console.print(f"  SHA-256  {src.sha256[:12]}… → {actual_sha}")
+    if live_commit and live_commit != src.commit:
+        console.print(f"  commit   {(src.commit or 'none')[:12]} → {live_commit}")
     console.print(
         "[dim]Set it in recompile-toolchains' sources.json, regenerate there, and vendor "
         "the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md)[/dim]"

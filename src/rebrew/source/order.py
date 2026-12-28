@@ -87,7 +87,7 @@ def main(
         try:
             lines = split_source_lines(first_va_file.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError) as exc:
-            error_exit(f"--first-va-file: {exc}", json_mode=json_output)
+            error_exit(f"cannot read --first-va-file {first_va_file}: {exc}", json_mode=json_output)
         for lineno, line in enumerate(lines, start=1):
             text = line.split("#", 1)[0].strip()
             if not text:

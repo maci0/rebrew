@@ -142,7 +142,7 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
         except SignatureFileError:
             raise OpsError(
                 f"the signatures are not a {req.format} file python-flirt reads, "
-                f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes",
+                f"or inflate past {MAX_SIG_INFLATED_BYTES:,} bytes",
                 code=MALFORMED_SIGNATURES,
                 status=422,
             ) from None
@@ -297,7 +297,7 @@ def _run_candidate(
     from rebrew.utils import portable_path_parts
 
     if len(req.candidate.encode("utf-8", errors="surrogateescape")) > CANDIDATE_MAX_BYTES:
-        raise invalid_request(f"the candidate is over {CANDIDATE_MAX_BYTES} bytes")
+        raise invalid_request(f"the candidate is over {CANDIDATE_MAX_BYTES:,} bytes")
     definitions = find_c_function_definitions(req.candidate)
     if len(definitions) != 1:
         names = ", ".join(name for name, _ in definitions)

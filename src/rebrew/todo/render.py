@@ -7,7 +7,14 @@ lazy from typing import Any
 from rebrew.status_style import STATUS_COLORS, ordered_statuses
 lazy from rebrew.present import ratio_bar
 lazy from rebrew.status.collect import code_account_headline as _default_code_account_headline
-lazy from rebrew.utils import TerminalTable, byte_size, counted, floor_pct, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    agree,
+    byte_size,
+    counted,
+    floor_pct,
+    untrusted_ident,
+)
 lazy from rebrew.utils import console as default_console
 
 from .models import (
@@ -123,8 +130,12 @@ def render_stats_header(
     target_console.print()
     target_console.print(table)
     target_console.print(
-        f"\n{covered:,} of {counted(total_funcs, 'function')} have source"
-        + (f", {documented:,} are documented as not a target" if documented else "")
+        f"\n{covered:,} of {counted(total_funcs, 'function')} {agree(covered, 'has', 'have')} source"
+        + (
+            f", {documented:,} {agree(documented, 'is', 'are')} documented as not a target"
+            if documented
+            else ""
+        )
         + "."
     )
 

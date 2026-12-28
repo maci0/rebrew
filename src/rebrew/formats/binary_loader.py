@@ -806,7 +806,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         ino = 0
         stat = None
     if fsize > MAX_BINARY_SIZE:
-        raise ValueError(f"Binary file too large ({fsize} bytes): {path}")
+        raise ValueError(f"Binary file too large ({fsize:,} bytes): {path}")
     resolved = os.path.realpath(path)
     cache_key = (resolved, fmt)
     racy = bool(mtime_ns) and is_racy_stat(mtime_ns)

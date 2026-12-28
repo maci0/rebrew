@@ -145,7 +145,7 @@ class _BoundedReader(_DecodedReader):
         self.position += len(data)
         if self.position > self.limit:
             raise ProjectArchiveError(
-                f"an archive member's headers take more than {ARCHIVE_MAX_HEADER_BYTES} bytes"
+                f"an archive member's headers take more than {ARCHIVE_MAX_HEADER_BYTES:,} bytes"
             )
         return data
 
@@ -440,7 +440,7 @@ def _unpack(archive: Path, into: Path) -> int:
                 part_too_long = part_too_long or part_bytes > ARCHIVE_MAX_NAME_PART_BYTES
             if part_too_long or joined_bytes > ARCHIVE_MAX_NAME_BYTES:
                 raise ProjectArchiveError(
-                    f"archive member {_shown(raw)!r} is longer than {ARCHIVE_MAX_NAME_BYTES} bytes"
+                    f"archive member {_shown(raw)!r} is longer than {ARCHIVE_MAX_NAME_BYTES:,} bytes"
                     f" or has a part longer than {ARCHIVE_MAX_NAME_PART_BYTES}"
                 )
         # Fold each part once in linear time instead of re-casefolding the
@@ -456,7 +456,7 @@ def _unpack(archive: Path, into: Path) -> int:
                     total += len(chunk)
                     if total > max_bytes:
                         raise ProjectArchiveError(
-                            f"the archive unpacks to more than {max_bytes} bytes"
+                            f"the archive unpacks to more than {max_bytes:,} bytes"
                         )
                 continue
             if not is_dir and folded in dirs:
@@ -485,7 +485,7 @@ def _unpack(archive: Path, into: Path) -> int:
                     total += len(chunk)
                     if total > max_bytes:
                         raise ProjectArchiveError(
-                            f"the archive unpacks to more than {max_bytes} bytes"
+                            f"the archive unpacks to more than {max_bytes:,} bytes"
                         )
                 continue
             if not is_dir and folded in dirs:
@@ -495,7 +495,7 @@ def _unpack(archive: Path, into: Path) -> int:
         # Declared size is the member's uncompressed claim. Negatives must not
         # skip this gate (``-1 > bound`` is false) and invent a free pass.
         if type(declared) is not int or declared < 0 or declared > max_bytes - total:
-            raise ProjectArchiveError(f"the archive unpacks to more than {max_bytes} bytes")
+            raise ProjectArchiveError(f"the archive unpacks to more than {max_bytes:,} bytes")
         # Member reads raise ProjectArchiveError (_DecodedReader), so an OSError
         # here is the worker's own write failing, not the archive's damage.
         try:
@@ -517,7 +517,7 @@ def _unpack(archive: Path, into: Path) -> int:
                         total += len(chunk)
                         if total > max_bytes:
                             raise ProjectArchiveError(
-                                f"the archive unpacks to more than {max_bytes} bytes"
+                                f"the archive unpacks to more than {max_bytes:,} bytes"
                             )
                         out.write(chunk)
                 if has_fchmod:

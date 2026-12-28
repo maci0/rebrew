@@ -4518,7 +4518,7 @@ class TestReconstructionOps:
                 "error": "resource-limit",
                 "status": 422,
                 "detail": "rebrew.skeleton exceeded its address-space ceiling of "
-                f"{SKELETON_CEILINGS.address_space_bytes} bytes",
+                f"{SKELETON_CEILINGS.address_space_bytes:,} bytes",
             },
         )
         monkeypatch.setitem(OPS, "rebrew.skeleton", op)
@@ -4760,7 +4760,7 @@ class TestReconstructionOps:
         config, request, _inventory = _tail_call_project(tmp_path)
         refusal = _refusal(config, "rebrew.rename_identifier", RENAME_BODY)
         assert (refusal["status"], refusal["error"]) == (501, "supervision-unavailable")
-        assert refusal["detail"].endswith(f"address-space ceiling of {size} bytes: {unenforced}")
+        assert refusal["detail"].endswith(f"address-space ceiling of {size:,} bytes: {unenforced}")
         assert "int __cdecl fwd(void)" in _call(config, "rebrew.skeleton", request)["source"]
 
     def test_kill_call_process_tolerates_missing_pidfd(
@@ -4872,7 +4872,7 @@ class TestReconstructionOps:
             (
                 _killed_by_another,
                 "rebrew.skeleton was killed by signal 9; its ceilings are 30 s of CPU time and "
-                "536870912 bytes of address space",
+                "536,870,912 bytes of address space",
             ),
         ],
     )
@@ -4994,7 +4994,7 @@ class TestReconstructionOps:
         for size in (MAX_SIG_INFLATED_BYTES + 1, 1000 << 20):
             status, reply = scan(sig(zeros_zlib(size), 0x10))
             assert (status, reply["error"]) == (422, "malformed-signatures"), (size, reply)
-            assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes")
+            assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES:,} bytes")
         # A zero body parses as one signature with an empty pattern, which flirt.compile panics on.
         status, reply = scan(sig(bytes(64), 0))
         assert (status, reply["error"]) == (422, "malformed-signatures"), reply
@@ -10654,7 +10654,7 @@ class TestMalformedInput:
         assert (refusal["error"], refusal["status"], refusal["detail"]) == (
             "malformed-signatures",
             422,
-            "the signatures are not a sig file python-flirt reads, or inflate past 67108864 bytes",
+            "the signatures are not a sig file python-flirt reads, or inflate past 67,108,864 bytes",
         )
 
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe", "notes.txt"])

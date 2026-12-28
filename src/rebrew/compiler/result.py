@@ -655,7 +655,7 @@ def classify_compare_result(
         status: CompareStatus
         if obj_bytes is not None and orig_cand <= _STUB_BODY_MAX_BYTES and orig_tgt > orig_cand * 2:
             status = "STUB"
-            msg = f"Not implemented yet ({orig_cand} of {orig_tgt:,} bytes)"
+            msg = f"Not implemented yet ({orig_cand:,} of {orig_tgt:,} bytes)"
         else:
             status = "SIZE_MISMATCH"
     else:

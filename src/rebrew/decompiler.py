@@ -909,7 +909,7 @@ def _fetch_kuna_ne(
         return None
     if offset >= sliced.length:
         warnings.warn(
-            f"0x{va:08x} is outside NE segment {segment} ({sliced.length} bytes)", stacklevel=3
+            f"0x{va:08x} is outside NE segment {segment} ({sliced.length:,} bytes)", stacklevel=3
         )
         return None
     with tempfile.TemporaryDirectory(prefix="rebrew-ne-") as scratch:

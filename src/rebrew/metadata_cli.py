@@ -18,7 +18,11 @@ from rebrew.cli import (
 )
 from rebrew.verify.checkpoint import VERIFY_TIMEOUT_SECONDS
 lazy from rebrew.metadata_transfer import migrate_metadata
-lazy from rebrew.utils import counted, untrusted_ident
+lazy from rebrew.utils import (
+    agree,
+    counted,
+    untrusted_ident,
+)
 
 app = typer.Typer(
     help="Manage metadata storage and preview backend transfers.",
@@ -66,7 +70,7 @@ def checkpoint_cmd(
             console.print(
                 untrusted_ident(
                     f"{item['kind']} {item['module']} {item['va']} {item['name']}: "
-                    f"{item['old']} -> {item['new']}{note}"
+                    f"{item['old']} → {item['new']}{note}"
                 )
             )
         console.print(
@@ -187,7 +191,7 @@ def reconcile_cmd(
                 else "reconciled"
             )
             differ = (
-                f", {len(item['diverged'])} differ: {', '.join(item['diverged'])}"
+                f", {len(item['diverged'])} {agree(len(item['diverged']), 'differs', 'differ')}: {', '.join(item['diverged'])}"
                 if item["diverged"]
                 else ""
             )

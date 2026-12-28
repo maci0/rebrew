@@ -179,7 +179,7 @@ class TestCatalogCli:
         }
         assert {k: v for k, v in payload.items() if k != "warning"} == expected
         assert payload["warning"].startswith("target binary missing (")
-        assert "text_size=0" in payload["warning"]
+        assert "the size of .text is unknown" in payload["warning"]
 
     def test_export_ghidra_prints_instructions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -248,7 +248,7 @@ class TestCatalogCli:
         monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         r = runner.invoke(catalog_cli.app, ["--fix-sizes"], input="y\n")
         assert r.exit_code == 0
-        assert "Updated 1 SIZE annotations" in r.output
+        assert "Updated 1 SIZE annotation" in r.output
         assert "modify rebrew-functions.toml" in r.stderr
         assert "modify rebrew-functions.toml" not in r.stdout
 
@@ -300,7 +300,7 @@ class TestCatalogCli:
         monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         r = runner.invoke(catalog_cli.app, ["--fix-sizes"], input="y\n")
         assert r.exit_code == 0
-        assert "Updated 0 SIZE annotations" in r.output
+        assert "No SIZE annotation to update" in r.output
         assert parsed == []
 
     def test_fix_sizes_json_requires_force(

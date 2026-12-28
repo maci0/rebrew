@@ -50,7 +50,7 @@ class NeImage:
 
         size = path.stat().st_size
         if size > MAX_BINARY_SIZE:
-            raise NeParseError(f"NE image too large ({size} bytes): {path}")
+            raise NeParseError(f"NE image too large ({size:,} bytes): {path}")
         self._load(path, path.read_bytes())
 
     @classmethod
