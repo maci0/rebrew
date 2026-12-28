@@ -53,6 +53,7 @@ lazy from rebrew.matching.ga import (
     read_ga_checkpoint,
 )
 lazy from rebrew.matching.sweep import (
+    SCORE_HEAD,
     BuildParams,
     compile_cflags,
     run_flag_sweep,
@@ -60,6 +61,7 @@ lazy from rebrew.matching.sweep import (
 )
 lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.metadata.storage import metadata_write_lock
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
@@ -410,6 +412,11 @@ def run_single_ga(
             f"→ {untrusted_ident(collect_pairs)}"
         )
 
+    # Prefer the per-symbol champion: under ``match batch -j`` the
+    # shared ``best.c`` can be another stub's last write.
+    best_path = out_dir_path / f"{filename_component(p.symbol)}.best.c"
+    if not best_path.is_file():
+        best_path = out_dir_path / "best.c"
     if json_output:
         ga_payload: dict[str, Any] = {
             "source": str(p.seed_c),
@@ -427,20 +434,26 @@ def run_single_ga(
             "seed": ga.rng_seed,
         }
         if best_src is not None:
-            # Prefer the per-symbol champion: under ``match batch -j`` the
-            # shared ``best.c`` can be another stub's last write.
-            best_path = out_dir_path / f"{filename_component(p.symbol)}.best.c"
-            if not best_path.is_file():
-                best_path = out_dir_path / "best.c"
             ga_payload["best_source_path"] = str(best_path)
         json_print(ga_payload)
+    elif why := _no_score(best_score):
+        console.print(f"\nBest candidate: none, {why}")
     else:
         # Floor like the JSON lane: ``:.2f`` nearest would print an inexact
         # 0.09997 as the exact-threshold 0.10 beside the mismatch verdict.
-        score_text = f"{floor_places(best_score, 2):,.2f}" if math.isfinite(best_score) else "n/a"
-        console.print(f"\nDone. Best score: {score_text}")
+        from rebrew.utils import rel_display_path
+
+        shown = rel_display_path(best_path, getattr(p.cfg, "root", Path.cwd()))
+        console.print(
+            f"\nBest candidate: {untrusted_ident(shown)}, "
+            f"score {floor_places(best_score, 2):,.2f} (lower is better)"
+        )
         if best_score < EXACT_SCORE_THRESHOLD:
-            console.print("[bold green]EXACT[/]")
+            # The score masks each relocation: only the verifier gives a status.
+            console.print(
+                "No byte differs outside the relocations, whose addresses the score does not "
+                "compare. Put the function into its source; 'rebrew test' gives its status."
+            )
 
     if best_score < EXACT_SCORE_THRESHOLD:
         _save_solution(
@@ -556,15 +569,22 @@ def _save_solution(
 # ---------------------------------------------------------------------------
 
 
-def _score_text(best_score: float) -> str:
-    """The best score of a run, or why no candidate has one."""
-    if not math.isfinite(best_score):
+def _no_score(best_score: float) -> str:
+    """Why no candidate of a run has a score, or ``""`` when one has."""
+    if isinstance(best_score, float) and not math.isfinite(best_score):
         return "no candidate was scored"
     if best_score == COMPILE_FAILED_SCORE:
         return "no candidate compiled"
     if best_score == TOO_SMALL_SCORE:
         return "no candidate has half of the target's size"
-    return f"best score {floor_places(best_score, 2):,.2f} (a match is 0 or less)"
+    return ""
+
+
+def _score_text(best_score: float) -> str:
+    """The best score of a run, or why no candidate has one."""
+    return _no_score(best_score) or (
+        f"best score {floor_places(best_score, 2):,.2f} (a match needs 0 or less)"
+    )
 
 
 def _run_one_stub_ga(
@@ -1088,6 +1108,9 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     # sum to inf (which breaks json_print allow_nan=False). Fraction keeps
     # every partial exact without buffering the window.
     score_total = Fraction(0)
+    # The placeholder of a run without a scored candidate is no score to average on screen.
+    real_count = 0
+    real_total = Fraction(0)
     best_score: float | None = None
     # The newest-10 tail rides the same pass: a second ``load_ga_runs`` call
     # re-opened and re-decoded the whole log (its tail window misses when
@@ -1111,6 +1134,9 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                     continue
                 scored_count += 1
                 score_total += Fraction(score_value)
+                if not _no_score(score_value):
+                    real_count += 1
+                    real_total += Fraction(score_value)
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
@@ -1137,21 +1163,20 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         f"[bold]{scope}[/bold]  {counted(total, 'GA run')}, {matched:,} matched "
         f"({summary['matched_pct']:.1f}%)"
     )
-    console.print(ratio_bar(matched, total, verified=True))
-    if scored_count:
-        avg_score = summary["avg_score"]
-        best = summary["best_score"]
-        assert isinstance(avg_score, float)
-        assert isinstance(best, float)
+    console.print(ratio_bar(matched, total))
+    if real_count:
+        assert best_score is not None
+        average = float(real_total / real_count)
         console.print(
-            f"  Score (0 = exact): average {floor_places(avg_score, 2):,.2f}, "
-            f"best {floor_places(best, 2):,.2f}"
+            f"  Score (lower is better): average {floor_places(average, 2):,.2f}, "
+            f"best {floor_places(best_score, 2):,.2f}"
         )
     for rec in records:
-        mark = "[green]MATCH[/green]" if rec.get("matched") else "[dim]no match[/dim]"
-        score = (
-            f"  score {floor_places(rec['score'], 2):,.2f}" if rec.get("score") is not None else ""
-        )
+        mark = "match   " if rec.get("matched") else "[dim]no match[/dim]"
+        value = rec.get("score")
+        score = ""
+        if value is not None:
+            score = "  " + (_no_score(value) or f"score {floor_places(value, 2):,.2f}")
         console.print(
             f"  {mark}  {_display_instant(rec.get('ts', ''))}  "
             f"{untrusted_ident(rec.get('symbol', '?'))}{score}"
@@ -1315,9 +1340,12 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        status, _, method = mode_label.replace("flag-sweep", "flag sweep").partition(" ")
+        status, _, method = mode_label.partition(" ")
+        what = counted(len(stubs), f"{status} function")
         table = TerminalTable(
-            title=f"{counted(len(stubs), f'{status} function')} {method}".rstrip()
+            title=f"Flag sweep, {what}, tier {tier}, {counted(jobs, 'worker')}"
+            if flag_sweep
+            else f"{what} {method}".rstrip()
         )
         table.add_column("#", style="dim", justify="right", no_wrap=True)
         table.add_column("VA", no_wrap=True)
@@ -1763,7 +1791,10 @@ def run_all(
         if matched:
             matched_count += 1
             if not json_output:
-                console.print(f"  [bold green]MATCHED[/]  {untrusted_ident(stub.symbol)}")
+                # Verified against the binary and recorded as RELOC with the spliced source.
+                console.print(
+                    f"  [{STATUS_COLORS['RELOC']}]RELOC[/]     {untrusted_ident(stub.symbol)}"
+                )
         else:
             failed_count += 1
             if not json_output:
@@ -1860,13 +1891,15 @@ def _run_batch_flag_sweep(
     # lost on interrupt.  ``solved_entries`` holds un-banked leftovers for
     # one final retry.
     solved_entries: list[SolutionEntry] = []
-    console.print(
-        f"Tier {tier}, {counted(jobs, 'worker')}"
-        if not json_output
-        else f"[bold]{mode_label}[/bold]: {counted(len(stubs), 'function')}, {counted(jobs, 'worker')}"
-    )
+    if json_output:
+        console.print(
+            f"[bold]{mode_label}[/bold]: {counted(len(stubs), 'function')}, "
+            f"{counted(jobs, 'worker')}"
+        )
     improved_count = 0
     exact_count = 0
+    # Of the exact ones: a score of 0 that no comparison has confirmed.
+    unverified_count = 0
     sweep_results: list[dict[str, Any]] = []
 
     for i, stub in enumerate(stubs, 1):
@@ -1924,6 +1957,7 @@ def _run_batch_flag_sweep(
             # red for CI).  When validation DID run, only a confirmed match
             # counts (the sweep score alone masks reloc targets).
             exact_count += 1
+            unverified_count += 1
         result_entry = _stub_row(
             stub,
             best_score=floor_places(best_score, 2) if math.isfinite(best_score) else None,
@@ -1934,6 +1968,7 @@ def _run_batch_flag_sweep(
         cflags_updated = False
         confirmed = False
         verdict = ""
+        refusal = ""
         resolved = ""
         measured_inputs: dict[str, str] | None = None
         if is_exact and fix_cflags and best_flags and name_to_va:
@@ -1992,19 +2027,12 @@ def _run_batch_flag_sweep(
                         measured_inputs = None
                     confirmed = cmp_res.matched
                     verdict = cmp_res.status
-                    if not confirmed and not json_output:
-                        console.print(
-                            f"  [yellow]sweep exact not confirmed:[/] "
-                            f"{untrusted_ident(stub.symbol)} "
-                            f"({untrusted_ident(cmp_res.status)}: "
-                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}); not promoting"
-                        )
+                    refusal = truncate_text(cmp_res.message.removeprefix(f"{verdict}: "), 80)
             except Exception as exc:  # validation is best-effort
                 log.warning("Match validation failed for %s; not promoting: %s", stub.symbol, exc)
         # The report's `exact` field is the sweep's score-based finding and is
-        # NEVER downgraded: the console marks every row scoring below
-        # EXACT_SCORE_THRESHOLD as EXACT, so the JSON must agree.  Promotion is the
-        # separate, gated action below.
+        # NEVER downgraded.  The console prints a status only from the comparison
+        # above; promotion is the separate, gated action below.
         result_entry["promoted"] = bool(confirmed)
         if confirmed:
             # Validated exact: the authoritative compare agreed with the
@@ -2084,23 +2112,38 @@ def _run_batch_flag_sweep(
             if not all_results:
                 console.print("  No compilable results.")
             else:
-                top_n = min(5, len(all_results))
-                for score, flags_str in all_results[:top_n]:
-                    marker = "  [bold green]EXACT[/]" if score < EXACT_SCORE_THRESHOLD else ""
+                console.print(f"  [bold]{SCORE_HEAD}  Flags[/bold]")
+                for score, flags_str in all_results[:5]:
                     console.print(
-                        f"  {floor_places(score, 2):10,.2f}: [dim]{untrusted_ident(flags_str) or '(none)'}[/]{marker}"
+                        f"  {floor_places(score, 2):{len(SCORE_HEAD)},.2f}  "
+                        f"{untrusted_ident(flags_str) or '(none)'}"
                     )
                 if is_exact:
-                    console.print(
-                        f"  [bold green]EXACT[/] with flags: {untrusted_ident(best_flags)}"
+                    with_flags = (
+                        f"with {untrusted_ident(best_flags)}"
+                        if best_flags
+                        else "with the current flags"
                     )
-                    if cflags_updated:
-                        console.print(f"  [bold]Updated CFLAGS: {untrusted_ident(best_flags)}[/]")
-                    elif confirmed:
-                        console.print("  [dim](flags unchanged: already exact)[/dim]")
+                    if confirmed:
+                        color = STATUS_COLORS.get(verdict, "bold")
+                        console.print(
+                            f"  [{color}]{untrusted_ident(verdict)}[/] {with_flags}, "
+                            f"CFLAGS {'updated' if cflags_updated else 'unchanged'}"
+                        )
+                    elif verdict:
+                        console.print(
+                            f"  Best candidate {with_flags}. The comparison says "
+                            f"{untrusted_ident(verdict)}, nothing recorded: "
+                            f"{error_text(untrusted_ident(refusal))}"
+                        )
+                    elif best_flags and not fix_cflags:
+                        console.print(
+                            f"  Best candidate {with_flags}. --fix-cflags compares it with the "
+                            "binary and records the flags."
+                        )
                     else:
                         console.print(
-                            "  [dim](not promoted: unconfirmed or --fix-cflags not set)[/dim]"
+                            f"  Best candidate {with_flags}. 'rebrew test' gives its status."
                         )
 
         sweep_results.append(result_entry)
@@ -2131,9 +2174,10 @@ def _run_batch_flag_sweep(
             }
         )
     else:
-        console.print(
-            f"\n{exact_count:,} of {counted(len(stubs), 'function')} exact, "
-            f"{improved_count:,} compiled"
-        )
+        said = [f"{exact_count - unverified_count:,} matched"] if fix_cflags else []
+        if unverified_count or not fix_cflags:
+            said.append(f"{unverified_count:,} with a candidate to compare")
+        said.append(f"{improved_count:,} compiled")
+        console.print(f"\nOf {counted(len(stubs), 'function')}: {', '.join(said)}")
 
     return exact_count, len(stubs) - exact_count

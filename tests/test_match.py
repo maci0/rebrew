@@ -949,7 +949,7 @@ class TestRunAllBatch:
         self._run(self._cfg(tmp_path), dry_run=True, json_output=True, flag_sweep=True)
         assert json.loads(capsys.readouterr().out)["mode"] == "NEAR_MATCHING (flag-sweep)"
         self._run(self._cfg(tmp_path), dry_run=True, json_output=False, flag_sweep=True)
-        assert "1 NEAR_MATCHING function (flag sweep)" in capsys.readouterr().err
+        assert capsys.readouterr().err.startswith("Flag sweep, 1 NEAR_MATCHING function, tier ")
 
     @pytest.mark.parametrize(
         ("max_size", "expected"),

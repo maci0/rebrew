@@ -37,6 +37,8 @@
 - **Fix:** `init` names three 16-bit profiles and counts the rest for a DOS binary. It printed 23 names joined with slashes.
 - **Fix:** `binary analyze` finds the references of a MIPS or PowerPC file. It printed "Not read: references (its scan failed)" as soon as the code loads or stores through a register.
 - **Fix:** An offset from FS or GS is no reference (`fs:[0x3e8]`, a field of the thread's block). In a file with the image base 0 it was listed as a global when a section has that address.
+- **Changed:** A search prints EXACT or RELOC only after a comparison with the binary. `match run`, `match flags` and `match toolchains --flags` print the best candidate with its score, `match run` also its file, and name `rebrew test` for the status: the score leaves the addresses of relocations out. They printed a green EXACT. `match batch` prints RELOC for a function that it verified, before "MATCHED", and `match toolchains` tells RELOC from EXACT. `exact` and `matched` in the JSON are unchanged.
+- **Changed:** The scores of `match flags`, `match toolchains` and `match batch --algorithm flags` stand under "Score (lower is better)". `match history` names a run without a scored candidate in words and leaves it out of the average on screen. It printed the placeholder as a score of 5,000,000.00.
 - **Breaking:** removed the unused module-level re-exported import `rebrew.cross_import.matching.preset_module_key` (import it from `rebrew.utils`).
 
 ## [6.193.0] - 2026-12-28

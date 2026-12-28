@@ -26,7 +26,7 @@ lazy from rebrew.cli import (
     parse_va,
 )
 lazy from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
-lazy from rebrew.compiler.compile import resolve_compiler_env
+lazy from rebrew.compiler.compile import classify_match_status, resolve_compiler_env
 lazy from rebrew.compiler.toolchain import (
     batch_image_admission,
     include_cache_scope,
@@ -46,6 +46,7 @@ lazy from rebrew.metadata.bindings import (
     read_function_fields,
     read_source_bindings,
 )
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import (
     TerminalTable,
     counted,
@@ -63,6 +64,9 @@ lazy from rebrew.cli import console
 lazy from rebrew.workspace.config import config_path
 
 log = logging.getLogger(__name__)
+
+#: Column head of a search score. A score masks relocations, so it is no status.
+SCORE_HEAD = "Score (lower is better)"
 
 
 def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -> float | None:
@@ -641,7 +645,7 @@ def run_single_flag_sweep(
         json_print(payload)
     else:
         table = TerminalTable()
-        table.add_column("Score", justify="right")
+        table.add_column(SCORE_HEAD, justify="right")
         table.add_column("Flags")
         for score, flags_str in results[:10]:
             # Floor like JSON: nearest would print an inexact 0.09997 as 0.10.
@@ -649,6 +653,12 @@ def run_single_flag_sweep(
             table.add_row(score_text, untrusted_ident(flags_str) or "(none)")
         if results:
             console.print(table)
+        if best_score < EXACT_SCORE_THRESHOLD:
+            flags_text = f"with {untrusted_ident(results[0][1])}"
+            console.print(
+                f"\nBest candidate {flags_text if results[0][1] else 'with the current flags'}. "
+                "'rebrew test' gives its status."
+            )
         if sim_res is not None:
             print_structural_similarity(sim_res)
 
@@ -925,6 +935,7 @@ def run_single_toolchain_sweep(
         p.target_bytes, cs_arch=cs_arch, cs_mode=cs_mode
     )
     results: list[tuple[float, bool, int, int, str]] = []
+    statuses: dict[str, str] = {}
     for profile, cl_cmd, inc_dir in toolchains:
         res = _build_candidate(p, cl_cmd, inc_dir, profile, clock=clock)
         if not (res.ok and res.obj_bytes):
@@ -950,7 +961,7 @@ def run_single_toolchain_sweep(
         # callee) over the common prefix, and a candidate of another length never matches;
         # the byte count is out of the longer side (D-engines10-1206).
         common = min(len(obj), len(p.target_bytes))
-        matched, count, _total, _relocs, _inv = smart_reloc_compare(
+        matched, count, _total, relocs, _inv = smart_reloc_compare(
             obj[:common],
             p.target_bytes[:common],
             res.typed_relocs or res.reloc_offsets,
@@ -961,6 +972,8 @@ def run_single_toolchain_sweep(
         )
         total = max(len(obj), len(p.target_bytes))
         matched = matched and len(obj) == len(p.target_bytes)
+        if matched and count == total:
+            statuses[profile] = classify_match_status(True, total, relocs=relocs)
         results.append((score_val, matched, count, total, profile))
 
     results.sort(key=lambda r: (r[0], r[4]))
@@ -989,18 +1002,18 @@ def run_single_toolchain_sweep(
 
     table = TerminalTable(title="Toolchain sweep")
     table.add_column("Toolchain")
-    table.add_column("Score", justify="right")
+    table.add_column(SCORE_HEAD, justify="right")
     table.add_column("Matched bytes", justify="right")
-    exact = any(matched and count == total for _score, matched, count, total, _name in results)
-    if exact:
+    if statuses:
         table.add_column("Status")
     silent = [profile for _score, _matched, _count, total, profile in results if not total]
-    for score_val, matched, count, total, profile in results:
+    for score_val, _matched, count, total, profile in results:
         if not total:
             continue
-        tag = "[green]EXACT[/green]" if matched and count == total else ""
+        status = statuses.get(profile, "")
+        tag = f"[{STATUS_COLORS[status]}]{status}[/]" if status else ""
         score_text = f"{floor_places(score_val, 2):,.2f}" if math.isfinite(score_val) else "n/a"
-        table.add_row(profile, score_text, f"{count:,} of {total:,}", *([tag] if exact else []))
+        table.add_row(profile, score_text, f"{count:,} of {total:,}", *([tag] if statuses else []))
     console.print(table)
     if silent:
         console.print(
@@ -1011,12 +1024,11 @@ def run_single_toolchain_sweep(
         console.print(
             "Not installed on the recompile service, left out: " + ", ".join(not_installed)
         )
-    if results:
-        best = results[0]
-        if best[1] and best[2] == best[3]:
-            console.print(
-                f"[green]Full match with {best[4]}; switch the project profile or set per-function CFLAGS.[/green]"
-            )
+    if results and results[0][4] in statuses:
+        console.print(
+            f"\n{results[0][4]} matches. Set it as the profile of the project or as TOOLCHAIN of "
+            "the function."
+        )
 
 
 def run_single_toolchain_flag_sweep(
@@ -1112,16 +1124,14 @@ def run_single_toolchain_flag_sweep(
 
     table = TerminalTable(title="Toolchain + flag sweep")
     table.add_column("Toolchain")
-    table.add_column("Best score", justify="right")
+    table.add_column(SCORE_HEAD, justify="right")
     table.add_column("Flags")
-    table.add_column("Status")
     for r in rows:
         score = f"{floor_places(r['best_score'], 2):,.2f}" if r["best_score"] is not None else "n/a"
         table.add_row(
             r["toolchain"],
             score,
             r["flags"] or "(no flags)",
-            "[green]EXACT[/green]" if r["exact"] else "",
         )
     console.print(table)
     if not_installed:
@@ -1129,7 +1139,10 @@ def run_single_toolchain_flag_sweep(
             "Not installed on the recompile service, left out: " + ", ".join(not_installed)
         )
     if rows and rows[0]["exact"]:
+        flags_text = rows[0]["flags"]
         console.print(
-            f"[green]Full match with {rows[0]['toolchain']}: switch the project profile "
-            "or set per-function CFLAGS.[/green]"
+            f"\nBest candidate: {rows[0]['toolchain']}"
+            f"{f' with {untrusted_ident(flags_text)}' if flags_text else ''}. Set TOOLCHAIN"
+            f"{' and CFLAGS' if flags_text else ''} of the function; 'rebrew test' then gives "
+            "its status."
         )
