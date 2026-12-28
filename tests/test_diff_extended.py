@@ -536,6 +536,23 @@ class TestRunDiff:
             "last": "ret",
         }
 
+    def test_missing_tail_names_the_whole_instruction(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Rich reads ``[rdi + 4]`` as a style: the operand was gone from the sentence."""
+        summary = _summary(
+            instructions=[
+                {
+                    "match": "**",
+                    "target": {"disasm": "mov eax, dword ptr [rdi + 4]"},
+                    "candidate": None,
+                }
+            ]
+        )
+        _call_run_diff(monkeypatch, summary=summary)
+        shown = " ".join(capsys.readouterr().err.split())
+        assert "first missing: mov eax, dword ptr [rdi + 4]" in shown
+
     def test_missing_tail_absent_when_no_gap(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:

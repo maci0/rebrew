@@ -57,6 +57,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
     try_parse_int,
+    untrusted_ident,
 )
 
 log = logging.getLogger(__name__)
@@ -728,7 +729,11 @@ def _render_index_table(entries: list[CrtSourceEntry]) -> None:
 
     for entry in entries:
         table.add_row(
-            entry.module, entry.name, entry.file, str(entry.line), "yes" if entry.is_asm else "no"
+            entry.module,
+            untrusted_ident(entry.name),
+            untrusted_ident(entry.file),
+            str(entry.line),
+            "yes" if entry.is_asm else "no",
         )
 
     console.print(table)
@@ -747,11 +752,11 @@ def _render_match_table(matches: list[CrtMatch]) -> None:
         src = source_ref(match.source)
         table.add_row(
             f"0x{match.va:08x}",
-            match.binary_name,
+            untrusted_ident(match.binary_name),
             match.source.module,
-            src,
+            untrusted_ident(src),
             f"{_safe_confidence(match.confidence):.2f}",
-            match.reason,
+            untrusted_ident(match.reason),
         )
 
     console.print(table)

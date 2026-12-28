@@ -86,6 +86,7 @@ lazy from rebrew.utils import (
     EXECUTION_BACKEND_ERROR,
     TerminalTable,
     clone_plain,
+    counted,
     parse_int_literal,
     preset_module_key,
     shell_quote,
@@ -645,7 +646,7 @@ def effective(
         if env_overrides:
             console.print("\nSet in the environment (names only): " + ", ".join(env_overrides))
         for name, message in env_errors.items():
-            console.print(f"[bold]{name}[bold]: {message}")
+            console.print(f"[bold]{name}[/bold]: {untrusted_ident(message)}")
         error_exit(f"Config error: {exc}", json_mode=json_output)
     resolved: dict[str, Any] = cfg.as_dict()
     payload: dict[str, Any] = {
@@ -665,7 +666,7 @@ def effective(
             "\nSet in the environment (names only): " + ", ".join(payload["env_overrides"])
         )
     for name, message in payload["env_errors"].items():
-        console.print(f"[bold]{name}[/bold]: {message}")
+        console.print(f"[bold]{name}[/bold]: {untrusted_ident(message)}")
 
 
 def _explicit_text_choice() -> bool:
@@ -896,8 +897,8 @@ def _add_target_locked(
         forced_missing = True
         if not json_output:
             console.print(
-                f"[yellow]warning:[/yellow] binary '{resolved}' not found; "
-                "writing stanza with default format=pe arch=x86_32 (--force)."
+                f"[yellow]warning:[/yellow] binary '{untrusted_ident(resolved)}' "
+                "not found, so the target is recorded with the defaults format pe and arch x86_32"
             )
 
     # Auto-detect format and arch from binary headers.  The LIEF-based
@@ -1272,13 +1273,13 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
         if json_mode:
             json_print({"key": key, "value": shown, "dry_run": True})
         else:
-            console.print(f"Dry run: would set {key} = {shown!r}")
+            console.print(f"Dry run: would set {key} = {untrusted_ident(repr(shown))}")
         return
     save_toml(doc, toml_path, json_mode=json_mode)
     if json_mode:
         json_print({"key": key, "value": shown, "path": str(toml_path)})
         return
-    console.print(f"Set {key} = {shown!r}")
+    console.print(f"Set {key} = {untrusted_ident(repr(shown))}")
 
 
 @module_app.command(
@@ -1643,7 +1644,7 @@ def detect_crt(
         console.print(f"  {origin} → {rel_path}")
 
     if dry_run:
-        console.print("Dry run: would write detected crt_sources entries")
+        console.print("Dry run: would add the paths to crt_sources that it does not have")
         return
     if write:
         # The load reads the target's existing crt_sources, so the read and
@@ -1668,7 +1669,10 @@ def detect_crt(
 
             if written:
                 save_toml(doc, toml_path)
-                console.print(f'Wrote {written} crt_sources entries to [targets."{target_name}"].')
+                console.print(
+                    f"Added {counted(written, 'path')} to crt_sources of target "
+                    f"{untrusted_ident(target_name)}"
+                )
             else:
                 console.print("All detected paths already configured (no changes).")
 

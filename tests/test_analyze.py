@@ -732,6 +732,27 @@ class TestMarkdownReport:
         md = _render_markdown(self._dossier(functions=functions), None)
         assert "- With source: 66 of 66, and 1 function outside the list\n" in md
 
+    def test_a_string_keeps_its_brackets_on_the_terminal(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Rich took ``[options]`` for a style and the word was gone."""
+        top = [
+            {
+                "va": "0x00402000",
+                "size": 27,
+                "kind": "ascii",
+                "refs": 1,
+                "text": "tool [options] in",
+            }
+        ]
+        monkeypatch.setattr(
+            "rebrew.binary.analyze.build_dossier",
+            lambda *_a, **_k: self._dossier(strings={"count": 1, "top": top}),
+        )
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, ["binary", "analyze", str(FIXTURES / "mini_pe.exe")])
+        assert "  0x00402000 (1 reference): 'tool [options] in'\n" in result.output
+
     def test_terminal_drill_prints_cells(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.binary.analyze import _render_function_terminal
 

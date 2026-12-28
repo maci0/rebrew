@@ -43,6 +43,7 @@ lazy from rebrew.utils import (
     error_text,
     strip_generated_timestamp,
     try_parse_int,
+    untrusted_ident,
 )
 
 # Matches non-identifier characters to remove from symbol names.
@@ -157,9 +158,11 @@ def validate_program_path(
 
     if ghidra_path != program_path:
         console.print(
-            f"[yellow]warning:[/yellow] Ghidra has '{ghidra_path}' open, but rebrew derived '{program_path}'. "
-            f'Add ghidra_program_path = "{ghidra_path}" to [targets.X] in '
-            "rebrew-project.toml to fix."
+            "[yellow]warning:[/yellow] "
+            + untrusted_ident(
+                f"Ghidra has '{ghidra_path}' open, but rebrew derived '{program_path}'. Add "
+                f'ghidra_program_path = "{ghidra_path}" to [targets.X] in rebrew-project.toml.'
+            )
         )
     return ghidra_path
 

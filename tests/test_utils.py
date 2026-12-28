@@ -3210,6 +3210,12 @@ class TestTruncateText:
         assert truncate_text("abc", 0) == ""
         assert truncate_text("abc", -1) == ""
 
+    def test_a_mark_ends_only_a_text_that_was_cut(self) -> None:
+        from rebrew.utils import truncate_text
+
+        assert truncate_text("four", 4, mark="…") == "four"
+        assert truncate_text("one two", 5, mark="…") == "one…"
+
     def test_hangul_jamo_cluster_not_split(self) -> None:
         from rebrew.utils import truncate_text
 

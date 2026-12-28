@@ -24,7 +24,15 @@ lazy from rebrew.cli import (
 # cli resolves them via the package module so patches take effect.
 # Seam names resolve through ``_ci`` (the package) at call time; see module docstring.
 lazy from rebrew.cross_import import matching as _matching
-lazy from rebrew.utils import TerminalTable, agree, byte_size, counted, floor_places, try_parse_int
+lazy from rebrew.utils import (
+    TerminalTable,
+    agree,
+    byte_size,
+    counted,
+    floor_places,
+    try_parse_int,
+    untrusted_ident,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -240,7 +248,7 @@ def main(
                 row.get("src_va") or "-",
                 byte_size(row["size"]) if row.get("size") is not None else "-",
                 row["verdict"],
-                row["message"],
+                untrusted_ident(row["message"]),
             )
         console.print(table)
         console.print(f"[dim]Input digest: {inputs_digest}[/dim]")
@@ -643,8 +651,8 @@ def main(
             f"{floor_places(r['score'], 1):.1f}" if r["score"] is not None else "-",
             r["action"],
             r["status"] or "-",
-            r.get("src_file") or "-",
-            r["filepath"] or "-",
+            untrusted_ident(r.get("src_file") or "-"),
+            untrusted_ident(r["filepath"] or "-"),
         )
     console.print(table)
     unresolved_rows = [r["dst_va"] for r in results if r.get("unresolved_relocations")]

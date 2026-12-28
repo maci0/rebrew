@@ -1227,7 +1227,8 @@ def main(
         console.print(f"[bold]Strings:[/bold] {strings['count']:,}")
         for s in strings["top"]:
             console.print(
-                f"  [dim]{s['va']}[/dim] ({counted(s['refs'], 'reference')}): {s['text']!r}"
+                f"  [dim]{s['va']}[/dim] ({counted(s['refs'], 'reference')}): "
+                f"{untrusted_ident(repr(s['text']))}"
             )
 
     imports = dossier["imports"]
@@ -1256,7 +1257,7 @@ def main(
         console.print(f"[bold]NEAR_MATCHING:[/bold] {counted(len(near_match), 'function')}")
         for nm in near_match[:10]:
             console.print(
-                f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70))}"
+                f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70, mark='…'))}"
             )
         if len(near_match) > 10:
             console.print(f"  [dim]... and {len(near_match) - 10} more[/dim]")

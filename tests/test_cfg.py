@@ -935,7 +935,7 @@ class TestCLISet:
                 "rebrew does not read compiler.cflgs; did you mean compiler.cflags?",
             ),
             ("targets.server.dll.nope", "rebrew does not read targets.server.dll.nope"),
-            ("targets.server.dll.arch", None),
+            ("targets.server.dll.binary", None),
             ("matcher.threshold", "rebrew does not read matcher.threshold"),
             ("compiler.cflags", None),
             ("project.lint.brace_style", None),
@@ -1516,7 +1516,7 @@ class TestCLIDetectCrt:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["detect-crt", "apply"])
         assert result.exit_code == 0
-        assert "Wrote" in result.output
+        assert "Added 1 path to crt_sources of target server.dll\n" in result.output
         doc, _ = load_toml(tmp_path)
         assert "crt_sources" in doc["targets"]["server.dll"]
         assert (

@@ -987,8 +987,8 @@ def main(
                 byte_size(m.size),
                 f"[{STATUS_COLORS[m.status]}]{m.status}[/]",
                 m.match_mode,
-                m.symbol,
-                m.member,
+                untrusted_ident(m.symbol),
+                untrusted_ident(m.member),
             )
         console.print(table)
         if len(matches) > 100:

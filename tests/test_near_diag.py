@@ -509,9 +509,18 @@ class TestRelocVerdictHonesty:
             100,
         )
         assert "RELOC" in label
-        assert "NEAR_MATCHING-level" in suggestion
+        assert "so the match is NEAR_MATCHING." in suggestion
         assert "RELOC-level" not in suggestion
         assert "10 real bytes differ" in suggestion
+
+    def test_first_sentence_keeps_an_abbreviation(self) -> None:
+        """The blocker text ended in "alternative C constructs (e."."""
+        from rebrew.compare.near_analysis import _VERDICT_SUGGESTIONS, first_sentence
+
+        whole = _VERDICT_SUGGESTIONS["equivalent"]
+        assert "(e.g. " in whole
+        assert first_sentence(whole) == whole
+        assert first_sentence("Bytes differ. Run it again.") == "Bytes differ."
 
     def test_reloc_without_real_bytes_stays_reloc_level(self) -> None:
         _, suggestion = self._verdict(
@@ -534,7 +543,7 @@ class TestRelocVerdictHonesty:
             },
             100,
         )
-        assert "NEAR_MATCHING-level" in suggestion
+        assert "so the match is NEAR_MATCHING." in suggestion
         assert "RELOC-level" not in suggestion
         assert "10 real bytes differ" in suggestion
 

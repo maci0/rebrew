@@ -415,10 +415,10 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         # in this tree's docs/).
         suggestion = (
             "Most of the delta sits at relocation sites, but "
-            f"{counted(non_match - counts['reloc'], 'real byte')} {agree(non_match - counts['reloc'], 'differs', 'differ')} (instruction-"
-            "granular; compare 'rebrew test' for the masked byte delta), so the "
-            "match is NEAR_MATCHING-level, not RELOC: inspect the structural "
-            "spans (likely a wrong call target or global address)."
+            f"{counted(non_match - counts['reloc'], 'real byte')} "
+            f"{agree(non_match - counts['reloc'], 'differs', 'differ')} too, so the match is "
+            "NEAR_MATCHING. Inspect the structural spans: a wrong call target or global address "
+            "is likely. The count takes whole instructions; 'rebrew test' counts single bytes."
         )
     # Mention a significant secondary category: structural churn with
     # register noise needs a different fix than structural churn alone.
@@ -533,6 +533,11 @@ def catalog_markdown() -> str:
     return "\n\n".join(parts) + "\n"
 
 
+def first_sentence(text: str) -> str:
+    """The first sentence of *text*; the periods of "e.g. indexing" end none."""
+    return re.split(r"(?<=\.)(?<!e\.g\.)(?<!i\.e\.)\s+", text, maxsplit=1)[0]
+
+
 def blocker_text(result: dict[str, Any]) -> str:
     """The BLOCKER metadata text for a non-MATCH verdict.
 
@@ -553,7 +558,7 @@ def blocker_text(result: dict[str, Any]) -> str:
             text += f": {suggestion}"
         else:
             # Only the suggestion's first sentence survives a tight budget.
-            head = suggestion.split(".")[0].strip() + "."
+            head = first_sentence(suggestion)
             if len(text) + len(head) + 2 <= 200:
                 text += f": {head}"
     return truncate_text(text, 200)

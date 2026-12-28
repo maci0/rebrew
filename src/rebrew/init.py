@@ -1227,7 +1227,7 @@ def _refresh_agents(
     with _SCAFFOLD_REFRESH_LOCK, file_lock(_scaffold_lock_path(cwd)):
         manifest = _load_scaffold_manifest(cwd)
         stale = _stale_scaffold_files(cwd, expected, manifest)
-        written = 0
+        written: list[str] = []
         created_dirs: set[Path] = set()
         for rel, data_bytes in expected.items():
             path = cwd / rel
@@ -1241,7 +1241,7 @@ def _refresh_agents(
             # (external links were refused above). The atomic, fsynced write means
             # a crash cannot truncate AGENTS.md/PRINCIPLES.md behind the manifest.
             atomic_write_bytes(resolved_targets[rel], data_bytes)
-            written += 1
+            written.append(rel)
         kept = _prune_stale_scaffold(cwd, stale, owned_digests=manifest)
         rendered = {
             rel: data for rel, data in expected.items() if rel.startswith(".agents/skills/")
@@ -1255,17 +1255,24 @@ def _refresh_agents(
     if json_output:
         json_print(
             {
-                "written": written,
+                "written": len(written),
                 "removed": len(stale) - len(kept),
                 "kept": kept,
                 "compiler": compiler_profile,
             }
         )
         return
-    console.print(
-        f"Refreshed {counted(written, 'scaffold file')} "
-        f"(AGENTS.md, PRINCIPLES.md, .agents/skills/) for profile {compiler_profile}"
-    )
+    if written:
+        more = f" and {len(written) - 5:,} more" if len(written) > 5 else ""
+        console.print(
+            f"Refreshed {counted(len(written), 'scaffold file')} for profile {compiler_profile}: "
+            f"{untrusted_ident(', '.join(written[:5]))}{more}"
+        )
+    elif len(stale) == len(kept):
+        console.print(
+            "Nothing to refresh: AGENTS.md, PRINCIPLES.md and .agents/skills/ are current for "
+            f"profile {compiler_profile}"
+        )
     if len(stale) - len(kept):
         console.print(f"Removed {counted(len(stale) - len(kept), 'stale skill file')}.")
 
@@ -1557,7 +1564,7 @@ def main(
         guess = _guess_compiler_profile(guess_tc, binary_path)
         if guess is None:
             error_exit(
-                f"cannot guess a compiler profile for {binary_path} "
+                f"cannot guess a compiler profile for {os.path.normpath(binary_path)} "
                 f"(detected compiler: {_compiler_named(guess_tc)}). Pass --toolchain "
                 f"<profile>.\n{profile_hint('')}",
                 json_mode=json_output,

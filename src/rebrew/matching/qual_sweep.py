@@ -398,7 +398,7 @@ def main(
             )
             return
         for k, lab, text in candidates:
-            console.print(f"  [{k:3d}] {lab}: {untrusted_ident(truncate_text(text, 70))}")
+            console.print(f"  [{k:3d}] {lab}: {untrusted_ident(truncate_text(text, 70, mark='…'))}")
         return
 
     # Resolved from the real source dir: candidates compile from a scratch

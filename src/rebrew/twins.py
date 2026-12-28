@@ -36,7 +36,7 @@ lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_by
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.functions import load_metadata, update_statuses_batch
 lazy from rebrew.status_style import STATUS_COLORS
-lazy from rebrew.utils import TerminalTable, byte_size, counted
+lazy from rebrew.utils import TerminalTable, byte_size, counted, untrusted_ident
 
 SIGPACK_FORMAT = "rebrew-sigpack-v1"
 _AR_MAGIC = b"!<arch>\n"
@@ -884,7 +884,7 @@ def sync_twins_main(
                 f"0x{t.to_va:08x}",
                 byte_size(t.size),
                 f"[{STATUS_COLORS[t.match_kind]}]{t.match_kind}[/]",
-                t.name,
+                untrusted_ident(t.name),
             )
         console.print(table)
         if len(twins) > 100:
@@ -1036,8 +1036,8 @@ def sig_scan_main(
                 f"0x{m.va:08x}",
                 byte_size(m.size),
                 f"[{STATUS_COLORS[m.status]}]{m.status}[/]",
-                m.symbol,
-                m.library,
+                untrusted_ident(m.symbol),
+                untrusted_ident(m.library),
             )
         console.print(table)
         if len(matches) > 100:

@@ -361,7 +361,7 @@ def inspect_imports(
     if stubs:
         console.print(f"\n[bold]{counted(len(stubs), 'import stub')}[/] in .text:")
         for va, name in sorted(stubs.items()):
-            console.print(f"  0x{va:08x}  jmp [{untrusted_text(name)}]")
+            console.print(f"  0x{va:08x}  jmp {untrusted_ident(f'[{name}]')}")
 
 
 @app.command(

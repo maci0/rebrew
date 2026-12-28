@@ -40,7 +40,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matching.sweep import print_structural_similarity
-lazy from rebrew.utils import byte_size, counted, csv_safe_cell
+lazy from rebrew.utils import byte_size, counted, csv_safe_cell, untrusted_ident
 
 # ---------------------------------------------------------------------------
 # Blocker classification
@@ -625,7 +625,7 @@ def run_diff(
                 console.print(
                     f"\n{counted(missing_tail['count'], 'target instruction')} not yet "
                     f"decompiled; the C covers {len(obj_bytes):,} of {len(p.target_bytes):,} "
-                    f"bytes; first missing: [bold]{missing_tail['first']}[/bold]"
+                    f"bytes; first missing: [bold]{untrusted_ident(missing_tail['first'])}[/bold]"
                 )
             print_structural_similarity(sim)
 

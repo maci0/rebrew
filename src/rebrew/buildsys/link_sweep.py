@@ -323,7 +323,7 @@ def main(
                 table.add_row(
                     r["candidate"],
                     "LINK FAILED",
-                    untrusted_ident(truncate_text(r.get("stderr") or "", 80)),
+                    untrusted_ident(truncate_text(r.get("stderr") or "", 80, mark="…")),
                 )
                 continue
             names = ", ".join(r["diffs"]) if r["diffs"] else "(none)"

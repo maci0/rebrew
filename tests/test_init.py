@@ -1851,6 +1851,29 @@ class TestRefreshAgents:
         assert "delphi-1.0" in text
         assert "src/other/" in text
 
+    def test_the_message_names_what_was_written(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from rebrew.init import _refresh_agents
+
+        root = self._project(tmp_path, "msvc-6.0")
+        config = root / "rebrew-project.toml"
+
+        def refresh() -> str:
+            capsys.readouterr()
+            _refresh_agents(root, config, json_output=False)
+            return " ".join(capsys.readouterr().err.split())
+
+        first = refresh()
+        assert "scaffold files for profile msvc-6.0: AGENTS.md, " in first
+        assert first.endswith(" more")
+        assert refresh() == (
+            "Nothing to refresh: AGENTS.md, PRINCIPLES.md and .agents/skills/ are current for "
+            "profile msvc-6.0"
+        )
+        (root / "AGENTS.md").write_text("edited")
+        assert refresh() == "Refreshed 1 scaffold file for profile msvc-6.0: AGENTS.md"
+
     def test_module_is_the_one_the_loader_reads(self, tmp_path: Path) -> None:
         from rebrew.init import _refresh_agents
 

@@ -1253,7 +1253,7 @@ def byte_size(count: object) -> str:
     return f"{count:,} B" if isinstance(count, int) else f"{count} B"
 
 
-def truncate_text(text: str, max_chars: int) -> str:
+def truncate_text(text: str, max_chars: int, *, mark: str = "") -> str:
     """*text* cut at *max_chars* code points without splitting a grapheme cluster.
 
     ``text[:max_chars]`` can end in the middle of a combining sequence
@@ -1273,12 +1273,15 @@ def truncate_text(text: str, max_chars: int) -> str:
     is one aksara, so cuts in those sequences back off too rather than
     leaving a dangling virama or a bare prepend.  A non-positive
     *max_chars* yields the empty string: ``text[:max_chars]``
-    with a negative bound would silently drop the tail instead.
+    with a negative bound would silently drop the tail instead.  *mark*
+    ends a text that was cut, inside the bound.
     """
     if max_chars <= 0:
         return ""
     if len(text) <= max_chars:
         return text
+    if mark:
+        return truncate_text(text, max_chars - len(mark)).rstrip() + mark
     cut = text[:max_chars]
     if cut[-1].isascii() and text[max_chars].isascii():
         if cut[-1] == "\r" and text[max_chars] == "\n":

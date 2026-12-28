@@ -28,7 +28,12 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
-lazy from rebrew.compare.near_analysis import analyze, blocker_text, catalog_markdown
+lazy from rebrew.compare.near_analysis import (
+    analyze,
+    blocker_text,
+    catalog_markdown,
+    first_sentence,
+)
 lazy from rebrew.metadata.bindings import find_source_binding_by_symbol
 lazy from rebrew.utils import (
     TerminalTable,
@@ -420,7 +425,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
             classified += 1
             if not json_output:
                 console.print(
-                    f"  [bold]{result['verdict']}[/bold]: {untrusted_ident(truncate_text(result['suggestion'], 60))}"
+                    f"  [bold]{result['verdict']}[/bold]: {untrusted_ident(truncate_text(first_sentence(result['suggestion']), 200, mark='…'))}"
                 )
                 _print_first_mismatch(console, result.get("first_mismatch"), indent="    ")
                 if result.get("mutations"):

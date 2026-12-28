@@ -233,6 +233,17 @@ class TestBlockerShowProvenance:
         assert result.exit_code == 0, result.output
         assert re.search(r"Last write: \S+ \S+ UTC by diff\n", result.output)
 
+    def test_a_bracketed_operand_stays_in_the_text(self, tmp_path: Path, monkeypatch) -> None:
+        cfg = _mock_cfg(tmp_path, monkeypatch)
+        _write_annotated_source(cfg)
+        from rebrew.blocker import app
+
+        text = "original stores [ebp-4] twice"
+        preview = CliRunner().invoke(app, ["set", "0x401000", text, "--dry-run"])
+        assert text in preview.output
+        CliRunner().invoke(app, ["set", "0x401000", text])
+        assert text in CliRunner().invoke(app, ["show", "0x401000"]).output
+
 
 class TestResolveFunction:
     def test_unmatched_explicit_va_keeps_va_and_file_module(

@@ -15,7 +15,14 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import json_print
-lazy from rebrew.utils import TerminalTable, console, counted, split_source_lines
+lazy from rebrew.utils import (
+    TerminalTable,
+    console,
+    counted,
+    split_source_lines,
+    untrusted_ident,
+    untrusted_text,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -192,9 +199,9 @@ def main(
     table.add_column("Suggestions")
     for r in results:
         table.add_row(
-            r["file"],
+            untrusted_ident(r["file"]),
             str(r.get("lines", "-")),
-            "\n".join(r["suggestions"]) if "suggestions" in r else r["error"],
+            untrusted_text("\n".join(r["suggestions"]) if "suggestions" in r else r["error"]),
         )
     console.print(table)
 

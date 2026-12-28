@@ -279,6 +279,19 @@ class TestFindImportStubs:
 
 
 class TestImportsCli:
+    def test_a_stub_shows_a_lower_case_import(
+        self, pe_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Rich took ``[abort]`` for a style, so the line ended after ``jmp``."""
+        monkeypatch.setattr(
+            "rebrew.binary.imports.find_import_stubs",
+            lambda _binary: {0x408190: "abort", 0x408198: "_lock"},
+        )
+        from rebrew.binary.imports import app
+
+        result = CliRunner().invoke(app, ["list", str(pe_path)])
+        assert "  0x00408190  jmp [abort]\n  0x00408198  jmp [_lock]\n" in result.output
+
     def test_terminal_output(self, pe_path: Path) -> None:
         from rebrew.binary.imports import app
 
