@@ -441,7 +441,7 @@ def _probe_capabilities() -> Supervision:
     if report is None:
         if probe.is_alive():  # timed out above and was just terminated/killed
             lacking.append(
-                f"the probe child did not report within {PROBE_TIMEOUT_SECONDS:.0f}s "
+                f"the probe child did not report within {PROBE_TIMEOUT_SECONDS:.0f} s "
                 "and was terminated"
             )
         else:
@@ -809,7 +809,7 @@ def _answer_in_child(
                 # Answered but not yet exited: give it the same bounded grace
                 # rather than an unbounded join that can hang the worker.
                 logger.error(
-                    "%s supervised child for %s answered but did not exit within %ss; "
+                    "%s supervised child for %s answered but did not exit within %s s; "
                     "killing it trace_id=%s",
                     request_id(),
                     name,

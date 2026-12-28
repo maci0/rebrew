@@ -549,7 +549,9 @@ def repair_inventory_extents(
 
         unknown = set(updates) - rows.keys()
         if unknown and not add_missing:
-            raise ValueError(f"selected addresses are absent from inventory: {sorted(unknown)}")
+            raise ValueError(
+                f"selected addresses are absent from inventory: {', '.join(f'0x{va:08x}' for va in sorted(unknown))}"
+            )
         if unknown:
             # Linear O(N + K) merge preserving the relative order of every
             # pre-existing row: repeated list.insert was O(admissions x rows).

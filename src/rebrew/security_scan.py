@@ -412,7 +412,9 @@ def _matches(
         return argument is None or argument.type not in _STRING_LITERAL_TYPES
     if rule.check == _CHECK_INTEGER_LITERAL:
         return argument is None or argument.type != _INTEGER_LITERAL_TYPE
-    raise ValueError(f"unknown check kind {rule.check!r} (expected one of {sorted(_CHECK_KINDS)})")
+    raise ValueError(
+        f"unknown check kind {rule.check!r} (expected one of {', '.join(sorted(_CHECK_KINDS))})"
+    )
 
 
 def _scan_source_unsorted(

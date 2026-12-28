@@ -562,7 +562,7 @@ class CoeffectScope:
             if provided != sorted(entry.provides):
                 raise ComponentError(
                     "component did not provide exactly its declared services: "
-                    f"declared {sorted(entry.provides)}, provided {provided}"
+                    f"declared {', '.join(sorted(entry.provides))}, provided {', '.join(provided) or 'none'}"
                 )
         except BaseException as exc:
             _rollback(partial(self._revert, owned), exc)

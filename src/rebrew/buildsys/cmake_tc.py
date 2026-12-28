@@ -495,7 +495,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
             )
         except subprocess.TimeoutExpired as exc:
             kill_container(name, runtime=runtime)
-            error_exit(f"wineprefix init timed out after 300s ({prefix}): {exc}")
+            error_exit(f"wineprefix init timed out after 300 s ({prefix}): {exc}")
         except KeyboardInterrupt, SystemExit:
             # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal);
             # without the kill the wineboot container outlives this process.
@@ -1025,7 +1025,7 @@ def driver_main(
     except subprocess.TimeoutExpired:
         # A hung wine build must exit with a clean message, not a raw
         # traceback polluting CMake's error output.
-        error_exit(f"rebrew build driver {mode.value}: toolchain command timed out (3600s)")
+        error_exit(f"rebrew build driver {mode.value}: toolchain command timed out after 3,600 s")
     sys.exit(rc)
 
 

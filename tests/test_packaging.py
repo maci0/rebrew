@@ -2154,6 +2154,17 @@ class TestUserFacingDocPointers:
             f'qualify it as "the rebrew repo\'s docs/…": {unqualified}'
         )
 
+    def test_no_message_prints_a_python_list(self) -> None:
+        """``{sorted(names)}`` prints brackets and quotes; join the names."""
+        listed = re.compile(r"\{(?:list|sorted|set|tuple|dict)\([^{}]*\)\}")
+        found = [
+            f"{path.relative_to(ROOT)}:{number}"
+            for path in _pkg_py_files()
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if listed.search(line)
+        ]
+        assert found == []
+
     def test_pointer_scan_skips_files_that_do_not_name_docs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

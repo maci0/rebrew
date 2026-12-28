@@ -392,7 +392,7 @@ def validate_data_field(key: str, value: Any) -> Any:
     if key not in _DATA_METADATA_FIELDS_LOWER:
         raise ValueError(
             f"unknown data metadata field {key!r} "
-            f"(expected one of {_SORTED_DATA_METADATA_FIELDS_LOWER})"
+            f"(expected one of {', '.join(_SORTED_DATA_METADATA_FIELDS_LOWER)})"
         )
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
@@ -951,7 +951,7 @@ def _patch_data_document(
         if tag and tag not in PROVENANCE_TAGS:
             raise ValueError(
                 f"data field update for {module!r} 0x{va_int:x} names unknown "
-                f"provenance tag {tag!r}, not in {sorted(PROVENANCE_TAGS)}"
+                f"provenance tag {tag!r}, not one of {', '.join(sorted(PROVENANCE_TAGS))}"
             )
         entry = _ensure_data_table(doc, key_index, module, va_int)
         changed = False

@@ -270,12 +270,13 @@ def main(
                 ).check_returncode()
             except subprocess.TimeoutExpired:
                 error_exit(
-                    f"raw link timed out after 600s (iter {it}): {cmd}", json_mode=json_output
+                    f"raw link timed out after 600 s in iteration {it}: {cmd}",
+                    json_mode=json_output,
                 )
             except subprocess.CalledProcessError as exc:
                 # Surface the captured linker stderr as the diagnostic.
                 error_exit(
-                    f"raw link failed (rc={exc.returncode}) on iter {it}: {_tail_stderr(exc)}",
+                    f"raw link failed in iteration {it} (exit code {exc.returncode}): {_tail_stderr(exc)}",
                     json_mode=json_output,
                 )
             vs = read_data_vs(scratch)
@@ -314,11 +315,11 @@ def main(
                 ).check_returncode()
             except subprocess.TimeoutExpired:
                 error_exit(
-                    f"stub compile timed out after 300s: {compile_cmd}", json_mode=json_output
+                    f"stub compile timed out after 300 s: {compile_cmd}", json_mode=json_output
                 )
             except subprocess.CalledProcessError as exc:
                 error_exit(
-                    f"stub compile failed (rc={exc.returncode}): {_tail_stderr(exc)}",
+                    f"stub compile failed (exit code {exc.returncode}): {_tail_stderr(exc)}",
                     json_mode=json_output,
                 )
         else:

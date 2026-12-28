@@ -502,7 +502,7 @@ class _Exporter:
                 # until interpreter exit; say its spans are lost rather than
                 # letting shutdown look clean.
                 logger.warning(
-                    "trace exporter thread did not exit within %ss; queued spans lost",
+                    "trace exporter thread did not exit within %s s; queued spans lost",
                     SHUTDOWN_SECONDS,
                 )
             with self._client_lock:

@@ -242,7 +242,7 @@ def check_download_host(hostname: str) -> str:
         # The wire detail stays generic (hostname is caller input); the
         # operator log names the host, the budget and the resolver cap.
         logger.warning(
-            "url host %s resolution timed out after %ss; refusing the download",
+            "url host %s resolution timed out after %s s; refusing the download",
             hostname,
             timeout_s,
         )

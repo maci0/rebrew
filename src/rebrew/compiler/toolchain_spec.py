@@ -46,7 +46,7 @@ def arg_style_from_str(value: object) -> ArgStyle:
     """Validate a declared ``arg_style``; ``None`` leaves it derived."""
     style = str(value).strip().lower()
     if style not in ARG_STYLES:
-        raise ValueError(f"arg_style must be one of {sorted(ARG_STYLES)}, got {value!r}")
+        raise ValueError(f"arg_style must be one of {', '.join(sorted(ARG_STYLES))}, got {value!r}")
     return cast("ArgStyle", style)
 
 
@@ -73,7 +73,7 @@ def toolchain_runtime_from_str(value: object) -> ToolchainRuntime:
     runtime = "native" if raw == "exec" else raw
     if runtime not in TOOLCHAIN_RUNTIMES:
         raise ValueError(
-            f"runtime must be one of {sorted(TOOLCHAIN_RUNTIMES | {'exec'})}, got {value!r}"
+            f"runtime must be one of {', '.join(sorted(TOOLCHAIN_RUNTIMES | {'exec'}))}, got {value!r}"
         )
     return cast("ToolchainRuntime", runtime)
 
@@ -91,7 +91,9 @@ def source_layout_from_str(value: object) -> SourceLayout:
     """Validate a declared source ``layout``; ``None`` defaults to ``"tar"``."""
     layout = ("tar" if value is None else str(value)).strip().lower()
     if layout not in SOURCE_LAYOUTS_KNOWN:
-        raise ValueError(f"layout must be one of {sorted(SOURCE_LAYOUTS_KNOWN)}, got {value!r}")
+        raise ValueError(
+            f"layout must be one of {', '.join(sorted(SOURCE_LAYOUTS_KNOWN))}, got {value!r}"
+        )
     return cast("SourceLayout", layout)
 
 

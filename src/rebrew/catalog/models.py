@@ -97,7 +97,9 @@ class FunctionEntry:
         va = d.get("va")
         size = d.get("size")
         if va is None or size is None:
-            raise ValueError(f"FunctionEntry dict must contain 'va' and 'size': got {sorted(d)}")
+            raise ValueError(
+                f"FunctionEntry dict must contain 'va' and 'size': got {', '.join(sorted(d))}"
+            )
         if type(va) is not int:
             # int() also takes "_" separators and non-ASCII digits, which _parse_int refuses.
             if type(va) is str and va.startswith(("0x", "0X")) and va.isascii() and va.isalnum():

@@ -818,7 +818,7 @@ def _run_freshness_probe(
         return _check_result(
             "not-configured",
             checked,
-            f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s ({timeout_desc})",
+            f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g} s ({timeout_desc})",
         )
     except OSError as exc:
         return _check_result(

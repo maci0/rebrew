@@ -2731,7 +2731,7 @@ def scope_entries(
 
         scope = batch_file or batch_dir or origin_filter
         error_exit(
-            f"no annotations found for {scope}; empty scope is not a green gate",
+            f"no annotations found for {scope}, so nothing was verified",
             json_mode=json_output,
         )
     if library_excluded or batch_dir or origin_filter or batch_file:

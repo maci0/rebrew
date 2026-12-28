@@ -1252,7 +1252,7 @@ binary = "test.exe"
 GAME = "/O1"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(ConfigWarning, match=r"unrecognized keys: \['cflags_presets'\]"):
+        with pytest.warns(ConfigWarning, match=r"unrecognized keys: cflags_presets$"):
             cfg = load_config(root)
         assert cfg.cflags_presets == {}
 

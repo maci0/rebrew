@@ -1792,7 +1792,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
         raise ValueError(f"{path}: {exc}") from exc
     unknown = sorted(set(doc) - _SPECIALS_KEYS)
     if unknown:
-        raise ValueError(f"{path}: unknown keys {unknown}")
+        raise ValueError(f"{path}: unknown keys {', '.join(unknown)}")
     if "bss_tail_size" in doc and not _is_count(doc["bss_tail_size"]):
         raise bad("bss_tail_size", "a non-negative integer")
     arrays = doc.get("bss_arrays", [])
@@ -1818,7 +1818,7 @@ def _load_specials(path: Path) -> dict[str, typing.Any]:
             raise bad(where, "a table")
         unknown = sorted(set(entry) - _SPECIAL_ENTRY_KEYS)
         if unknown:
-            raise ValueError(f"{path}: {where} has unknown keys {unknown}")
+            raise ValueError(f"{path}: {where} has unknown keys {', '.join(unknown)}")
         if not isinstance(entry.get("impl"), str):
             raise bad(f"{where}.impl", "a string")
         for key in ("decl", "kind"):
@@ -2226,7 +2226,7 @@ def _run_build_locked(
             )
         except subprocess.TimeoutExpired:
             # A hung build must surface as a clean error, not a raw traceback.
-            error_exit(f"build timed out after 600s: {build_cmd}", json_mode=json_mode)
+            error_exit(f"build timed out after 600 s: {build_cmd}", json_mode=json_mode)
         return result.stdout + result.stderr
     finally:
         # Each restore gets its own guard: a failed first restore must not
@@ -2358,7 +2358,7 @@ def _run_relink(link_txt: Path, exclude_object: str, json_mode: bool = False) ->
                 cwd=build_dir,
             )
         except subprocess.TimeoutExpired:
-            error_exit(f"relink timed out after 600s: {link_txt}", json_mode=json_mode)
+            error_exit(f"relink timed out after 600 s: {link_txt}", json_mode=json_mode)
         except OSError as exc:
             error_exit(f"cannot run the link command in {link_txt}: {exc}", json_mode=json_mode)
         return result.stdout + result.stderr

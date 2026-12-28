@@ -71,7 +71,7 @@ class McpError(RebrewError, RuntimeError):
     ) -> None:
         if kind not in _MCP_ERROR_KINDS:
             raise ValueError(
-                f"McpError kind must be one of {sorted(_MCP_ERROR_KINDS)}, got {kind!r}"
+                f"McpError kind must be one of {', '.join(sorted(_MCP_ERROR_KINDS))}, got {kind!r}"
             )
         super().__init__(message)
         self.kind = kind
@@ -1366,7 +1366,7 @@ def apply_commands_via_mcp(
                     # rerun would duplicate them. Report progress instead.
                     elapsed_s = elapsed_seconds(started)
                     logger.exception(
-                        "MCP apply to %s aborted at operation %d of %d after %.1fs: %d applied, "
+                        "MCP apply to %s aborted at operation %d of %d after %.1f s: %d applied, "
                         "%s trace_id=%s",
                         endpoint,
                         i + 1,
@@ -1467,7 +1467,7 @@ def apply_commands_via_mcp(
             )
     else:
         logger.info(
-            "MCP apply to %s: %s applied in %.1fs trace_id=%s",
+            "MCP apply to %s: %s applied in %.1f s trace_id=%s",
             endpoint,
             counted(success, "operation"),
             elapsed_s,

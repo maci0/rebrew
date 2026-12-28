@@ -292,7 +292,7 @@ def recommend_layout(
             recs.append(
                 _rec(
                     "split",
-                    [f"spans clusters {sorted(cids)}"],
+                    [f"spans clusters {', '.join(map(str, sorted(cids)))}"],
                     f"rebrew source split {name}",
                     cluster_id=min(cids),
                     confidence=0.0,
@@ -319,7 +319,9 @@ def flag_conflicts(
             continue
         flags = {va_flags.get(va, "") for va in rec.functions}
         if len(flags) > 1:
-            rec.evidence.append(f"divergent CFLAGS {sorted(flags)}: reconcile first")
+            rec.evidence.append(
+                f"divergent CFLAGS {', '.join(map(repr, sorted(flags)))}: reconcile first"
+            )
             rec.command = ""
     return recs
 
@@ -384,7 +386,7 @@ def recommend_lint_fixable(
     fixable = sorted({f"{f}: {c}" for f, c in fixable_rows})
     return _rec(
         "lint-fixable",
-        [f"{len(fixable)} fixable findings ({sorted(FIXABLE_LINT)})"],
+        [f"{len(fixable)} fixable findings ({', '.join(sorted(FIXABLE_LINT))})"],
         "rebrew lint --fix",
         files=sorted({f for f, _ in fixable_rows}),
         applyable=True,

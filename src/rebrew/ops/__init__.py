@@ -1128,7 +1128,7 @@ def serve_command(
         # mid-answer by the exiting process); nothing else reports them.
         if (left := server.drain(SERVE_DRAIN_SECONDS)) > 0:
             logger.warning(
-                "ops serve stopped with %s still in flight after %.0fs drain",
+                "ops serve stopped with %s still in flight after %.0f s drain",
                 counted(left, "call"),
                 SERVE_DRAIN_SECONDS,
             )

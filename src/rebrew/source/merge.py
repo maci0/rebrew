@@ -1072,7 +1072,7 @@ def _warn_externs(report: ExternReport) -> None:
         kept = resolved_by_name.get(name, "")
         console.print(
             f"[yellow]warning:[/yellow] merge: conflicting externs for {name}: "
-            f"kept {kept!r} over {[variant for variant in variants if variant != kept]!r}"
+            f"kept {kept!r} over {', '.join(repr(v) for v in variants if v != kept)}"
         )
 
 

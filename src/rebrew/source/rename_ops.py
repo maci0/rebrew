@@ -1920,7 +1920,9 @@ def plan_header_row_rename(
         if m == module and v != va and (row.get("name") == new_name or row.get("symbol") == symbol)
     ]
     if collisions:
-        raise RenameError(f"cannot create duplicate symbol {new_name}: {collisions}", files=[])
+        raise RenameError(
+            f"cannot create duplicate symbol {new_name}: {', '.join(collisions)}", files=[]
+        )
     plan = RenamePlan(kind=KIND_FUNCTION, old_name=str(stored.get("name") or ""), new_name=new_name)
     plan.rows.append(
         RowChange(

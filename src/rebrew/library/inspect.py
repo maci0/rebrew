@@ -424,7 +424,9 @@ def main(
     except (OSError, ValueError, struct.error) as exc:
         error_exit(f"cannot read {path}: {exc}", json_mode=json_output)
     if wanted and not rows:
-        error_exit(f"no member of {path} matches {sorted(wanted)}", json_mode=json_output)
+        error_exit(
+            f"no member of {path} matches {', '.join(sorted(wanted))}", json_mode=json_output
+        )
 
     def _page(items: list[Any]) -> tuple[list[Any], int, bool]:
         total = len(items)

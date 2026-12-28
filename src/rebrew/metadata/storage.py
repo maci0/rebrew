@@ -169,14 +169,14 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
             if known is None:
                 known = available_metadata_backends()
             raise ValueError(
-                f"unknown metadata backend in {key}; expected a nonempty list from {known}"
+                f"unknown metadata backend in {key}; expected a nonempty list from {', '.join(known)}"
             )
         if not _BUILTIN_BACKEND_NAMES.issuperset(names):
             if known is None:
                 known = available_metadata_backends()
             if any(name not in known for name in names):
                 raise ValueError(
-                    f"unknown metadata backend in {key}; expected a nonempty list from {known}"
+                    f"unknown metadata backend in {key}; expected a nonempty list from {', '.join(known)}"
                 )
         if len(names) > 1 and len(set(names)) != len(names):
             raise ValueError(f"[metadata].{key} must not contain duplicates")

@@ -353,7 +353,7 @@ class DecompmeError(RebrewError, RuntimeError):
     ) -> None:
         if kind not in DECOMPME_ERROR_KINDS:
             raise ValueError(
-                f"DecompmeError kind must be one of {sorted(DECOMPME_ERROR_KINDS)}, got {kind!r}"
+                f"DecompmeError kind must be one of {', '.join(sorted(DECOMPME_ERROR_KINDS))}, got {kind!r}"
             )
         super().__init__(message)
         self.kind = kind
@@ -620,7 +620,7 @@ def upload_scratch(
             # the log never says which dependency is faulting or how long the
             # wait is.
             log.warning(
-                "decomp.me %s attempt %d/%d failed (%s%s), retrying in %.2fs trace_id=%s: %s",
+                "decomp.me %s attempt %d/%d failed (%s%s), retrying in %.2f s trace_id=%s: %s",
                 api,
                 rs.attempt_number,
                 attempts,

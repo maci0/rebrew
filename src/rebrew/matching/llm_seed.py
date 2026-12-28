@@ -1649,7 +1649,7 @@ def _send_seeds(
         if exc is not None:
             logger.warning(
                 "LLM seeding connect attempt %d/%d never reached the provider (%s); "
-                "retrying in %.1fs",
+                "retrying in %.1f s",
                 rs.attempt_number,
                 _CONNECT_ATTEMPTS,
                 sanitize_log_value(exc, secrets=(conf.get("api_key", ""),)),

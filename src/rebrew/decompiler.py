@@ -79,7 +79,7 @@ def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
     """
     cmd = getattr(exc, "cmd", None)
     tool = cmd[0] if isinstance(cmd, (list, tuple)) and cmd else str(cmd or "tool")
-    detail = f"{tool} timed out {verb} after {exc.timeout}s"
+    detail = f"{tool} timed out {verb} after {exc.timeout} s"
     captured = ""
     for attr in ("output", "stderr"):
         value = getattr(exc, attr, None)

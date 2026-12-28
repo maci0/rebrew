@@ -1417,7 +1417,7 @@ class Dashboard:
                         400,
                         "invalid_status",
                         f"unknown query parameter {unknown[0]!r} "
-                        f"(expected one of {sorted(_SUMMARY_QUERY_PARAMS)})",
+                        f"(expected one of {', '.join(sorted(_SUMMARY_QUERY_PARAMS))})",
                     )
                 return self._json(200, result)
             if not self.target_known(target):
@@ -1429,7 +1429,7 @@ class Dashboard:
                         400,
                         "invalid_status",
                         f"unknown query parameter {unknown[0]!r} "
-                        f"(expected one of {sorted(_SECTION_QUERY_PARAMS)})",
+                        f"(expected one of {', '.join(sorted(_SECTION_QUERY_PARAMS))})",
                     )
                 return self._json(200, self.sections(target))
             q = _opt_query(query, "q")
@@ -1448,7 +1448,7 @@ class Dashboard:
                         400,
                         "invalid_status",
                         f"unknown query parameter {unknown[0]!r} "
-                        f"(expected one of {sorted(_FUNCTION_QUERY_PARAMS)})",
+                        f"(expected one of {', '.join(sorted(_FUNCTION_QUERY_PARAMS))})",
                     )
                 status = _opt_query(query, "status")
                 if status is not None and canonical_status(status) not in COVERAGE_DB_STATUSES:
@@ -1458,7 +1458,7 @@ class Dashboard:
                     return self._error(
                         400,
                         "invalid_status",
-                        f"unknown status {status!r} (expected one of {sorted(COVERAGE_DB_STATUSES)})",
+                        f"unknown status {status!r} (expected one of {', '.join(sorted(COVERAGE_DB_STATUSES))})",
                     )
                 return self._json(
                     200,
@@ -1478,7 +1478,7 @@ class Dashboard:
                         400,
                         "invalid_status",
                         f"unknown query parameter {unknown[0]!r} "
-                        f"(expected one of {sorted(_GLOBAL_QUERY_PARAMS)})",
+                        f"(expected one of {', '.join(sorted(_GLOBAL_QUERY_PARAMS))})",
                     )
                 return self._json(
                     200,
@@ -1494,7 +1494,7 @@ class Dashboard:
                         400,
                         "invalid_status",
                         f"unknown query parameter {unknown[0]!r} "
-                        f"(expected one of {sorted(_HISTORY_QUERY_PARAMS)})",
+                        f"(expected one of {', '.join(sorted(_HISTORY_QUERY_PARAMS))})",
                     )
                 return self._json(200, self.history(target, q=q, limit=limit, offset=offset))
             # Unreachable while ``_KNOWN_ROUTES`` and these branches agree. 404,

@@ -1228,7 +1228,7 @@ def lint_enum(value: Any, allowed: frozenset[str], field_name: str) -> str:
     text = as_str(value, "none", field_name)
     if text in allowed:
         return text
-    raise ConfigError(f"{field_name} = {text!r} is not one of {sorted(allowed)}")
+    raise ConfigError(f"{field_name} = {text!r} is not one of {', '.join(sorted(allowed))}")
 
 
 def load_lint_settings(project_raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -1237,7 +1237,7 @@ def load_lint_settings(project_raw: Mapping[str, Any]) -> dict[str, Any]:
     unknown_lint = set(lint_raw) - KNOWN_LINT_KEYS
     if unknown_lint:
         config_warn(
-            f"rebrew-project.toml [project.lint]: unrecognized keys: {sorted(unknown_lint)}"
+            f"rebrew-project.toml [project.lint]: unrecognized keys: {', '.join(sorted(unknown_lint))}"
         )
     return {
         "lint_naming_convention": lint_enum(
@@ -1271,7 +1271,9 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
     cache_raw = as_table(raw.get("cache", {}), "cache")
     unknown_cache = set(cache_raw) - KNOWN_CACHE_KEYS
     if unknown_cache:
-        config_warn(f"rebrew-project.toml [cache]: unrecognized keys: {sorted(unknown_cache)}")
+        config_warn(
+            f"rebrew-project.toml [cache]: unrecognized keys: {', '.join(sorted(unknown_cache))}"
+        )
     if "backend" in cache_raw:
         backend = as_str(cache_raw.get("backend"), "", "cache.backend").strip()
         if not backend:
@@ -1395,7 +1397,7 @@ def load_config(
     unknown_top = set(raw) - KNOWN_TOP_KEYS
     if unknown_top:
         config_warn(
-            f"rebrew-project.toml: unrecognized top-level keys: {sorted(unknown_top)}",
+            f"rebrew-project.toml: unrecognized top-level keys: {', '.join(sorted(unknown_top))}",
         )
     link_raw_section = as_table(raw.get("link", {}), "link")
     for sec_name, sec, known_keys in (
@@ -1407,7 +1409,7 @@ def load_config(
             unknown_sec = set(sec) - known_keys
             if unknown_sec:
                 config_warn(
-                    f"rebrew-project.toml [{sec_name}]: unrecognized keys: {sorted(unknown_sec)}",
+                    f"rebrew-project.toml [{sec_name}]: unrecognized keys: {', '.join(sorted(unknown_sec))}",
                 )
     # read_project_toml has held every [targets.X] to a table.
     for tgt_name, tgt_data in targets_dict.items():
@@ -1419,7 +1421,7 @@ def load_config(
         unknown_tgt = set(tgt_data) - KNOWN_TARGET_KEYS
         if unknown_tgt:
             config_warn(
-                f"rebrew-project.toml [targets.{tgt_name}]: unrecognized keys: {sorted(unknown_tgt)}",
+                f"rebrew-project.toml [targets.{tgt_name}]: unrecognized keys: {', '.join(sorted(unknown_tgt))}",
             )
         # Compiler settings belong to the selected target. A malformed
         # sibling must fail its own run without poisoning a healthy one.
@@ -1429,7 +1431,7 @@ def load_config(
             if unknown_target_compiler:
                 config_warn(
                     f"rebrew-project.toml [targets.{tgt_name}.compiler]: "
-                    f"unrecognized keys: {sorted(unknown_target_compiler)}",
+                    f"unrecognized keys: {', '.join(sorted(unknown_target_compiler))}",
                 )
 
     if not targets_dict:
@@ -1958,7 +1960,9 @@ def load_config(
     if llm_raw:
         unknown_llm = set(llm_raw) - KNOWN_LLM_KEYS
         if unknown_llm:
-            config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
+            config_warn(
+                f"rebrew-project.toml [llm]: unrecognized keys: {', '.join(sorted(unknown_llm))}"
+            )
 
     raw_endpoint = (
         as_str(llm_raw["endpoint"], "", "llm.endpoint").strip() if "endpoint" in llm_raw else ""

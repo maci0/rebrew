@@ -373,7 +373,7 @@ def _resolve_target(
         target = _default_target(doc, json_mode=json_mode) or next(iter(targets))
     if target not in targets:
         error_exit(
-            f"Target '{target}' not found. Available: {list(targets)}",
+            f"Target '{target}' not found. Available: {', '.join(targets)}",
             json_mode=json_mode,
         )
     assert target is not None
@@ -1390,7 +1390,7 @@ def _remove_module_locked(
     _emit_cfg_result(
         json_mode,
         {"removed": True, **base, "origins": list(origins), "changed": True},
-        f"Removed module '{module_upper}' from {target}. Modules: {list(origins)}",
+        f"Removed module '{module_upper}' from {target}. Modules: {', '.join(origins) or 'none'}",
     )
 
 

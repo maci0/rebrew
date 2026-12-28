@@ -1,6 +1,8 @@
 ## [Unreleased]
 
 - **Fix:** At 40 columns a value whose longest word does not fit beside its label stands below the label. `binary pe` cut the names of the section flags ("IMAGE_SCN_CNT_INITIAL", "IZED_DATA") and began a line with a comma.
+- **Fix:** Messages list names with commas ("unrecognized keys: a, b"). They printed Python lists ("['a', 'b']"), `catalog` with decimal addresses, and `build postlink` a whole dictionary for two import tables that differ.
+- **Fix:** Every timeout has a space before its unit ("300 s"), and a failed command its "exit code"; some printed "rc=1". `data calibrate-bss` says "in iteration 3", and `verify` without a match for `--dir`, `--module` or `--batch` says that nothing was verified.
 
 ## [6.192.0] - 2026-12-28
 

@@ -201,7 +201,7 @@ def apply_commands_via_cli(
             )
             detail = combined.splitlines()
             last = detail[-1] if detail else ""
-            _report_failure(str(op.get("tool")), addr, f"rc={proc.returncode}: {last}")
+            _report_failure(str(op.get("tool")), addr, f"exit code {proc.returncode}: {last}")
     # One record per run on the logging stream: how long the apply took, how
     # many ops failed, and which op class and reason the console suppressed.
     elapsed_s = elapsed_seconds(started)
@@ -216,7 +216,7 @@ def apply_commands_via_cli(
         for key, count in sorted(unreported.items(), key=lambda kv: -kv[1]):
             log.error("ghidra-cli apply: %s failed: %s", counted(count, "operation"), key)
     else:
-        log.info("ghidra-cli apply: %s applied in %.1fs", counted(success, "operation"), elapsed_s)
+        log.info("ghidra-cli apply: %s applied in %.1f s", counted(success, "operation"), elapsed_s)
     return success, errors
 
 

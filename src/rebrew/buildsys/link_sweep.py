@@ -267,7 +267,7 @@ def main(
                 )
             except subprocess.TimeoutExpired:
                 # Record hung links and continue the sweep.
-                results.append(_failed(f"link timed out after 300s: {cmd}"))
+                results.append(_failed(f"link timed out after 300 s: {cmd}"))
                 continue
             if not out.exists():
                 results.append(_failed(tail_text(proc.stderr or "", 400)))

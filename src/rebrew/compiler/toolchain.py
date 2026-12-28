@@ -168,7 +168,7 @@ class ToolchainError(RebrewError, RuntimeError):
     ) -> None:
         if kind not in TOOLCHAIN_ERROR_KINDS:
             raise ValueError(
-                f"ToolchainError kind must be one of {sorted(TOOLCHAIN_ERROR_KINDS)}, got {kind!r}"
+                f"ToolchainError kind must be one of {', '.join(sorted(TOOLCHAIN_ERROR_KINDS))}, got {kind!r}"
             )
         super().__init__(message)
         self.kind = kind
@@ -347,7 +347,7 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
     unknown = set(table) - known
     if unknown:
         raise RegistryError(
-            f"bad toolchain {name!r} in {source}: unknown fields {sorted(unknown)}",
+            f"bad toolchain {name!r} in {source}: unknown fields {', '.join(sorted(unknown))}",
             group="rebrew.toolchains",
             name=name,
             origin=source,

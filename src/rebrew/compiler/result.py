@@ -197,7 +197,7 @@ class CompareResult:
         if status not in _COMPARE_STATUS_VALUES:
             raise CompareResultError(
                 f"CompareResult.from_dict got status {status!r}, "
-                f"expected one of {sorted(_COMPARE_STATUS_VALUES)}",
+                f"expected one of {', '.join(sorted(_COMPARE_STATUS_VALUES))}",
                 matched=bool(kwargs.get("matched")),
                 status="INTERNAL_ERROR",
             )

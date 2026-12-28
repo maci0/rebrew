@@ -691,7 +691,7 @@ class RecompileError(RebrewError, RuntimeError):
     ) -> None:
         if kind not in RECOMPILE_ERROR_KINDS:
             raise ValueError(
-                f"RecompileError kind must be one of {sorted(RECOMPILE_ERROR_KINDS)}, got {kind!r}"
+                f"RecompileError kind must be one of {', '.join(sorted(RECOMPILE_ERROR_KINDS))}, got {kind!r}"
             )
         super().__init__(message)
         self.kind = kind
@@ -1977,7 +1977,7 @@ def compile_source(
             if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
-                "recompile %s gave up after %s over %.1fs (%s%s): %s%s",
+                "recompile %s gave up after %s over %.1f s (%s%s): %s%s",
                 safe_url,
                 counted(failures + waits, "attempt"),
                 elapsed_s,
@@ -2009,7 +2009,7 @@ def compile_source(
             if elapsed_unmeasured:
                 elapsed_s = 0.0
             log.warning(
-                "recompile %s gave up after %s over %.1fs: its next attempt "
+                "recompile %s gave up after %s over %.1f s: its next attempt "
                 "would start past %s (%s%s): %s%s",
                 safe_url,
                 counted(failures + waits, "attempt"),
@@ -2050,7 +2050,7 @@ def compile_source(
             # so a `rebrew test` run against a flaky service looks hung with no
             # record of which dependency is faulting or how long the wait is.
             log.warning(
-                "recompile %s attempt %d/%d failed (%s%s), retrying in %.2fs: %s",
+                "recompile %s attempt %d/%d failed (%s%s), retrying in %.2f s: %s",
                 safe_url,
                 failures,
                 retries + 1,

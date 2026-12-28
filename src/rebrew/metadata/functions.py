@@ -535,7 +535,7 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             if evidence_status not in all_statuses:
                 raise ValueError(
                     f"unknown verification STATUS {evidence_status!r} "
-                    f"(expected one of {sorted(all_statuses)})"
+                    f"(expected one of {', '.join(sorted(all_statuses))})"
                 )
         non_str = _VERIF_NON_STR
         norm_measured_at: str | None = None
@@ -612,7 +612,7 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
         key = key.casefold()
         if key not in _METADATA_FIELDS_LOWER:
             raise ValueError(
-                f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
+                f"unknown metadata field {key!r} (expected one of {', '.join(_SORTED_METADATA_FIELDS)})"
             )
     if key == "similarity":
         # Finite gate on floats only: math.isfinite raises OverflowError on
@@ -684,7 +684,7 @@ def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False
         canonical = workspace_canonical_status(value)
         if canonical and canonical not in KNOWN_STATUSES:
             raise ValueError(
-                f"unknown STATUS {canonical!r} (expected one of {_SORTED_KNOWN_STATUSES})"
+                f"unknown STATUS {canonical!r} (expected one of {', '.join(_SORTED_KNOWN_STATUSES)})"
             )
         return canonical
     if key == "blocker_delta":
@@ -938,7 +938,7 @@ def set_fields_batch(
             if tag and tag not in PROVENANCE_TAGS:
                 raise ValueError(
                     f"field update for {module!r} 0x{va_int:x} names unknown "
-                    f"provenance tag {tag!r}, not in {_SORTED_PROVENANCE_TAGS}"
+                    f"provenance tag {tag!r}, not one of {', '.join(_SORTED_PROVENANCE_TAGS)}"
                 )
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             changed = False
@@ -1356,7 +1356,7 @@ def clear_identity_fields(
     for key in keys:
         if key not in FUNCTION_IDENTITY_FIELDS:
             raise ValueError(
-                f"unknown function identity field {key!r} (expected one of {FUNCTION_IDENTITY_FIELDS})"
+                f"unknown function identity field {key!r} (expected one of {', '.join(FUNCTION_IDENTITY_FIELDS)})"
             )
         wanted.append(key)
 
@@ -1418,7 +1418,7 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
                 _reject_reserved_field(key, _DELETE_STATUS_ERROR)
                 if not isinstance(key, str) or key.upper() not in METADATA_FIELDS:
                     raise ValueError(
-                        f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
+                        f"unknown metadata field {key!r} (expected one of {', '.join(_SORTED_METADATA_FIELDS)})"
                     )
                 if key in entry:
                     del entry[key]
@@ -1596,7 +1596,7 @@ def remove_field(directory: Path | str | Any, va: int, key: str, module: str) ->
     _reject_reserved_field(key, _DELETE_STATUS_ERROR)
     if key not in _LOWER_METADATA_FIELDS:
         raise ValueError(
-            f"unknown metadata field {key!r} (expected one of {_SORTED_METADATA_FIELDS})"
+            f"unknown metadata field {key!r} (expected one of {', '.join(_SORTED_METADATA_FIELDS)})"
         )
     return _delete_field(directory, va, key, module=module)
 
@@ -1739,7 +1739,7 @@ def _validated_status_update(u: dict[str, Any]) -> tuple[str, int, str]:
     # typo lint E004 rejects.
     if new_status not in KNOWN_STATUSES:
         raise ValueError(
-            f"unknown STATUS {new_status!r} (expected one of {_SORTED_KNOWN_STATUSES})"
+            f"unknown STATUS {new_status!r} (expected one of {', '.join(_SORTED_KNOWN_STATUSES)})"
         )
     # as_metadata_int: bare int(True)->1 and int(12.9)->12 would earn a
     # STATUS under the wrong address.
@@ -2568,7 +2568,7 @@ def validate_library_document(path: Path, raw: dict[str, Any]) -> None:
     problems: list[str] = []
     unknown = sorted(str(k) for k in raw if k not in LIBRARY_OVERRIDE_KEYS)
     if unknown:
-        problems.append(f"unrecognized keys: {unknown}")
+        problems.append(f"unrecognized keys: {', '.join(unknown)}")
     for key in sorted(LIBRARY_OVERRIDE_KEYS & set(raw)):
         value = raw[key]
         if not isinstance(value, str):

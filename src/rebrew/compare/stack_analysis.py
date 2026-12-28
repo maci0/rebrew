@@ -313,8 +313,8 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
         only_c = sorted(c_slots - t_slots)
         if only_t or only_c:
             diffs.append(
-                f"stack slots: target-only {[hex(s) for s in only_t]}, "
-                f"compiled-only {[hex(s) for s in only_c]}"
+                f"stack slots: target-only {', '.join(map(hex, only_t)) or 'none'}, "
+                f"compiled-only {', '.join(map(hex, only_c)) or 'none'}"
             )
             if not any("local layout" in h for h in hints):
                 hints.append(

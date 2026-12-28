@@ -594,7 +594,7 @@ def _run_compiler(
     try:
         return run_process_group(cmd, capture_output=True, cwd=workdir, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return BuildResult(ok=False, error_msg=f"{stage} timed out after {timeout}s")
+        return BuildResult(ok=False, error_msg=f"{stage} timed out after {timeout} s")
     except FileNotFoundError as e:
         return BuildResult(ok=False, error_msg=f"Compiler not found: {e}")
     except OSError as e:
@@ -718,7 +718,7 @@ def generate_flag_combinations(
         default_tiers = MSVC_SWEEP_TIERS
     tiers = tiers_map.get(profile, default_tiers)
     if tier not in tiers:
-        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {list(tiers)}")
+        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {', '.join(tiers)}")
     tier_ids = tiers[tier]  # None = all axes
     axes = _flags_to_axes(flags, tier_ids)
 
@@ -769,7 +769,7 @@ def count_flag_combinations(
         default_tiers = MSVC_SWEEP_TIERS
     tiers = tiers_map.get(profile, default_tiers)
     if tier not in tiers:
-        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {list(tiers)}")
+        raise ValueError(f"Unknown sweep tier {tier!r}, valid: {', '.join(tiers)}")
     axes = _flags_to_axes(flags, tiers[tier])
     total = math.prod(len(a) for a in axes)
     if total <= _MAX_SWEEP_COMBOS:

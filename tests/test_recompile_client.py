@@ -533,7 +533,7 @@ class TestCompileSource:
         assert "http://svc" in lines[0]
         assert "attempt 1/3" in lines[0] and "attempt 2/3" in lines[1]
         assert "http 502" in lines[0]
-        assert "retrying in 0.25s" in lines[0] and "retrying in 0.50s" in lines[1]
+        assert "retrying in 0.25 s" in lines[0] and "retrying in 0.50 s" in lines[1]
         # The exhausted run closes with its own record; otherwise a run that
         # gave up looks like one still waiting for the announced retry.
         assert "gave up after 3 attempts" in lines[2]

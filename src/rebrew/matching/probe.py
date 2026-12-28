@@ -140,7 +140,7 @@ def main(
 
     obj_bytes, reloc_dict, full_relocs = parse_obj_symbol_and_relocs(obj_path, sym)
     if obj_bytes is None:
-        error_exit(f"EXTRACT_ERROR: Symbol '{sym}' not found in .obj", json_mode=json_output)
+        error_exit(f"symbol '{sym}' is not in the object file", json_mode=json_output)
     coff_relocs = full_relocs if full_relocs else reloc_dict
 
     n = size_val

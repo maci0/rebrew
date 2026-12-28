@@ -393,7 +393,7 @@ class TestApplyRunSummary:
             r.getMessage() for r in caplog.records if "operations failed: " in r.getMessage()
         ]
         assert len(grouped) == 1
-        assert "35 operations failed: create-label: rc=1: at Ghidra" in grouped[0]
+        assert "35 operations failed: create-label: exit code 1: at Ghidra" in grouped[0]
 
     def test_successful_run_logs_duration(self, monkeypatch, caplog) -> None:
         import logging

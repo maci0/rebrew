@@ -1398,7 +1398,9 @@ def parse_metadata_doc(
                 and (str(k).upper() not in known_fields or str(k) != str(k).lower())
             ]
             if unknown:
-                raise ValueError(f"{source}: unknown metadata fields in {key}: {unknown}")
+                raise ValueError(
+                    f"{source}: unknown metadata fields in {key}: {', '.join(unknown)}"
+                )
         result[parsed] = clone_plain(value) if deepcopy else value
     return result
 

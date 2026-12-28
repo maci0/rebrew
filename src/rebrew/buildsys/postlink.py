@@ -291,16 +291,20 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
     if sig_b != sig_r:
         _map_b = dict(sig_b)
         _map_r = dict(sig_r)
-        _entry_diff = {}
+        _entry_diff: list[str] = []
         for _d in sorted(_map_b.keys() | _map_r.keys()):
             _eb = _map_b.get(_d, [])
             _er = _map_r.get(_d, [])
             _only_b = sorted(set(_eb) - set(_er))
             _only_r = sorted(set(_er) - set(_eb))
             if _only_b or _only_r:
-                _entry_diff[_d] = (f"built-only={_only_b}", f"ref-only={_only_r}")
+                _built = ", ".join(_only_b) or "none"
+                _ref = ", ".join(_only_r) or "none"
+                _entry_diff.append(
+                    f"{_d}: only in the build {_built}, only in the reference {_ref}"
+                )
         raise ValueError(
-            f"import sets differ, refusing to copy bookkeeping (entries={_entry_diff})"
+            f"import sets differ, refusing to copy bookkeeping ({'; '.join(_entry_diff)})"
         )
 
     def data_dir(pe: lief.PE.Binary, kind: lief.PE.DataDirectory.TYPES) -> tuple[int, int]:
@@ -1072,14 +1076,14 @@ def main(
         # empty iterable as "all fixers", so without this the user asking for no
         # fixer would get every fixer run.
         error_exit(
-            f"no fixer selected; choose from {_FIX_CHOICES}",
+            f"no fixer selected; choose from {', '.join(_FIX_CHOICES)}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
     unknown = [f for f in fixers if f != "all" and f not in FIXERS]
     if unknown:
         error_exit(
-            f"unknown fixers: {unknown}; choose from {_FIX_CHOICES}",
+            f"unknown fixers: {', '.join(unknown)}; choose from {', '.join(_FIX_CHOICES)}",
             json_mode=json_output,
             code=EXIT_ERROR,
         )
