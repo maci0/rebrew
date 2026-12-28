@@ -440,7 +440,9 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 #: and ``bob@127.0.0.1`` name a person/host pair a retained log must not keep.
 #: A decorated x86 symbol is not: an all-digit "host" (stdcall ``_WndProc@16``,
 #: fastcall ``@f@8``, also before a ``.`` or ``-`` ending the token) or a name
-#: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``). A chained ``a@b@evil`` tail
+#: after ``?`` or ``@`` (MSVC C++ ``?f@@YAHH@Z``). Neither is a name at an address
+#: (``g_x@0x404040``), an ELF import (``f@plt``, ``memcpy@@GLIBC_2.14``) or an
+#: image digest (``rebrew/x@sha256:…``). A chained ``a@b@evil`` tail
 #: (folded into the pattern below) and a ``user@[ipv6]`` literal stay personal too.
 @functools.lru_cache(maxsize=1)
 def _log_personal_regexes() -> tuple[
@@ -452,7 +454,9 @@ def _log_personal_regexes() -> tuple[
 ]:
     """Compile URL/email log-redaction patterns lazily on first use."""
     email_re = re.compile(
-        r"(?<![A-Za-z0-9._%+\-?@])@?[A-Za-z0-9._%+\-]+@+(?![0-9]+[.\-]*(?![A-Za-z0-9.\-]))"
+        r"(?<![A-Za-z0-9._%+\-?@])@?[A-Za-z0-9._%+\-]+@+"
+        r"(?!(?:[0-9]+|0x[0-9A-Fa-f]+|plt)[.\-]*(?![A-Za-z0-9.\-]))"
+        r"(?!sha(?:256|512):|[A-Z][A-Z0-9]*_[0-9])"
         r"[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?"
         r"(?:@+[A-Za-z0-9.\-]+(?:\.[A-Za-z0-9\-]+)?)*"
     )

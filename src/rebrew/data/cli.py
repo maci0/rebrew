@@ -41,6 +41,7 @@ lazy from rebrew.data.scan import (
     build_dispatch_known_functions,
     enrich_with_sections,
     find_dispatch_tables,
+    outside_sections_text,
     scan_data_annotations,
     scan_globals,
     verify_bss_layout,
@@ -716,19 +717,8 @@ def _execute_data(
             sections_unread = SCAN_FAILED
         enrich_with_sections(scan, sections)
 
-        # enrich_with_sections already classified every addressed global; an
-        # empty section means the VA fell outside every positive-size range.
-        # Re-walking those ranges here was a second O(globals × sections) pass.
-        if any(s.get("va") is not None and s.get("size") for s in sections.values()):
-            out_of_range = [
-                (name, g.va) for name, g in scan.globals.items() if g.has_address and not g.section
-            ]
-            if out_of_range:
-                console.print(
-                    f"[yellow]warning:[/yellow] {counted(len(out_of_range), 'annotated global')} "
-                    "fall outside every PE section range: "
-                    + ", ".join(f"{untrusted_ident(n)}@0x{va:x}" for n, va in out_of_range[:8])
-                )
+        if outside := outside_sections_text(scan, sections):
+            console.print(f"[yellow]warning:[/yellow] {outside}")
 
     if bss or fix_bss:
         bss_report = verify_bss_layout(scan, sections)

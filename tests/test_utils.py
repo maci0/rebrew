@@ -4079,6 +4079,35 @@ class TestRedactLogPersonalData:
         assert redact_log_personal_data("_WndProc@16") == "_WndProc@16"
         assert redact_log_personal_data("?f@@YAHH@Z") == "?f@@YAHH@Z"
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "g_x@0x404040",
+            "g_x@0x404040, g_y@0x404044.",
+            "f@plt",
+            "printf@GLIBC_2.2.5",
+            "memcpy@@GLIBC_2.14",
+            "_ZNSt6vectorD1Ev@@GLIBCXX_3.4.21",
+            "rebrew/msvc6@sha256:0f3a",
+        ],
+    )
+    def test_symbols_and_digests_are_no_addresses(self, text: str) -> None:
+        assert redact_log_personal_data(text) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "alice@0x404040.example",
+            "alice@plt.example.com",
+            "alice@sha256.example.com",
+            "alice@GLIBC.example.com",
+            "alice@0xhost",
+            "alice@plt-1",
+        ],
+    )
+    def test_hosts_that_begin_like_a_symbol_stay_hidden(self, text: str) -> None:
+        assert redact_log_personal_data(text) == "[redacted-email]"
+
     def test_non_http_url_query_and_profile_segments(self) -> None:
         # Query/fragment stripping was http(s)-only: an ftp/file URL kept
         # ``?q=1#f``, and a ``/users/<name>/`` or ``/~<name>/`` profile

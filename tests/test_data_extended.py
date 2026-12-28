@@ -26,7 +26,10 @@ from rebrew.data.scan import (
     BssEntry,
     BssGap,
     BssReport,
+    GlobalEntry,
+    ScanResult,
     enrich_with_sections,
+    outside_sections_text,
     scan_data_annotations,
     scan_globals,
 )
@@ -1166,6 +1169,46 @@ class TestSectionSummary:
         # char[24] → 24 bytes of 0x100 → 9.375 → 9.3% (coverage floors like every progress figure).
         assert data_row["annotated_bytes"] == 24
         assert data_row["coverage_pct"] == 9.3
+
+    @pytest.mark.parametrize(
+        ("count", "expected"),
+        [
+            (0, ""),
+            (
+                1,
+                "1 annotated global lies outside every section of the binary: g_0 (0x00404040)",
+            ),
+            (
+                2,
+                "2 annotated globals lie outside every section of the binary: "
+                "g_0 (0x00404040), g_1 (0x00404044)",
+            ),
+        ],
+    )
+    def test_globals_outside_the_sections_are_named(self, count: int, expected: str) -> None:
+        scan = ScanResult(
+            globals={
+                f"g_{i}": GlobalEntry(name=f"g_{i}", va=0x404040 + 4 * i, annotated=True)
+                for i in range(count)
+            }
+        )
+        sections = {".data": {"va": 0x1000, "size": 0x100}}
+        enrich_with_sections(scan, sections)
+        assert outside_sections_text(scan, sections) == expected
+        assert outside_sections_text(scan, {}) == ""
+
+    def test_a_long_list_of_globals_outside_the_sections_counts_the_rest(self) -> None:
+        scan = ScanResult(
+            globals={
+                f"g_{i}": GlobalEntry(name=f"g_{i}", va=0x404040 + 4 * i, annotated=True)
+                for i in range(1_010)
+            }
+        )
+        sections = {".data": {"va": 0x1000, "size": 0x100}}
+        enrich_with_sections(scan, sections)
+        text = outside_sections_text(scan, sections)
+        assert text.startswith("1,010 annotated globals lie outside")
+        assert text.endswith("g_7 (0x0040405c), 1,002 more")
 
     def test_overlapping_names_count_once(self, tmp_path: Path) -> None:
         """Two names for one address: the byte count and the ratio agree.

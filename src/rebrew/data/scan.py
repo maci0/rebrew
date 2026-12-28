@@ -37,7 +37,9 @@ lazy from rebrew.metadata.document import nfc_module
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import is_folded_suffix, iter_sources_and_headers
 lazy from rebrew.utils import (
+    agree,
     atomic_write_text,
+    counted,
     floor_pct,
     is_racy_stat,
     numpy_module,
@@ -47,6 +49,7 @@ lazy from rebrew.utils import (
     resolved_path,
     source_stamp,
     try_parse_int,
+    untrusted_ident,
 )
 lazy from rebrew.utils import merged_span_bytes as merged_span_bytes
 lazy from rebrew.workspace.config import walk_up_to_root
@@ -2164,6 +2167,29 @@ def enrich_with_sections(scan: ScanResult, sections: dict[str, dict[str, Any]]) 
                 break
             idx -= 1
         entry.section = sec
+
+
+#: Globals one warning names before it counts the rest.
+_OUTSIDE_NAMES = 8
+
+
+def outside_sections_text(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> str:
+    """Name the annotated globals of an enriched *scan* that no section holds.
+
+    Empty when every global has a section, and when no section range is known.
+    """
+    if not any(s.get("va") is not None and s.get("size") for s in sections.values()):
+        return ""
+    outside = [(name, g.va) for name, g in scan.globals.items() if g.has_address and not g.section]
+    if not outside:
+        return ""
+    names = [f"{untrusted_ident(name)} (0x{va:08x})" for name, va in outside[:_OUTSIDE_NAMES]]
+    if len(outside) > _OUTSIDE_NAMES:
+        names.append(f"{len(outside) - _OUTSIDE_NAMES:,} more")
+    return (
+        f"{counted(len(outside), 'annotated global')} {agree(len(outside), 'lies', 'lie')} "
+        f"outside every section of the binary: {', '.join(names)}"
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -2187,7 +2187,7 @@ def _fast_cmake_flags_dry_run(
                 else text.count('set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/')
             )
         )
-        utils_mod.console.print(f"Wrote {output_path} ({utils_mod.counted(count, 'source file')})")
+        utils_mod.console.print(f"Wrote {output_path} ({counted(count, 'source file')})")
         return True
 
     cache_path: Any = None
@@ -3663,21 +3663,8 @@ def _fast_dispatch(argv: list[str]) -> bool:
                         )
                         sections = {}
                     scan_mod.enrich_with_sections(scan, sections)
-                    if any(s.get("va") is not None and s.get("size") for s in sections.values()):
-                        out_of_range = [
-                            (name, g.va)
-                            for name, g in scan.globals.items()
-                            if g.has_address and not g.section
-                        ]
-                        if out_of_range:
-                            utils_mod.console.print(
-                                f"[yellow]warning:[/yellow] {counted(len(out_of_range), 'annotated global')} "
-                                "fall outside every PE section range: "
-                                + ", ".join(
-                                    f"{utils_mod.untrusted_ident(n)}@0x{va:x}"
-                                    for n, va in out_of_range[:8]
-                                )
-                            )
+                    if outside := scan_mod.outside_sections_text(scan, sections):
+                        utils_mod.console.print(f"[yellow]warning:[/yellow] {outside}")
                 bss_report = scan_mod.verify_bss_layout(scan, sections)
                 _fast_json_print(bss_report.to_dict())
 

@@ -162,7 +162,7 @@ def show(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pdb import-cflags original/game.exe --dry-run --json\n\n"
-        "The flags go to [compiler].cflags."
+        "The flags go to \\[compiler].cflags."
     ),
 )
 def import_cflags(

@@ -210,6 +210,11 @@ class TestRefactorCommand:
         assert "big.py" in result.output
         assert "small.py" not in result.output
 
+    def test_a_repository_without_python_files_is_named(self, tmp_path: Path) -> None:
+        """The answer was "No suggestions for 0 files."."""
+        result = self._run(tmp_path)
+        assert " ".join(result.output.split()) == f"No Python files under {tmp_path}."
+
     def test_unreadable_file_is_reported_without_crashing(self, tmp_path: Path) -> None:
         root = self._tree(tmp_path)
         (root / "src" / "broken.py").mkdir()

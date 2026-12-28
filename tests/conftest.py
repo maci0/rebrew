@@ -9,6 +9,12 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import rich.console
+from rich.default_styles import DEFAULT_STYLES
+from rich.errors import StyleSyntaxError
+from rich.markup import render as _render_markup
+from rich.style import Style
+lazy from rich.text import Text
 
 _undo_patches = pytest.MonkeyPatch.undo
 
@@ -42,6 +48,26 @@ def _undo_with_copies(self: pytest.MonkeyPatch) -> None:
 
 
 pytest.MonkeyPatch.undo = _undo_with_copies
+
+
+def _render_markup_strictly(*args: Any, **kwargs: Any) -> Text:
+    """Render console markup, and fail on a tag that is no style.
+
+    Rich drops such a tag without a word, so a printed ``[rdi + 4]`` or ``[options]`` loses its
+    brackets and what is in them. Text from outside goes through ``untrusted_ident``.
+    """
+    text = _render_markup(*args, **kwargs)
+    for span in text.spans:
+        if isinstance(span.style, str) and span.style not in DEFAULT_STYLES:
+            try:
+                Style.parse(span.style)
+            except StyleSyntaxError as exc:
+                msg = f"the console drops [{span.style}] from {args[0]!r}: escape the bracket"
+                raise AssertionError(msg) from exc
+    return text
+
+
+rich.console.render_markup = _render_markup_strictly
 
 
 def pytest_configure(config: pytest.Config) -> None:

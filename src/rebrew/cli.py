@@ -3319,7 +3319,7 @@ def truncated_notice(
     shown: int, total: int, offset: int, limit: int | None, *, hint: str = _DEFAULT_TRUNCATED_HINT
 ) -> str:
     """Dim list notice naming the unshown remainder; *hint* is the remedy."""
-    return f"[dim]showing {shown} of {total} (offset {offset}, limit {limit}); {hint}[/dim]"
+    return f"[dim]Showing {shown:,} of {total:,} (offset {offset}, limit {limit}); {hint}[/dim]"
 
 
 def print_truncated_notice(

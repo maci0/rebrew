@@ -190,6 +190,9 @@ def main(
         json_print({"files": results})
         return
 
+    if not files:
+        console.print(f"No Python files under {untrusted_ident(root)}.")
+        return
     if not results:
         console.print(f"No suggestions for {counted(len(files), 'file')}.")
         return

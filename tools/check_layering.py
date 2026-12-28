@@ -888,6 +888,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "compiler.context",
             "compiler.delphi_compare",
             "compiler.overrides",
+            "compiler.result",
             "compiler.temp_dirs",
             "compiler.toolchain",
             "compiler.xtensa",

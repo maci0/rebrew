@@ -6,12 +6,13 @@ lazy from pathlib import Path
 lazy from rebrew.data.ownership import enrich_library_owners
 lazy from rebrew.data.scan import (
     enrich_with_sections,
+    outside_sections_text,
     scan_data_annotations,
     scan_globals,
 )
 lazy from rebrew.formats.binary_loader import cache_pe_layouts
 lazy from rebrew.source.discovery import scan_files
-lazy from rebrew.utils import console, counted, error_text, untrusted_ident
+lazy from rebrew.utils import console, error_text, untrusted_ident
 
 _MISSING = "missing"
 _SCAN_FAILED = "scan_failed"
@@ -47,18 +48,8 @@ def run_data_list_json(cfg: Any) -> dict[str, Any]:
                 sections = {}
                 sections_unread = _SCAN_FAILED
             enrich_with_sections(scan, sections)
-            if any(s.get("va") is not None and s.get("size") for s in sections.values()):
-                out_of_range = [
-                    (name, g.va)
-                    for name, g in scan.globals.items()
-                    if g.has_address and not g.section
-                ]
-                if out_of_range:
-                    console.print(
-                        f"[yellow]warning:[/yellow] {counted(len(out_of_range), 'annotated global')} "
-                        "fall outside every PE section range: "
-                        + ", ".join(f"{untrusted_ident(n)}@0x{va:x}" for n, va in out_of_range[:8])
-                    )
+            if outside := outside_sections_text(scan, sections):
+                console.print(f"[yellow]warning:[/yellow] {outside}")
 
         enrich_library_owners(scan, cfg, None)
         scan.data_annotations = scan_data_annotations(src_dir, cfg=cfg, scanned=data_files)

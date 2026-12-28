@@ -128,8 +128,8 @@ class TestCLISkillsList:
         assert result.exit_code == 0, result.output
         first = _list_skills()[0]["name"]
         assert first in result.stdout
-        assert "showing 1 of" not in result.stdout
-        assert "showing 1 of" in result.stderr
+        assert "Showing 1 of" not in result.stdout
+        assert "Showing 1 of" in result.stderr
         assert first not in result.stderr
 
     def test_list_json_members_are_documented(self) -> None:
