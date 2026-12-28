@@ -357,6 +357,7 @@ class TestHangingText:
                 ["  note: compiler family", "        not identified"],
             ),
             ("  No match  _f: best score 58", ["  No match  _f: best", "            score 58"]),
+            ("  3. one two three four five", ["  3. one two three four", "     five"]),
             ("  a.md:1: W033: one two three four", ["  a.md:1: W033: one two", "    three four"]),
             ("  a long line without any label", ["  a long line without any", "  label"]),
             ("a paragraph at the left edge wraps", ["a paragraph at the left", "edge wraps"]),

@@ -269,8 +269,8 @@ class TerminalTable(Table):
             yield _styled(self.caption, "dim")
 
 
-#: An indented item: its bullet and its label, up to the column where its text starts.
-_ITEM_RE = re.compile(r" +(?:- )?(?:\S+(?: \S+){0,2}?(?:: +| {2,}))?")
+#: An indented item: its bullet or number and its label, up to the column where its text starts.
+_ITEM_RE = re.compile(r" +(?:(?:-|\d+\.) )?(?:\S+(?: \S+){0,2}?(?:: +| {2,}))?")
 _MAX_HANG = 24
 
 

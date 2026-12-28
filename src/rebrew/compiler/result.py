@@ -307,6 +307,14 @@ _STUB_BODY_MAX_BYTES = 8
 _FLOORED_PERCENT_STEP = 1e-6
 
 
+def not_run_cause(message: str) -> str:
+    """Why nothing was compiled, for a line that already names NOT_RUN.
+
+    A toolchain error names its toolchain, so the kind in brackets goes too.
+    """
+    return message.removeprefix("not run").lstrip(": ").removeprefix("(toolchain): ")
+
+
 def service_unavailable(error: RebrewError | None) -> bool:
     """Whether *error* is a remote compile that gave no verdict on the source.
 

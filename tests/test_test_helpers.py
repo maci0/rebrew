@@ -705,6 +705,36 @@ class TestFixSize:
 
         assert "size" not in get_entry(tmp_path, 0x1000, "X")
 
+    @pytest.mark.parametrize(
+        ("size", "percent", "reason"),
+        [
+            (12, 90.0, "1 byte differs in the common part"),
+            (15, 100.0, "the bytes after the common part do not confirm the compiled size"),
+            (9, 100.0, "the compiled size is the recorded one"),
+        ],
+    )
+    def test_a_size_that_stays_says_why(
+        self, tmp_path: Path, monkeypatch: Any, size: int, percent: float, reason: str
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        self._project(tmp_path, monkeypatch)
+        compared = self._size_mismatch_result(percent)
+        compared.full_obj_size = size
+        compared.full_obj_bytes = (compared.full_obj_bytes or b"").ljust(size, b"\x40")[:size]
+        if size == 9:
+            compared.status = "NEAR_MATCHING"
+        monkeypatch.setattr("rebrew.verify.test.compile_and_compare", lambda *a, **k: compared)
+        monkeypatch.setattr(
+            "rebrew.verify.test.extract_raw_bytes",
+            lambda binpath, va, count: self._real_binary_bytes()[:count],
+        )
+        options = ["--va", "0x1000", "--size", "9", "--symbol", "_f", "--fix-sizes", "--dry-run"]
+        result = CliRunner().invoke(umbrella, ["test", "src/x/f.c", *options])
+        assert f"SIZE kept: {reason}" in " ".join(result.stderr.split())
+
     def test_dry_run_previews_without_writing(self, tmp_path: Path, monkeypatch: Any) -> None:
         from typer.testing import CliRunner
 

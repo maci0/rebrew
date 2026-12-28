@@ -96,6 +96,7 @@ lazy from rebrew.compiler.compile import (
     comparison_counts,
 )
 lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
+lazy from rebrew.compiler.result import not_run_cause
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.formats.binary_loader import cache_pe_layouts, iat_slot_vas
 lazy from rebrew.matching.semantics import EFFECTIVE_MATCH_NOTE, is_effective_match
@@ -1308,8 +1309,12 @@ def main(
         # STATUS / SIZE): preview prune counts, never delete blocks.
         if dry_run or no_promote:
             orphans_pruned = len(orphans)
-            if not json_output and orphans_pruned:
-                console.print(f"  would prune {counted(orphans_pruned, 'orphaned metadata block')}")
+            if not json_output and orphans:
+                console.print(
+                    f"{'Dry run' if dry_run else '--no-promote'}: "
+                    f"{counted(orphans_pruned, 'orphaned metadata block')} would be deleted; "
+                    "rebrew orphans list names them"
+                )
         elif orphans:
             from rebrew.metadata.data import delete_data_entries_batch
             from rebrew.metadata.functions import delete_entries_batch
@@ -1333,9 +1338,14 @@ def main(
                 ],
             )
             if not json_output:
-                console.print(
-                    f"[bold]Pruned:[/bold] deleted {counted(orphans_pruned, 'orphaned metadata block')}"
-                )
+                console.print(f"Deleted {counted(orphans_pruned, 'orphaned metadata block')}")
+        if not orphans and not json_output:
+            kept = len(fn_orphans) + len(data_orphans)
+            console.print(
+                f"Kept {counted(kept, 'orphaned metadata block')} with an EXACT, RELOC or PROVEN status"
+                if kept
+                else "No orphaned metadata blocks."
+            )
 
     data_report: dict[str, Any] | None = None
     # Shared link-map rows for the data and text blocks below; defined here
@@ -1969,7 +1979,9 @@ def run_batch(
 
     # Promote/demote STATUS metadata unless --dry-run / --no-promote
     if not defer_status:
-        _apply_or_preview_status(deferred, cfg, dry_run or no_promote)
+        previewed = _apply_or_preview_status(deferred, cfg, dry_run or no_promote)
+        if dry_run and not previewed and not json_output:
+            console.print("Dry run: no STATUS would change")
 
     results.sort(key=lambda r: r["va"])
 
@@ -2182,6 +2194,8 @@ def _save_report(
         )
 
     sizes_fixed = 0
+    if fix_sizes and not (size_divergences or missing_sizes) and not json_output:
+        console.print("No SIZE to fix: each recorded size is the one read from the binary.")
     if fix_sizes and (size_divergences or missing_sizes):
         all_size_fixes = size_divergences + missing_sizes
         # Never rewrite a size that is already producing a byte match.
@@ -2208,15 +2222,11 @@ def _save_report(
                     f"  {action} SIZE of {d['va']} from {d['annotation_size']} to "
                     f"{d['binary_size']} ({untrusted_ident(d['name'])})"
                 )
-            if dry_run:
+            if preview_sizes and all_size_fixes:
+                flag = "--dry-run" if dry_run else "--no-promote"
                 console.print(
-                    f"[dim]{counted(len(all_size_fixes), 'size fix')}; re-run without "
-                    "--dry-run to write[/dim]"
-                )
-            elif no_promote and all_size_fixes:
-                console.print(
-                    f"[dim]{counted(len(all_size_fixes), 'size fix')} previewed; "
-                    "re-run without --no-promote to write[/dim]"
+                    f"Dry run: without {flag} this writes "
+                    f"{counted(len(all_size_fixes), 'size')} to the metadata"
                 )
         report["sizes_fixed"] = sizes_fixed
         if not preview_sizes and sizes_fixed:
@@ -3897,11 +3907,15 @@ def run_verification(
 
 def _apply_or_preview_status(
     deferred_fixes: list[tuple[SourceBinding, str, int]], cfg: Any, dry_run: bool
-) -> None:
-    """Apply STATUS metadata updates, or preview them for ``--dry-run`` / ``--no-promote``."""
+) -> int:
+    """Apply STATUS metadata updates, or preview them for ``--dry-run`` / ``--no-promote``.
+
+    Returns how many updates the preview named.
+    """
     if not deferred_fixes:
-        return
+        return 0
     if dry_run:
+        previewed = 0
         for entry, status, _delta in deferred_fixes:
             module: str = getattr(entry, "module", "") or ""
             # Mirror apply_status_updates' promotion decision so the preview
@@ -3911,12 +3925,14 @@ def _apply_or_preview_status(
             # decided, not what it will find.
             if not should_promote_status(getattr(entry, "status", ""), status):
                 continue
+            previewed += 1
             console.print(
                 f"Dry run: would set STATUS of 0x{entry.va:08x} ({untrusted_ident(module)}) "
                 f"to {untrusted_ident(status)}"
             )
-        return
+        return previewed
     apply_status_updates(deferred_fixes, cfg)
+    return 0
 
 
 def _status_store_label(cfg: Any) -> str:
@@ -4329,6 +4345,8 @@ def _percent(value: object) -> str:
 def _reason(status: str, message: str) -> str:
     """The cause without the status word beside it; compiler output as its first error."""
     text = message.strip().removeprefix(f"{status}:").strip()
+    if status == "NOT_RUN":
+        text = not_run_cause(text)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if len(lines) < 2:
         return text

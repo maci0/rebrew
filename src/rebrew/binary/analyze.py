@@ -1289,7 +1289,7 @@ def main(
             if match.get("names"):
                 console.print(f"  [dim]{match['va']}[/dim] {untrusted_ident(_match_label(match))}")
     elif "flirt" not in unread:
-        console.print("[dim]FLIRT: skipped (no flirt_sigs/ in project)[/dim]")
+        console.print("[dim]FLIRT: not run (no signature file applies to this binary)[/dim]")
 
     for name in sorted(unread):
         console.print(f"[yellow]Not read:[/yellow] {name} (its scan failed)")

@@ -1835,7 +1835,7 @@ def _run_append_mode(
     console.print(f"  Size:   {byte_size(size)}")
     console.print(f"  Symbol: {untrusted_ident(symbol_val)}")
     console.print()
-    console.print("Test all functions in this file:")
+    console.print("[bold]Test all functions in this file:[/bold]")
     console.print(f"  [dim]rebrew test {untrusted_ident(rel_path_val)}[/]")
     if json_output:
         json_print(
@@ -2048,11 +2048,11 @@ def _run_single_va_mode(
         console.print(f"  1. Get Ghidra decompilation for 0x{va_int:08x}")
         console.print("  2. Replace the TODO placeholder with actual C89 code")
         console.print(
-            "  3. Ensure C89 compliance: vars at block top, no // comments in body, no for(int ...)"
+            "  3. Keep to C89 (declarations at the top of a block, no // comments, no for (int i ...))",
+            markup=False,
         )
-        console.print("  4. Run the test command above to check match")
-        console.print("  5. Run 'rebrew test' which auto-promotes STATUS based on result")
-        console.print("  6. If NEAR_MATCHING, add BLOCKER metadata explaining the difference")
+        console.print("  4. Run the test command above; it compares the bytes and records STATUS")
+        console.print("  5. If NEAR_MATCHING, add BLOCKER metadata explaining the difference")
 
 
 @app.callback(invoke_without_command=True)

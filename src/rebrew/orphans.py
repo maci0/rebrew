@@ -38,6 +38,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.config import address_comments_for_file, inventory_path_for, target_module
 lazy from rebrew.metadata.data import DATA_STATUS_VERIFIED
 lazy from rebrew.metadata.functions import stored_file_matches
+lazy from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.utils import counted, preset_module_key, read_toml_text, try_parse_int
 lazy from rebrew.workspace.status import EARNED_STATUSES
 
@@ -671,7 +672,8 @@ def manage_orphans(
             return
         print_truncated_if(truncated, len(paged), total, offset, limit)
         for o in paged:
-            flag = f" [red]{o['status']}[/red]" if o["status"] in EARNED_STATUSES else ""
+            color = STATUS_COLORS.get(o["status"], "default")
+            flag = f" [{color}]{o['status']}[/{color}]" if o["status"] in EARNED_STATUSES else ""
             console.print(f"  {o['module']} {o['va']}  {o['store']}{flag}")
         for s in support:
             console.print(f"  support file {s['file']} ({s['module']})")

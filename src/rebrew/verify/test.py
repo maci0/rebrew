@@ -92,6 +92,7 @@ lazy from rebrew.compiler.compile import (
 )
 lazy from rebrew.compiler.context import CompileContext
 lazy from rebrew.compiler.overrides import batch_override_scope
+lazy from rebrew.compiler.result import not_run_cause
 lazy from rebrew.compiler.toolchain import (
     batch_image_admission,
     include_cache_scope,
@@ -1864,7 +1865,7 @@ def _run_test_impl(
         no_verdict["message"] = cmp.message
         no_verdict["error"] = cmp.error.to_dict() if cmp.error is not None else None
         if not json_output:
-            reason = cmp.message.removeprefix("not run").lstrip(": ")
+            reason = not_run_cause(cmp.message)
             console.print(f"[red]NOT_RUN[/red] {untrusted_ident(reason)}")
         return no_verdict
     if cmp.status == "COMPILE_ERROR":
@@ -1877,6 +1878,7 @@ def _run_test_impl(
             kind="failure" if cmp.error is not None else TOOLCHAIN_REJECTED_KIND,
         )
 
+    kept_size = ""
     # A matching prefix makes a SIZE_MISMATCH eligible for repair. Require a
     # metadata VA and confirmation from the tail or extent before writing SIZE.
     # Integer gate: a 1e-7-relative float tolerance on match_percent admits
@@ -1947,6 +1949,13 @@ def _run_test_impl(
             measured_inputs["input_hash"] = hashlib.sha256(
                 json.dumps(measured_inputs, sort_keys=True, ensure_ascii=True).encode()
             ).hexdigest()
+    elif fix_sizes:
+        if cmp.status != "SIZE_MISMATCH":
+            kept_size = "the compiled size is the recorded one"
+        elif match_count != _common_len:
+            kept_size = f"{bytes_differ(_common_len - match_count)} in the common part"
+        else:
+            kept_size = "the bytes after the common part do not confirm the compiled size"
 
     from rebrew.compare.alignment import record_alignment
 
@@ -1976,6 +1985,8 @@ def _run_test_impl(
         result_dict["status_skip_reason"] = status_skip_reason
     if not json_output:
         _print_compare_result(cmp, target_bytes)
+        if kept_size:
+            console.print(f"[dim]SIZE kept: {kept_size}[/dim]")
 
     # Auto-promote: update STATUS in metadata from test result (skip with --no-promote)
     if no_promote:
@@ -2067,7 +2078,7 @@ def _run_test_impl(
                 )
                 # Say so: this is the value every other tool now resolves for the
                 # function, so a measurement run changes the build's flags.
-                console.print(f"[dim]CFLAGS persisted → {untrusted_ident(cflags_str)}[/dim]")
+                console.print(f"[dim]CFLAGS → {untrusted_ident(cflags_str)}[/dim]")
             except Exception as exc:
                 log.warning(
                     "Could not persist CFLAGS for 0x%x: %s; refusing to record a verdict "
@@ -2581,8 +2592,8 @@ def _test_multi(
                     )
                 elif not json_output:
                     console.print(
-                        f"[dim]  would fix SIZE {ann.size} → {new_size} for "
-                        f"0x{ann.va:x} ({'--dry-run' if dry_run else '--no-promote'})[/dim]"
+                        f"{'Dry run' if dry_run else '--no-promote'}: would change SIZE of "
+                        f"0x{ann.va:08x} from {ann.size} to {new_size}"
                     )
                 ann.size = new_size
                 fixed_size = True
@@ -2983,7 +2994,7 @@ def emit_test_batch(
             if not unique_entries:
                 console.print("No testable source files found")
                 return
-            console.print(f"[bold]Would test {counted(total, 'function')}:[/bold]")
+            console.print(f"[bold]Dry run:[/bold] would test {counted(total, 'function')}:")
             for e in unique_entries:
                 console.print(
                     f"  0x{e.va:08x} {untrusted_ident(e.name)} "

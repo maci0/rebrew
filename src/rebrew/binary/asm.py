@@ -1070,12 +1070,13 @@ def _hex_text(
     resolve_imports: bool,
     resolve_strings: bool,
     pattern_hints: bool,
+    byte_columns: int = 20,
 ) -> str:
     """Render a :class:`_HexView` as the hex-mode stdout text (one ``\\n`` per line)."""
     lines: list[str] = []
     for insn in view.shown:
         hex_bytes = insn.bytes.hex()
-        line = f"  0x{insn.address:08x}:  {hex_bytes:<20s}  {insn.mnemonic:<8s} {insn.op_str}"
+        line = f"  0x{insn.address:08x}:  {hex_bytes:<{byte_columns}s}  {insn.mnemonic:<8s} {insn.op_str}"
         if insn.table_start:
             line += "  ; jump table"
         if annotate:
@@ -1266,12 +1267,14 @@ def _run_hex_mode(
         json_print(payload)
         return
 
+    on_terminal = output is None and sys.stdout.isatty()
     text = _hex_text(
         view,
         annotate=annotate,
         resolve_imports=resolve_imports,
         resolve_strings=resolve_strings,
         pattern_hints=pattern_hints,
+        byte_columns=max([20, *(2 * insn.size for insn in view.shown)]) if on_terminal else 20,
     )
     if output is not None:
         _write_view_output(output, text, dry_run=dry_run, json_output=json_output)
@@ -1286,7 +1289,7 @@ def _run_hex_mode(
     if view.conv != "unknown":
         console.print(f"Calling convention: {view.conv}")
     console.print()
-    if sys.stdout.isatty():
+    if on_terminal:
         text = terminal_listing(text, console.width)
     print(text, end="")
 

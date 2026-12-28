@@ -59,6 +59,23 @@ class TestOrphansList:
         assert "0x2000" in res.output
         assert "0x1000" not in res.output
 
+    def test_an_earned_status_has_its_own_color(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew import orphans
+        from rebrew.status_style import STATUS_COLORS
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path, matched_orphan=True)
+        printed: list[str] = []
+        monkeypatch.setattr(orphans.console, "print", lambda text="", **kw: printed.append(text))
+        res = CliRunner().invoke(orphans.app, ["list"])
+        assert res.exit_code == 0, res.output
+        color = STATUS_COLORS["EXACT"]
+        assert [line for line in printed if "0x3000" in line] == [
+            f"  SERVER 0x3000  rebrew-functions.toml [{color}]EXACT[/{color}]"
+        ]
+
     def test_clean_tree_reports_none(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.orphans import app
 

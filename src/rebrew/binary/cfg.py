@@ -26,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 lazy import contextlib
+lazy import difflib
 lazy import filecmp
 lazy import json
 lazy import os
@@ -51,8 +52,14 @@ from rebrew.cli import (
 )
 from rebrew.config import (
     ARCH_PRESETS,
+    KNOWN_CACHE_KEYS,
+    KNOWN_COMPILER_KEYS,
+    KNOWN_LINK_KEYS,
+    KNOWN_LINT_KEYS,
+    KNOWN_LLM_KEYS,
     KNOWN_PROJECT_KEYS,
     KNOWN_TARGET_KEYS,
+    KNOWN_TOP_KEYS,
     ConfigError,
     env_knob_errors,
     env_knob_parsers,
@@ -179,6 +186,36 @@ _TARGET_SCOPED_KEYS: frozenset[str] = frozenset(KNOWN_TARGET_KEYS - {"compiler"}
 #: bare ``cfg set <key>`` routes these to ``[project]`` (at top level the
 #: reader warns "unrecognized top-level keys").
 _PROJECT_SCOPED_KEYS: frozenset[str] = frozenset(KNOWN_PROJECT_KEYS)
+
+#: The keys the config reader knows per table; it only warns about others.
+_SECTION_KEYS: dict[str, set[str]] = {
+    "project": KNOWN_PROJECT_KEYS,
+    "compiler": KNOWN_COMPILER_KEYS,
+    "link": KNOWN_LINK_KEYS,
+    "llm": KNOWN_LLM_KEYS,
+    "cache": KNOWN_CACHE_KEYS,
+    "project.lint": KNOWN_LINT_KEYS,
+}
+
+
+def _unread_key_warning(key: str, parts: list[str]) -> str | None:
+    """The warning for a key the config reader ignores, with the key it may stand for."""
+    table, rest = parts[0], parts[1:]
+    known = _SECTION_KEYS.get(table)
+    if table == "targets" and len(rest) > 1:
+        known, rest = KNOWN_TARGET_KEYS, rest[1:]
+        if len(rest) > 1 and rest[0] == "compiler":
+            known, rest = KNOWN_COMPILER_KEYS, rest[1:]
+    elif parts[:2] == ["project", "lint"]:
+        known, rest = _SECTION_KEYS["project.lint"], rest[1:]
+    if table in KNOWN_TOP_KEYS and (known is None or not rest or rest[0] in known):
+        return None
+    readable = [f"{name}.{leaf}" for name, keys in _SECTION_KEYS.items() for leaf in sorted(keys)]
+    meant = [name for name in readable if name.endswith(f".{parts[-1]}")]
+    meant = meant or difflib.get_close_matches(key, readable, 1)
+    return f"rebrew does not read {key}" + (
+        f"; did you mean {' or '.join(meant)}?" if meant else ""
+    )
 
 
 #: One TOML key segment: ``"quoted.literal"`` or a bare run without dots.
@@ -1227,6 +1264,9 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
         except ConfigError as exc:
             error_exit(str(exc), code=EXIT_ERROR, json_mode=json_mode)
 
+    unread = _unread_key_warning(key, parts)
+    if unread and not json_mode:
+        console.print(f"[yellow]warning:[/yellow] {untrusted_ident(unread)}")
     shown = _display_config_value(final_key, parsed_value)
     if dry_run:
         if json_mode:

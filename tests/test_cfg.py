@@ -923,6 +923,41 @@ class TestCLISet:
         doc, _ = load_toml(tmp_path)
         assert doc["matcher"]["threshold"] == 0.5
 
+    @pytest.mark.parametrize(
+        ("key", "warning"),
+        [
+            (
+                "timeout",
+                "rebrew does not read timeout; did you mean compiler.timeout or llm.timeout?",
+            ),
+            (
+                "compiler.cflgs",
+                "rebrew does not read compiler.cflgs; did you mean compiler.cflags?",
+            ),
+            ("targets.server.dll.nope", "rebrew does not read targets.server.dll.nope"),
+            ("targets.server.dll.arch", None),
+            ("matcher.threshold", "rebrew does not read matcher.threshold"),
+            ("compiler.cflags", None),
+            ("project.lint.brace_style", None),
+            (
+                "project.lint.brace",
+                "rebrew does not read project.lint.brace; did you mean project.lint.brace_style?",
+            ),
+            ("metadata.backend", None),
+        ],
+    )
+    def test_set_names_a_key_nothing_reads(
+        self, tmp_path: Path, monkeypatch, key: str, warning: str | None
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(cfg_app, ["set", key, "5", "--dry-run"])
+        assert result.exit_code == 0, result.output
+        text = " ".join(result.stderr.split())
+        assert (f"warning: {warning} Dry run:" in text) if warning else ("warning" not in text)
+        quiet = runner.invoke(cfg_app, ["set", key, "5", "--dry-run", "--json"])
+        assert quiet.stderr == ""
+
     def test_set_lax_float_spellings_stay_string(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

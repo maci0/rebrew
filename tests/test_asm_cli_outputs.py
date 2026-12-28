@@ -602,6 +602,31 @@ class TestInspectionArtifacts:
         assert (last == last.rstrip()) is terminal
 
 
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_terminal_aligns_the_mnemonics_below_a_long_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: bool
+) -> None:
+    # mov dword ptr [esp + 0x12345678], 0x11223344 takes 11 bytes; ret takes one.
+    code = bytes.fromhex("c784247856341244332211c3")
+    cfg = _project(tmp_path, monkeypatch)
+    cfg.target_binary.write_bytes(code)
+    cfg.capstone_arch = capstone.CS_ARCH_X86
+    cfg.capstone_mode = capstone.CS_MODE_32
+    monkeypatch.setattr(
+        "rebrew.formats.binary_loader.function_extent_from_disasm", lambda *a, **kw: None
+    )
+    monkeypatch.setattr("rebrew.binary.asm.next_function_va", lambda *a: None)
+    monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **kw: code)
+    stdout = SimpleNamespace(isatty=lambda: terminal)
+    monkeypatch.setattr("rebrew.binary.asm.sys", SimpleNamespace(stdout=stdout))
+    args = ["show", "1000", "--size", str(len(code)), "--format", "hex", "--no-annotate"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    rows = [line for line in result.stdout.splitlines() if ":  " in line]
+    assert ["mov" in rows[0], "ret" in rows[-1]] == [True, True], rows
+    assert (rows[0].index("mov") == rows[-1].index("ret")) is terminal
+
+
 _LISTING = (
     "  0x004012c0:  6905b62d00006d4ec641  imul     eax, dword ptr [rip + 0x2db6], 0x41c64e6d\n"
     "  0x004012ca:  0539300000            add      eax, 0x3039\n"

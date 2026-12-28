@@ -512,6 +512,9 @@ class TestSkeletonListFallback:
         text = created[0].read_text(encoding="utf-8")
         _assert_pure_c(text)
         assert "fcn_10001000" in text
+        steps = result.stderr.partition("Next steps:")[2]
+        assert "4. Run the test command above; it compares the bytes and records STATUS" in steps
+        assert "no for (int i ...)" in " ".join(steps.split())
         from rebrew.metadata.functions import get_entry
 
         entry = get_entry(cfg.metadata_dir, 0x10001000, "GAME")

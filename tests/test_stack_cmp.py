@@ -296,6 +296,7 @@ class TestRunStackCmp:
         result = CliRunner().invoke(app, [str(src)])
         assert result.exit_code == 0
         assert "frames match" in result.stderr.lower()
+        assert "  target:   44 B (0x2c), ebp frame, ret 0" in result.stderr
 
     def test_frames_differ_exit_mismatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

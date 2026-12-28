@@ -3017,6 +3017,59 @@ class TestCompareBaseline:
 class TestFixSizes:
     """--fix-sizes corrects stale annotation SIZE from the binary-derived size."""
 
+    def test_repair_and_preview_flags_say_when_nothing_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bin_util import make_coff_obj, make_pe
+
+        from rebrew.compiler import compile as compiler
+        from rebrew.compiler.toolchain import RunResult
+        from rebrew.metadata.functions import get_entry, set_fields_batch
+        from rebrew.verify import cli as verify
+
+        cfg = _cfg(tmp_path, compiler_profile="msvc-6.0", compile_timeout=3)
+        code = b"\x31\xc0\x40\xc3"
+        cfg.target_binary.write_bytes(make_pe(code))
+        write_source(
+            cfg.reversed_dir / "f.c",
+            "/* ADDRESS: SERVER 0x401000 */\nint my_func(void) { return 1; }\n",
+            metadata_fields={"SERVER.0x401000": {"size": len(code), "status": "STUB"}},
+            metadata_dir=cfg.metadata_dir,
+        )
+        (cfg.reversed_dir / "function_structure.json").write_text(
+            json.dumps([{"va": 0x401000, "size": len(code), "name": "my_func"}]), encoding="utf-8"
+        )
+
+        def build(spec, args, *, workdir, **kwargs):
+            output = next(arg[3:] for arg in args if arg.startswith("/Fo"))
+            (workdir / output).write_bytes(make_coff_obj(code, func_symbol="_my_func"))
+            return RunResult(0, "", "", "docker")
+
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        monkeypatch.setattr(verify, "require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr(compiler, "cached_image_digest", lambda *args, **kwargs: "")
+        monkeypatch.setattr(compiler, "run_toolchain", build)
+
+        def run(*options: str) -> str:
+            result = CliRunner().invoke(verify.app, ["--no-cache", *options])
+            assert result.exit_code == 0, result.output or repr(result.exception)
+            return result.stderr
+
+        assert "Dry run: would set STATUS of 0x00401000" in run("--dry-run")
+        assert "Dry run" not in run()
+        text = run("--dry-run", "--fix-sizes", "--prune-orphans")
+        assert "Dry run: no STATUS would change\n" in text
+        assert "No SIZE to fix: each recorded size is the one read from the binary.\n" in text
+        assert "No orphaned metadata blocks.\n" in text
+
+        orphan = {"module": "SERVER", "va": 0x402000, "fields": {"size": 4}}
+        set_fields_batch(cfg.metadata_dir, [orphan])
+        text = " ".join(run("--dry-run", "--prune-orphans").split())
+        assert "Dry run: 1 orphaned metadata block would be deleted; rebrew orphans list" in text
+        assert get_entry(cfg.metadata_dir, 0x402000, "SERVER")
+        assert "Deleted 1 orphaned metadata block\n" in run("--prune-orphans")
+        assert not get_entry(cfg.metadata_dir, 0x402000, "SERVER")
+
     def test_cli_keeps_an_extent_that_just_matched(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
