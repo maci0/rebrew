@@ -1740,19 +1740,17 @@ def main(
         console.print(f"Created {agents_path.name} (project instructions)")
 
     original_dir = cwd / "original"
-    original_dir.mkdir(exist_ok=True)
-    if not json_output:
-        console.print(f"Created {original_dir.name}/ (put the original binaries here)")
-
     src_dir = cwd / "src" / target_name
-    src_dir.mkdir(parents=True, exist_ok=True)
-    if not json_output:
-        console.print(f"Created src/{target_name}/")
-
     bin_dir = cwd / "bin" / target_name
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    if not json_output:
-        console.print(f"Created bin/{target_name}/")
+    for directory, label in (
+        (original_dir, "original/ (put the original binaries here)"),
+        (src_dir, f"src/{target_name}/"),
+        (bin_dir, f"bin/{target_name}/"),
+    ):
+        present = directory.is_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        if not (json_output or present):
+            console.print(f"Created {label}")
 
     # Discovery inventory is written by intake/discover as
     # src/<target>/function_structure.json, no functions.txt scaffold.

@@ -288,7 +288,7 @@ class TestMergeBasic:
         # and the bodies keep their markers
         assert text.count("ADDRESS: SERVER") == 2
         # conflicting externs are warned on stderr with the kept spelling
-        assert "conflicting externs for helper: kept 'extern int helper(void);', dropped" in (
+        assert "conflicting declarations of helper: kept 'extern int helper(void);', dropped" in (
             result.output
         )
 

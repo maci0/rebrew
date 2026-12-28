@@ -188,6 +188,8 @@ class TestWizardFlow:
         assert not (tmp_path / "completions").exists()
         assert "msvc-8.0" in result.stderr  # detection summary surfaced
         assert "Copy the binary to" not in result.stderr
+        assert "Created original/" not in result.stderr  # it held the binary before the run
+        assert "Created src/mini_pe/" in result.stderr
         steps = result.stderr.partition("Next steps")[2]
         assert steps.index("rebrew doctor") < steps.index("rebrew intake original/mini_pe.exe")
         assert steps.index("rebrew intake") < steps.index("rebrew todo")

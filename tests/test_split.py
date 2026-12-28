@@ -543,6 +543,9 @@ class TestSplitExtractVA:
         bak = tmp_path / "single.c.bak"
         assert bak.exists()
         assert "int only(void)" in bak.read_text(encoding="utf-8")
+        lines = result.output.splitlines()
+        assert lines[-1] == "single.c has no function left; it is kept as single.c.bak."
+        assert lines.index("Split 1 function from single.c") < len(lines) - 1
 
     def test_va_extract_preserves_existing_bak(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A second last-block extract must not overwrite an existing .bak."""
@@ -568,6 +571,10 @@ class TestSplitExtractVA:
         assert result.exit_code == 0
         assert not src.exists()
         assert bak.read_text(encoding="utf-8") == "ORIGINAL BACKUP\n"
+        assert (
+            "it was removed, and the older single.c.bak stays as it was"
+            in result.output.replace("\n", " ")
+        )
 
     def test_va_json_output(self, tmp_path: Path, monkeypatch: Any) -> None:
         """--va --json should produce correct structured output."""

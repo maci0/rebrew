@@ -600,11 +600,6 @@ def _split_definitions(
                         shutil.copy2(source_path, bak_path)
                         bak_created = True
                     source_path.unlink()
-                    if not json_output:
-                        console.print(
-                            f"  [dim]Backed up {source_path.name} → {bak_path.name} "
-                            "(no remaining functions)[/dim]"
-                        )
                 else:
                     atomic_write_text(source_path, remainder, encoding=encoding)
                 identity_rows = [
@@ -683,9 +678,18 @@ def _split_definitions(
         return
 
     action = "Dry run: would split" if dry_run else "Split"
-    console.print(f"{action} {counted(len(rendered), 'function')} from {source_path.name}")
+    console.print(
+        f"{action} {counted(len(rendered), 'function')} from {untrusted_ident(source_path.name)}"
+    )
     for item in files_json:
         console.print(f"  {item['output']} ← {item['va']} {untrusted_ident(item['symbol'])}")
+    if drop_source and not dry_run:
+        kept = (
+            f"it is kept as {untrusted_ident(bak_path.name)}"
+            if bak_created
+            else f"it was removed, and the older {untrusted_ident(bak_path.name)} stays as it was"
+        )
+        console.print(f"{untrusted_ident(source_path.name)} has no function left; {kept}.")
 
 
 def _already_split_va(

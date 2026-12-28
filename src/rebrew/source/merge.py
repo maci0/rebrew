@@ -80,6 +80,7 @@ lazy from rebrew.utils import (
     split_source_lines,
     strip_comment_blocks,
     truncate_text,
+    untrusted_ident,
 )
 
 app = typer.Typer(
@@ -1062,7 +1063,10 @@ def _compose_definitions(
 
 def _warn_externs(report: ExternReport) -> None:
     for dropped in report.dropped:
-        console.print(f"[yellow]warning:[/yellow] merge: dropped unparseable extern {dropped!r}")
+        console.print(
+            "[yellow]warning:[/yellow] dropped a declaration that cannot be parsed: "
+            f"{untrusted_ident(repr(dropped))}"
+        )
     resolved_by_name: dict[str, str] = {}
     for decl in report.resolved:
         decl_name = _extract_extern_name(decl)
@@ -1072,8 +1076,8 @@ def _warn_externs(report: ExternReport) -> None:
         kept = resolved_by_name.get(name, "")
         dropped = ", ".join(repr(v) for v in variants if v != kept)
         console.print(
-            f"[yellow]warning:[/yellow] merge: conflicting externs for {name}: "
-            + (f"kept {kept!r}, dropped {dropped}" if kept else f"dropped {dropped}")
+            f"[yellow]warning:[/yellow] conflicting declarations of {name}: "
+            + untrusted_ident(f"kept {kept!r}, dropped {dropped}" if kept else f"dropped {dropped}")
         )
 
 
@@ -1797,7 +1801,7 @@ def _merge_definitions(
             for name, variants in extern_report.conflicts.items():
                 console.print(
                     f"[yellow]warning:[/yellow] conflicting declarations of {name}: "
-                    f"{' and '.join(repr(v) for v in variants)}. The merge refuses them "
+                    f"{untrusted_ident(' and '.join(repr(v) for v in variants))}. The merge refuses them "
                     "without --consolidate."
                 )
     payload = _merge_payload(
