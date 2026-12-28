@@ -113,7 +113,7 @@ lazy from rebrew.metadata.functions import (
     update_source_status,
     update_statuses_batch,
 )
-lazy from rebrew.present import bar_plain
+lazy from rebrew.present import BAR_WIDTH, bar_plain
 lazy from rebrew.status_style import STATUS_COLORS, ordered_statuses
 lazy from rebrew.utils import (
     TerminalTable,
@@ -3102,9 +3102,11 @@ def print_test_summary(deferred: list[tuple[SourceBinding, str, int]], total_fil
 
 
 def print_batch_status_rows(result_counts: dict[str, int], total: int) -> None:
-    """Print one row and one 40-cell bar per status, as that status's share of *total*."""
+    """Print one row and one bar per status, as that status's share of *total*."""
     if total <= 0:
         return
+    # Below 80 columns the bar stands under its row, indented by two.
+    bar_width = max(1, min(BAR_WIDTH, console.width - 2))
     table = TerminalTable()
     table.add_column("Status", no_wrap=True)
     table.add_column("Functions", justify="right", no_wrap=True)
@@ -3119,7 +3121,7 @@ def print_batch_status_rows(result_counts: dict[str, int], total: int) -> None:
             f"[{color}]{untrusted_ident(status)}[/{color}]",
             f"{count:,}",
             f"{floor_pct(count, total):.1f}%",
-            f"[{color}]{bar_plain(count, total)}[/{color}]",
+            f"[{color}]{bar_plain(count, total, bar_width)}[/{color}]",
         )
     console.print(table)
 

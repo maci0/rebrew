@@ -466,6 +466,34 @@ def test_batch_summary_uses_the_shared_bar(monkeypatch: pytest.MonkeyPatch) -> N
     assert solid.count("█") == BAR_WIDTH
 
 
+def test_bars_and_sizes_stay_whole_on_40_columns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bar of 40 cells below an indented row ended in a second line of two cells."""
+    import rebrew.status.render as status_render
+    import rebrew.verify.test as test_mod
+    from rebrew.status import StatusReport
+
+    batch = StringIO()
+    monkeypatch.setattr(test_mod, "console", Console(file=batch, width=40, height=50))
+    test_mod.print_batch_status_rows({"EXACT": 1, "STUB": 3}, 4)
+    bars = [line for line in batch.getvalue().splitlines() if "░" in line]
+    assert [len(line.strip()) for line in bars] == [38, 38]
+
+    status = StringIO()
+    narrow = Console(file=status, width=40, height=50)
+    monkeypatch.setattr(status_render, "console", narrow)
+    report = StatusReport(
+        target="game",
+        data_total_bytes=68,
+        data_bytes={"drift": 0, "unchecked": 0, "untracked": 68},
+    )
+    for part in status_render.data_block(report):
+        narrow.print(part)
+    lines = status.getvalue().splitlines()
+    assert "0.0% of .data and .rdata verified" in lines
+    assert "0 B / 68 B" in lines
+    assert "untracked 68 B" in lines
+
+
 def test_failures_stand_in_the_order_of_the_legends(monkeypatch: pytest.MonkeyPatch) -> None:
     import rebrew.todo.render as todo_mod
     import rebrew.verify.test as test_mod

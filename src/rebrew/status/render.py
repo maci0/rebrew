@@ -70,6 +70,12 @@ def breakdown_table(*, byte_counts: bool = False, percent: bool = True) -> Termi
     return table
 
 
+def _side_by_side(parts: list[str]) -> str:
+    """*parts* on one line, or one per line where they do not fit: a size stays whole."""
+    line = "    ".join(parts)
+    return line if len(line) <= console.width else "\n".join(parts)
+
+
 def data_block(report: StatusReport) -> list[Any]:
     """Data verdicts for this target, in the same columns as functions.
 
@@ -89,23 +95,21 @@ def data_block(report: StatusReport) -> list[Any]:
             )
         )
     if report.data_total_bytes > 0:
-        headline_text = Text()
-        headline_text.append(
-            f"{report.data_byte_pct}% of .data and .rdata verified",
-            style="bold",
-        )
-        headline_text.append(
-            f"    {byte_size(report.data_verified_bytes)} / {byte_size(report.data_total_bytes)}",
-            style="dim",
-        )
+        label = f"{report.data_byte_pct}% of .data and .rdata verified"
+        amounts = f"{byte_size(report.data_verified_bytes)} / {byte_size(report.data_total_bytes)}"
+        headline_text = Text(_side_by_side([label, amounts]))
+        headline_text.stylize("bold", 0, len(label))
+        headline_text.stylize("dim", len(label))
         block.append(headline_text)
         block.append(ratio_bar(report.data_verified_bytes, report.data_total_bytes, verified=True))
         if report.data_bytes:
             block.append(
                 Text(
-                    "    ".join(
-                        f"{bucket} {byte_size(report.data_bytes[bucket])}"
-                        for bucket in ("drift", "unchecked", "untracked")
+                    _side_by_side(
+                        [
+                            f"{bucket} {byte_size(report.data_bytes[bucket])}"
+                            for bucket in ("drift", "unchecked", "untracked")
+                        ]
                     ),
                     style="dim",
                 )
