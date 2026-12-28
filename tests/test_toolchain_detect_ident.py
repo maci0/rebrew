@@ -74,6 +74,28 @@ class TestElfIdents:
             assert elf_idents(raw[:size]) in ([], [UBUNTU.decode()])
         assert elf_idents(b"MZ" + raw) == []
 
+    @pytest.mark.parametrize("wide", [True, False])
+    def test_offsets_past_the_file_are_no_error(self, wide: bool) -> None:
+        raw = bytearray(_elf(UBUNTU + b"\0", wide=wide))
+        at, word = (40, 8) if wide else (32, 4)
+        table = int.from_bytes(raw[at : at + word], "little")
+        raw[at : at + word] = b"\xff" * word
+        assert elf_idents(bytes(raw)) == []
+        raw[at : at + word] = table.to_bytes(word, "little")
+        # Name, offset and size of the .comment row.
+        entry = table + (64 if wide else 40)
+        for field, size in ((0, 4), (24 if wide else 16, word)):
+            broken = bytearray(raw)
+            broken[entry + field : entry + field + size] = b"\xff" * size
+            assert elf_idents(bytes(broken)) == []
+
+    def test_a_long_section_is_read_in_part(self) -> None:
+        many = b"".join(b"GCC: (GNU) 9.%d.0\0" % n for n in range(9000))
+        idents = elf_idents(_elf(many))
+        assert idents[0] == "GCC: (GNU) 9.0.0"
+        assert len(idents) < 4000
+        assert elf_idents(_elf(b"GCC: (" + b")" * 60000 + b"\0" + UBUNTU)) == [UBUNTU.decode()]
+
 
 class TestDetectWithComment:
     @pytest.mark.parametrize(
@@ -87,6 +109,13 @@ class TestDetectWithComment:
                 [".comment: GCC (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"],
             ),
             (b"GCC: (GNU) 13.2.0", "gcc", "GCC 13.2.0", "high", [".comment: GCC 13.2.0"]),
+            (
+                b"GCC: (GNU) 13.2.0\0rustc version 1.75.0 (82e1608df 2023-12-21)\0",
+                "gcc",
+                "GCC 13.2.0",
+                "medium",
+                [".comment: GCC 13.2.0", ".comment: rustc version 1.75.0 (82e1608df 2023-12-21)"],
+            ),
             (
                 b"GCC: (GNU) 4.8.5 20150623 (Red Hat 4.8.5-44)",
                 "gcc",

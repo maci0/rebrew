@@ -807,8 +807,8 @@ def detect_toolchain(
 
     Backends run best-first and their evidence merges:
     the ``.comment`` section of an ELF file, or DIE (``diec``) -> PDB
-    (``llvm-pdbutil``) -> PE metadata -> structural heuristics. The first backend to identify the family supplies that decision.
-    Later backends add version and flag evidence. An unavailable DIE backend
+    (``llvm-pdbutil``) -> PE metadata -> structural heuristics. The first backend to
+    identify the family supplies that decision. Later backends add version and flag evidence. An unavailable DIE backend
     is recorded in the evidence.
 
     When every packaged backend leaves the family unknown, the
