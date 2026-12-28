@@ -5282,3 +5282,9 @@ At Rebrew `64f690ec`, renaming `sv_UpdateSceneHover` updates three C identifiers
 Reparsing the top-level blocks that a projected syntax error spans recovers bounded function definitions at their original coordinates.
 
 Run `rebrew source rename GOLDTL.0x0052fde0 sv_HandleCursorAnis --shared-definition --dry-run --json` in guild-rebrew at `ad8d453205`. The preview should include GOLD `0x0052a6b0`, GOLDDE `0x0052a680`, GOLDDETL `0x00518760`, and GOLDTL `0x0052fde0`, with no notes.
+
+## 2026-12-29 — Rename a temporary header alias across matching guards
+
+In guild-rebrew at `dde4e852b1`, run `rebrew source rename GOLDTL.0x005dfb40 opt_OpenFileSelector --shared-definition --comments --dry-run --json`. Rebrew `cb0dde307e` renames the shared declaration, both definitions, and the `#undef` at `windows/options.c:42` while skipping the `#define` at line 3. Both directives use `#if defined(REBREW_GOLD)`, with the shared declaration included between them. The temporary alias keeps the incompatible header signature out of the Gold DirectDraw definition.
+
+The preview must rename the macro name at both directives and preserve its replacement identifier. A preceding branch with a different guard does not establish the alias.

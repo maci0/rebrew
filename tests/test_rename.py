@@ -356,6 +356,44 @@ class TestRenameFunctionEverywhere:
         )
         assert header.read_text() == "extern int renamed(int);\n"
 
+    @pytest.mark.parametrize(
+        ("undef_guard", "expected_alias"),
+        [("GOLD", "renamed"), ("OTHER_EDITION", "target")],
+    )
+    def test_temporary_header_alias_in_matching_conditional_blocks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, undef_guard: str, expected_alias: str
+    ) -> None:
+        header = _src(tmp_path, "target.h", "extern int target(int);\n")
+        source = (
+            "#if defined(GOLD)\n"
+            "#define {alias} target_in_header\n"
+            '#include "gold_calls.h"\n'
+            "#else\n"
+            '#include "other_calls.h"\n'
+            "#endif\n"
+            '#include "target.h"\n'
+            f"#if defined({undef_guard})\n"
+            "#undef {name}\n"
+            "#endif\n"
+            "int {name}(void *pointer) {{ return pointer != 0; }}\n"
+        )
+        definition = _src(
+            tmp_path,
+            "target.c",
+            source.format(alias="target", name="target"),
+        )
+        _patch_sources(monkeypatch, [definition, header])
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)),
+            definition,
+            "target",
+            "_target",
+            "renamed",
+            rename_file=False,
+        )
+        assert definition.read_text() == source.format(alias=expected_alias, name="renamed")
+        assert header.read_text() == "extern int renamed(int);\n"
+
     def test_decorated_symbol_renames_when_the_name_is_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

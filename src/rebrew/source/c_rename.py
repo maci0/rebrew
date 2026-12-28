@@ -1065,6 +1065,42 @@ def _self_wrapping_macro_names(
     return names
 
 
+def _preceding_header_alias_nodes(src: ParsedSource, directive: Any) -> Iterator[Any]:
+    """Find earlier nodes in the undef's branch and a preceding matching guard."""
+    preceding = directive.prev_named_sibling
+    while preceding is not None:
+        yield preceding
+        preceding = preceding.prev_named_sibling
+
+    guard = directive.parent
+    if guard is None or guard.type not in {"preproc_if", "preproc_ifdef"}:
+        return
+    preceding = guard.prev_named_sibling
+    while preceding is not None and preceding.type in {"comment", "preproc_include"}:
+        yield preceding
+        preceding = preceding.prev_named_sibling
+    if preceding is None or preceding.type != guard.type:
+        return
+
+    condition_field = "condition" if guard.type == "preproc_if" else "name"
+    condition = guard.child_by_field_name(condition_field)
+    prior_condition = preceding.child_by_field_name(condition_field)
+    if (
+        condition is None
+        or prior_condition is None
+        or guard.children[0].type != preceding.children[0].type
+        or src.node_text(condition) != src.node_text(prior_condition)
+    ):
+        return
+    alternative = preceding.child_by_field_name("alternative")
+    for child in reversed(preceding.named_children):
+        if alternative is not None and child.start_byte >= alternative.start_byte:
+            continue
+        if child.type in PREPROC_BRANCH_TYPES:
+            break
+        yield child
+
+
 def _temporary_header_alias_names(
     src: ParsedSource, name: str, hits: list[tuple[int, int, str]]
 ) -> set[tuple[int, int, str]]:
@@ -1096,8 +1132,9 @@ def _temporary_header_alias_names(
         if directive.end_byte >= last_definition:
             break
         included = False
-        preceding = directive.prev_named_sibling
-        while preceding is not None and preceding.start_byte > previous_undefinition:
+        for preceding in _preceding_header_alias_nodes(src, directive):
+            if preceding.start_byte <= previous_undefinition:
+                break
             if preceding.type == "preproc_include":
                 included = True
             if preceding.type in {"preproc_def", "preproc_function_def"}:
@@ -1112,7 +1149,6 @@ def _temporary_header_alias_names(
                     ):
                         aliases.add((macro.start_byte, macro.end_byte, ROLE_MACRO))
                     break
-            preceding = preceding.prev_named_sibling
         previous_undefinition = directive.start_byte
     return aliases
 
