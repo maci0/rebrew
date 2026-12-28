@@ -40,6 +40,41 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
 
 
+class _HandoffClock:
+    """The ``time`` of ``bench.measure``, so that no result depends on the load of the host.
+
+    ``work`` is CPU of the timed call. ``hand_off`` leaves CPU to another thread;
+    it runs while the caller sleeps.
+    """
+
+    def __init__(self) -> None:
+        self.wall = self.cpu = self.caller = self.left = 0
+
+    def perf_counter_ns(self) -> int:
+        return self.wall
+
+    def process_time_ns(self) -> int:
+        return self.cpu
+
+    def thread_time_ns(self) -> int:
+        return self.caller
+
+    def work(self, ns: int) -> None:
+        self.wall += ns
+        self.cpu += ns
+        self.caller += ns
+
+    def hand_off(self, ns: int) -> None:
+        self.left += ns
+
+    def sleep(self, seconds: float) -> None:
+        ns = round(seconds * 1e9)
+        burned = min(ns, self.left)
+        self.wall += ns
+        self.cpu += burned
+        self.left -= burned
+
+
 class TestMeasurement:
     def test_descheduled_time_is_separate_from_cpu_work(
         self, monkeypatch: pytest.MonkeyPatch
@@ -504,27 +539,23 @@ class TestMeasurement:
         # inline and ``compare_verdict`` credited a speedup over work
         # neither side's clocks saw finish. Refuse the rate instead.
         import threading
-        import time
 
-        def burn() -> int:
-            end = time.process_time() + 0.05
-            total = 0
-            while time.process_time() < end:
-                total += 1
-            return total
-
+        done = threading.Event()
         detached: list[threading.Thread] = []
 
         def handoff() -> int:
-            worker = threading.Thread(target=burn, daemon=True)
+            worker = threading.Thread(target=done.wait, daemon=True)
             worker.start()
             detached.append(worker)
             return 42
 
-        with pytest.raises(RuntimeError, match="unawaited|still burning"):
-            bench.measure(handoff, repeat=3)
-        for worker in detached:
-            worker.join(timeout=5)
+        try:
+            with pytest.raises(RuntimeError, match="unawaited"):
+                bench.measure(handoff, repeat=3)
+        finally:
+            done.set()
+            for worker in detached:
+                worker.join(timeout=5)
 
     @pytest.mark.parametrize(
         ("process", "caller", "expected"), [(400, 400, 0.0), (900, 400, 0.5), (400, None, 0.4)]
@@ -631,67 +662,39 @@ class TestMeasurement:
         assert result["cpu_seconds"] > 0.01
         assert len(result["cpu_samples"]) == 3
 
-    def test_measure_refuses_primed_pool_fire_and_forget(self) -> None:
+    @pytest.mark.parametrize("burn_ms", [50, 1])
+    def test_measure_refuses_primed_pool_fire_and_forget(
+        self, monkeypatch: pytest.MonkeyPatch, burn_ms: int
+    ) -> None:
         # A warm-up-primed pool keeps the thread count flat across a
         # timed sample, so the growth check alone timed a
         # fire-and-forget submit at ~0 CPU and credited the handoff as
         # a speedup. The post-read settle must refuse it: the worker is
-        # still burning after the clocks stop.
-        import time
+        # still burning after the clocks stop. A 1 ms spill averaged
+        # ~0.1 cores over the whole 10 ms settle, below the burn share,
+        # so the probe reads slices.
         from concurrent.futures import ThreadPoolExecutor
 
-        pool = ThreadPoolExecutor(max_workers=1)
-        pool.submit(lambda: None).result()
+        clock = _HandoffClock()
+        monkeypatch.setattr(bench, "time", clock)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(lambda: None).result()
 
-        def burn() -> None:
-            end = time.perf_counter() + 0.2
-            while time.perf_counter() < end:
-                pass
+            def handoff() -> int:
+                clock.work(1_000)
+                pool.submit(clock.hand_off, burn_ms * 1_000_000).result()
+                return 42
 
-        def handoff() -> int:
-            pool.submit(burn)
-            return 42
-
-        try:
             with pytest.raises(RuntimeError, match="still burning"):
                 bench.measure(handoff, repeat=3)
-        finally:
-            pool.shutdown(wait=True)
 
-    def test_measure_refuses_primed_pool_short_handoff(self) -> None:
-        # A ~1 ms spill past the clock read averaged ~0.1 cores over
-        # the old 10 ms settle window -- under the burn share -- so
-        # the handoff timed at ~1/80th of the same burn inline. The
-        # sliced settle probe must refuse it like the long burn above.
-        import queue
-        import threading
-        import time
-
-        jobs: queue.Queue[float | None] = queue.Queue()
-
-        def worker() -> None:
-            while True:
-                seconds = jobs.get()
-                if seconds is None:
-                    return
-                end = time.perf_counter() + seconds
-                while time.perf_counter() < end:
-                    pass
-
-        thread = threading.Thread(target=worker, daemon=True)
-        thread.start()
-        time.sleep(0.05)
-
-        def handoff() -> int:
-            jobs.put(0.001)
-            return 42
-
-        try:
-            with pytest.raises(RuntimeError, match="still burning"):
-                bench.measure(handoff, repeat=3)
-        finally:
-            jobs.put(None)
-            thread.join(timeout=5)
+    def test_measure_accepts_a_primed_pool_that_is_done(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = _HandoffClock()
+        monkeypatch.setattr(bench, "time", clock)
+        result = bench.measure(lambda: clock.work(5_000), repeat=3)
+        assert result["cpu_samples"] == [5e-6] * 3
 
     def test_native_thread_env_pinned_at_import(self) -> None:
         # Reports claim ``native_threads: 1``; the env vars must hold that
