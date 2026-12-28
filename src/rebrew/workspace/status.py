@@ -284,6 +284,12 @@ PENDING_BLOCKERS: tuple[str, ...] = (
 # leave the two tools disagreeing about which functions are worth work.
 NEAR_MATCH_CANDIDATE_STATUSES: tuple[str, ...] = ("NEAR_MATCHING", "SIZE_MISMATCH")
 
+
+def proof_supported(cfg: object) -> bool:
+    """Whether ``rebrew prove`` can run for the target of *cfg*: it models the x86-32 ABI."""
+    return getattr(cfg, "arch", "x86_32") == "x86_32"
+
+
 # Statuses whose match percentage is a real fuzzy measure rather than 0 or
 # 100: NEAR_MATCHING is a measured partial match, PROVEN is a measured
 # equivalence.  ``rebrew coverage report`` (per-unit fuzzy code) and ``rebrew todo``

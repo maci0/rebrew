@@ -1251,10 +1251,18 @@ def main(
         console.print(f"[bold]References:[/bold] {refs['total']:,} ({kinds})")
 
     funcs = dossier["functions"]
-    if funcs:
+    if funcs and funcs["total"]:
+        unlisted = funcs.get("unlisted", 0)
+        outside = f", and {counted(unlisted, 'function')} outside the list" if unlisted else ""
         console.print(
-            f"[bold]Reversed:[/bold] {funcs['covered']} of {funcs['total']} functions "
-            f"({byte_size(funcs['total_bytes'])} in the function list)"
+            f"[bold]With source:[/bold] {funcs['covered']:,} of "
+            f"{counted(funcs['total'], 'function')} "
+            f"({byte_size(funcs['total_bytes'])} in the function list){outside}"
+        )
+    elif funcs and funcs["covered"]:
+        console.print(
+            f"[bold]With source:[/bold] {counted(funcs['covered'], 'function')}. "
+            "The project has no function list."
         )
 
     near_match = dossier.get("near_match") or []

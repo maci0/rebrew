@@ -551,7 +551,22 @@ class TestRunDiff:
         )
         _call_run_diff(monkeypatch, summary=summary)
         shown = " ".join(capsys.readouterr().err.split())
-        assert "first missing: mov eax, dword ptr [rdi + 4]" in shown
+        assert "1 target instruction has no counterpart in the build, first:" in shown
+        assert "first: mov eax, dword ptr [rdi + 4]" in shown
+
+    def test_a_short_build_names_both_lengths(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """One built ``ret`` is no recovered byte of the target."""
+        missing = {"match": "**", "target": {"disasm": "ret"}, "candidate": None}
+        _call_run_diff(
+            monkeypatch,
+            obj=b"\xc3",
+            summary=_summary(instructions=[missing, missing]),
+        )
+        shown = " ".join(capsys.readouterr().err.split())
+        assert "Built 1 B, target 5 B. 2 target instructions have no counterpart" in shown
+        assert "covers" not in shown and "decompiled" not in shown
 
     def test_missing_tail_absent_when_no_gap(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

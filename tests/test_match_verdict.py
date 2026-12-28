@@ -53,8 +53,8 @@ def _plain(buffer: StringIO) -> str:
     return Text.from_ansi(buffer.getvalue()).plain
 
 
-def _params(tmp_path: Path) -> Any:
-    cfg = SimpleNamespace(root=tmp_path, compiler_profile="msvc-6.0", compile_timeout=60)
+def _params(tmp_path: Path, arch: str = "x86_32") -> Any:
+    cfg = SimpleNamespace(root=tmp_path, arch=arch, compiler_profile="msvc-6.0", compile_timeout=60)
     return SimpleNamespace(
         cfg=cfg,
         seed_c=tmp_path / "seed.c",
@@ -71,7 +71,9 @@ def _params(tmp_path: Path) -> Any:
     )
 
 
-def _single_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float) -> None:
+def _single_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float, arch: str = "x86_32"
+) -> None:
     class Search:
         rng_seed, pairs_count, generation = 7, 0, 1
 
@@ -88,7 +90,7 @@ def _single_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: float) -
     monkeypatch.setattr(run, "_save_solution", lambda *a, **k: None)
     monkeypatch.setattr(run, "read_source_bindings", lambda *a, **k: [])
     run.run_single_ga(
-        _params(tmp_path),
+        _params(tmp_path, arch),
         out_dir="out",
         pop_size=4,
         generations=1,
@@ -132,6 +134,17 @@ def test_a_run_without_a_match(
         _single_run(tmp_path, monkeypatch, score)
     assert stopped.value.exit_code == 1
     assert said in _plain(screen)
+
+
+@pytest.mark.parametrize("arch", ["x86_32", "x86_64"])
+def test_prove_is_advised_where_it_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, screen: StringIO, arch: str
+) -> None:
+    with pytest.raises(typer.Exit):
+        _single_run(tmp_path, monkeypatch, 3500.0, arch)
+    text = "".join(_plain(screen).split())
+    assert ("rebrewprove" in text) is (arch == "x86_32")
+    assert (f"rebrewdiff{tmp_path}/seed.c" in text) is (arch == "x86_64")
 
 
 def test_the_history_scores_only_scored_candidates(tmp_path: Path, screen: StringIO) -> None:

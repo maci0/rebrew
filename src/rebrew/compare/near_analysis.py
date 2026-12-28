@@ -339,22 +339,29 @@ def align_and_classify(
 #: catalog (:func:`catalog_markdown`) can render it alongside the mutations.
 _VERDICT_SUGGESTIONS: dict[str, str] = {
     "register": "Register allocation differs; try reordering expressions, "
-    "swapping loop counters, or splitting/merging statements. Register "
-    "gaps are usually PROVEN-able: run 'rebrew prove' to establish "
-    "semantic equivalence without byte changes.",
+    "swapping loop counters, or splitting/merging statements.",
     "encoding": "Encoding choice differs: same instructions, same registers, "
     "different opcode bytes. Byte-identity needs the original compiler "
-    "version's encodings, or 'rebrew prove' for PROVEN equivalence.",
+    "version's encodings.",
     "equivalent": "Instruction selection differs; try alternative C constructs "
     "(e.g. pointer arithmetic vs indexing, cast-based masking).",
     "reloc": "Difference is confined to relocation sites; the match is RELOC-level.",
     "structural": "Control flow / block layout differs; try restructuring loops "
     "or if/else; may need a compiler-pattern workaround.",
 }
+#: Follow the suggestion where ``rebrew prove`` can run: it models the x86-32 ABI.
+_PROOF_SUGGESTIONS: dict[str, str] = {
+    "register": " Register gaps are usually PROVEN-able: run 'rebrew prove' to establish "
+    "semantic equivalence without byte changes.",
+    "encoding": " 'rebrew prove' can establish PROVEN equivalence.",
+}
 
 
-def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
-    """Map byte-count distribution to a verdict (label, suggestion)."""
+def _verdict(counts: dict[str, int], raw_total: int, *, provable: bool = True) -> tuple[str, str]:
+    """Map byte-count distribution to a verdict (label, suggestion).
+
+    *provable* adds ``rebrew prove`` to the suggestions it can settle.
+    """
     if raw_total <= 0:
         # Zero decoded instructions is not a match: differing undecodable
         # bytes (or two empty buffers) classify nothing, so MATCH here
@@ -380,17 +387,18 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
                 "Every differing byte is the same instruction re-encoded with "
                 "a different opcode form; the meaning is the same, the "
                 "bytes are not. Byte-identity needs the original compiler "
-                "version's encodings, or 'rebrew prove' for PROVEN "
-                "equivalence."
-            ),
+                "version's encodings."
+            )
+            + (_PROOF_SUGGESTIONS["encoding"] if provable else ""),
         )
     # Verify shares this classification. Encoding-only deltas are handled above.
     if is_effective_match(structural=structural, register=register, equivalent=equivalent):
         return (
             "EFFECTIVE (matches modulo register allocation)",
             (
-                "Register-allocation differences remain. Run 'rebrew prove' for PROVEN, "
-                "or try reordering expressions or swapping loop counters for byte identity."
+                "Register-allocation differences remain. "
+                + ("Run 'rebrew prove' for PROVEN, or try" if provable else "Try")
+                + " reordering expressions or swapping loop counters for byte identity."
             ),
         )
     dominant = max(
@@ -402,7 +410,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     share_pct = floor_pct(counts.get(dominant, 0), non_match, 0)
     suggestions = _VERDICT_SUGGESTIONS
     label = f"{dominant.upper()} ({share_pct:.0f}% of delta)"
-    suggestion = suggestions[dominant]
+    suggestion = suggestions[dominant] + (_PROOF_SUGGESTIONS.get(dominant, "") if provable else "")
     # RELOC-dominant is "RELOC-level" only with no real bytes left (invalid
     # relocs surface as structural after DIR32/REL32 validation).
     # Equivalent/register/encoding bytes are real deltas (test/verify say
@@ -515,7 +523,8 @@ def catalog_markdown() -> str:
     ]
     for category in ("register", "encoding", "equivalent", "structural", "reloc"):
         # The terminal has no code spans, so the registry quotes a command.
-        text = _VERDICT_SUGGESTIONS[category].replace("'rebrew prove'", "`rebrew prove`")
+        text = _VERDICT_SUGGESTIONS[category] + _PROOF_SUGGESTIONS.get(category, "")
+        text = text.replace("'rebrew prove'", "`rebrew prove`")
         parts += [f"## `{category}`", text]
         if ops := mutation_suggestions(category):
             parts += ["Mutations:", "\n".join(f"- `{op}`" for op in ops)]
@@ -628,7 +637,8 @@ def analyze(
         target_insns, compiled_insns, reloc_set, mismatch_sites=sites
     )
     raw_total = sum(counts.values())
-    label, suggestion = _verdict(counts, raw_total)
+    provable = arch_int == capstone.CS_ARCH_X86 and mode_int == capstone.CS_MODE_32
+    label, suggestion = _verdict(counts, raw_total, provable=provable)
     # ``raw_total`` is reported and stays 0 when nothing disassembles; the
     # percent denominator is separate so the divide guard is never reported
     # (sharing it made a zero-instruction pair report ``bytes: 1``).

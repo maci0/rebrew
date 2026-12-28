@@ -301,6 +301,26 @@ class TestAddressesOfTheFunction:
             "ret",
         ]
 
+    def test_a_backward_branch_of_a_64_bit_function_names_its_address(self) -> None:
+        import capstone
+
+        from rebrew.matcher.scoring import diff_functions
+
+        # cmp esi, 5; ja 0x4010a0 at 0x4013d0. Decoded at 0 it read 0xfffffffffffffcd0.
+        target = bytes.fromhex("83fe05" + "0f87c7fcffff")
+        placed = diff_functions(
+            target,
+            b"\xc3",
+            as_dict=True,
+            cs_mode=capstone.CS_MODE_64,
+            pointer_size=8,
+            va=0x4013D0,
+        )
+        assert placed is not None
+        branch = placed["instructions"][1]
+        assert branch["target"]["disasm"] == "ja 0x4010a0"
+        assert branch["candidate"] is None
+
     def test_a_relocation_before_linking_gets_no_name(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

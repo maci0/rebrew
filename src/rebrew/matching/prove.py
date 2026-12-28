@@ -94,7 +94,7 @@ lazy from rebrew.metadata.bindings import (
     resolve_symbol,
 )
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.status_style import STATUS_COLORS
+lazy from rebrew.status_style import STATUS_COLORS, STATUS_SUMMARIES
 lazy from rebrew.utils import (
     byte_size,
     counted,
@@ -104,7 +104,7 @@ lazy from rebrew.utils import (
     untrusted_ident,
     warnings_filters_locked,
 )
-lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
+lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES, proof_supported
 
 log = logging.getLogger(__name__)
 _RETURN_SENTINEL = 0xBAADF00D
@@ -1933,12 +1933,13 @@ def main(
         blocker_delta = stored.get("blocker_delta", 0) or 0
     blocker_documented = effective_status == "STUB" and bool(blocker or blocker_delta)
     if effective_status not in NEAR_MATCH_CANDIDATE_STATUSES and not blocker_documented:
+        meaning = ""
+        if ann.status == "RELOC":
+            summary = STATUS_SUMMARIES["RELOC"].rstrip(".")
+            meaning = f" ({summary[0].lower()}{summary[1:]})"
         error_exit(
-            f"Status is '{ann.status}', expected NEAR_MATCHING or SIZE_MISMATCH "
-            "(or a blocker-documented STUB). "
-            "PROVEN is reserved for functions whose bytes differ structurally "
-            "but are semantically equivalent. An EXACT or RELOC function matches "
-            "already, so a symbolic proof adds no information.",
+            f"Status is {ann.status or 'not recorded'}{meaning}. A proof accepts "
+            "NEAR_MATCHING, SIZE_MISMATCH, or STUB with a recorded blocker.",
             json_mode=json_output,
         )
 
@@ -2399,7 +2400,7 @@ def _prepare_prove_inputs(
                 measured_inputs = None
             raise _AlreadyMatched("RELOC" if _vr else "EXACT", measured_inputs)
 
-    if getattr(cfg, "arch", "x86_32") != "x86_32":
+    if not proof_supported(cfg):
         raise _ProveError("INCONCLUSIVE: symbolic proof requires the x86-32 ABI")
     prototype = ann.prototype or ""
     arg_constraints = ann.prove_constraints if ann.prove_constraints else None

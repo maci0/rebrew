@@ -616,8 +616,8 @@ def collect_active_functions(
                 else:
                     category = CAT_IMPROVE_MATCH
                     desc = (
-                        "GA ceiling (register-only delta); angr unavailable, "
-                        "no prover to run; try match variants or diagnose near"
+                        "GA ceiling (register-only delta); rebrew prove cannot run here, "
+                        "try match variants or diagnose near"
                     )
                     cmd = "rebrew diagnose near " + va_hex
             elif calc_delta is not None and calc_delta <= 20:

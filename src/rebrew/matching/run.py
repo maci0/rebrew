@@ -79,6 +79,7 @@ lazy from rebrew.utils import (
     untrusted_ident,
     untrusted_literal,
 )
+lazy from rebrew.workspace.status import proof_supported
 
 log = logging.getLogger(__name__)
 
@@ -470,15 +471,26 @@ def run_single_ga(
     else:
         # Documented exit-code contract: 0 = match, 1 = no match, 2 = build
         # or config error.
+        provable = proof_supported(p.cfg)
+        next_step = (
+            "For a register or structural difference, 'rebrew prove' can establish semantic "
+            "equivalence."
+            if provable
+            else f"'rebrew diff {untrusted_ident(str(p.seed_c))}' shows what differs."
+        )
         console.print(
-            "\nNo match found. For a register or structural difference, 'rebrew prove' can "
-            "establish semantic equivalence. 'rebrew diagnose near --fix-blocker' records "
-            "the kind of difference."
+            f"\nNo match found. {next_step} 'rebrew diagnose near --fix-blocker' records the "
+            "kind of difference."
         )
         if ceiling_blocker:
             console.print(
-                "GA ceiling recorded: later GA runs skip this function. Next is "
-                "'rebrew prove', and for an encoding difference 'rebrew match toolchains'."
+                "GA ceiling recorded: later GA runs skip this function. "
+                + (
+                    "Next is 'rebrew prove', and for an encoding difference "
+                    "'rebrew match toolchains'."
+                    if provable
+                    else "For an encoding difference, try 'rebrew match toolchains'."
+                )
             )
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -961,16 +973,19 @@ _CEILING_TEXTS: dict[str, str] = {
     "register": (
         "register-only byte delta (effective match), not byte-reproducible "
         "from portable C (compiler register allocation); GA exhausted "
-        "{generations} generations at best score {score}; run 'rebrew "
-        "prove' for PROVEN"
+        "{generations} generations at best score {score}"
     ),
     "encoding": (
         "encoding-only byte delta (same instructions, different opcode "
         "bytes), so byte identity needs the original compiler build's "
         "encodings, not a C change; GA exhausted {generations} generations at "
-        "best score {score}; try 'rebrew match toolchains', "
-        "or 'rebrew prove' for PROVEN"
+        "best score {score}; try 'rebrew match toolchains'"
     ),
+}
+#: Follows the text where a symbolic proof can run.
+_CEILING_PROOF_TEXTS: dict[str, str] = {
+    "register": "; run 'rebrew prove' for PROVEN",
+    "encoding": ", or 'rebrew prove' for PROVEN",
 }
 
 
@@ -1017,6 +1032,7 @@ def _maybe_document_ga_ceiling(
         GA_CEILING_PREFIX
         + " "
         + _CEILING_TEXTS[kind].format(generations=generations_run, score=score_text)
+        + (_CEILING_PROOF_TEXTS[kind] if proof_supported(cfg) else "")
     )
     update_field(
         meta_root,

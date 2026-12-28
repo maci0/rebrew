@@ -2910,6 +2910,25 @@ class TestGaCeilingRouting:
         assert command in items[0].command
         assert "flag-sweep" not in items[0].command
 
+    @pytest.mark.parametrize(("arch", "available"), [("x86_32", True), ("x86_64", False)])
+    def test_the_prover_is_offered_for_its_abi_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str, available: bool
+    ) -> None:
+        """``rebrew prove`` ends with an error on every other processor."""
+        import rebrew.todo as todo
+
+        asked: list[bool] = []
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: True)
+        monkeypatch.setattr(
+            todo,
+            "_collect_all_impl",
+            lambda *_a, prover_available_fn, **_k: asked.append(prover_available_fn()) or [],
+        )
+        cfg = _make_cfg(tmp_path)
+        cfg.arch = arch
+        todo.collect_all(cfg, [], {}, {})
+        assert asked == [available]
+
     def test_plain_near_match_still_fix_delta(self) -> None:
         existing = {
             0x1000: {

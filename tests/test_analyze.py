@@ -781,6 +781,37 @@ class TestMarkdownReport:
         md = _render_markdown(self._dossier(functions=functions), None)
         assert "- With source: 66 of 66, and 1 function outside the list\n" in md
 
+    @pytest.mark.parametrize(
+        ("functions", "said"),
+        [
+            (
+                {"covered": 66, "total": 1170, "unlisted": 1, "total_bytes": 18280},
+                "With source: 66 of 1,170 functions (18,280 B in the function list), "
+                "and 1 function outside the list",
+            ),
+            (
+                {"covered": 137, "total": 0, "total_bytes": 0},
+                "With source: 137 functions. The project has no function list.",
+            ),
+        ],
+    )
+    def test_the_terminal_counts_sources_and_not_matches(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        functions: dict[str, int],
+        said: str,
+    ) -> None:
+        """A placeholder source counted as "Reversed"."""
+        monkeypatch.setattr(
+            "rebrew.binary.analyze.build_dossier",
+            lambda *_a, **_k: self._dossier(functions=functions),
+        )
+        binary = tmp_path / "game"
+        binary.write_bytes(b"MZ")
+        out = CliRunner().invoke(app, ["binary", "analyze", str(binary)], env={"COLUMNS": "150"})
+        assert said in out.output and "Reversed" not in out.output
+
     def test_a_string_keeps_its_brackets_on_the_terminal(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

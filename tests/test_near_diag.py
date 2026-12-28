@@ -327,6 +327,23 @@ class TestAnalyzeVerdict:
             nd.mutation_suggestions("register") + nd.mutation_suggestions("structural")
         )
 
+    @pytest.mark.parametrize(
+        ("target", "compiled", "verdict"),
+        [
+            (MOV_EAX_EBX + RET, MOV_EAX_ECX + XOR_EAX_EAX + RET, "REGISTER"),
+            (MOV_EAX_EBX + RET, MOV_EAX_ECX + RET, "EFFECTIVE"),
+            (MOV_ESI_EAX_89 + RET, MOV_ESI_EAX_8B + RET, "ENCODING-ONLY"),
+        ],
+    )
+    def test_prove_is_named_for_32_bit_x86_only(
+        self, target: bytes, compiled: bytes, verdict: str
+    ) -> None:
+        """The prover models the x86-32 ABI: elsewhere the advice led to an error."""
+        for mode, named in (("CS_MODE_32", True), ("CS_MODE_64", False)):
+            result = nd.analyze(target, compiled, None, 0x1000, cs_mode=mode)
+            assert result["verdict"].startswith(verdict)
+            assert ("rebrew prove" in result["suggestion"]) is named, result["suggestion"]
+
     def test_equivalent_only_is_not_effective(self) -> None:
         """Instruction-selection swaps (lea vs mov) are equivalent, not
         register allocation — no EFFECTIVE verdict."""

@@ -2900,6 +2900,22 @@ class TestGaCeiling:
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
         assert (entry or {}).get("blocker") == expected
 
+    @pytest.mark.parametrize("kind", ["register", "encoding"])
+    def test_the_blocker_names_no_prover_that_cannot_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+    ) -> None:
+        """The prover models the x86-32 ABI only."""
+        from rebrew.matching.run import _maybe_document_ga_ceiling
+
+        cfg = self._cfg(tmp_path)
+        cfg.arch = "x86_64"
+        monkeypatch.setattr("rebrew.matching.run._classify_ga_ceiling", lambda *a, **k: kind)
+        ga = SimpleNamespace(cs_mode="CS_MODE_64")
+        text = _maybe_document_ga_ceiling(
+            cfg, "SERVER", 0x10001000, b"\x55", ga, "int f(void){return 0;}", 0.42, 100
+        )
+        assert text is not None and "prove" not in text and "score 0.42" in text
+
     def test_injected_now_stamps_the_blocker(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A replayed run's ceiling blocker carries the injected instant, not
         the wall clock — otherwise two replays of one seed write different

@@ -164,9 +164,15 @@ class TestProveCLIStatusGuard:
         proj_dir, src = self._make_project(tmp_path, "EXACT")
         result = self._invoke(proj_dir, src, monkeypatch)
         assert result.exit_code != 0
-        assert "expected NEAR_MATCHING or SIZE_MISMATCH" in result.output
-        # A RELOC match is not byte-identical: its addresses are not compared.
-        assert "byte-for-byte" not in result.output
+        assert "tatus is EXACT. A proof accepts NEAR_MATCHING, SIZE_MISMATCH, or" in result.output
+
+    def test_a_reloc_status_says_what_it_leaves_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proj_dir, src = self._make_project(tmp_path, "RELOC")
+        result = self._invoke(proj_dir, src, monkeypatch)
+        assert result.exit_code != 0
+        assert "tatus is RELOC (same instructions, addresses not compared). A" in result.output
 
     @pytest.mark.parametrize("dry_run", [False, True])
     def test_a_reloc_match_is_not_green(
@@ -222,7 +228,7 @@ class TestProveCLIStatusGuard:
         proj_dir, src = self._make_project(tmp_path, "STUB")
         result = self._invoke(proj_dir, src, monkeypatch)
         assert result.exit_code != 0
-        assert "expected NEAR_MATCHING or SIZE_MISMATCH" in result.output
+        assert "A proof accepts NEAR_MATCHING" in result.output
 
     def test_blocker_documented_stub_passes_gate(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -242,7 +248,7 @@ class TestProveCLIStatusGuard:
         assert result.exit_code != 0
         # The gate passed; any failure is downstream (angr/compile), never the
         # status rejection.
-        assert "expected NEAR_MATCHING" not in result.output
+        assert "A proof accepts" not in result.output
 
     def test_stub_with_cached_near_matching_passes_gate(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -290,7 +296,7 @@ class TestProveCLIStatusGuard:
         assert result.exit_code != 0
         # The gate passed (cache said NEAR_MATCHING); any failure is
         # downstream (angr/compile), never the status rejection.
-        assert "expected NEAR_MATCHING" not in result.output
+        assert "A proof accepts" not in result.output
 
     def test_corrupt_verify_cache_warns_and_falls_back_to_metadata(
         self,
@@ -308,7 +314,7 @@ class TestProveCLIStatusGuard:
         with caplog.at_level(logging.WARNING):
             result = self._invoke(proj_dir, src, monkeypatch)
         assert result.exit_code != 0
-        assert "expected NEAR_MATCHING" in result.output
+        assert "A proof accepts NEAR_MATCHING" in result.output
         assert "Ignoring corrupt verify cache" in caplog.text
 
     def test_accepts_size_mismatch_status(
@@ -322,7 +328,7 @@ class TestProveCLIStatusGuard:
         assert result.exit_code != 0
         # The gate passed; any failure is downstream (angr/compile), never the
         # status rejection.
-        assert "expected NEAR_MATCHING" not in result.output
+        assert "A proof accepts" not in result.output
 
     def test_counterexample_written_to_note(self, tmp_path: Path) -> None:
         """A Z3 counterexample persists as a metadata NOTE for the reverser."""
@@ -1907,15 +1913,15 @@ class TestDecoratedNameSelection:
         asked_foo = runner.invoke(
             app, ["--json", "--target", "GAME", "foo"], catch_exceptions=False
         )
-        assert "Status is 'STUB'" in asked_foo.output, asked_foo.output
+        assert "Status is STUB" in asked_foo.output, asked_foo.output
         asked_under = runner.invoke(
             app, ["--json", "--target", "GAME", "_foo"], catch_exceptions=False
         )
-        assert "Status is 'EXACT'" in asked_under.output, asked_under.output
+        assert "Status is EXACT" in asked_under.output, asked_under.output
         asked_hook = runner.invoke(
             app, ["--json", "--target", "GAME", "hook"], catch_exceptions=False
         )
-        assert "Status is 'STUB'" in asked_hook.output, asked_hook.output
+        assert "Status is STUB" in asked_hook.output, asked_hook.output
 
 
 class TestProveSelectionFlags:

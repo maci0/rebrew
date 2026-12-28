@@ -141,12 +141,12 @@ def collect_all(
     """Collect and rank actions by affected bytes, using effort to break ties."""
     import sys
 
-    from rebrew.workspace.status import effective_status
+    from rebrew.workspace.status import effective_status, proof_supported
 
     def _probe_angr() -> bool:
         from rebrew.angr_analysis import angr_available
 
-        return bool(angr_available())
+        return proof_supported(cfg) and bool(angr_available())
 
     _infer_mod_fn: Any = None
 
