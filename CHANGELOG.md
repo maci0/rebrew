@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.192.0] - 2026-12-28
+
 - **Changed:** A compiler version reads "GCC 13-win32", without the "(GNU)" of GCC's own ident string. The evidence names the compiler once too: "MinGW (GCC 13-win32)". A distribution's package stays: "GCC (Ubuntu 13.3.0) 13.3.0".
 - **Fix:** A scan that loads FLIRT signatures prints one line for all of them ("Loaded 7,102,296 signatures from 43,379 signature files"). It printed one line per file, more than 40,000 with a recondb checkout. `rebrew binary analyze` reads the files for two of its parts and names the ones it skips once instead of twice.
 - **Changed:** Every score has thousands separators, in `match run`, `match flags`, `match toolchains`, `match history` and `match solutions`. A function size has its unit in the tables of `binary strings`, `similarity function`, `match-lib`, `sync-twins`, `sig-scan` and `match solutions` ("23 B").
