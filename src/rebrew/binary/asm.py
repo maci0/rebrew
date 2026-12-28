@@ -45,6 +45,7 @@ lazy import shutil
 lazy import subprocess
 lazy import sys
 lazy import tempfile
+lazy import textwrap
 lazy import time
 
 import typer
@@ -232,6 +233,39 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
         hex_bytes = code_bytes[off : off + size].hex()
         lines.append(f"  {addr:08X}  {hex_bytes:20s}  {mnem:6s} {op_str}")
     return "\n".join(lines)
+
+
+_LISTING_LINE = re.compile(r"(  0x[0-9a-f]{8,}:  [0-9a-f]+)  +(\S+ *)(.*)")
+
+
+def terminal_listing(text: str, width: int) -> str:
+    """Break the lines of a listing between words, for a terminal of *width* columns.
+
+    Below 60 columns each instruction stands on its own row under the address
+    and the bytes. Above, the rest of a long line goes below its operands.
+    """
+    lines: list[str] = []
+    for line in text.splitlines():
+        line = line.rstrip()
+        match = _LISTING_LINE.fullmatch(line)
+        if match is None or (width >= 60 and len(line) <= width):
+            lines.append(line)
+            continue
+        if width < 60:
+            lines.append(match[1])
+            line, indent = f"    {match[2].rstrip()} {match[3]}".rstrip(), 6
+        else:
+            indent = match.start(3)
+        lead = len(line) - len(line.lstrip())
+        lines += textwrap.wrap(
+            line[lead:],
+            width,
+            initial_indent=line[:lead],
+            subsequent_indent=" " * indent,
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+    return "".join(f"{line}\n" for line in lines)
 
 
 # ---------------------------------------------------------------------------
@@ -1252,8 +1286,7 @@ def _run_hex_mode(
         console.print(f"Calling convention: {view.conv}")
     console.print()
     if sys.stdout.isatty():
-        # Padding after a mnemonic without operands would wrap to an empty line.
-        text = re.sub(r"(?m) +$", "", text)
+        text = terminal_listing(text, console.width)
     print(text, end="")
 
 

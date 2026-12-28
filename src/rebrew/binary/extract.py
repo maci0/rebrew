@@ -38,7 +38,7 @@ from rebrew.cli import (
     select_output_fields,
     untrusted_ident,
 )
-lazy from rebrew.binary.asm import disasm_bytes
+lazy from rebrew.binary.asm import disasm_bytes, terminal_listing
 lazy from rebrew.catalog import cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
@@ -189,7 +189,10 @@ def cmd_extract(
 def _shown(asm_text: str) -> str:
     """Disassembly with its addresses written as in ``binary asm show``."""
     asm_text = re.sub(r"(?m) +$", "", asm_text)
-    return re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
+    asm_text = re.sub(r"(?m)^  ([0-9A-F]{8,})  ", lambda m: f"  0x{m[1].lower()}:  ", asm_text)
+    if console.is_terminal:
+        return terminal_listing(asm_text, console.width).removesuffix("\n")
+    return asm_text
 
 
 def cmd_batch(

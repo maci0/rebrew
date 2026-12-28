@@ -35,6 +35,7 @@
 - **Fix:** On a terminal `test` wraps the bytes of a long function under their column, and the two sizes line up. The bytes started at the left edge of the next line.
 - **Fix:** At 40 columns a list of fields and `doctor` keep the name and its value together, and labels such as "Characteristics" are not cut inside a word. The field lists printed "Field" and "Value" on every row, and `doctor` put the name of a check below its message.
 - **Fix:** At 40 columns the bars of `test --all` stay on one line, and `status` breaks its line about the data before a size and not inside it.
+- **Fix:** On a terminal, `binary asm show` and `binary extract` continue a long instruction below its operands, and below 60 columns they print each instruction on its own row under its address and bytes. The text reports break long values between words. Before, the terminal cut both inside a word.
 - **Fix:** At 40 columns the usage below an error wraps as on the help page, a long placeholder in `--help` moves to its own line, and `binary asm show` and `binary extract show` print no empty line after an instruction without operands.
 - **Fix:** `binsync diff` names the pending changes without a pointer to `binsync diff`, and `build layout-map` writes "non-padding" as `recommend` does.
 - **Fix:** EXACT and RELOC have their colors in the tables of `match-lib`, `sig-scan` and `sync-twins`, and the status has its color in `binary function` and `source binding`. The headings and links of `skills show` have no color: they were magenta and blue.

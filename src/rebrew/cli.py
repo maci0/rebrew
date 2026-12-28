@@ -34,6 +34,7 @@ lazy import os
 lazy import re
 lazy import stat
 lazy import sys
+lazy import textwrap
 lazy import unicodedata
 lazy import warnings
 lazy from collections.abc import Callable, Iterator
@@ -1653,7 +1654,26 @@ def _is_record(value: dict[Any, Any]) -> bool:
 
 def report_text(value: Any, *, width: int | None = None) -> str:
     """*value* as the rows :func:`print_report` prints in text mode."""
-    return "\n".join(_report_text_lines(value, width=width or console.width))
+    lines = _report_text_lines(value, width=width or console.width)
+    if width is None and console.is_terminal:
+        lines = [part for line in lines for part in _broken_between_words(line, console.width)]
+    return "\n".join(lines)
+
+
+def _broken_between_words(line: str, width: int) -> list[str]:
+    """*line* as lines of *width* columns. A longer word, such as a path, stays whole."""
+    if len(line) <= width:
+        return [line]
+    text = line.lstrip()
+    lead = line[: len(line) - len(text)]
+    return textwrap.wrap(
+        text,
+        width,
+        initial_indent=lead,
+        subsequent_indent=lead + "  " * text.startswith("- "),
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
 
 
 def report_scalar_text(value: Any) -> str:

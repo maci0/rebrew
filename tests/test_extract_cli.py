@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import typer
 from cli_json import cli_payload
+from rich.console import Console
 from typer.testing import CliRunner
 
 import rebrew.binary.extract as extract_mod
@@ -295,3 +296,18 @@ class TestExplicitExtraction:
         assert data["size"] == (override if override is not None else 4)
         assert data["bin_path"] == str(cfg.bin_dir / "func_0x00001000.bin")
         assert not cfg.bin_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("terminal", "shown"),
+    [
+        (False, "  0x00401260:  f30f1efa              endbr64"),
+        (True, "  0x00401260:  f30f1efa\n    endbr64"),
+    ],
+)
+def test_only_a_narrow_terminal_breaks_the_listing(
+    monkeypatch: pytest.MonkeyPatch, terminal: bool, shown: str
+) -> None:
+    console = Console(width=40, height=20, force_terminal=terminal)
+    monkeypatch.setattr(extract_mod, "console", console)
+    assert extract_mod._shown("  00401260  f30f1efa              endbr64 ") == shown

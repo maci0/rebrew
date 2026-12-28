@@ -12,6 +12,7 @@ import pytest
 import typer
 from cache_util import cache_text
 from cli_json import cli_payload
+from rich.console import Console
 from source_util import write_source
 
 from rebrew.cli import (
@@ -676,6 +677,24 @@ class TestPrintReportText:
         assert "  Use --json for all 33." in lines
         assert sum(digest in line for line in lines) == 20
         assert lines[-4:] == ["names:", *[f"  - {'n' * 30}"] * 3]
+
+    @pytest.mark.parametrize("terminal", [False, True])
+    def test_a_terminal_breaks_long_values_between_words(
+        self, monkeypatch: pytest.MonkeyPatch, terminal: bool
+    ) -> None:
+        shown = Console(width=40, height=20, force_terminal=terminal)
+        monkeypatch.setattr("rebrew.cli.console", shown)
+        path = "/p/" + "n" * 50
+        reason = "unresolved context-specific typedef of a member"
+        lines = report_text({"unknown": [{"file": path, "reason": reason}]}).splitlines()
+        assert f"      {path}" in lines
+        if terminal:
+            assert lines[-2:] == [
+                "      unresolved context-specific",
+                "      typedef of a member",
+            ]
+        else:
+            assert lines[-1] == f"      {reason}"
 
     def test_scalar_text_for_config_rows(self) -> None:
         assert report_scalar_text(False) == "false"
