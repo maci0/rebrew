@@ -1010,12 +1010,15 @@ def _hex_view(
     bleed_next = next_function_va(cfg, va_int)
     code_rows = [row for row in shown if row.hint_index is not None]
     conv_insns = [i for i in code_rows if i.address < bleed_next] if bleed_next else code_rows
+    # The rules are those of 16-bit and 32-bit x86: a plain ``ret`` is no sign
+    # of cdecl on x86-64 or ARM64.
+    has_rules = getattr(cfg, "arch", "") in ("x86_16", "x86_32")
     return _HexView(
         **common,
         capstone_missing=False,
         shown=shown,
         insn_list=insn_list,
-        conv=calling_convention(conv_insns),
+        conv=calling_convention(conv_insns) if has_rules else "unknown",
     )
 
 
@@ -1286,9 +1289,7 @@ def _run_hex_mode(
     )
     if view.ne_seg is not None:
         console.print(f"SEG{view.ne_seg}:0x{va_int & 0xFFFF:04x} ({view.ne_seg_name})")
-    # The rules of calling_convention() are those of 16-bit and 32-bit x86: a
-    # plain ``ret`` is no sign of cdecl on x86-64 or ARM64.
-    if view.conv != "unknown" and getattr(cfg, "arch", "") in ("x86_16", "x86_32", "xtensa"):
+    if view.conv != "unknown":
         console.print(f"Calling convention: {view.conv}")
     console.print()
     if on_terminal:

@@ -790,11 +790,13 @@ timeout = 60
         assert payload["stale_size"] is False
         assert calls == []  # never invoked
 
-    @pytest.mark.parametrize(("arch", "named"), [("x86_32", True), ("x86_64", False)])
+    @pytest.mark.parametrize(
+        ("arch", "convention"), [("x86_32", "cdecl"), ("x86_64", "unknown"), ("arm64", "unknown")]
+    )
     def test_only_32_bit_x86_has_a_cdecl(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str, named: bool
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str, convention: str
     ) -> None:
-        """A plain ``ret`` ends every x86-64 function; the listing called it cdecl."""
+        """A plain ``ret`` ends every x86-64 and ARM64 function; both read cdecl."""
         from typer.testing import CliRunner
 
         from rebrew.app.main import app
@@ -805,8 +807,10 @@ timeout = 60
         monkeypatch.chdir(root)
         result = CliRunner().invoke(app, ["binary", "asm", "show", "0x401000"])
         assert result.exit_code == 0, result.output
-        assert ("Calling convention: cdecl" in result.stderr) is named
-        assert "ret" in result.stdout
+        assert ("Calling convention: cdecl" in result.stderr) is (convention == "cdecl")
+        assert "Calling convention: unknown" not in result.stderr
+        result = CliRunner().invoke(app, ["binary", "asm", "show", "0x401000", "--json"])
+        assert cli_payload(result)["calling_convention"] == convention
 
 
 class TestHexDisassembly:
