@@ -5288,3 +5288,17 @@ Run `rebrew source rename GOLDTL.0x0052fde0 sv_HandleCursorAnis --shared-definit
 In guild-rebrew at `dde4e852b1`, run `rebrew source rename GOLDTL.0x005dfb40 opt_OpenFileSelector --shared-definition --comments --dry-run --json`. Rebrew `cb0dde307e` renames the shared declaration, both definitions, and the `#undef` at `windows/options.c:42` while skipping the `#define` at line 3. Both directives use `#if defined(REBREW_GOLD)`, with the shared declaration included between them. The temporary alias keeps the incompatible header signature out of the Gold DirectDraw definition.
 
 The preview must rename the macro name at both directives and preserve its replacement identifier. A preceding branch with a different guard does not establish the alias.
+
+### Scoped renames crossed a same-file conditional definition (2026-12-29)
+
+Guild `aemter.c` defines `amt_CanUpgradeBuildingTier2` twice. The client
+definition has four active bindings. The conditional server definition has no
+active binding. At Guild `7c09181531`, replay with
+`rebrew source rename GOLDTL.0x004eb260 amt_PossblUseEhrenamtLevel2 --shared-definition --comments --dry-run --json`.
+Rebrew `e3d693b7f` selected the correct rows but included the server definition
+at line 4617. The corrected plan selects seven client occurrences and preserves
+that server definition.
+
+The regression in `tests/test_rename_targets.py` checks target projections for
+bound and unbound alternate bodies, guarded callers, ambiguous declarations,
+digest-guarded apply, retry, and all-module scope.

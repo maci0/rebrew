@@ -17,8 +17,9 @@ Module rules for ordinary symbols: one ``.c`` definition is one symbol, so
 every metadata row in any module bound to that definition (same file, same C
 name) is renamed with it. A row-level rename that would carry rows of other
 modules along refuses unless the caller acknowledges them (``all_modules``).
-Independent definitions of the same name in other files (per-target twins)
-keep their name and their references unless ``all_modules`` renames them too.
+Independent definitions of the same name keep their name and references
+unless ``all_modules`` renames them too. A row-selected function with multiple
+definitions in one file needs distinguishable target conditions.
 A reference that cannot be attributed to one definition (a common header, a
 file compiled into both) refuses the rename before any write.
 """
@@ -42,6 +43,7 @@ from rebrew.errors import RebrewError
 
 # WORD_BYTES is read while building ``_IDENT_TOKEN_RE`` below (module body).
 from rebrew.source.c_rename import WORD_BYTES
+lazy from rebrew.c_syntax.conditionals import compile_condition, inactive_spans
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.function_providers import (
     bind_compiled_row,
@@ -66,6 +68,7 @@ lazy from rebrew.source.c_rename import (
     ROLE_MACRO_NAME,
     ROLE_TAG,
     ROLE_TYPENAME,
+    Occurrence,
     ParsedSource,
     TypeIndex,
     c_name_from_symbol,
@@ -246,6 +249,7 @@ class RenamePlan:
     preserved_references: set[Path] = field(default_factory=set)
     pending_owners: dict[Path, Selection] = field(default_factory=dict)
     input_hashes: dict[str, str] = field(default_factory=dict)
+    conditional_function: bool = False
 
     @property
     def input_digest(self) -> str:
@@ -1193,6 +1197,117 @@ def plan_rebound_references(
     return plan
 
 
+def _target_inactive_spans(
+    project: _Project, path: Path, targets: dict[str, ProjectConfig]
+) -> dict[str, list[tuple[int, int]]]:
+    from rebrew.metadata.functions import find_library_override
+
+    override = find_library_override(path.parent, _root(project.cfg))
+    common_flags = [override.cflags] if override and override.cflags else []
+    flags = {module: list(common_flags) for module in targets}
+    for binding in project.annotations(path):
+        module = preset_module_key(binding.module)
+        if module in flags and binding.cflags:
+            flags[module].append(binding.cflags)
+    raw = project.parsed(path).data
+    return {
+        module: inactive_spans(raw, *compile_condition(target, flags[module]))
+        for module, target in targets.items()
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class _ConditionalFunctionScope:
+    """The targets that can compile one of several same-file definitions."""
+
+    targets: dict[str, ProjectConfig]
+    owners: frozenset[str]
+
+    def references(
+        self, project: _Project, path: Path, refs: list[Occurrence], definition_file: Path
+    ) -> list[Occurrence]:
+        # An unbound alternative may still compile. Definition ownership and
+        # headers therefore need all target projections, even with sparse rows.
+        modules = project.modules(path) if path != definition_file else None
+        if modules is not None and not modules <= self.targets.keys():
+            raise RenameError(
+                "cannot determine targets for conditional function references", files=[path]
+            )
+        targets = {
+            module: target
+            for module, target in self.targets.items()
+            if modules is None or module in modules
+        }
+        spans = _target_inactive_spans(project, path, targets)
+        selected = []
+        for ref in refs:
+            active = {
+                module
+                for module, inactive in spans.items()
+                if not any(start <= ref.start < end for start, end in inactive)
+            }
+            if active & self.owners:
+                if active - self.owners:
+                    raise RenameError(
+                        "ambiguous reference to conditional function definitions; "
+                        f"cannot select an owner for line {ref.line}",
+                        files=[path],
+                    )
+                selected.append(ref)
+        return selected
+
+
+def _conditional_function_scope(
+    project: _Project, path: Path, selected: Selection, definition_lines: list[int]
+) -> _ConditionalFunctionScope:
+    from rebrew.config import load_config, target_module
+    from rebrew.config.address_comments import address_comments_for_file
+    from rebrew.metadata.anchors import parse_address_anchors
+
+    cfg = project.cfg
+    root = _root(cfg)
+    names = getattr(cfg, "all_targets", [])
+    configs = (
+        [load_config(root, target=name) for name in names] if root is not None and names else [cfg]
+    )
+    targets = {preset_module_key(target_module(target)): target for target in configs}
+    starts = [0]
+    for line in project.parsed(path).data.split(b"\n")[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    spans = _target_inactive_spans(project, path, targets)
+    visible = {
+        module: [
+            line
+            for line in definition_lines
+            if not any(start <= starts[line - 1] < end for start, end in inactive)
+        ]
+        for module, inactive in spans.items()
+    }
+    chosen = visible.get(preset_module_key(selected.module), [])
+    if (
+        len(targets) != len(configs)
+        or len(chosen) != 1
+        or any(len(lines) > 1 for lines in visible.values())
+    ):
+        raise RenameError(
+            "cannot distinguish conditional function definitions by target", files=[path]
+        )
+    anchors = parse_address_anchors(
+        project.parsed(path).text, syntax=address_comments_for_file(path)
+    )
+    if any(
+        anchor.definition_line in definition_lines
+        and visible.get(preset_module_key(anchor.module), []) != [anchor.definition_line]
+        for anchor in anchors
+    ):
+        raise RenameError(
+            "conditional function address anchors disagree with target definitions", files=[path]
+        )
+    return _ConditionalFunctionScope(
+        targets, frozenset(module for module, lines in visible.items() if lines == chosen)
+    )
+
+
 def plan_symbol_rename(
     cfg: ProjectConfig,
     old_name: str,
@@ -1362,6 +1477,44 @@ def plan_symbol_rename(
             plan.pending_owners,
         )
 
+    conditional = None
+    if (
+        store == KIND_FUNCTION
+        and selected is not None
+        and definition_file in chosen
+        and not all_modules
+    ):
+        assert definition_file is not None
+        definition_lines = [
+            entry.line
+            for entry in defs[definition_file]
+            if entry.kind == "function" and not entry.definitely_inactive
+        ]
+        if len(definition_lines) > 1:
+            if external - chosen or new_filename:
+                raise RenameError(
+                    "conditional function rename requires one defining file and preserves its path",
+                    files=[definition_file],
+                )
+            from rebrew.metadata.source_provenance import load_source_provenance
+
+            plan.conditional_function = True
+            context_inputs = (
+                context_inputs or _rename_context_inputs(cfg)
+            ) | _conditional_library_inputs(cfg)
+            if any(
+                evidence.file == project.stored_file(definition_file)
+                and evidence.symbol == old_name
+                for evidence in load_source_provenance(project.metadata_dir)
+            ):
+                raise RenameError(
+                    "conditional function rename requires separately reviewed assembly provenance",
+                    files=[definition_file],
+                )
+            conditional = _conditional_function_scope(
+                project, definition_file, selected, definition_lines
+            )
+
     for path in sorted(rename_set, key=str):
         parsed = project.parsed(path)
         if store == KIND_FUNCTION:
@@ -1377,6 +1530,9 @@ def plan_symbol_rename(
                     for occurrence in occurrences(parsed, old_name)
                     if occurrence.role == ROLE_COMMENT
                 )
+            if conditional is not None:
+                assert definition_file is not None
+                refs = conditional.references(project, path, refs, definition_file)
             spans = [(o.start, o.end, o.line, o.column, o.role) for o in refs]
         else:
             roles = ORDINARY_ROLES | ({ROLE_COMMENT} if comments else set())
@@ -1389,7 +1545,15 @@ def plan_symbol_rename(
         if change is not None:
             plan.files.append(change)
 
-    _plan_symbol_rows(project, plan, chosen, rename_set, selected, store)
+    _plan_symbol_rows(
+        project,
+        plan,
+        chosen,
+        rename_set,
+        selected,
+        store,
+        owner_modules=conditional.owners if conditional is not None else None,
+    )
     _check_acknowledged(plan, selected, all_modules=all_modules, require_ack=require_ack)
     if extra_data_rows and store != KIND_DATA:
         raise ValueError("additional data identities require a data rename")
@@ -1470,7 +1634,7 @@ def plan_symbol_rename(
                 text, enc, _data = project.texts[path]
                 landed.files.append(FileChange(path, text, text, enc, []))
             return landed
-    if collisions and allow_counterpart_name:
+    if collisions and allow_counterpart_name and conditional is None:
         # One file carries each target's body behind its define, and shared
         # headers declare the name for every caller; --shared-definition
         # acknowledges that. Only a row of the selected definition's module can
@@ -1500,7 +1664,12 @@ def plan_symbol_rename(
             files=[],
         )
 
-    if rename_file and store == KIND_FUNCTION and definition_file is not None:
+    if (
+        rename_file
+        and store == KIND_FUNCTION
+        and definition_file is not None
+        and conditional is None
+    ):
         _plan_file_move(project, plan, definition_file, old_name, new_name, new_filename)
     symbols: dict[str, dict[str, str]] = {}
     for row_change in plan.rows:
@@ -1591,7 +1760,7 @@ def plan_symbol_rename(
                     f"data row {module}.0x{va:08x} backing source does not define data {old_name}",
                     files=[backing_changes[0].path],
                 )
-    if reference_owners or preserved_references or pending_owners or guarded:
+    if reference_owners or preserved_references or pending_owners or guarded or conditional:
         if reference_owners:
             plan.notes.append(
                 "Explicit reference ownership is a reviewed source claim, not native call proof; reverify every affected target."
@@ -1734,6 +1903,18 @@ def _validate_pending_owner(
         raise RenameError("pending owner must be unique in the target inventory", files=[path])
 
 
+def _conditional_library_inputs(cfg: ProjectConfig) -> dict[str, str]:
+    """Pin nested compiler overrides used by conditional projections."""
+    from rebrew.metadata.storage import project_metadata_stores
+
+    directory = Path(getattr(cfg, "metadata_dir", None) or cfg.reversed_dir)
+    return {
+        str(resolved_path(store.path)): input_digest(store.path)
+        for store in project_metadata_stores(directory, recursive=True)
+        if store.path.name == "rebrew-libraries.toml"
+    }
+
+
 def _rename_context_inputs(
     cfg: ProjectConfig, *, include_inventories: bool = False
 ) -> dict[str, str]:
@@ -1780,6 +1961,8 @@ def check_rename_inputs(cfg: ProjectConfig, plan: RenamePlan) -> None:
         current = _rename_source_inputs(project, plan) | _rename_context_inputs(
             cfg, include_inventories=bool(plan.pending_owners)
         )
+        if plan.conditional_function:
+            current.update(_conditional_library_inputs(cfg))
         # FileChange.old_text belongs to the old plan; compare those paths to disk too.
         current.update({str(resolved_path(c.path)): sha256_file(c.path) for c in plan.files})
     except (OSError, ValueError, RenameError) as exc:
@@ -1795,6 +1978,8 @@ def _plan_symbol_rows(
     rename_set: set[Path],
     selected: Selection | None,
     store: str,
+    *,
+    owner_modules: frozenset[str] | None = None,
 ) -> None:
     """Function and data rows bound to the renamed symbol, plus left-alone notes."""
 
@@ -1804,7 +1989,9 @@ def _plan_symbol_rows(
     for path in sorted(chosen, key=str):
         sole_old_def: bool | None = None
         for entry in project.annotations(path):
-            if entry.kind not in FUNCTION_KINDS:
+            if entry.kind not in FUNCTION_KINDS or (
+                owner_modules is not None and preset_module_key(entry.module) not in owner_modules
+            ):
                 continue
             if entry.name != old and c_name_from_symbol(entry.symbol or "") != old:
                 # A metadata rename can precede the C edit. The sole definition
@@ -1858,7 +2045,11 @@ def _plan_symbol_rows(
             module,
             va,
         )
-        if is_selected or (row_path is not None and row_path in written):
+        if is_selected or (
+            row_path is not None
+            and row_path in written
+            and (owner_modules is None or preset_module_key(module) in owner_modules)
+        ):
             plan.rows.append(RowChange("data", module, va, *_data_row_names(row, old, new)))
         else:
             plan.notes.append(
@@ -2352,6 +2543,12 @@ def _apply_coordinated_rename(cfg: ProjectConfig, plan: RenamePlan, metadata_dir
             config_path
         ) != expected.get("path-identity:" + str(config_path.absolute())):
             raise ValueError("rename project config changed during publication")
+        if plan.conditional_function and _conditional_library_inputs(cfg) != {
+            path: digest
+            for path, digest in plan.input_hashes.items()
+            if Path(path).name == "rebrew-libraries.toml"
+        }:
+            raise ValueError("rename compiler overrides changed during publication")
         for path in watched:
             if input_digest(path) != plan.input_hashes[str(path)] or path_identity_digest(
                 path
