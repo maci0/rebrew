@@ -26,6 +26,7 @@
 - **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
 - **Fix:** On a terminal every finding of `doctor` and `lint` starts in lower case. Some started with a capital letter. `--json` and piped text keep their wording.
 - **Fix:** Every `fix:` of `doctor` is a sentence that starts with what to do. For a profile that does not fit the binary it began with the problem ("configured profile 'msvc-6.0' does not align with detected family 'mingw' …") and now reads "Set the compiler profile to mingw-16.2.0. …". `explanation` in `toolchain detect --json` has the same text.
+- **Fix:** `skills show` prints no blank lines for an HTML anchor in the guide.
 - **Fix:** `todo` prints no empty "What to do" column when every row shares the reason below the list.
 - **Fix:** `toolchain smoke` colors the verdict (`FAIL`, `MISMATCH`) and lines the verdicts up. It colored the name of the toolchain, also for a skipped one, and square brackets in a compiler's message were lost.
 - **Fix:** On a terminal `test` wraps the bytes of a long function under their column, and the two sizes line up. The bytes started at the left edge of the next line.
@@ -54,7 +55,7 @@
 - **Changed:** The image base in `doctor` and `binary analyze` and the addresses in `source units` have eight digits, as in every table.
 - **Fix:** `binary resource extract` on a file without a `.rsrc` section prints an `error:` line. The exit code was already 2.
 - **Changed:** `source register` says what it registered ("Registered 3 functions and 1 global"). `source rehome` lists only the rows it changes, with eight-digit addresses, and says so when there are none.
-- **Fix:** `recommend` prints stale addresses in hexadecimal and "1 function with default names", and its details do not repeat the kind.
+- **Fix:** `recommend` prints stale addresses in hexadecimal and "1 function with default names", and its details do not repeat the kind. It lists the files of a merge with commas. Each had a line of its own.
 - **Fix:** `source check-symbol-rewrites` with an unknown base names the revision and the option to pass. It added git's own sentence.
 
 ## [6.191.0] - 2026-12-27

@@ -484,8 +484,8 @@ class TestRound4Lanes:
 
         [named] = recommend_default_names([(0x1000, "FUN_00001000")])
         assert _detail_text(named) == "1 function with default names"
-        named.files = ["a.c"]
-        assert _detail_text(named) == "a.c\n[dim]1 function with default names[/dim]"
+        named.files = ["a.c", "b.c"]
+        assert _detail_text(named) == "a.c, b.c\n[dim]1 function with default names[/dim]"
 
     def test_stale_markers_empty_is_silent(self) -> None:
         assert recommend_stale_addresses([]) == []

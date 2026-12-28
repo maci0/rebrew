@@ -1476,7 +1476,7 @@ def main(
 
 def _detail_text(rec: Recommendation) -> str:
     """The files, the functions of a merge or a move, and the evidence of *rec*."""
-    lines = [untrusted_ident(f) for f in rec.files]
+    lines = [", ".join(untrusted_ident(f) for f in rec.files)] if rec.files else []
     if rec.kind in ("merge", "move"):
         lines.append(", ".join(f"0x{va:08x}" for va in rec.functions))
     if rec.evidence:

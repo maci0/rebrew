@@ -186,6 +186,7 @@ class TestCLISkillsShow:
         assert result.output.startswith("rebrew-workflow\n")
         assert "license:" not in result.output
         assert not re.search(r" $|[┏━┃]", result.output, re.MULTILINE)
+        assert "\n\n\n" not in result.output
 
     def test_show_unknown_skill_fails(self) -> None:
         result = runner.invoke(skills_app, ["show", "no-such-skill-xyz"])
