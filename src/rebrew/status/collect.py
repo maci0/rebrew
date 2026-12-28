@@ -1882,7 +1882,8 @@ def collect_status(
         if has_library_vas and va in library_vas:
             library_identified += 1
             span_va, size = _span(va, info)
-            if size == 0:
+            # An import stub of an ELF file is in .plt and owns no byte of .text.
+            if size == 0 and text_lo <= va < text_hi:
                 derived_starts.add(span_va)
             if trusted is None:
                 matched_bytes += size

@@ -472,6 +472,27 @@ class TestCollectStatus:
         assert report.matched_bytes == 0x21
         assert report.unattributed_bytes == 0
 
+    @pytest.mark.parametrize("va", [0x400FF0, 0x402000])
+    def test_an_import_stub_outside_text_owns_no_text_bytes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, va: int
+    ) -> None:
+        """The stubs of an ELF file are in .plt, before .text. Without a function list
+        the last of them took all of .text, and the project read as 100% covered."""
+        from bin_util import make_pe
+
+        import rebrew.naming
+
+        cfg = _make_cfg(tmp_path)
+        cfg.target_binary.write_bytes(make_pe(b"\x55" * 0x30))
+        existing = {va: {"filename": "library_c.h", "module": "TEST", "kind": "LIBRARY"}}
+        monkeypatch.setattr(
+            rebrew.naming, "load_data", lambda cfg, **kw: ([], existing, {va: "library_c.h"})
+        )
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        assert report.library_identified == 1
+        assert report.library_derived_bytes == 0
+        assert report.matched_bytes == 0
+
     def test_sourced_library_excluded_from_function_counts(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
         cfg.reversed_dir.mkdir()
