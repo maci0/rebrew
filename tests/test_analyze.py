@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -590,41 +590,52 @@ class TestLibrarySection:
             assert shown in re.sub(r" +", " ", _render_markdown(dossier, None))
 
 
-class TestImportedFunctionsOfALibrary:
-    """An ELF library has one import record of its own, which is no function."""
+class TestImportsOfAnElfFile:
+    """An ELF library has one import record of its own, which is no import."""
 
-    _IMPORTS: ClassVar[dict[str, Any]] = {
-        "count": 4,
-        "dlls": [{"dll": "libc.so.6", "count": 3}, {"dll": "", "count": 1}],
-        "iat_stubs": 2,
-        "entries": [
-            {"dll": "libc.so.6", "name": "", "iat_va": "0x00000000"},
-            {"dll": "libc.so.6", "name": "puts", "iat_va": "0x00404000"},
-            {"dll": "libc.so.6", "name": "exit", "iat_va": "0x00404008"},
-            {"dll": "", "name": "plain_sym", "iat_va": "0x00404010"},
-        ],
-    }
+    @pytest.fixture
+    def imports(self, tmp_path: Path) -> dict[str, Any]:
+        from bin_util import make_elf
 
-    def test_only_named_records_count(self) -> None:
-        from rebrew.binary.analyze import _functions_by_library
+        from rebrew.binary.analyze import _collect_imports
 
-        assert _functions_by_library(self._IMPORTS) == [("libc.so.6", 2), ("", 1)]
+        path = tmp_path / "game.elf"
+        path.write_bytes(
+            make_elf(
+                b"\x55\x8b\xec\x5d\xc3\x90" * 8,
+                image_base=0x8048000,
+                text_va=0x8049000,
+                needed_libraries=("libc.so.6", "libm.so.6"),
+                imported_symbols=(
+                    ("printf", "libc.so.6", "GLIBC_2.0"),
+                    ("puts", "libc.so.6", "GLIBC_2.0"),
+                    ("plain_sym", "", ""),
+                ),
+            )
+        )
+        return _collect_imports(path)
 
-    def test_modules_without_records_keep_their_counts(self) -> None:
-        from rebrew.binary.analyze import _functions_by_library
+    def test_only_named_records_count(self, imports: dict[str, Any]) -> None:
+        assert imports["count"] == 3
+        assert [e["name"] for e in imports["entries"]] == ["printf", "puts", "plain_sym"]
 
-        ne = {"count": 5, "dlls": [{"dll": "GDI", "count": 5}], "iat_stubs": 0, "entries": []}
-        assert _functions_by_library(ne) == [("GDI", 5)]
+    def test_a_library_without_a_function_stays_listed(self, imports: dict[str, Any]) -> None:
+        assert imports["dlls"] == [
+            {"dll": "libc.so.6", "count": 2},
+            {"dll": "", "count": 1},
+            {"dll": "libm.so.6", "count": 0},
+        ]
 
-    def test_the_markdown_report_counts_functions(self) -> None:
+    def test_the_markdown_report_counts_functions(self, imports: dict[str, Any]) -> None:
         from rebrew.binary.analyze import _render_markdown
 
-        dossier = TestMarkdownReport._dossier(imports=self._IMPORTS)
+        dossier = TestMarkdownReport._dossier(imports=imports)
         dossier["meta"]["format"] = "elf"
         shown = re.sub(r" +", " ", _render_markdown(dossier, None))
-        assert "3 functions and 2 import stubs." in shown
+        assert "3 functions" in shown
         assert "| `libc.so.6` | 2 |" in shown
         assert "| not recorded | 1 |" in shown
+        assert "| `libm.so.6` | 0 |" in shown
 
 
 class TestMarkdownReport:

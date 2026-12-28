@@ -1,6 +1,7 @@
 ## [Unreleased]
 
-- **Fix:** `binary imports list` counts the functions and the libraries of an ELF file apart ("8 imported APIs, 1 library"), and a library has no address. It counted each library as an API at 0x00000000. `binary analyze` counts functions only, in its report too; the JSON keeps its records.
+- **Changed:** `imports` in the JSON of `binary analyze` has no record without a name for each library that an ELF file needs. `count`, `dlls[].count` and `entries` hold the imported functions and variables: 48 for `/usr/bin/file`, 50 before. A library without one stays in `dlls` with the count 0. `binary imports list --json` keeps the records of the libraries.
+- **Fix:** `binary imports list` counts the functions and the libraries of an ELF file apart ("8 imported APIs, 1 library"), and a library has no address. It counted each library as an API at 0x00000000. `binary analyze` counts functions only, in its report too.
 - **Changed:** `init --guess-compiler` and `intake` select the GCC or Clang profile with the major version that an x86-64 ELF file names, `gcc-12.3.0` for GCC 12.2.0. They selected `gcc-14.2.0` or `clang-18.1.8` for every version, and still do when no profile has the same major version. `profile` in the JSON of `intake` and in the result of the operation `identify_compiler` changes with it.
 - **Fix:** `init --guess-compiler` says to copy the binary to the path it names. It always named original/.
 - **Fix:** `init` without its questions names the command that builds the compiler image when the image is missing.

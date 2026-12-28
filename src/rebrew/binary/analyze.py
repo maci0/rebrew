@@ -185,12 +185,13 @@ def _collect_imports(binary: Path, info: Any | None = None) -> dict[str, Any]:
     imports = read_imports(binary)
     if imports is None:
         raise ValueError("the import table could not be read")
-    dlls = Counter[str]()
-    for rec in imports:
-        dlls[str(rec.get("dll", ""))] += 1
+    # An ELF library has a record of its own without a name, which is no import.
+    named = [rec for rec in imports if rec.get("name")]
+    dlls = Counter({str(rec.get("dll", "")): 0 for rec in imports})
+    dlls.update(str(rec.get("dll", "")) for rec in named)
     stubs = find_import_stubs(binary)
     return {
-        "count": len(imports),
+        "count": len(named),
         "dlls": [{"dll": d, "count": c} for d, c in dlls.most_common()],
         "iat_stubs": len(stubs),
         "entries": [
@@ -202,19 +203,9 @@ def _collect_imports(binary: Path, info: Any | None = None) -> dict[str, Any]:
                 # that one broken backend never aborts the others.
                 "iat_va": f"0x{(try_parse_int(rec.get('iat_va', 0)) or 0):08x}",
             }
-            for rec in imports
+            for rec in named
         ],
     }
-
-
-def _functions_by_library(imports: dict[str, Any]) -> list[tuple[str, int]]:
-    """Each library of the imports section with its imported functions.
-
-    ``dlls`` counts records, and an ELF library has one for itself, without a name.
-    """
-    entries = imports.get("entries", [])
-    named = Counter(str(e["dll"]) for e in entries if e["name"])
-    return [(d["dll"], named[d["dll"]] if entries else d["count"]) for d in imports["dlls"]]
 
 
 def _collect_references(refs: list[Any]) -> dict[str, Any]:
@@ -938,9 +929,8 @@ def _render_markdown(
             ]
         else:
             stubs = imports.get("iat_stubs", 0)
-            libraries = _functions_by_library(imports)
             out.append(
-                counted(sum(count for _, count in libraries), "function")
+                counted(imports["count"], "function")
                 + (f" and {counted(stubs, 'import stub')}" if stubs else "")
                 + "."
             )
@@ -949,10 +939,7 @@ def _render_markdown(
                     "",
                     *_md_table(
                         (library, ">Functions"),
-                        [
-                            (_md_code(name) or "not recorded", f"{count:,}")
-                            for name, count in libraries
-                        ],
+                        [(_md_code(d["dll"]) or "not recorded", f"{d['count']:,}") for d in dlls],
                     ),
                 ]
 
@@ -1247,14 +1234,15 @@ def main(
 
     imports = dossier["imports"]
     if imports:
-        libraries = _functions_by_library(imports)
         console.print(
-            f"[bold]Imports:[/bold] {sum(count for _, count in libraries):,} "
-            f"from {counted(sum(1 for name, _ in libraries if name), 'library')}"
+            f"[bold]Imports:[/bold] {imports['count']:,} "
+            f"from {counted(sum(1 for d in imports['dlls'] if d['dll']), 'library')}"
             + (f", {counted(imports['iat_stubs'], 'import stub')}" if imports["iat_stubs"] else "")
         )
-        for name, count in libraries:
-            console.print(f"  {untrusted_ident(name) or 'library not recorded'} ({count:,})")
+        for d in imports["dlls"]:
+            console.print(
+                f"  {untrusted_ident(d['dll']) or 'library not recorded'} ({d['count']:,})"
+            )
 
     refs = dossier["references"]
     if refs and refs["total"]:
