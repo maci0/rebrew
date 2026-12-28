@@ -81,6 +81,18 @@ class TestFlirtCli:
         assert result.exit_code != 0
         assert "No signatures loaded" in result.output
 
+    def test_a_directory_without_signature_files_is_one_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch(tmp_path, monkeypatch)
+        empty = tmp_path / "sigs"
+        empty.mkdir()
+        result = CliRunner().invoke(app, [str(empty)], env={"COLUMNS": "400"})
+        assert result.exit_code == 2
+        assert "error: no signature file for this binary in " in result.output
+        assert "hint: Set REBREW_FLIRT_SIGS_DIR" in result.output
+        assert "No signatures loaded" not in result.output
+
     def test_no_text_section_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(
             tmp_path,

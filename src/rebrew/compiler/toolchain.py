@@ -1434,7 +1434,7 @@ def kill_container(name: str, timeout: int = 30, *, runtime: str | None = None) 
         return
     if r.returncode == 0:
         return
-    detail = (r.stderr or r.stdout or "").strip() or f"exit {r.returncode}"
+    detail = (r.stderr or r.stdout or "").strip() or f"exit code {r.returncode}"
     if _ALREADY_GONE_RE.search(detail):
         log.debug("container %s was already gone: %s", name, detail)
         return
@@ -2593,8 +2593,8 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
             target = admitted
         elif not image_present(spec.image, **runtime_options):
             raise ToolchainError(
-                f"toolchain {spec.name!r}: docker image {spec.image} not built. "
-                f"run 'rebrew toolchain build {spec.name}'",
+                f"toolchain {spec.name!r}: docker image {spec.image} is not built. "
+                f"Run 'rebrew toolchain build {spec.name}'",
                 kind="missing",
                 name=spec.name,
             )

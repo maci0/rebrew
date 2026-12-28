@@ -86,7 +86,7 @@ class TestLibraryMetadata:
         with caplog.at_level("WARNING", logger="rebrew.metadata.functions"):
             ovr = find_library_override(fn, proj)
         assert ovr is not None and ovr.toolchain == "msvc-6.0"
-        assert "unrecognized keys: ['toolchn']" in caplog.text
+        assert "unrecognized keys: toolchn" in caplog.text
 
     def test_unknown_toolchain_and_preset_warn(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

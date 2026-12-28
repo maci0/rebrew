@@ -9,6 +9,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from cli_json import cli_payload
 from rich.console import Console
 from rich.style import Style
 
@@ -219,6 +220,72 @@ class TestSmoke:
             "  msvc-7.0          FAIL (compile exited 1: [cl] no input)",
             "  gcc-2.95          skip (withdrawn: license)",
         ]
+
+    @pytest.mark.parametrize(
+        ("code", "stderr", "said"),
+        [
+            (
+                125,
+                "docker: Error response from daemon: No such image: rebrew/msvc:6.0\n\nRun help",
+                "is not built; run 'rebrew toolchain build msvc-6.0'",
+            ),
+            (1, "a " * 90 + "\n\nlast words", "compile exited 1: …a a "),
+        ],
+    )
+    def test_a_failure_is_one_line(
+        self, monkeypatch: pytest.MonkeyPatch, code: int, stderr: str, said: str
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        monkeypatch.setattr(
+            "rebrew.toolchain_cli.smoke.run_smoke_container",
+            lambda *_a, **_k: SimpleNamespace(returncode=code, stdout="", stderr=stderr),
+        )
+        result = CliRunner().invoke(app, ["toolchain", "smoke", "msvc-6.0", "--json"])
+        assert result.exit_code == 2
+        text = cli_payload(result)["results"]["msvc-6.0"]
+        assert said in text
+        assert "\n" not in text and "  " not in text
+
+
+@pytest.mark.parametrize(
+    ("area", "part", "lines"),
+    [
+        ("file", {"first_diff": 872}, ["first difference at offset 0x368"]),
+        (
+            "sections",
+            {
+                "diffs": [
+                    {"section": ".strtab", "expected": 1731, "actual": 732},
+                    {"section": ".rsrc", "expected": 16, "actual": None},
+                ]
+            },
+            [".strtab is 732 B, the reference 1,731 B", ".rsrc is absent, the reference 16 B"],
+        ),
+        (
+            "exports",
+            {"missing": [f"f{i:02}" for i in range(12)], "added": ["g"]},
+            [
+                "12 missing: f00, f01, f02, f03, f04, f05, f06, f07, f08, f09, and 2 more",
+                "1 extra: g",
+            ],
+        ),
+        ("rsrc", {"first_diff": None}, ["only one of the two images has resources"]),
+        (
+            "headers",
+            {"expected": {"image_base": 0x400000}, "actual": {"image_base": 0x10000000}},
+            ["image base 0x10000000, the reference 0x00400000"],
+        ),
+    ],
+)
+def test_whole_binary_drift_is_in_sentences(
+    area: str, part: dict[str, Any], lines: list[str]
+) -> None:
+    from rebrew.verify.cli import _drift
+
+    assert list(_drift(area, part)) == lines
 
 
 class TestLintAndDoctor:

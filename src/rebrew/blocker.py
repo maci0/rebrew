@@ -190,7 +190,7 @@ def blocker_set(
             payload["written"] = False
             json_print(payload)
         else:
-            extra = f" + delta {delta_int}" if delta_int is not None else ""
+            extra = f" ({delta_int:,} B delta)" if delta_int is not None else ""
             console.print(
                 f"Dry run: would set BLOCKER for {module} 0x{va_int:08x}: {blocker}{extra}"
             )
@@ -209,7 +209,7 @@ def blocker_set(
     else:
         msg = f"Set BLOCKER for {module} 0x{va_int:08x}"
         if delta_int is not None:
-            msg += f" (delta {delta_int})"
+            msg += f" ({delta_int:,} B delta)"
         console.print(f"{msg}")
 
 
@@ -311,7 +311,8 @@ def blocker_show(
     else:
         console.print(f"[dim]No BLOCKER for {module} 0x{va_int:08x}[/dim]")
     if updated_by or updated_at:
-        stamp = " ".join(part for part in (when(updated_at), updated_by) if part)
+        writer = f"by {updated_by}" if updated_by else ""
+        stamp = " ".join(part for part in (when(updated_at), writer) if part)
         console.print(f"  [dim]Last write: {stamp}[/dim]")
 
 

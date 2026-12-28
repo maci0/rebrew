@@ -368,4 +368,5 @@ __all__ = [
     "published_section_index",
     "read_binary_capped",
     "section_at_va",
+    "section_by_name",
 ]

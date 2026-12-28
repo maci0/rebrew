@@ -743,6 +743,17 @@ class TestCLIAddRemoveTarget:
         doc, _ = load_toml(tmp_path)
         assert "client.exe" in doc["targets"]
 
+    def test_a_missing_binary_is_not_auto_detected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(
+            cfg_app, ["target", "add", "ghost", "--binary", "original/ghost.exe", "--force"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Format: pe, Arch: x86_32\n" in result.output
+
     def test_add_target_json_idempotent(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

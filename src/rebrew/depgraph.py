@@ -41,7 +41,13 @@ lazy from rebrew.fact_cache import command_facts
 lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
-lazy from rebrew.utils import atomic_write_text, fold_ident, read_source_text, try_parse_int
+lazy from rebrew.utils import (
+    atomic_write_text,
+    counted,
+    fold_ident,
+    read_source_text,
+    try_parse_int,
+)
 lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
@@ -1250,7 +1256,7 @@ def render_summary(
         top_blockers = sorted(callee_counts.items(), key=lambda x: -x[1])[:10]
         lines.append("\nTop unreversed blockers (called by most):")
         for name, count in top_blockers:
-            lines.append(f"  - {name}: called by {count} functions")
+            lines.append(f"  - {name}: called by {counted(count, 'function')}")
 
     return "\n".join(lines)
 

@@ -448,12 +448,14 @@ def _execute_data(
         if dry_run:
             console.print(
                 f"Dry run: would write {untrusted_ident(result['path'])} "
-                f"with {result['globals']} globals"
+                f"with {counted(result['globals'], 'global')}"
             )
         elif not result["written"]:
-            console.print(f"[dim]{out_name} unchanged[/dim] ({result['globals']} globals)")
+            console.print(
+                f"[dim]{out_name} unchanged[/dim] ({counted(result['globals'], 'global')})"
+            )
         else:
-            console.print(f"Wrote {out_name} with {result['globals']} globals")
+            console.print(f"Wrote {out_name} with {counted(result['globals'], 'global')}")
             for sec, count in result["sections"].items():
                 console.print(f"  {untrusted_ident(sec)}: {count}")
         return

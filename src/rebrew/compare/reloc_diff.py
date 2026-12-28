@@ -48,7 +48,7 @@ lazy from rebrew.data.scan import SectionClassifier
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.relocations import PE_RELOCATION_WIDTHS
-lazy from rebrew.utils import try_parse_int, va_hex
+lazy from rebrew.utils import TerminalTable, counted, try_parse_int, va_hex
 
 _DEFAULT_LIMIT = 50
 
@@ -290,18 +290,36 @@ def _load_pe(path: Path, *, json_mode: bool) -> tuple[BinaryInfo, dict[int, str]
 def _print_sites(title: str, rows: list[dict[str, Any]], limit: int) -> None:
     if not rows:
         return
-    counts = ", ".join(f"{name} {n}" for name, n in by_section(rows).items())
-    console.print(f"[bold]{title}[/bold] {len(rows)} ({counts})")
-    for r in rows[:limit]:
-        target = r["target"] or "-"
+    counts = ", ".join(f"{n:,} in {name}" for name, n in by_section(rows).items())
+    console.print(f"\n[bold]{title}[/bold]: {escape(counts)}")
+    if limit > 0:
         console.print(
-            f"  {r['site']} {escape(r['symbol'] or '?'):40} {r['type']:8} -> {target} "
-            f"{r['target_section'] or '?':7} {escape(r['target_symbol'] or '?')}"
-            + (f"  [{escape(r['target_data'])}]" if r["target_data"] else ""),
-            highlight=False,
+            _table(
+                [
+                    ("Site", "site"),
+                    ("Symbol", "symbol"),
+                    ("Type", "type"),
+                    ("Target", "target"),
+                    ("Section", "target_section"),
+                    ("Target symbol", "target_symbol"),
+                    ("Target data", "target_data"),
+                ],
+                rows[:limit],
+            )
         )
     if len(rows) > limit:
-        console.print(f"  ... {len(rows) - limit} more (increase --limit or use --json for all)")
+        console.print(f"{len(rows) - limit:,} more; --limit shows more, --json shows all")
+
+
+def _table(columns: list[tuple[str, str]], rows: list[dict[str, Any]]) -> TerminalTable:
+    """*rows* under the headers of *columns*, without a column that is empty in every row."""
+    columns = [(header, key) for header, key in columns if any(row[key] for row in rows)]
+    table = TerminalTable()
+    for header, _key in columns:
+        table.add_column(header, justify="right" if header in ("Shift", "Sites") else "left")
+    for row in rows:
+        table.add_row(*(escape(str(row[key] or "-")) for _header, key in columns))
+    return table
 
 
 @app.callback(invoke_without_command=True)
@@ -395,22 +413,33 @@ def main(
         json_print(payload)
     else:
         console.print(
-            f"Reference {len(ref_sites)} sites, built {len(built_sites)}, "
-            f"common {payload['common_sites']}, missing {len(missing)}, extra {len(extra)}"
+            f"{counted(len(ref_sites), 'relocation site')} in the reference, {len(built_sites):,} built: "
+            f"{payload['common_sites']:,} in both, {len(missing):,} missing, {len(extra):,} extra"
         )
         if payload["link_map"] is None:
-            console.print("No link map beside the build, so the symbol columns show ?")
+            console.print("No link map beside the build, so the symbols have no names")
         _print_sites("missing", missing, limit)
         _print_sites("extra", extra, limit)
         if pair_range is not None:
-            console.print(f"{len(payload['pairs'])} pairs of reference and built targets")
-        for p in payload.get("pairs", []):
-            delta = "-" if p["delta"] is None else f"{p['delta']:+#x}"
-            console.print(
-                f"  ref {p['reference']} built {p['built'] or '-'} delta {delta} x{p['sites']}  "
-                f"{escape(p['reference_data'] or '?')} -> {escape(p['built_symbol'] or '?')}",
-                highlight=False,
-            )
+            pairs_found = payload["pairs"]
+            console.print(f"\n{counted(len(pairs_found), 'pair')} of reference and built targets")
+            if pairs_found:
+                console.print(
+                    _table(
+                        [
+                            ("Reference", "reference"),
+                            ("Built", "built"),
+                            ("Shift", "shift"),
+                            ("Sites", "sites"),
+                            ("Reference data", "reference_data"),
+                            ("Built symbol", "built_symbol"),
+                        ],
+                        [
+                            p | {"shift": None if p["delta"] is None else f"{p['delta']:+#x}"}
+                            for p in pairs_found
+                        ],
+                    )
+                )
     if missing or extra:
         raise typer.Exit(code=EXIT_MISMATCH)
 

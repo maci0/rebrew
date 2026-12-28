@@ -20,7 +20,7 @@ lazy from rebrew.cli import (
 )
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import cluster_target, cluster_to_dict, safe_confidence
-lazy from rebrew.utils import TerminalTable, try_parse_int
+lazy from rebrew.utils import TerminalTable, counted, try_parse_int
 
 app = typer.Typer(
     help="Cluster target binary functions into inferred translation units.",
@@ -100,7 +100,8 @@ def report_cu_map(
 
     console.print(
         f"\n[bold]Compilation Unit Map[/bold]  "
-        f"({clustered_count} of {total_funcs} functions in {total_clusters} clusters)\n"
+        f"({clustered_count:,} of {counted(total_funcs, 'function')} "
+        f"in {counted(total_clusters, 'cluster')})\n"
     )
     print_truncated_if(truncated, len(paged), total_clusters, offset, limit)
 

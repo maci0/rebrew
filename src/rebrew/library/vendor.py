@@ -19,6 +19,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_bytes,
+    counted,
     file_lock,
     files_equal,
     read_toml_text,
@@ -410,7 +411,7 @@ def main(
     else:
         for row in result:
             console.print(
-                f"{row['name']}: {row['patches']} patches, {row['mode']} ok", markup=False
+                f"{row['name']}: {counted(row['patches'], 'patch')}, {row['mode']} ok", markup=False
             )
 
 

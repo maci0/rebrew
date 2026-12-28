@@ -69,6 +69,12 @@ class TestExtractStrings:
         assert strings[0]["kind"] == "utf16"
         assert strings[0]["size"] == 4
 
+    def test_a_section_the_file_does_not_have_is_named(self, tmp_path: Path) -> None:
+        path = _write_probe(tmp_path, b"\xc3")
+        result = runner.invoke(app, ["--section", ".nope", str(path)], env={"COLUMNS": "400"})
+        assert result.exit_code == 0
+        assert "has no section .nope." in result.output
+
 
 class TestFilter:
     def test_case_insensitive_regex(self, tmp_path: Path) -> None:

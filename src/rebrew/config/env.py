@@ -1388,7 +1388,7 @@ def llm_timeout(raw: str) -> int:
         maximum=MAX_LLM_TIMEOUT,
         minimum=MIN_LLM_TIMEOUT,
         below_minimum=(
-            "REBREW_LLM_TIMEOUT={value!r} is below {minimum}s; "
+            "REBREW_LLM_TIMEOUT={value!r} is below {minimum} s; "
             "one LLM request cannot complete in less"
         ),
     )

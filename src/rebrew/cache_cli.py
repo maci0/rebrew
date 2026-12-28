@@ -104,13 +104,13 @@ def stats(
         figures_decide_nothing = (not store_open) or bool(info.get("figures_decide_nothing"))
         if not store_open:
             console.print(
-                "[yellow]warning:[/yellow] the cache store did not open, so these figures decide "
+                "[yellow]warning:[/yellow] the cache store did not open, so these figures say "
                 "nothing about disk hits. Delete .rebrew/compile_cache/ to start a new store."
             )
         elif figures_decide_nothing:
             console.print(
                 "[yellow]warning:[/yellow] the size or count of the cache was not readable, so "
-                "these figures decide nothing about disk usage. Delete .rebrew/compile_cache/ to "
+                "these figures say nothing about disk usage. Delete .rebrew/compile_cache/ to "
                 "start a new store."
             )
         if json_output:

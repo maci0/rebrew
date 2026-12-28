@@ -146,10 +146,14 @@ def collect_setup_steps(
         return items
 
     if not existing:
-        add(99.0, f"Run todo to survey {len(ghidra_funcs)} functions", "rebrew todo --json")
+        add(
+            99.0,
+            f"Run todo to survey {counted(len(ghidra_funcs), 'function')}",
+            "rebrew todo --json",
+        )
         add(99.0, "Generate first skeleton files to start reversing", "rebrew skeleton --batch 5")
     elif not cache_path_for(cfg, for_read=True).exists():
-        add(90.0, f"Run first verify on {len(existing)} functions", "rebrew verify")
+        add(90.0, f"Run first verify on {counted(len(existing), 'function')}", "rebrew verify")
 
     return items
 

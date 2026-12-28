@@ -1247,9 +1247,9 @@ def apply_commands_via_mcp(
     def _report_op_failure(tool: str, va: object, reason: object) -> None:
         """Print the first failures inline, count the rest for the run summary."""
         if errors <= MCP_ERROR_PRINT_LIMIT:
-            console.print(f"  ERROR at {va} ({tool}): {untrusted_text(reason)}")
+            console.print(f"  {tool} failed at {va}: {untrusted_text(reason)}")
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
-            console.print("  ... suppressing further errors")
+            console.print("  Later failures are counted, not printed.")
         reason_str = str(reason)
         first_line = reason_str.splitlines()[0] if reason_str.strip() else reason_str
         key = f"{tool}: {first_line}"[:MCP_SUMMARY_REASON_CHARS]
@@ -1403,7 +1403,7 @@ def apply_commands_via_mcp(
             if not struct_failures:
                 break
             console.print(
-                f"\n  Retrying {len(struct_failures)} struct definitions (pass {retry + 2})..."
+                f"\n  Sending {counted(len(struct_failures), 'struct definition')} again (pass {retry + 2})..."
             )
             still_failing: list[dict[str, Any]] = []
             for cmd in struct_failures:
@@ -1418,7 +1418,7 @@ def apply_commands_via_mcp(
                         if retry == MCP_STRUCT_RETRY_PASSES - 1:
                             defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                             console.print(
-                                f"  PERMANENT FAIL: {untrusted_text(error_msg)} | {untrusted_ident(defn)}"
+                                f"  Failed in the last pass: {untrusted_text(error_msg)} | {untrusted_ident(defn)}"
                             )
                 except httpx.HTTPError as exc:
                     if _struct_retry_safe(exc):
@@ -1426,11 +1426,11 @@ def apply_commands_via_mcp(
                     if retry == MCP_STRUCT_RETRY_PASSES - 1:
                         defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                         console.print(
-                            f"  PERMANENT FAIL (HTTP): {untrusted_text(exc)} | {untrusted_ident(defn)}"
+                            f"  Failed in the last pass: {untrusted_text(exc)} | {untrusted_ident(defn)}"
                         )
             resolved = len(struct_failures) - len(still_failing)
             if resolved > 0:
-                console.print(f"  Resolved {resolved} definitions on retry pass {retry + 2}")
+                console.print(f"  {counted(resolved, 'definition')} accepted in pass {retry + 2}")
             struct_failures = still_failing
             if struct_failures and not resolved:
                 break

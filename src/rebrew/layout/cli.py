@@ -250,7 +250,7 @@ def predict_cmd(
         _print_findings(shown)
         _print_sections(comparison)
         console.print(
-            f"{counted(len(comparison.findings), 'finding')} in {len(inputs.objects)} objects"
+            f"{counted(len(comparison.findings), 'finding')} in {counted(len(inputs.objects), 'object')}"
         )
     if comparison.findings:
         raise typer.Exit(code=EXIT_MISMATCH)
@@ -260,7 +260,9 @@ def _report_validation(cfg: ProjectConfig, result: dict[str, Any], *, json_outpu
     if json_output:
         json_print({"target": cfg.target_name, **result})
     else:
-        console.print(f"{result['fields']} relocated fields compared, {result['wrong']} wrong")
+        console.print(
+            f"{counted(result['fields'], 'relocated field')} compared, {result['wrong']} wrong"
+        )
         if result["first_wrong"]:
             console.print(f"first wrong field reaches {result['first_wrong']}", markup=False)
     if result["wrong"]:
@@ -577,8 +579,8 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
                 f"{row['target']}: {counted(row['findings'], 'layout finding')}", markup=False
             )
         state = unit["error"] or (
-            f"{len(unit['functions'])} functions and {len(unit['variables'])} variables moved, "
-            f"{unit['equal']} of {unit['compared']} compared functions match"
+            f"{counted(len(unit['functions']), 'function')} and {counted(len(unit['variables']), 'variable')} moved, "
+            f"{unit['equal']} of {counted(unit['compared'], 'compared function')} matched"
         )
         out = "" if unit["applied"] else "; left out"
         console.print(f"{unit['unit']}: {state}{out}", markup=False)
@@ -592,7 +594,7 @@ def _print_outcomes(payload: Mapping[str, Any]) -> None:
         console.print(f"{path} still names a removed file", markup=False)
     count = sum(unit["applied"] for unit in payload["units"])
     state = "written" if payload["written"] else "nothing written"
-    console.print(f"{count} of {len(payload['units'])} units; {state}", markup=False)
+    console.print(f"{count} of {counted(len(payload['units']), 'unit')}; {state}", markup=False)
 
 
 def main_entry() -> None:

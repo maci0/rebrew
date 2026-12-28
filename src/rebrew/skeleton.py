@@ -1342,7 +1342,7 @@ def _run_batch_mode(
                 }
             )
         else:
-            console.print("No uncovered functions found matching criteria.")
+            console.print("No uncovered function matches.")
         return
 
     count = min(batch, len(uncovered))
@@ -1511,8 +1511,8 @@ def _run_batch_mode(
             }
         )
     else:
-        label = "Dry run:" if dry_run else "Created"
-        console.print(f"\n[bold]{label} {len(created)} skeleton files.[/]")
+        files = counted(len(created), "skeleton file")
+        console.print(f"\n[bold]{f'{files}, none written' if dry_run else f'Created {files}'}[/]")
 
 
 def _skeleton_metadata_row(

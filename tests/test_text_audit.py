@@ -9,6 +9,7 @@ a real LIEF-parseable minimal PE from ``bin_util``.
 
 from __future__ import annotations
 
+import re
 import struct
 from pathlib import Path
 
@@ -276,8 +277,7 @@ class TestTextAuditCli:
         assert result.exit_code == 1
         assert ": 1 at the reference address, 1 at another" in result.output
         assert "beta" in result.output
-        assert "exp 0x00001020" in result.output
-        assert "our 0x00001010" in result.output
+        assert re.search(r"beta +0x00001020 +0x00001010 +-0x10", result.output)
 
     def test_missing_function_reported(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

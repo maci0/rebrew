@@ -567,7 +567,9 @@ def main(
             operand = _dispatch_operand(sw["index_reg"], sw["table_va"], sw["entry_width"])
             console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
         if sw["bounds"] is not None:
-            console.print(f"  bounds: index <= 0x{sw['bounds']:x} ({sw['entries']} entries)")
+            console.print(
+                f"  bounds: index <= 0x{sw['bounds']:x} ({counted(sw['entries'], 'entry')})"
+            )
         shown = [
             (index, handler_va, _resolve_name(cfg, handler_va, func_lookup))
             for index, handler_va in sw["cases"][:_MAX_TABLE_ROWS]

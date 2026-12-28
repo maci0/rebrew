@@ -10,12 +10,13 @@ are the ones that may grow.
 from __future__ import annotations
 
 lazy import math
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Mapping
+lazy from typing import Any
 
 lazy from rich.table import Table
 lazy from rich.text import Text
 
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 # Same width as the rebrew status .text bar.
 BAR_WIDTH = 40
@@ -152,4 +153,29 @@ def field_list(fields: Iterable[tuple[str, str | Text | None]]) -> TerminalTable
     for label, value in fields:
         if value:
             table.add_row(label, value)
+    return table
+
+
+def _address(value: int | str) -> int:
+    return int(value, 16) if isinstance(value, str) else value
+
+
+def address_table(rows: Iterable[Mapping[str, Any]]) -> TerminalTable:
+    """Where each symbol belongs, where the build has it, and the distance between the two.
+
+    A row has ``symbol``, ``expected`` and ``actual``; an address may be an integer or
+    hexadecimal text, and an ``actual`` that is empty is a symbol the build does not have.
+    """
+    table = TerminalTable()
+    for header in ("Symbol", "Reference", "Built"):
+        table.add_column(header)
+    table.add_column("Shift", justify="right")
+    for row in rows:
+        expected = _address(row["expected"])
+        actual = row.get("actual")
+        cells = ("missing", "-")
+        if actual:
+            built = _address(actual)
+            cells = (f"0x{built:08x}", f"{built - expected:+#x}")
+        table.add_row(untrusted_ident(row["symbol"]), f"0x{expected:08x}", *cells)
     return table

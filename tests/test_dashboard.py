@@ -5360,8 +5360,8 @@ class TestLifecycleLines:
         assert "INFO     Dashboard stopped." in rendered
         assert (
             "INFO     served 0 requests (0 revalidated), 0 server errors, "
-            "0 client errors, 0 timeouts, 0 busy refusals, 0 slow, slowest 0.0ms, "
-            "0 trace spans dropped, 0 trace spans failed" in rendered
+            "0 client errors, 0 timeouts, 0 busy refusals, 0 slow, slowest 0.0 ms, "
+            "0 trace spans dropped, 0 failed" in rendered
         )
 
     def test_a_crashed_run_is_reported_on_the_server_stream(

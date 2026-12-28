@@ -243,7 +243,7 @@ def main(
                 row["message"],
             )
         console.print(table)
-        console.print(f"[dim]inputs_digest {inputs_digest}[/dim]")
+        console.print(f"[dim]Input digest: {inputs_digest}[/dim]")
         return
 
     if interior_preview:
@@ -277,7 +277,7 @@ def main(
                 str(row["prologue"]),
             )
         console.print(table)
-        console.print(f"[dim]inputs_digest {inputs_digest}[/dim]")
+        console.print(f"[dim]Input digest: {inputs_digest}[/dim]")
         return
 
     try:

@@ -690,7 +690,7 @@ def pull_data(
     header_text = "\n".join(header_lines)
 
     if dry_run:
-        console.print(f"Dry run: would write {out_file} with {len(rows)} globals")
+        console.print(f"Dry run: would write {out_file} with {counted(len(rows), 'global')}")
         console.print(header_text)
         _report(len(rows))
         return
@@ -707,7 +707,7 @@ def pull_data(
             header_text
         ):
             console.print(
-                f"[dim]{out_file.name} unchanged[/dim] ({len(rows)} data labels from Ghidra)"
+                f"[dim]{out_file.name} unchanged[/dim] ({counted(len(rows), 'data label')} from Ghidra)"
             )
             _report(len(rows))
             return
@@ -718,7 +718,7 @@ def pull_data(
         # subset is a real loss, not a cosmetic one.
         console.print(
             f"[yellow]warning:[/yellow] {counted(failed, 'symbol')} failed to pull; "
-            f"{out_file.name} holds {len(rows)} of {len(rows) + failed} data labels"
+            f"{out_file.name} holds {len(rows)} of {counted(len(rows) + failed, 'data label')}"
         )
-    console.print(f"Pulled {len(rows)} data labels from Ghidra, wrote {out_file.name}")
+    console.print(f"Pulled {counted(len(rows), 'data label')} from Ghidra, wrote {out_file.name}")
     _report(len(rows), written=True)

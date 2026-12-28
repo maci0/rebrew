@@ -133,6 +133,20 @@ class TestRelocsCommand:
         assert out["link_map"].endswith("game.map")
         assert "pairs" not in out
 
+    def test_a_terminal_reads_tables_without_empty_columns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(_project(tmp_path, link_map=False))
+        result = CliRunner().invoke(
+            app, ["binary", "relocs", "--pairs", "0x401010:0x401014"], env={"COLUMNS": "160"}
+        )
+        lines = [" ".join(line.split()) for line in result.output.splitlines()]
+        assert "missing: 1 in .text" in lines
+        assert "Site Type Target Section Target data" in lines
+        assert "0x00401004 HIGHLOW 0x00401014 .text g_table" in lines
+        assert "Reference Built Shift Sites" in lines
+        assert "0x00401010 0x00401011 +0x1 1" in lines
+
     def test_pairs_show_displaced_targets_in_range(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

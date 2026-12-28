@@ -952,11 +952,6 @@ def load_signatures_for(
     for everything loaded, which does not fit in memory, hence the selection.
     """
     selected = select_signature_files(dirs, arch, unstated=unstated)
-    if not selected:
-        console.print(
-            f"No signature files in {', '.join(str(d) for d in dirs)}. {_no_library_hint()}."
-        )
-        return []
     return _parse_sig_files([base / key for base, key in selected])
 
 
@@ -1585,6 +1580,12 @@ def main(
             "the index does not state; --with-unknown-arch loads them"
         )
     if not sigs and not (include_unknown_architecture and unstated):
+        if not json_output and not select_signature_files(sig_roots, arch, quiet=True):
+            searched = untrusted_ident(", ".join(sig_sources))
+            error_exit(
+                f"no signature file for {arch or 'this binary'} in {searched}",
+                hint=f"{_no_library_hint()}.",
+            )
         error_exit("No signatures loaded", json_mode=json_output)
 
     console.print("Compiling FLIRT matching engine...")
@@ -1607,19 +1608,19 @@ def main(
     total_code = sum(len(data) for _va, data, _name in regions)
     if getattr(info, "format", "") == "mz" and total_code < info.sections[".text"].raw_size:
         console.print(
-            f"MZ image: scanning {total_code} of {info.sections['.text'].raw_size} load-module "
-            "bytes; the rest is not proven code"
+            f"MZ image: scanning {total_code:,} of {byte_size(info.sections['.text'].raw_size)} of the "
+            "load module; the rest is not proven code"
         )
     sig_count = len(sigs)
     if len(regions) == 1:
         console.print(
-            f"Searching for signature matches in {total_code} bytes "
+            f"Searching for signature matches in {byte_size(total_code)} "
             f"(min function size: {byte_size(min_size)})..."
         )
     else:
         console.print(
-            f"Searching for signature matches in {total_code} bytes across "
-            f"{len(regions)} executable sections (min function size: {byte_size(min_size)})..."
+            f"Searching for signature matches in {byte_size(total_code)} of "
+            f"{counted(len(regions), 'executable section')} (min function size: {byte_size(min_size)})..."
         )
 
     found = 0
@@ -1694,7 +1695,7 @@ def main(
                     if len(names) > _MAX_AMBIGUOUS_REPORT:
                         shown += ", ..."
                     console.print(
-                        f"[dim]~ 0x{va:08x} ({byte_size(func_size):>7}): ambiguous: {shown}[/dim]"
+                        f"  [dim]0x{va:08x} ({byte_size(func_size):>7}): ambiguous: {shown}[/dim]"
                     )
             return
         func_size = find_func_size(code_data, offset, native_arch, native_endian, _cache=size_cache)
@@ -1710,7 +1711,7 @@ def main(
             )
         else:
             marked = f" (architecture not stated: {source})" if source else ""
-            console.print(f"[+] 0x{va:08x} ({byte_size(func_size):>7}): {', '.join(names)}{marked}")
+            console.print(f"  0x{va:08x} ({byte_size(func_size):>7}): {', '.join(names)}{marked}")
         found += 1
 
     if va_filter:
@@ -1756,14 +1757,16 @@ def main(
             output["warning"] = f"code sections too small ({total_code} bytes)"
         json_print(output)
     else:
-        console.print(f"\nTotal matches found: {found}")
+        console.print(f"\n{counted(found, 'match')} found")
         if skipped:
-            console.print(f"Skipped {skipped} ambiguous matches (>{max_ambiguous} candidate names)")
+            console.print(
+                f"Skipped {counted(skipped, 'ambiguous match')} (more than {max_ambiguous} candidate names)"
+            )
         if skipped_zero_fill:
-            console.print(f"Skipped {skipped_zero_fill} matches on zero fill (all-zero lead bytes)")
+            console.print(f"Skipped {counted(skipped_zero_fill, 'match')} on zero fill")
         if skipped_same_name:
             console.print(
-                f"Skipped {skipped_same_name} matches of a name already matched "
+                f"Skipped {counted(skipped_same_name, 'match')} of a name already matched "
                 "within the 32 bytes before them"
             )
 

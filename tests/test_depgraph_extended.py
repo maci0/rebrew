@@ -101,7 +101,7 @@ class TestRenderSummaryEdges:
         assert "Leaf functions" in out
         assert "b" in out  # b is called (by d) but calls nothing → leaf
         # Top blockers: u1 called by a only.
-        assert "u1: called by 1 functions" in out
+        assert "u1: called by 1 function" in out
         assert "EXACT: 1" in out
         assert "DISPATCH: 1" in out
 

@@ -1075,12 +1075,12 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         )
     except subprocess.TimeoutExpired:
         console.print(
-            f"[yellow]warning:[/yellow] toolchain build exceeded 1h and was stopped; retry: {markup_escape(build_cmd)}"
+            f"[yellow]warning:[/yellow] the toolchain build ran for an hour and was stopped; retry: {markup_escape(build_cmd)}"
         )
         return
     if proc.returncode != 0:
         console.print(
-            f"[yellow]warning:[/yellow] toolchain build failed (exit {proc.returncode}); retry: {markup_escape(build_cmd)}"
+            f"[yellow]warning:[/yellow] toolchain build failed (exit code {proc.returncode}); retry: {markup_escape(build_cmd)}"
         )
 
 

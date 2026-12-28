@@ -988,7 +988,7 @@ def _verify_compiler_with_span(
             if body is None:
                 opened.fail("registry reply too large")
                 console.print(
-                    "[yellow]warning:[/yellow] decomp.me registry reply too large "
+                    "[yellow]warning:[/yellow] decomp.me registry reply too large, "
                     "skipping compiler check"
                 )
                 return
@@ -1004,7 +1004,7 @@ def _verify_compiler_with_span(
             except ValueError:
                 opened.fail("registry not valid JSON")
                 console.print(
-                    "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
+                    "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON, "
                     "skipping compiler check"
                 )
                 return
@@ -1032,7 +1032,7 @@ def _verify_compiler_with_span(
         if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
             opened.fail("registry reply too large")
             console.print(
-                "[yellow]warning:[/yellow] decomp.me registry reply too large "
+                "[yellow]warning:[/yellow] decomp.me registry reply too large, "
                 "skipping compiler check"
             )
             return
@@ -1048,7 +1048,7 @@ def _verify_compiler_with_span(
         except ValueError:
             opened.fail("registry not valid JSON")
             console.print(
-                "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
+                "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON, "
                 "skipping compiler check"
             )
             return

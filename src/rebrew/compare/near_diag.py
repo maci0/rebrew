@@ -408,7 +408,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
             except _DiagnoseError as e:
                 failed += 1
                 if not json_output:
-                    console.print(f"  [yellow]ERROR:[/yellow] {e}")
+                    console.print(f"  [yellow]Not diagnosed:[/yellow] {e}")
                 entry["error"] = str(e)
                 results.append(entry)
                 continue

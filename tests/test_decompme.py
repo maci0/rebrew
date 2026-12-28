@@ -644,8 +644,8 @@ class TestUpload:
         assert len(lines) == 2
         assert "attempt 1/3" in lines[0] and "attempt 2/3" in lines[1]
         assert "http 503" in lines[0]
-        assert f"retrying in {retry_backoff_delay(0):.2f}s" in lines[0]
-        assert f"retrying in {retry_backoff_delay(1):.2f}s" in lines[1]
+        assert f"retrying in {retry_backoff_delay(0):.2f} s" in lines[0]
+        assert f"retrying in {retry_backoff_delay(1):.2f} s" in lines[1]
 
     def test_retries_a_transport_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx

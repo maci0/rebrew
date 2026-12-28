@@ -6,6 +6,7 @@ contributions accumulate in link order onto the built ``.data`` base VA, and
 each symbol's computed VA is compared with metadata.
 """
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -443,8 +444,7 @@ class TestVerifyPlacement:
         assert result.stdout == ""
         assert ": 1 at the reference address, 1 at another" in result.stderr
         assert "sym_b" in result.output
-        assert "exp 0x00003020" in result.output
-        assert "our 0x00003018" in result.output
+        assert re.search(r"sym_b +0x00003020 +0x00003018 +-0x8", result.output)
 
     def test_negative_drift_mean_delta(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

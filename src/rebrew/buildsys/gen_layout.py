@@ -681,9 +681,8 @@ def main(
             json_print(result)
         else:
             console.print(
-                f"Dry run: would write {len(exports)} exports, "
-                f"{len(imports)} imports scaffolding under {out_dir} "
-                f"and layout/{cfg.target_name}/"
+                f"Dry run: would write {counted(len(exports), 'export')} and "
+                f"{counted(len(imports), 'import')} to {out_dir} and layout/{cfg.target_name}/"
             )
         return
     out_dir.mkdir(parents=True, exist_ok=True)

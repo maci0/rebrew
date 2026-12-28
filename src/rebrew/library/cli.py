@@ -50,7 +50,7 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
 )
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import counted, try_parse_int
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
@@ -168,8 +168,8 @@ def headers_cmd(
     if json_output:
         json_print({"items": items, "total": len(items)})
     else:
-        for item in items:
-            console.print(f"{item['file']}: {item['records']} rows", markup=False)
+        for item, (_before, _output, count) in zip(items, outputs.values(), strict=True):
+            console.print(f"{item['file']}: {counted(count, 'row')}", markup=False)
 
 
 @app.command(
@@ -984,7 +984,7 @@ def adopt_cmd(
             console.print(
                 f"{'Dry run: would adopt' if dry_run else 'Adopted'} 0x{address:08x} as LIBRARY "
                 + (
-                    f"({len(sections_evidence)} code sections from {object_label.split(':', 1)[0]})"
+                    f"({counted(len(sections_evidence), 'code section')} from {object_label.split(':', 1)[0]})"
                     if sections_evidence is not None
                     else f"({symbol} from {object_label})"
                 )

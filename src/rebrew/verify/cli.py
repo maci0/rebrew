@@ -33,7 +33,7 @@ lazy import json
 lazy import math
 lazy import os
 lazy import re
-lazy from collections.abc import Mapping
+lazy from collections.abc import Iterator, Mapping
 lazy from collections.abc import Set as AbstractSet
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
@@ -102,6 +102,7 @@ lazy from rebrew.matching.semantics import EFFECTIVE_MATCH_NOTE, is_effective_ma
 lazy from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_source_bindings
 lazy from rebrew.metadata.document import canonical_va_key
 lazy from rebrew.metadata.functions import canonical_status, should_promote_status
+lazy from rebrew.present import address_table
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, ordered_statuses
 lazy from rebrew.utils import (
@@ -1440,8 +1441,8 @@ def main(
             console.print(
                 f"[yellow]warning:[/yellow] {untrusted_ident(built_path.name)}'s "
                 f"{untrusted_ident(_dsec)} is byte-identical to the "
-                f"reference. If the build postlinks by copying that section, these results are "
-                f"tautological; point --built at the raw link instead."
+                f"reference. If the build copies that section in from the reference, this "
+                f"result proves nothing: name the raw link with --built."
             )
         if _dsec and not raw_link:
             data_report["section_copied_warning"] = _dsec
@@ -1508,7 +1509,9 @@ def main(
                     "link map beside it. --link-map names one."
                 )
             console.print(
-                f"Data: {data_report['matched']} matched, "
+                "Data: no symbol to compare"
+                if not data_report["total"]
+                else f"Data: {data_report['matched']} matched, "
                 f"{len(data_report['mismatched'])} mismatched, "
                 f"{len(data_report['missing'])} missing "
                 f"({data_report['compared']} of {data_report['total']} symbols compared)"
@@ -1614,18 +1617,8 @@ def main(
                 f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
                 f"{n_bad} at another, {n_missing} missing"
             )
-            for r in text_report["misplaced_list"]:
-                if r["status"] == "MISPLACED":
-                    console.print(
-                        f"  [red]MISPLACED[/red] {untrusted_ident(r['symbol']):32} "
-                        f"exp {int(r['expected'], 16):#010x}  "
-                        f"our {int(r['actual'], 16):#010x}  d {r['delta']:+#x}"
-                    )
-                else:
-                    console.print(
-                        f"  [yellow]MISSING[/yellow] {untrusted_ident(r['symbol']):32} "
-                        f"exp {r['expected']}  MISSING from build"
-                    )
+            if text_report["misplaced_list"]:
+                console.print(address_table(text_report["misplaced_list"]))
 
     whole_report: dict[str, Any] | None = None
     if whole_binary:
@@ -1675,7 +1668,8 @@ def main(
                                         f"{layout['directory_bytes']} directory bytes"
                                     )
                         else:
-                            console.print(f"  [yellow]{area}[/yellow]: {part}")
+                            for line in _drift(area, part):
+                                console.print(f"  [yellow]{area}[/yellow]: {untrusted_ident(line)}")
                 layout = whole_report["layout"]
                 if not layout["match"]:
                     if layout["status"] == "unreadable":
@@ -1815,14 +1809,16 @@ def _promote_linked(
         report["raw_link_status_suppressed"] = True
     if not json_output:
         console.print(
-            f"Linked image: {report['identical']} of {report['candidates']} RELOC functions have "
-            f"identical bytes in {untrusted_ident(report['image'])}; "
-            f"{report['promoted']} promoted to EXACT"
+            f"Linked image: {report['identical']} of "
+            f"{counted(report['candidates'], 'RELOC function')} with identical bytes in "
+            f"{untrusted_ident(report['image'])}; {report['promoted']} promoted to EXACT"
+            if report["candidates"]
+            else f"Linked image: no RELOC function to compare in {untrusted_ident(report['image'])}"
         )
         if not raw_link and report["identical"]:
             console.print(
-                "[yellow]warning:[/yellow] --built is not acknowledged as the raw link; "
-                "linked EXACT write-back suppressed (pass --raw-link)"
+                "[yellow]warning:[/yellow] no EXACT is written, because --built may not be the raw "
+                "link. --raw-link says that it is."
             )
         for kept in report["kept_reloc"][:_DISPLAY_ROWS_MAX]:
             console.print(
@@ -2310,6 +2306,7 @@ def _save_report(
                 log.warning("Could not write verify baseline: %s", exc)
 
     # An explicit report export is independent of baseline updates.
+    report_note = ""
     if not dry_run and output_path:
         out_file = Path(output_path)
         try:
@@ -2318,8 +2315,7 @@ def _save_report(
         except OSError as exc:
             log.warning("Could not write verify report to %s: %s", out_file, exc)
         else:
-            if not json_output:
-                console.print(f"Report written to {untrusted_ident(out_file)}")
+            report_note = f"Report written to {untrusted_ident(out_file)}"
 
     if json_output:
         if diff_mode:
@@ -2335,6 +2331,8 @@ def _save_report(
 
     if not functions_checked:
         console.print("[dim]Function verification skipped (image-only check).[/dim]")
+        if report_note:
+            console.print(report_note)
         _raise_if_regression(gate_failed)
         return
 
@@ -2397,8 +2395,33 @@ def _save_report(
         merge_count=merge_count,
         library_providers=batch.library_providers,
     )
+    if report_note:
+        console.print(report_note)
 
     _raise_if_regression(gate_failed)
+
+
+def _drift(area: str, part: dict[str, Any]) -> Iterator[str]:
+    """What differs in one *area* of a :func:`compare_snapshots` report, one sentence a line."""
+    if area == "sections":
+        for diff in part["diffs"]:
+            sizes = [
+                "absent" if size is None else f"{size:,} B"
+                for size in (diff["expected"], diff["actual"])
+            ]
+            yield f"{diff['section']} is {sizes[1]}, the reference {sizes[0]}"
+    elif area in ("exports", "imports"):
+        for side, names in (("missing", part["missing"]), ("extra", part["added"])):
+            if names:
+                more = f", and {len(names) - 10:,} more" if len(names) > 10 else ""
+                yield f"{len(names):,} {side}: {', '.join(names[:10])}{more}"
+    elif area == "headers":
+        base = [part[side]["image_base"] for side in ("actual", "expected")]
+        yield f"image base 0x{base[0]:08x}, the reference 0x{base[1]:08x}"
+    elif part["first_diff"] is None:
+        yield "only one of the two images has resources"
+    else:
+        yield f"first difference at offset 0x{part['first_diff']:x}"
 
 
 def _apply_size_fixes(cfg: Any, size_divergences: list[dict[str, Any]], dry_run: bool) -> int:
@@ -3232,9 +3255,11 @@ def _prepare_entries(
                 "(see 'duplicate_vas' in the report JSON)"
             )
     if data_count and not json_output:
-        console.print(f"Skipped {data_count} DATA/GLOBAL entries (not compilable)")
+        console.print(f"Skipped {counted(data_count, 'DATA/GLOBAL entry')} (not compilable)")
     if library_header_count and not json_output:
-        console.print(f"Skipped {library_header_count} library declarations (no source binding)")
+        console.print(
+            f"Skipped {counted(library_header_count, 'library declaration')} (no source binding)"
+        )
 
     passed = 0
     failed = 0
@@ -3837,9 +3862,8 @@ def run_verification(
 
     if internal_errors > 0 and not json_output:
         console.print(
-            f"[yellow]warning:[/yellow] {counted(internal_errors, 'function')} failed with internal errors "
-            f"(tooling failures: counted as failures so the gate fails closed in "
-            f"both plain and --compare modes)"
+            f"[yellow]warning:[/yellow] {counted(internal_errors, 'function')} could not be checked "
+            "because of an internal error, and count as failed"
         )
 
     # The pool drains in completion order, and `done` is a set of futures, so
@@ -4120,6 +4144,8 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
 
 #: This many functions failing for one reason are listed under it, not row by row.
 _SHARED_REASON = 3
+#: How many functions of one shared reason are named.
+_NAMED_SHARED = 12
 #: Without an object there is no size difference; a stored row of these says 0.
 _NOT_COMPARED = ("COMPILE_ERROR", "EXTRACT_ERROR", "NOT_RUN")
 
@@ -4366,7 +4392,11 @@ def _print_failures(
         console.print()
         console.print(f"{_status_markup(status)} in {counted(len(entries), 'function')}")
         console.print(untrusted_ident(msg))
-        names = ", ".join(f"{untrusted_ident(e.name)} 0x{e.va:08x}" for e in entries)
+        names = ", ".join(
+            f"{untrusted_ident(e.name)} 0x{e.va:08x}" for e in entries[:_NAMED_SHARED]
+        )
+        if len(entries) > _NAMED_SHARED:
+            names += f", and {len(entries) - _NAMED_SHARED:,} more (verify --json names all)"
         console.print(f"[dim]{names}[/dim]")
 
 

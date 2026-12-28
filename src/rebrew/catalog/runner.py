@@ -159,7 +159,8 @@ def run_catalog(
                 labels_path, json.dumps(labels, indent=2, allow_nan=False) + "\n", encoding="utf-8"
             )
             console.print(
-                f"Wrote {untrusted_ident(labels_path)} ({len(labels)} labels)", style="dim"
+                f"Wrote {untrusted_ident(labels_path)} ({counted(len(labels), 'label')})",
+                style="dim",
             )
 
     if fix_sizes:

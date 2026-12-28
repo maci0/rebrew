@@ -534,3 +534,21 @@ class TestReportLines:
         table = next(n for n, line in enumerate(lines) if "Signal" in line)
         assert [bool(line) for line in lines[table - 2 : table]] == [True, False]
         assert lines[-2:] == ["", "End."] and lines[-3].split() == ["XX", "bind"]
+
+    def test_address_table_names_both_addresses_and_the_shift(self) -> None:
+        from rebrew.present import address_table
+
+        buffer = StringIO()
+        rows = [
+            {"symbol": "alpha", "expected": "0x1000", "actual": "0x1010"},
+            {"symbol": "beta", "expected": 0x2000, "actual": 0x1FF8},
+            {"symbol": "gamma", "expected": "0x3000", "actual": None},
+        ]
+        Console(file=buffer, width=80).print(address_table(rows))
+        lines = [line.split() for line in buffer.getvalue().splitlines()]
+        assert lines[0] == ["Symbol", "Reference", "Built", "Shift"]
+        assert lines[-3:] == [
+            ["alpha", "0x00001000", "0x00001010", "+0x10"],
+            ["beta", "0x00002000", "0x00001ff8", "-0x8"],
+            ["gamma", "0x00003000", "missing", "-"],
+        ]

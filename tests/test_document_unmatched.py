@@ -7,6 +7,7 @@ for every function in the function list that isn't already documented.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -148,6 +149,18 @@ class TestDocumentUnmatched:
         # No Rich/stderr bleed into the machine-readable stream.
         assert result.stdout.lstrip().startswith("{")
         assert result.stdout.rstrip().endswith("}")
+
+    def test_a_second_run_has_nothing_to_document(self, project: Path) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        first = CliRunner().invoke(app, ["source", "document-unmatched"])
+        assert "Next: rebrew doctor, then rebrew status" in first.output
+        second = CliRunner().invoke(app, ["source", "document-unmatched"])
+        assert second.exit_code == 0, second.output
+        assert re.search(r"Nothing to document: \d+ functions already documented", second.output)
+        assert "Next:" not in second.output
 
     def test_backfill_blockers(self, project: Path) -> None:
         """Existing STUB functions missing a BLOCKER get one (W005 class)."""

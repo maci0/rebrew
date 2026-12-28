@@ -74,6 +74,13 @@ lazy from rebrew.utils import (
 _VENDOR_INSTALL_LOCK = threading.Lock()
 
 
+def _last_words(output: str) -> str:
+    """The end of a tool's *output* on one line, with "…" for what was cut before it."""
+    words = " ".join(output.split())
+    end = tail_text(words, 120)
+    return end if end == words else f"…{end[end.find(' ') + 1 :]}"
+
+
 app = typer.Typer(
     help="Manage compiler profiles and Docker images for shipped toolchains.",
     rich_markup_mode="rich",
@@ -807,7 +814,13 @@ def smoke_cmd(
                     results[tool] = f"FAIL (could not run {spec.image}: {exc})"
                     infra_ok = False
                     continue
-                detail = tail_text(r.stdout + r.stderr, 120).strip()
+                detail = _last_words(r.stdout + r.stderr)
+                if r.returncode == 125 and "No such image" in r.stderr:
+                    results[tool] = (
+                        f"FAIL (image {spec.image} is not built; run 'rebrew toolchain build {tool}')"
+                    )
+                    infra_ok = False
+                    continue
                 if r.returncode:
                     results[tool] = f"FAIL (compile exited {r.returncode}: {detail})"
                     infra_ok = False
@@ -822,9 +835,9 @@ def smoke_cmd(
 
                 try:
                     rr = run_toolchain(spec, flags, workdir=workdir, timeout=smoke.SMOKE_TIMEOUT_S)
-                    detail = tail_text(rr.stdout + rr.stderr, 120).strip()
+                    detail = _last_words(rr.stdout + rr.stderr)
                 except ToolchainError as exc:
-                    results[tool] = "FAIL (" + tail_text(str(exc), 120) + ")"
+                    results[tool] = f"FAIL ({_last_words(str(exc))})"
                     infra_ok = False
                     continue
             if not obj.exists():
@@ -873,11 +886,17 @@ def smoke_cmd(
         else:
             _print_smoke_results(results)
         if not json_output and not print_goldens:
-            if code == EXIT_OK:
-                passed = sum(status == "OK" for status in results.values())
-                console.print(f"{counted(passed, 'toolchain')} reproduced the recorded object")
-            elif any(status.startswith("MISMATCH") for status in results.values()):
-                console.print("The compiled object differs from the recorded one.")
+            tally = [
+                (sum(status.startswith(verdict) for status in results.values()), text)
+                for verdict, text in (
+                    ("OK", "reproduced the recorded object"),
+                    ("MISMATCH", "compiled a different object"),
+                    ("FAIL", "did not finish"),
+                )
+            ]
+            said = [f"{n:,} {text}" for n, text in tally if n]
+            if len(results) > 1 and said:
+                console.print(f"Of {counted(len(results), 'toolchain')}, {', '.join(said)}")
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:

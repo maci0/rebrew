@@ -214,12 +214,18 @@ def main(
     if json_output:
         json_print(payload)
     else:
-        console.print(
-            f"Documented {counted(written, 'unmatched function')} "
-            f"({len(funcs) - len(unmatched)} already documented)"
-        )
+        documented = len(funcs) - len(unmatched)
+        if unmatched:
+            console.print(
+                f"Documented {counted(written, 'unmatched function')} "
+                f"({documented:,} already documented)"
+            )
+        else:
+            console.print(
+                f"Nothing to document: {counted(documented, 'function')} already documented"
+            )
         if written:
-            console.print("  next: rebrew doctor && rebrew status --json")
+            console.print("[bold]Next:[/bold] rebrew doctor, then rebrew status")
 
 
 def main_entry() -> None:

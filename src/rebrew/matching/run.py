@@ -242,8 +242,7 @@ def run_single_ga(
                 # would burn hours of Wine compiles despite --dry-run).
                 if dry_run:
                     console.print(
-                        "Dry run: --seed-llm with no LLM endpoint; "
-                        "nothing to preview; skipping the GA run."
+                        "Dry run: there is no prompt to preview without an LLM endpoint. No GA run."
                     )
                     return
             elif dry_run:
@@ -324,9 +323,7 @@ def run_single_ga(
                     "check the provider and run without --seed-kuna if it is unavailable"
                 )
             if dry_run:
-                console.print(
-                    "Dry run: no kuna seed available; nothing to preview; skipping the GA run."
-                )
+                console.print("Dry run: there is no Kuna seed to preview. No GA run.")
                 return
         else:
             console.print("[dim]Kuna seeding:[/dim] decompilation added to the initial population")
@@ -409,7 +406,7 @@ def run_single_ga(
 
     if collect_pairs and ga.pairs_count > 0:
         console.print(
-            f"[bold]Collected {ga.pairs_count} source-binary pairs[/bold] "
+            f"[bold]Collected {counted(ga.pairs_count, 'source-binary pair')}[/bold] "
             f"→ {untrusted_ident(collect_pairs)}"
         )
 
@@ -1318,7 +1315,10 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        table = TerminalTable(title=counted(len(stubs), f"{mode_label} function"))
+        status, _, method = mode_label.partition(" ")
+        table = TerminalTable(
+            title=f"{counted(len(stubs), f'{status} function')} {method}".rstrip()
+        )
         table.add_column("#", style="dim", justify="right", no_wrap=True)
         table.add_column("VA", no_wrap=True)
         table.add_column("Symbol")
@@ -1424,7 +1424,7 @@ def run_all(
                         seed_solutions.append(sol)
                 if extra and not json_output:
                     console.print(
-                        f"  [dim]Cross-project seeding:[/] {len(extra)} solutions "
+                        f"  [dim]Cross-project seeding:[/] {counted(len(extra), 'solution')} "
                         f"from {untrusted_ident(seed_solutions_path)}"
                     )
         except Exception:
@@ -1861,7 +1861,9 @@ def _run_batch_flag_sweep(
     # one final retry.
     solved_entries: list[SolutionEntry] = []
     console.print(
-        f"[bold]{mode_label} flag sweep[/bold]: {counted(len(stubs), 'NEAR_MATCHING function')}, {counted(jobs, 'worker')}"
+        f"Tier {tier}, {counted(jobs, 'worker')}"
+        if not json_output
+        else f"[bold]{mode_label}[/bold]: {counted(len(stubs), 'function')}, {counted(jobs, 'worker')}"
     )
     improved_count = 0
     exact_count = 0
@@ -2131,7 +2133,7 @@ def _run_batch_flag_sweep(
     else:
         console.print(
             f"\n{exact_count:,} of {counted(len(stubs), 'function')} exact, "
-            f"{improved_count:,} compiled, tier {tier}"
+            f"{improved_count:,} compiled"
         )
 
     return exact_count, len(stubs) - exact_count

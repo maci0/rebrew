@@ -872,6 +872,7 @@ def _add_target_locked(
     else:
         detected_fmt, detected_arch = "pe", None
 
+    source = " (auto-detected)" if resolved.exists() and None in (fmt, arch) else ""
     if fmt is None:
         fmt = detected_fmt
     if arch is None:
@@ -979,7 +980,7 @@ def _add_target_locked(
         json_print(payload)
         return
     console.print(f"Added target {untrusted_ident(name)} to rebrew-project.toml")
-    console.print(f"  Format: {fmt}, Arch: {arch} (auto-detected)")
+    console.print(f"  Format: {fmt}, Arch: {arch}{source}")
     console.print(f"  Language: {detected_lang} ({source_ext})")
     console.print(f"  Created src/{name}/ and bin/{name}/{shared_hint}")
     if shared_hint:

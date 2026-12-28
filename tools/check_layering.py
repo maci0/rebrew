@@ -427,6 +427,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "fact_cache",
             "formats.archives",
             "formats.binary_loader",
+            "formats.binary_model",
             "formats.coff",
             "formats.import_table",
             "formats.ne_loader",

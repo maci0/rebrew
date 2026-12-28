@@ -30,6 +30,7 @@ from rebrew.cli import (
     select_output_fields,
 )
 lazy from rebrew.data.layout import built_text_va
+lazy from rebrew.present import address_table
 lazy from rebrew.utils import byte_size, counted, untrusted_ident
 lazy from rebrew.verify.hash import expected_text_function_extents
 
@@ -368,16 +369,8 @@ def main(
             f"{counted(len(expected), 'function')}: {n_ok} at the reference address, "
             f"{n_bad} at another, {n_missing} missing"
         )
-        for r in shown:
-            if r["status"] == "MISPLACED":
-                console.print(
-                    f"  {untrusted_ident(r['symbol']):32} exp {int(r['expected'], 16):#010x}  "
-                    f"our {int(r['actual'], 16):#010x}  d {r['delta']:+#x}"
-                )
-            else:
-                console.print(
-                    f"  {untrusted_ident(r['symbol']):32} exp {r['expected']}  MISSING from build"
-                )
+        if shown:
+            console.print(address_table(shown))
         if rounding_report is not None:
             deviations = rounding_report["deviations"]
             console.print(

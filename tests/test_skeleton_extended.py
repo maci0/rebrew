@@ -613,7 +613,7 @@ class TestSkeletonCliModes:
         self._setup(tmp_path, monkeypatch)
         result = CliRunner().invoke(app, ["--batch", "1", "--min-size", "100"])
         assert result.exit_code == 0
-        assert "No uncovered functions" in result.output
+        assert "No uncovered function matches." in result.output
 
     def test_batch_none_uncovered_json(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

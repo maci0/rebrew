@@ -1301,12 +1301,12 @@ def _print_submatch(report: dict[str, Any]) -> None:
     runs = report["runs"]
     console.print(
         f"\n[bold]Common instruction runs[/bold]  "
-        f"{report['left_va']} ({report['left_instructions']} insns) vs "
-        f"{report['right_va']} ({report['right_instructions']} insns), "
-        f"min run {report['min_run']}\n"
+        f"{report['left_va']} ({counted(report['left_instructions'], 'instruction')}) and "
+        f"{report['right_va']} ({counted(report['right_instructions'], 'instruction')}), "
+        f"runs of {report['min_run']} or more\n"
     )
     if not runs:
-        console.print("No common run at or above the minimum length.")
+        console.print("No common run of that length.")
         return
     table = TerminalTable()
     table.add_column("Left")
@@ -1325,8 +1325,8 @@ def _print_clusters(report: dict[str, Any]) -> None:
     """Render a duplicate-cluster report, largest group first."""
     console.print(
         f"\n[bold]Identical instruction sequences[/bold]  "
-        f"({report['duplicate_functions']} of {report['total_functions']} functions "
-        f"in {counted(report['duplicate_groups'], 'group')}, min size {report['min_size']})\n"
+        f"({report['duplicate_functions']:,} of {counted(report['total_functions'], 'function')} "
+        f"in {counted(report['duplicate_groups'], 'group')}, of {byte_size(report['min_size'])} or more)\n"
     )
     if report["skipped"]:
         console.print(f"{counted(report['skipped'], 'function')} beyond the scan limit")

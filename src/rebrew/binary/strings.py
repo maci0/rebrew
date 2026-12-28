@@ -131,6 +131,11 @@ def collect_strings(
             console.print(
                 f"Nothing to scan: {untrusted_ident(binary)} has no .rdata, .data or .rodata section."
             )
+        elif absent := [name for name in section_names or () if name not in info.sections]:
+            console.print(
+                f"Nothing to scan: {untrusted_ident(binary)} has no section "
+                f"{untrusted_ident(', '.join(absent))}."
+            )
         else:
             console.print(f"No strings found in {untrusted_ident(binary)}.")
 

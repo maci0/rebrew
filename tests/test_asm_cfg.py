@@ -115,6 +115,15 @@ def _payload(result: Result) -> dict[str, Any]:
     return cast("dict[str, Any]", cli_payload(result))
 
 
+def test_options_of_nasm_are_named_when_another_view_ignores_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _run(monkeypatch, tmp_path, IFELSE, "--size", "18", "--stats", "--verify")
+    assert result.exit_code == 0, result.output
+    shown = " ".join(result.output.split())
+    assert "note: --stats, --verify need --format nasm, the cfg view ignores them" in shown
+
+
 class TestCfgJsonPayload:
     def test_ifelse_blocks_carry_absolute_vas_and_labels(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

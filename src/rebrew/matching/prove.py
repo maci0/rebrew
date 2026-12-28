@@ -2002,7 +2002,7 @@ def main(
         console.print(
             f"  Prototype: {untrusted_ident(prototype or '(none, assuming void f(void))')}"
         )
-        console.print(f"  Timeout: {timeout}s, loop bound: {loop_bound}")
+        console.print(f"  Timeout: {timeout} s, loop bound: {loop_bound}")
         if inputs.skip_regs:
             console.print(
                 "  Registers: none [dim](void: EAX undefined at exit; watching memory only)[/dim]"
@@ -2868,7 +2868,7 @@ def _run_all_batch(
         console.print()
         console.print("[bold]Proof summary[/bold]")
         matching = sum(1 for _, a in candidates if a.status == "NEAR_MATCHING")
-        console.print(f"  [bold]{matching} NEAR_MATCHING[/bold] functions tested")
+        console.print(f"  [bold]{counted(matching, 'NEAR_MATCHING function')}[/bold] tested")
         if proven_count:
             console.print(f"  [bold]{proven_count}[/bold] proven equivalent")
         if already_matched_count:

@@ -1350,7 +1350,7 @@ def _run_in_session(
         except TimeoutError as exc:
             raise UnshareError(
                 f"warm session server {address} did not accept a connection within "
-                f"{request.timeout + _SESSION_ANSWER_GRACE_S}s"
+                f"{request.timeout + _SESSION_ANSWER_GRACE_S} s"
             ) from exc
         except OSError as exc:
             raise UnshareError(f"warm session server {address} failed: {exc}") from exc
@@ -1364,7 +1364,7 @@ def _run_in_session(
             except TimeoutError as exc:
                 raise UnshareError(
                     f"warm session server {address} gave no answer within "
-                    f"{request.timeout + _SESSION_ANSWER_GRACE_S}s"
+                    f"{request.timeout + _SESSION_ANSWER_GRACE_S} s"
                 ) from exc
             except OSError as exc:
                 raise UnshareError(f"warm session server {address} failed: {exc}") from exc

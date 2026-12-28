@@ -1111,7 +1111,7 @@ def build_flirt_sigs(cfg: Any, lib_dir: Path | None = None) -> int:
             continue
         written += 1
         console.print(
-            f"{out_path.name}: {stats['signatures']} signatures "
+            f"{out_path.name}: {counted(stats['signatures'], 'signature')} "
             f"({stats['skipped_weak']} weak skipped)"
         )
     if empty:
@@ -1255,7 +1255,9 @@ def main(
         return
 
     if skipped_zero_fill:
-        console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
+        console.print(
+            f"[dim]Skipped {counted(skipped_zero_fill, 'FLIRT match')} on zero fill[/dim]"
+        )
     if unknown_architecture:
         console.print(
             f"[dim]Left out {counted(len(unknown_architecture), 'signature file')} whose architecture "

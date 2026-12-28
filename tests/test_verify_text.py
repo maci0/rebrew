@@ -280,7 +280,9 @@ class TestVerifyText:
         result = CliRunner().invoke(app, ["--text"])
         assert result.exit_code == EXIT_MISMATCH
         assert "0 at the reference address, 1 at another" in result.output
-        assert "MISPLACED" in result.output
+        assert ["Symbol", "Reference", "Built", "Shift"] in [
+            line.split() for line in result.output.splitlines()
+        ]
 
     def test_missing_built_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.verify.cli import app

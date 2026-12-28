@@ -250,7 +250,7 @@ class TestStats:
         monkeypatch.setattr(cache_cli, "get_compile_cache", fake_cache)
         r = runner.invoke(cache_cli.app, ["stats"])
         assert r.exit_code == 0, r.output
-        assert "decide nothing" in r.output
+        assert "say nothing about" in r.output
         assert re.search(r"^Store: +disabled$", r.output, re.MULTILINE)
         assert "not attributable" in r.output
         # Session misses against a dead store must not print as a hit rate
@@ -262,7 +262,7 @@ class TestStats:
 
         json_r = runner.invoke(cache_cli.app, ["stats", "--json"])
         assert json_r.exit_code == 0, json_r.output
-        assert "decide nothing" in json_r.stderr
+        assert "say nothing about" in json_r.stderr
         payload = cli_payload(json_r)
         assert payload["entries"] == 0
         assert payload["session_misses"] == 4
@@ -290,7 +290,7 @@ class TestStats:
         finally:
             close_all_caches()
         assert r.exit_code == 0, r.output
-        assert "decide nothing" in r.output
+        assert "say nothing about" in r.output
         assert re.search(r"^Store: +disabled$", r.output, re.MULTILINE)
         assert "not attributable" in r.output
         assert "0 hits" not in r.output

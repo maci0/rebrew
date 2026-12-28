@@ -324,7 +324,7 @@ class TestRound2Lanes:
         assert rec.kind == "data-drift"
         assert rec.command == "rebrew verify --data"
         assert rec.functions == [0x2000]
-        assert rec.evidence == ["1 data symbols drift (g_flag)"]
+        assert rec.evidence == ["1 data symbol at another address (g_flag)"]
 
     def test_data_drift_empty_is_silent(self) -> None:
         assert recommend_data_drift([]) is None
@@ -526,7 +526,7 @@ class TestLaneIsolation:
         )
         with caplog.at_level(logging.WARNING, logger="rebrew.recommend"):
             recs = rec._collect_hygiene(cfg, set(), {0x1000: "FUN_00001000"})
-        assert "default-names lane failed" in caplog.text
+        assert "the default-names check failed" in caplog.text
         assert "boom" in caplog.text
         assert isinstance(recs, list)
 

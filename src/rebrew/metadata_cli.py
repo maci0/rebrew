@@ -69,7 +69,9 @@ def checkpoint_cmd(
                     f"{item['old']} -> {item['new']}{note}"
                 )
             )
-        console.print(f"Checkpoint: {report['failed']} findings, {report['unmeasured']} unmeasured")
+        console.print(
+            f"Checkpoint: {counted(report['failed'], 'finding')}, {report['unmeasured']} unmeasured"
+        )
     if report["failed"] or report["unmeasured"]:
         # Unmeasured stored rows were never compared: exiting 0 read them
         # as a pass while their overclaim check could not run (§3/§4
@@ -189,7 +191,9 @@ def reconcile_cmd(
                 if item["diverged"]
                 else ""
             )
-            console.print(f"{item['backend']}: {state} ({item['documents']} documents{differ})")
+            console.print(
+                f"{item['backend']}: {state} ({counted(item['documents'], 'document')}{differ})"
+            )
 
 
 @app.command(

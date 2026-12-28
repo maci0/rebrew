@@ -107,8 +107,10 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     available_cpus,
+    byte_size,
     context_thread_pool,
     counted,
+    error_text,
     floor_pct,
     html_safe_text,
     parse_int_literal,
@@ -2246,8 +2248,8 @@ def _render_graph(
             "Call graph generation failed for %s", target, exc_info=True
         )
         console.print(
-            f"[yellow]report:[/yellow] call graph generation failed ({exc.__class__.__name__}: "
-            f"{exc}) - writing a placeholder graph.html"
+            f"[yellow]warning:[/yellow] the call graph was not drawn ({exc.__class__.__name__}: "
+            f"{error_text(untrusted_ident(exc))}); graph.html is a placeholder"
         )
         return _graph_note(
             Markup(
@@ -2972,9 +2974,9 @@ def main(
             return
         console.print(f"Wrote the decomp.dev report to {result['out']}")
         console.print(
-            f"  [dim]{result['matched_functions']} of {result['total_functions']} functions "
+            f"  [dim]{result['matched_functions']:,} of {counted(result['total_functions'], 'function')} "
             f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
-            f"{result['total_code']} code bytes)[/dim]"
+            f"{byte_size(result['total_code'])} of code)[/dim]"
         )
         console.print(
             "[dim]Upload it as a GitHub Actions artifact named `<version>_report` "

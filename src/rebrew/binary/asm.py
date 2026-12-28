@@ -83,6 +83,7 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.status_style import DISPLAY_STATUSES
 lazy from rebrew.utils import (
+    agree,
     atomic_write_text,
     byte_size,
     bytes_differ,
@@ -1490,8 +1491,7 @@ def _emit_cfg(payload: dict[str, Any], json_output: bool) -> None:
     edges = len(payload["edges"])
     console.print(
         f"CFG for {payload['va']} ({payload['size']} bytes, "
-        f"{blocks} block{'' if blocks == 1 else 's'}, "
-        f"{edges} edge{'' if edges == 1 else 's'})"
+        f"{counted(blocks, 'block')}, {counted(edges, 'edge')})"
     )
     for idx, block in enumerate(payload["blocks"]):
         span = block["first"]
@@ -1507,7 +1507,9 @@ def _emit_cfg(payload: dict[str, Any], json_output: bool) -> None:
             suffix = "  [yellow]back edge[/]" if edge["back_edge"] else ""
             console.print(f"    {edge['from']} -> {edge['to']}  {edge['kind']}{suffix}")
     if payload["truncated"]:
-        console.print(f"  capped at {payload['block_cap']} blocks ({payload['block_total']} total)")
+        console.print(
+            f"  the first {payload['block_cap']} of {counted(payload['block_total'], 'block')}"
+        )
     if payload["note"]:
         console.print(f"  [dim]{escape(payload['note'])}[/]")
 
@@ -2381,6 +2383,14 @@ def disassemble(
         )
     if size is not None and size <= 0:
         error_exit("--size must be a positive integer", json_mode=json_output)
+
+    nasm_only = {"--stats": stats, "--verify": verify, "--inline-c": inline_c}
+    ignored = [flag for flag, given in nasm_only.items() if given]
+    if ignored and fmt != "nasm" and not json_output:
+        console.print(
+            f"note: {', '.join(ignored)} {agree(len(ignored), 'needs', 'need')} --format nasm, "
+            f"the {fmt} view ignores {agree(len(ignored), 'it', 'them')}"
+        )
 
     cfg = require_config(target=target, json_mode=json_output)
 

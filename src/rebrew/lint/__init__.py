@@ -1285,25 +1285,19 @@ def run_lint(
                 section_count = len(section_updates)
 
         if not json_output:
+            drop, backfill = (
+                ("would drop", "would backfill") if dry_run else ("dropped", "backfilled")
+            )
             parts: list[str] = []
-            if dry_run:
-                if w029_fn_count:
-                    parts.append(f"{w029_fn_count} redundant per-function cflags would be dropped")
-                if w029_preset_count:
-                    parts.append(f"{w029_preset_count} redundant cflags presets would be dropped")
-                if section_count:
-                    parts.append(f"{section_count} missing SECTIONs would be backfilled")
-                if parts:
-                    console.print(f"\nDry run: {'; '.join(parts)}")
-            else:
-                if w029_fn_count:
-                    parts.append(f"dropped {w029_fn_count} redundant per-function cflags")
-                if w029_preset_count:
-                    parts.append(f"dropped {w029_preset_count} redundant cflags presets")
-                if section_count:
-                    parts.append(f"backfilled {section_count} missing SECTIONs")
-                if parts:
-                    console.print(f"\n[bold]Fixed:[/bold] {'; '.join(parts)}")
+            if w029_fn_count:
+                parts.append(f"{drop} {w029_fn_count:,} redundant per-function cflags")
+            if w029_preset_count:
+                parts.append(f"{drop} {counted(w029_preset_count, 'redundant cflags preset')}")
+            if section_count:
+                parts.append(f"{backfill} {counted(section_count, 'missing SECTION')}")
+            if parts:
+                heading = "Dry run:" if dry_run else "[bold]Fixed:[/bold]"
+                console.print(f"\n{heading} {'; '.join(parts)}")
 
     if error_count > 0 or (warnings_as_errors is True and warning_count > 0):
         import sys

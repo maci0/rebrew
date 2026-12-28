@@ -35,6 +35,7 @@ from rebrew.cli import (
 lazy from rebrew.data.layout import built_data_va, built_data_vas_from_map
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.present import address_table
 lazy from rebrew.utils import counted, numpy_module
 lazy from rebrew.verify.operand_report import operand_report
 
@@ -314,19 +315,25 @@ def main(
             f"{counted(len(here), 'symbol')}, {good + bad} in the metadata: {good} at the reference "
             f"address, {bad} at another"
         )
-        for sym, exp, act in shown:
+        if shown:
             console.print(
-                f"  {untrusted_ident(sym):32} exp {exp:#010x}  our {act:#010x}  d {act - exp:+#x}"
+                address_table(
+                    {"symbol": sym, "expected": exp, "actual": act} for sym, exp, act in shown
+                )
             )
         if shift_report is not None:
             best = shift_report["best_shift"]
             verdict = (
-                "size edit can only lose" if best == 0 else f"tail matches best at shift {best:+d}"
+                "the tail matches best where it is"
+                if best == 0
+                else f"the tail matches best at shift {best:+d}"
             )
-            console.print(f"  shift veto at {shift_report['cut']}: {verdict}")
+            console.print(f"  bytes after {shift_report['cut']}: {verdict}")
             for row in shift_report["scores"]:
-                mark = "  <-- current" if row["shift"] == 0 else ""
-                console.print(f"    shift {row['shift']:+d}  {row['matches']} matches{mark}")
+                mark = "  (current)" if row["shift"] == 0 else ""
+                console.print(
+                    f"    shift {row['shift']:+d}  {counted(row['matches'], 'matching byte')}{mark}"
+                )
         if drifted:
             console.print("  [dim]placement drift by object:[/dim]")
             for stats in drifted[:limit]:
@@ -378,15 +385,15 @@ def _check_operands(
                 console.print(f"    stored {finding['status']}: {finding['reason']}", markup=False)
             if finding["kind"] == "content":
                 console.print(
-                    f"    from {finding['difference']}  exp {finding['native_bytes']}  "
-                    f"our {finding['built_bytes']}",
+                    f"    from {finding['difference']}  expected {finding['native_bytes']}  "
+                    f"built {finding['built_bytes']}",
                     markup=False,
                 )
             for row in finding["operands"]:
-                expected = f"exp {row['expected']}  " if "expected" in row else ""
+                expected = f"expected {row['expected']}  " if "expected" in row else ""
                 console.print(
                     f"    {untrusted_ident(row['function'])}+0x{row['offset']:x}  "
-                    f"{row['instruction']}  {expected}our {row['actual']}",
+                    f"{row['instruction']}  {expected}built {row['actual']}",
                     markup=False,
                 )
         for entry in report["unused_accepted"]:

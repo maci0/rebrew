@@ -1592,7 +1592,7 @@ def _lint_preamble(
         eval_errs, eval_warns = evaluated.validate(min_va=min_valid_va_for(cfg))
         if not json_output:
             for e in eval_errs:
-                console.print(f"[bold red]LINT ERROR:[/bold red] {untrusted_ident(e)}")
+                console.print(f"[red bold]error:[/red bold] {error_text(untrusted_ident(e))}")
             for w in eval_warns:
                 console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_ident(w))}")
     return lint_annos, name_to_va
@@ -1864,7 +1864,8 @@ def _run_test_impl(
         no_verdict["message"] = cmp.message
         no_verdict["error"] = cmp.error.to_dict() if cmp.error is not None else None
         if not json_output:
-            console.print(f"[red]NOT_RUN[/red] {untrusted_ident(cmp.message)}")
+            reason = cmp.message.removeprefix("not run").lstrip(": ")
+            console.print(f"[red]NOT_RUN[/red] {untrusted_ident(reason)}")
         return no_verdict
     if cmp.status == "COMPILE_ERROR":
         # No error behind it: the toolchain ran and rejected the source.  The
@@ -2895,7 +2896,7 @@ def _test_multi(
                 if not json_output:
                     console.print(
                         f"[yellow]warning:[/yellow] verify-cache patch failed for "
-                        f"{len(cache_patches)} entries (status may be stale): "
+                        f"{counted(len(cache_patches), 'entry')} (status may be stale): "
                         f"{error_text(untrusted_ident(exc))}"
                     )
 
@@ -2982,7 +2983,7 @@ def emit_test_batch(
             if not unique_entries:
                 console.print("No testable source files found")
                 return
-            console.print(f"[bold]Batch test candidates ({total} functions):[/bold]")
+            console.print(f"[bold]Would test {counted(total, 'function')}:[/bold]")
             for e in unique_entries:
                 console.print(
                     f"  0x{e.va:08x} {untrusted_ident(e.name)} "

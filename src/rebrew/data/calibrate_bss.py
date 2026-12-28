@@ -347,9 +347,10 @@ def main(
     else:
         for row in iters:
             console.print(
-                f"iter {row['iter']}: raw .data VS=0x{row['vs']:x} delta={row['delta']:+d}"
+                f"Iteration {row['iter']}: .data has 0x{row['vs']:x} bytes, "
+                + (f"{row['delta']:+,} to the target" if row["delta"] else "as the target")
             )
-        console.print(f"Calibrated (target 0x{target_vs_int:x})")
+        console.print(f"Calibrated: .data has the 0x{target_vs_int:x} bytes of the target")
 
 
 def main_entry() -> None:

@@ -919,7 +919,9 @@ def import_state(
             if dry_run:
                 proposed.append(dict(proto_row))
             elif not json_output:
-                console.print(f"  Conflict prototype 0x{va:08x} (use --accept-binsync)")
+                console.print(
+                    f"  conflict 0x{va:08x}: the prototypes differ (--accept-binsync takes the one of BinSync)"
+                )
             skipped += 1
         elif proto_differs and dry_run:
             proposed.append(dict(proto_row))
@@ -1069,7 +1071,8 @@ def import_state(
         # No resolution flag → report conflict, no write
         if not json_output and not dry_run:
             console.print(
-                f"  CONFLICT 0x{va:08x}: local={local_name!r} vs binsync={bs_name!r}", markup=False
+                f"  conflict 0x{va:08x}: {local_name or 'none'} here, {bs_name or 'none'} in BinSync",
+                markup=False,
             )
 
     if stub_identities or stub_statuses:

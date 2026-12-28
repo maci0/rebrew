@@ -467,7 +467,7 @@ class TestCommand:
         assert result.exit_code == 1
         assert "_counter for other at 0x00403008" in result.output
         assert "mov ecx, dword ptr [0x403008]" in result.output
-        assert "exp 0x00403000  our 0x00403018" in result.output
+        assert "expected 0x00403000  built 0x00403018" in result.output
 
     def test_accepted_finding_passes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = _run(_project(tmp_path, config=ACCEPTED), monkeypatch, "--json")

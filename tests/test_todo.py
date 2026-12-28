@@ -1583,7 +1583,7 @@ class TestCollectAllIntegration:
         setup_items = [i for i in items if i.category == CAT_SETUP]
         start_items = [i for i in items if i.category == CAT_START_FUNCTION]
         assert [(i.command, i.description) for i in setup_items] == [
-            ("rebrew todo --json", "Run todo to survey 1 functions"),
+            ("rebrew todo --json", "Run todo to survey 1 function"),
             ("rebrew skeleton --batch 5", "Generate first skeleton files to start reversing"),
         ]
         assert len(start_items) == 1

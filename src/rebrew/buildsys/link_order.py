@@ -630,7 +630,9 @@ def main(
         elif not in_sync:
             _print_drift(diff)
         else:
-            console.print(f"{_CMAKE_LISTS} SOURCES match VA order ({len(computed)} files)")
+            console.print(
+                f"{_CMAKE_LISTS} SOURCES match VA order ({counted(len(computed), 'file')})"
+            )
         if not in_sync:
             raise typer.Exit(code=EXIT_MISMATCH)
         return
@@ -641,7 +643,7 @@ def main(
         else:
             atomic_write_text(cmake, render_block(text, block, computed), encoding=cmake_encoding)
             console.print(
-                f"Rewrote {block.label} in {cmake.name}: {len(computed)} sources in VA order"
+                f"Rewrote {block.label} in {cmake.name}: {counted(len(computed), 'source')} in VA order"
             )
             if dropped:
                 names = ", ".join(dropped)
@@ -662,8 +664,8 @@ def main(
         _print_drift(diff)
     if not in_sync:
         console.print(
-            f"[yellow]warning:[/yellow] {_CMAKE_LISTS} SOURCES differ from VA order "
-            "re-run with --apply to enforce"
+            f"[yellow]warning:[/yellow] {_CMAKE_LISTS} SOURCES differ from VA order. "
+            "--apply rewrites them."
         )
 
 

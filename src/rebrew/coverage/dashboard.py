@@ -157,6 +157,7 @@ lazy from rebrew.utils import (
     allowed_hosts_for as _shared_allowed_hosts_for,
 )
 lazy from rebrew.utils import (
+    counted,
     escape_log_text,
     floor_pct,
     fold_host,
@@ -3379,16 +3380,16 @@ def main(
         totals = served_totals()
         _server_notice(
             "INFO",
-            f"[dim]served {totals['requests']} requests "
+            f"[dim]served {counted(totals['requests'], 'request')} "
             f"({totals['not_modified']} revalidated), "
-            f"{totals['server_errors']} server errors, "
-            f"{totals['client_errors']} client errors, "
-            f"{totals['timeouts']} timeouts, "
-            f"{totals['busy_refusals']} busy refusals, "
+            f"{counted(totals['server_errors'], 'server error')}, "
+            f"{counted(totals['client_errors'], 'client error')}, "
+            f"{counted(totals['timeouts'], 'timeout')}, "
+            f"{counted(totals['busy_refusals'], 'busy refusal')}, "
             f"{totals['slow_requests']} slow, "
-            f"slowest {totals['slowest_ms']:.1f}ms, "
-            f"{totals.get('trace_spans_dropped', 0)} trace spans dropped, "
-            f"{totals.get('trace_spans_failed', 0)} trace spans failed[/dim]",
+            f"slowest {totals['slowest_ms']:.1f} ms, "
+            f"{counted(totals.get('trace_spans_dropped', 0), 'trace span')} dropped, "
+            f"{totals.get('trace_spans_failed', 0)} failed[/dim]",
         )
         with _Handler._stats_lock:
             _unmeasured = _Handler._unmeasured_latency_count

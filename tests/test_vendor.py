@@ -229,7 +229,7 @@ class TestVendor:
         _tree(tmp_path)
         result = CliRunner().invoke(app, ["--root", str(tmp_path), "lib.toml"])
         assert result.exit_code == 0, result.output
-        assert "lib: 1 patches, check ok" in result.output
+        assert "lib: 1 patch, check ok" in result.output
 
     def test_manifest_with_utf8_bom(self, tmp_path: Path) -> None:
         """A BOM-prefixed manifest (Windows editor) parses; tomllib.load rejects it."""

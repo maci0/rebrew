@@ -2144,6 +2144,18 @@ class TestPrintResults:
         assert all(f"0x{va:08x}" in out for va in (0x1000, 0x1010, 0x1020))
         assert out.count("9 B differ") == 1
 
+    def test_a_shared_reason_names_twelve_functions_and_counts_the_rest(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fail_details = [(_ann(0x1000 + 16 * i), "no toolchain") for i in range(30)]
+        results = [
+            {"va": f"0x{0x1000 + 16 * i:08x}", "name": "f", "size": 8, "status": "NOT_RUN"}
+            for i in range(30)
+        ]
+        out = " ".join(self._call(monkeypatch, results=results, fail_details=fail_details).split())
+        assert "0x000010b0, and 18 more" in out
+        assert "0x000010c0" not in out
+
 
 class TestVerifyWatch:
     def test_watch_dispatches_retest(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -139,7 +139,7 @@ def apply_commands_via_cli(
                 f"[yellow]warning:[/yellow] ghidra-cli {tool} failed for {addr}: {error_text(str(reason))}"
             )
         elif errors == MCP_ERROR_PRINT_LIMIT + 1:
-            console.print("[yellow]warning:[/yellow] ... suppressing further errors")
+            console.print("[yellow]warning:[/yellow] later failures are counted, not printed")
         reason_str = str(reason)
         first_line = reason_str.splitlines()[0] if reason_str.strip() else reason_str
         key = f"{tool}: {first_line}"[:MCP_SUMMARY_REASON_CHARS]

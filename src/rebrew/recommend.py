@@ -343,7 +343,7 @@ def recommend_link_order(
         return None
     return _rec(
         "link-order",
-        [f"{len(current)} sources out of VA order"],
+        [f"{counted(len(current), 'source')} out of VA order"],
         "rebrew build link-order --apply",
         applyable=True,
     )
@@ -386,7 +386,7 @@ def recommend_lint_fixable(
     fixable = sorted({f"{f}: {c}" for f, c in fixable_rows})
     return _rec(
         "lint-fixable",
-        [f"{len(fixable)} fixable findings ({', '.join(sorted(FIXABLE_LINT))})"],
+        [f"{counted(len(fixable), 'fixable finding')} ({', '.join(sorted(FIXABLE_LINT))})"],
         "rebrew lint --fix",
         files=sorted({f for f, _ in fixable_rows}),
         applyable=True,
@@ -484,7 +484,7 @@ def recommend_fix_sizes(
     shown = _preview_items([f"0x{va:08x}" for va in missing])
     return _rec(
         "fix-sizes",
-        [f"{len(missing)} functions without SIZE ({shown})"],
+        [f"{counted(len(missing), 'function')} without SIZE ({shown})"],
         "rebrew verify --fix-sizes",
         functions=missing,
     )
@@ -521,7 +521,7 @@ def recommend_foreign_sources(
         return None
     return _rec(
         "foreign-sources",
-        [f"{len(foreign)} files carry no {target_module_name} binding; excluded from build"],
+        [f"{counted(len(foreign), 'file')} outside the build: no {target_module_name} binding"],
         "rebrew build cmake-sources --json",
         files=sorted(foreign),
     )
@@ -600,7 +600,7 @@ def recommend_data_drift(
     shown = _preview_items([name for _, _, name in drift])
     return _rec(
         "data-drift",
-        [f"{len(drift)} data symbols drift ({shown})"],
+        [f"{counted(len(drift), 'data symbol')} at another address ({shown})"],
         "rebrew verify --data",
         functions=[va for _, va, _ in drift],
     )
@@ -616,7 +616,7 @@ def recommend_stub_sort(
         return None
     return _rec(
         "stub-sort",
-        [f"{len(missing)} inventory functions without annotations"],
+        [f"{counted(len(missing), 'inventory function')} without annotations"],
         "rebrew source document-unmatched --json",
         functions=missing[:10],
     )
@@ -799,7 +799,7 @@ def recommend_start_data(
     shown = _preview_items([name for _, _, name in unchecked])
     return _rec(
         "start-data",
-        [f"{len(unchecked)} data symbols never verified ({shown})"],
+        [f"{counted(len(unchecked), 'data symbol')} never verified ({shown})"],
         "rebrew verify --data",
         functions=[va for _, va, _ in unchecked[:10]],
     )
@@ -907,7 +907,7 @@ def _lane(name: str) -> Generator[None]:
     try:
         yield
     except Exception:
-        log.warning("recommend: %s lane failed, its advice is omitted", name, exc_info=True)
+        log.warning("recommend: the %s check failed, its advice is left out", name, exc_info=True)
 
 
 def _collect_hygiene(

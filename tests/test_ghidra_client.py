@@ -1260,7 +1260,7 @@ class TestApplyCommandsViaMcp:
             # retry 1: A fails; B resolves → still_failing=[A]
             _err_rpc("no such struct"),
             _ok_rpc(),
-            # retry 2 (last): A fails → PERMANENT FAIL
+            # retry 2 (last): A fails → failed for good
             _err_rpc("no such struct"),
         ]
         monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
@@ -1296,7 +1296,7 @@ class TestApplyCommandsViaMcp:
             # retry pass 2: C resolves
             _err_rpc("bad struct"),
             _ok_rpc(),
-            # retry pass 3 (last): markup struct fails → PERMANENT FAIL
+            # retry pass 3 (last): markup struct fails → failed for good
             _err_rpc("bad struct"),
         ]
         monkeypatch.setattr("httpx.Client", lambda **kw: _FakeClient(script))
@@ -1309,7 +1309,7 @@ class TestApplyCommandsViaMcp:
         assert (result.success, result.errors) == (2, 1)
         captured = capsys.readouterr()
         out = captured.out + captured.err
-        assert "PERMANENT FAIL" in out
+        assert "Failed in the last pass" in out
         assert "[bold red]Evil[/bold red]" in out
 
     def test_metadata_next_start_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:

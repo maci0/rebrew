@@ -343,7 +343,9 @@ def inspect_imports(
     print_truncated_if(
         page_truncated(total, offset, len(paged_imports)), len(paged_imports), total, offset, limit
     )
-    console.print(f"[bold]{total}[/] imported APIs from [bold]{untrusted_ident(binary)}[/]:")
+    console.print(
+        f"[bold]{counted(total, 'imported API')}[/] from [bold]{untrusted_ident(binary)}[/]:"
+    )
     for rec in paged_imports:
         if rec["name"]:
             console.print(
@@ -357,7 +359,7 @@ def inspect_imports(
                 f"  [dim]0x00000000  {'(whole library)':30s}  {untrusted_text(rec['dll'])}[/dim]"
             )
     if stubs:
-        console.print(f"\n[bold]{len(stubs)}[/] import stubs found in .text:")
+        console.print(f"\n[bold]{counted(len(stubs), 'import stub')}[/] in .text:")
         for va, name in sorted(stubs.items()):
             console.print(f"  0x{va:08x}  jmp [{untrusted_text(name)}]")
 

@@ -25,6 +25,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 lazy from rebrew.formats.binary_loader import ExportParseError, parse_exports
+lazy from rebrew.utils import counted
 
 #: Names printed per direction before truncation; the counts already give the
 #: size of a fully renamed (thousands-line) export table.
@@ -94,11 +95,11 @@ def main(
     else:
         console.print(
             f"[bold]Original:[/bold] {untrusted_ident(result['original'])} "
-            f"({result['original_count']} exports)"
+            f"({counted(result['original_count'], 'export')})"
         )
         console.print(
             f"[bold]Built:[/bold]    {untrusted_ident(result['recompiled'])} "
-            f"({result['recompiled_count']} exports)"
+            f"({counted(result['recompiled_count'], 'export')})"
         )
         for name in result["missing"][:_PRINT_LIMIT]:
             console.print(f"  [red]missing:[/red] {untrusted_ident(name)}")

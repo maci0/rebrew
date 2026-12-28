@@ -52,7 +52,7 @@ class TestFunctionEntryFromDict:
 
     def test_missing_keys_raise(self) -> None:
         with pytest.raises(
-            ValueError, match=re.escape("must contain 'va' and 'size': got ['name', 'va']")
+            ValueError, match=re.escape("must contain 'va' and 'size': got name, va")
         ):
             FunctionEntry.from_dict({"va": 1, "name": "f"})
 
@@ -67,7 +67,9 @@ class TestFunctionEntryFromDict:
         # Pin the message: a bare ValueError also passes if from_dict rejects
         # empty dicts for another reason (e.g. a name check) after losing the
         # missing-va/size guard.
-        with pytest.raises(ValueError, match=re.escape("must contain 'va' and 'size': got []")):
+        with pytest.raises(
+            ValueError, match=re.escape("must contain 'va' and 'size': got nothing")
+        ):
             FunctionEntry.from_dict({})
 
 

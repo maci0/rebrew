@@ -8,6 +8,7 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.c_syntax.symbolize import symbolize_code, symbolize_file
+lazy from rebrew.utils import counted
 
 app = typer.Typer(
     help="Rewrite raw (T *) 0xVA casts to the data symbols the reference relocates.",
@@ -76,7 +77,9 @@ def main(
     for name in report["declared"]:
         console.print(f"declared {name}", markup=False)
     verb = "would rewrite" if report["dry_run"] else "rewrote"
-    console.print(f"{verb} {report['changed']} operands in {report['file']}", markup=False)
+    console.print(
+        f"{verb} {counted(report['changed'], 'operand')} in {report['file']}", markup=False
+    )
 
 
 def main_entry() -> None:

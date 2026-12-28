@@ -1582,10 +1582,12 @@ def main(
         console.print(r["definition"])
     if dry_run and new_structs:
         console.print(
-            f"[dim]--dry-run: {counted(len(new_structs), 'new struct')} would be appended to {output}[/dim]"
+            f"[dim]Dry run: would append {counted(len(new_structs), 'new struct')} to {output}[/dim]"
         )
     if not new_structs and results and not any(r["anonymous"] for r in results):
-        console.print("[dim]No NEW structs; the recovered layouts are already declared.[/dim]")
+        console.print(
+            "[dim]No new structs: the project declares the recovered layouts already.[/dim]"
+        )
 
 
 def main_entry() -> None:

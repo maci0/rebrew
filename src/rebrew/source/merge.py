@@ -1415,11 +1415,11 @@ def _report_merge(
         json_print(payload)
         return
     console.print(
-        f"Merged [bold]{len(func_out)}[/] functions from {len(input_files)} files "
+        f"Merged {counted(len(func_out), 'function')} from {counted(len(input_files), 'file')} "
         f"into {output_path.name}"
     )
     if delete:
-        console.print("Deleted original input files after merge")
+        console.print("Deleted the input files")
         return
     console.print(
         "[dim]Rows now name the output. Re-run with --delete to remove the input copies.[/dim]"

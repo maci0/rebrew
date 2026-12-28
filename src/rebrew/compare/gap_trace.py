@@ -35,7 +35,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import extract_bytes
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
-lazy from rebrew.utils import TerminalTable, counted, untrusted_ident
+lazy from rebrew.utils import TerminalTable, byte_size, counted, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -576,8 +576,8 @@ def main(
         size = real
     elif real and size != real:
         console.print(
-            f"  NOTE: size {size} passed but the next function starts {real} bytes on "
-            f"({real - size:+d}); the reference real body is {real}. Omit size to use it."
+            f"note: the size is {byte_size(size)}, but the next function starts after "
+            f"{byte_size(real)} ({real - size:+,}). Without a size, rebrew takes the {byte_size(real)}."
         )
 
     info = load_binary(cfg.target_binary)
