@@ -786,6 +786,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.locking",
             "metadata.source_provenance",
             "metadata.storage",
+            "status_style",
             "utils",
             "workspace",
         }
