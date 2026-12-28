@@ -10,7 +10,12 @@ from source_util import write_source
 from typer.testing import CliRunner
 
 from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH
-from rebrew.compare.stack_analysis import _parse_bp_slot_fast, analyze_frame, compare_frames
+from rebrew.compare.stack_analysis import (
+    _parse_bp_slot_fast,
+    analyze_frame,
+    compare_frames,
+    frame_base,
+)
 from rebrew.compare.stack_cmp import app
 
 # Hand-crafted 32-bit x86 encodings.
@@ -209,6 +214,23 @@ class TestCompareFrames:
         assert "vs compiled esp-based" in " ".join(gcc["diffs"])
         assert not re.search(r"/(Oy|O1|Gs)", " ".join(gcc["diffs"] + gcc["hints"]))
         assert len(gcc["hints"]) == len(msvc["hints"])
+
+    @pytest.mark.parametrize(
+        ("word", "with_frame", "without"),
+        [
+            (2, "bp frame", "sp-based (/Oy)"),
+            (4, "ebp frame", "esp-based (/Oy)"),
+            (8, "rbp frame", "rsp-based"),
+        ],
+    )
+    def test_the_registers_have_the_width_of_the_code(
+        self, word: int, with_frame: str, without: str
+    ) -> None:
+        frames = analyze_frame(EBP_FRAME_0X28, 0x1000, 4), analyze_frame(ESP_FRAME_0X20, 0x1000, 4)
+        assert [frame_base(frame, word=word) for frame in frames] == [with_frame, without]
+        assert f"target {with_frame} vs compiled {without}" in " ".join(
+            compare_frames(*frames, word=word)["diffs"]
+        )
 
     def test_slot_diff_with_fp(self) -> None:
         a = analyze_frame(EBP_FRAME_0X28, 0x1000, 4)  # [ebp-4]

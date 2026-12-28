@@ -42,7 +42,7 @@ from rebrew.binary.analysis import (
 )
 lazy from rebrew.binary.cfg_ged import cfg_similarity
 lazy from rebrew.compare.pinned_diff import SequenceMatcherWithPins
-lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames
+lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames, stack_word_size
 lazy from rebrew.matching.semantics import is_effective_match
 lazy from rebrew.utils import agree, counted, floor_pct, truncate_text
 
@@ -774,6 +774,7 @@ def _frame_comparison(
         return compare_frames(
             analyze_frame(target_bytes, va, mode, insns=target_insns),
             analyze_frame(compiled_bytes, va, mode, insns=compiled_insns),
+            word=stack_word_size(mode),
         )
     except Exception:  # frame info is best-effort
         logger.debug("frame comparison failed at 0x%08x", va, exc_info=True)

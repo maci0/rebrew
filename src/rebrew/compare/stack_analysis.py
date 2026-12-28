@@ -34,6 +34,8 @@ lazy import capstone  # module-level: analyze_frame is a hot path (near-diag cal
 lazy from rebrew.binary.analysis import capstone_handle
 lazy from rebrew.utils import parse_int_literal
 
+#: Frame and stack register by the bytes of a stack word.
+_FRAME_REGS: dict[int, tuple[str, str]] = {2: ("bp", "sp"), 4: ("ebp", "esp"), 8: ("rbp", "rsp")}
 _BP_NAMES: frozenset[str] = frozenset(("bp", "ebp", "rbp"))
 _FP_MOV_OPS: frozenset[str] = frozenset(("ebp, esp", "bp, sp", "rbp, rsp"))
 _SP_PREFIXES: tuple[str, ...] = ("esp, ", "sp, ", "rsp, ")
@@ -79,6 +81,11 @@ def _parse_bp_slot_fast(op_str: str) -> tuple[bool, int | None]:
     return True, disp if disp != 0 else None
 
 
+def stack_word_size(cs_mode: int) -> int:
+    """Bytes of a stack word in capstone mode *cs_mode*."""
+    return 8 if cs_mode == capstone.CS_MODE_64 else 4 if cs_mode == capstone.CS_MODE_32 else 2
+
+
 def analyze_frame(
     code: bytes,
     va: int,
@@ -105,7 +112,7 @@ def analyze_frame(
     When *insns* is provided (a sequence of :class:`~rebrew.binary.analysis.Insn`
     records for *code* at *va*), reuse it instead of running ``disasm_lite`` again.
     """
-    word = 8 if cs_mode == capstone.CS_MODE_64 else 4 if cs_mode == capstone.CS_MODE_32 else 2
+    word = stack_word_size(cs_mode)
     md_det: Any = None
     # Lazily resolved capstone detail constants, set on first detail decode.
     sp_regs: frozenset[int] | None = None
@@ -274,15 +281,19 @@ def analyze_frame(
     }
 
 
-def frame_base(frame: dict[str, Any], *, posix_style: bool = False) -> str:
-    """The register a frame is addressed from, with the MSVC flag that omits the frame pointer."""
+def frame_base(frame: dict[str, Any], *, posix_style: bool = False, word: int = 4) -> str:
+    """The register a frame is addressed from, with the MSVC flag that omits the frame pointer.
+
+    *word* is the size of a stack word; MSVC has ``/Oy`` for 32-bit code only.
+    """
+    frame_reg, stack_reg = _FRAME_REGS[word]
     if frame["frame_pointer"]:
-        return "ebp frame"
-    return "esp-based" if posix_style else "esp-based (/Oy)"
+        return f"{frame_reg} frame"
+    return f"{stack_reg}-based" if posix_style or word == 8 else f"{stack_reg}-based (/Oy)"
 
 
 def compare_frames(
-    target: dict[str, Any], compiled: dict[str, Any], *, posix_style: bool = False
+    target: dict[str, Any], compiled: dict[str, Any], *, posix_style: bool = False, word: int = 4
 ) -> dict[str, Any]:
     """Compare two :func:`analyze_frame` results into a verdict + hints.
 
@@ -290,7 +301,8 @@ def compare_frames(
     slot layout only when BOTH sides use a frame pointer (an esp-based side
     has no comparable displacement set). Hints suggest CFLAGS experiments;
     they do not establish the cause of a difference. *posix_style* leaves out
-    the MSVC flags, which the compiler of the project does not have.
+    the MSVC flags, which the compiler of the project does not have. *word* is
+    the size of a stack word and picks the register names.
     """
     diffs: list[str] = []
     hints: list[str] = []
@@ -306,10 +318,10 @@ def compare_frames(
             else "local layout differs: /O1 vs /O2, a missing/extra local, or a /Gs stack probe"
         )
     if target["frame_pointer"] != compiled["frame_pointer"]:
-        t_side = frame_base(target, posix_style=posix_style)
-        c_side = frame_base(compiled, posix_style=posix_style)
+        t_side = frame_base(target, posix_style=posix_style, word=word)
+        c_side = frame_base(compiled, posix_style=posix_style, word=word)
         diffs.append(f"frame pointer: target {t_side} vs compiled {c_side}")
-        flag = "" if posix_style else "; /Oy on one side only"
+        flag = "" if posix_style or word == 8 else "; /Oy on one side only"
         hints.append(f"frame-pointer omission mismatch{flag}")
     if target["ret_popping"] != compiled["ret_popping"]:
         diffs.append(
@@ -331,7 +343,7 @@ def compare_frames(
             )
             if not any("local layout" in h for h in hints):
                 hints.append(
-                    "different [ebp±N] slots; the C declares a different "
+                    f"different [{_FRAME_REGS[word][0]}±N] slots; the C declares a different "
                     "local-variable layout than the original"
                 )
 

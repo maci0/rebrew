@@ -27,7 +27,12 @@ lazy from rebrew.cli import (
     json_print,
     require_config,
 )
-lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames, frame_base
+lazy from rebrew.compare.stack_analysis import (
+    analyze_frame,
+    compare_frames,
+    frame_base,
+    stack_word_size,
+)
 lazy from rebrew.formats.binary_loader import capstone_mode_for_arch
 lazy from rebrew.utils import byte_size, untrusted_ident
 
@@ -71,7 +76,8 @@ def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> 
     cs_mode = capstone_mode_for_arch(getattr(params.cfg, "arch", ""))
     target_frame = analyze_frame(params.target_bytes, params.va_int, cs_mode)
     compiled_frame = analyze_frame(obj_bytes, params.va_int, cs_mode)
-    comparison = compare_frames(target_frame, compiled_frame, posix_style=posix_style)
+    word = stack_word_size(cs_mode)
+    comparison = compare_frames(target_frame, compiled_frame, posix_style=posix_style, word=word)
 
     payload = {
         "va": f"0x{params.va_int:08x}",
@@ -95,7 +101,7 @@ def run_stack_cmp(seed_c: str, json_output: bool, target: str | None = None) -> 
             in_hex = f" (0x{size:x})" if size > 9 else ""
             console.print(
                 f"  {label} {byte_size(size)}{in_hex}, "
-                f"{frame_base(frame, posix_style=posix_style)}, "
+                f"{frame_base(frame, posix_style=posix_style, word=word)}, "
                 f"ret {frame['ret_popping']}"
             )
         if comparison["diffs"]:

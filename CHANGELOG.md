@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fix:** `diagnose stack` names the registers of the code it compares: "rsp-based" for a 64-bit function. It printed "esp-based (/Oy)" for every function, and `/Oy` exists for 32-bit code only.
 - **Changed:** `imports` in the JSON of `binary analyze` has no record without a name for each library that an ELF file needs. `count`, `dlls[].count` and `entries` hold the imported functions and variables: 48 for `/usr/bin/file`, 50 before. A library without one stays in `dlls` with the count 0. `binary imports list --json` keeps the records of the libraries.
 - **Changed:** `library identify` names an ELF library as the file does: `module` and `modules` are `libc.so.6`, before `LIBC.SO`. A DLL keeps its stem in upper case (`KERNEL32`). The rows of a project keep the name they have, new rows get the new one, and `lint` and `[targets.<name>.external_libs]` treat both as one library.
 - **Fix:** `binary imports list` counts the functions and the libraries of an ELF file apart ("8 imported APIs, 1 library"), and a library has no address. It counted each library as an API at 0x00000000. `binary analyze` counts functions only, in its report too.
