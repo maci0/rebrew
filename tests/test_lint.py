@@ -3469,6 +3469,60 @@ class TestMarkerVaOrder:
         if descending:
             assert warnings[0][0] == 3
 
+    @pytest.mark.parametrize("descending", [False, True])
+    def test_conditional_counterpart_uses_its_module_definition(
+        self, tmp_path: Path, descending: bool
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.metadata.functions import record_function_rows
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[targets.dd]\nmodule = "DD"\nbinary = "dd.exe"\nreversed_dir = "."\ndefines = ["DD_RENDERER"]\n'
+            '[targets.tl]\nmodule = "TL"\nbinary = "tl.exe"\nreversed_dir = "."\n',
+            encoding="utf-8",
+        )
+        first, second = (0x402000, 0x401000) if descending else (0x401000, 0x402000)
+        f = tmp_path / "texture.c"
+        f.write_text(
+            "#ifdef DD_RENDERER\n"
+            "int create(void) { return 1; }\n"
+            f"/* ADDRESS: DD 0x{second:x} */\n"
+            "int finish(void) { return 2; }\n"
+            "#else\n"
+            "/* ADDRESS: TL 0x403000 */\n"
+            "int create(void) { return 3; }\n"
+            "int finalize(void) { return 4; }\n"
+            "#endif\n",
+            encoding="utf-8",
+        )
+        rows = [
+            ("DD", first, "create"),
+            ("DD", second, "finish"),
+            ("TL", 0x403000, "create"),
+            ("TL", 0x404000, "finalize"),
+        ]
+        record_function_rows(
+            tmp_path,
+            [
+                {
+                    "module": module,
+                    "va": va,
+                    "identity": {
+                        "file": f.name,
+                        "kind": "FUNCTION",
+                        "name": name,
+                        "symbol": "_" + name,
+                    },
+                    "fields": {"size": 16},
+                }
+                for module, va, name in rows
+            ],
+        )
+        warnings = self._w030(lint_file(f, cfg=load_config(tmp_path, target="tl")))
+        assert [(line, message.split()[0]) for line, message in warnings] == (
+            [(3, "DD")] if descending else []
+        )
+
     def test_metadata_only_identity_does_not_warn(self, tmp_path: Path) -> None:
         f = _write_c(
             tmp_path,

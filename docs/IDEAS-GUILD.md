@@ -14,6 +14,29 @@ not this repository. See the [CLI reference](CLI.md).
   and [batch status writes](#batch-status-writes-for-multi-function-test-promotion):
   later comparison and verification changes.
 
+## Conditional definitions in the VA-order check (2026-12-29)
+
+The Guild texture rename gives DirectDraw and T&L providers the same
+`ts_Create` spelling in separate branches of `ts_texture.c`. In the
+`7988b52c0d` texture projection, W030 attributed GOLD `0x00461220` to the
+T&L definition at line 1964. The DD definition at line 1647 still precedes
+`ts_FinishAlloc` at line 1823, as its VA requires.
+
+Resolve duplicate spellings by exact ADDRESS anchor or the binding's target
+preprocessor condition. Check genuinely descending definitions as before.
+Replay with:
+
+```sh
+make test-one T=tests/test_lint.py::TestMarkerVaOrder
+rebrew lint src/Develop/Units/d3/ts_texture.c --all-targets --json
+```
+
+Run the lint replay in the Guild texture projection after both providers
+have their archived spelling. Pinned 6.190.0 also accepts a verified
+`/* ADDRESS: GOLD 0x00461220 */` above the existing GOLDDE anchor on the DD
+body. That source annotation keeps both bodies and all renderer guards in
+place.
+
 ## October 24 follow-up audit
 
 - Already implemented: native archive matching (`library match --va`),
