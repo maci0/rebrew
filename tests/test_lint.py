@@ -457,9 +457,15 @@ class TestWarnings:
 
     @pytest.mark.parametrize(
         ("configured", "module"),
-        [("LIBC.SO", "libc.so.6"), ("libc.so.6", "LIBC.SO"), ("libstdc++.so.6", "LIBSTDC_.SO")],
+        [
+            ("LIBC.SO", "libc.so.6"),
+            ("libc.so.6", "LIBC.SO"),
+            ("libstdc++.so.6", "LIBSTDC_.SO"),
+            ("LIBSTDC_6", "LIBSTDC++-6"),
+            ("LIBSTDC++-6", "LIBSTDC_6"),
+        ],
     )
-    def test_w006_reads_both_names_of_an_elf_library(
+    def test_w006_reads_both_names_of_a_library(
         self, tmp_path: Path, configured: str, module: str
     ) -> None:
         """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
@@ -4104,22 +4110,26 @@ class TestW035UnknownModules:
         # Without the cross-target view it would still be flagged.
         assert "matches no target module" in self._warnings(self._cfg(tmp_path))
 
-    @pytest.mark.parametrize("configured", ["LIBC.SO", "libc.so.6"])
-    def test_both_names_of_an_elf_library_are_one_library(
-        self, tmp_path: Path, configured: str
+    @pytest.mark.parametrize(
+        ("older", "current"), [("LIBC.SO", "libc.so.6"), ("LIBSTDC_6", "LIBSTDC++-6")]
+    )
+    @pytest.mark.parametrize("which", [0, 1])
+    def test_both_names_of_a_library_are_one_library(
+        self, tmp_path: Path, older: str, current: str, which: int
     ) -> None:
         """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        configured = (older, current)[which]
         write_store_fixture(
             tmp_path / "rebrew-functions.toml",
-            'format = 3\n["LIBC.SO.0x1000"]\nkind = "LIBRARY"\n\n'
-            '["libc.so.6.0x1010"]\nkind = "LIBRARY"\n',
+            f'format = 3\n["{older}.0x1000"]\nkind = "LIBRARY"\n\n'
+            f'["{current}.0x1010"]\nkind = "LIBRARY"\n',
             encoding="utf-8",
         )
         assert self._warnings(self._cfg(tmp_path, library_modules=[configured])) == ""
         assert self._warnings(self._cfg(tmp_path, all_library_modules=[configured])) == ""
         unknown = self._warnings(self._cfg(tmp_path))
         assert unknown.count("matches no target module") == 1
-        assert "'libc.so.6'" in unknown
+        assert repr(current) in unknown
 
 
 class TestW036StrayMetadataStore:

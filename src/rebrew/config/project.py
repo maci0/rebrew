@@ -109,8 +109,8 @@ lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     EXECUTION_BACKEND_ERROR,
     container_backend,
+    is_elf_library_name,
     load_tomllib,
-    older_library_module,
     resolved_path,
     stat_identity,
     try_parse_int,
@@ -1827,7 +1827,7 @@ def load_config(
         # keeps the name of its file ("libc.so.6").
         external_libs=(
             {
-                k if older_library_module(k) else k.upper(): v
+                k if is_elf_library_name(k) else k.upper(): v
                 for k, v in parse_str_dict(tgt["external_libs"], "external_libs").items()
             }
             if "external_libs" in tgt

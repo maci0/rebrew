@@ -489,8 +489,8 @@ def load_data(
     for name in getattr(cfg, "external_libs", None) or ():
         own_modules |= library_module_keys(name)
     if own_modules:
-        # An ELF library's rows may have the name of an older version beside the current one.
-        for module in {module for module, _va in metadata if ".so" in module}:
+        # A library's rows may have the name of an older version beside the current one.
+        for module in {module for module, _va in metadata}:
             if not own_modules.isdisjoint(library_module_keys(module)):
                 own_modules.add(preset_module_key(module))
     if module_name:

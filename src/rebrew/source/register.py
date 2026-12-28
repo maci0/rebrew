@@ -58,7 +58,7 @@ def plan_registration(
     def _mod_key(module: str) -> str:
         cached = mod_key_cache.get(module)
         if cached is None:
-            # Both names of an ELF library are one module.
+            # Both names of a library are one module.
             cached = preset_module_key(older_library_module(module) or module)
             mod_key_cache[module] = cached
         return cached

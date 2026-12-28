@@ -1992,7 +1992,7 @@ def collect_status(
             tail = native_tail_span(span_va, size, inventory_size, next_start, text_hi)
             if tail is not None:
                 native_tails.append(tail)
-    # One ELF library whose older rows have the older name is one module.
+    # One library whose older rows have the older name is one module.
     for module, older in [(name, older_library_module(name)) for name in module_status]:
         for status, count in module_status.pop(older, {}).items() if older else ():
             module_status[module][status] = module_status[module].get(status, 0) + count

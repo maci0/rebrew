@@ -50,9 +50,9 @@ lazy from rebrew.utils import (
     error_text,
     floor_places,
     fold_ident,
+    is_elf_library_name,
     library_header_name,
     library_module_token,
-    older_library_module,
     pe_name_token,
     publish_new_file,
     try_parse_int,
@@ -883,7 +883,7 @@ def collect_candidates(
         # across processes (set iteration order varies with hash randomization).
         lib_modules = sorted(m for m in (getattr(cfg, "library_modules", []) or []) if m)
         default_module = lib_modules[0] if lib_modules else "MSVCRT"
-        if not older_library_module(default_module):  # an ELF library keeps its name
+        if not is_elf_library_name(default_module):  # an ELF library keeps its name
             default_module = default_module.upper()
 
     merged: dict[int, LibCandidate] = {}

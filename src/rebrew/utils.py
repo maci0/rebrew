@@ -4142,29 +4142,34 @@ def preset_module_key(name: str) -> str:
 
 
 _ELF_LIBRARY_RE = re.compile(r"\.so(\.|$)")
-_ELF_NAME_RE = re.compile(r"[^A-Za-z0-9_.@?$ +-]+")
+_LIBRARY_NAME_RE = re.compile(r"[^A-Za-z0-9_.@?$ +-]+")
+
+
+def is_elf_library_name(name: str) -> bool:
+    """Whether *name* is the file name of an ELF library (``libc.so.6``)."""
+    return _ELF_LIBRARY_RE.search(name) is not None
 
 
 def library_module_token(name: str) -> str:
     """The module name a stored row of the library *name* gets.
 
-    :func:`pe_name_token`, except that the name of an ELF library keeps its
-    ``+`` and ``-``: ``libstdc++.so.6``, ``ld-linux-x86-64.so.2``.
+    A :func:`pe_name_token` that keeps ``+`` and ``-``: ``libstdc++.so.6``,
+    ``LIBSTDC++-6``.
     """
-    if not _ELF_LIBRARY_RE.search(name):
-        return pe_name_token(name)
-    return _ELF_NAME_RE.sub("_", unicodedata.normalize("NFC", name))[:_PE_NAME_MAX_CHARS]
+    return _LIBRARY_NAME_RE.sub("_", unicodedata.normalize("NFC", name))[:_PE_NAME_MAX_CHARS]
 
 
 @functools.lru_cache(maxsize=256)
 def older_library_module(name: str) -> str:
-    """The module name that rebrew up to 6.193.0 stored for the ELF library *name*.
+    """The other module name that rebrew up to 6.193.0 stored for the library *name*.
 
-    It was the upper-case stem as a :func:`pe_name_token`: ``LIBC.SO`` for
-    ``libc.so.6``, ``LIBSTDC_.SO`` for ``libstdc++.so.6``. Empty for a name of
-    any other kind.
+    It was the :func:`pe_name_token` of the name (``LIBSTDC_6`` for
+    ``LIBSTDC++-6``), and for an ELF library that of the upper-case stem
+    (``LIBC.SO`` for ``libc.so.6``, ``LIBSTDC_.SO`` for ``libstdc++.so.6``).
+    Empty when it was *name* itself.
     """
-    return pe_name_token(name.rpartition(".")[0].upper()) if _ELF_LIBRARY_RE.search(name) else ""
+    older = pe_name_token(name.rpartition(".")[0].upper() if is_elf_library_name(name) else name)
+    return older if older != name else ""
 
 
 @functools.lru_cache(maxsize=256)
@@ -4177,20 +4182,20 @@ def library_module_keys(name: str) -> frozenset[str]:
 def names_library(module: str, libraries: Collection[str] | None) -> bool:
     """Whether *module* is one of *libraries*.
 
-    An ELF library has two names, the current one and the one of
-    :func:`older_library_module`; either of them matches the other. Any other
-    name must be equal.
+    A library can have two names, the current one and the one of
+    :func:`older_library_module`; either of them matches the other. A name
+    without an older one must be equal.
     """
     if not libraries or not module:
         return False
     if module in libraries:
         return True
-    elf = bool(older_library_module(module))
+    renamed = bool(older_library_module(module))
     keys = library_module_keys(module)
     return any(
         not keys.isdisjoint(library_module_keys(name))
         for name in libraries
-        if elf or older_library_module(name)
+        if renamed or older_library_module(name)
     )
 
 

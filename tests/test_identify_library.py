@@ -370,7 +370,7 @@ class TestRowsOfAnOlderVersion:
         assert get_entry(cfg.metadata_dir, 0x401040, "libc.so.6")["name"] == "exit"
 
     def test_a_row_keeps_the_whole_name_of_the_library(self, tmp_path: Path) -> None:
-        """The name of an ELF library is in ``status`` and ``lint`` as the file has it."""
+        """``status`` and ``lint`` print the name of a library as the file has it."""
         from rebrew.metadata.functions import load_metadata
         from rebrew.utils import library_module_keys
 
@@ -387,10 +387,11 @@ class TestRowsOfAnOlderVersion:
             "libstdc++.so.6",
             "ld-linux-x86-64.so.2",
             "libodd_.so.1",
-            "LIBSTDC_6",
+            "LIBSTDC++-6",
         ]
         # The rows of 6.193.0 have no plus sign.
         assert "LIBSTDC_.SO" in library_module_keys("libstdc++.so.6")
+        assert "LIBSTDC_6" in library_module_keys("LIBSTDC++-6")
 
     def test_an_elf_library_is_the_default_module_by_its_own_name(
         self, tmp_path: Path, monkeypatch

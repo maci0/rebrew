@@ -18,6 +18,7 @@ from cli_json import cli_payload
 from source_util import write_source
 from typer.testing import CliRunner
 
+from rebrew.app.main import app
 from rebrew.config import load_config
 from rebrew.library.match import external_archive_args
 from rebrew.naming import external_vas
@@ -81,6 +82,39 @@ class TestConfig:
         cfg = load_config(root=root)
         assert set(cfg.external_libs) == {"KERNEL32", "libstdc++.so.6", "MSVCRT"}
         assert set(load_data(cfg)[1]) == {0x2000}
+
+    def test_a_pe_project_with_both_names_of_a_dll(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Rows of 6.193.0 stay, new rows get the whole name, and status and lint see one DLL."""
+        from rebrew.library.identify import LibCandidate, _existing_vas, write_candidates
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.naming import load_data
+
+        root = _project(tmp_path)
+        project = root / "rebrew-project.toml"
+        text = project.read_text(encoding="utf-8").replace("D3DX8 =", '"libstdc++-6" =')
+        project.write_text(text, encoding="utf-8")
+        write_source(
+            root / "src" / "library_libstdc_6.h",
+            "_old\n",
+            encoding="utf-8",
+            metadata_fields={"LIBSTDC_6.0x401000": {"kind": "LIBRARY", "name": "old"}},
+        )
+        monkeypatch.chdir(root)
+        cfg = load_config(root=root)
+        found = [
+            LibCandidate(va=va, name=name, module="LIBSTDC++-6", kind="import", confidence=0.3)
+            for va, name in ((0x401000, "old"), (0x401010, "new"))
+        ]
+        assert write_candidates(cfg, found, _existing_vas(cfg)) == 1
+        rows = {va: module for module, va in load_metadata(cfg.metadata_dir)}
+        assert rows == {0x401000: "LIBSTDC_6", 0x401010: "LIBSTDC++-6"}
+        assert set(load_data(cfg)[1]) == set(rows)
+        status = cli_payload(CliRunner().invoke(app, ["status", "--json"]))
+        assert status["modules"] == {"LIBSTDC++-6": {"LIBRARY": 2}}
+        lint = CliRunner().invoke(app, ["lint", "--json"])
+        assert "W035" not in lint.output
 
     def test_missing_map_is_empty(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text(

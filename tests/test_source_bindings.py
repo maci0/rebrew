@@ -420,9 +420,15 @@ class TestRegistration:
         assert functions[0]["identity"]["file"] == "vendor.c"
 
     @pytest.mark.parametrize(
-        ("anchor", "row"), [("LIBC.SO", "libc.so.6"), ("libc.so.6", "LIBC.SO")]
+        ("anchor", "row"),
+        [
+            ("LIBC.SO", "libc.so.6"),
+            ("libc.so.6", "LIBC.SO"),
+            ("LIBSTDC_6", "LIBSTDC++-6"),
+            ("LIBSTDC++-6", "LIBSTDC_6"),
+        ],
     )
-    def test_an_anchor_finds_the_row_by_either_name_of_an_elf_library(
+    def test_an_anchor_finds_the_row_by_either_name_of_a_library(
         self, tmp_path: Path, anchor: str, row: str
     ) -> None:
         """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""

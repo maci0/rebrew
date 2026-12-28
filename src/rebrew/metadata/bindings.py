@@ -1023,7 +1023,7 @@ def _module_index_rows(
 ) -> list[tuple[str, dict[str, Any]]]:
     """Copies of the cached module-index rows for one *module* and *va* only.
 
-    The rows of an ELF library are found by either of its names
+    The rows of a library are found by either of its names
     (:func:`~rebrew.utils.library_module_keys`).
 
     Anchor resolution looks up one key per anchor; copying the whole index
