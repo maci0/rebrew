@@ -1,7 +1,7 @@
 ## [Unreleased]
 
 - Function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
-- Function renames preserve the casts in self-wrapping object-like macros.
+- Function renames preserve casts in self-wrapping object-like and function-like macros.
 
 ## [6.190.0] - 2026-12-25
 

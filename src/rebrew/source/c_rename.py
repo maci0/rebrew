@@ -1030,7 +1030,7 @@ def _recover_conditional_references(
 def _self_wrapping_macro_names(
     src: ParsedSource, name: bytes, hits: list[tuple[int, int, str]]
 ) -> set[tuple[int, int, str]]:
-    """Keep an object-like macro's name with its self-reference in the body."""
+    """Keep a macro name with its self-reference in the body."""
     names: set[tuple[int, int, str]] = set()
     root = src.tree.root_node
     for start, end, role in hits:
@@ -1038,7 +1038,11 @@ def _self_wrapping_macro_names(
             continue
         value = root.descendant_for_byte_range(start, end)
         definition = value.parent
-        if value.type != "preproc_arg" or definition is None or definition.type != "preproc_def":
+        if (
+            value.type != "preproc_arg"
+            or definition is None
+            or definition.type not in {"preproc_def", "preproc_function_def"}
+        ):
             continue
         macro = definition.child_by_field_name("name")
         if macro is not None and src.data[macro.start_byte : macro.end_byte] == name:

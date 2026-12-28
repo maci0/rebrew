@@ -273,26 +273,59 @@ def test_move_refuses_to_strand_type_binding(
 
 
 class TestRenameFunctionEverywhere:
+    @pytest.mark.parametrize(
+        "macro",
+        [
+            "#define {name} ((int (*)(unsigned char)) {name})\n",
+            "#define {name}(_value) \\\n\t{name}((unsigned char) (_value))\n",
+        ],
+    )
     def test_self_wrapping_macro_keeps_its_cast_after_a_rename(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, macro: str
     ) -> None:
         definition = _src(tmp_path, "target.c", "int target(int value) { return value; }\n")
         caller = _src(
             tmp_path,
             "caller.c",
             "extern int target(int);\n"
-            "#define target ((int (*)(unsigned char)) target)\n"
-            "int call(int value) { return target(value); }\n"
+            + macro.format(name="target")
+            + "int call(int value) { return target(value); }\n"
             "#undef target\n",
         )
         _patch_sources(monkeypatch, [definition, caller])
-        rename_function_everywhere(_cfg(tmp_path), definition, "target", "_target", "renamed")
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)), definition, "target", "_target", "renamed"
+        )
         assert caller.read_text() == (
             "extern int renamed(int);\n"
-            "#define renamed ((int (*)(unsigned char)) renamed)\n"
-            "int call(int value) { return renamed(value); }\n"
+            + macro.format(name="renamed")
+            + "int call(int value) { return renamed(value); }\n"
             "#undef renamed\n"
         )
+
+    def test_unrelated_function_macros_keep_their_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        definition = _src(tmp_path, "target.c", "int target(int value) { return value; }\n")
+        source = (
+            "#if FIRST\n"
+            "#define target(target) ((unsigned char) (target))\n"
+            "#else\n"
+            '#define target(_value) (record.target + (_value) + sizeof("target"))\n'
+            "#endif\n"
+        )
+        unrelated = _src(tmp_path, "unrelated.c", source)
+        wrapper = _src(
+            tmp_path, "wrapper.h", "#define wrap(_value) target((unsigned char) (_value))\n"
+        )
+        _patch_sources(monkeypatch, [definition, unrelated, wrapper])
+
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)), definition, "target", "_target", "renamed"
+        )
+
+        assert unrelated.read_text() == source
+        assert wrapper.read_text() == "#define wrap(_value) renamed((unsigned char) (_value))\n"
 
     def test_temporary_header_alias_moves_with_function_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
