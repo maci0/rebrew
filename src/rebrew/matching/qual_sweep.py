@@ -504,6 +504,8 @@ def main(
                 if best_c is None:
                     console.print(
                         f"Round {rnd + 1}: none of {counted(len(cands), 'candidate')} matches more bytes"
+                        if cands
+                        else f"Round {rnd + 1}: no candidates"
                     )
                     break
                 k, lab, new = best_c

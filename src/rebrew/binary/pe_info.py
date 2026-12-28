@@ -61,7 +61,15 @@ lazy from rebrew.formats.pe_symbols import (
     as_list as _safe_list,
 )
 lazy from rebrew.present import field_label, field_list
-lazy from rebrew.utils import TerminalTable, byte_size, floor_places, untrusted_ident, va_hex, when
+lazy from rebrew.utils import (
+    TerminalTable,
+    byte_size,
+    floor_places,
+    format_name,
+    untrusted_ident,
+    va_hex,
+    when,
+)
 
 # ---------------------------------------------------------------------------
 # Named constants
@@ -1153,6 +1161,8 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             rendered = va_hex(value)
         elif key == "size" and isinstance(value, int):
             rendered = byte_size(value)
+        elif key == "format":
+            rendered = format_name(str(value))
         elif key == "timestamp" and isinstance(stamp := info.get("timestamp_iso"), str):
             rendered = f"{when(stamp)} ({value})"
         elif isinstance(value, bool):
@@ -1233,7 +1243,10 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
                 state = "[yellow]unknown[/yellow]"
             name = item.get("flag_name")
             raw = item.get("flag")
-            raw_text = f"0x{raw:04x}" if isinstance(raw, int) and not isinstance(raw, bool) else "-"
+            raw_text = "-"
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                # The bound-import row carries the size of a directory, the others a flag bit.
+                raw_text = byte_size(raw) if key == "bound_image" else f"0x{raw:04x}"
             table.add_row(
                 untrusted_ident(field_label(key)),
                 state,

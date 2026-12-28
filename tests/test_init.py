@@ -1501,7 +1501,7 @@ class TestProfileMismatchWarning:
 
         warn_profile_mismatch("msvc-6.0", "ne", "x86_16")
         out = capsys.readouterr().err
-        assert "16-bit binary (ne/x86_16)" in out
+        assert "16-bit binary (NE/x86_16)" in out
         # the common profiles by name, the others as a count
         assert "--toolchain msvc-1.52, borland-3.1 or watcom-2.0-win16 for" in " ".join(out.split())
         assert re.search(r"'rebrew toolchain list' names [1-9]\d* more", " ".join(out.split()))

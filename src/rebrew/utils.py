@@ -1257,6 +1257,11 @@ def byte_size(count: object) -> str:
     return f"{count:,} B" if isinstance(count, int) else f"{count} B"
 
 
+def format_name(fmt: str) -> str:
+    """The name a person reads for the binary format *fmt*: ``ELF``, ``Mach-O``."""
+    return "Mach-O" if fmt == "macho" else fmt.upper()
+
+
 def truncate_text(text: str, max_chars: int, *, mark: str = "") -> str:
     """*text* cut at *max_chars* code points without splitting a grapheme cluster.
 

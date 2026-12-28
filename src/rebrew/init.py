@@ -78,6 +78,7 @@ lazy from rebrew.utils import (
     error_text,
     file_bytes_equal,
     file_lock,
+    format_name,
     read_json_text,
     resolved_path,
     sha256_file,
@@ -246,7 +247,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     if is_16_arch:
         others = sum(cfg.get("arch") == "x86_16" for cfg in defaults.values()) - len(_COMMON_16_BIT)
         msg = (
-            f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
+            f"detected a 16-bit binary ({format_name(binary_format)}/{arch}) but profile "
             f"'{profile}' is a 32-bit compiler; switch to --toolchain "
             f"{', '.join(_COMMON_16_BIT[:-1])} or {_COMMON_16_BIT[-1]} for byte matching "
             f"('rebrew toolchain list' names {others:,} more), or document the functions as blockers"
@@ -256,7 +257,7 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     else:
         msg = (
             f"profile '{profile}' is a 16-bit compiler but the binary is "
-            f"{binary_format}/{arch}; use a 32-bit profile (e.g. msvc-6.0)"
+            f"{format_name(binary_format)}/{arch}; use a 32-bit profile (e.g. msvc-6.0)"
         )
         console.print(f"[yellow]warning:[/yellow] {msg}")
 
@@ -785,7 +786,7 @@ def _suggested_profile(
         return None, f"{summary}too short to be an executable", None
     detected = _detect_binary_format(binary_path)
     if detected is not None:
-        summary += f"{detected[0]}/{detected[1]}, "
+        summary += f"{format_name(detected[0])}/{detected[1]}, "
     try:
         tc = detect_toolchain(binary_path)
     except Exception as exc:  # bad/unknown binaries are fine, but say so
@@ -886,7 +887,7 @@ def _prompt_profile(
     fitting: list[str] | None = None
     listing = "Profiles, for example:"
     if detected is not None:
-        binary = "/".join(detected)
+        binary = f"{format_name(detected[0])}/{detected[1]}"
         names = fitting = profiles_for_binary(*detected)
         listing = (
             f"Profiles for {binary}:"

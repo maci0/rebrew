@@ -45,6 +45,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     byte_size,
     counted,
+    format_name,
     try_parse_int,
     untrusted_ident,
 )
@@ -487,7 +488,7 @@ def _print_summary(manifest: Manifest) -> None:
     reloc = manifest["reloc_density"]
     toolchain = manifest["toolchain"]
     console.print(
-        f"[bold]{untrusted_ident(manifest['target'])}[/bold]  {manifest['format']}/{manifest['arch']}, "
+        f"[bold]{untrusted_ident(manifest['target'])}[/bold]  {format_name(manifest['format'])}/{manifest['arch']}, "
         f"{counted(len(manifest['sections']), 'section')}, {counted(manifest['functions'], 'function')}"
     )
     table = TerminalTable()

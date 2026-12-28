@@ -88,7 +88,12 @@ def timeout_deadline(timeout_min: int, now: Callable[[], float] | None = None) -
 
 
 def print_structural_similarity(sim: Any) -> None:
-    """Print a :class:`StructuralSimilarity` result to the console."""
+    """Print a :class:`StructuralSimilarity` result to the console.
+
+    Says nothing when every instruction matches: there is no difference that flags could change.
+    """
+    if not (sim.register_only or sim.structural):
+        return
     verdict = "other flags may help" if sim.flag_sensitive else "other flags are unlikely to help"
     console.print(f"\nStructural similarity ({verdict}):")
     kinds = [

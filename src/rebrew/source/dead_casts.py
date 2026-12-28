@@ -43,6 +43,7 @@ lazy from rebrew.utils import (
     counted,
     detect_source_encoding,
     file_bytes_equal,
+    format_name,
     is_safe_c_ident,
     parse_c_integer_literal,
     rel_display_path,
@@ -818,7 +819,7 @@ def _clang_flags(
         flags = [f"--target={arch}-unknown-linux-gnu", "-std=gnu17"]
     else:
         raise ValueError(
-            f"{cfg.target_name}: no Clang comparison context for {cfg.binary_format}/{cfg.arch}"
+            f"{cfg.target_name}: no Clang comparison context for {format_name(cfg.binary_format)}/{cfg.arch}"
         )
     if cfg.compiler_includes != Path():
         flags.extend(("-I", str(cfg.compiler_includes)))

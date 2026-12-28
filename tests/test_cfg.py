@@ -752,7 +752,7 @@ class TestCLIAddRemoveTarget:
             cfg_app, ["target", "add", "ghost", "--binary", "original/ghost.exe", "--force"]
         )
         assert result.exit_code == 0, result.output
-        assert "Format: pe, Arch: x86_32\n" in result.output
+        assert "Format: PE, Arch: x86_32\n" in result.output
 
     def test_add_target_json_idempotent(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)

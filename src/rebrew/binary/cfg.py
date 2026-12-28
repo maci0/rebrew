@@ -87,6 +87,7 @@ lazy from rebrew.utils import (
     TerminalTable,
     clone_plain,
     counted,
+    format_name,
     parse_int_literal,
     preset_module_key,
     shell_quote,
@@ -1009,7 +1010,7 @@ def _add_target_locked(
             json_print(payload)
         else:
             console.print(f"Dry run: would add target {untrusted_ident(name)}")
-            console.print(f"  Format: {fmt}, Arch: {arch}")
+            console.print(f"  Format: {format_name(fmt)}, Arch: {arch}")
             console.print(f"  Language: {detected_lang} ({source_ext})")
         return
     save_toml(doc, toml_path, json_mode=json_output)
@@ -1018,7 +1019,7 @@ def _add_target_locked(
         json_print(payload)
         return
     console.print(f"Added target {untrusted_ident(name)} to rebrew-project.toml")
-    console.print(f"  Format: {fmt}, Arch: {arch}{source}")
+    console.print(f"  Format: {format_name(fmt)}, Arch: {arch}{source}")
     console.print(f"  Language: {detected_lang} ({source_ext})")
     console.print(f"  Created src/{name}/ and bin/{name}/{shared_hint}")
     if shared_hint:

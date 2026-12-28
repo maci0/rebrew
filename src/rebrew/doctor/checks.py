@@ -28,6 +28,7 @@ lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import (
     agree,
     counted,
+    format_name,
     process_env_snapshot,
     resolved_path,
     shell_quote,
@@ -226,7 +227,7 @@ def check_target_binary(cfg: ProjectConfig) -> CheckResult:
             name="Target binary",
             status=OK,
             message=(
-                f"Loaded {cfg.binary_format.upper()} "
+                f"Loaded {format_name(cfg.binary_format)} "
                 f"(image base 0x{info.image_base:08x}, "
                 f".text at 0x{info.text_va:08x}, "
                 f"{counted(sections, 'section')})"
@@ -261,7 +262,7 @@ def check_arch_format(cfg: ProjectConfig) -> CheckResult:
     return CheckResult(
         name="Arch / Format",
         status=OK,
-        message=f"{cfg.arch}, {cfg.binary_format}",
+        message=f"{cfg.arch}, {format_name(cfg.binary_format)}",
     )
 
 

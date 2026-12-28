@@ -108,16 +108,22 @@ class TestPrintStructuralSimilarity:
             exact=0,
             reloc_only=0,
             register_only=0,
-            structural=0,
-            total_insns=0,
+            structural=1,
+            total_insns=1,
             mnemonic_match_ratio=0.0,
-            structural_ratio=0.0,
+            structural_ratio=1.0,
         )
         print_structural_similarity(sim)
         out = buf.getvalue()
         assert "(other flags are unlikely to help)" in out
-        assert "0 instructions\n" in out
+        assert "1 instruction: 1 structural\n" in out
         assert "0.0%" in out
+
+        # Flags cannot change what already matches.
+        buf.truncate(0)
+        sim.exact, sim.structural = 1, 0
+        print_structural_similarity(sim)
+        assert not buf.getvalue()
 
 
 # ---------------------------------------------------------------------------

@@ -48,7 +48,13 @@ lazy from rebrew.data.scan import SectionClassifier
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.relocations import PE_RELOCATION_WIDTHS
-lazy from rebrew.utils import TerminalTable, counted, try_parse_int, va_hex
+lazy from rebrew.utils import (
+    TerminalTable,
+    counted,
+    format_name,
+    try_parse_int,
+    va_hex,
+)
 
 _DEFAULT_LIMIT = 50
 
@@ -274,7 +280,8 @@ def _load_pe(path: Path, *, json_mode: bool) -> tuple[BinaryInfo, dict[int, str]
         error_exit(f"cannot load {path}: {exc}", json_mode=json_mode)
     if info.format != "pe":
         error_exit(
-            f"{path} is {info.format}, base relocations need a PE image", json_mode=json_mode
+            f"{path} is {format_name(info.format)}, base relocations need a PE image",
+            json_mode=json_mode,
         )
     try:
         return info, pe_relocation_sites(info)

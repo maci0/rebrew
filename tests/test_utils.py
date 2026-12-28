@@ -4784,6 +4784,9 @@ class TestReportWording:
         assert utils.byte_size(1391) == "1,391 B"
         assert utils.byte_size("?") == "? B"
 
+    def test_format_name(self) -> None:
+        assert [utils.format_name(fmt) for fmt in ("elf", "ne", "macho")] == ["ELF", "NE", "Mach-O"]
+
     @pytest.mark.parametrize(
         ("stamp", "text"),
         [

@@ -324,7 +324,7 @@ class TestWizardUnknownCompiler:
         self._start(tmp_path, monkeypatch)
         result = CliRunner().invoke(app, [], input="1\nido-5.3\n\nn\ny\n")
         assert result.exit_code == 0, result.output + result.stderr
-        listed = result.stderr.partition("Profiles for elf/mips32:")[2].partition("Run 'rebrew")[0]
+        listed = result.stderr.partition("Profiles for ELF/mips32:")[2].partition("Run 'rebrew")[0]
         assert "ido-5.3" in listed
         assert "msvc" not in listed and "mwcc-" not in listed
         assert "press Enter" not in result.stderr

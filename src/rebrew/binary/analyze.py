@@ -42,6 +42,7 @@ lazy from rebrew.utils import (
     clamped_nonneg_int,
     counted,
     floor_places,
+    format_name,
     truncate_text,
     try_parse_int,
     visible_line,
@@ -855,7 +856,7 @@ def _render_markdown(
     if root is not None and binary.is_relative_to(root):
         out.append(f"- File: {_md_code(binary.relative_to(root).as_posix())}")
     out += [
-        f"- Format: {_md_text(meta['format']).upper()}, image base `0x{meta['image_base']:08x}`",
+        f"- Format: {_md_text(format_name(meta['format']))}, image base `0x{meta['image_base']:08x}`",
         f"- Code: {counted(meta['text_size'], 'byte')} at `0x{meta['text_va']:08x}`",
         "",
         "## Sections",
@@ -1187,7 +1188,7 @@ def main(
 
     meta = dossier["meta"]
     console.print(
-        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format'].upper()}, "
+        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({format_name(meta['format'])}, "
         f"image base 0x{meta['image_base']:08x})"
     )
 

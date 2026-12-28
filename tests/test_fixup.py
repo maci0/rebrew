@@ -164,7 +164,14 @@ class TestFixupCli:
         result = CliRunner().invoke(app, ["--dry-run", str(p)])
         assert result.exit_code == 0
         assert "int x;" in result.output
+        assert result.stderr.startswith(f"Dry run: {p.name}:\n")
+        assert "Fixed source:" in result.stderr
         assert not (tmp_path / "out.c.fixed.c").exists()
+
+    def test_dry_run_without_a_fix(self, tmp_path: Path) -> None:
+        p = self._write(tmp_path, "int x;\n")
+        result = CliRunner().invoke(app, ["--dry-run", str(p)])
+        assert result.stderr == f"Dry run: {p.name}:\n  nothing to fix\n\nSource:\n"
 
     def test_json_output(self, tmp_path: Path) -> None:
         p = self._write(tmp_path, "undefined4 x;\n")

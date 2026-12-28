@@ -789,9 +789,8 @@ class TestRunDiff:
         output = captured.out + captured.err
         # A perfect diff must not classify blockers or report structural loss.
         assert "Auto-classified blockers" not in output
-        assert "Structural similarity" in output
-        assert "4 exact" in output
-        assert "100.0%" in output
+        assert "Structural similarity" not in output
+        assert output.endswith("\n4 exact matches\n")
 
 
 class TestDiffCli:

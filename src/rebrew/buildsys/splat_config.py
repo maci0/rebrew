@@ -103,6 +103,7 @@ lazy from rebrew.utils import (
     byte_size,
     counted,
     files_equal,
+    format_name,
     library_header_name,
     parse_int_literal,
     untrusted_ident,
@@ -2099,7 +2100,7 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         field_list(
             [
                 ("Binary", f"{untrusted_ident(plan.binary)} ({copied})"),
-                ("Format", f"{plan.format}, {plan.arch}"),
+                ("Format", f"{format_name(plan.format)}, {plan.arch}"),
                 ("Toolchain", untrusted_ident(plan.profile)),
                 ("Image base", f"0x{plan.image_base:08x}"),
             ]

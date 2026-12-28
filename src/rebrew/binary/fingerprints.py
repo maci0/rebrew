@@ -52,6 +52,7 @@ lazy from rebrew.utils import (
     byte_size,
     floor_places,
     fold_ident,
+    format_name,
     numpy_module,
     try_parse_int,
 )
@@ -884,6 +885,8 @@ def main(
             text = byte_size(value) if key == "size" else f"{value:,}"
         else:
             text = str(value) if value else "none"
+            if value and key == "format":
+                text = format_name(text)
         fields.append((field_label(key), text))
     console.print(f"[bold]{untrusted_ident(binary.name)}[/bold]")
     console.print(field_list(fields))

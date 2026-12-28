@@ -34,6 +34,7 @@ lazy from rebrew.utils import (
     counted,
     error_text,
     read_source_text,
+    untrusted_ident,
     untrusted_text,
 )
 
@@ -186,11 +187,13 @@ def main(
             raise typer.Exit(code=EXIT_ERROR)
         return
 
-    console.print(f"[bold]{source_file.name}[/bold]:")
+    console.print(
+        f"{'Dry run: ' if dry_run else ''}[bold]{untrusted_ident(source_file.name)}[/bold]:"
+    )
     for c in result.changes:
         console.print(f"  [dim]fix:[/dim] {untrusted_text(c.replace(' -> ', ' → '))}")
     if not result.changes:
-        console.print("  [dim]no fixes applied[/dim]")
+        console.print("  [dim]nothing to fix[/dim]")
 
     if compile_check:
         if compile_error:
@@ -201,7 +204,7 @@ def main(
             console.print("  compile check passed")
 
     if dry_run:
-        console.print("\n[bold]Fixed source:[/bold]")
+        console.print(f"\n[bold]{'Fixed source' if result.changes else 'Source'}:[/bold]")
         print(result.source)
         if compile_error:
             raise typer.Exit(code=EXIT_ERROR)

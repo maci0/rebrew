@@ -585,14 +585,14 @@ def main(
             if sw["truncated"]:
                 detail += ", truncated"
             console.print(
-                f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] CFGFast table @ 0x{sw['table_va']:08x} ({detail})"
+                f"[bold]Dispatch at 0x{sw['jmp_va']:08x}:[/] CFGFast table at 0x{sw['table_va']:08x} ({detail})"
             )
         else:
             operand = _dispatch_operand(sw["index_reg"], sw["table_va"], sw["entry_width"])
-            console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
+            console.print(f"[bold]Dispatch at 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
         if sw["bounds"] is not None:
             console.print(
-                f"  bounds: index <= 0x{sw['bounds']:x} ({counted(sw['entries'], 'entry')})"
+                f"  bounds: index up to 0x{sw['bounds']:x} ({counted(sw['entries'], 'entry')})"
             )
         shown = [
             (index, handler_va, _resolve_name(cfg, handler_va, func_lookup))

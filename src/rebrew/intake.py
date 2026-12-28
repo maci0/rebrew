@@ -43,6 +43,7 @@ from rebrew.utils import (
     SOURCE_CHECKOUT,
     atomic_write_text,
     c_comment_safe,
+    format_name,
     read_json_text,
     read_source_text,
     read_toml_text,
@@ -1016,7 +1017,9 @@ def main(
         notes.append("plain DOS MZ target; target arch set to x86_16 (CS_MODE_16)")
     elif fmt is not None and arch is not None and (fmt, arch) != ("pe", "x86_32"):
         _set_target_arch(project, target_name, arch, fmt=fmt)
-        notes.append(f"{fmt} {arch} target: target format and arch set from the header")
+        notes.append(
+            f"{format_name(fmt)} {arch} target: target format and arch set from the header"
+        )
 
     original_dir = project / "original"
     original_dir.mkdir(exist_ok=True)

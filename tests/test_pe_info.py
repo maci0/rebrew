@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -757,6 +758,8 @@ class TestPeInfoCli:
         assert "Security flags" in result.output
         assert "Security checklist" in result.output
         assert "Image base" in result.output
+        assert re.search(r"Format +PE\n", result.output)
+        assert re.search(r"Bound image +no +BOUND_IMPORT 0 B\n", result.output)
         assert "DLL characteristics" in result.output
 
     def test_missing_binary_exits_two(self, tmp_path: Path) -> None:
