@@ -844,7 +844,8 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
     """Return the absolute address for a capstone memory operand, or None.
 
     Only mod=00/rm=101-style operands (base and index absent) are absolute
-    addresses; register-relative offsets (``[esi+0xd]``) are not.  On x86-64 a
+    addresses; register-relative offsets (``[esi+0xd]``) are not, and an offset from
+    FS or GS (``fs:[0x28]``) counts from the thread's block.  On x86-64 a
     RIP-relative operand (``[rip+disp]``) is absolute too: its target is
     ``insn.address + insn.size + disp``, so *insn* is required for that form.
 
@@ -858,14 +859,14 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
         # SH (any non-x86 mem operand) lacks ``base``/``index``; reading them
         # raised AttributeError and aborted the reference scan.
         return None
-    if mem.base != 0 or mem.index != 0:
-        if insn is not None and mem.index == 0:
-            from capstone.x86 import X86_REG_RIP
+    from capstone.x86 import X86_REG_FS, X86_REG_GS, X86_REG_RIP
 
-            if mem.base == X86_REG_RIP:
-                return (
-                    int(insn.address) + int(insn.size) + int(mem.disp or 0)
-                ) & 0xFFFFFFFFFFFFFFFF
+    # Only the x86 operand has a segment.
+    if getattr(mem, "segment", 0) in (X86_REG_FS, X86_REG_GS):
+        return None
+    if mem.base != 0 or mem.index != 0:
+        if insn is not None and mem.index == 0 and mem.base == X86_REG_RIP:
+            return (int(insn.address) + int(insn.size) + int(mem.disp or 0)) & 0xFFFFFFFFFFFFFFFF
         return None
     disp = mem.disp
     if disp is None:

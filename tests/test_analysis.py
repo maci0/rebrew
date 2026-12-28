@@ -285,6 +285,45 @@ class TestUnmappedElfSections:
         assert [(ref.kind, ref.to_va) for ref in scan_references(info)] == expected
         assert [(ref.kind, ref.to_va) for ref in data_references(info, text, 18)] == expected
 
+    @pytest.mark.parametrize("arch", ["x86_32", "x86_64"])
+    def test_an_offset_in_the_block_of_a_thread_is_no_reference(self, arch: str) -> None:
+        # mov eax, fs:[TABLE]; cmp eax, gs:[TABLE]; mov eax, ds:[TABLE]; ret
+        table = 0x3E8
+        absolute = b"\x04\x25" if arch == "x86_64" else b"\x05"
+        code = b"".join(
+            prefix + opcode + absolute + struct.pack("<I", table)
+            for prefix, opcode in ((b"\x64", b"\x8b"), (b"\x65", b"\x3b"), (b"\x3e", b"\x8b"))
+        )
+        info = BinaryInfo(
+            path=Path("game"),
+            format="elf",
+            arch=arch,
+            sections={
+                ".text": SectionInfo(".text", 0x1000, 0x400, 0, len(code) + 1),
+                ".gnu.hash": SectionInfo(".gnu.hash", table, 0x20, 0, 0),
+            },
+            _data=code + b"\xc3",
+        )
+        size = len(code) // 3
+        assert [(ref.from_va, ref.to_va) for ref in scan_references(info)] == [
+            (0x1000 + 2 * size, table)
+        ]
+
+    @pytest.mark.parametrize(
+        ("arch", "load"),
+        [("arm32", "040091e5"), ("arm64", "200440f9"), ("ppc32", "80630004")],
+    )
+    def test_a_processor_without_segments_is_scanned(self, arch: str, load: str) -> None:
+        code = bytes.fromhex(load)
+        info = BinaryInfo(
+            path=Path("game"),
+            format="elf",
+            arch=arch,
+            sections={".text": SectionInfo(".text", 0x1000, 0x400, 0, len(code))},
+            _data=code,
+        )
+        assert scan_references(info) == []
+
     def test_a_relocatable_object_keeps_its_sections(self) -> None:
         text, data = (SectionInfo(name, 0, 0x20, 0, 0x20) for name in (".text", ".data"))
         info = BinaryInfo(

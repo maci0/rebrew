@@ -35,6 +35,7 @@
 - **Fix:** `lint` without files prints the reason why the project file did not load once and as it is. It printed the reason twice, with a backslash before a square bracket.
 - **Fix:** `build sweep-link-flags` says once that no candidate linked, and `build cmake-toolchain` names the prefix whose start timed out without the docker command. `source merge --dry-run` says that a merge without `--consolidate` refuses two conflicting declarations; it said that it kept ''. `similarity binary` names the command that writes a missing function list.
 - **Fix:** `init` names three 16-bit profiles and counts the rest for a DOS binary. It printed 23 names joined with slashes.
+- **Fix:** An offset from FS or GS is no reference (`fs:[0x3e8]`, a field of the thread's block). In a file with the image base 0 it was listed as a global when a section has that address.
 - **Breaking:** removed the unused module-level re-exported import `rebrew.cross_import.matching.preset_module_key` (import it from `rebrew.utils`).
 
 ## [6.193.0] - 2026-12-28
