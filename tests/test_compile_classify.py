@@ -461,7 +461,7 @@ class TestClassifyCompareResult:
             full_target_size=42,
         )
         assert r.status == "STUB"
-        assert r.message == "Not implemented yet (3 of 42 bytes)"
+        assert r.message == "Built 3 B, target 42 B"
 
     def test_absolute_size_delta_does_not_invent_a_stub(self) -> None:
         """size_delta is an absolute gap. Both truncated views are the short

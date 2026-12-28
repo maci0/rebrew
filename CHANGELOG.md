@@ -39,6 +39,8 @@
 - **Fix:** An offset from FS or GS is no reference (`fs:[0x3e8]`, a field of the thread's block). In a file with the image base 0 it was listed as a global when a section has that address.
 - **Changed:** A search prints EXACT or RELOC only after a comparison with the binary. `match run`, `match flags` and `match toolchains --flags` print the best candidate with its score, `match run` also its file, and name `rebrew test` for the status: the score leaves the addresses of relocations out. They printed a green EXACT. `match batch` prints RELOC for a function that it verified, before "MATCHED", and `match toolchains` tells RELOC from EXACT. `exact` and `matched` in the JSON are unchanged.
 - **Changed:** The scores of `match flags`, `match toolchains` and `match batch --algorithm flags` stand under "Score (lower is better)". `match history` names a run without a scored candidate in words and leaves it out of the average on screen. It printed the placeholder as a score of 5,000,000.00.
+- **Changed:** `verify` counts functions as matched, unmatched and not compared, and lists compile errors and functions that were not run under "Not compared". A run without a compiler ends in "82 functions not run", before "0 of 82 functions passed, 82 failed". Exit codes and the JSON counts are unchanged.
+- **Changed:** A STUB and a SIZE_MISMATCH name both lengths: "Built 1 B, target 23 B". The STUB row said "Not implemented yet (1 of 23 bytes)", which read as one matching byte.
 - **Breaking:** removed the unused module-level re-exported import `rebrew.cross_import.matching.preset_module_key` (import it from `rebrew.utils`).
 
 ## [6.193.0] - 2026-12-28

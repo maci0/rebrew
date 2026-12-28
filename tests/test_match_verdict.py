@@ -290,3 +290,41 @@ def test_a_batch_sweep_takes_the_status_from_the_comparison(
     assert said in text and total in text
     assert _color("EXACT") not in screen.getvalue()
     assert (_color("RELOC") in screen.getvalue()) is (verdict == "RELOC")
+
+
+@pytest.mark.parametrize(
+    ("statuses", "headings", "total"),
+    [
+        (["NOT_RUN"] * 3, ["Not compared"], "3 functions not run"),
+        (
+            ["EXACT", "STUB", "SIZE_MISMATCH", "COMPILE_ERROR"],
+            ["Not matched", "Not compared"],
+            "1 of 4 functions matched, 2 unmatched, 1 not compared",
+        ),
+        (["RELOC", "NEAR_MATCHING"], ["Not matched"], "1 of 2 functions matched, 1 unmatched"),
+        (["COMPILE_ERROR"], ["Not compared"], "0 of 1 function matched, 1 not compared"),
+    ],
+)
+def test_verify_counts_what_it_did_not_compare(
+    monkeypatch: pytest.MonkeyPatch, statuses: list[str], headings: list[str], total: str
+) -> None:
+    from rebrew.metadata.bindings import SourceBinding
+    from rebrew.verify import cli
+
+    buffer = StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=buffer, width=100, height=60))
+    matches = ("EXACT", "RELOC")
+    rows = [
+        {"va": f"0x{va:08x}", "name": f"f_{va:x}", "status": status, "passed": status in matches}
+        for va, status in enumerate(statuses, 0x401000)
+    ]
+    failures = [
+        (SourceBinding(va=int(row["va"], 16), name=row["name"]), "the reason")
+        for row in rows
+        if not row["passed"]
+    ]
+    passed = len(rows) - len(failures)
+    cli._print_results(rows, failures, None, None, False, False, len(rows), passed, len(failures))
+    lines = buffer.getvalue().splitlines()
+    assert [line for line in lines if line.startswith("Not ")] == headings
+    assert lines[-1] == total and "failed" not in buffer.getvalue()

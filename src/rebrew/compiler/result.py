@@ -13,7 +13,7 @@ lazy from pathlib import Path
 from rebrew.errors import RebrewError
 from rebrew.workspace.status import MATCHED_STATUSES
 lazy from rebrew.metadata.functions import canonical_status
-lazy from rebrew.utils import numpy_module, read_source_text
+lazy from rebrew.utils import byte_size, numpy_module, read_source_text
 
 #: Status strings :class:`CompareResult` may carry.  Superset of the
 #: annotation vocabulary; includes machine outcomes (``COMPILE_ERROR``,
@@ -655,7 +655,7 @@ def classify_compare_result(
         status: CompareStatus
         if obj_bytes is not None and orig_cand <= _STUB_BODY_MAX_BYTES and orig_tgt > orig_cand * 2:
             status = "STUB"
-            msg = f"Not implemented yet ({orig_cand:,} of {orig_tgt:,} bytes)"
+            msg = f"Built {byte_size(orig_cand)}, target {byte_size(orig_tgt)}"
         else:
             status = "SIZE_MISMATCH"
     else:

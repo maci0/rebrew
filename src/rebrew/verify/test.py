@@ -2608,7 +2608,7 @@ def _test_multi(
                     # A matching prefix is a reason to check the recorded SIZE.
                     size_hint = "; all common bytes match, --fix-sizes writes the compiled size"
                 msg = (
-                    f"SIZE_MISMATCH: {byte_size(len(obj_bytes))}, the original has "
+                    f"SIZE_MISMATCH: Built {byte_size(len(obj_bytes))}, target "
                     f"{byte_size(len(target_bytes))}; {bytes_differ(total - match_count)} "
                     f"in the first {byte_size(total)}{size_hint}"
                 )

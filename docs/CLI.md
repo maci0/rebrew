@@ -479,7 +479,13 @@ compiler (`docker run` / `podman run` exit 125, 126, 127), compile killed
 (`kind`, `error_code`, `retryable`, `message`); stored STATUS and cached
 verification result are preserved. A compiler rejection is `COMPILE_ERROR`.
 
-The progress bar and the last line (`8 of 28 functions passed`) count every checked
+The last line counts three results: `8 of 28 functions matched, 19 unmatched, 1
+not compared`. Matched is EXACT or RELOC, unmatched is a difference from the
+binary, and not compared is an error before the comparison (`COMPILE_ERROR`,
+`NOT_RUN`, …), listed under its own heading. When no compiler ran, the line says
+`28 functions not run`. The JSON counts the last two together as `failed`.
+
+The progress bar and the last line count every checked
 function, library-attributed source functions included; with libraries
 included, the next line splits game and library results, and only game
 functions count toward reversing progress (e.g. 262 checks = 260 game + 2

@@ -4165,6 +4165,9 @@ _SHARED_REASON = 3
 _NAMED_SHARED = 12
 #: Without an object there is no size difference; a stored row of these says 0.
 _NOT_COMPARED = ("COMPILE_ERROR", "EXTRACT_ERROR", "NOT_RUN")
+#: Compared with the binary, and different from it. Every other status that is no match
+#: is an error before the comparison.
+_UNMATCHED = ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH")
 
 
 def _print_results(
@@ -4257,28 +4260,26 @@ def _print_results(
     if fail_details:
         _print_failures(fail_details, {int(r["va"], 16): r for r in results})
 
+    errors = sum(not r.get("passed") and r["status"] not in _UNMATCHED for r in results)
+    not_compared = min(failed, errors)
+    unmatched = failed - not_compared
     result_text = Text()
     # The headline uses the progress bar and JSON report's combined total.
     # Separate game and library results below it to keep reversing progress clear.
-    result_text.append(f"\n{passed:,} of {counted(total, 'function')} passed", style="bold")
-    if failed:
-        result_text.append(", ")
-        result_text.append(f"{failed:,} failed", style="red")
-    if library_total:
-        library_failed = library_total - library_passed
-        game_failed = failed - library_failed
-        result_text.append("\n  Functions: ")
-        result_text.append(
-            f"{passed - library_passed} of {total - library_total} passed",
-        )
-        if game_failed:
-            result_text.append(f", {game_failed} failed", style="red")
-        result_text.append("\n  Compiled libraries: ")
-        result_text.append(
-            f"{library_passed} of {library_total} passed",
-        )
-        if library_failed:
-            result_text.append(f", {library_failed} failed", style="red")
+    if results and all(r["status"] == "NOT_RUN" for r in results):
+        result_text.append(f"\n{counted(total, 'function')} not run", style="bold")
+    else:
+        result_text.append(f"\n{passed:,} of {counted(total, 'function')} matched", style="bold")
+        if unmatched:
+            result_text.append(f", {unmatched:,} unmatched")
+        if not_compared:
+            result_text.append(", ")
+            result_text.append(f"{not_compared:,} not compared", style="red")
+        if library_total:
+            result_text.append(
+                f"\n  Functions: {passed - library_passed:,} of {total - library_total:,} matched"
+                f"\n  Compiled libraries: {library_passed:,} of {library_total:,} matched"
+            )
     console.print(result_text)
     if library_providers:
         prebuilt = sum(row["provider"] == "prebuilt" for row in library_providers)
@@ -4361,10 +4362,11 @@ def _reason(status: str, message: str) -> str:
 def _print_failures(
     fail_details: list[tuple[SourceBinding, str]], rows: dict[int, dict[str, Any]]
 ) -> None:
-    """One row per failed function, furthest from a match first.
+    """One row per function without a match, furthest from a match first.
 
-    A reason several functions share is printed once, above their names: a missing
-    toolchain fails every function with the same text.
+    A function that no comparison reached stands under its own heading. A reason
+    several functions share is printed once, above their names: a missing toolchain
+    stops every function with the same text.
     """
     ordered = sorted(
         fail_details, key=lambda item: (_row_match_pct(rows.get(item[0].va)), item[0].va)
@@ -4378,7 +4380,42 @@ def _print_failures(
         groups.setdefault((status, reason), []).append(entry)
         reasons.append((entry, status, reason))
 
-    table = TerminalTable(title="Not matched")
+    tables = 0
+    for title, compared in (("Not matched", True), ("Not compared", False)):
+        part = [item for item in reasons if (item[1] in _UNMATCHED) is compared]
+        shared = {
+            key: entries
+            for key, entries in groups.items()
+            if (key[0] in _UNMATCHED) is compared and len(entries) >= _SHARED_REASON
+        }
+        table = _failure_table(title, [r for r in part if (r[1], r[2]) not in shared], rows)
+        if table.row_count:
+            tables += 1
+            console.print()
+            console.print(table)
+        elif shared:
+            console.print()
+            console.print(f"[bold]{title}[/bold]")
+        for index, ((status, msg), entries) in enumerate(shared.items()):
+            if index or table.row_count:
+                console.print()
+            console.print(f"{_status_markup(status)} in {counted(len(entries), 'function')}")
+            console.print(untrusted_ident(msg))
+            names = ", ".join(
+                f"{untrusted_ident(e.name)} 0x{e.va:08x}" for e in entries[:_NAMED_SHARED]
+            )
+            if len(entries) > _NAMED_SHARED:
+                names += f", and {len(entries) - _NAMED_SHARED:,} more (verify --json names all)"
+            console.print(f"[dim]{names}[/dim]")
+    if tables:
+        console.print("\n[dim]rebrew diff VA shows the bytes or the whole compiler output.[/dim]")
+
+
+def _failure_table(
+    title: str, reasons: list[tuple[SourceBinding, str, str]], rows: dict[int, dict[str, Any]]
+) -> TerminalTable:
+    """The functions of one heading, each with its own reason."""
+    table = TerminalTable(title=title)
     table.add_column("VA", no_wrap=True)
     table.add_column("Symbol")
     table.add_column("Status", no_wrap=True)
@@ -4387,8 +4424,6 @@ def _print_failures(
     table.add_column("Reason")
     table.add_column("Source", style="dim")
     for entry, status, msg in reasons:
-        if len(groups[status, msg]) >= _SHARED_REASON:
-            continue
         row = rows.get(entry.va) or {}
         compared = status in ("STUB", "NEAR_MATCHING")
         path, line = getattr(entry, "filepath", ""), getattr(entry, "line", 0)
@@ -4401,22 +4436,7 @@ def _print_failures(
             untrusted_ident(msg),
             untrusted_ident(f"{path}:{line}" if path and line else path),
         )
-    if table.row_count:
-        console.print()
-        console.print(table)
-        console.print("\n[dim]rebrew diff VA shows the bytes or the whole compiler output.[/dim]")
-    for (status, msg), entries in groups.items():
-        if len(entries) < _SHARED_REASON:
-            continue
-        console.print()
-        console.print(f"{_status_markup(status)} in {counted(len(entries), 'function')}")
-        console.print(untrusted_ident(msg))
-        names = ", ".join(
-            f"{untrusted_ident(e.name)} 0x{e.va:08x}" for e in entries[:_NAMED_SHARED]
-        )
-        if len(entries) > _NAMED_SHARED:
-            names += f", and {len(entries) - _NAMED_SHARED:,} more (verify --json names all)"
-        console.print(f"[dim]{names}[/dim]")
+    return table
 
 
 def _row_match_pct(row: dict[str, Any] | None) -> float:

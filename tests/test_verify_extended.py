@@ -1456,7 +1456,7 @@ class TestVerifyCli:
         assert result.exit_code == 0
         assert "Verification summary" in result.output
         assert "EXACT" in result.output
-        assert "1 of 1 function passed" in result.output
+        assert "1 of 1 function matched" in result.output
 
     def test_compare_regression_exits_mismatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2026,7 +2026,7 @@ class TestPrintResults:
 
     def test_plain(self, monkeypatch: pytest.MonkeyPatch) -> None:
         out = self._call(monkeypatch)
-        assert out == "\n1 of 1 function passed\n"
+        assert out == "\n1 of 1 function matched\n"
 
     def test_diff_sections(self, monkeypatch: pytest.MonkeyPatch) -> None:
         diff = {
@@ -3466,42 +3466,42 @@ class TestLibraryAttributedPasses:
                 262,
                 2,
                 2,
-                "262 of 262 functions passed",
-                "Functions: 260 of 260 passed\n  Compiled libraries: 2 of 2 passed",
+                "262 of 262 functions matched",
+                "Functions: 260 of 260 matched\n  Compiled libraries: 2 of 2 matched",
             ),
             (
                 281,
                 277,
                 18,
                 18,
-                "277 of 281 functions passed, 4 failed",
-                "Functions: 259 of 263 passed, 4 failed\n  Compiled libraries: 18 of 18 passed",
+                "277 of 281 functions matched, 4 unmatched",
+                "Functions: 259 of 263 matched\n  Compiled libraries: 18 of 18 matched",
             ),
             (
                 262,
                 261,
                 2,
                 1,
-                "261 of 262 functions passed, 1 failed",
-                "Functions: 260 of 260 passed\n  Compiled libraries: 1 of 2 passed, 1 failed",
+                "261 of 262 functions matched, 1 unmatched",
+                "Functions: 260 of 260 matched\n  Compiled libraries: 1 of 2 matched",
             ),
             (
                 262,
                 259,
                 2,
                 1,
-                "259 of 262 functions passed, 3 failed",
-                "Functions: 258 of 260 passed, 2 failed\n  Compiled libraries: 1 of 2 passed, 1 failed",
+                "259 of 262 functions matched, 3 unmatched",
+                "Functions: 258 of 260 matched\n  Compiled libraries: 1 of 2 matched",
             ),
             (
                 2,
                 2,
                 2,
                 2,
-                "2 of 2 functions passed",
-                "Functions: 0 of 0 passed\n  Compiled libraries: 2 of 2 passed",
+                "2 of 2 functions matched",
+                "Functions: 0 of 0 matched\n  Compiled libraries: 2 of 2 matched",
             ),
-            (260, 260, 0, 0, "260 of 260 functions passed", None),
+            (260, 260, 0, 0, "260 of 260 functions matched", None),
         ],
     )
     def test_summary_total_matches_progress_and_report(

@@ -4316,7 +4316,7 @@ def _extract_and_compare(
         result = classify_compare_result(
             False,
             (
-                f"SIZE_MISMATCH: {byte_size(orig_obj_len)}, the original has "
+                f"SIZE_MISMATCH: Built {byte_size(orig_obj_len)}, target "
                 f"{byte_size(orig_tgt_len)}; {bytes_differ(_total - _match_count)} "
                 f"in the first {byte_size(_total)}"
             ),
