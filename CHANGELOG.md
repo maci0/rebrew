@@ -2,6 +2,7 @@
 
 - Function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
 - Function renames preserve casts in self-wrapping object-like and function-like macros.
+- Function renames recover file-scope definitions that a preceding parse error hides after conditional branch projection.
 
 ## [6.190.0] - 2026-12-25
 

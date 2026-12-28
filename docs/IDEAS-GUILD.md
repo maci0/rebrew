@@ -5273,3 +5273,12 @@ Problem: `layout apply` moves the reviewed assembly evidence of functions that h
 Proposed capability: move the record with the helper. When several files bring the same helper, keep one record with the evidence of all.
 
 Evidence/replay: `rebrew layout apply --all-units` in guild-rebrew at 039b224fea, then `rebrew lint --all-targets`: 103 records of removed files, for example `copy0` and `fill0` of `PrepareFloorWater.c`, now in `d3_floor.c`.
+
+
+## 2026-12-28 — Rename owners after conditional branch projection
+
+At Rebrew `64f690ec`, renaming `sv_UpdateSceneHover` updates three C identifiers and skips all four address rows. An earlier function in `hud.c` splits expressions across directives. The projected tree places the later file-scope definition inside that function.
+
+Reparsing the top-level blocks that a projected syntax error spans recovers bounded function definitions at their original coordinates.
+
+Run `rebrew source rename GOLDTL.0x0052fde0 sv_HandleCursorAnis --shared-definition --dry-run --json` in guild-rebrew at `ad8d453205`. The preview should include GOLD `0x0052a6b0`, GOLDDE `0x0052a680`, GOLDDETL `0x00518760`, and GOLDTL `0x0052fde0`, with no notes.

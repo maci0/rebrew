@@ -34,8 +34,10 @@ lazy from rebrew.c_syntax.conditionals import (
 lazy from rebrew.c_syntax.parser import (
     PREPROC_BRANCH_TYPES,
     find_function_name_in_node,
+    function_definition_bounded,
     mask_msvc_syntax,
     parse_c_source,
+    recovered_trees,
     walk_tree,
 )
 
@@ -478,7 +480,7 @@ def _structural_sources(src: ParsedSource) -> tuple[tuple[bytes, Any], ...]:
 
 
 def _scan_file_definitions(
-    src: ParsedSource, target_name: str | None = None
+    src: ParsedSource, target_name: str | None = None, *, recovered: bool = False
 ) -> list[tuple[str, Definition]]:
     found: list[tuple[str, Definition]] = []
     if target_name is not None and (
@@ -492,7 +494,11 @@ def _scan_file_definitions(
         ntype = node.type
         if ntype == "function_definition":
             decl_name = declarator_name(node.child_by_field_name("declarator"), src)
-            if decl_name and (target_name is None or decl_name == target_name):
+            if (
+                decl_name
+                and (target_name is None or decl_name == target_name)
+                and (not recovered or function_definition_bounded(node))
+            ):
                 found.append(
                     (
                         decl_name,
@@ -534,6 +540,20 @@ def _scan_file_definitions(
     return found
 
 
+def _projected_function_definitions(
+    src: ParsedSource, target_name: str | None
+) -> Iterator[tuple[str, Definition]]:
+    views = _structural_sources(src)
+    for view, tree in views:
+        yield from _scan_file_definitions(ParsedSource(src.text, src.data, tree), target_name)
+        # A branch can split an expression without changing brace depth. A projected
+        # tree can still misparse that body and nest later file-scope definitions.
+        for recovered, _, _ in recovered_trees(tree, view):
+            yield from _scan_file_definitions(
+                ParsedSource(src.text, src.data, recovered), target_name, recovered=True
+            )
+
+
 def _iter_file_definitions(
     src: ParsedSource, target_name: str | None = None
 ) -> list[tuple[str, Definition]]:
@@ -542,27 +562,22 @@ def _iter_file_definitions(
         return found
     if target_name is not None and not name_regex(target_name).search(src.data):
         return found
-    views = _structural_sources(src)
-    if not views:
-        return found
     seen = {(name, entry.line) for name, entry in found}
     inactive_lines: set[int] | None = None
-    for _, tree in views:
-        projected = ParsedSource(src.text, src.data, tree)
-        for name, entry in _scan_file_definitions(projected, target_name):
-            key = (name, entry.line)
-            if entry.kind != "function" or key in seen:
-                continue
-            if inactive_lines is None:
-                inactive_lines = {
-                    line
-                    for start, end in inactive_spans(src.data, {}, ())
-                    for line in range(src.line_col(start)[0], src.line_col(end)[0])
-                }
-            if entry.line in inactive_lines:
-                entry = Definition(entry.kind, entry.static, entry.line, definitely_inactive=True)
-            found.append((name, entry))
-            seen.add(key)
+    for name, entry in _projected_function_definitions(src, target_name):
+        key = (name, entry.line)
+        if entry.kind != "function" or key in seen:
+            continue
+        if inactive_lines is None:
+            inactive_lines = {
+                line
+                for start, end in inactive_spans(src.data, {}, ())
+                for line in range(src.line_col(start)[0], src.line_col(end)[0])
+            }
+        if entry.line in inactive_lines:
+            entry = Definition(entry.kind, entry.static, entry.line, definitely_inactive=True)
+        found.append((name, entry))
+        seen.add(key)
     return found
 
 

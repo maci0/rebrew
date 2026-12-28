@@ -438,6 +438,57 @@ class TestRenameFunctionEverywhere:
         assert "func_a" not in text
         assert text.count("renamed_fn") == 2
 
+    def test_renames_shared_definition_after_unparsable_body(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _src(
+            tmp_path,
+            "shared.c",
+            SourceFixture(
+                """\
+#define LEAVE return;
+int target(int x);
+
+void before(int x) {
+    if (x) {
+        LEAVE
+    }
+    LEAVE
+}
+
+/* ADDRESS: ALT 0x10001000 */
+/* ADDRESS: BASE 0x10002000 */
+int target(int x) {
+#ifdef ALT
+    if (x) {
+#else
+    if (!x) {
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+int call(void) { return target(1); }
+""",
+                {
+                    "ALT.0x10001000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                    "BASE.0x10002000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                },
+            ),
+        )
+        _patch_sources(monkeypatch, [source])
+        plan = rename_ops.plan_symbol_rename(
+            _cfg(tmp_path), "target", "renamed", store="function", all_modules=True, dry_run=True
+        )
+        assert plan.notes == []
+        assert [(row.module, row.va, row.new["symbol"]) for row in plan.rows] == [
+            ("ALT", 0x10001000, "_renamed"),
+            ("BASE", 0x10002000, "_renamed"),
+        ]
+        assert len(plan.files) == 1
+        assert plan.files[0].new_text == source.read_text().replace("target", "renamed")
+
     def test_renames_bindings_after_conditional_block_openers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
