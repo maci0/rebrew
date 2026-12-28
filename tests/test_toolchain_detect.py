@@ -108,7 +108,7 @@ class TestProfileMatches:
         assert aligned is False
         assert expl == (
             "Set the compiler profile to mingw-16.2.0. 'msvc-6.0' does not build MinGW GCC code "
-            "(docs/TOOLCHAIN.md of rebrew)."
+            "(the rebrew repo's docs/TOOLCHAIN.md)."
         )
 
     def test_delphi_profile_mismatch(self) -> None:

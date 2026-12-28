@@ -896,7 +896,7 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             False,
             (
                 f"Set the compiler profile to {_one_of(compatible)}. '{profile}' does not build "
-                f"{compiler_name(info.family, '')} code (docs/TOOLCHAIN.md of rebrew)."
+                f"{compiler_name(info.family, '')} code (the rebrew repo's docs/TOOLCHAIN.md)."
             ),
         )
     # When PE metadata identifies an exact MSVC build, check the profile
@@ -963,8 +963,8 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         return (
             True,
             (
-                "Read docs/TOOLCHAIN.md of rebrew first: the binary looks Zig-built (LLVM code), and "
-                "mingw-16.2.0 may only match it structurally."
+                "Read the rebrew repo's docs/TOOLCHAIN.md first: the binary looks Zig-built (LLVM "
+                "code), and mingw-16.2.0 may only match it structurally."
             ),
         )
     return True, None
