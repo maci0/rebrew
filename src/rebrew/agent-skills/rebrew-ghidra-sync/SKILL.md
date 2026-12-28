@@ -71,15 +71,15 @@ checkout: `uv sync --extra binsync`. Structural operations need no declib.
 ### BinSync field sync (names, comments/notes, prototypes, structs, globals)
 
 ```bash
-rebrew sync push --state-dir D # export metadata fields -> state dir
-rebrew sync summary --state-dir D # preview the push (no writes)
-rebrew sync pull --state-dir D --dry-run # preview the import first
-rebrew sync pull --state-dir D # import state -> renames, C signatures, notes, globals, structs
-rebrew sync pull --state-dir D --create-missing --create-functions # create local stubs and Ghidra functions
-rebrew sync pull --state-dir D --accept-binsync # accept remote values on field conflicts
-rebrew sync pull --state-dir D --accept-local # keep local values on field conflicts
-rebrew sync pull --state-dir D --create-missing # STUB files for catalog functions without local source bindings
-rebrew sync watch --state-dir D # Re-export when inputs change in a terminal
+rebrew sync push --state-dir D                 # export metadata fields -> state dir
+rebrew sync summary --state-dir D              # preview the push (no writes)
+rebrew sync pull --state-dir D --dry-run       # preview the import first
+rebrew sync pull --state-dir D                 # import state -> renames, C signatures, notes, globals, structs
+rebrew sync pull --state-dir D --create-missing --create-functions  # create local stubs and Ghidra functions
+rebrew sync pull --state-dir D --accept-binsync  # accept remote values on field conflicts
+rebrew sync pull --state-dir D --accept-local  # keep local values on field conflicts
+rebrew sync pull --state-dir D --create-missing  # STUB files for catalog functions without local source bindings
+rebrew sync watch --state-dir D                # Re-export when inputs change in a terminal
 ```
 
 Notes:
@@ -104,10 +104,10 @@ state dir. Both take `--dry-run` previews: `references/state-repo.md`.
 ### Structural operations
 
 ```bash
-rebrew sync create-functions # create functions for list-only entries in Ghidra
-rebrew sync bookmarks # status bookmarks (category rebrew, status in the comment)
-rebrew sync pull-data --dry-run --json # preview labels/header first
-rebrew sync pull-data # Ghidra data labels -> rebrew_globals.h (replaces default header without prompting)
+rebrew sync create-functions            # create functions for list-only entries in Ghidra
+rebrew sync bookmarks                   # status bookmarks (category rebrew, status in the comment)
+rebrew sync pull-data --dry-run --json  # preview labels/header first
+rebrew sync pull-data                   # Ghidra data labels -> rebrew_globals.h (replaces default header without prompting)
 ```
 
 `rebrew sync bookmarks --dry-run --json` with zero operations still prints one

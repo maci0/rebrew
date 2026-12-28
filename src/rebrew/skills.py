@@ -356,11 +356,19 @@ def _print_guide(text: str) -> None:
         Text(""),
     ]
     body = _FRONTMATTER_RE.sub("", text, count=1)
-    roles = ("code", "item.number", "item.bullet", "link_url", *(f"h{n}" for n in range(1, 7)))
+    roles = ("code", "block_quote", "item.number", "item.bullet", "link_url")
+    roles += tuple(f"h{n}" for n in range(1, 7))
     plain = {f"markdown.{role}": "none" for role in roles} | {"markdown.link": "underline"}
     with stdout.use_theme(Theme(plain)):
         # An anchor on its own line prints as blank lines.
-        parts.append(Guide(re.sub(r'^<a id="[^"]*"></a>\n', "", body, flags=re.MULTILINE).strip()))
+        body = re.sub(r'^<a id="[^"]*"></a>\n', "", body, flags=re.MULTILINE)
+        body = re.sub(
+            r"^> \[!([A-Z]+)\]\n",
+            lambda alert: f"> **{alert[1].capitalize()}:**\n",
+            body,
+            flags=re.MULTILINE,
+        )
+        parts.append(Guide(body.strip()))
         # Rich pads the lines of a guide to the full width.
         for line in stdout.render_lines(Group(*parts), pad=False):
             row = Text.assemble(*((part.text, part.style or "") for part in line))

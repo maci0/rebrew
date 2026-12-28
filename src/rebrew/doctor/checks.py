@@ -849,12 +849,12 @@ def check_toolchain_backed(cfg: ProjectConfig) -> CheckResult:
 
     image_ok = image_available(cfg, spec.image)
     host_present = spec.host_path is not None and Path(spec.host_path).exists()
-    bits = [f"image {spec.image} pulled"] if image_ok else []
+    bits = [f"image {spec.image} {'pulled' if image_ok else 'not built'}"]
     if host_present:
         bits.append(f"vendored tree {spec.host_path} present (build source)")
     ready = image_ok
     status = OK if ready else FAIL
-    message = f"{profile}: {' + '.join(bits) if bits else 'toolchain image not built'}"
+    message = f"{profile}: {', '.join(bits)}"
     fix = "" if ready else f"Run 'rebrew toolchain build {profile}'."
     return CheckResult(name="Toolchain", status=status, message=message, fix=fix)
 

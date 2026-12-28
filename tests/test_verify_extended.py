@@ -2106,6 +2106,29 @@ class TestPrintResults:
         assert "COMPILE_ERROR" in out
         assert "80.0%" in out
 
+    def test_both_tables_print_one_similarity_and_no_delta_without_an_object(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def row(va: str, name: str, status: str, similarity: float | None) -> dict[str, Any]:
+            return {
+                "va": va,
+                "name": name,
+                "size": 8,
+                "status": status,
+                "match_percent": 0.0,
+                "delta": 4 if similarity else 0,
+                "similarity": similarity,
+            }
+
+        results = [
+            row("0x00001000", "f", "SIZE_MISMATCH", 61.5),
+            row("0x00002000", "g", "COMPILE_ERROR", None),
+        ]
+        fail_details = [(_ann(0x1000), "size mismatch"), (_ann(0x2000), "cl crashed")]
+        out = self._call(monkeypatch, summary=True, results=results, fail_details=fail_details)
+        assert out.count("61.5%") == 2, out
+        assert "0 B" not in out, out
+
     def test_one_shared_reason_is_printed_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Three functions with one cause are one problem; a single failure keeps its row."""
         fail_details = [(_ann(0x1000 + 16 * i), "cl: file not found") for i in range(3)]

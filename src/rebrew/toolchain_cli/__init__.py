@@ -125,6 +125,8 @@ def list_cmd(
     if limit is not None:
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     rows = list_toolchains()
+    if not json_output:
+        rows.sort(key=lambda row: row["name"])
     page = rows[offset : offset + limit if limit is not None else None]
     truncated = page_truncated(len(rows), offset, len(page))
     if json_output:
@@ -158,7 +160,7 @@ def list_cmd(
     prefix = "rebrew/" if console.is_terminal and not verbose else ""
     for col in columns:
         table.add_column(col, ratio=1 if col == "Image" and prefix else None)
-    for r in rows:
+    for r in page:
         image = (r["image"] or "host-only").removeprefix(prefix)
         row = [r["name"], image, r["runtime"]]
         if verbose:
@@ -167,7 +169,7 @@ def list_cmd(
             row.append(r.get("origin", "packaged"))
         table.add_row(*row)
     console.print(table)
-    withdrawn = [(r["name"], r["withdrawn"]) for r in rows if r["withdrawn"]]
+    withdrawn = [(r["name"], r["withdrawn"]) for r in page if r["withdrawn"]]
     if withdrawn:
         console.print("\n[bold]Withdrawn[/bold]")
         console.print(field_list(withdrawn))

@@ -4120,6 +4120,8 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
 
 #: This many functions failing for one reason are listed under it, not row by row.
 _SHARED_REASON = 3
+#: Without an object there is no size difference; a stored row of these says 0.
+_NOT_COMPARED = ("COMPILE_ERROR", "EXTRACT_ERROR", "NOT_RUN")
 
 
 def _print_results(
@@ -4350,7 +4352,7 @@ def _print_failures(
             untrusted_ident(entry.name),
             _status_markup(status),
             _percent(_row_match_pct(row)) if compared else "-",
-            _percent(row.get("similarity")) if compared else "-",
+            _percent(row.get("similarity")),
             untrusted_ident(msg),
             untrusted_ident(f"{path}:{line}" if path and line else path),
         )
@@ -4417,7 +4419,11 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
         # ``delta`` is ``int | None`` on a cache-served row and the key is
         # always present, so ``.get(..., 0)`` never substitutes.
         delta = r.get("delta")
-        measured = isinstance(delta, (int, float)) and not isinstance(delta, bool)
+        measured = (
+            isinstance(delta, (int, float))
+            and not isinstance(delta, bool)
+            and r["status"] not in _NOT_COMPARED
+        )
         if isinstance(delta, float) and not math.isfinite(delta):
             measured = False
         table.add_row(

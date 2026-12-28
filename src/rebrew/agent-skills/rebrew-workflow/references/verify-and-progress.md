@@ -3,35 +3,35 @@
 ## Core
 
 ```bash
-rebrew doctor                           # toolchain/config health (run first on breakage)
-rebrew verify --summary                 # summary table with match %
-rebrew verify --json                    # every function in the selected target; cache reused unless --no-cache
-rebrew verify --jobs 8 --output report.json       # parallel compile, save report
-rebrew verify --compare --json          # regressions vs last baseline
-rebrew verify --watch                   # re-verify on file change; terminal only, rejects JSON output
-rebrew verify --no-cache --json         # recheck without saved verdicts; compiled objects may be reused
-rebrew verify --json --graded           # include graded_similarity, graded, and instruction counts (recompares every function)
-rebrew test --all --json --graded       # same graded fields from `rebrew test --all`
-rebrew lint src/<target>/<file>.c       # lint one file (files are POSITIONAL)
-rebrew lint --json                      # annotation correctness
-rebrew lint --fix                       # drop W029-redundant cflags, backfill known SECTION metadata (W016)
+rebrew doctor                                # toolchain/config health (run first on breakage)
+rebrew verify --summary                      # summary table with match %
+rebrew verify --json                         # every function in the selected target; cache reused unless --no-cache
+rebrew verify --jobs 8 --output report.json  # parallel compile, save report
+rebrew verify --compare --json               # regressions vs last baseline
+rebrew verify --watch                        # re-verify on file change; terminal only, rejects JSON output
+rebrew verify --no-cache --json              # recheck without saved verdicts; compiled objects may be reused
+rebrew verify --json --graded                # include graded_similarity, graded, and instruction counts (recompares every function)
+rebrew test --all --json --graded            # same graded fields from `rebrew test --all`
+rebrew lint src/<target>/<file>.c            # lint one file (files are POSITIONAL)
+rebrew lint --json                           # annotation correctness
+rebrew lint --fix                            # drop W029-redundant cflags, backfill known SECTION metadata (W016)
 rebrew lint --fix --dry-run
 rebrew lint --summary
-rebrew lint --quiet                     # errors only
-rebrew orphans list # find orphaned rows using source and inventory evidence
-rebrew orphans prune --dry-run # preview prune while holding back earned results
-rebrew verify --prune-orphans --dry-run # preview the same prune inside a verify pass
-rebrew verify --prune-orphans           # prune inside a verify pass (same guards as orphans prune)
-rebrew orphans drop 0x<VA> --dry-run # preview one VA's block (functions + data)
-rebrew orphans drop 0x<VA> # can delete a bound row. Apply only with explicit authorization, as there is no undo.
-rebrew types check # struct layouts vs decompiler evidence
+rebrew lint --quiet                          # errors only
+rebrew orphans list                          # find orphaned rows using source and inventory evidence
+rebrew orphans prune --dry-run               # preview prune while holding back earned results
+rebrew verify --prune-orphans --dry-run      # preview the same prune inside a verify pass
+rebrew verify --prune-orphans                # prune inside a verify pass (same guards as orphans prune)
+rebrew orphans drop 0x<VA> --dry-run         # preview one VA's block (functions + data)
+rebrew orphans drop 0x<VA>                   # can delete a bound row. Apply only with explicit authorization, as there is no undo.
+rebrew types check                           # struct layouts vs decompiler evidence
 rebrew types apply <file> --param N --type T
 rebrew verify --data --built build/<target>
 rebrew verify --whole-binary --built build/<target>
 rebrew verify --text --built build/<target>
 rebrew build check-text-placement --built build/<target>
 rebrew build check-data-placement --built build/<target>
-rebrew build check-data-placement --operands --built build/<target> # matched code reading other data in the link
+rebrew build check-data-placement --operands --built build/<target>  # matched code reading other data in the link
 ```
 
 `rebrew verify` checks eligible function bindings in the selected scope, reusing cached
@@ -83,12 +83,12 @@ Use `--all-targets` to make an absent binding an error.
 ```bash
 rebrew status --all-targets --json > status.json
 rebrew coverage progress-svg status.json --mode summary --output progress.svg
-rebrew coverage export --output snapshots/                          # optional portable snapshots for offline use
+rebrew coverage export --output snapshots/  # optional portable snapshots for offline use
 rebrew export symbols --output symbol_addrs.csv
 rebrew export context --output ctx.c
 rebrew coverage report --decomp-dev report.json
-rebrew export decompme <file>.c --dry-run     # payload summary, no upload
-rebrew export decompme <file>.c --publish     # confirm: uploads the function + context to decomp.me; prints claim URL
+rebrew export decompme <file>.c --dry-run   # payload summary, no upload
+rebrew export decompme <file>.c --publish   # confirm: uploads the function + context to decomp.me; prints claim URL
 ```
 
 `--mode map` gives an address-ordered function map (also reads live inventory); `--mode data` gives

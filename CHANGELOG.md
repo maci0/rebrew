@@ -26,8 +26,11 @@
 - **Fix:** `rebrew sig-scan` and `rebrew sync-twins` say "Dry run" below their table, as `match-lib` does, and `sig-scan` says how many rows it left out above 100.
 - **Fix:** On a terminal every finding of `doctor` and `lint` starts in lower case. Some started with a capital letter. `--json` and piped text keep their wording.
 - **Fix:** Every `fix:` of `doctor` is a sentence that starts with what to do. For a profile that does not fit the binary it began with the problem ("configured profile 'msvc-6.0' does not align with detected family 'mingw' …") and now reads "Set the compiler profile to mingw-16.2.0. …". `explanation` in `toolchain detect --json` has the same text.
-- **Fix:** `skills show` prints no blank lines for an HTML anchor in the guide.
-- **Fix:** `todo` prints no empty "What to do" column when every row shares the reason below the list.
+- **Fix:** `skills show` prints no blank lines for an HTML anchor in the guide. A warning starts with "Caution:" and has no color; it printed the raw `[!CAUTION]` in magenta.
+- **Fix:** `todo` prints no empty "What to do" column when every row shares the reason below the list, and "Match" and "Delta" only when a row has a value.
+- **Fix:** `verify --summary` prints the same similarity in both tables, and no "0 B" delta for a function that did not compile.
+- **Fix:** `doctor` names the missing toolchain image also when the vendored tree is there.
+- **Fix:** `toolchain list --limit` and `--offset` apply to the table, which printed every toolchain below "Showing 5 of …". The table is in alphabetical order.
 - **Fix:** `toolchain smoke` colors the verdict (`FAIL`, `MISMATCH`) and lines the verdicts up. It colored the name of the toolchain, also for a skipped one, and square brackets in a compiler's message were lost.
 - **Fix:** On a terminal `test` wraps the bytes of a long function under their column, and the two sizes line up. The bytes started at the left edge of the next line.
 - **Fix:** At 40 columns a list of fields and `doctor` keep the name and its value together, and labels such as "Characteristics" are not cut inside a word. The field lists printed "Field" and "Value" on every row, and `doctor` put the name of a check below its message.

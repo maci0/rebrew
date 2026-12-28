@@ -7,7 +7,7 @@ or a STUB with nonempty BLOCKER or nonzero BLOCKER_DELTA. `--all` selects
 stored NEAR_MATCHING/SIZE_MISMATCH candidates with known sizes.
 
 ```bash
-rebrew diagnose near src/bench/<file>.c --json    # classify: register/equivalent/reloc/structural
+rebrew diagnose near src/bench/<file>.c --json      # classify: register/equivalent/reloc/structural
 rebrew diagnose near src/bench/<file>.c --fix-blocker
 rebrew diagnose near --all --fix-blocker --json
 rebrew diagnose near src/bench/<file>.c --explain-defs --json
@@ -15,8 +15,8 @@ rebrew prove src/bench/<file>.c --json
 rebrew prove src/bench/<file>.c --dry-run --json
 rebrew prove src/bench/<file>.c --timeout 120 --json
 rebrew prove src/bench/<file>.c --loop-bound 50
-rebrew prove my_func --start-offset 0 --end-offset 48   # report slice agreement without promoting STATUS
-rebrew prove --all --json                                 # batch proof
+rebrew prove my_func --start-offset 0 --end-offset 48  # report slice agreement without promoting STATUS
+rebrew prove --all --json                              # batch proof
 rebrew prove my_func --check-edx --json
 rebrew prove my_func --suggest-watch --json
 rebrew prove my_func --watch-va 0x10123456 --json

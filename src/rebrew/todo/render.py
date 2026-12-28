@@ -159,8 +159,12 @@ def render_todo_list(
     table.add_column("Name")
     table.add_column("Impact", justify="right", no_wrap=True)
     # Match is the figure that must not read as 100% for a near miss.
-    table.add_column("Match", justify="right", no_wrap=True)
-    table.add_column("Delta", justify="right", no_wrap=True)
+    measured = any(item.match_percent is not None for item in display_items)
+    if measured:
+        table.add_column("Match", justify="right", no_wrap=True)
+    sized = any(item.byte_delta is not None for item in display_items)
+    if sized:
+        table.add_column("Delta", justify="right", no_wrap=True)
 
     # One reason for most of the list is printed once, under it.
     reasons = Counter(item.description for item in display_items)
@@ -174,14 +178,18 @@ def render_todo_list(
     for i, item in enumerate(display_items, offset + 1):
         color = CATEGORY_COLORS.get(item.category, "none")
         reason = "" if item.description == shared else untrusted_ident(item.description)
+        match = (
+            f"{floor_pct(item.match_percent, 100):.1f}%" if item.match_percent is not None else "-"
+        )
+        delta = byte_size(item.byte_delta) if item.byte_delta is not None else "-"
         table.add_row(
             str(i),
             f"[{color}]{item.category}[/{color}]",
             f"0x{item.va:08x}" if item.category != CAT_SETUP else "",
             untrusted_ident(item.name),
             byte_size(item.impact_bytes) if item.impact_bytes else "-",
-            f"{floor_pct(item.match_percent, 100):.1f}%" if item.match_percent is not None else "-",
-            byte_size(item.byte_delta) if item.byte_delta is not None else "-",
+            *([match] if measured else []),
+            *([delta] if sized else []),
             *([reason] if described else []),
         )
 

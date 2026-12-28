@@ -3512,5 +3512,49 @@ def test_todo_table_has_no_empty_column(other: str | None) -> None:
     render_todo_list(items, items, 0, out_console=Console(file=buffer, width=160))
     text = buffer.getvalue()
     assert ("What to do" in text) == (other is not None)
+    assert "Match" not in text and "Delta" not in text
     assert text.count("Shared reason") == 1
     assert "Rows 1-3: Shared reason" in text
+
+
+@pytest.mark.parametrize(
+    ("percent", "delta", "columns"),
+    [(97.25, None, ("Match",)), (None, 4, ("Delta",)), (97.25, 4, ("Match", "Delta"))],
+)
+def test_todo_table_prints_the_measured_columns(
+    percent: float | None, delta: int | None, columns: tuple[str, ...]
+) -> None:
+    """One measured row is enough for a column; the other rows have a dash in it."""
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rebrew.todo import CAT_IMPROVE_MATCH, CAT_START_FUNCTION, TodoItem
+    from rebrew.todo.render import render_todo_list
+
+    def item(va: int, category: str, **measured: float | None) -> TodoItem:
+        return TodoItem(
+            category=category,
+            roi_score=1,
+            va=va,
+            name=f"_f{va:x}",
+            size=12,
+            filename="a.c",
+            description=f"Reason {va:x}",
+            command="rebrew verify",
+            **measured,
+        )
+
+    items = [
+        item(0x1000, CAT_IMPROVE_MATCH, match_percent=percent, byte_delta=delta),
+        item(0x2000, CAT_START_FUNCTION),
+    ]
+    buffer = StringIO()
+    render_todo_list(items, items, 0, out_console=Console(file=buffer, width=160))
+    lines = buffer.getvalue().splitlines()
+    header = next(line for line in lines if "Category" in line)
+    assert tuple(name for name in ("Match", "Delta") if name in header) == columns
+    measured = next(line for line in lines if "_f1000" in line)
+    assert ("97.2%" in measured) == (percent is not None)
+    assert ("4 B" in measured) == (delta is not None)
+    assert next(line for line in lines if "_f2000" in line).split().count("-") == len(columns) + 1

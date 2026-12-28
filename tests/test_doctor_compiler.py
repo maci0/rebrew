@@ -715,6 +715,27 @@ class TestCheckToolchainBacked:
         assert result.status == FAIL
         assert "toolchain build" in (result.fix or "")
 
+    def test_missing_image_is_named_beside_the_vendored_tree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The tree alone cannot compile, so the message names what is missing first."""
+        from dataclasses import replace
+
+        from rebrew.compiler import toolchain as toolchain_mod
+        from rebrew.doctor import check_toolchain_backed
+
+        spec = replace(toolchain_mod.TOOLCHAINS["msvc-6.0"], host_path=str(tmp_path))
+        monkeypatch.setattr(
+            toolchain_mod, "TOOLCHAINS", {**toolchain_mod.TOOLCHAINS, "msvc-6.0": spec}
+        )
+        monkeypatch.setattr(toolchain_mod, "image_present", lambda tag: False)
+        result = check_toolchain_backed(SimpleNamespace(compiler_profile="msvc-6.0", root=tmp_path))
+        assert result.status == FAIL
+        assert result.message == (
+            f"msvc-6.0: image {spec.image} not built, "
+            f"vendored tree {tmp_path} present (build source)"
+        )
+
 
 class TestCheckCompilerRelativeCommand:
     """check_compiler resolves a project-relative command (e.g.
