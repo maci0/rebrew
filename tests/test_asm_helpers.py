@@ -88,13 +88,13 @@ class TestVerifyRoundtrip:
         monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x89\xe5")
         ok, msg = verify_roundtrip("push ebp\nmov ebp, esp\n", b"\x55\x89\xe5")
         assert ok
-        assert msg == "PASS: 3 bytes identical"
+        assert msg == "PASS: all 3 B identical"
 
     @pytest.mark.parametrize(
         ("nasm_bytes", "original", "message"),
         [
             (b"\x55\x90\x90", b"\x55\x89\xe5", "FAIL: 2 bytes differ, at offsets 1, 2"),
-            (b"\x55", b"\x55\x89\xe5", "FAIL: size mismatch (nasm=1, original=3)"),
+            (b"\x55", b"\x55\x89\xe5", "FAIL: 1 B from NASM, 3 B expected"),
             (None, b"\x55", "NASM assembly failed"),
         ],
     )

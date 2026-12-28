@@ -436,7 +436,7 @@ def _post_scratch_attempt(
                         ) from exc
             if body is None:
                 raise DecompmeError(
-                    f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                    f"decomp.me reply exceeds {_MAX_REPLY_BYTES:,} bytes",
                     kind="protocol",
                     status_code=status_code,
                 )
@@ -462,7 +462,7 @@ def _post_scratch_attempt(
                 content = getattr(resp, "content", None)
                 if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
                     raise DecompmeError(
-                        f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                        f"decomp.me reply exceeds {_MAX_REPLY_BYTES:,} bytes",
                         kind="protocol",
                         status_code=resp.status_code,
                     )
@@ -1304,8 +1304,10 @@ def main(
         console.print(
             f"  function:    {untrusted_text(symbol)} @ 0x{ann_va:08x} ({byte_size(size_val)})"
         )
-        console.print(f"  context:     {len(context_utf8)} bytes")
-        console.print(f"  target_obj:  {len(payload['files']['target_obj'][1])} bytes (COFF)")
+        console.print(f"  context:     {byte_size(len(context_utf8))}")
+        console.print(
+            f"  object:      {byte_size(len(payload['files']['target_obj'][1]))} (COFF, target code)"
+        )
         return
 
     # Explicit consent before any byte leaves for the public service: the

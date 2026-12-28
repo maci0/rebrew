@@ -244,10 +244,12 @@ def mark_import_stubs(
                 retired_rows,
                 project_root=Path(cfg.root),
             )
-    console.print(
-        f"Recorded {counted(len(new_vas), 'import stub')} in {out_file.name}"
-        + (f", rebound {counted(len(retired), 'retired row')}" if retired else "")
-    )
+    done = []
+    if new_vas:
+        done.append(f"recorded {counted(len(new_vas), 'import stub')}")
+    if retired:
+        done.append(f"rebound {counted(len(retired), 'retired row')}")
+    console.print(f"{' and '.join(done).capitalize()} in {out_file.name}")
     return len(new_vas) + len(retired)
 
 

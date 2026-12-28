@@ -105,7 +105,7 @@ class TestDisassembleToNasm:
         src, _ = disassemble_to_nasm(_CODE, 0x1000)
         passed, msg = verify_roundtrip(src, _CODE)
         assert passed is True, msg
-        assert msg == f"PASS: {len(_CODE)} bytes identical"
+        assert msg == f"PASS: all {len(_CODE)} B identical"
 
 
 class TestGenerateInlineC:

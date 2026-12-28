@@ -1035,6 +1035,25 @@ class TestCli:
         assert result.exit_code != 0, result.output
         assert "function_structure.json" in cli_payload(result)["error"]
 
+    def test_identical_functions_are_not_listed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binary.similarity as bs
+
+        other, other_list = self._patch(monkeypatch, tmp_path)
+        other.write_bytes(b"MZfake")
+        monkeypatch.setattr(
+            bs,
+            "_load_side",
+            lambda binary, func_list, arch, mode: [
+                _fn(0x1000, 100, "same", MOV_RET),
+                _fn(0x2000, 100, "other", PUSH_POP if binary == other else {"nop": 1}),
+            ],
+        )
+        shown = CliRunner().invoke(app, ["--other-list", str(other_list), str(other)]).output
+        listed = shown.partition("Least similar functions:\n")[2].splitlines()
+        assert [" 0x00002000 other " in line for line in listed] == [True]
+
     def test_a_side_with_no_readable_function_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1107,7 +1126,9 @@ class TestCli:
         monkeypatch.setattr(
             bs,
             "_load_side",
-            lambda binary, func_list, arch, mode: [_fn(0x1000, 100, evil, MOV_RET)],
+            lambda binary, func_list, arch, mode: [
+                _fn(0x1000, 100, evil, XOR_RET if binary == other else MOV_RET)
+            ],
         )
         result = CliRunner().invoke(app, ["--other-list", str(other_list), str(other)])
         assert result.exit_code == 0, result.output

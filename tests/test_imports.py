@@ -1404,6 +1404,15 @@ class TestImportsMarkRebindRetired:
         header = cfg.reversed_dir / "library_imports.h"
         assert header.read_text(encoding="utf-8").startswith("/* Auto-generated")
 
+    def test_mark_names_only_what_it_wrote(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from rebrew.binary.imports import mark_import_stubs
+
+        cfg = self._retired_row(tmp_path)
+        mark_import_stubs(cfg, {0x401000: "MessageBoxA"}, rebind_retired=True)
+        assert capsys.readouterr().err == "Rebound 1 retired row in library_imports.h\n"
+
     def test_mark_refuses_concurrent_metadata_changes(self, tmp_path: Path) -> None:
         from rebrew.binary.imports import mark_import_stubs
         from rebrew.metadata.functions import get_entry, update_field

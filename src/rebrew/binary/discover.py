@@ -267,7 +267,7 @@ def _uleb128(data: bytes, pos: int) -> tuple[int, int]:
         if byte & 0x80 == 0:
             return value, pos
         shift += 7
-    raise ValueError(f"ULEB128 longer than {_ULEB128_MAX_BYTES} bytes")
+    raise ValueError(f"ULEB128 longer than {_ULEB128_MAX_BYTES:,} bytes")
 
 
 def _parse_eh_frame(

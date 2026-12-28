@@ -925,8 +925,8 @@ def _hex_view(
     truncated = size > 0 and len(data) < size
     if truncated:
         console.print(
-            f"[yellow]warning:[/yellow] requested {size} bytes, got {len(data)} "
-            "(reached end of available file-backed bytes)"
+            f"[yellow]warning:[/yellow] {byte_size(size)} requested, {byte_size(len(data))} read "
+            "(the file has no more bytes at this address)"
         )
 
     if getattr(cfg, "arch", "") == "xtensa":
@@ -1493,25 +1493,27 @@ def _emit_cfg(payload: dict[str, Any], json_output: bool) -> None:
     blocks = payload["block_count"]
     edges = len(payload["edges"])
     console.print(
-        f"CFG for {payload['va']} ({payload['size']} bytes, "
+        f"CFG for {payload['va']} ({byte_size(payload['size'])}, "
         f"{counted(blocks, 'block')}, {counted(edges, 'edge')})"
     )
     for idx, block in enumerate(payload["blocks"]):
         span = block["first"]
         if block["last"] != block["first"]:
-            span = f"{block['first']} ... {block['last']}"
+            span = f"{block['first']} … {block['last']}"
         console.print(
-            f"  [bold]B{idx}[/]  {block['va']}  {block['size']:4d} B  "
-            f"{block['instruction_count']:3d} insns  {escape(span)}"
+            f"  [bold]B{idx}[/]  {block['va']}  {byte_size(block['size']):>7}  "
+            f"{counted(block['instruction_count'], 'instruction'):>16}  {escape(span)}"
         )
     if payload["edges"]:
-        console.print("  edges:")
+        console.print("  Edges:")
         for edge in payload["edges"]:
             suffix = "  [yellow]back edge[/]" if edge["back_edge"] else ""
-            console.print(f"    {edge['from']} -> {edge['to']}  {edge['kind']}{suffix}")
+            console.print(
+                f"    {edge['from']} → {edge['to']}  {edge['kind'].replace('_', ' ')}{suffix}"
+            )
     if payload["truncated"]:
         console.print(
-            f"  the first {payload['block_cap']} of {counted(payload['block_total'], 'block')}"
+            f"  The first {payload['block_cap']} of {counted(payload['block_total'], 'block')}"
         )
     if payload["note"]:
         console.print(f"  [dim]{escape(payload['note'])}[/]")
@@ -2028,9 +2030,12 @@ def verify_roundtrip(nasm_source: str, original_bytes: bytes) -> tuple[bool, str
     if result is None:
         return False, "NASM assembly failed"
     if result == original_bytes:
-        return True, f"PASS: {len(original_bytes)} bytes identical"
+        return True, f"PASS: all {byte_size(len(original_bytes))} identical"
     if len(result) != len(original_bytes):
-        return False, f"FAIL: size mismatch (nasm={len(result)}, original={len(original_bytes)})"
+        return (
+            False,
+            f"FAIL: {byte_size(len(result))} from NASM, {byte_size(len(original_bytes))} expected",
+        )
     diffs: list[int] = []
     total_diffs = 0
     for i, (got, want) in enumerate(zip(result, original_bytes, strict=True)):
@@ -2230,7 +2235,7 @@ def batch_extract_nasm(
             # generate_inline_c emits raw _emit/.byte from Capstone disasm_lite
             # and does not consume NASM output; skip expensive NASM passes.
             out_src = generate_inline_c(code, cfg, va, symbol)
-            status_line = "naked-c  "
+            status_line = "naked C  "
         else:
             nasm_src, stats = disassemble_to_nasm(
                 code,
@@ -2242,7 +2247,7 @@ def batch_extract_nasm(
                 out_src = generate_inline_c(code, cfg, va, symbol)
                 pct = stats["pct_nasm"]
                 db = stats["db_fallbacks"]
-                status_line = f"naked-c  nasm={pct:5.1f}% db={db:2d}"
+                status_line = f"naked C, {pct:.1f}% as NASM instructions, {db} as db  "
             else:
                 out_src = nasm_src
                 status_line = ""
@@ -2260,7 +2265,7 @@ def batch_extract_nasm(
 
         if verify_flag:
             passed, msg = verify_roundtrip(nasm_src, code)
-            status = "PASS" if passed else f"FAIL ({msg})"
+            status = "PASS" if passed else f"FAIL ({msg.removeprefix('FAIL: ')})"
             step = _roundtrip_exit_code(passed, msg)
             if step == EXIT_ERROR:
                 verify_exit = EXIT_ERROR
@@ -2391,7 +2396,7 @@ def disassemble(
     ignored = [flag for flag, given in nasm_only.items() if given]
     if ignored and fmt != "nasm" and not json_output:
         console.print(
-            f"note: {', '.join(ignored)} {agree(len(ignored), 'needs', 'need')} --format nasm, "
+            f"note: {', '.join(ignored)} {agree(len(ignored), 'needs', 'need')} --format nasm; "
             f"the {fmt} view ignores {agree(len(ignored), 'it', 'them')}"
         )
 
@@ -2536,7 +2541,7 @@ def disassemble(
             read_image = _bytes_at_va(nasm_info)
         if not code:
             error_exit(
-                f"Could not extract {effective_size} bytes at VA 0x{computed_va:08x}",
+                f"Could not extract {byte_size(effective_size)} at VA 0x{computed_va:08x}",
                 json_mode=json_output,
             )
         computed_base_va = computed_va
@@ -2582,7 +2587,7 @@ def disassemble(
         atomic_write_text(output, out_src, encoding="utf-8")
         if inline_c:
             _record_inline_c_identity(cfg, output, computed_base_va, code, computed_label)
-        console.print(f"Written to {output}")
+        console.print(f"Wrote {untrusted_ident(output)}")
 
     if stats or json_output:
         result: dict[str, Any] = {
@@ -2611,12 +2616,12 @@ def disassemble(
         else:
             console.print(f"[bold]Function:[/] {untrusted_ident(computed_label)}")
             console.print(f"  Base VA: 0x{run_stats['base_va']:08x}")
-            console.print(f"  Size: {run_stats['total_bytes']} bytes")
-            console.print(f"  Instructions: {run_stats['total_instructions']}")
+            console.print(f"  Size: {byte_size(run_stats['total_bytes'])}")
+            console.print(f"  Instructions: {run_stats['total_instructions']:,}")
             console.print(
-                f"  NASM-compatible: {run_stats['nasm_ok']} ({run_stats['pct_nasm']:.1f}%)"
+                f"  As NASM instructions: {run_stats['nasm_ok']:,} ({run_stats['pct_nasm']:.1f}%)"
             )
-            console.print(f"  db fallbacks: {run_stats['db_fallbacks']}")
+            console.print(f"  As db bytes: {run_stats['db_fallbacks']:,}")
             if verify:
                 console.print(f"\nRound-trip verification: {untrusted_ident(roundtrip_message)}")
         if roundtrip_exit:

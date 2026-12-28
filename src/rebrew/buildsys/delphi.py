@@ -8,7 +8,7 @@ import typer
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.compiler.delphi16 import Delphi16Error, compile_ne
 lazy from rebrew.compiler.dosbox import remove_sandbox_tree
-lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, safe_shlex_split
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, byte_size, safe_shlex_split
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def main(
         )
         return
     console.print(result.log.rstrip(), markup=False)
-    console.print(f"Built {output} ({output.stat().st_size:,} bytes)", markup=False)
+    console.print(f"Built {output} ({byte_size(output.stat().st_size)})", markup=False)
     if map_output is not None:
         console.print(f"Wrote {map_output}", markup=False)
 

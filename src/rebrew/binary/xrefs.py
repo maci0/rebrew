@@ -51,7 +51,7 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
-lazy from rebrew.utils import TerminalTable, counted
+lazy from rebrew.utils import TerminalTable, byte_size, counted
 
 #: Minimum length for a prefix-less all-letter hex token to read as a VA.
 #: Shorter all-letter tokens (``dead``, ``beef``, ``face``) read as plain
@@ -355,7 +355,7 @@ def main(
         if json_output:
             json_print(payload)
         else:
-            table = TerminalTable(title=f"Calls from {target_va:#x} ({calls_from} bytes)")
+            table = TerminalTable(title=f"Calls from 0x{target_va:08x} ({byte_size(calls_from)})")
             table.add_column("Callee")
             table.add_column("Count", justify="right")
             for row in payload["callees"]:

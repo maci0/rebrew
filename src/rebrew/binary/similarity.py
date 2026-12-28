@@ -44,7 +44,13 @@ lazy from typing import TYPE_CHECKING, Any
 
 import typer
 
-lazy from rebrew.utils import TerminalTable, byte_size, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    byte_size,
+    floor_places,
+    try_parse_int,
+    untrusted_ident,
+)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -860,7 +866,11 @@ def run_binary_similarity(
     if not other_binary.exists():
         error_exit(f"other binary not found: {other_binary}", json_mode=json_output)
     if other_list is not None and not other_list.exists():
-        error_exit(f"other function list not found: {other_list}", json_mode=json_output)
+        error_exit(
+            f"other function list not found: {other_list}. "
+            "'rebrew binary functions BINARY --output FILE' writes one",
+            json_mode=json_output,
+        )
     if other_list is None:
         error_exit(
             "a function inventory for the other binary is required; pass --other-list "
@@ -907,12 +917,13 @@ def run_binary_similarity(
         f"[bold]Binary similarity:[/bold] {untrusted_ident(Path(cfg.target_binary).name)} → {untrusted_ident(other_binary.name)}"
     )
     console.print(
-        f"  functions: {result['functions_a']} vs {result['functions_b']} "
-        f"(scored {result['functions_a']})"
+        f"  functions: {result['functions_a']:,} against {result['functions_b']:,} "
+        f"({result['functions_a']:,} scored)"
     )
     console.print(
-        f"  [bold]overall (byte-weighted): {result['overall']:.1f}%[/bold]  "
-        f"mean {result['mean']:.1f} · median {result['median']:.1f}"
+        f"  [bold]overall (byte-weighted): {floor_places(result['overall'], 1):.1f}%[/bold]  "
+        f"mean {floor_places(result['mean'], 1):.1f}% · "
+        f"median {floor_places(result['median'], 1):.1f}%"
     )
     table = TerminalTable()
     table.add_column("Bucket")
@@ -927,12 +938,12 @@ def run_binary_similarity(
             f"{b['percent']:.1f}%",
         )
     console.print(table)
-    if result["low"]:
-        console.print("[dim]Lowest-similarity functions (the version deltas):[/dim]")
-        for item in result["low"]:
+    if changed := [item for item in result["low"] if item["score"] < 100]:
+        console.print("[dim]Least similar functions:[/dim]")
+        for item in changed:
             m = item["matches"]
             console.print(
-                f"  {item['score']:6.1f}  {item['va']} {untrusted_ident(item['name'] or '?')} "
+                f"  {floor_places(item['score'], 1):5.1f}%  {item['va']} {untrusted_ident(item['name'] or '?')} "
                 f"({byte_size(item['size'])}) → {m['va']} {untrusted_ident(m['name'] or '?')}"
             )
 

@@ -644,6 +644,13 @@ def test_the_cost_of_a_seed_has_units_and_separators() -> None:
     )
 
 
+def test_a_section_line_has_the_size_and_the_digest() -> None:
+    from rebrew.binary.resource import _section_line
+
+    assert _section_line(None, {}) == "no .rsrc section"
+    assert _section_line(b"\0" * 1391, {"sha256": "ab" * 32}) == "1,391 B, SHA-256 abababababab…"
+
+
 def test_a_cluster_names_four_addresses() -> None:
     from rebrew.source.merge_sweep import _va_list
 

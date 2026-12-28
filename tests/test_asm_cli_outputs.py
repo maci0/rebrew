@@ -217,7 +217,7 @@ class TestVerifyExit:
         output = tmp_path / "output"
         monkeypatch.setattr(
             "rebrew.binary.asm.verify_roundtrip",
-            lambda *_a, **_k: (False, "FAIL: size mismatch (nasm=1, original=2)"),
+            lambda *_a, **_k: (False, "FAIL: 1 B from NASM, 2 B expected"),
         )
         mismatch = CliRunner().invoke(app, ["batch", "--output", str(output), "--verify", "--json"])
         assert mismatch.exit_code == 1, mismatch.output

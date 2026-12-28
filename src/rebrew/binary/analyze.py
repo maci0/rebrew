@@ -745,7 +745,7 @@ def _render_function_terminal(fn: dict[str, Any]) -> None:
     """Render the --function drill as rich terminal output."""
     console.print(
         f"\n[bold]Function:[/bold] {untrusted_ident(fn['name'])} (0x{fn['va']:08x}, "
-        f"{fn['size'] or '?'} bytes, {untrusted_ident(fn['status'] or 'no status')})"
+        f"{byte_size(fn['size'] or '?')}, {untrusted_ident(fn['status'] or 'no status')})"
     )
     if fn.get("cflags"):
         console.print(f"  [dim]cflags: {untrusted_ident(fn['cflags'])}[/dim]")
@@ -764,7 +764,7 @@ def _render_function_terminal(fn: dict[str, Any]) -> None:
         for r in rows[:12]:
             console.print("  " + "  ".join(map(untrusted_ident, _drill_cells(r, columns))).rstrip())
         if len(rows) > 12:
-            console.print(f"  [dim]... and {len(rows) - 12} more[/dim]")
+            console.print(f"  [dim]… and {len(rows) - 12:,} more[/dim]")
 
 
 def _md_text(value: object) -> str:
@@ -1276,7 +1276,7 @@ def main(
                 f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70, mark='…'))}"
             )
         if len(near_match) > 10:
-            console.print(f"  [dim]... and {len(near_match) - 10} more[/dim]")
+            console.print(f"  [dim]… and {len(near_match) - 10:,} more[/dim]")
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:

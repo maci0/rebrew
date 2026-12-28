@@ -20,7 +20,7 @@ import typer
 
 lazy from rebrew.cli import console, error_exit, json_print, refuse_reference_binary_output
 lazy from rebrew.formats.lzexe import NotLzexeError, unpack_lzexe
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, byte_size, untrusted_ident
 
 app = typer.Typer(
     help="Unpack an LZEXE 0.90/0.91 compressed DOS executable.",
@@ -73,7 +73,9 @@ def main(
     if json_output:
         json_print(result)
     else:
-        console.print(f"Unpacked LZEXE 0.{version}: [bold]{out}[/bold] ({result['size']} bytes)")
+        console.print(
+            f"Unpacked LZEXE 0.{version}: [bold]{untrusted_ident(out)}[/bold] ({byte_size(result['size'])})"
+        )
 
 
 def main_entry() -> None:

@@ -477,7 +477,7 @@ def show_candidate(
         else:
             console.print(
                 f"Dry run: would write {untrusted_ident(bin_path)} "
-                f"({planned_size} bytes, {untrusted_ident(name)})"
+                f"({byte_size(planned_size)}, {untrusted_ident(name)})"
             )
         return
     binary_info = load_binary(exe_path)

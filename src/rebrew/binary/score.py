@@ -337,8 +337,8 @@ def main(
     for name, row in result["sections"].items():
         table.add_row(
             untrusted_ident(name),
-            f"{row['same']:,}",
-            f"{row['compared']:,}",
+            byte_size(row["same"]),
+            byte_size(row["compared"]),
             _pct_text(row["same"], row["compared"]),
         )
     if table.row_count:

@@ -21,7 +21,7 @@ lazy from rebrew.cli import (
     refuse_reference_binary_output,
 )
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, byte_size, bytes_differ, untrusted_ident
 
 app = typer.Typer(
     help="Compare / extract PE resource (.rsrc) sections.",
@@ -56,6 +56,14 @@ def _rsrc_bytes(path: Path) -> tuple[bytes | None, dict[str, Any]]:
         "raw_size": sec.raw_size,
         "file_offset": sec.file_offset,
     }
+
+
+def _section_line(data: bytes | None, info: dict[str, Any]) -> str:
+    """Size and digest of one side's section."""
+    if data is None:
+        return "no .rsrc section"
+    digest = f", SHA-256 {info['sha256'][:12]}…" if "sha256" in info else ""
+    return byte_size(len(data)) + digest
 
 
 @app.command(
@@ -125,23 +133,16 @@ def compare(
             console.print("Neither PE has a .rsrc section.")
         elif report["match"]:
             console.print(
-                f"[green].rsrc sections are byte-identical[/green] ({len(a_bytes or b'')} bytes)"
+                f"[green].rsrc sections are byte-identical[/green] ({byte_size(len(a_bytes or b''))})"
             )
         else:
             console.print("[red].rsrc sections differ:[/red]")
-            console.print(
-                f"  recompiled: {len(a_bytes) if a_bytes else 'missing'} bytes"
-                f" ({recompiled_info.get('sha256', '')[:12]})"
-            )
-            console.print(
-                f"  original:   {len(b_bytes) if b_bytes else 'missing'} bytes"
-                f" ({original_info.get('sha256', '')[:12]})"
-            )
+            console.print(f"  recompiled: {_section_line(a_bytes, recompiled_info)}")
+            console.print(f"  original:   {_section_line(b_bytes, original_info)}")
             if "first_diff_offset" in report:
                 console.print(
-                    f"  first diff at offset 0x{report['first_diff_offset']:x}, "
-                    f"{report['diff_bytes']} differing bytes, "
-                    f"size delta {report['size_delta']:+d}"
+                    f"  {bytes_differ(report['diff_bytes'])}, the first at offset "
+                    f"0x{report['first_diff_offset']:x}; size delta {report['size_delta']:+,} B"
                 )
 
     if not report["match"]:
@@ -188,8 +189,8 @@ def extract(
         )
         return
     console.print(
-        f"Wrote {len(raw)} bytes of .rsrc from {pe} to {output} "
-        f"(va=0x{info['va']:x}, raw_size=0x{info['raw_size']:x})"
+        f"Wrote the .rsrc section of {untrusted_ident(pe)} to {untrusted_ident(output)}: "
+        f"{byte_size(len(raw))} from 0x{info['va']:08x}"
     )
 
 

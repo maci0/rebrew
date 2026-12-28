@@ -1300,7 +1300,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             )
         console.print(table)
         if len(delay) > _MAX_TABLE_ROWS:
-            console.print(f"[dim]... and {len(delay) - _MAX_TABLE_ROWS} more (see --json)[/dim]")
+            console.print(f"[dim]… and {len(delay) - _MAX_TABLE_ROWS:,} more (see --json)[/dim]")
 
     _print_va_table(info, "tls_callbacks", "TLS callbacks")
     _print_va_table(info, "safe_seh_handlers", "SafeSEH handlers")
@@ -1358,7 +1358,7 @@ def _print_va_table(info: dict[str, object], key: str, title: str) -> None:
         table.add_row(str(index), va_hex(value) if value is not None else "-")
     console.print(table)
     if len(values) > _MAX_TABLE_ROWS:
-        console.print(f"[dim]... and {len(values) - _MAX_TABLE_ROWS} more (see --json)[/dim]")
+        console.print(f"[dim]… and {len(values) - _MAX_TABLE_ROWS:,} more (see --json)[/dim]")
 
 
 def _protection_text(section: dict[str, object]) -> str:

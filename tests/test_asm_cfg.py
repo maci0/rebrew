@@ -121,7 +121,7 @@ def test_options_of_nasm_are_named_when_another_view_ignores_them(
     result = _run(monkeypatch, tmp_path, IFELSE, "--size", "18", "--stats", "--verify")
     assert result.exit_code == 0, result.output
     shown = " ".join(result.output.split())
-    assert "note: --stats, --verify need --format nasm, the cfg view ignores them" in shown
+    assert "note: --stats, --verify need --format nasm; the cfg view ignores them" in shown
 
 
 class TestCfgJsonPayload:
@@ -298,12 +298,12 @@ class TestCfgHumanRendering:
         _patch(monkeypatch, tmp_path, LOOP, declared=len(LOOP))
         result = runner.invoke(_app(), [f"0x{BASE_VA:x}", "--format", "cfg"])
         assert result.exit_code == 0, result.output
-        assert "CFG for 0x01001000 (9 bytes, 3 blocks, 3 edges)" in result.output
-        assert "B0  0x01001000" in result.output
-        assert "dec ecx ... jne 0x1001005" in result.output
-        assert "0x01001000 -> 0x01001005  unconditional\n" in result.output
-        assert "0x01001005 -> 0x01001005  taken  back edge" in result.output
-        assert "0x01001005 -> 0x01001008  not_taken\n" in result.output
+        assert "CFG for 0x01001000 (9 B, 3 blocks, 3 edges)" in result.output
+        assert "B0  0x01001000      5 B     1 instruction  mov" in result.output
+        assert "dec ecx … jne 0x1001005" in result.output
+        assert "0x01001000 → 0x01001005  unconditional\n" in result.output
+        assert "0x01001005 → 0x01001005  taken  back edge" in result.output
+        assert "0x01001005 → 0x01001008  not taken\n" in result.output
 
     def test_human_rendering_keeps_operand_brackets(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
