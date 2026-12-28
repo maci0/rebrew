@@ -419,12 +419,12 @@ def _resolve_target(
     return target
 
 
-def _detect_format_and_arch(path: Path) -> tuple[str, str | None]:
+def _detect_format_and_arch(path: Path) -> tuple[str | None, str | None]:
     """Detect binary format and architecture from file header.
 
     Covers PE/ELF/Mach-O (LIEF) plus NE/MZ (native probes).  Returns
-    ``(format, arch)``; on ``OSError`` prints a warning to stderr and
-    defaults to ``("pe", None)`` instead of raising.
+    ``(format, arch)``, ``None`` for what the header does not say; a file that
+    cannot be read or recognized prints a warning to stderr instead of raising.
     """
     from rebrew.formats.binary_loader import detect_format_and_arch, is_mz, is_ne
 
@@ -435,15 +435,11 @@ def _detect_format_and_arch(path: Path) -> tuple[str, str | None]:
             return "mz", "x86_16"
         return detect_format_and_arch(path)
     except OSError:
-        console.print(
-            f"[yellow]warning:[/yellow] cannot read '{path}' for format detection, defaulting to PE"
-        )
-        return "pe", None
+        console.print(f"[yellow]warning:[/yellow] cannot read '{path}' for format detection")
+        return None, None
     except ValueError:
-        console.print(
-            f"[yellow]warning:[/yellow] unrecognized binary format for '{path}', defaulting to PE"
-        )
-        return "pe", None
+        console.print(f"[yellow]warning:[/yellow] unrecognized binary format for '{path}'")
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -881,7 +877,7 @@ def _add_target_locked(
         if json_output:
             json_print({"target": name, "added": False, "existed": True, "changed": False})
         else:
-            console.print(f"Target '{name}' already exists (no changes made).")
+            console.print(f"Target '{untrusted_ident(name)}' already exists. No changes made.")
         return
 
     resolved = (root / binary_path) if not binary_path.is_absolute() else binary_path
@@ -899,32 +895,37 @@ def _add_target_locked(
         if not json_output:
             console.print(
                 f"[yellow]warning:[/yellow] binary '{untrusted_ident(resolved)}' "
-                "not found, so the target is recorded with the defaults format pe and arch x86_32"
+                "not found, so nothing is read from it"
             )
 
     # Auto-detect format and arch from binary headers.  The LIEF-based
     # detector covers PE/ELF/Mach-O only; probe NE/MZ natively so a
     # 16-bit target is recorded as ne/mz + x86_16 instead of the pe/x86_32
     # default that would mis-disassemble it.
+    detected_fmt = detected_arch = None
     if resolved.exists():
         detected_fmt, detected_arch = _detect_format_and_arch(resolved)
-    else:
-        detected_fmt, detected_arch = "pe", None
 
-    source = " (auto-detected)" if resolved.exists() and None in (fmt, arch) else ""
+    def origin(supplied: str | None, detected: str | None) -> str:
+        """Where a recorded value comes from."""
+        return "supplied" if supplied is not None else "detected" if detected else "default"
+
+    fmt_origin, arch_origin = origin(fmt, detected_fmt), origin(arch, detected_arch)
     if fmt is None:
-        fmt = detected_fmt
+        fmt = detected_fmt or "pe"
     if arch is None:
         arch = detected_arch or ("x86_16" if fmt in ("ne", "mz") else "x86_32")
+    platform = f"  Format: {format_name(fmt)} ({fmt_origin}), Arch: {arch} ({arch_origin})"
 
-    detected_lang = "C"
-    if source_ext is None:
-        if resolved.exists():
-            from rebrew.formats.binary_loader import detect_source_language
+    if source_ext is not None:
+        language = f"  Source files: {untrusted_ident(source_ext)} (supplied)"
+    else:
+        from rebrew.formats.binary_loader import detect_source_language
 
-            detected_lang, source_ext = detect_source_language(resolved)
-        else:
-            source_ext = ".c"
+        # C is the answer without a sign of another language, never a finding.
+        detected_lang, source_ext = detect_source_language(resolved)
+        lang_origin = "default" if detected_lang == "C" else "detected"
+        language = f"  Language: {detected_lang}, {source_ext} files ({lang_origin})"
 
     first_target: Any = None
     if targets:
@@ -1010,8 +1011,8 @@ def _add_target_locked(
             json_print(payload)
         else:
             console.print(f"Dry run: would add target {untrusted_ident(name)}")
-            console.print(f"  Format: {format_name(fmt)}, Arch: {arch}")
-            console.print(f"  Language: {detected_lang} ({source_ext})")
+            console.print(platform)
+            console.print(language)
         return
     save_toml(doc, toml_path, json_mode=json_output)
 
@@ -1019,8 +1020,8 @@ def _add_target_locked(
         json_print(payload)
         return
     console.print(f"Added target {untrusted_ident(name)} to rebrew-project.toml")
-    console.print(f"  Format: {format_name(fmt)}, Arch: {arch}{source}")
-    console.print(f"  Language: {detected_lang} ({source_ext})")
+    console.print(platform)
+    console.print(language)
     console.print(f"  Created src/{name}/ and bin/{name}/{shared_hint}")
     if shared_hint:
         console.print(
@@ -1059,7 +1060,7 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
                 {"removed": False, "target": name, "already_removed": True, "changed": False}
             )
         else:
-            console.print(f"Target '{name}' not found (already removed).")
+            console.print(f"Target '{untrusted_ident(name)}' not found. No changes made.")
         return
 
     if dry_run:
@@ -1404,7 +1405,7 @@ def _remove_module_locked(
         _emit_cfg_result(
             json_mode,
             {"removed": False, **base, "already_removed": True, "changed": False},
-            f"Module '{module_upper}' not in {target} (already removed).",
+            f"Module '{module_upper}' not found in {target}. No changes made.",
         )
         return
 

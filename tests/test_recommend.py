@@ -487,6 +487,25 @@ class TestRound4Lanes:
         named.files = ["a.c", "b.c"]
         assert _detail_text(named) == "a.c, b.c\n[dim]1 function with default names[/dim]"
 
+    def test_a_merge_is_a_count_and_an_address_range(self) -> None:
+        from rebrew.recommend import _detail_text, _rec, _table_rank
+
+        merge = _rec(
+            "merge",
+            ["gaps: 2 padding"],
+            "rebrew source merge a.c b.c",
+            confidence=0.5,
+            files=["a.c", "b.c"],
+            functions=[0x401000, 0x401200, 0x401100],
+        )
+        assert _detail_text(merge) == (
+            "3 functions in 2 files, 0x00401000 to 0x00401200\n[dim]gaps: 2 padding[/dim]"
+        )
+        move = _rec("move", [], "", functions=[0x401000], files=["a.c", "b.c"])
+        assert _detail_text(move) == "a.c, b.c\n0x00401000"
+        advice, errors = _rec("default-names", [], ""), _rec("lint-errors", [], "")
+        assert sorted([merge, advice, errors], key=_table_rank) == [errors, advice, merge]
+
     def test_stale_markers_empty_is_silent(self) -> None:
         assert recommend_stale_addresses([]) == []
 

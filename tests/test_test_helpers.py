@@ -708,8 +708,8 @@ class TestFixSize:
     @pytest.mark.parametrize(
         ("size", "percent", "reason"),
         [
-            (12, 90.0, "1 byte differs in the common part"),
-            (15, 100.0, "the bytes after the common part do not confirm the compiled size"),
+            (12, 90.0, "1 shared byte differs"),
+            (15, 100.0, "the bytes after the shared part do not confirm the compiled size"),
             (9, 100.0, "the compiled size is the recorded one"),
         ],
     )
@@ -1980,7 +1980,7 @@ class TestSizeMismatchMatchPercentNone:
         _print_compare_result(cmp, b"\x90\x90\x90\x90")
         out = capsys.readouterr().err
         assert "SIZE_MISMATCH" in out
-        assert "all common bytes match; the SIZE annotation is off" not in out
+        assert "--fix-sizes" not in out
 
     def test_large_diff_listing_matches_scalar_scan(
         self, capsys: pytest.CaptureFixture[str]
@@ -2120,7 +2120,9 @@ class TestSizeMismatchMatchPercentNone:
         )
         _print_compare_result(cmp, b"\x90\x90\x90\x90")
         out = capsys.readouterr().err
-        assert "all common bytes match, SIZE says 4 B and the compiled function has 2 B" in out
+        assert "SIZE_MISMATCH: 2 of 2 shared bytes match. Built 2 B shorter." in out
+        assert "\n\n  0x0002 to 0x0003  target only  9090\n" in out
+        assert "--fix-sizes writes the compiled size" in out
 
     def test_size_mismatch_one_mismatch_in_large_prefix_no_hint(
         self, capsys: pytest.CaptureFixture[str]
@@ -2147,7 +2149,7 @@ class TestSizeMismatchMatchPercentNone:
         )
         _print_compare_result(cmp, b"\x90" * n)
         out = capsys.readouterr().err
-        assert "all common bytes match; the SIZE annotation is off" not in out
+        assert "--fix-sizes" not in out
 
 
 class TestMissingSourceArgument:

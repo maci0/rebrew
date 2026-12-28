@@ -992,6 +992,29 @@ def unmatched_dest_bytes(
     return target_bytes_by_va(cfg_dst, vas)
 
 
+def no_destination_reason(cfg_dst: ProjectConfig, only_va: int | None = None) -> str:
+    """Why :func:`unmatched_dest_bytes` has nothing for *only_va*, or for the target."""
+    target = cfg_dst.target_name
+    if only_va is not None:
+        at = f"0x{only_va:08x}"
+        status = annotations_by_va(cfg_dst).get(only_va, ("", ""))[0]
+        if status in MATCHED_STATUSES:
+            return f"{at} is already {status} in target {target!r}"
+        if only_va in library_vas(cfg_dst):
+            return f"{at} is library code in target {target!r}, which is linked and not imported"
+        if not _destination_eligibility(cfg_dst)(only_va):
+            return f"{at} is in an external_ranges entry of target {target!r}"
+        return f"no function bytes at {at} in target {target!r}; its size is not known"
+    if not registry(cfg_dst):
+        return f"target {target!r} has no function list; run 'rebrew intake' or 'rebrew binary functions' first"
+    if unsized := sizeless_dest_vas(cfg_dst)[1]:
+        return (
+            f"no unmatched function of target {target!r} has a known size, first unsized: "
+            f"0x{unsized[0]:08x}"
+        )
+    return f"no eligible unmatched functions in target {target!r}"
+
+
 # ---------------------------------------------------------------------------
 # Same-VA byte preview (read-only; no register/import apply)
 # ---------------------------------------------------------------------------

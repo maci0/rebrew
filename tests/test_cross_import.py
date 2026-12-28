@@ -499,6 +499,41 @@ class TestLibraryRowsAreNotDestinations:
         assert ci.unmatched_dest_bytes(cfg, only_va=A_F1) == {}
         assert ci.unmatched_dest_bytes(cfg) == {}
         assert ci.sizeless_dest_vas(cfg) == ({}, [])
+        assert (
+            ci_matching.no_destination_reason(cfg)
+            == "no eligible unmatched functions in target 'DST'"
+        )
+        assert {
+            "library": "is library code in target 'DST'",
+            "external-range": "is in an external_ranges entry of target 'DST'",
+        }[provider] in ci_matching.no_destination_reason(cfg, A_F1)
+
+    def test_an_empty_destination_names_one_cause(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            target_name="DST",
+            module="DST",
+            target_binary=tmp_path / "a.exe",
+            reversed_dir=tmp_path,
+            metadata_dir=tmp_path,
+        )
+        _patch_matching(monkeypatch, "registry", lambda cfg: {})
+        assert ci_matching.no_destination_reason(cfg) == (
+            "target 'DST' has no function list; "
+            "run 'rebrew intake' or 'rebrew binary functions' first"
+        )
+        _patch_matching(monkeypatch, "annotations_by_va", lambda cfg: {A_F1: ("RELOC", "f.c")})
+        assert ci_matching.no_destination_reason(cfg, A_F1) == (
+            f"0x{A_F1:08x} is already RELOC in target 'DST'"
+        )
+        _patch_matching(monkeypatch, "registry", lambda cfg: {A_F2: {"canonical_size": 0}})
+        _patch_matching(monkeypatch, "disasm_sizes", lambda cfg, vas: ({}, list(vas)))
+        assert ci_matching.no_destination_reason(cfg) == (
+            f"no unmatched function of target 'DST' has a known size, first unsized: 0x{A_F2:08x}"
+        )
+        assert "its size is not known" in ci_matching.no_destination_reason(cfg, A_F2)
 
     def test_library_row_bound_outside_reversed_dir(self, tmp_path: Path) -> None:
         """A LIBRARY row bound by ``library bind-source`` to a vendored file

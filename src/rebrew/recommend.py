@@ -1431,6 +1431,8 @@ def main(
             if rec.applyable:
                 rec.command = _DRY_RUN_TAG + rec.command
 
+    if not json_output:
+        recs.sort(key=_table_rank)
     total = len(recs)
     paged = recs[offset_val:]
     if limit_val is not None:
@@ -1476,11 +1478,26 @@ def main(
     console.print(table)
 
 
+def _table_rank(rec: Recommendation) -> tuple[bool, int]:
+    """Errors before advice, then the higher confidence first."""
+    return rec.kind not in ("lint-errors", "verify-failures"), -_confidence_hundredths(
+        rec.confidence
+    )
+
+
 def _detail_text(rec: Recommendation) -> str:
-    """The files, the functions of a merge or a move, and the evidence of *rec*."""
+    """The files, the functions of a merge or a move, and the evidence of *rec*.
+
+    The command of a merge names its files, so the detail has their number only.
+    """
     lines = [", ".join(untrusted_ident(f) for f in rec.files)] if rec.files else []
-    if rec.kind in ("merge", "move"):
-        lines.append(", ".join(f"0x{va:08x}" for va in rec.functions))
+    if rec.kind == "merge":
+        lines = [f"{counted(len(rec.functions), 'function')} in {counted(len(rec.files), 'file')}"]
+    if rec.kind in ("merge", "move") and rec.functions:
+        first, last = min(rec.functions), max(rec.functions)
+        lines.append(f"0x{first:08x}" + (f" to 0x{last:08x}" if last != first else ""))
+        if rec.kind == "merge":
+            lines = [", ".join(lines)]
     if rec.evidence:
         evidence = "; ".join(untrusted_ident(e) for e in rec.evidence)
         lines.append(f"[dim]{evidence}[/dim]" if lines else evidence)

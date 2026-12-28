@@ -302,11 +302,7 @@ def main(
             json_mode=json_output,
         )
     if not dest_bytes:
-        error_exit(
-            f"no unmatched functions in target {cfg.target_name!r} "
-            f"(or the function catalog is empty)",
-            json_mode=json_output,
-        )
+        error_exit(_matching.no_destination_reason(cfg, only_va), json_mode=json_output)
     if not src_bytes:
         error_exit(
             f"no matched functions in source target {from_target!r} to import from",

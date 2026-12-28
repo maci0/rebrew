@@ -377,15 +377,13 @@ class TestDetectFormat:
         fmt, _ = _detect_format_and_arch(f)
         assert fmt == "macho"
 
-    def test_unknown_defaults_pe(self, tmp_path: Path) -> None:
+    def test_unknown_detects_nothing(self, tmp_path: Path) -> None:
         f = tmp_path / "test.bin"
         f.write_bytes(b"\x00" * 100)
-        fmt, _ = _detect_format_and_arch(f)
-        assert fmt == "pe"
+        assert _detect_format_and_arch(f) == (None, None)
 
-    def test_nonexistent_defaults_pe(self, tmp_path: Path) -> None:
-        fmt, _ = _detect_format_and_arch(tmp_path / "nope")
-        assert fmt == "pe"
+    def test_nonexistent_detects_nothing(self, tmp_path: Path) -> None:
+        assert _detect_format_and_arch(tmp_path / "nope") == (None, None)
 
     def test_unrecognized_format_warns(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -393,7 +391,7 @@ class TestDetectFormat:
         f = tmp_path / "test.bin"
         f.write_bytes(b"\x00\x00\x00\x00" + b"\x00" * 100)
         fmt, _ = _detect_format_and_arch(f)
-        assert fmt == "pe"
+        assert fmt is None
         captured = capsys.readouterr()
         assert "warning:" in captured.err
         assert "unrecognized binary format" in captured.err
@@ -402,7 +400,7 @@ class TestDetectFormat:
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         fmt, _ = _detect_format_and_arch(tmp_path / "nonexistent.dll")
-        assert fmt == "pe"
+        assert fmt is None
         captured = capsys.readouterr()
         assert "warning:" in captured.err
         assert "cannot read" in captured.err
@@ -702,7 +700,7 @@ class TestCLIAddRemoveTarget:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["target", "remove", "nonexistent"])
         assert result.exit_code == 0
-        assert "already removed" in result.output
+        assert "No changes made." in result.output and "removed" not in result.output
 
     def test_add_target_json_missing_binary(self, tmp_path: Path, monkeypatch) -> None:
         """A missing binary exits 2 with a JSON error envelope on stderr."""
@@ -752,7 +750,48 @@ class TestCLIAddRemoveTarget:
             cfg_app, ["target", "add", "ghost", "--binary", "original/ghost.exe", "--force"]
         )
         assert result.exit_code == 0, result.output
-        assert "Format: PE, Arch: x86_32\n" in result.output
+        assert "Format: PE (default), Arch: x86_32 (default)\n" in result.output
+        assert "Language: C, .c files (default)\n" in result.output
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize(
+        ("content", "flags", "said"),
+        [
+            (b"PE", [], "Format: PE (detected), Arch: x86_32 (detected)"),
+            (b"PE", ["--arch", "x86_64"], "Format: PE (detected), Arch: x86_64 (supplied)"),
+            (b"\x00" * 100, [], "Format: PE (default), Arch: x86_32 (default)"),
+            (
+                b"\x00" * 100,
+                ["--format", "elf", "--source-ext", ".cc"],
+                "Format: ELF (supplied), Arch: x86_32 (default)",
+            ),
+        ],
+    )
+    def test_format_and_architecture_name_their_own_origin(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        content: bytes,
+        flags: list[str],
+        said: str,
+        dry_run: bool,
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        binary = tmp_path / "original" / "client.exe"
+        binary.parent.mkdir(exist_ok=True)
+        if content == b"PE":
+            make_pe_stub(binary)
+        else:
+            binary.write_bytes(content)
+        command = ["target", "add", "client", "--binary", "original/client.exe", *flags]
+        result = runner.invoke(cfg_app, [*command, *(["--dry-run"] if dry_run else [])])
+        assert result.exit_code == 0, result.output
+        assert said in result.output
+        assert "defaulting to" not in result.output
+        if "--source-ext" in flags:
+            assert "Source files: .cc (supplied)" in result.output
+            assert "Language:" not in result.output
 
     def test_add_target_json_idempotent(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
@@ -1250,7 +1289,7 @@ class TestCLIModules:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(cfg_app, ["module", "remove", "NONEXISTENT"])
         assert result.exit_code == 0
-        assert "already removed" in result.output
+        assert "No changes made." in result.output and "removed" not in result.output
 
 
 class TestCLISetCflags:

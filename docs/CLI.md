@@ -261,7 +261,7 @@ version, logging, and help flags (above) work at every depth. `none` means no
 explicit value. Meaning describes defaults read from configuration.
 
 `--fix-sizes` evidence differs per operation. `test` accepts a compiled size
-only when all common bytes match; a longer compile must also match the binary
+only when all shared bytes match; a longer compile must also match the binary
 in the extra bytes, a shorter one must end on an instruction boundary before
 padding-only bytes or at the disassembled function end. `verify` records
 binary-derived extents; `coverage catalog` writes canonical registry sizes
@@ -393,7 +393,7 @@ writing metadata.
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --all (exit 2 without it) |
 | `--no-promote` | flag | `False` | Measure without metadata writes. Otherwise records STATUS and explicit --cflags/--toolchain/--size overrides for future runs. Use this when trying candidate settings |
 | `--force-status` | flag | `False` | Write the STATUS even where the promotion policy refuses it, for example to unpark a SKIP function (single-function only) |
-| `--fix-sizes` | flag | `False` | Fix stale SIZE metadata when all common bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference |
+| `--fix-sizes` | flag | `False` | Fix stale SIZE metadata when all shared bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference |
 | `--linked` | flag | `False` | Compare linker-resolved bytes in a padded shell; requires a VA; excludes --all, --context, and --fix-sizes |
 | `--watch` | flag | `False` | Watch the source file and re-test on every change (terminal only; no --json) |
 | `--context` | path | none | C declarations to compile with the source (e.g. 'rebrew export context' output); the result records the context hash it was earned under |
@@ -1279,7 +1279,9 @@ cluster, twin group for `shared-twins`, else `-1`), `confidence`, `functions`
 (`va`, `name`), `files`, `evidence`, `command` (empty when nothing runs) and
 `applyable` (whether `--apply` runs it). `--offset` / `--limit` page the list;
 JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
-`truncated`. `--apply` still acts on every recommendation (paging is display-
+`truncated`. The table puts errors first, then the higher confidence, and shows
+a merge as a count and an address range; `--json` keeps the lane order and lists
+every address. `--apply` still acts on every recommendation (paging is display-
 only). `--apply --json` prints `applied`, plus `failed` when a child failed;
 each entry is the child command line with its exit status.
 
@@ -7459,6 +7461,10 @@ a vendored host tree; an explicit NAME for a withdrawn profile is refused,
 and an explicit NAME with neither an image nor a host tree fails as
 infrastructure. A run that decides nothing (every target skipped) fails
 with exit 2 instead of passing.
+
+A bare run names the toolchains whose object differs, then those whose run
+failed, and counts the rest: reproduced, without a built image, skipped.
+`--verbose` and `--json` list every toolchain.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

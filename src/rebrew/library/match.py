@@ -1799,7 +1799,7 @@ def main(
         if json_output:
             json_print({"va": f"0x{va_int:08x}", "library": False, **resolution})
         else:
-            console.print(f"0x{va_int:08x} is not in the given libraries. Safe to reverse.")
+            console.print(f"No match for 0x{va_int:08x} in the supplied libraries.")
         raise typer.Exit(code=EXIT_OK)
 
     found, unchecked = _findings(cfg, index, load_allowlist(allow, json_mode=json_output))

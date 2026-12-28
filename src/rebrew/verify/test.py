@@ -118,6 +118,7 @@ lazy from rebrew.present import BAR_WIDTH, bar_plain
 lazy from rebrew.status_style import STATUS_COLORS, ordered_statuses
 lazy from rebrew.utils import (
     TerminalTable,
+    agree,
     byte_size,
     bytes_differ,
     counted,
@@ -366,7 +367,7 @@ def main(
         False,
         "--fix-sizes",
         help=(
-            "Repair SIZE when the common bytes match and tail or extent checks confirm "
+            "Repair SIZE when the shared bytes match and tail or extent checks confirm "
             "the compiled size. Records the new size and reclassifies as EXACT or RELOC."
         ),
     ),
@@ -428,7 +429,7 @@ def main(
 
     ``--no-promote`` suppresses STATUS, CFLAGS, TOOLCHAIN and SIZE writes.
     ``--force-status`` is single-function only and bypasses the promotion policy.
-    ``--fix-sizes`` requires agreement on the common bytes and additional size
+    ``--fix-sizes`` requires agreement on the shared bytes and additional size
     evidence. ``--linked`` needs a single function with a VA and excludes
     ``--all``, ``--context`` and ``--fix-sizes``. ``--watch`` is single-file only.
 
@@ -976,7 +977,7 @@ def _fix_size_evidence_ok(
 ) -> bool:
     """True when fixing the SIZE annotation to ``len(obj_bytes)`` is safe.
 
-    The "all common bytes match" gate only covers the common prefix — the
+    The "all shared bytes match" gate only covers the shared prefix — the
     region beyond it is unverified.  Two directions hide different hazards:
 
     - compiled LONGER than the annotated slice: re-extract the binary at the
@@ -1067,6 +1068,17 @@ def _hex_rows(target: bytes, built: bytes) -> str:
     return "\n".join(rows)
 
 
+def _unshared_row(target: bytes, built: bytes) -> str:
+    """The offsets and first bytes that only the longer of the two functions has."""
+    start, longer = sorted((target, built), key=len)
+    at, extra = len(start), longer[len(start) :]
+    if not extra:
+        return ""
+    span = f"{at:#06x}" if len(extra) == 1 else f"{at:#06x} to {len(longer) - 1:#06x}"
+    shown = extra[:16].hex() + ("…" if len(extra) > 16 else "")
+    return f"  {span}  {'built' if longer is built else 'target'} only  {shown}"
+
+
 def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
     """Human-readable single-function compare output."""
     relocs = cmp.reloc_offsets or []
@@ -1091,31 +1103,25 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         return
 
     color = STATUS_COLORS.get(cmp.status, "red")
-    size_hint = ""
-    # Integer gate, not ``isclose(match_percent, 100)``: at 10M bytes one
-    # mismatched byte is 99.99999%, inside a 1e-7 relative tolerance, so the
-    # float gate claimed every common byte matched when one did not.
-    common_len = min(len(obj_bytes), len(target_bytes))
-    if cmp.status == "SIZE_MISMATCH" and common_len and match_count == common_len:
-        # A matching prefix is a reason to check whether SIZE can be repaired.
-        size_hint = (
-            f"; all common bytes match, SIZE says {byte_size(len(target_bytes))} "
-            f"and the compiled function has {byte_size(obj_len)}"
-        )
-    console.print(
-        f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: {match_count:,} of {total:,} bytes{size_hint}"
-    )
+    shared = min(len(obj_bytes), len(target_bytes))
+    counts = f"{match_count:,} of {total:,} bytes"
+    if cmp.status == "SIZE_MISMATCH" and shared:
+        counts = f"{match_count:,} of {counted(shared, 'shared byte')} {agree(shared, 'matches', 'match')}"
+        if longer := obj_len - len(target_bytes):
+            counts += f". Built {byte_size(abs(longer))} {'longer' if longer > 0 else 'shorter'}."
+    console.print(f"[{color}]{untrusted_ident(cmp.status)}[/{color}]: {counts}")
     if not obj_bytes:
         if cmp.message:
             console.print(untrusted_ident(cmp.message))
         return
-    # ``obj_bytes`` is cut to the common length when the sizes differ.
-    console.print("\n" + _hex_rows(target_bytes, cmp.full_obj_bytes or obj_bytes))
-    if len(obj_bytes) == len(target_bytes):
-        reloc_set = _expand_reloc_offsets(relocs, len(target_bytes))
-        inv_reloc_set = _expand_reloc_offsets(inv_relocs, len(target_bytes))
+    # ``obj_bytes`` is cut to the shared length when the sizes differ.
+    built = cmp.full_obj_bytes or obj_bytes
+    console.print("\n" + _hex_rows(target_bytes, built))
+    if shared:
+        reloc_set = _expand_reloc_offsets(relocs, shared)
+        inv_reloc_set = _expand_reloc_offsets(inv_relocs, shared)
         diff: list[str] = []
-        n = len(target_bytes)
+        n = shared
         # Both lanes use the same filter: byte mismatch or invalid-reloc site,
         # excluding ordinary reloc spans. The NumPy path used to skip the
         # inv_reloc leg (and the whole vector walk whenever that set was
@@ -1127,8 +1133,8 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
 
             np = numpy_module()
         if np is not None:
-            ta = np.frombuffer(target_bytes, dtype=np.uint8)
-            oa = np.frombuffer(obj_bytes, dtype=np.uint8)
+            ta = np.frombuffer(target_bytes, dtype=np.uint8, count=n)
+            oa = np.frombuffer(obj_bytes, dtype=np.uint8, count=n)
             mask = ta != oa
             if inv_reloc_set or reloc_set:
                 mask = mask.copy()
@@ -1154,7 +1160,10 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
             console.print(f"\nOffset, target and built byte, without relocations{limited}:")
             for d in diff:
                 console.print(d)
-    if size_hint:
+        if tail := _unshared_row(target_bytes, built):
+            console.print(tail if diff else f"\n{tail}")
+    # The count decides, not the percent: one byte of 10M still rounds to 100%.
+    if cmp.status == "SIZE_MISMATCH" and shared and match_count == shared:
         console.print("\n[bold]hint:[/bold] --fix-sizes writes the compiled size.")
     elif cmp.status == "NEAR_MATCHING":
         console.print("\n[bold]hint:[/bold] 'rebrew match flags FILE' tries other compiler flags.")
@@ -1953,9 +1962,9 @@ def _run_test_impl(
         if cmp.status != "SIZE_MISMATCH":
             kept_size = "the compiled size is the recorded one"
         elif match_count != _common_len:
-            kept_size = f"{bytes_differ(_common_len - match_count)} in the common part"
+            kept_size = f"{counted(_common_len - match_count, 'shared byte')} {agree(_common_len - match_count, 'differs', 'differ')}"
         else:
-            kept_size = "the bytes after the common part do not confirm the compiled size"
+            kept_size = "the bytes after the shared part do not confirm the compiled size"
 
     from rebrew.compare.alignment import record_alignment
 
@@ -2606,7 +2615,7 @@ def _test_multi(
                 size_hint = ""
                 if total > 0 and total - match_count == 0:
                     # A matching prefix is a reason to check the recorded SIZE.
-                    size_hint = "; all common bytes match, --fix-sizes writes the compiled size"
+                    size_hint = "; all shared bytes match, --fix-sizes writes the compiled size"
                 msg = (
                     f"SIZE_MISMATCH: Built {byte_size(len(obj_bytes))}, target "
                     f"{byte_size(len(target_bytes))}; {bytes_differ(total - match_count)} "

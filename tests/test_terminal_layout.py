@@ -503,7 +503,7 @@ class TestReportLines:
             CompareResult(
                 matched=False,
                 status="SIZE_MISMATCH",
-                match_percent=0.0,
+                match_percent=50.0,
                 delta=4,
                 obj_bytes=b"\x90\xc3",
                 reloc_offsets=[],
@@ -512,7 +512,18 @@ class TestReportLines:
             ),
             b"\x91\xc3",
         )
-        assert "Target  2 B  91c3\nBuilt   3 B  90c3cc\n" in buffer.getvalue()
+        said = buffer.getvalue()
+        assert said.startswith("SIZE_MISMATCH: 1 of 2 shared bytes match. Built 1 B longer.\n")
+        assert "Target  2 B  91c3\nBuilt   3 B  90c3cc\n" in said
+        assert said.endswith("relocations:\n  0x0000  91 → 90\n  0x0002  built only  cc\n")
+
+    def test_the_bytes_of_the_longer_side_are_cut_with_a_mark(self) -> None:
+        from rebrew.verify.test import _unshared_row
+
+        assert _unshared_row(b"\x90" * 30, b"\x90" * 2) == (
+            f"  0x0002 to 0x001d  target only  {'90' * 16}…"
+        )
+        assert _unshared_row(b"\x90", b"\x91") == ""
 
     def test_long_bytes_wrap_under_their_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.verify import test as verify_test
