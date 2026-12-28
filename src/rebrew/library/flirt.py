@@ -1693,7 +1693,7 @@ def main(
                 if not json_output:
                     shown = ", ".join(names[:_MAX_AMBIGUOUS_REPORT])
                     if len(names) > _MAX_AMBIGUOUS_REPORT:
-                        shown += ", ..."
+                        shown += f" and {len(names) - _MAX_AMBIGUOUS_REPORT:,} more"
                     console.print(
                         f"  [dim]0x{va:08x} ({byte_size(func_size):>7}): ambiguous: {shown}[/dim]"
                     )

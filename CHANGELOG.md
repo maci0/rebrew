@@ -2,6 +2,8 @@
 
 - **Fix:** `diagnose stack` names the registers of the code it compares: "rsp-based" for a 64-bit function. It printed "esp-based (/Oy)" for every function, and `/Oy` exists for 32-bit code only.
 - **Fix:** `source split` says after its list that the source has no function left and where it is kept. The line stood above the heading, and it named a backup also when an older `.bak` was left as it was.
+- **Changed:** A list that is cut ends in "and N more" in `binary strings --xref`, `recommend`, `lint`, `library scan-signatures` and `build symbol-stubs`. Some printed "+2 more", others an ellipsis without a number.
+- **Changed:** `blocker show` prints "Delta: 3 B", before "BLOCKER_DELTA: 3". `binary analyze` prints the format as "PE" or "ELF" and the confidence of the compiler after a comma. `match run` names a candidate that is too long on one line with its score.
 - **Fix:** `init` names a directory as created only when it created it. The warnings of `source merge` say what was kept and what was dropped.
 - **Changed:** `imports` in the JSON of `binary analyze` has no record without a name for each library that an ELF file needs. `count`, `dlls[].count` and `entries` hold the imported functions and variables: 48 for `/usr/bin/file`, 50 before. A library without one stays in `dlls` with the count 0. `binary imports list --json` keeps the records of the libraries.
 - **Changed:** `library identify` names an ELF library as the file does: `module` and `modules` are `libc.so.6`, before `LIBC.SO`. A DLL keeps its stem in upper case (`KERNEL32`). The rows of a project keep the name they have, new rows get the new one, and `lint` and `[targets.<name>.external_libs]` treat both as one library.

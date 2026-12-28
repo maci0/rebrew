@@ -982,10 +982,6 @@ class BinaryMatchingGA:
         # Oversized candidates: score the overlap normally plus a penalty
         # proportional to the excess (not silent truncation), discouraging bloat.
         excess = max(0, len(obj_bytes) - target_len)
-        if excess > 0:
-            _log(
-                f"[{src_hash[:8]}] {byte_size(excess)} longer than the target ({byte_size(target_len)})"
-            )
         score_bytes = obj_bytes[:target_len]
         offsets: dict[int, str] | list[int] | None = snapshot_reloc_offsets
         mips_match = True
@@ -1048,10 +1044,11 @@ class BinaryMatchingGA:
                 # on ``_cache_key``, NOT ``src_hash`` (the bare source digest),
                 # which ``compile_source`` never reads.
                 self._lru_put(self.cache, cache_key, res)
+        finite = math.isfinite(total) and abs(total) < 1e15
         _log(
-            f"[{src_hash[:8]}] score {floor_places(total, 2):,.2f}, {byte_size(len(obj_bytes))}"
-            if math.isfinite(total) and abs(total) < 1e15
-            else f"[{src_hash[:8]}] score n/a, {byte_size(len(obj_bytes))}"
+            f"[{src_hash[:8]}] score {f'{floor_places(total, 2):,.2f}' if finite else 'n/a'}, "
+            f"{byte_size(len(obj_bytes))}"
+            + (f", {byte_size(excess)} longer than the target" if excess else "")
         )
 
         return total

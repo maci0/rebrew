@@ -421,6 +421,7 @@ class TestAnalyzeV2:
         # The report leaves the machine: a path starts at the project root.
         assert text.startswith("# mini_pe.exe\n\n- File: `original/mini_pe.exe`\n")
         assert str(root) not in text
+        assert not re.search(r"\) \(|\w confidence\)", text)
         for heading in ("## Sections", "## Toolchain", "## Strings", "## Imports"):
             assert heading in text
         assert ".text" in text

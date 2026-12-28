@@ -194,6 +194,7 @@ class TestBlockerShow:
         data = cli_payload(res)
         assert data["blocker"] == "hello"
         assert data["blocker_delta"] == 7
+        assert "  Delta: 7 B\n" in CliRunner().invoke(app, ["show", "0x401000"]).output
 
 
 class TestBlockerJson:

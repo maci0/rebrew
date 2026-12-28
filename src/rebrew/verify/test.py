@@ -2994,7 +2994,7 @@ def emit_test_batch(
             if not unique_entries:
                 console.print("No testable source files found")
                 return
-            console.print(f"[bold]Dry run:[/bold] would test {counted(total, 'function')}:")
+            console.print(f"Dry run: would test {counted(total, 'function')}:")
             for e in unique_entries:
                 console.print(
                     f"  0x{e.va:08x} {untrusted_ident(e.name)} "

@@ -854,8 +854,9 @@ def test_preview_preserves_original_header_directory(tmp_path, monkeypatch, obje
         rebrew.matching.climb.app, ["--dry-run", "--objective", objective, str(source)]
     )
     words = r"\d+ matched bytes?" if objective == "positional" else r"aligned score [\d,]+"
-    assert re.search(rf"^Baseline: {words}$", shown.stderr, re.MULTILINE), shown.stderr
-    assert re.search(rf"^Dry run: \S+: {words}, no move", shown.stderr, re.MULTILINE)
+    assert re.match(rf"Dry run: baseline {words}\n\S+: {words}, no move", shown.stderr), (
+        shown.stderr
+    )
     assert source.read_text() == original
 
 

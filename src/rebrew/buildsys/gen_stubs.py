@@ -3001,10 +3001,11 @@ def main(
                 f"[yellow]warning:[/] {counted(len(dropped), 'symbol')} defined in "
                 f"{target.name} {agree(len(dropped), 'is', 'are')} not reproduced by this run and will be dropped: "
                 + ", ".join(dropped[:8])
-                + (" …" if len(dropped) > 8 else "")
+                + (f" and {len(dropped) - 8:,} more" if len(dropped) > 8 else "")
             )
             console.print(
-                "[dim]Carry them with --specials/--footer, or keep the existing file[/dim]"
+                f"[dim]Carry {agree(len(dropped), 'it', 'them')} with --specials or --footer, "
+                "or keep the existing file[/dim]"
             )
 
     payload: dict[str, typing.Any] = {

@@ -1057,7 +1057,7 @@ def main(
         if not layout.exists() or not layout.is_dir():
             error_exit(
                 f"layout package not found: {layout} (expected layout/<target>/ "
-                "with header.hex, data.hex, ...; run 'rebrew build layout')",
+                "with header.hex and data.hex; run 'rebrew build layout')",
                 json_mode=json_output,
                 code=EXIT_ERROR,
             )

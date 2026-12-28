@@ -1937,7 +1937,7 @@ def main(
             "(or a blocker-documented STUB). "
             "PROVEN is reserved for functions whose bytes differ structurally "
             "but are semantically equivalent. RELOC/EXACT functions already match "
-            "byte-for-byte: symbolic prove adds no information.",
+            "byte-for-byte: a symbolic proof adds no information.",
             json_mode=json_output,
         )
 

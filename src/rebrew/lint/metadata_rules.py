@@ -1743,7 +1743,7 @@ def check_W033_agent_scaffold(
         return []
 
     res = LintResult(Path("AGENTS.md"))
-    shown = ", ".join(drifted[:6]) + (f", +{len(drifted) - 6} more" if len(drifted) > 6 else "")
+    shown = ", ".join(drifted[:6]) + (f" and {len(drifted) - 6} more" if len(drifted) > 6 else "")
     res.warning(
         1,
         "W033",

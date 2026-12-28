@@ -23,7 +23,7 @@ from bin_util import make_pe
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
-from rebrew.binary.strings import app, collect_strings
+from rebrew.binary.strings import _format_xrefs, app, collect_strings
 
 TEXT_VA = 0x401000  # make_pe default: image_base 0x400000 + text_va 0x1000
 
@@ -144,6 +144,11 @@ class TestXrefs:
         strings = cli_payload(result)["strings"]
         assert len(strings) == 1
         assert strings[0]["xrefs"] == [{"kind": "push", "from_va": TEXT_VA}]
+
+    def test_the_table_counts_the_references_it_leaves_out(self) -> None:
+        refs = [{"from_va": 0x401000 + i} for i in range(5)]
+        assert _format_xrefs(refs[:1]) == "1: 0x00401000"
+        assert _format_xrefs(refs) == "5: 0x00401000, 0x00401001, 0x00401002 and 2 more"
 
     def test_no_xref_flag_leaves_xrefs_empty(self, tmp_path: Path) -> None:
         path = self._probe(tmp_path)

@@ -929,7 +929,7 @@ def run_binary_similarity(
     table.add_column("Bucket")
     table.add_column("Count", justify="right")
     table.add_column("Bytes", justify="right")
-    table.add_column("Share of A", justify="right")
+    table.add_column("Share", justify="right")
     for b in result["buckets"]:
         table.add_row(
             b["label"],

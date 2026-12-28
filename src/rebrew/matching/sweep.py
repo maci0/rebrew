@@ -286,7 +286,7 @@ def resolve_build_params(
         if eval_errs and not ignore_lint:
             detail = "; ".join(eval_errs[:3])
             if len(eval_errs) > 3:
-                detail += f" (+{len(eval_errs) - 3} more)"
+                detail += f"; and {len(eval_errs) - 3} more"
             error_exit(
                 "Aborting due to annotation errors "
                 f"({detail}). Fix them or use --ignore-lint to override.",

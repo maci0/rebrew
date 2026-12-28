@@ -1,6 +1,7 @@
 """Tests for GA, flag sweeps, and batch matching."""
 
 import json
+import re
 import struct
 import time
 from pathlib import Path
@@ -729,6 +730,30 @@ def _mocked_ga(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> An
     monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
     monkeypatch.setattr(ga, "_compute_fitness", lambda res, h, src: float(len(src)))
     return ga
+
+
+def test_a_candidate_that_is_too_long_has_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from rebrew.matcher import BuildResult
+    from rebrew.matching.ga import BinaryMatchingGA
+
+    source = "int f(void) { return 0; }"
+    ga = BinaryMatchingGA(
+        seed_source=source,
+        target_bytes=b"\xc3",
+        cl_cmd="cl",
+        inc_dir="",
+        cflags="/O2",
+        symbol="_f",
+        out_dir=tmp_path,
+        verbose=1,
+    )
+    ga._compute_fitness(BuildResult(ok=True, obj_bytes=b"\xc3\x90\x90"), "abcdef0123", source)
+    line = capsys.readouterr().err
+    assert re.fullmatch(
+        r"\[abcdef01\] score [\d,]+\.\d\d, 3 B, 2 B longer than the target\n", line
+    ), line
 
 
 class TestGAMutationScope:

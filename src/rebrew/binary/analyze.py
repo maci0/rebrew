@@ -883,7 +883,7 @@ def _render_markdown(
             from rebrew.toolchain_detect import backend_display_name, compiler_name
 
             compiler = compiler_name(tc["family"], tc["version_hint"])
-            out.append(f"- Compiler: {_md_text(compiler)} ({tc['confidence']} confidence)")
+            out.append(f"- Compiler: {_md_text(compiler)}, {tc['confidence']} confidence")
             if tc["flags"]:
                 out.append(f"- Flags: {_md_code(' '.join(tc['flags']))}")
             if tc.get("opt_level"):
@@ -1187,7 +1187,7 @@ def main(
 
     meta = dossier["meta"]
     console.print(
-        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format']}, "
+        f"[bold]{untrusted_ident(dossier['binary'])}[/bold] ({meta['format'].upper()}, "
         f"image base 0x{meta['image_base']:08x})"
     )
 
@@ -1214,8 +1214,8 @@ def main(
         from rebrew.toolchain_detect import compiler_name
 
         console.print(
-            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])} "
-            f"({tc['confidence']} confidence)"
+            f"[bold]Toolchain:[/bold] {compiler_name(tc['family'], tc['version_hint'])}, "
+            f"{tc['confidence']} confidence"
             + (f", flags: {' '.join(tc['flags'])}" if tc["flags"] else "")
             + (f", opt: {tc['opt_level']}" if tc.get("opt_level") else "")
         )

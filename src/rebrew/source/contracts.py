@@ -1340,7 +1340,9 @@ def _reconcile_contract(
             f"{item.get('file') or item['context']}: {item['reason']}"
             for item in unknown[:_UNKNOWN_SHOWN]
         )
-        more = f" (+{len(unknown) - _UNKNOWN_SHOWN} more)" if len(unknown) > _UNKNOWN_SHOWN else ""
+        more = (
+            f"; and {len(unknown) - _UNKNOWN_SHOWN} more" if len(unknown) > _UNKNOWN_SHOWN else ""
+        )
         raise ValueError(
             f"resolve incomplete source/include contexts before reconciliation: {shown}{more}"
         )

@@ -208,7 +208,7 @@ def _rec(
 
 def _preview_items(items: Sequence[str]) -> str:
     shown = ", ".join(items[:5])
-    return f"{shown} +{len(items) - 5} more" if len(items) > 5 else shown
+    return f"{shown} and {len(items) - 5} more" if len(items) > 5 else shown
 
 
 # ---------------------------------------------------------------------------

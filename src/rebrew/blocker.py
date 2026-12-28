@@ -30,7 +30,7 @@ lazy from rebrew.cli import (
 )
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import min_valid_va_for
-lazy from rebrew.utils import try_parse_int, untrusted_ident, when, within_char_limit
+lazy from rebrew.utils import byte_size, try_parse_int, untrusted_ident, when, within_char_limit
 
 #: Hex VA literal as a bare positional argument.
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -310,7 +310,7 @@ def blocker_show(
             f"[bold]{module} 0x{va_int:08x}[/bold] BLOCKER: {untrusted_ident(blocker_val)}"
         )
         if delta_val is not None:
-            console.print(f"  BLOCKER_DELTA: {delta_val}")
+            console.print(f"  Delta: {byte_size(delta_val)}")
     else:
         console.print(f"[dim]No BLOCKER for {module} 0x{va_int:08x}[/dim]")
     if updated_by or updated_at:

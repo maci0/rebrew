@@ -1239,8 +1239,8 @@ def main(
         platform = map_platform(getattr(cfg, "binary_format", None) or getattr(cfg, "format", ""))
         if platform is None:
             error_exit(
-                "no decomp.me platform mapped for this binary; pass --platform "
-                "(win32, msdos, n64, gc_wii, ...)",
+                "no decomp.me platform mapped for this binary; pass --platform, "
+                "for example win32, msdos, n64 or gc_wii",
                 json_mode=json_output,
             )
     flags_str = cflags or ""

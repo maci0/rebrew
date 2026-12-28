@@ -61,11 +61,11 @@ def _data_sections(info: BinaryInfo) -> list[str]:
 
 
 def _format_xrefs(refs: list[dict[str, Any]]) -> str:
-    """Format *refs* as ``count: first 3 addresses (+N more)`` for the table."""
+    """Format *refs* as ``count: first 3 addresses and N more`` for the table."""
     if not refs:
         return "0"
     shown = ", ".join(f"0x{x['from_va']:08x}" for x in refs[:3])
-    extra = f" +{len(refs) - 3} more" if len(refs) > 3 else ""
+    extra = f" and {len(refs) - 3} more" if len(refs) > 3 else ""
     return f"{len(refs)}: {shown}{extra}"
 
 

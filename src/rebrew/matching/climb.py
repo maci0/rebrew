@@ -701,7 +701,9 @@ def main(
             if baseline < 0:
                 error_exit("the function does not compile; fix it first", json_mode=json_output)
             size_budget = abs(baseline_obj - len(target_bytes))
-            console.print(f"Baseline: {_measured(baseline)}")
+            console.print(
+                f"{'Dry run: baseline' if dry_run else 'Baseline:'} {_measured(baseline)}"
+            )
             lines, best, moves = _climb(
                 lines, chunks, score_fn, passes, sym, on_move=report, baseline_score=baseline
             )
@@ -747,9 +749,8 @@ def main(
         change = f"{_measured(best, before=baseline)} after {counted(len(moves), 'move')}"
     else:
         change = f"{_measured(baseline)}, no move improves it"
-    preview = "Dry run: " if dry_run else ""
     unwritten = ", nothing was written" if dry_run and moves else ""
-    console.print(f"{preview}{untrusted_ident(sym)}: {change}{unwritten}")
+    console.print(f"{untrusted_ident(sym)}: {change}{unwritten}")
 
 
 def main_entry() -> None:
