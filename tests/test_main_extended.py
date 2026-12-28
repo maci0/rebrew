@@ -88,6 +88,26 @@ class TestVerbosity:
             root.setLevel(saved_level)
             logging.basicConfig = saved_basic
 
+    @pytest.mark.parametrize("foreign", [False, True])
+    def test_a_flag_after_the_command_changes_the_level(self, foreign: bool) -> None:
+        """`rebrew verify -v` logs like `rebrew -v verify`; another program's root is left."""
+        import logging
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        root.handlers[:] = [logging.NullHandler()] if foreign else []
+        root.setLevel(logging.ERROR)
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging()
+            cli_mod.configure_logging(1)
+            assert root.level == (logging.ERROR if foreign else logging.INFO)
+        finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            cli_mod.reset_verbosity()
+
     def test_terminal_log_lines_read_like_warnings(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A terminal shows the message; the stamp and the traceback stay in retained logs."""
         import io

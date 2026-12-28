@@ -98,6 +98,8 @@ class _TerminalHandler(logging.Handler):
 #: and ``rebrew diff -vv`` agree and neither resets the other.
 _verbosity: dict[str, int] = {"verbose": 0, "quiet": 0}
 _log_level: int = logging.WARNING
+#: The root handler this module installed; an embedding program's own is never here.
+_root_handler: logging.Handler | None = None
 _verbosity_lock = threading.Lock()
 
 
@@ -122,8 +124,12 @@ def reset_verbosity() -> None:
 
 
 def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
-    """Set the root log level from the verbosity flags, in UTC."""
-    global _log_level
+    """Set the root log level from the verbosity flags, in UTC.
+
+    The first call installs the root handler. A later one, from a flag written
+    after the command, changes the level unless another program owns the root.
+    """
+    global _log_level, _root_handler
     with _verbosity_lock:
         if quiet:
             _verbosity["quiet"] = 1
@@ -149,10 +155,16 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                     console.print(f"[yellow]warning:[/yellow] {error_text(untrusted_text(exc))}")
                     level = DEFAULT_LOG_LEVEL
         _log_level = level
+    root = logging.getLogger()
+    unconfigured = not root.handlers
     if console.is_terminal:
         logging.basicConfig(handlers=[_TerminalHandler()], level=level)
     else:
         logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)
+    if unconfigured:
+        _root_handler = next(iter(root.handlers), None)
+    elif _root_handler in root.handlers:
+        root.setLevel(level)
     # basicConfig is a no-op when root already has handlers; still force UTC
     # on whatever formatter is installed so a prior localtime config cannot
     # leak into -v output, and swap a pre-existing plain formatter for the
