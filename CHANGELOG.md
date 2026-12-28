@@ -32,6 +32,7 @@
 - **Changed:** The table of `rebrew diff` has the gray head and the rule of every other table on a terminal.
 - **Fix:** `diagnose stack` names `/Oy`, `/O1` and `/Gs` only for an MSVC profile. It read "esp-based (/Oy)" for a GCC program.
 - **Fix:** ARM Thumb branch comparisons mask 16-bit relocation fields while keeping the following instruction visible in probe scores.
+- **Fix:** A quote without a partner in a model's reply no longer joins two code blocks. The seed then held the text between them, and the blocks after it were lost.
 
 ## [6.192.0] - 2026-12-28
 

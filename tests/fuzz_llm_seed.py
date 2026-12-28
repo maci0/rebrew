@@ -29,7 +29,12 @@ from typing import Any
 
 from fuzz_harness import run_main
 
-from rebrew.matching.llm_seed import MAX_SEED_CHARS, _parse_response, extract_seeds
+from rebrew.matching.llm_seed import (
+    MAX_SEED_CHARS,
+    _find_fence_end,
+    _parse_response,
+    extract_seeds,
+)
 
 _MAX_BYTES = 65536
 
@@ -41,7 +46,7 @@ def _assert_seeds(text: str) -> None:
         assert isinstance(seed, str)
         assert seed and seed == seed.strip(), "seed must be stripped and non-empty"
         assert len(seed) <= MAX_SEED_CHARS
-        assert "```" not in seed
+        assert _find_fence_end(seed, 0) is None, "a fence stands only in a literal or a comment"
     # Pair: re-extracting the same text reproduces the same seeds.
     assert extract_seeds(text) == seeds
 

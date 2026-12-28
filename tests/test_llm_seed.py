@@ -345,6 +345,22 @@ class TestExtractSeeds:
     def test_empty_blocks_skipped(self) -> None:
         assert extract_seeds("```c\n\n```") == []
 
+    @pytest.mark.parametrize("quote", ['"', "'"])
+    def test_a_quote_without_a_partner_hides_no_fence(self, quote: str) -> None:
+        text = (
+            f"```{quote}\nint sub(int a, int b) {{ return a - b; }}\n```\n"
+            f"```python\nprint(not C{quote})\n```\n"
+            f"```c\n#error don{quote}t\nint f(void) {{ return 1; }}\n```\n"
+        )
+        assert extract_seeds(text) == [
+            f"{quote}\nint sub(int a, int b) {{ return a - b; }}",
+            f"#error don{quote}t\nint f(void) {{ return 1; }}",
+        ]
+
+    def test_a_fence_in_a_literal_belongs_to_the_code(self) -> None:
+        code = 'char *f(void) {\n  return "```\\\n```"; /* ``` */\n}'
+        assert extract_seeds(f"```c\n{code}\n```\n") == [code]
+
 
 class TestValidCSource:
     def test_valid_function(self) -> None:

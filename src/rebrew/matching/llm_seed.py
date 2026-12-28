@@ -926,8 +926,8 @@ _FENCE_TAGS = frozenset({"", "c", "c++", "cpp", "cc"})
 _FENCE_TAG_RE = re.compile(r"[A-Za-z0-9_+#.]*")
 #: Token scanner for :func:`_find_fence_end` outside strings/comments.
 _FENCE_OUTSIDE_RE = re.compile(r"/\*|//|\"|'|```")
-_DQUOTE_SCAN_RE = re.compile(r'[\\"]')
-_SQUOTE_SCAN_RE = re.compile(r"[\\']")
+_DQUOTE_SCAN_RE = re.compile(r'[\\"\n]')
+_SQUOTE_SCAN_RE = re.compile(r"[\\'\n]")
 
 
 def _find_fence_end(text: str, start: int) -> int | None:
@@ -938,6 +938,8 @@ def _find_fence_end(text: str, start: int) -> int | None:
     the block.  A regex with a non-greedy body stops at the first ````` it
     sees, so ``char *s = "```";`` truncated the function mid-string and the
     seed was lost to a parse error that had nothing to do with the code.
+    A literal ends with its line, as in C: a quote without a partner would
+    hide every fence up to the next quote.
 
     Returns None when the block is unterminated: the rest of a response the
     model cut off is not a seed, and treating its text as one would hand the
