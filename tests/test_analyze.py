@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from cli_json import cli_payload
@@ -588,6 +588,43 @@ class TestLibrarySection:
             }
             # One row: every column stays in the table.
             assert shown in re.sub(r" +", " ", _render_markdown(dossier, None))
+
+
+class TestImportedFunctionsOfALibrary:
+    """An ELF library has one import record of its own, which is no function."""
+
+    _IMPORTS: ClassVar[dict[str, Any]] = {
+        "count": 4,
+        "dlls": [{"dll": "libc.so.6", "count": 3}, {"dll": "", "count": 1}],
+        "iat_stubs": 2,
+        "entries": [
+            {"dll": "libc.so.6", "name": "", "iat_va": "0x00000000"},
+            {"dll": "libc.so.6", "name": "puts", "iat_va": "0x00404000"},
+            {"dll": "libc.so.6", "name": "exit", "iat_va": "0x00404008"},
+            {"dll": "", "name": "plain_sym", "iat_va": "0x00404010"},
+        ],
+    }
+
+    def test_only_named_records_count(self) -> None:
+        from rebrew.binary.analyze import _functions_by_library
+
+        assert _functions_by_library(self._IMPORTS) == [("libc.so.6", 2), ("", 1)]
+
+    def test_modules_without_records_keep_their_counts(self) -> None:
+        from rebrew.binary.analyze import _functions_by_library
+
+        ne = {"count": 5, "dlls": [{"dll": "GDI", "count": 5}], "iat_stubs": 0, "entries": []}
+        assert _functions_by_library(ne) == [("GDI", 5)]
+
+    def test_the_markdown_report_counts_functions(self) -> None:
+        from rebrew.binary.analyze import _render_markdown
+
+        dossier = TestMarkdownReport._dossier(imports=self._IMPORTS)
+        dossier["meta"]["format"] = "elf"
+        shown = re.sub(r" +", " ", _render_markdown(dossier, None))
+        assert "3 functions and 2 import stubs." in shown
+        assert "| `libc.so.6` | 2 |" in shown
+        assert "| not recorded | 1 |" in shown
 
 
 class TestMarkdownReport:

@@ -207,6 +207,16 @@ def _collect_imports(binary: Path, info: Any | None = None) -> dict[str, Any]:
     }
 
 
+def _functions_by_library(imports: dict[str, Any]) -> list[tuple[str, int]]:
+    """Each library of the imports section with its imported functions.
+
+    ``dlls`` counts records, and an ELF library has one for itself, without a name.
+    """
+    entries = imports.get("entries", [])
+    named = Counter(str(e["dll"]) for e in entries if e["name"])
+    return [(d["dll"], named[d["dll"]] if entries else d["count"]) for d in imports["dlls"]]
+
+
 def _collect_references(refs: list[Any]) -> dict[str, Any]:
     """Code-reference profile of *refs* (``scan_references``): total and count by kind."""
     kinds = Counter(r.kind for r in refs)
@@ -928,8 +938,9 @@ def _render_markdown(
             ]
         else:
             stubs = imports.get("iat_stubs", 0)
+            libraries = _functions_by_library(imports)
             out.append(
-                counted(imports["count"], "function")
+                counted(sum(count for _, count in libraries), "function")
                 + (f" and {counted(stubs, 'import stub')}" if stubs else "")
                 + "."
             )
@@ -938,7 +949,10 @@ def _render_markdown(
                     "",
                     *_md_table(
                         (library, ">Functions"),
-                        [(_md_code(d["dll"]), f"{d['count']:,}") for d in dlls],
+                        [
+                            (_md_code(name) or "not recorded", f"{count:,}")
+                            for name, count in libraries
+                        ],
                     ),
                 ]
 
@@ -1233,12 +1247,14 @@ def main(
 
     imports = dossier["imports"]
     if imports:
+        libraries = _functions_by_library(imports)
         console.print(
-            f"[bold]Imports:[/bold] {imports['count']:,} from {counted(len(imports['dlls']), 'library')}"
+            f"[bold]Imports:[/bold] {sum(count for _, count in libraries):,} "
+            f"from {counted(sum(1 for name, _ in libraries if name), 'library')}"
             + (f", {counted(imports['iat_stubs'], 'import stub')}" if imports["iat_stubs"] else "")
         )
-        for d in imports["dlls"]:
-            console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
+        for name, count in libraries:
+            console.print(f"  {untrusted_ident(name) or 'library not recorded'} ({count:,})")
 
     refs = dossier["references"]
     if refs and refs["total"]:

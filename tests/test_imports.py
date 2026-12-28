@@ -472,6 +472,19 @@ class TestElfImports:
         assert "sqrt" in result.output
         assert "libm.so.6" in result.output
 
+    def test_a_library_is_not_counted_as_a_function(self, tmp_path: Path) -> None:
+        """An ELF library has a record of its own, without a name and an address."""
+        from rebrew.binary.imports import app
+
+        path = _elf_with_imports(tmp_path)
+        records = parse_imports(path)
+        names = [r["name"] for r in records if r["name"]]
+        libraries = [r["dll"] for r in records if not r["name"]]
+        shown = " ".join(CliRunner().invoke(app, ["list", str(path)]).output.split())
+        assert f"{len(names)} imported APIs, {len(libraries)} libraries from" in shown
+        assert f"- (library) {libraries[0]}" in shown
+        assert "0x00000000" not in shown
+
 
 def _build_elf32_with_plt(symbols: list[str], *, base: int = 0x08048000) -> tuple[bytes, int, int]:
     """Build a minimal dynamic ELF32 with ``.plt``, ``.got.plt``, ``.rel.plt``, ``.dynsym``."""

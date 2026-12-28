@@ -35,6 +35,7 @@ lazy from rebrew.source.c_rename import c_name_from_symbol
 lazy from rebrew.utils import (
     agree,
     counted,
+    counted_kinds,
     pe_name_token,
     read_source_text,
     untrusted_ident,
@@ -337,6 +338,7 @@ def inspect_imports(
         return
     ordered = sorted(imports, key=lambda r: r["iat_va"])
     total = len(ordered)
+    apis = sum(1 for rec in ordered if rec["name"])
     paged_imports = ordered[offset:]
     if limit is not None:
         paged_imports = paged_imports[:limit]
@@ -344,7 +346,8 @@ def inspect_imports(
         page_truncated(total, offset, len(paged_imports)), len(paged_imports), total, offset, limit
     )
     console.print(
-        f"[bold]{counted(total, 'imported API')}[/] from [bold]{untrusted_ident(binary)}[/]:"
+        f"[bold]{counted_kinds(((apis, 'imported API'), (total - apis, 'library')))}[/] "
+        f"from [bold]{untrusted_ident(binary)}[/]:"
     )
     for rec in paged_imports:
         if rec["name"]:
@@ -353,10 +356,10 @@ def inspect_imports(
                 f"{untrusted_text(rec['dll'])}"
             )
         else:
-            # Module-level record: a 16-bit NE without a classic import table,
-            # or an ELF library no versioned symbol was attributed to.
+            # The record of a library itself: a module of a 16-bit NE without a
+            # classic import table, or an entry of an ELF file's DT_NEEDED list.
             console.print(
-                f"  [dim]0x00000000  {'(whole library)':30s}  {untrusted_text(rec['dll'])}[/dim]"
+                f"  [dim]{'-':10s}  {'(library)':30s}  {untrusted_text(rec['dll'])}[/dim]"
             )
     if stubs:
         console.print(f"\n[bold]{counted(len(stubs), 'import stub')}[/] in .text:")

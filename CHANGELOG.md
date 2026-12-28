@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** `binary imports list` counts the functions and the libraries of an ELF file apart ("8 imported APIs, 1 library"), and a library has no address. It counted each library as an API at 0x00000000. `binary analyze` counts functions only, in its report too; the JSON keeps its records.
+
 ## [6.193.0] - 2026-12-28
 
 - **Fix:** At 40 columns a value whose longest word does not fit beside its label stands below the label. `binary pe` cut the names of the section flags ("IMAGE_SCN_CNT_INITIAL", "IZED_DATA") and began a line with a comma.
