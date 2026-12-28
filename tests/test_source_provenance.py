@@ -383,6 +383,67 @@ class TestAssemblyLint:
         first, second = definition_versions(renamed)["g"]
         assert records == {"A": ("g", first), "B": ("g", second)}
 
+    def test_rename_merges_disjoint_evidence_for_interleaved_bodies(self, tmp_path: Path) -> None:
+        from rebrew.metadata.source_provenance import rename_source_provenance
+
+        file = tmp_path / "render.c"
+        before = (
+            "#if defined(A)\nint old(void) { return 1; }\n"
+            "#elif defined(B)\nint kept(void) { /* old */ return 2; }\n"
+            "#elif defined(C)\nint old(void) { return 3; }\n"
+            "#else\nint kept(void) { return 4; }\n#endif\n"
+        )
+        file.write_text(before)
+        all_defines = {"A", "B", "C"}
+        for module, symbol in (("A", "old"), ("B", "kept"), ("C", "old"), ("D", "kept")):
+            defines = {module: "1"} if module in all_defines else {}
+            document_assembly(
+                tmp_path,
+                file,
+                symbol,
+                module,
+                f"Reviewed {module}",
+                condition=(defines, all_defines - defines.keys()),
+            )
+        recorded = {r.module: r.source_hash for r in load_source_provenance(tmp_path)}
+        before = before.replace("return 3", "return 30").replace("return 4", "return 40")
+        after = before.replace("old", "kept")
+        edits: dict[Path, tuple[str, str]] = {file: (before, after)}
+        rename_source_provenance(tmp_path, edits, symbol_rename=("old", "kept"), dry_run=True)
+        assert {r.module: r.source_hash for r in load_source_provenance(tmp_path)} == recorded
+        rename_source_provenance(tmp_path, edits, symbol_rename=("old", "kept"))
+        records = {
+            r.module: (r.symbol, r.source_hash, r.evidence)
+            for r in load_source_provenance(tmp_path)
+        }
+        versions = definition_versions(after)["kept"]
+        assert recorded["B"] != versions[1]
+        assert records == {
+            "A": ("kept", versions[0], "Reviewed A"),
+            "B": ("kept", versions[1], "Reviewed B"),
+            "C": ("kept", recorded["C"], "Reviewed C"),
+            "D": ("kept", recorded["D"], "Reviewed D"),
+        }
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_rename_refuses_overlapping_evidence(self, tmp_path: Path, dry_run: bool) -> None:
+        from rebrew.metadata.source_provenance import rename_source_provenance
+
+        file = tmp_path / "overlap.c"
+        before = "int old(void) { return 1; }\nint kept(void) { return 2; }\n"
+        file.write_text(before)
+        for symbol in ("old", "kept"):
+            document_assembly(tmp_path, file, symbol, "CLIENT", f"Reviewed {symbol}")
+        before_records = load_source_provenance(tmp_path)
+        with pytest.raises(ValueError, match="overlap.c:kept.*CLIENT"):
+            rename_source_provenance(
+                tmp_path,
+                {file: (before, before.replace("int old(", "int kept("))},
+                symbol_rename=("old", "kept"),
+                dry_run=dry_run,
+            )
+        assert load_source_provenance(tmp_path) == before_records
+
     def test_macro_assembly_belongs_to_the_functions_that_use_it(self, tmp_path: Path) -> None:
         file = tmp_path / "macro.c"
         file.write_text(

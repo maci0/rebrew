@@ -735,6 +735,35 @@ def _source_paths(path: Path, version: int) -> tuple[frozenset[str], frozenset[s
     return result
 
 
+def _counterpart_hash_pairs(
+    before: str, after: str, old_symbol: str, new_symbol: str
+) -> dict[str, list[tuple[str, str]]]:
+    """Pair interleaved definitions in source order under their original names."""
+    before_spans = definition_spans(before)
+    originals = sorted(
+        (start, end, symbol, bounded)
+        for symbol in (old_symbol, new_symbol)
+        for start, end, bounded in before_spans.get(symbol, ())
+    )
+    after_spans = definition_spans(after)
+    successors = sorted(after_spans.get(new_symbol, ()))
+    if (
+        after_spans.get(old_symbol)
+        or len(originals) != len(successors)
+        or not all(item[-1] for item in (*originals, *successors))
+    ):
+        return {}
+    before_bytes, after_bytes = (
+        source.encode("utf-8", errors="surrogateescape") for source in (before, after)
+    )
+    partitions: dict[str, list[tuple[str, str]]] = {}
+    for (start, end, symbol, _), (new_start, new_end, _) in zip(originals, successors, strict=True):
+        previous = hashlib.sha256(before_bytes[start:end]).hexdigest()
+        current = hashlib.sha256(after_bytes[new_start:new_end]).hexdigest()
+        partitions.setdefault(symbol, []).append((previous, current))
+    return partitions
+
+
 def rename_source_provenance(
     directory: Path,
     edits: dict[Path, tuple[str, str]],
@@ -794,29 +823,46 @@ def rename_source_provenance(
             if new_relative != relative and new_relative in definitions:
                 raise ValueError(f"source provenance already exists for {new_relative}")
             old_versions, new_versions = (definition_versions(text) for text in (before, after))
-            for symbol in list(records):
-                new_symbol = (
-                    symbol_rename[1] if symbol_rename and symbol == symbol_rename[0] else symbol
-                )
-                if new_symbol != symbol and new_symbol in records:
+            old_symbol, new_symbol = symbol_rename or ("", "")
+            rekey = old_symbol in records and old_symbol != new_symbol
+            if rekey:
+                overlaps = records[old_symbol].keys() & records.get(new_symbol, {}).keys()
+                if overlaps:
+                    modules = ", ".join(sorted(overlaps))
                     raise ValueError(
-                        f"source provenance already exists for {relative}:{new_symbol}"
+                        f"source provenance already exists for {relative}:{new_symbol} ({modules})"
                     )
-                modules = records[symbol]
-                old_hashes = old_versions.get(symbol, ())
-                new_hashes = new_versions.get(new_symbol, ())
-                if len(old_hashes) == len(new_hashes):
-                    # An edit in place keeps the order of the definitions.
-                    followed = dict(zip(old_hashes, new_hashes, strict=True))
-                    for entry in modules.values():
-                        digest = followed.get(entry["source_hash"], entry["source_hash"])
+            counterpart = (
+                _counterpart_hash_pairs(before, after, old_symbol, new_symbol)
+                if symbol_rename
+                and old_symbol != new_symbol
+                and new_symbol in definition_spans(before)
+                else None
+            )
+            for symbol, entries in records.items():
+                if counterpart is not None and symbol in (old_symbol, new_symbol):
+                    pairs = counterpart.get(symbol, ())
+                else:
+                    target_symbol = new_symbol if rekey and symbol == old_symbol else symbol
+                    old_hashes = old_versions.get(symbol, ())
+                    new_hashes = new_versions.get(target_symbol, ())
+                    if len(old_hashes) != len(new_hashes):
+                        continue
+                    pairs = zip(old_hashes, new_hashes, strict=True)
+                # Follow source order, but do not guess when identical originals diverge.
+                destinations: dict[str, set[str]] = {}
+                for previous, current in pairs:
+                    destinations.setdefault(previous, set()).add(current)
+                for entry in entries.values():
+                    digests = destinations.get(entry["source_hash"])
+                    if digests and len(digests) == 1:
+                        (digest,) = digests
                         if digest != entry["source_hash"]:
                             entry["source_hash"] = digest
                             changed = True
-                if new_symbol != symbol:
-                    del records[symbol]
-                    records[new_symbol] = modules
-                    changed = True
+            if rekey:
+                records.setdefault(new_symbol, {}).update(records.pop(old_symbol))
+                changed = True
             if new_relative != relative:
                 del definitions[relative]
                 definitions[new_relative] = records
