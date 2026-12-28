@@ -30,6 +30,9 @@ lazy from rebrew.utils import (
     fold_ident,
     is_library_header_name,
     is_racy_stat,
+    library_module_keys,
+    names_library,
+    older_library_module,
     posix_child,
     preset_module_key,
     read_source_text,
@@ -346,7 +349,7 @@ def kind_for_module(module: str, status: str, library_modules: set[str] | None =
     """
     if status == "STUB":
         return "STUB"
-    if library_modules and module in library_modules:
+    if names_library(module, library_modules):
         return "LIBRARY"
     return "FUNCTION"
 
@@ -687,8 +690,8 @@ class SourceBinding:
         # (status lives in rebrew-functions.toml). LIBRARY may use the binary's
         # target module: vendored source is still target-scoped, even when
         # attributed to a library.
-        _lib = library_modules or set()
-        if self.module in _lib or self.kind == "LIBRARY":
+        in_library = names_library(self.module, library_modules)
+        if in_library or self.kind == "LIBRARY":
             expected_kind = "LIBRARY"
             kind_ok = self.kind == "LIBRARY"
         elif self.status == "STUB":
@@ -706,7 +709,7 @@ class SourceBinding:
         if self.status == "STUB" and not self.blocker:
             warnings.append("STUB function missing BLOCKER annotation")
 
-        if self.module in _lib and not self.source:
+        if in_library and not self.source:
             warnings.append(
                 f"Library module {self.module!r} missing SOURCE annotation "
                 "(reference file, e.g. SBHEAP.C:195 or deflate.c)"
@@ -995,7 +998,8 @@ def _metadata_module_index(
                 return _module_index_copy(cached) if copy else cached
     index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
-        index.setdefault((preset_module_key(module), va), []).append((module, entry))
+        for module_key in library_module_keys(module):
+            index.setdefault((module_key, va), []).append((module, entry))
     with _METADATA_FILE_INDEX_LOCK:
         # A full clear drops the documents a peer worker is still matching
         # against, and a second worker that built the same document while
@@ -1015,24 +1019,28 @@ def _metadata_module_index(
 
 
 def _module_index_rows(
-    entries: dict[tuple[str, int], dict[str, Any]], key: tuple[str, int]
+    entries: dict[tuple[str, int], dict[str, Any]], module: str, va: int
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Copies of the cached module-index rows for one ``(module, va)`` key only.
+    """Copies of the cached module-index rows for one *module* and *va* only.
+
+    The rows of an ELF library are found by either of its names
+    (:func:`~rebrew.utils.library_module_keys`).
 
     Anchor resolution looks up one key per anchor; copying the whole index
     per lookup made a file with many misses O(anchors x rows).  The copies
     still isolate row dicts, as in :func:`_metadata_module_index`.
     """
     ident = id(entries)
+    index = None
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_MODULE_INDEX_OWNER.get(ident) is entries:
-            cached = _METADATA_MODULE_INDEX.get(ident)
-            if cached is not None:
-                return [(module, dict(entry)) for module, entry in cached.get(key, ())]
-    return [
-        (module, dict(entry))
-        for module, entry in _metadata_module_index(entries, copy=False).get(key, ())
-    ]
+            index = _METADATA_MODULE_INDEX.get(ident)
+    if index is None:
+        index = _metadata_module_index(entries, copy=False)
+    rows = index.get((preset_module_key(module), va))
+    if rows is None and (older := older_library_module(module)):
+        rows = index.get((preset_module_key(older), va))
+    return [(stored_module, dict(entry)) for stored_module, entry in rows or ()]
 
 
 def _file_index_rows(
@@ -2704,9 +2712,7 @@ def _binding_inputs(
                 return None
             anchored.append(stored)
             continue
-        matches = _module_index_rows(
-            function_entries, (preset_module_key(anchor.module), anchor.va)
-        )
+        matches = _module_index_rows(function_entries, anchor.module, anchor.va)
         if any(row.get("binding_history") for _module, row in matches):
             return None
         anchored.append((stored, matches))
@@ -3085,7 +3091,7 @@ def source_bindings(
                 functions = load_metadata(metadata_dir, deepcopy=False)
             stored = functions.get((anchor.module, anchor.va), {})
             if not stored:
-                matches = _module_index_rows(functions, key[:2])
+                matches = _module_index_rows(functions, anchor.module, anchor.va)
                 if len(matches) > 1:
                     raise SourceRefusal(
                         f"{filepath}:{anchor.line}: ambiguous address anchor module",
@@ -3094,6 +3100,7 @@ def source_bindings(
                     )
                 if matches:
                     stored_module, stored = matches[0]
+                    key = (preset_module_key(stored_module), anchor.va, is_data)
             # One validation per anchor: the predicates below each re-validated
             # (and deepcopied) the same history up to three more times.
             if stored and stored.get("binding_history"):

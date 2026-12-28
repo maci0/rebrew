@@ -68,6 +68,7 @@ lazy from rebrew.metadata.source_provenance import (
 )
 lazy from rebrew.utils import (
     last_change_ns,
+    names_library,
     preset_module_key,
     read_source_bytes_text,
     read_source_text,
@@ -1957,11 +1958,12 @@ def lint_file(
             result.status_counts[status] += 1
             _file_statuses.add(status)
 
-        if kind != "FUNCTION" or module in _lib_mods:
+        in_library = names_library(module, _lib_mods)
+        if kind != "FUNCTION" or in_library:
             check_E015_kind_consistency(result, kind, module, status, cfg)
         if status == "STUB" and "BLOCKER" not in found_keys:
             check_W005_blocker(result, status, found_keys)
-        if module in _lib_mods:
+        if in_library:
             check_W006_source(result, module, found_keys, cfg)
         if kind == "STUB":
             check_E017_contradictory(result, status, kind)

@@ -51,6 +51,8 @@ lazy from rebrew.utils import (
     floor_places,
     fold_ident,
     library_header_name,
+    library_module_token,
+    older_library_module,
     pe_name_token,
     publish_new_file,
     try_parse_int,
@@ -880,7 +882,9 @@ def collect_candidates(
         # ``library_modules`` is a set: sort so the default module is stable
         # across processes (set iteration order varies with hash randomization).
         lib_modules = sorted(m for m in (getattr(cfg, "library_modules", []) or []) if m)
-        default_module = (lib_modules[0] if lib_modules else "MSVCRT").upper()
+        default_module = lib_modules[0] if lib_modules else "MSVCRT"
+        if not older_library_module(default_module):  # an ELF library keeps its name
+            default_module = default_module.upper()
 
     merged: dict[int, LibCandidate] = {}
     names_at_va: dict[int, dict[str, None]] = {}
@@ -961,11 +965,11 @@ def _library_candidate_row(
 
         header_file = identity_file(header, cfg.metadata_dir)
 
-    # The module and the name are raw target-binary text. pe_name_token drops
-    # a newline so neither can break out of a later comment or a TOML string.
+    # The module and the name are raw target-binary text. A token has no
+    # newline, so neither can break out of a later comment or a TOML string.
     token = pe_name_token(cand.name)
     row: dict[str, Any] = {
-        "module": pe_name_token(cand.module),
+        "module": library_module_token(cand.module),
         "va": cand.va,
         "identity": {
             "file": header_file,

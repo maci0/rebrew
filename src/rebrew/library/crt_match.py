@@ -54,6 +54,7 @@ lazy from rebrew.utils import (
     counted,
     floor_places,
     fold_ident,
+    library_module_keys,
     preset_module_key,
     read_source_text,
     try_parse_int,
@@ -491,7 +492,9 @@ def collect_library_annotations(cfg: ProjectConfig) -> list[tuple[Path, SourceBi
     match against the CRT index.
     """
     annotations: list[tuple[Path, SourceBinding]] = []
-    library_modules = {preset_module_key(m) for m in getattr(cfg, "library_modules", [])}
+    library_modules = {
+        key for name in getattr(cfg, "library_modules", []) for key in library_module_keys(name)
+    }
     from rebrew.metadata.functions import load_metadata
 
     # Read the store once per walk and batch via iter_source_bindings so
@@ -520,7 +523,9 @@ def collect_library_annotations(cfg: ProjectConfig) -> list[tuple[Path, SourceBi
         for ann in bindings:
             if ann.kind not in ("FUNCTION", "LIBRARY"):
                 continue
-            if ann.kind != "LIBRARY" and preset_module_key(ann.module or "") not in library_modules:
+            if ann.kind != "LIBRARY" and library_modules.isdisjoint(
+                library_module_keys(ann.module or "")
+            ):
                 continue
             annotations.append((source_path, ann))
 

@@ -115,6 +115,7 @@ lazy from rebrew.utils import (
     files_equal,
     floor_pct,
     interruptible_pool,
+    library_module_keys,
     preset_module_key,
     read_json_text,
     resolved_path,
@@ -2986,7 +2987,7 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
     from rebrew.naming import external_vas
 
     ext_libs = getattr(cfg, "external_libs", None)
-    ext_keys = {preset_module_key(m) for m in (ext_libs or ())}
+    ext_keys = {key for name in (ext_libs or ()) for key in library_module_keys(name)}
     mod_cache: dict[str, bool] = {"": False}
     rows: dict[int, Mapping[str, str]] = {}
     for e in entries:
@@ -2997,7 +2998,7 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
         elif ext_keys:
             is_ext = mod_cache.get(mod)
             if is_ext is None:
-                is_ext = preset_module_key(mod) in ext_keys
+                is_ext = not ext_keys.isdisjoint(library_module_keys(mod))
                 mod_cache[mod] = is_ext
             if is_ext:
                 rows[e.va] = {"kind": kind, "module": mod}

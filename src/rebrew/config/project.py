@@ -110,6 +110,7 @@ lazy from rebrew.utils import (
     EXECUTION_BACKEND_ERROR,
     container_backend,
     load_tomllib,
+    older_library_module,
     resolved_path,
     stat_identity,
     try_parse_int,
@@ -1822,9 +1823,13 @@ def load_config(
             else set()
         ),
         # Library modules are upper-case ("D3DX8"); normalize so lookups
-        # against parsed annotations never miss on spelling.
+        # against parsed annotations never miss on spelling. An ELF library
+        # keeps the name of its file ("libc.so.6").
         external_libs=(
-            {k.upper(): v for k, v in parse_str_dict(tgt["external_libs"], "external_libs").items()}
+            {
+                k if older_library_module(k) else k.upper(): v
+                for k, v in parse_str_dict(tgt["external_libs"], "external_libs").items()
+            }
             if "external_libs" in tgt
             else {}
         ),

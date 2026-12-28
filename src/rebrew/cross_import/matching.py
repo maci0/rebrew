@@ -14,7 +14,13 @@ lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_fun
 lazy from rebrew.catalog import RegistryEntry
 lazy from rebrew.config import METADATA_FILENAME, ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import agree, byte_size, counted, preset_module_key, try_parse_int
+lazy from rebrew.utils import (
+    agree,
+    byte_size,
+    counted,
+    library_module_keys,
+    try_parse_int,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _log = logging.getLogger(__name__)
@@ -871,7 +877,11 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
         cached_lib_entry = _LIBRARY_VA_CACHE.get(key)
         if cached_lib_entry is not None and cached_lib_entry[0] is cfg:
             return set(cached_lib_entry[1])
-    modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
+    modules = {
+        key
+        for name in (getattr(cfg, "external_libs", None) or ())
+        for key in library_module_keys(str(name))
+    }
     # Read the store once, not per header.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     project_root = getattr(cfg, "root", None)
@@ -885,8 +895,8 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
             inventory_only=True,
         ):
             kind = str(getattr(ann, "kind", "") or "").upper()
-            module = preset_module_key(str(getattr(ann, "module", "") or ""))
-            if kind == "LIBRARY" or module in modules:
+            keys = library_module_keys(str(getattr(ann, "module", "") or ""))
+            if kind == "LIBRARY" or not modules.isdisjoint(keys):
                 out.add(ann.va)
     for ann in library_inventory_bindings(
         cfg.metadata_dir, reversed_dir, function_entries=function_entries

@@ -47,6 +47,7 @@ lazy from rebrew.utils import (
     ascii_fold_preserve_case,
     fold_ident,
     library_module_keys,
+    names_library,
     preset_module_key,
     rel_display_path,
     try_parse_int,
@@ -315,7 +316,7 @@ def estimate_difficulty(
         size = 0
 
     lib_modules = cfg.library_modules if cfg else set()
-    if module in lib_modules:
+    if names_library(module, lib_modules):
         if size < 100:
             return 2, f"small {module} function, reference source available"
         return 3, f"{module} function, check reference sources"
@@ -1324,9 +1325,9 @@ def external_vas(
     matched nor pending, just linked (``cmake-sources`` emits the archives
     as ``REBREW_EXTERNAL_LIBS``).
     """
-    modules = {preset_module_key(m) for m in (external_libs or ())}
-    mod_keys: dict[str, str] = {"": ""}
-    mod_get = mod_keys.get
+    modules = {key for name in (external_libs or ()) for key in library_module_keys(name)}
+    external: dict[str, bool] = {"": False}
+    external_get = external.get
     out: set[int] = set()
     out_add = out.add
     for va, info in existing.items():
@@ -1336,11 +1337,10 @@ def external_vas(
             continue
         if modules:
             raw = info.get("module") or ""
-            mkey = mod_get(raw)
-            if mkey is None:
-                mkey = preset_module_key(raw)
-                mod_keys[raw] = mkey
-            if mkey in modules:
+            hit = external_get(raw)
+            if hit is None:
+                hit = external[raw] = not modules.isdisjoint(library_module_keys(raw))
+            if hit:
                 out_add(va)
     return out
 

@@ -369,6 +369,43 @@ class TestRowsOfAnOlderVersion:
         assert get_entry(cfg.metadata_dir, 0x401030, "LIBC.SO")["name"] == "puts"
         assert get_entry(cfg.metadata_dir, 0x401040, "libc.so.6")["name"] == "exit"
 
+    def test_a_row_keeps_the_whole_name_of_the_library(self, tmp_path: Path) -> None:
+        """The name of an ELF library is in ``status`` and ``lint`` as the file has it."""
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.utils import library_module_keys
+
+        cfg = _cfg(tmp_path)
+        cfg.reversed_dir.mkdir(parents=True)
+        names = ["libstdc++.so.6", "ld-linux-x86-64.so.2", "libodd\n~.so.1", "LIBSTDC++-6"]
+        found = [
+            LibCandidate(va=0x1000 + index, name="f", module=name, kind="import", confidence=0.3)
+            for index, name in enumerate(names)
+        ]
+        assert write_candidates(cfg, found, set()) == 4
+        stored = {va: module for module, va in load_metadata(cfg.metadata_dir)}
+        assert [stored[va] for va in sorted(stored)] == [
+            "libstdc++.so.6",
+            "ld-linux-x86-64.so.2",
+            "libodd_.so.1",
+            "LIBSTDC_6",
+        ]
+        # The rows of 6.193.0 have no plus sign.
+        assert "LIBSTDC_.SO" in library_module_keys("libstdc++.so.6")
+
+    def test_an_elf_library_is_the_default_module_by_its_own_name(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        import rebrew.library.identify as il
+
+        cfg = _cfg(tmp_path)
+        cfg.library_modules = ["libc.so.6"]
+        seen: list[str] = []
+        monkeypatch.setattr(il, "_crt_candidates", lambda cfg: [])
+        monkeypatch.setattr(il, "_flirt_candidates", lambda cfg, module, *_a, **_k: [])
+        monkeypatch.setattr(il, "_import_candidates", lambda cfg, module: seen.append(module) or [])
+        collect_candidates(cfg)
+        assert seen == ["libc.so.6"]
+
 
 class TestExistingVas:
     def test_target_function_markers_are_respected(self, tmp_path: Path) -> None:

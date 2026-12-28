@@ -6,6 +6,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from source_util import write_store_fixture
 
 from rebrew.errors import RebrewError
 from rebrew.metadata.bindings import (
@@ -417,6 +418,35 @@ class TestRegistration:
         assert data == []
         assert functions[0]["identity"]["kind"] == "LIBRARY"
         assert functions[0]["identity"]["file"] == "vendor.c"
+
+    @pytest.mark.parametrize(
+        ("anchor", "row"), [("LIBC.SO", "libc.so.6"), ("libc.so.6", "LIBC.SO")]
+    )
+    def test_an_anchor_finds_the_row_by_either_name_of_an_elf_library(
+        self, tmp_path: Path, anchor: str, row: str
+    ) -> None:
+        """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        source = tmp_path / "puts.c"
+        source.write_text(f"// ADDRESS: {anchor} 0x1000\nint puts(void) {{ return 0; }}\n")
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            f'format = 3\n["{row}.0x00001000"]\nkind = "LIBRARY"\nname = "puts"\nsize = 21\n',
+            encoding="utf-8",
+        )
+        before = (tmp_path / "rebrew-functions.toml").read_bytes()
+        (binding,) = read_source_bindings(source, metadata_dir=tmp_path)
+        assert (binding.module, binding.kind, binding.size) == (row, "LIBRARY", 21)
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            metadata_dir=tmp_path,
+            target_modules={"GAME"},
+            library_modules={anchor},
+            external_libs={},
+        )
+        functions, _data = plan_registration(cfg, [source])
+        assert functions[0]["module"] == row
+        assert functions[0]["identity"]["kind"] == "LIBRARY"
+        assert (tmp_path / "rebrew-functions.toml").read_bytes() == before
 
     def test_registration_never_imports_source_state(self, tmp_path: Path) -> None:
         source = tmp_path / "f.c"

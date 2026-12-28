@@ -23,7 +23,13 @@ lazy from rebrew.metadata.functions import (
 lazy from rebrew.metadata.locking import file_transaction
 lazy from rebrew.metadata.source_provenance import set_source_file
 lazy from rebrew.source.discovery import iter_sources_and_headers
-lazy from rebrew.utils import counted, preset_module_key, read_source_text, untrusted_ident
+lazy from rebrew.utils import (
+    counted,
+    older_library_module,
+    preset_module_key,
+    read_source_text,
+    untrusted_ident,
+)
 
 app = typer.Typer(
     help="Register address-only source bindings, or a support file purpose, in metadata.",
@@ -52,7 +58,8 @@ def plan_registration(
     def _mod_key(module: str) -> str:
         cached = mod_key_cache.get(module)
         if cached is None:
-            cached = preset_module_key(module)
+            # Both names of an ELF library are one module.
+            cached = preset_module_key(older_library_module(module) or module)
             mod_key_cache[module] = cached
         return cached
 

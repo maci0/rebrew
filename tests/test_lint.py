@@ -455,6 +455,21 @@ class TestWarnings:
         result = lint_file(f, cfg=cfg)
         assert any((c == "W006" for _, c, _ in result.warnings))
 
+    @pytest.mark.parametrize(
+        ("configured", "module"),
+        [("LIBC.SO", "libc.so.6"), ("libc.so.6", "LIBC.SO"), ("libstdc++.so.6", "LIBSTDC_.SO")],
+    )
+    def test_w006_reads_both_names_of_an_elf_library(
+        self, tmp_path: Path, configured: str, module: str
+    ) -> None:
+        """Versions up to 6.193.0 stored libc.so.6 as LIBC.SO; a project can have both."""
+        cfg = _make_cfg(library_modules={configured}, root=tmp_path)
+        source = f"/* ADDRESS: {module} 0x10008880 */\n\nint foo(void) {{ return 0; }}\n"
+        row = {"kind": "LIBRARY", "size": 31, "cflags": "-O2", "status": "EXACT"}
+        f = _write_c(tmp_path, "foo.c", SourceFixture(source, {f"{module}.0x10008880": row}))
+        shown = [message for _, code, message in lint_file(f, cfg=cfg).warnings if code == "W006"]
+        assert len(shown) == 1 and repr(module) in shown[0]
+
     def test_e017_contradictory_matching_stub(self, tmp_path: Path) -> None:
         content = SourceFixture(
             "/* ADDRESS: SERVER 0x10008880 */\n\n\n\nint foo(void) { return 0; }\n",

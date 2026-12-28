@@ -6,7 +6,7 @@ groups its commonly used helpers by purpose.
 - **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``csv_safe_cell``, ``strip_body``,
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
   ``is_safe_c_ident``, ``within_char_limit``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
-  ``ascii_slug``, ``preset_module_key``, ``library_module_keys``, ``toml_safe``,
+  ``ascii_slug``, ``preset_module_key``, ``library_module_keys``, ``names_library``, ``toml_safe``,
   ``parse_int_literal``, ``parse_c_integer_literal``, ``clamped_nonneg_int``,
   ``source_newline``,
   ``safe_shlex_split``, ``shell_quote``, ``untrusted_literal`` / ``untrusted_text`` /
@@ -79,7 +79,7 @@ lazy import time
 lazy import tomllib
 lazy import unicodedata
 lazy import weakref
-lazy from collections.abc import Callable, Generator, Iterable, Sequence
+lazy from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 lazy from string import Formatter as _StringFormatter
 
 lazy import httpx
@@ -4142,21 +4142,56 @@ def preset_module_key(name: str) -> str:
 
 
 _ELF_LIBRARY_RE = re.compile(r"\.so(\.|$)")
+_ELF_NAME_RE = re.compile(r"[^A-Za-z0-9_.@?$ +-]+")
 
 
+def library_module_token(name: str) -> str:
+    """The module name a stored row of the library *name* gets.
+
+    :func:`pe_name_token`, except that the name of an ELF library keeps its
+    ``+`` and ``-``: ``libstdc++.so.6``, ``ld-linux-x86-64.so.2``.
+    """
+    if not _ELF_LIBRARY_RE.search(name):
+        return pe_name_token(name)
+    return _ELF_NAME_RE.sub("_", unicodedata.normalize("NFC", name))[:_PE_NAME_MAX_CHARS]
+
+
+@functools.lru_cache(maxsize=256)
 def older_library_module(name: str) -> str:
     """The module name that rebrew up to 6.193.0 stored for the ELF library *name*.
 
-    It was the upper-case stem, ``LIBC.SO`` for ``libc.so.6``. Empty for a name
-    of any other kind.
+    It was the upper-case stem as a :func:`pe_name_token`: ``LIBC.SO`` for
+    ``libc.so.6``, ``LIBSTDC_.SO`` for ``libstdc++.so.6``. Empty for a name of
+    any other kind.
     """
-    return name.rpartition(".")[0].upper() if _ELF_LIBRARY_RE.search(name) else ""
+    return pe_name_token(name.rpartition(".")[0].upper()) if _ELF_LIBRARY_RE.search(name) else ""
 
 
+@functools.lru_cache(maxsize=256)
 def library_module_keys(name: str) -> frozenset[str]:
     """The :func:`preset_module_key` of every module name the rows of one library may have."""
     older = older_library_module(name)
     return frozenset(preset_module_key(module) for module in (name, older) if module)
+
+
+def names_library(module: str, libraries: Collection[str] | None) -> bool:
+    """Whether *module* is one of *libraries*.
+
+    An ELF library has two names, the current one and the one of
+    :func:`older_library_module`; either of them matches the other. Any other
+    name must be equal.
+    """
+    if not libraries or not module:
+        return False
+    if module in libraries:
+        return True
+    elf = bool(older_library_module(module))
+    keys = library_module_keys(module)
+    return any(
+        not keys.isdisjoint(library_module_keys(name))
+        for name in libraries
+        if elf or older_library_module(name)
+    )
 
 
 def strip_body(prototype: str) -> str:

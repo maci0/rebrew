@@ -15,6 +15,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from source_util import write_source
 from typer.testing import CliRunner
 
 from rebrew.config import load_config
@@ -61,6 +62,25 @@ class TestConfig:
             "D3DX8": "references/libs/d3dx8.lib",
             "MSVCRT": "",
         }
+
+    @pytest.mark.parametrize("module", ["LIBSTDC_.SO", "libstdc++.so.6"])
+    def test_an_elf_library_keeps_its_file_name(self, tmp_path: Path, module: str) -> None:
+        """Its rows are found by that name and by the one that 6.193.0 stored."""
+        from rebrew.naming import load_data
+
+        root = _project(tmp_path)
+        project = root / "rebrew-project.toml"
+        text = project.read_text(encoding="utf-8").replace("D3DX8 =", '"libstdc++.so.6" =')
+        project.write_text(text, encoding="utf-8")
+        write_source(
+            root / "src" / "library_libstdc.h",
+            "_new\n",
+            encoding="utf-8",
+            metadata_fields={f"{module}.0x2000": {"kind": "LIBRARY"}},
+        )
+        cfg = load_config(root=root)
+        assert set(cfg.external_libs) == {"KERNEL32", "libstdc++.so.6", "MSVCRT"}
+        assert set(load_data(cfg)[1]) == {0x2000}
 
     def test_missing_map_is_empty(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text(

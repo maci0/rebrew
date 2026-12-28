@@ -34,6 +34,7 @@ lazy from rebrew.utils import (
     error_text,
     file_bytes_equal,
     library_module_keys,
+    names_library,
     older_library_module,
     preset_module_key,
     read_source_text,
@@ -318,7 +319,7 @@ def check_E015_kind_consistency(
     # (status lives in rebrew-functions.toml per the metadata convention), so
     # both are allowed. Explicit LIBRARY bindings may use the target module
     # for vendored source.
-    if module in _library_modules(cfg) or kind == "LIBRARY":
+    if kind == "LIBRARY" or names_library(module, _library_modules(cfg)):
         expected_kind = "LIBRARY"
         allowed = {"LIBRARY"}
     elif status == "STUB":
@@ -404,7 +405,7 @@ def check_W006_source(
     result: LintResult, module: str, found_keys: dict[str, str], cfg: ProjectConfig | None = None
 ) -> None:
     """Warn when a library module entry lacks SOURCE reference metadata (W006)."""
-    if module in _library_modules(cfg) and "SOURCE" not in found_keys:
+    if "SOURCE" not in found_keys and names_library(module, _library_modules(cfg)):
         result.warning(
             result.binding_line,
             "W006",
