@@ -215,6 +215,31 @@ class TestLibraryCli:
         assert payload["total"] == 1
         assert payload["items"][0]["toolchain"] == "msvc-6.0"
 
+    def test_list_is_a_table(self, tmp_path: Path) -> None:
+        proj, lib, _ = library_tree(tmp_path)
+        (lib / LIBRARY_METADATA_FILE).write_text(
+            'library = "zlib"\ntoolchain = "msvc-6.0"\n', encoding="utf-8"
+        )
+        res = self._invoke("list", str(proj))
+        assert res.exit_code == 0, res.output
+        head, row, *_rest = [line.split("  ") for line in res.output.splitlines() if line.strip()]
+        assert [cell.strip() for cell in head if cell] == [
+            "Directory",
+            "Library",
+            "Toolchain",
+            "Flags",
+        ]
+        cells = [cell.strip() for cell in row if cell.strip()]
+        assert cells[1:] == ["zlib", "msvc-6.0", "project default"]
+        assert "inherit" not in res.output
+
+    def test_show_names_the_project_default(self, tmp_path: Path) -> None:
+        lib = tmp_path / "lib"
+        lib.mkdir()
+        self._invoke("set", str(lib), "--toolchain", "msvc-6.0")
+        shown = self._invoke("show", str(lib))
+        assert "  toolchain: msvc-6.0\n  flags:     project default\n" in shown.output
+
     def test_set_show_rm_roundtrip(self, tmp_path: Path) -> None:
         lib = tmp_path / "lib"
         lib.mkdir()

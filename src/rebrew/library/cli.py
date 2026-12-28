@@ -50,7 +50,13 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
 )
 lazy from rebrew.source.discovery import is_folded_suffix
-lazy from rebrew.utils import counted, try_parse_int
+lazy from rebrew.utils import (
+    TerminalTable,
+    counted,
+    rel_display_path,
+    try_parse_int,
+    untrusted_ident,
+)
 lazy from rebrew.workspace.config import walk_up_to_root
 
 _NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
@@ -462,13 +468,13 @@ def show_cmd(
     if json_output:
         json_print(data)
         return
-    console.print(f"[bold]{ovr.path}[/bold]")
+    console.print(f"[bold]{untrusted_ident(ovr.path)}[/bold]")
     if ovr.library:
-        console.print(f"  library:   {ovr.library}")
-    console.print(f"  toolchain: {ovr.toolchain or '(inherit project default)'}")
-    console.print(f"  cflags:    {ovr.cflags or '(inherit project default)'}")
+        console.print(f"  library:   {untrusted_ident(ovr.library)}")
+    console.print(f"  toolchain: {untrusted_ident(ovr.toolchain or 'project default')}")
+    console.print(f"  flags:     {untrusted_ident(ovr.cflags or 'project default')}")
     if ovr.presets:
-        console.print(f"  presets:   {', '.join(ovr.presets)}")
+        console.print(f"  presets:   {untrusted_ident(', '.join(ovr.presets))}")
 
 
 @app.command(
@@ -532,10 +538,20 @@ def list_cmd(
         )
         return
     print_truncated_if(truncated, len(page), len(found), offset, limit)
+    table = TerminalTable()
+    table.add_column("Directory", overflow="fold")
+    table.add_column("Library")
+    table.add_column("Toolchain", no_wrap=True)
+    table.add_column("Flags")
     for lib in page:
-        tc = lib["toolchain"] or "(inherit)"
-        cf = lib["cflags"] or "(inherit)"
-        console.print(f"{lib['file']}  toolchain={tc}  cflags={cf}")
+        directory = rel_display_path(Path(lib["file"]).parent, base)
+        table.add_row(
+            untrusted_ident(directory),
+            untrusted_ident(lib["library"] or "-"),
+            untrusted_ident(lib["toolchain"] or "project default"),
+            untrusted_ident(lib["cflags"] or "project default"),
+        )
+    console.print(table)
 
 
 def _library_payload(
@@ -638,7 +654,9 @@ def set_cmd(
         console.print(f"Wrote {path}")
         if payload["presets"]:
             console.print(
-                f"  preset {payload['presets'][0]}: toolchain={payload['toolchain']} cflags={payload['cflags']}"
+                f"  preset {untrusted_ident(payload['presets'][0])}: "
+                f"toolchain {untrusted_ident(payload['toolchain'] or 'project default')}, "
+                f"flags {untrusted_ident(payload['cflags'] or 'project default')}"
             )
 
 

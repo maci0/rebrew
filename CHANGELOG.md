@@ -6,6 +6,7 @@
 - **Fix:** `init` without its questions names the command that builds the compiler image when the image is missing.
 - **Fix:** `init` advises the same profile that `--guess-compiler` selects. For a Clang program on Linux it advised `mingw-16.2.0`, which builds no ELF file.
 - **Fix:** `make c-compile-cost` measures a growth over its budget again and blocks only when the second run shows it too. One disturbed set of rounds read +35% and +30% for two identical sources. The budget stays at 25%.
+- **Changed:** `library list` prints a table with the directory, the library, the toolchain and the flags, and `library show` and `library set` name the project default in words. They printed the path of the file and "toolchain=(inherit) cflags=(inherit)".
 
 ## [6.193.0] - 2026-12-28
 

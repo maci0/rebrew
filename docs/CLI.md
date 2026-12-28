@@ -6955,7 +6955,8 @@ rebrew-libraries.toml walking up toward the project root).
 
 `rebrew library list [OPTIONS] [ROOT]`
 
-List every rebrew-libraries.toml in the project.
+List every rebrew-libraries.toml in the project: its directory, library,
+toolchain and flags. "project default" is a field that the file leaves out.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
