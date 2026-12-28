@@ -290,7 +290,10 @@ class TestImportsCli:
         from rebrew.binary.imports import app
 
         result = CliRunner().invoke(app, ["list", str(pe_path)])
-        assert "  0x00408190  jmp [abort]\n  0x00408198  jmp [_lock]\n" in result.output
+        # An ELF file has its stubs in .plt, so the heading names no section.
+        assert (
+            "\n2 import stubs:\n  0x00408190  jmp [abort]\n  0x00408198  jmp [_lock]\n"
+        ) in result.output
 
     def test_terminal_output(self, pe_path: Path) -> None:
         from rebrew.binary.imports import app

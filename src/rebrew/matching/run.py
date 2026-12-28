@@ -1287,7 +1287,7 @@ def run_all(
         # Both batch modes sweep the same candidate set; only the label and
         # the driver below differ.
         stubs = find_all_matching(reversed_dir, **find_kw)
-        mode_label = "NEAR_MATCHING (flag sweep)" if flag_sweep else "NEAR_MATCHING (improve)"
+        mode_label = "NEAR_MATCHING (flag-sweep)" if flag_sweep else "NEAR_MATCHING (improve)"
     elif size_mismatch:
         stubs = find_size_mismatch(reversed_dir, **find_kw)
         mode_label = "SIZE_MISMATCH (GA)"
@@ -1315,7 +1315,7 @@ def run_all(
     from rebrew.utils import rel_display_path
 
     if not json_output:
-        status, _, method = mode_label.partition(" ")
+        status, _, method = mode_label.replace("flag-sweep", "flag sweep").partition(" ")
         table = TerminalTable(
             title=f"{counted(len(stubs), f'{status} function')} {method}".rstrip()
         )

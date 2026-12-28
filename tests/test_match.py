@@ -937,6 +937,20 @@ class TestRunAllBatch:
         if expected_count == 2:
             assert data["items"][1]["size"] == 200
 
+    def test_a_flag_sweep_is_two_words_in_the_title_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """``mode`` is a value of the JSON: its spelling stays when the title changes."""
+        import json
+
+        monkeypatch.setattr(
+            "rebrew.matching.run.find_all_matching", lambda *a, **k: [self._stub("a.c")]
+        )
+        self._run(self._cfg(tmp_path), dry_run=True, json_output=True, flag_sweep=True)
+        assert json.loads(capsys.readouterr().out)["mode"] == "NEAR_MATCHING (flag-sweep)"
+        self._run(self._cfg(tmp_path), dry_run=True, json_output=False, flag_sweep=True)
+        assert "1 NEAR_MATCHING function (flag sweep)" in capsys.readouterr().err
+
     @pytest.mark.parametrize(
         ("max_size", "expected"),
         [(None, ["a.c", "b.c", "c.c"]), ("20000", ["a.c", "b.c"]), ("100", ["a.c"])],

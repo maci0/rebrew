@@ -364,7 +364,7 @@ def inspect_imports(
                 f"  [dim]{'-':10s}  {'(library)':30s}  {untrusted_text(rec['dll'])}[/dim]"
             )
     if stubs:
-        console.print(f"\n[bold]{counted(len(stubs), 'import stub')}[/] in .text:")
+        console.print(f"\n[bold]{counted(len(stubs), 'import stub')}[/]:")
         for va, name in sorted(stubs.items()):
             console.print(f"  0x{va:08x}  jmp {untrusted_ident(f'[{name}]')}")
 
