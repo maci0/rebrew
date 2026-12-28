@@ -323,6 +323,61 @@ def check_W028_stale_annotation(
         )
 
 
+def _conditional_definition_lines(
+    source: str,
+    lines: list[str],
+    definitions: list[tuple[str, int]],
+    bindings: list[SourceBinding],
+    anchors: dict[tuple[str, int], int],
+    cfg: ProjectConfig | None,
+) -> dict[tuple[str, int], int]:
+    """Resolve repeated names using an exact anchor or the binding's target."""
+    candidates: dict[str, list[int]] = {}
+    for name, line in definitions:
+        candidates.setdefault(name, []).append(line)
+    repeated = {name for name, found in candidates.items() if len(found) > 1}
+    if not repeated:
+        return {}
+    affected = [binding for binding in bindings if binding.is_function and binding.name in repeated]
+    resolved: dict[tuple[str, int], int] = {}
+    pending = []
+    for binding in affected:
+        key = (preset_module_key(binding.module), binding.va)
+        explicit = anchors.get(key, 0)
+        resolved[key] = explicit if explicit in candidates[binding.name] else 0
+        if not resolved[key]:
+            pending.append(binding)
+    if not pending or cfg is None:
+        return resolved
+
+    from rebrew.config import load_config
+
+    targets = {preset_module_key(cfg.module): cfg}
+    if any(preset_module_key(binding.module) not in targets for binding in pending):
+        for target_name in cfg.all_targets:
+            if target_name != cfg.target_name:
+                target = load_config(cfg.root, target=target_name)
+                targets[preset_module_key(target.module)] = target
+    flags: dict[str, list[str]] = {}
+    for binding in bindings:
+        if binding.cflags:
+            flags.setdefault(preset_module_key(binding.module), []).append(binding.cflags)
+    compiled: dict[str, list[str]] = {}
+    for binding in pending:
+        module = preset_module_key(binding.module)
+        target = targets.get(module)
+        if target is None:
+            continue
+        if module not in compiled:
+            compiled[module] = _compiled_lines(
+                lines, source, compile_condition(target, flags.get(module, ()))
+            )
+        active = [line for line in candidates[binding.name] if compiled[module][line - 1]]
+        if len(active) == 1:
+            resolved[module, binding.va] = active[0]
+    return resolved
+
+
 def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[str]) -> None:
     """Warn when a module's FUNCTION/STUB definitions do not ascend by VA (W030).
 
@@ -1559,6 +1614,7 @@ def lint_file(
                 relative_path=relative,
             )
         definition_lines: dict[str, int] = {}
+        conditional_lines: dict[tuple[str, int], int] = {}
         needs_def_lines = False
         seen_fn_mods: set[str] = set()
         for a in bindings:
@@ -1671,22 +1727,38 @@ def lint_file(
                             resolved_defs[fname] = line_idx + 1
                     if len(resolved_defs) == len(fn_names):
                         fast_defs = resolved_defs
-                definition_lines = (
-                    fast_defs if fast_defs is not None else dict(find_c_function_definitions(text))
+                if fast_defs is not None:
+                    definition_lines = fast_defs
+                else:
+                    definitions = find_c_function_definitions(text)
+                    definition_lines = dict(definitions)
+                    if "#if" in text and len(definition_lines) < len(definitions):
+                        anchors = {
+                            (preset_module_key(anchor.module), anchor.va): anchor.definition_line
+                            for anchor in parse_address_anchors(text, syntax=syntax)
+                        }
+                        conditional_lines = _conditional_definition_lines(
+                            text, lines, definitions, bindings, anchors, cfg
+                        )
+        all_headers = []
+        for binding in bindings:
+            definition_line = definition_lines.get(binding.name, 0)
+            if conditional_lines:
+                definition_line = conditional_lines.get(
+                    (preset_module_key(binding.module), binding.va), definition_line
                 )
-        all_headers = [
-            (
-                {
-                    "KIND": a.kind,
-                    "MODULE": a.module,
-                    "VA": f"0x{a.va:08x}",
-                    "_LINE": str(a.line or definition_lines.get(a.name, 1)),
-                    "_DEFINITION_LINE": str(definition_lines.get(a.name, 0)),
-                },
-                {"has_new": True},
+            all_headers.append(
+                (
+                    {
+                        "KIND": binding.kind,
+                        "MODULE": binding.module,
+                        "VA": f"0x{binding.va:08x}",
+                        "_LINE": str(binding.line or definition_line or 1),
+                        "_DEFINITION_LINE": str(definition_line),
+                    },
+                    {"has_new": True},
+                )
             )
-            for a in bindings
-        ]
         if len(all_headers) > 1:
             all_headers.sort(key=lambda header: int(header[0]["_LINE"]))
     except ValueError as exc:
