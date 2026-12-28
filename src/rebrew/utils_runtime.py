@@ -344,9 +344,15 @@ def _labeled(
 ) -> RenderResult:
     """``label  value``, the value wrapped inside its own column.
 
-    Without a label the value stands at the indent.
+    Without a label the value stands at the indent. It goes below its label when its longest
+    word fits only there.
     """
     lead = indent + (label_width + len(_GAP) if label is not None else 0)
+    longest = console.measure(value, options=options.update(width=10_000)).minimum
+    if label is not None and options.max_width - lead < longest <= options.max_width - indent - 2:
+        yield from _labeled(console, options, None, 0, label, indent=indent)
+        yield from _labeled(console, options, None, 0, value, indent=indent + 2)
+        return
     body = options.update(
         width=max(1, options.max_width - lead), justify="left", no_wrap=False, overflow="fold"
     ).update(height=None)

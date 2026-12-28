@@ -130,6 +130,28 @@ class TestTerminalTable:
         table.add_row(".eh_frame", "0x00401000", "29,572 B", "29,696 B", "0x60000060")
         assert _render(table, 40).splitlines()[-1] == "Characteristics  0x60000060"
 
+    def test_a_value_with_a_long_word_stands_below_its_label(self) -> None:
+        table = TerminalTable()
+        for head in ("VA", "Source", "Characteristics"):
+            table.add_column(head)
+        names = "IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ"
+        table.add_row("0x00401000", "src/game/actor_move.c", names)
+        table.add_row("0x00402000", "main.c", "0123456789abcdef" * 2)
+        assert _render(table, 32).splitlines()[1:] == [
+            "0x00401000",
+            "  Source",
+            "    src/game/actor_move.c",
+            "  Characteristics",
+            "    IMAGE_SCN_MEM_DISCARDABLE,",
+            "    IMAGE_SCN_MEM_READ",
+            "0x00402000",
+            "  Source           main.c",
+            # No line holds this word, so it stays beside its label.
+            "  Characteristics  0123456789abc",
+            "                   def0123456789",
+            "                   abcdef",
+        ]
+
     def test_empty_table_keeps_headers_and_footer(self) -> None:
         table = TerminalTable(show_footer=True)
         table.add_column("Symbol", width=80, footer="Total")

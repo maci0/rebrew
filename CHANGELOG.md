@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** At 40 columns a value whose longest word does not fit beside its label stands below the label. `binary pe` cut the names of the section flags ("IMAGE_SCN_CNT_INITIAL", "IZED_DATA") and began a line with a comma.
+
 ## [6.192.0] - 2026-12-28
 
 - **Changed:** A compiler version reads "GCC 13-win32", without the "(GNU)" of GCC's own ident string. The evidence names the compiler once too: "MinGW (GCC 13-win32)". A distribution's package stays: "GCC (Ubuntu 13.3.0) 13.3.0".
