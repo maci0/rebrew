@@ -274,13 +274,23 @@ def analyze_frame(
     }
 
 
-def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str, Any]:
+def frame_base(frame: dict[str, Any], *, posix_style: bool = False) -> str:
+    """The register a frame is addressed from, with the MSVC flag that omits the frame pointer."""
+    if frame["frame_pointer"]:
+        return "ebp frame"
+    return "esp-based" if posix_style else "esp-based (/Oy)"
+
+
+def compare_frames(
+    target: dict[str, Any], compiled: dict[str, Any], *, posix_style: bool = False
+) -> dict[str, Any]:
     """Compare two :func:`analyze_frame` results into a verdict + hints.
 
     Frame size / pointer / ret-popping are always compared; the ``[ebp±N]``
     slot layout only when BOTH sides use a frame pointer (an esp-based side
     has no comparable displacement set). Hints suggest CFLAGS experiments;
-    they do not establish the cause of a difference.
+    they do not establish the cause of a difference. *posix_style* leaves out
+    the MSVC flags, which the compiler of the project does not have.
     """
     diffs: list[str] = []
     hints: list[str] = []
@@ -291,13 +301,16 @@ def compare_frames(target: dict[str, Any], compiled: dict[str, Any]) -> dict[str
             f"0x{compiled['frame_size']:x}"
         )
         hints.append(
-            "local layout differs: /O1 vs /O2, a missing/extra local, or a /Gs stack probe"
+            "local layout differs: another optimization level, or a missing/extra local"
+            if posix_style
+            else "local layout differs: /O1 vs /O2, a missing/extra local, or a /Gs stack probe"
         )
     if target["frame_pointer"] != compiled["frame_pointer"]:
-        t_side = "ebp frame" if target["frame_pointer"] else "esp-based (/Oy)"
-        c_side = "ebp frame" if compiled["frame_pointer"] else "esp-based (/Oy)"
+        t_side = frame_base(target, posix_style=posix_style)
+        c_side = frame_base(compiled, posix_style=posix_style)
         diffs.append(f"frame pointer: target {t_side} vs compiled {c_side}")
-        hints.append("frame-pointer omission mismatch; /Oy on one side only")
+        flag = "" if posix_style else "; /Oy on one side only"
+        hints.append(f"frame-pointer omission mismatch{flag}")
     if target["ret_popping"] != compiled["ret_popping"]:
         diffs.append(
             f"ret-popping: target {target['ret_popping']} vs compiled {compiled['ret_popping']}"

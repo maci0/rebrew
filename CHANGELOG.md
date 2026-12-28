@@ -28,6 +28,7 @@
 - **Breaking:** removed the unused module-level re-exported import `rebrew.data.runner.counted` (import it from `rebrew.utils`).
 - **Fix:** `intake --toolchain` names the compiler of the binary. It printed "not identified" for a file that `toolchain detect` knows.
 - **Changed:** The table of `rebrew diff` has the gray head and the rule of every other table on a terminal.
+- **Fix:** `diagnose stack` names `/Oy`, `/O1` and `/Gs` only for an MSVC profile. It read "esp-based (/Oy)" for a GCC program.
 - **Fix:** ARM Thumb branch comparisons mask 16-bit relocation fields while keeping the following instruction visible in probe scores.
 
 ## [6.192.0] - 2026-12-28

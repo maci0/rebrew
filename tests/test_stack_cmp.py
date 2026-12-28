@@ -1,5 +1,6 @@
 """Stack-frame analysis and the stack comparison command."""
 
+import re
 from types import SimpleNamespace
 lazy from pathlib import Path
 
@@ -198,6 +199,16 @@ class TestCompareFrames:
         assert any("frame size" in d for d in r["diffs"])
         assert any("frame pointer" in d for d in r["diffs"])
         assert r["hints"]  # flag-focused hints accompany the diffs
+
+    def test_only_an_msvc_profile_reads_msvc_flags(self) -> None:
+        frames = analyze_frame(EBP_FRAME_0X28, 0x1000, 4), analyze_frame(ESP_FRAME_0X20, 0x1000, 4)
+        msvc = compare_frames(*frames)
+        gcc = compare_frames(*frames, posix_style=True)
+        assert "esp-based (/Oy)" in " ".join(msvc["diffs"])
+        assert "/Oy on one side only" in " ".join(msvc["hints"])
+        assert "vs compiled esp-based" in " ".join(gcc["diffs"])
+        assert not re.search(r"/(Oy|O1|Gs)", " ".join(gcc["diffs"] + gcc["hints"]))
+        assert len(gcc["hints"]) == len(msvc["hints"])
 
     def test_slot_diff_with_fp(self) -> None:
         a = analyze_frame(EBP_FRAME_0X28, 0x1000, 4)  # [ebp-4]

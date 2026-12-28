@@ -1576,8 +1576,8 @@ def main(
     skipped_unknown_architecture = 0 if include_unknown_architecture else len(unstated)
     if skipped_unknown_architecture:
         console.print(
-            f"Left out {counted(skipped_unknown_architecture, 'signature file')} whose architecture "
-            "the index does not state; --with-unknown-arch loads them"
+            f"[dim]Left out {counted(skipped_unknown_architecture, 'signature file')} whose "
+            "architecture the index does not state; --with-unknown-arch loads them[/dim]"
         )
     if not sigs and not (include_unknown_architecture and unstated):
         if not json_output and not select_signature_files(sig_roots, arch, quiet=True):
