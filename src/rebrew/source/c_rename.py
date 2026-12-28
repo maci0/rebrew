@@ -1046,6 +1046,58 @@ def _self_wrapping_macro_names(
     return names
 
 
+def _temporary_header_alias_names(
+    src: ParsedSource, name: str, hits: list[tuple[int, int, str]]
+) -> set[tuple[int, int, str]]:
+    """Keep a temporary include alias paired with its undef and function definition."""
+    root = src.tree.root_node
+    aliases: set[tuple[int, int, str]] = set()
+    undefinitions = []
+    last_definition = -1
+    for start, end, role in hits:
+        node = root.descendant_for_byte_range(start, end)
+        if role == ROLE_IDENT:
+            for ancestor in _ancestors(node):
+                if ancestor.type == "function_definition":
+                    declarator = ancestor.child_by_field_name("declarator")
+                    if declarator is not None and _declarator_name_span(declarator, src, name) == (
+                        start,
+                        end,
+                    ):
+                        last_definition = max(last_definition, start)
+                    break
+        if role == ROLE_MACRO and node.type == "preproc_arg":
+            directive = node.parent
+            if directive is not None and directive.type == "preproc_call":
+                keyword = directive.child_by_field_name("directive")
+                if keyword is not None and src.node_text(keyword) == "#undef":
+                    undefinitions.append(directive)
+    previous_undefinition = -1
+    for directive in sorted(undefinitions, key=lambda item: item.start_byte):
+        if directive.end_byte >= last_definition:
+            break
+        included = False
+        preceding = directive.prev_named_sibling
+        while preceding is not None and preceding.start_byte > previous_undefinition:
+            if preceding.type == "preproc_include":
+                included = True
+            if preceding.type in {"preproc_def", "preproc_function_def"}:
+                macro = preceding.child_by_field_name("name")
+                if macro is not None and src.node_text(macro) == name:
+                    value = preceding.child_by_field_name("value")
+                    if (
+                        included
+                        and preceding.type == "preproc_def"
+                        and value is not None
+                        and src.node_text(value).strip().isidentifier()
+                    ):
+                        aliases.add((macro.start_byte, macro.end_byte, ROLE_MACRO))
+                    break
+            preceding = preceding.prev_named_sibling
+        previous_undefinition = directive.start_byte
+    return aliases
+
+
 def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
     """Uses and declarations of the external function *name*.
 
@@ -1066,6 +1118,7 @@ def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurre
         hits.extend(_recover_conditional_references(src, name, name_bytes, matches, hits))
     if len(hits) < len(matches):
         hits.extend(_self_wrapping_macro_names(src, name_bytes, hits))
+        hits.extend(_temporary_header_alias_names(src, name, hits))
     if not hits:
         return []
     hits.sort()

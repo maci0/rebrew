@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cli_json import cli_payload
@@ -13,6 +13,7 @@ from tree_snapshot import snapshot, top_level_snapshot
 from rebrew.source import rename_ops
 from rebrew.source.rename_ops import rename_function_everywhere
 from rebrew.utils import redact_log_personal_data
+lazy from rebrew.config import ProjectConfig
 
 
 def _cfg(tmp_path: Path) -> SimpleNamespace:
@@ -292,6 +293,35 @@ class TestRenameFunctionEverywhere:
             "int call(int value) { return renamed(value); }\n"
             "#undef renamed\n"
         )
+
+    def test_temporary_header_alias_moves_with_function_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        header = _src(tmp_path, "target.h", "extern int target(int);\n")
+        definition = _src(
+            tmp_path,
+            "target.c",
+            "#define target target_in_header\n"
+            '#include "target.h"\n'
+            "#undef target\n"
+            "int target(void *pointer) { return pointer != 0; }\n",
+        )
+        _patch_sources(monkeypatch, [definition, header])
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)),
+            definition,
+            "target",
+            "_target",
+            "renamed",
+            rename_file=False,
+        )
+        assert definition.read_text() == (
+            "#define renamed target_in_header\n"
+            '#include "target.h"\n'
+            "#undef renamed\n"
+            "int renamed(void *pointer) { return pointer != 0; }\n"
+        )
+        assert header.read_text() == "extern int renamed(int);\n"
 
     def test_decorated_symbol_renames_when_the_name_is_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
