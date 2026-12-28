@@ -625,3 +625,29 @@ def test_an_extent_finding_is_in_words(item: dict[str, Any], words: str) -> None
     from rebrew.binary.inventory_repair import _extent_finding
 
     assert _extent_finding(item) == words
+
+
+def test_the_cost_of_a_seed_has_units_and_separators() -> None:
+    from rebrew.matching.llm_seed import SeedUsage
+
+    usage = SeedUsage(
+        model="m-2026-01-01",
+        prompt_version="v1",
+        prompt_tokens=1200,
+        completion_tokens=34,
+        total_tokens=1234,
+        duration_s=1.25,
+        seeds=1,
+    )
+    assert usage.describe() == (
+        "m-2026-01-01, prompt v1, 1,234 tokens (prompt 1,200, completion 34), 1.2 s, 1 seed kept"
+    )
+
+
+def test_a_cluster_names_four_addresses() -> None:
+    from rebrew.source.merge_sweep import _va_list
+
+    assert _va_list([0x401000]) == "0x00401000"
+    assert _va_list([0x401000 + 16 * i for i in range(6)]) == (
+        "0x00401000, 0x00401010, 0x00401020, 0x00401030 and 2 more"
+    )

@@ -1566,8 +1566,8 @@ class BinaryMatchingGA:
                         immigrants = self._reseed(next_pop)
                         if self.verbose:
                             console.print(
-                                f"  restart #{self.restarts}: "
-                                f"{counted(immigrants, 'fresh immigrant')} after {restart_after}+ flat generations"
+                                f"  Restart {self.restarts}: {counted(immigrants, 'new candidate')} "
+                                f"from the seed after {counted(self.stagnant_gens, 'generation')} without progress"
                             )
 
                     mutation_prob = self._effective_mutation_prob()

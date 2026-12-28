@@ -8,6 +8,8 @@
 - **Fix:** `make c-compile-cost` measures a growth over its budget again and blocks only when the second run shows it too. One disturbed set of rounds read +35% and +30% for two identical sources. The budget stays at 25%.
 - **Changed:** `library list` prints a table with the directory, the library, the toolchain and the flags, and `library show` and `library set` name the project default in words. They printed the path of the file and "toolchain=(inherit) cflags=(inherit)".
 - **Changed:** `binary preview-extents` prints a table with the size in the inventory, the size of the stored match and what differs, and names the command that changes a row. It printed the state of its JSON ("review-trailing-code  size=64").
+- **Changed:** `match partitions` and `match climb` name addresses and scores in words. `partitions` printed Python lists ("['0x10001000'] + ['0x10002000']"), and `climb --dry-run` begins with "Dry run:".
+- **Changed:** The cost line of an LLM seed reads "33 tokens (prompt 11, completion 22), 1.2 s", with thousands separators. `match run` reports a restart as "Restart 1: 2 new candidates from the seed after 3 generations without progress".
 
 ## [6.193.0] - 2026-12-28
 

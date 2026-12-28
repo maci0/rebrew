@@ -1201,7 +1201,7 @@ def _render_rich(report: dict[str, Any]) -> None:
         console.print(f"Left as they were: {', '.join(parts)}.")
     if reason_counts := report.get("reason_counts", {}) or {}:
         reasons = ", ".join(
-            f"{untrusted_ident(str(reason)).replace('_', ' ')} {count:,}"
+            f"{count:,} {untrusted_ident(str(reason)).replace('_', ' ')}"
             for reason, count in sorted(reason_counts.items())
         )
         console.print(f"[dim]Reasons: {reasons}[/dim]")
@@ -1246,8 +1246,8 @@ def _render_rich(report: dict[str, Any]) -> None:
     console.print(
         field_list(
             (
-                ("Original SHA-256", sha_orig[:16]),
-                ("Rebuilt SHA-256", sha_reasm[:16]),
+                ("Original SHA-256", f"{sha_orig[:16]}…"),
+                ("Rebuilt SHA-256", f"{sha_reasm[:16]}…"),
                 ("Written to", untrusted_ident(out_path) if out_path else None),
             )
         )

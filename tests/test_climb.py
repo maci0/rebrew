@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import os
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -848,6 +849,13 @@ def test_preview_preserves_original_header_directory(tmp_path, monkeypatch, obje
         assert "baseline_matched" not in payload
         assert "matched bytes" not in result.stderr
     assert seen and all(not path.exists() for path in seen)
+
+    shown = CliRunner().invoke(
+        rebrew.matching.climb.app, ["--dry-run", "--objective", objective, str(source)]
+    )
+    words = r"\d+ matched bytes?" if objective == "positional" else r"aligned score [\d,]+"
+    assert re.search(rf"^Baseline: {words}$", shown.stderr, re.MULTILINE), shown.stderr
+    assert re.search(rf"^Dry run: \S+: {words}, no move", shown.stderr, re.MULTILINE)
     assert source.read_text() == original
 
 

@@ -2788,9 +2788,8 @@ def _run_all_batch(
     if not json_output:
         scope = "GA_CEILING " if ceiling_only else ""
         console.print(
-            f"\n[bold]Proving {counted(len(candidates), f'{scope}NEAR_MATCHING or SIZE_MISMATCH function')}[/bold]"
-            + (" (dry run)" if dry_run else "")
-            + "\n"
+            f"\n[bold]{'Dry run: proving' if dry_run else 'Proving'} "
+            f"{counted(len(candidates), f'{scope}NEAR_MATCHING or SIZE_MISMATCH function')}[/bold]\n"
         )
 
     proven_count = 0

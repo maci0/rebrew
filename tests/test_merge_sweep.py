@@ -404,7 +404,7 @@ class TestDryRunCli:
         result = runner.invoke(app, ["--dry-run"])
         assert result.exit_code == 0, result.output
         assert "merge candidate" in result.output
-        assert "0x10001000" in result.output
+        assert "  merge 0x10001000 with 0x10002000 (" in result.output
 
     def test_dry_run_json_payload(self, tmp_path: Path, monkeypatch: Any) -> None:
         cfg = _make_cfg(tmp_path)
@@ -451,6 +451,7 @@ class TestAuditCli:
 
         result = runner.invoke(app, ["--passes", "1", "--audit", str(audit_path)])
         assert result.exit_code == 0, result.output
+        assert "  merge 0x10001000 with 0x10002000: 10 → 14 B\n" in result.output
         log = json.loads(audit_path.read_text(encoding="utf-8"))
         assert len(log) == 1
         assert log[0]["kind"] == "merge"

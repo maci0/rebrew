@@ -1144,7 +1144,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         assert isinstance(avg_score, float)
         assert isinstance(best, float)
         console.print(
-            f"  Score (0 = exact): avg {floor_places(avg_score, 2):,.2f}, "
+            f"  Score (0 = exact): average {floor_places(avg_score, 2):,.2f}, "
             f"best {floor_places(best, 2):,.2f}"
         )
     for rec in records:

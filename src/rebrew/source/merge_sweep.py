@@ -48,7 +48,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_many, extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
-lazy from rebrew.utils import atomic_write_text, counted, resolved_path, try_parse_int
+lazy from rebrew.utils import atomic_write_text, byte_size, counted, resolved_path, try_parse_int
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -830,6 +830,12 @@ def _hex_vas(vas: list[int]) -> list[str]:
     return [f"0x{va:08X}" for va in vas]
 
 
+def _va_list(vas: list[int]) -> str:
+    """The addresses of one cluster for a terminal: the first four and how many follow."""
+    shown = ", ".join(f"0x{va:08x}" for va in vas[:4])
+    return shown + (f" and {len(vas) - 4:,} more" if len(vas) > 4 else "")
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -924,10 +930,10 @@ def main(
         )
         for left, right, reason in candidates:
             console.print(
-                f"  merge {_hex_vas(initial[left])} + {_hex_vas(initial[right])} ({reason})"
+                f"  merge {_va_list(initial[left])} with {_va_list(initial[right])} ({reason})"
             )
         for cluster, at in splits:
-            console.print(f"  split {_hex_vas(initial[cluster])} at 0x{initial[cluster][at]:08x}")
+            console.print(f"  split {_va_list(initial[cluster])} at 0x{initial[cluster][at]:08x}")
         return
 
     default_cap = 2 * max(len(initial), 1)
@@ -937,10 +943,10 @@ def main(
 
     def on_accept(move: dict[str, Any]) -> None:
         audit_moves.append(move)
-        left = move.get("left", move.get("cluster", []))
+        joined = f" with {_va_list(move['right'])}" if "right" in move else ""
         console.print(
-            f"  {move['phase']} {move['kind']}: {_hex_vas(left)} "
-            f"{move['before']} -> {move['after']} bytes"
+            f"  {move['kind']} {_va_list(move.get('left', move.get('cluster', [])))}{joined}: "
+            f"{move['before']:,} → {byte_size(move['after'])}"
         )
 
     final, best, moves, compiles, budget_exhausted = search_partitions(

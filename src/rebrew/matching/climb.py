@@ -649,17 +649,24 @@ def main(
             return -1.0
         return matched
 
-    metric = "matched bytes" if objective == "positional" else "aligned score"
-
     def _shown(value: float) -> float:
         # Floor at display precision: ``:.0f`` nearest reads 1599.6 weighted
         # units as 1600, a round total the raw score never reached.
         return floor_places(value, 0) if math.isfinite(value) else value
 
+    def _measured(value: float, before: float | None = None) -> str:
+        """A score in the words of the objective, after an arrow when it changed."""
+        shown = f"{_shown(value):,.0f}"
+        if before is not None:
+            shown = f"{_shown(before):,.0f} → [bold]{shown}[/bold]"
+        if objective != "positional":
+            return f"aligned score {shown}"
+        return f"{shown} matched byte{'' if _shown(value) == 1 else 's'}"
+
     def report(move: dict[str, int | float]) -> None:
         # stderr, so --json output on stdout stays parseable
         console.print(
-            f"  pass {move['pass']} statement {move['index']}: {_shown(move['after']):.0f} {metric}"
+            f"  Pass {move['pass']}, statement {move['index']}: {_measured(move['after'])}"
         )
 
     # Installed inside the try below so a source_backup failure before any
@@ -694,7 +701,7 @@ def main(
             if baseline < 0:
                 error_exit("the function does not compile; fix it first", json_mode=json_output)
             size_budget = abs(baseline_obj - len(target_bytes))
-            console.print(f"Baseline: {_shown(baseline):.0f} {metric}")
+            console.print(f"Baseline: {_measured(baseline)}")
             lines, best, moves = _climb(
                 lines, chunks, score_fn, passes, sym, on_move=report, baseline_score=baseline
             )
@@ -711,8 +718,8 @@ def main(
             except OSError as exc:
                 console.print(
                     f"[red bold]error:[/red bold] could not restore {untrusted_ident(path)} to its "
-                    f"pre-climb text: {exc}. The pre-run copy logged above is the "
-                    f"recovery path; this file holds the last candidate scored."
+                    f"text before the run: {exc}. It holds the last candidate scored; "
+                    "restore the copy named above."
                 )
         raise
     finally:
@@ -737,11 +744,12 @@ def main(
         json_print(payload)
         return
     if moves:
-        change = f"{_shown(baseline):.0f} -> [bold]{_shown(best):.0f}[/bold] {metric}"
-        change += f" after {counted(len(moves), 'move')}"
+        change = f"{_measured(best, before=baseline)} after {counted(len(moves), 'move')}"
     else:
-        change = f"{_shown(baseline):.0f} {metric}, no move improves it"
-    console.print(f"{untrusted_ident(sym)}: {change}{' (dry run)' if dry_run else ''}")
+        change = f"{_measured(baseline)}, no move improves it"
+    preview = "Dry run: " if dry_run else ""
+    unwritten = ", nothing was written" if dry_run and moves else ""
+    console.print(f"{preview}{untrusted_ident(sym)}: {change}{unwritten}")
 
 
 def main_entry() -> None:

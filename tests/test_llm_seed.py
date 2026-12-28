@@ -2268,8 +2268,8 @@ class TestSeedUsage:
             text = usage.describe()
             assert "infs" not in text
             assert "nans" not in text
-            assert "-5.0s" not in text
-            assert "0.0s" in text
+            assert "-5.0 s" not in text
+            assert "0.0 s" in text
 
     def test_describe_names_model_prompt_version_and_cost(self) -> None:
         usage = SeedUsage(
@@ -2284,7 +2284,7 @@ class TestSeedUsage:
         assert "gpt-4o-mini-2024-07-18" in text
         assert _PROMPT_VERSION in text
         assert "33 tokens" in text
-        assert "1.2s" in text
+        assert "1.2 s" in text
 
     def test_describe_reports_what_the_spend_bought(self) -> None:
         """Cost alone cannot say whether seeding earned its keep."""

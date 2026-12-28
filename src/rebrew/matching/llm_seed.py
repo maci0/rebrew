@@ -358,7 +358,7 @@ class SeedUsage:
             tokens = "token usage unreported"
         else:
             tokens = (
-                f"{self.total_tokens} tokens (prompt {_count_or_unreported(self.prompt_tokens)}, "
+                f"{counted(self.total_tokens, 'token')} (prompt {_count_or_unreported(self.prompt_tokens)}, "
                 f"completion {_count_or_unreported(self.completion_tokens)})"
             )
             # Merged records sum each reported field independently, so a
@@ -370,26 +370,26 @@ class SeedUsage:
                 and self.completion_tokens is not None
                 and self.total_tokens != self.prompt_tokens + self.completion_tokens
             ):
-                tokens = f"{tokens} (split sums to {self.prompt_tokens + self.completion_tokens})"
+                tokens = f"{tokens} (split sums to {self.prompt_tokens + self.completion_tokens:,})"
             if self.unreported:
                 # A sum that silently omits a billed request understates spend.
                 tokens = f"{tokens} +{counted(self.unreported, 'request')} unreported"
         yield_summary = f", {counted(self.seeds, 'seed')} kept"
         if self.rejected:
-            yield_summary += f", {self.rejected} rejected by the C gate"
+            yield_summary += f", {self.rejected:,} rejected by the C gate"
         # ``_clean_duration`` guards every producer, but a hand-built record
         # (test double, checkpoint) can still carry inf/NaN/negative here:
-        # ``:.1f`` would print ``infs``/``-5.0s`` verbatim into the spend
+        # ``:.1f`` would print ``inf s``/``-5.0 s`` verbatim into the spend
         # summary. Read it through the same cleaner as the producers.
         duration = _clean_duration(self.duration_s)
         if self.requests == 1:
             return (
                 f"{self.model}, prompt {self.prompt_version}, {tokens}, "
-                f"{duration:.1f}s{yield_summary}"
+                f"{duration:.1f} s{yield_summary}"
             )
         return (
-            f"{self.requests} requests, {self.model}, prompt {self.prompt_version}, "
-            f"{tokens}, {duration:.1f}s{yield_summary}"
+            f"{self.requests:,} requests, {self.model}, prompt {self.prompt_version}, "
+            f"{tokens}, {duration:.1f} s{yield_summary}"
         )
 
 
@@ -433,7 +433,7 @@ def _sum_known(left: int | None, right: int | None) -> int | None:
 
 
 def _count_or_unreported(value: int | None) -> str:
-    return str(value) if value is not None else "not reported"
+    return f"{value:,}" if value is not None else "not reported"
 
 
 def _clean_duration(value: float) -> float:
@@ -1442,9 +1442,9 @@ def _load_response_json(
         cl_raw = adapter.headers.get("content-length", "")
         if declared_length_over_limit(cl_raw, _MAX_HTTP_BODY_BYTES):
             raise ValueError(
-                f"LLM response Content-Length {cl_raw} exceeds {_MAX_HTTP_BODY_BYTES} bytes"
+                f"LLM response Content-Length {cl_raw} exceeds {_MAX_HTTP_BODY_BYTES:,} bytes"
             )
-        raise ValueError(f"LLM response body exceeds {_MAX_HTTP_BODY_BYTES} bytes")
+        raise ValueError(f"LLM response body exceeds {_MAX_HTTP_BODY_BYTES:,} bytes")
     if not content:
         return {}
     return json.loads(content)

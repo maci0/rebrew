@@ -175,11 +175,11 @@ def main(
         try:
             if backup is not None:
                 dest = backup_ga_runs(root, backup)
-                message = f"backed up GA run log to {dest}"
+                message = f"Backed up the GA run log to {dest}"
             else:
                 assert restore is not None
                 dest = restore_ga_runs(restore, root)
-                message = f"restored GA run log to {dest}"
+                message = f"Restored the GA run log to {dest}"
         except (OSError, ValueError) as exc:
             _error_exit(str(exc), json_mode=json_output)
         if json_output:
@@ -249,7 +249,7 @@ def main(
         for r in paged:
             table.add_row(
                 untrusted_text(r.get("target", "")),
-                str(r.get("va", "")),
+                str(r.get("va") or "-"),
                 untrusted_text(r.get("symbol", "")),
                 "yes" if r.get("matched") else "no",
                 f"{floor_places(r['score'], 2):,.2f}" if r.get("score") is not None else "-",
