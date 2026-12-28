@@ -1221,7 +1221,7 @@ def _filter_recently_run(
     kept = [s for s in stubs if s.va not in recent_vas]
     skipped = len(stubs) - len(kept)
     if skipped and not json_output:
-        console.print(f"[dim]Skipping {counted(skipped, 'stub')} run in the last {hours}h[/dim]")
+        console.print(f"[dim]Skipping {counted(skipped, 'stub')} run in the last {hours} h[/dim]")
     return kept
 
 

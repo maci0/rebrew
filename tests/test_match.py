@@ -1423,6 +1423,22 @@ class TestRunAllBatch:
         kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, True)
         assert [s.symbol for s in kept] == ["a.c", "b.c"]
 
+    def test_the_skipped_stubs_are_counted_with_the_window(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from rebrew.matching.run import _filter_recently_run
+
+        runs = tmp_path / ".rebrew" / "ga_runs.jsonl"
+        runs.parent.mkdir(parents=True)
+        stamp = datetime.now(UTC).isoformat()
+        runs.write_text(f'{{"target":"T","va":"0x10001000","ts":"{stamp}"}}\n', encoding="utf-8")
+        stubs = [self._stub("a.c"), self._stub("b.c", "0x10001010")]
+        kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, False)
+        assert [s.symbol for s in kept] == ["b.c"]
+        assert "Skipping 1 stub run in the last 24 h" in capsys.readouterr().err
+
     def test_single_ga_elapsed_is_measured_under_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
