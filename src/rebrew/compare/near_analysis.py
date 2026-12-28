@@ -414,7 +414,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         # guild-rebrew docs/msvc6-c-shapes.md section 108 (sibling repo, not
         # in this tree's docs/).
         suggestion = (
-            "Most of the delta sits at relocation sites, but "
+            "The largest part of the delta sits at relocation sites, but "
             f"{counted(non_match - counts['reloc'], 'real byte')} "
             f"{agree(non_match - counts['reloc'], 'differs', 'differ')} too, so the match is "
             "NEAR_MATCHING. Inspect the structural spans: a wrong call target or global address "

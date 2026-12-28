@@ -64,7 +64,7 @@ _ADDRESS_MODULE_RE = re.compile(r"ADDRESS:\s+(\S+)\s+0[xX][0-9a-fA-F]+")
 # grey, HTML foreignObject labels). ``htmlLabels: false`` is what puts the
 # token font on the node labels at all.
 _MERMAID_INIT = (
-    "%%{"
+    "%%{init: "
     + json.dumps(
         {
             "theme": "base",

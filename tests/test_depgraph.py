@@ -449,8 +449,9 @@ class TestRenderers:
 
         nodes, edges = self._sample()
         first = render_mermaid(nodes, edges).splitlines()[0]
-        assert first.startswith("%%{") and first.endswith("}%%")
-        init = json.loads(first[3:-3])
+        # Mermaid 11 and 13 refuse the whole file when the word "init:" is missing.
+        assert first.startswith("%%{init: ") and first.endswith("}%%")
+        init = json.loads(first[len("%%{init: ") : -3])
         assert init["theme"] == "base"
         assert init["themeVariables"]["fontFamily"] == TOKENS["mono"]
         assert init["themeVariables"]["lineColor"] == TOKENS["line"]

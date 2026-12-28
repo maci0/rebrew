@@ -513,6 +513,14 @@ class TestRelocVerdictHonesty:
         assert "RELOC-level" not in suggestion
         assert "10 real bytes differ" in suggestion
 
+    def test_the_largest_part_is_not_most_of_the_delta(self) -> None:
+        """``RELOC (45% of delta)`` stood beside "Most of the delta"."""
+        label, suggestion = self._verdict(
+            {"match": 0, "register": 5, "equivalent": 0, "reloc": 9, "structural": 6}, 20
+        )
+        assert label == "RELOC (45% of delta)"
+        assert suggestion.startswith("The largest part of the delta sits at relocation sites")
+
     def test_first_sentence_keeps_an_abbreviation(self) -> None:
         """The blocker text ended in "alternative C constructs (e."."""
         from rebrew.compare.near_analysis import _VERDICT_SUGGESTIONS, first_sentence
