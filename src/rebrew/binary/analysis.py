@@ -861,11 +861,12 @@ def _mem_absolute(mem: Any, insn: Any = None) -> int | None:
         return None
     from capstone.x86 import X86_REG_FS, X86_REG_GS, X86_REG_RIP
 
-    # Only the x86 operand has a segment.
+    # Only the x86 operand has a segment. The MIPS and PowerPC operands have no index.
     if getattr(mem, "segment", 0) in (X86_REG_FS, X86_REG_GS):
         return None
-    if mem.base != 0 or mem.index != 0:
-        if insn is not None and mem.index == 0 and mem.base == X86_REG_RIP:
+    index = getattr(mem, "index", 0)
+    if mem.base != 0 or index != 0:
+        if insn is not None and index == 0 and mem.base == X86_REG_RIP:
             return (int(insn.address) + int(insn.size) + int(mem.disp or 0)) & 0xFFFFFFFFFFFFFFFF
         return None
     disp = mem.disp

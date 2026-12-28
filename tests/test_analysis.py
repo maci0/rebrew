@@ -311,7 +311,12 @@ class TestUnmappedElfSections:
 
     @pytest.mark.parametrize(
         ("arch", "load"),
-        [("arm32", "040091e5"), ("arm64", "200440f9"), ("ppc32", "80630004")],
+        [
+            ("arm32", "040091e5"),
+            ("arm64", "200440f9"),
+            ("mips32", "8c820004"),
+            ("ppc32", "80630004"),
+        ],
     )
     def test_a_processor_without_segments_is_scanned(self, arch: str, load: str) -> None:
         code = bytes.fromhex(load)
