@@ -305,6 +305,18 @@ def published_section_index(
     return published[0] if published is not None else None
 
 
+def mapped_sections(info: BinaryInfo) -> list[SectionInfo]:
+    """The sections of *info* that have an address.
+
+    An ELF section at address 0 is in the file only (``.comment``, ``.symtab``),
+    except in a relocatable object, where every section starts at 0.
+    """
+    sections = list(info.sections.values())
+    if getattr(info, "format", "") == "elf" and any(section.va for section in sections):
+        return [section for section in sections if section.va]
+    return sections
+
+
 def section_by_name(info: BinaryInfo, name: str) -> SectionInfo | None:
     """The section called *name*, which may be the stored text of a long name (``/19``)."""
     found = info.sections.get(name)
@@ -365,6 +377,7 @@ __all__ = [
     "BinaryInfo",
     "DataDirectory",
     "SectionInfo",
+    "mapped_sections",
     "published_section_index",
     "read_binary_capped",
     "section_at_va",

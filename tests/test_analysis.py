@@ -16,6 +16,7 @@ from bin_util import (
     PROBE_IMAGE_BASE,
     PROBE_TEXT_VA,
     le32,
+    make_elf,
     make_import_call_pe,
     make_pe,
     make_xref_probe,
@@ -39,6 +40,7 @@ from rebrew.binary.analysis import (
     va_to_file_offset,
 )
 from rebrew.formats.binary_loader import load_binary
+from rebrew.formats.binary_model import BinaryInfo, SectionInfo, mapped_sections
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -240,6 +242,59 @@ class TestScanReferences:
         """``mov.l @r1, r0`` is register-relative. Its operand has no x86 base field."""
         info = _code_image(bytes.fromhex("6012"), arch="sh2", endian="big")
         assert scan_references(info) == []
+
+
+class TestUnmappedElfSections:
+    """``.comment``, ``.symtab`` and ``.shstrtab`` have the address 0 and are in the file only."""
+
+    TEXT = 0x8049000
+
+    def test_a_small_constant_is_no_reference(self, tmp_path: Path) -> None:
+        path = tmp_path / "game"
+        # mov esi, 5; mov esi, 0xb; mov eax, [TEXT]; ret
+        code = struct.pack("<BIBIBIB", 0xBE, 5, 0xBE, 11, 0xA1, self.TEXT, 0xC3)
+        path.write_bytes(make_elf(code))
+        info = load_binary(path)
+        assert info.sections[".shstrtab"].va == 0
+        assert info.sections[".shstrtab"].size > 11
+        assert [ref.to_va for ref in scan_references(info)] == [self.TEXT]
+        assert scan_references(info, 5) == []
+        assert is_inside(info, self.TEXT)
+        assert not is_inside(info, 5)
+
+    @pytest.mark.parametrize("base", [0, 0x400000])
+    def test_position_independent_code_has_no_address_in_an_immediate(self, base: int) -> None:
+        # cmp ecx, DATA; mov esi, DATA; mov eax, [rip + 0x100]; ret
+        data = base + 0x4000
+        code = struct.pack("<HIBIHIB", 0xF981, data, 0xBE, data, 0x058B, 0x100, 0xC3)
+        text = base + 0x1000
+        info = BinaryInfo(
+            path=Path("game"),
+            format="elf",
+            arch="x86_64",
+            image_base=base,
+            sections={
+                ".text": SectionInfo(".text", text, 0x400, 0, len(code)),
+                ".data": SectionInfo(".data", data, 0x20, 0, 0),
+            },
+            _data=code,
+        )
+        expected = [("mov_mem", text + 17 + 0x100)]
+        if base:
+            expected = [("cmp", data), ("mov", data), *expected]
+        assert [(ref.kind, ref.to_va) for ref in scan_references(info)] == expected
+        assert [(ref.kind, ref.to_va) for ref in data_references(info, text, 18)] == expected
+
+    def test_a_relocatable_object_keeps_its_sections(self) -> None:
+        text, data = (SectionInfo(name, 0, 0x20, 0, 0x20) for name in (".text", ".data"))
+        info = BinaryInfo(
+            path=Path("game.o"),
+            format="elf",
+            arch="x86_64",
+            sections={".text": text, ".data": data},
+        )
+        assert mapped_sections(info) == [text, data]
+        assert is_inside(info, 5)
 
 
 class TestIndexedReferences:

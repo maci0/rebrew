@@ -52,7 +52,8 @@ lazy from rebrew.binary.jump_table import (
 )
 lazy from rebrew.config import arch_byte_order
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-lazy from rebrew.utils import TerminalTable, counted, parse_int_literal, untrusted_ident
+lazy from rebrew.formats.binary_model import mapped_sections
+lazy from rebrew.utils import TerminalTable, byte_size, counted, parse_int_literal, untrusted_ident
 
 #: TerminalTable rows shown in the human table before collapsing the rest.
 _MAX_TABLE_ROWS = 24
@@ -61,15 +62,8 @@ _ExtentIndex = tuple[list[int], list[int], list[int]]
 
 
 def _section_extent_index(info: Any) -> _ExtentIndex:
-    """Sorted section starts, ends, and prefix-max ends for O(log S) containment checks.
-
-    An ELF section at address 0 is not mapped (``.comment``, ``.symtab``).
-    """
-    ordered = sorted(
-        (s.va, s.va + (s.size or s.raw_size))
-        for s in info.sections.values()
-        if s.va or getattr(info, "format", "") != "elf"
-    )
+    """Sorted section starts, ends, and prefix-max ends for O(log S) containment checks."""
+    ordered = sorted((s.va, s.va + (s.size or s.raw_size)) for s in mapped_sections(info))
     extent_starts = [lo for lo, _hi in ordered]
     extent_ends = [hi for _lo, hi in ordered]
     prefix_max_ends: list[int] = []
@@ -480,8 +474,14 @@ app = typer.Typer(
 
 @app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context = None,  # ty: ignore[invalid-parameter-default] -- typer injects Context
     va: str | None = typer.Argument(None, help="Function VA in hex (omit with --all)"),
-    window: int = typer.Option(512, "--window", min=1, help="Disassembly window size"),
+    window: int = typer.Option(
+        512,
+        "--window",
+        min=1,
+        help="Bytes to read. Without this option also not past the function's end.",
+    ),
     all_functions: bool = all_items_option("function-list entry"),
     use_angr: bool = typer.Option(
         False,
@@ -531,15 +531,32 @@ def main(
     if not cfg.target_binary.exists():
         error_exit(f"Binary not found at {cfg.target_binary}", json_mode=json_output)
 
-    switches = _switch_scanner(cfg, window, use_angr, json_output)(va_int, 0)
+    from rebrew.catalog import cached_function_by_va
+
+    size = cached_function_by_va(cfg).get(va_int, {}).get("size")
+    size = size if type(size) is int else 0
+    # An explicit window reads past the function's end, for a size that is wrong.
+    source = ctx.get_parameter_source("window") if ctx else None
+    limit_size = 0 if source is not None and source.name == "COMMANDLINE" else size
+    switches = _switch_scanner(cfg, window, use_angr, json_output)(va_int, limit_size)
     if json_output:
         json_print({"va": f"0x{va_int:08x}", "switches": switches})
         return
 
     if not switches:
-        console.print(
-            f"No jump-table dispatch found in the first {window} bytes at 0x{va_int:08x}."
-        )
+        if 0 < limit_size <= window:
+            console.print(
+                f"No jump-table dispatch found in the {byte_size(size)} of the function "
+                f"at 0x{va_int:08x}."
+            )
+        else:
+            rest = f"; the function has {byte_size(size)}" if size > window else ""
+            console.print(
+                f"No jump-table dispatch found in the first {byte_size(window)} "
+                f"at 0x{va_int:08x}{rest}."
+            )
+            if rest:
+                console.print(f"[bold]hint:[/bold] --window {size} reads all of it")
         raise typer.Exit(code=EXIT_OK)
 
     # One shared lookup for every handler row; a tree scan per row would

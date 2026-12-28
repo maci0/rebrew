@@ -294,6 +294,54 @@ class TestScanAll:
         assert payload["count"] == len(found)
         assert all(row["cases"] == 3 for row in payload["with_dispatches"])
 
+    @pytest.mark.parametrize(
+        ("size", "options", "found", "said"),
+        [
+            (6, [], 0, "No jump-table dispatch found in the 6 B of the function at 0x00401000."),
+            (6, ["--window", "64"], 1, ""),
+            (0, ["--window", "8"], 0, "found in the first 8 B at 0x00401000."),
+            (
+                600,
+                ["--window", "8"],
+                0,
+                "in the first 8 B at 0x00401000; the function has 600 B. hint: --window 600",
+            ),
+            (0, [], 1, ""),
+        ],
+    )
+    def test_one_function_is_read_up_to_its_size(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        size: int,
+        options: list[str],
+        found: int,
+        said: str,
+    ) -> None:
+        import json as _json
+
+        from cli_json import cli_payload
+        from typer.testing import CliRunner
+
+        import rebrew.binary.switch as switch
+
+        start = TEXT_VA + 16
+        plain = b"\xb8\x01\x00\x00\x00\xc3".ljust(16, b"\x90")  # mov eax, 1; ret
+        dispatch = b"\x83\xf9\x02\x77\x09\x8b\xd1\xff\x24\x95" + struct.pack("<I", start + 15)
+        pe = tmp_path / "two.exe"
+        pe.write_bytes(make_pe(plain + dispatch + b"\xc3" + struct.pack("<I", start + 14) * 3))
+        rows = [{"va": TEXT_VA, "name": "plain", "size": size}]
+        (tmp_path / "function_structure.json").write_text(_json.dumps(rows), encoding="utf-8")
+        cfg = _cfg(pe)
+        cfg.reversed_dir = tmp_path
+        monkeypatch.setattr(switch, "require_config", lambda **_kw: cfg)
+        args = [*options, hex(TEXT_VA)]
+        payload = cli_payload(CliRunner().invoke(switch.app, ["--json", *args]))
+        assert len(payload["switches"]) == found
+        text = " ".join(CliRunner().invoke(switch.app, args).stderr.split())
+        assert said in text
+        assert ("No jump-table dispatch" in text) is (found == 0)
+
     def test_stops_at_non_image_entry_despite_bounds(self, tmp_path: Path) -> None:
         """A bounded table omits slots whose targets fall outside the image."""
         # bounds=5 but only 2 real handlers; entries 2-5 are out-of-image.

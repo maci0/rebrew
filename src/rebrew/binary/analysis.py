@@ -52,6 +52,7 @@ lazy from rebrew.formats.binary_loader import (
 lazy from rebrew.formats.binary_model import (
     BinaryInfo,
     SectionInfo,
+    mapped_sections,
     published_section_index,
     section_at_va,
     section_by_name,
@@ -679,7 +680,7 @@ def _merged_ranges(info: BinaryInfo) -> tuple[list[int], list[int]]:
     """
     spans = sorted(
         (section.va, section.va + section.size)
-        for section in info.sections.values()
+        for section in mapped_sections(info)
         if section.size > 0
     )
     starts: list[int] = []
@@ -714,8 +715,8 @@ def _every_image_address_prints_hex(starts: list[int]) -> bool:
 def _screens_operands(info: BinaryInfo, starts: list[int]) -> bool:
     """Whether :func:`_prints_image_address` decides which instructions to decode.
 
-    Only when every image address prints in hex: an ELF section at address 0
-    holds values that print in decimal.
+    Only when every image address prints in hex: a relocatable ELF object has
+    sections at address 0, whose values print in decimal.
     """
     return (
         info.arch in ("x86_32", "x86_64")
@@ -806,7 +807,7 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + section.size:
-            return True
+            return bool(section.va) or section in mapped_sections(info)
         at -= 1
     return False
 
@@ -1047,6 +1048,21 @@ def _classify_x86_lite(
     return None
 
 
+#: The reference kinds whose address is an immediate operand.
+_IMMEDIATE_KINDS = frozenset({"push", "mov", "cmp"})
+
+
+def _without_constants(info: BinaryInfo, refs: list[Xref]) -> list[Xref]:
+    """*refs* without the immediates of a position-independent x86-64 ELF file.
+
+    Its code reaches an address relative to RIP only, so ``cmp ecx, 0x4000`` compares
+    a number, also where the file has a section at 0x4000.
+    """
+    if info.format != "elf" or info.arch != "x86_64" or info.image_base:
+        return refs
+    return [ref for ref in refs if ref.kind not in _IMMEDIATE_KINDS]
+
+
 def scan_references(
     info: BinaryInfo,
     target_va: int | None = None,
@@ -1210,6 +1226,7 @@ def scan_references(
                 and _inside_ranges(starts, ends, destination)
             ):
                 xrefs.append(Xref(kind="call", from_va=base + site, to_va=destination))
+    xrefs = _without_constants(info, xrefs)
     xrefs.sort(key=lambda x: (x.from_va, x.to_va))
     if stored is not None:
         store_xrefs(
@@ -1281,7 +1298,7 @@ def data_references(
             for kind, from_va, to_va in _classify_insn(info, insn, include_indexed=include_indexed):
                 if _inside_ranges(starts, ends, to_va):
                     out.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
-        return out
+        return _without_constants(info, out)
     for insn in md.disasm(raw[start:], va + start):
         if insn.mnemonic == "db":  # skipdata placeholder
             continue

@@ -3127,7 +3127,9 @@ Decode a function's jump-table switch dispatches. MSVC compiles `switch`
 into a bounds-checked indirect jump (`jmp dword ptr [edx*4 + 0x...]`); this
 command finds those dispatches, reads each table from the binary, and prints
 index → handler VA → known function name, so hard-to-decompile switch bodies
-are readable before writing C. Best-effort: no dispatch in the window gives an
+are readable before writing C. It reads the function up to its size in the
+function list, at most 512 bytes; `--window` sets the number of bytes and may
+pass the function's end. Best-effort: no dispatch in that range gives an
 empty result; unresolvable entries show as raw VAs; the entry count comes from
 the preceding `cmp reg, N` bounds check, else from walking the table to the
 first non-image entry (cap 256).
@@ -3135,7 +3137,8 @@ first non-image entry (cap 256).
 `--all` scans every function-list entry and prints one line per function
 containing dispatches, with its dispatch and case counts. It reads the
 instructions of a function up to its size in the function list, or up to
-`--window` when the list has no size; a table may lie anywhere. `--offset` / `--limit` page that ranked hit list;
+`--window` when the list has no size or a larger one; a table may lie anywhere.
+`--offset` / `--limit` page that ranked hit list;
 JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
 `truncated` for the page in `with_dispatches` (alongside `scanned`). With
 `--angr`, the scan builds one CFG per target on the first miss. Recovered rows
@@ -3145,7 +3148,7 @@ was guessed; the 256-entry cap applies.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | none | Function VA in hex (omit with --all) |
-| `--window` | int | `512` | Disassembly window size |
+| `--window` | int | `512` | Bytes to read. Without this option also not past the function's end. |
 | `--angr` | flag | `False` | On a native scan miss, recover jump tables with CFGFast. Requires `rebrew[prove]`. |
 | `--all` | flag | `False` | Every function-list entry in the selected target. Does not select other targets. |
 | `--limit` | int | none | Maximum `--all` hits to list (`0` = none; omitted = unlimited) |
