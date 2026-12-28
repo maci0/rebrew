@@ -623,8 +623,32 @@ class TestToolchainImageStep:
         assert "nothing to build" not in result.stderr
         assert calls == [["/fake/rebrew", "toolchain", "build", "mingw-16.2.0"]]
 
+    @pytest.mark.parametrize("present", [True, False, None])
+    def test_a_run_without_the_wizard_names_the_missing_image(
+        self, tmp_path: Path, monkeypatch, present: bool | None
+    ) -> None:
+        """The build of the image is the first step; docker out of reach counts as missing."""
+        from rebrew.compiler.toolchain import ToolchainError
+
+        def _present(tag: str) -> bool:
+            if present is None:
+                raise ToolchainError("docker image inspect timed out [30s]")
+            return present
+
+        monkeypatch.setattr("rebrew.compiler.toolchain.image_present", _present)
+        monkeypatch.chdir(tmp_path)
+        _no_prompts(monkeypatch)
+        result = CliRunner().invoke(app, ["--toolchain", "gcc-12.3.0"])
+        assert result.exit_code == 0, result.output + result.stderr
+        steps = result.stderr[result.stderr.index("Next steps") :]
+        named = "rebrew toolchain build gcc-12.3.0" in steps
+        assert named is (not present)
+        if named:
+            assert steps.index("toolchain build") < steps.index("rebrew todo")
+
     def test_non_wizard_run_has_no_followup(self, tmp_path: Path, monkeypatch) -> None:
-        """Unchanged non-wizard flow: no image lines, no doctor/intake extras."""
+        """A run without the wizard has no image question and no doctor or intake step."""
+        image_present(monkeypatch, True)
         monkeypatch.chdir(tmp_path)
         result = CliRunner().invoke(app, [])
         assert result.exit_code == 0, result.output + result.stderr

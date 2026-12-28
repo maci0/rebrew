@@ -974,7 +974,9 @@ constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 The alignment check fails when the detected family has no compatible profile
 and passes with a warning for families that may only match
 structurally (Zig under `mingw-16.2.0`). GCC is the family `mingw` on a PE file
-and `gcc` on any other. The `gcc` and `clang` profiles of the table build for x86-64 ELF; for
+and `gcc` on any other. The `gcc` and `clang` profiles of the table build for x86-64 ELF.
+There rebrew suggests the profile with the major version that the file names (`gcc-12.3.0`
+for GCC 12.2.0), and `gcc-14.2.0` or `clang-18.1.8` when none has it. For
 another architecture and for Mach-O rebrew suggests none, and the check passes for a
 profile outside the table, such as `gcc-2.95.2-ps1`. It is **arch-aware**: a 16-bit
 NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry

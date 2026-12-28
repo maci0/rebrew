@@ -22,6 +22,7 @@ from rebrew.init_profiles import (
     MSVC7_CONSTRAINTS,
     MSVC_CONSTRAINTS,
 )
+from rebrew.toolchain_detect import ToolchainInfo
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -842,8 +843,8 @@ class TestFamilyMismatchWarning:
     """init warns when a high-confidence compiler-family detection
     contradicts the chosen profile (Zig/MinGW binary + msvc-6.0)."""
 
-    def _tc(self, family: str, confidence: str = "high", hint: str = "") -> SimpleNamespace:
-        return SimpleNamespace(family=family, confidence=confidence, version_hint=hint)
+    def _tc(self, family: str, confidence: str = "high", hint: str = "") -> ToolchainInfo:
+        return ToolchainInfo(family=family, confidence=confidence, version_hint=hint)
 
     def test_mismatch_warns(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
@@ -857,7 +858,6 @@ class TestFamilyMismatchWarning:
 
     def test_gcc_on_elf_names_a_linux_profile(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
-        from rebrew.toolchain_detect import ToolchainInfo
 
         info = ToolchainInfo(family="gcc", confidence="high", arch="x86_64", format="elf")
         for profile in ("msvc-6.0", "mingw-16.2.0"):
@@ -867,6 +867,26 @@ class TestFamilyMismatchWarning:
         err = capsys.readouterr().err
         assert "looks like GCC" in err
         assert "--toolchain" not in err
+
+    @pytest.mark.parametrize(
+        ("family", "hint", "profile"),
+        [
+            ("gcc", "GCC 12.2.0", "gcc-12.3.0"),
+            ("clang", "Clang 16.0.6", "clang-16.0.4"),
+            ("clang", "Clang 14.0.0", "clang-18.1.8"),
+        ],
+    )
+    def test_the_advice_is_the_profile_that_a_guess_selects(
+        self, capsys: pytest.CaptureFixture[str], family: str, hint: str, profile: str
+    ) -> None:
+        """Clang on ELF was sent to the MinGW profile, which cannot build an ELF file."""
+        from rebrew.init import warn_profile_family_mismatch
+
+        info = replace(self._tc(family, hint=hint), arch="x86_64", format="elf")
+        warn_profile_family_mismatch("msvc-6.0", info)
+        assert f"use --toolchain {profile};" in " ".join(capsys.readouterr().err.split())
+        warn_profile_family_mismatch("msvc-6.0", self._tc("clang"))  # not an ELF file
+        assert "--toolchain mingw-16.2.0" in " ".join(capsys.readouterr().err.split())
 
     def test_matching_family_silent(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.init import warn_profile_family_mismatch
@@ -1656,7 +1676,6 @@ class TestInitGuessCompiler:
 
     def test_guess_msvc16_ne_binary(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.init import main
-        from rebrew.toolchain_detect import ToolchainInfo
 
         def _fake_detect(path):
             return ToolchainInfo(
@@ -1682,19 +1701,25 @@ class TestInitGuessCompiler:
         content = (tmp_path / "rebrew-project.toml").read_text()
         assert 'profile = "msvc-1.52"' in content
 
-    def test_guess_missing_binary_errors(self, tmp_path: Path, monkeypatch, capsys) -> None:
+    @pytest.mark.parametrize("name", ["ghost.exe", "../orig/ghost.exe"])
+    def test_guess_missing_binary_errors(
+        self, name: str, tmp_path: Path, monkeypatch, capsys
+    ) -> None:
         from rebrew.init import main
 
         monkeypatch.chdir(tmp_path)
         with pytest.raises(typer.Exit):
             main(
                 target_name="main",
-                binary_name="ghost.exe",
+                binary_name=name,
                 guess_compiler=True,
                 install_wibo=False,
                 json_output=False,
                 write_completion_scripts=False,
             )
+        folder = "orig" if name.startswith("..") else "original"
+        shown = "".join(capsys.readouterr().err.split())
+        assert f"{tmp_path}/{folder}/ghost.exe;copyittherefirst" in shown
 
 
 class TestGuessCompilerFailure:
@@ -1705,7 +1730,6 @@ class TestGuessCompilerFailure:
         self, tmp_path: Path, monkeypatch, capsys
     ) -> None:
         from rebrew.init import main
-        from rebrew.toolchain_detect import ToolchainInfo
 
         def _fake_detect(path):
             return ToolchainInfo(

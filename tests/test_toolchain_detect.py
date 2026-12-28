@@ -1364,6 +1364,37 @@ class TestGccOutsidePe:
             assert profile_matches_detection(profile, info) == (True, None)
         assert profile_matches_detection("mingw-16.2.0", info)[0] is False
 
+    @pytest.mark.parametrize(
+        ("family", "hint", "profile"),
+        [
+            ("gcc", "GCC 12.2.0", "gcc-12.3.0"),
+            ("gcc", "GCC (Debian 12.2.0-14) 12.2.0", "gcc-12.3.0"),
+            ("gcc", "GCC 14.2.1", "gcc-14.2.0"),
+            ("gcc", "GCC 16.1.0", "gcc-16.2.0"),
+            ("clang", "Clang 16.0.6", "clang-16.0.4"),
+            ("clang", "Clang 23.1.0", "clang-23.1.4"),
+            # No profile of the same major version: the default stays.
+            ("gcc", "GCC 1.2", "gcc-14.2.0"),
+            ("gcc", "GCC 11.4.0", "gcc-14.2.0"),
+            ("gcc", "GCC 13.3.0", "gcc-14.2.0"),
+            ("gcc", "GCC 15.1.0", "gcc-14.2.0"),
+            ("gcc", "GCC 12 or later", "gcc-14.2.0"),
+            ("gcc", "", "gcc-14.2.0"),
+            ("clang", "Clang 17.0.6", "clang-18.1.8"),
+        ],
+    )
+    def test_the_profile_has_the_major_version_of_the_binary(
+        self, family: str, hint: str, profile: str
+    ) -> None:
+        info = ToolchainInfo(family=family, version_hint=hint, arch="x86_64", format="elf")
+        assert suggest_profile(info) == profile
+
+    def test_a_version_moves_no_other_target(self) -> None:
+        info = ToolchainInfo(family="gcc", version_hint="GCC 12.2.0", arch="arm32", format="elf")
+        assert suggest_profile(info) is None
+        info = ToolchainInfo(family="mingw", version_hint="GCC 12.2.0", arch="x86_32", format="pe")
+        assert suggest_profile(info) == "mingw-16.2.0"
+
     def test_pe_stays_mingw(self, monkeypatch, tmp_path: Path) -> None:
         path = tmp_path / "game.exe"
         path.write_bytes(b"MZ".ljust(60, b"\0") + struct.pack("<I", 64) + b"PE\0\0")

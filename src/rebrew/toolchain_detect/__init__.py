@@ -52,6 +52,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import re
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
@@ -977,6 +978,17 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
     return True, None
 
 
+def _same_major(info: ToolchainInfo, profiles: set[str]) -> str | None:
+    """The GCC or Clang profile of *profiles* with the major version that *info* names.
+
+    Code generation changes with the major version. "GCC 5 or later" names none.
+    """
+    major = re.match(r"(?:GCC|Clang) (?:\(.*\) )?(\d+)\b(?! or later)", info.version_hint)
+    if info.family not in ("gcc", "clang") or not major:
+        return None
+    return max((p for p in profiles if p.startswith(f"{info.family}-{major[1]}.")), default=None)
+
+
 def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | None:
     """Pick the best rebrew compiler profile for a detected toolchain family.
 
@@ -987,7 +999,8 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
     executable).  Version-exact ``suggested_profiles`` (Rich header / linker
     era, or plugin evidence) win over the generic preference lists, so e.g.
     an msvc-1.5/msvc-1.0/borland-2.0-pinned 16-bit target suggests that profile rather
-    than the msvc-1.52 default.  A withdrawn profile is never suggested.
+    than the msvc-1.52 default.  GCC and Clang on ELF get the profile with their major
+    version when there is one.  A withdrawn profile is never suggested.
     Returns ``None`` when no offered rebrew profile can match.
     """
     compatible = (compatible_profiles(info) or set()) - withdrawn_profiles()
@@ -1015,6 +1028,8 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
         for p in bitness16_profiles():
             if p in compatible:
                 return p
+    if same := _same_major(info, compatible):
+        return same
     for p in (
         "msvc-6.0",
         "borland-5.5",

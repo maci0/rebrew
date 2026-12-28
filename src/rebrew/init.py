@@ -213,9 +213,7 @@ def warn_profile_family_mismatch(profile: str, tc: ToolchainInfo) -> None:
         return
     if getattr(tc, "confidence", "") != "high":
         return
-    from rebrew.toolchain_detect import suggest_profile
-
-    alt = FAMILY_COUNTERPART.get(family) or suggest_profile(tc)
+    alt = _guess_compiler_profile(tc, None)
     alt_msg = f"; use --toolchain {alt}" if alt else ""
     console.print(
         f"[yellow]warning:[/yellow] binary looks like {_compiler_named(tc)} "
@@ -1085,6 +1083,19 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         )
 
 
+def _image_missing(compiler_profile: str) -> bool:
+    """Whether the profile compiles in an image that is not on this machine, as far as known."""
+    from rebrew.compiler.toolchain import TOOLCHAINS, ToolchainError, image_present
+
+    spec = TOOLCHAINS.get(compiler_profile)
+    if spec is None or spec.image is None:
+        return False
+    try:
+        return not image_present(spec.image)
+    except ToolchainError:
+        return True
+
+
 def _docker_only(profile: dict[str, Any], profile_name: str) -> dict[str, Any]:
     """Drop the inert host command/runner for an image-backed profile.
 
@@ -1554,8 +1565,8 @@ def main(
     if guess_compiler:
         if not binary_path.exists():
             error_exit(
-                f"cannot guess compiler: binary not found at {os.path.normpath(binary_path)} "
-                "(copy it into original/ first)",
+                f"cannot guess compiler: binary not found at {os.path.normpath(binary_path)}; "
+                "copy it there first",
                 json_mode=json_output,
             )
         from rebrew.toolchain_detect import detect_toolchain
@@ -1853,6 +1864,10 @@ def main(
                 (f"rebrew intake {shell_quote(binary)}", "list the functions of the binary"),
                 *steps,
             ]
+        elif _image_missing(compiler_profile):
+            steps.insert(
+                0, (f"rebrew toolchain build {compiler_profile}", "build the compiler image")
+            )
         column = max(len(command) for command, _ in steps)
         fits = column + 2 + max(len(purpose) for _, purpose in steps) + 2 <= console.width
         for command, purpose in steps:
