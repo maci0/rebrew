@@ -1936,8 +1936,8 @@ def main(
             f"Status is '{ann.status}', expected NEAR_MATCHING or SIZE_MISMATCH "
             "(or a blocker-documented STUB). "
             "PROVEN is reserved for functions whose bytes differ structurally "
-            "but are semantically equivalent. RELOC/EXACT functions already match "
-            "byte-for-byte: a symbolic proof adds no information.",
+            "but are semantically equivalent. An EXACT or RELOC function matches "
+            "already, so a symbolic proof adds no information.",
             json_mode=json_output,
         )
 

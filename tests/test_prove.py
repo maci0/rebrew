@@ -165,6 +165,8 @@ class TestProveCLIStatusGuard:
         result = self._invoke(proj_dir, src, monkeypatch)
         assert result.exit_code != 0
         assert "expected NEAR_MATCHING or SIZE_MISMATCH" in result.output
+        # A RELOC match is not byte-identical: its addresses are not compared.
+        assert "byte-for-byte" not in result.output
 
     def test_rejects_stub_status(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         proj_dir, src = self._make_project(tmp_path, "STUB")

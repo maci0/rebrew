@@ -406,7 +406,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     # RELOC-dominant is "RELOC-level" only with no real bytes left (invalid
     # relocs surface as structural after DIR32/REL32 validation).
     # Equivalent/register/encoding bytes are real deltas (test/verify say
-    # NEAR_MATCHING), so never claim RELOC-level with any of them.
+    # NEAR_MATCHING, or SIZE_MISMATCH), so never claim RELOC-level with any of them.
     if dominant == "reloc" and non_match > counts["reloc"]:
         # Name the unit: counts are INSTRUCTION-GRANULAR (a differing
         # instruction adds its whole size), so they differ from `rebrew test`'s
@@ -416,8 +416,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         suggestion = (
             "The largest part of the delta sits at relocation sites, but "
             f"{counted(non_match - counts['reloc'], 'real byte')} "
-            f"{agree(non_match - counts['reloc'], 'differs', 'differ')} too, so the match is "
-            "NEAR_MATCHING. Inspect the structural spans: a wrong call target or global address "
+            f"{agree(non_match - counts['reloc'], 'differs', 'differ')} too, so this is not a "
+            "RELOC match. Inspect the structural spans: a wrong call target or global address "
             "is likely. The count takes whole instructions; 'rebrew test' counts single bytes."
         )
     # Mention a significant secondary category: structural churn with

@@ -30,7 +30,7 @@
 - **Fix:** A count has its noun in the right number in `coverage catalog --fix-sizes`, `todo --stats` ("1 of 4 functions has source"), `build symbol-stubs`, `library match`, `library signatures` and `metadata reconcile`, and a part that is zero is left out.
 - **Fix:** `binary asm show` names a calling convention for 16-bit and 32-bit x86 only. It called every x86-64 and ARM64 function cdecl, because each ends in a plain `ret`. There `calling_convention` in its JSON is `unknown`, before `cdecl`.
 - **Fix:** Mermaid draws the graph of `source graph`. Its first line lacked the word `init:`, and Mermaid 11 and 13 refused the whole file with a parse error.
-- **Fix:** `diagnose near` calls the relocation sites the largest part of the delta. It said "Most of the delta" also for 45%.
+- **Fix:** `diagnose near` calls the relocation sites the largest part of the delta. It said "Most of the delta" also for 45%, and "so the match is NEAR_MATCHING" for a function that `verify` calls SIZE_MISMATCH. `prove` no longer says that a RELOC function matches byte for byte.
 - **Fix:** `similarity binary` lists functions below 100% only. It listed identical functions as the least similar ones.
 - **Fix:** `lint` without files prints the reason why the project file did not load once and as it is. It printed the reason twice, with a backslash before a square bracket.
 - **Fix:** `build sweep-link-flags` says once that no candidate linked, and `build cmake-toolchain` names the prefix whose start timed out without the docker command. `source merge --dry-run` says that a merge without `--consolidate` refuses two conflicting declarations; it said that it kept ''. `similarity binary` names the command that writes a missing function list.

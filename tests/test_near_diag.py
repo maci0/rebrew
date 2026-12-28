@@ -509,7 +509,9 @@ class TestRelocVerdictHonesty:
             100,
         )
         assert "RELOC" in label
-        assert "so the match is NEAR_MATCHING." in suggestion
+        assert "so this is not a RELOC match." in suggestion
+        # The function can be SIZE_MISMATCH as well, so the text names no status.
+        assert "NEAR_MATCHING" not in suggestion
         assert "RELOC-level" not in suggestion
         assert "10 real bytes differ" in suggestion
 
@@ -551,7 +553,7 @@ class TestRelocVerdictHonesty:
             },
             100,
         )
-        assert "so the match is NEAR_MATCHING." in suggestion
+        assert "so this is not a RELOC match." in suggestion
         assert "RELOC-level" not in suggestion
         assert "10 real bytes differ" in suggestion
 
