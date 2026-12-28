@@ -250,6 +250,50 @@ class TestScanAll:
         assert f"0x{address:08x}" in out
         assert "0x0x" not in out
 
+    @pytest.mark.parametrize(
+        ("plain_size", "switch_size", "found"),
+        [
+            # The table starts at the end of the switch function, outside its size.
+            (6, 15, [TEXT_VA + 16]),
+            # Without a size the window is the limit, so the plain function reaches its neighbor.
+            (0, 0, [TEXT_VA, TEXT_VA + 16]),
+            (6, 0, [TEXT_VA + 16]),
+        ],
+    )
+    def test_all_reads_a_function_up_to_its_size(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        plain_size: int,
+        switch_size: int,
+        found: list[int],
+    ) -> None:
+        import json as _json
+
+        from cli_json import cli_payload
+        from typer.testing import CliRunner
+
+        import rebrew.binary.switch as switch
+
+        start = TEXT_VA + 16
+        plain = b"\xb8\x01\x00\x00\x00\xc3".ljust(16, b"\x90")  # mov eax, 1; ret
+        dispatch = b"\x83\xf9\x02\x77\x09\x8b\xd1\xff\x24\x95" + struct.pack("<I", start + 15)
+        table = struct.pack("<I", start + 14) * 3
+        pe = tmp_path / "two.exe"
+        pe.write_bytes(make_pe(plain + dispatch + b"\xc3" + table))
+        rows = [
+            {"va": TEXT_VA, "name": "plain", "size": plain_size},
+            {"va": start, "name": "sw", "size": switch_size},
+        ]
+        (tmp_path / "function_structure.json").write_text(_json.dumps(rows), encoding="utf-8")
+        cfg = _cfg(pe)
+        cfg.reversed_dir = tmp_path
+        monkeypatch.setattr(switch, "require_config", lambda **_kw: cfg)
+        payload = cli_payload(CliRunner().invoke(switch.app, ["--all", "--json"]))
+        assert [int(row["va"], 16) for row in payload["with_dispatches"]] == found
+        assert payload["count"] == len(found)
+        assert all(row["cases"] == 3 for row in payload["with_dispatches"])
+
     def test_stops_at_non_image_entry_despite_bounds(self, tmp_path: Path) -> None:
         """A bounded table omits slots whose targets fall outside the image."""
         # bounds=5 but only 2 real handlers; entries 2-5 are out-of-image.

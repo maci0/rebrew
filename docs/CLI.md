@@ -3133,8 +3133,9 @@ the preceding `cmp reg, N` bounds check, else from walking the table to the
 first non-image entry (cap 256).
 
 `--all` scans every function-list entry and prints one line per function
-containing dispatches: dispatch/case counts and the `rebrew binary switches
-<va>` command to decode it. `--offset` / `--limit` page that ranked hit list;
+containing dispatches, with its dispatch and case counts. It reads the
+instructions of a function up to its size in the function list, or up to
+`--window` when the list has no size; a table may lie anywhere. `--offset` / `--limit` page that ranked hit list;
 JSON keeps `count` as the unpaged total and adds `offset`, `limit`, and
 `truncated` for the page in `with_dispatches` (alongside `scanned`). With
 `--angr`, the scan builds one CFG per target on the first miss. Recovered rows

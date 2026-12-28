@@ -284,8 +284,12 @@ def _angr_switches(image: Any, va: int, window: int) -> list[dict[str, Any]]:
 
 def _switch_scanner(
     cfg: Any, window: int, use_angr: bool, json_output: bool
-) -> Callable[[int], list[dict[str, Any]]]:
-    """Build one CFG on the first fallback in this invocation."""
+) -> Callable[[int, int], list[dict[str, Any]]]:
+    """A scan of the function at an address, whose instructions are read up to its size.
+
+    A size of 0 is unknown and leaves *window* as the only limit. The CFG is built on the
+    first fallback in this invocation.
+    """
     image = None
     arch = getattr(cfg, "arch", "")
     use_native = not use_angr or not arch or arch in {"x86_16", "x86_32", "x86_64"}
@@ -296,7 +300,7 @@ def _switch_scanner(
     shared_width: int | None = None
     info_loaded = False
 
-    def scan(va: int) -> list[dict[str, Any]]:
+    def scan(va: int, size: int) -> list[dict[str, Any]]:
         nonlocal \
             image, \
             shared_info, \
@@ -305,6 +309,9 @@ def _switch_scanner(
             shared_detail, \
             shared_width, \
             info_loaded
+        # A dispatch behind the function's end belongs to another function. Its table may lie
+        # anywhere, so only the instructions are limited.
+        reach = min(window, size) if size > 0 else window
         # The native pattern decoder is x86-only. Other architectures go straight to CFGFast.
         if not use_native:
             rows: list[dict[str, Any]] = []
@@ -322,7 +329,7 @@ def _switch_scanner(
             rows = _find_switches_impl(
                 cfg,
                 va,
-                window=window,
+                window=reach,
                 info=shared_info,
                 md_lite=shared_lite,
                 md_detail=shared_detail,
@@ -330,7 +337,7 @@ def _switch_scanner(
                 extent_index=shared_extents,
             )
         else:
-            rows = find_switches(cfg, va, window=window)
+            rows = find_switches(cfg, va, window=reach)
         if not use_angr or any(row["entries"] for row in rows):
             return rows
 
@@ -339,7 +346,7 @@ def _switch_scanner(
         try:
             if image is None:
                 image = AngrImage(cfg.target_binary)
-            return _angr_switches(image, va, window) or rows
+            return _angr_switches(image, va, reach) or rows
         except AngrAnalysisError as exc:
             error_exit(str(exc), json_mode=json_output)
 
@@ -524,7 +531,7 @@ def main(
     if not cfg.target_binary.exists():
         error_exit(f"Binary not found at {cfg.target_binary}", json_mode=json_output)
 
-    switches = _switch_scanner(cfg, window, use_angr, json_output)(va_int)
+    switches = _switch_scanner(cfg, window, use_angr, json_output)(va_int, 0)
     if json_output:
         json_print({"va": f"0x{va_int:08x}", "switches": switches})
         return
@@ -601,8 +608,8 @@ def _scan_all(
     """Scan every discovery entry and report those containing dispatches.
 
     Recon pass for the "which of my remaining functions are switch
-    dispatches?" question — each function is disassembled up to *window*
-    bytes and checked for an indirect jump-table jmp.  *offset* / *limit*
+    dispatches?" question — each function is disassembled up to its size in the
+    inventory, at most *window* bytes, and checked for an indirect jump-table jmp.  *offset* / *limit*
     page the ranked hit list; ``count`` stays the unpaged total.
     """
     from rebrew.catalog import cached_function_list
@@ -629,7 +636,8 @@ def _scan_all(
                 va_int = parse_int_literal(str(va))
             except ValueError:
                 continue
-        switches = scan(va_int)
+        size = func.get("size")
+        switches = scan(va_int, size if type(size) is int else 0)
         if switches:
             name = func.get("name") or f"fcn.{va_int:08x}"
             found.append(
@@ -671,17 +679,19 @@ def _scan_all(
     console.print(f"[bold]{counted(total, 'function')} with jump-table dispatches:[/]")
     print_truncated_if(truncated, len(paged), total, offset, limit)
     table = TerminalTable()
-    for label in ("VA", "Function", "Dispatches", "Cases", "Inspect"):
+    for label in ("VA", "Function"):
         table.add_column(label)
+    for label in ("Dispatches", "Cases"):
+        table.add_column(label, justify="right")
     for f in paged:
         table.add_row(
-            f"{f['va']}",
-            untrusted_ident(f["name"]),
-            str(f["dispatches"]),
-            str(f["cases"]),
-            f"rebrew binary switches {f['va']}" + (" --angr" if use_angr else ""),
+            f"{f['va']}", untrusted_ident(f["name"]), f"{f['dispatches']:,}", f"{f['cases']:,}"
         )
     console.print(table)
+    if paged:
+        console.print(
+            f"rebrew binary switches VA{' --angr' if use_angr else ''} shows the cases of a function"
+        )
 
 
 def main_entry() -> None:
