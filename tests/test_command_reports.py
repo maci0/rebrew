@@ -50,6 +50,8 @@ class TestErrorText:
                 "unreadable signature a.sig: no such file or directory",
             ),
             ("skipping b: Is a directory: 'b'", "skipping b: is a directory: 'b'"),
+            ("Single-target project; no sources", "single-target project; no sources"),
+            ("Docker-built image not found", "Docker-built image not found"),
         ],
     )
     def test_system_and_validator_words(

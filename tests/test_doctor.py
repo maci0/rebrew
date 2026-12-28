@@ -1,5 +1,6 @@
 """Tests for rebrew doctor diagnostic command."""
 
+import ast
 import json
 import sys
 from pathlib import Path
@@ -2004,3 +2005,25 @@ def test_doctor_lists_each_decompiler_and_what_it_lacks(
     assert result.status == OK
     assert result.message.startswith("available: kuna; not available: r2ghidra (neither rizin")
     assert ("m2c" in result.message) == (arch == "arm32")
+
+
+def test_every_fix_is_an_instruction() -> None:
+    """``fix:`` starts with what to do, as a sentence."""
+    from rebrew.doctor import checks
+
+    literals: list[tuple[str, int, str, str]] = []
+    for path in sorted(Path(checks.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.keyword) or node.arg != "fix":
+                continue
+            value = node.value
+            parts = value.values if isinstance(value, ast.JoinedStr) else [value]
+            if not all(isinstance(part, ast.Constant | ast.FormattedValue) for part in parts):
+                continue
+            ends = [part.value if isinstance(part, ast.Constant) else "?" for part in parts]
+            if ends != [""]:
+                literals.append((path.name, value.lineno, str(ends[0]), str(ends[-1])))
+    assert len(literals) > 40
+    assert [
+        item for item in literals if not item[2][:1].isupper() or not item[3].endswith((".", "?"))
+    ] == []

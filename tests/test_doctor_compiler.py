@@ -621,7 +621,7 @@ class TestCheckToolchainAlignment:
         result = check_toolchain_alignment(self._cfg_with_binary(tmp_path))
         assert result.status == FAIL
         assert "GCC 8" in result.message
-        assert "does not align" in (result.fix or "")
+        assert (result.fix or "").startswith("Set the compiler profile to mingw-16.2.0. ")
 
     def test_delphi_mismatch_fails(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """A Delphi target with the default msvc-6.0 profile fails alignment;

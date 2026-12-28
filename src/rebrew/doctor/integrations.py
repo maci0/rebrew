@@ -406,6 +406,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             message="BinSync state dir configured but declib (the binsync extra) is not "
             "installed: every sync push/pull/summary exits before writing",
             fix=(
+                "Install the binsync extra: "
                 f"uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v{__version__}' "
                 "(or from a checkout: uv sync --extra binsync)."
             ),
@@ -463,7 +464,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             status=WARN,
             message=f"BinSync state dir {state} is not a git repository; the "
             "plugin workflow expects a versioned shared state",
-            fix="git init the state dir (or clone the team's state repo).",
+            fix="Run 'git init' in the state directory, or clone the team's state repository.",
         )
     # Staleness: if nothing has been committed recently, the plugin (or a
     # collaborator) is not relaying; Ghidra will never see the export.
@@ -578,7 +579,7 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
         status=WARN,
         message=f"{info.crt} ({info.crt_linkage}) needs base_cflags {detected}, "
         f"project has '{base_cflags or '(unset)'}'",
-        fix=f'Set base_cflags = "/nologo /c {detected}" in rebrew-project.toml',
+        fix=f'Set base_cflags = "/nologo /c {detected}" in rebrew-project.toml.',
     )
 
 
@@ -802,7 +803,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
                 status=WARN,
                 message=f"binary shows {opt_level} wrapper styles; project cflags "
                 f"'{cflags}' can only match one half; use per-function flag sweeps",
-                fix="rebrew match flags <file>",
+                fix="Run 'rebrew match flags <file>'.",
             )
         # No pinned project flag is not evidence of per-function flags: an
         # unset ``cflags`` still compiles every function with resolve_cflags'
@@ -827,7 +828,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         name="Optimization level",
         status=WARN,
         message=f"binary fingerprint shows {detected}, project cflags is '{cflags or '(unset)'}'",
-        fix=f'Set compiler cflags to "{detected}" in rebrew-project.toml (or per-function metadata)',
+        fix=f'Set compiler cflags to "{detected}" in rebrew-project.toml (or per-function metadata).',
     )
 
 

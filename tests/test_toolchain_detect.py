@@ -106,7 +106,10 @@ class TestProfileMatches:
         info = ToolchainInfo(family="mingw")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "mingw-16.2.0" in (expl or "")
+        assert expl == (
+            "Set the compiler profile to mingw-16.2.0. 'msvc-6.0' does not build MinGW GCC code "
+            "(docs/TOOLCHAIN.md of rebrew)."
+        )
 
     def test_delphi_profile_mismatch(self) -> None:
         # Only delphi-1.0 compares Delphi NE spans; another 16-bit-capable
@@ -141,7 +144,7 @@ class TestProfileMatches:
         info = ToolchainInfo(family="symantec")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "symantec" in (expl or "")
+        assert expl == "Document the functions as blockers: no profile builds Symantec C++ code."
 
     def test_zig_is_structural_caveat(self) -> None:
         info = ToolchainInfo(family="zig")
@@ -158,13 +161,13 @@ class TestProfileMatches:
         info = ToolchainInfo(family="watcom")
         aligned, expl = profile_matches_detection("msvc-6.0", info)
         assert aligned is False
-        assert "watcom" in (expl or "")
+        assert "'msvc-6.0' does not build Watcom C/C++ code" in (expl or "")
 
     def test_borlandc_never_matches(self) -> None:
         info = ToolchainInfo(family="borlandc")
         aligned, expl = profile_matches_detection("mingw-16.2.0", info)
         assert aligned is False
-        assert "borlandc" in (expl or "")
+        assert "'mingw-16.2.0' does not build Borland C/C++ code" in (expl or "")
 
 
 class TestDetectionText:
@@ -238,8 +241,8 @@ class TestDetectWithDie:
         assert info.version_hint == "MSVC 6.0"
         assert info.detected_by == "die"
         assert info.evidence == [
-            "DIE: linker Microsoft Linker(5.12.8034)",
-            "DIE: compiler Microsoft Visual C/C++(12.00.9782)[C]",
+            "Detect It Easy: linker Microsoft Linker(5.12.8034)",
+            "Detect It Easy: compiler Microsoft Visual C/C++(12.00.9782)[C]",
         ]
 
     @pytest.mark.parametrize(
@@ -247,16 +250,19 @@ class TestDetectWithDie:
         [
             (
                 "Compiler: GCC ((Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0)",
-                "DIE: compiler GCC (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+                "Detect It Easy: compiler GCC (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
             ),
             (
                 "Compiler: GCC((GNU) 4.8.5)[EXEC AMD64-64]",
-                "DIE: compiler GCC (GNU) 4.8.5[EXEC AMD64-64]",
+                "Detect It Easy: compiler GCC (GNU) 4.8.5[EXEC AMD64-64]",
             ),
-            ("compiler: GCC(13.3.0)", "DIE: compiler GCC(13.3.0)"),
-            ("Compiler: MinGW (GCC: (GNU) 13-win32)", "DIE: compiler MinGW (GCC 13-win32)"),
-            ("Compiler: GCC (GCC: (GNU) 13-win32)", "DIE: compiler GCC (GNU) 13-win32"),
-            ("", "DIE: compiler GCC"),
+            ("compiler: GCC(13.3.0)", "Detect It Easy: compiler GCC(13.3.0)"),
+            (
+                "Compiler: MinGW (GCC: (GNU) 13-win32)",
+                "Detect It Easy: compiler MinGW (GCC 13-win32)",
+            ),
+            ("Compiler: GCC (GCC: (GNU) 13-win32)", "Detect It Easy: compiler GCC (GNU) 13-win32"),
+            ("", "Detect It Easy: compiler GCC"),
         ],
     )
     def test_compiler_evidence_names_the_type_once(
@@ -303,7 +309,7 @@ class TestDetectWithDie:
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert (info.family, info.version_hint) == ("mingw", "GCC 13-win32")
-        assert info.evidence == [f"DIE: compiler {name} (13-win32)"]
+        assert info.evidence == [f"Detect It Easy: compiler {name} (13-win32)"]
 
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
@@ -1370,12 +1376,12 @@ class TestGccOutsidePe:
         # Detect It Easy 4.0 finds libgcc_s in a Mach-O file and gives no version.
         info = self._detect(monkeypatch, path, "gcc", "")
         assert (info.family, info.arch, info.format) == ("gcc", arch, "macho")
-        assert info.evidence[0] == "DIE: compiler gcc"
+        assert info.evidence[0] == "Detect It Easy: compiler gcc"
         assert compatible_profiles(info) is None
         assert suggest_profile(info, path) is None
         aligned, why = profile_matches_detection("gcc-14.2.0", info)
         assert aligned is False
-        assert f"does not target GCC on {arch} Mach-O;" in (why or "")
+        assert (why or "").startswith(f"Choose a profile for GCC on {arch} Mach-O (")
 
     @pytest.mark.parametrize(("machine", "bits"), [(40, 32), (3, 32), (183, 64)])
     def test_another_architecture_gets_no_suggestion(
@@ -1390,6 +1396,6 @@ class TestGccOutsidePe:
         for profile in ("msvc-6.0", "mingw-16.2.0", "gcc-14.2.0"):
             aligned, why = profile_matches_detection(profile, info)
             assert aligned is False
-            assert f"does not target GCC on {info.arch}" in (why or "")
+            assert (why or "").startswith(f"Choose a profile for GCC on {info.arch}")
         # The table does not know which console or embedded GCC fits, so it accepts one.
         assert profile_matches_detection("gcc-2.95.2-ps1", info) == (True, None)

@@ -883,8 +883,8 @@ def check_cache_backend(cfg: ProjectConfig) -> CheckResult:
         status=FAIL,
         message=f"[cache] backend = {backend!r} is not a registered backend",
         fix=(
-            f"Known backends: {', '.join(known)}; set [cache] backend in "
-            "rebrew-project.toml or install the plugin that provides it"
+            f"Set [cache] backend in rebrew-project.toml to one of {', '.join(known)}, or "
+            "install the plugin that provides it."
         ),
     )
 
@@ -944,8 +944,8 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             status=WARN,
             message="wibo not found",
             fix=(
-                "Run 'rebrew init --install-wibo' or download manually from "
-                "https://github.com/decompals/wibo"
+                "Run 'rebrew init --install-wibo' or download it manually "
+                "(https://github.com/decompals/wibo)."
             ),
         )
 

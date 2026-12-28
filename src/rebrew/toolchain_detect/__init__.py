@@ -52,6 +52,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -859,11 +860,17 @@ def compatible_profiles(info: ToolchainInfo) -> set[str] | None:
     return profiles or None
 
 
+def _one_of(profiles: Iterable[str]) -> str:
+    """The profiles to choose from, as a fix names them."""
+    names = sorted(profiles)
+    return names[0] if len(names) == 1 else f"one of {', '.join(names)}"
+
+
 def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, str | None]:
     """Return ``(aligned, explanation)`` for *profile* vs a detection.
 
     *aligned* is True when the configured profile can plausibly byte-match
-    the detected family; *explanation* carries a fix hint when not.
+    the detected family; *explanation* says what to change, then why.
     """
     compatible = compatible_profiles(info)
     if compatible is None:
@@ -876,21 +883,20 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             if not any(profile in (names or ()) for names in tables):
                 return True, None
             return False, (
-                f"profile '{profile}' does not target GCC on {info.machine}; "
-                "'rebrew toolchain list' prints every profile. If none targets it, document the "
-                "functions as blockers"
+                f"Choose a profile for GCC on {info.machine} ('rebrew toolchain list' prints every "
+                f"profile). '{profile}' does not target it. If none does, document the functions as "
+                "blockers."
             )
         return False, (
-            f"{info.family} ABI: no rebrew compiler profile can match; document as blocker "
-            "(no supported toolchain)."
+            f"Document the functions as blockers: no profile builds {compiler_name(info.family, '')} "
+            "code."
         )
     if profile not in compatible:
         return (
             False,
             (
-                f"configured profile '{profile}' does not align with detected family '{info.family}' "
-                f"({', '.join(sorted(compatible))} would fit); see the rebrew repo's"
-                " docs/TOOLCHAIN.md"
+                f"Set the compiler profile to {_one_of(compatible)}. '{profile}' does not build "
+                f"{compiler_name(info.family, '')} code (docs/TOOLCHAIN.md of rebrew)."
             ),
         )
     # When PE metadata identifies an exact MSVC build, check the profile
@@ -899,9 +905,8 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         return (
             False,
             (
-                f"binary was built with MSVC {info.msvc_version}, and profile '{profile}' is a "
-                "different compiler build; switch to one of: "
-                f"{', '.join(sorted(info.suggested_profiles))}"
+                f"Set the compiler profile to {_one_of(info.suggested_profiles)}. The binary was "
+                f"built with MSVC {info.msvc_version}, and '{profile}' is another build."
             ),
         )
     # Code-generator check: the VC6 service packs share cl.exe 12.00.8804 but
@@ -917,18 +922,17 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             return (
                 False,
                 (
-                    f"binary's x87 compares are Processor-Pack codegen, but profile '{profile}' is a "
-                    f"plain VC6 generator; switch to {', '.join(sorted(pack_profiles))} "
-                    "(game code compiled with the pack cannot be reproduced by an SP6 profile)"
+                    f"Set the compiler profile to {_one_of(pack_profiles)}. The x87 compares of the "
+                    f"binary come from the Processor Pack, which '{profile}' does not have."
                 ),
             )
         if info.codegen == "plain" and is_pack:
             return (
                 False,
                 (
-                    f"binary's x87 compares are plain VC6 codegen, but profile '{profile}' carries the "
-                    "Processor Pack; switch to a plain VC6 profile "
-                    "(e.g. msvc-6.0-sp6) or the FP-comparing functions will not match"
+                    "Set the compiler profile to a plain VC6 one, such as msvc-6.0-sp6. The x87 "
+                    f"compares of the binary are plain VC6, and '{profile}' has the Processor Pack, so "
+                    "functions that compare floating-point values do not match."
                 ),
             )
     # Arch dimension: a 16-bit DOS/NE binary can only be byte-matched by
@@ -943,25 +947,24 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
         return (
             False,
             (
-                f"detected 16-bit binary but profile '{profile}' is a 32/64-bit "
-                f"compiler; switch to one of: {', '.join(bitness16_profiles())} "
-                "(e.g. msvc-1.52 / borland-3.1 / borland-2.0) or document the functions as blockers"
+                f"Set the compiler profile to {_one_of(bitness16_profiles())}, or document the "
+                f"functions as blockers. The binary is 16-bit and '{profile}' is not."
             ),
         )
     if info.arch and info.arch != "x86_16" and profile in bitness16_profiles():
         return (
             False,
             (
-                f"profile '{profile}' is a 16-bit compiler but the binary is "
-                f"{info.arch}; use a 32/64-bit profile (e.g. msvc-6.0)"
+                f"Set the compiler profile to a 32-bit or 64-bit one, such as msvc-6.0. '{profile}' "
+                f"is a 16-bit compiler and the binary is {info.arch}."
             ),
         )
     if info.family == "zig":
         return (
             True,
             (
-                "binary looks Zig-built (LLVM codegen): mingw-16.2.0 may only match structurally; "
-                "see the rebrew repo's docs/TOOLCHAIN.md"
+                "Read docs/TOOLCHAIN.md of rebrew first: the binary looks Zig-built (LLVM code), and "
+                "mingw-16.2.0 may only match it structurally."
             ),
         )
     return True, None

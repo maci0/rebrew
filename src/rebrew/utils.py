@@ -1071,8 +1071,8 @@ def error_text(text: str) -> str:
     text = _os_reason_re().sub(lambda match: match[0][0].lower() + match[0][1:], text)
     for pattern, words in _VALIDATOR_WORDS:
         text = pattern.sub(words, text)
-    word = re.match(r"[A-Z][a-z]*(?=[ ,:])", text)
-    if word is None or word[0] in _PROPER_NAMES:
+    word = re.match(r"[A-Z][a-z]*(?:-[a-z]+)*(?=[ ,:])", text)
+    if word is None or word[0].partition("-")[0] in _PROPER_NAMES:
         return text
     return text[0].lower() + text[1:]
 

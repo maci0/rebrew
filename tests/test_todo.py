@@ -3482,3 +3482,35 @@ def test_todo_table_prints_names_and_descriptions_literally() -> None:
     assert "[bold red]evil[/bold red]" in text
     assert "[link=https://example.invalid]click[/link]" in text
     assert "\\x1b]8;" not in console.export_text(styles=True)
+
+
+@pytest.mark.parametrize("other", [None, "Another reason"])
+def test_todo_table_has_no_empty_column(other: str | None) -> None:
+    """A reason that every row shares stands under the list only."""
+    from io import StringIO
+
+    from rich.console import Console
+
+    from rebrew.todo import CAT_COMPILE_ERROR, TodoItem
+    from rebrew.todo.render import render_todo_list
+
+    reasons = ["Shared reason", "Shared reason", "Shared reason", *([other] if other else [])]
+    items = [
+        TodoItem(
+            category=CAT_COMPILE_ERROR,
+            roi_score=1,
+            va=0x1000 + index,
+            name=f"_f{index}",
+            size=12,
+            filename="a.c",
+            description=reason,
+            command="rebrew verify",
+        )
+        for index, reason in enumerate(reasons)
+    ]
+    buffer = StringIO()
+    render_todo_list(items, items, 0, out_console=Console(file=buffer, width=160))
+    text = buffer.getvalue()
+    assert ("What to do" in text) == (other is not None)
+    assert text.count("Shared reason") == 1
+    assert "Rows 1-3: Shared reason" in text

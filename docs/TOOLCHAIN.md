@@ -973,8 +973,8 @@ NE/DOS binary (for example Windows 3.x games) accepts only profiles with registr
 `bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s
 wcc386 is 32-bit). `msvc-6.0` on an NE project passes the family check but
 would silently yield `COMPILE_ERROR` for every function; the arch check
-catches it with a fix hint ("switch to msvc-1.52 / borland-3.1 / borland-2.0
-or document as blockers"). See `profile_matches_detection` in
+catches it, and `doctor` names the 16-bit profiles to choose from. See
+`profile_matches_detection` in
 [`rebrew.toolchain_detect`](../src/rebrew/toolchain_detect/__init__.py).
 
 ### Extending the registry (third-party / project-local toolchains)
@@ -1037,7 +1037,7 @@ Extension points completing a plugin toolchain's integration:
 - **`rebrew.msvc_versions`**: version-exact MSVC matching. Zero-arg callable
   returning `dict["build:<n>" | "linker:<M>.<m>", list[profile]]` (for example
   `{"build:8168": ["mytc"]}`); the profiles join `suggested_profiles` for
-  that build/linker era, so doctor's "different compiler build" check accepts
+  that build/linker era, so doctor's check of the MSVC build accepts
   an MSVC-derivative plugin for its exact build (union per key: a build
   number is evidence, not an identity).
 - **`rebrew.binary_loaders`**: novel container formats. A callable `(path,

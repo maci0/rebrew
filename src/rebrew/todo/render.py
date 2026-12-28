@@ -161,16 +161,19 @@ def render_todo_list(
     # Match is the figure that must not read as 100% for a near miss.
     table.add_column("Match", justify="right", no_wrap=True)
     table.add_column("Delta", justify="right", no_wrap=True)
-    table.add_column("What to do")
 
     # One reason for most of the list is printed once, under it.
     reasons = Counter(item.description for item in display_items)
     shared, uses = reasons.most_common(1)[0] if reasons else ("", 0)
     if uses < _SHARED_REASON:
         shared = ""
+    described = uses < len(display_items) or not shared
+    if described:
+        table.add_column("What to do")
 
     for i, item in enumerate(display_items, offset + 1):
         color = CATEGORY_COLORS.get(item.category, "none")
+        reason = "" if item.description == shared else untrusted_ident(item.description)
         table.add_row(
             str(i),
             f"[{color}]{item.category}[/{color}]",
@@ -179,7 +182,7 @@ def render_todo_list(
             byte_size(item.impact_bytes) if item.impact_bytes else "-",
             f"{floor_pct(item.match_percent, 100):.1f}%" if item.match_percent is not None else "-",
             byte_size(item.byte_delta) if item.byte_delta is not None else "-",
-            "" if item.description == shared else untrusted_ident(item.description),
+            *([reason] if described else []),
         )
 
     per_category: dict[str, int] = {}
