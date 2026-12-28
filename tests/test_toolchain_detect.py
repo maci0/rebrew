@@ -311,6 +311,22 @@ class TestDetectWithDie:
         assert (info.family, info.version_hint) == ("mingw", "GCC 13-win32")
         assert info.evidence == [f"Detect It Easy: compiler {name} (13-win32)"]
 
+    def test_a_range_of_versions_is_written_small(self, monkeypatch) -> None:
+        value = {
+            "type": "compiler",
+            "name": "GCC",
+            "version": "3.X",
+            "string": "Compiler: GCC (3.X)",
+        }
+        monkeypatch.setattr("rebrew.toolchain_detect.find_diec", lambda: Path("diec"))
+        monkeypatch.setattr(
+            "rebrew.toolchain_detect.run_diec", lambda *a, **k: [{"values": [value]}]
+        )
+        info = detect_with_die(Path("x"))
+        assert info is not None
+        assert info.version_hint == "GCC 3.x"
+        assert info.evidence == ["Detect It Easy: compiler GCC (3.x)"]
+
     def test_delphi_detection(self, monkeypatch) -> None:
         dets = [
             {

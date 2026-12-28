@@ -867,17 +867,25 @@ any project ("what built this exe?" before onboarding); inside a project it
 also reports whether the configured profile can byte-match (`--json`
 machine-readable). Layers, best-first:
 
-1. **Detect It Easy** (`diec -j --heuristicscan`): strongest signatures for
+1. **The `.comment` section** of an ELF file: GCC and Clang write their name and
+   version there ("GCC: (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0" is GCC 13.3.0).
+   When it names one of them, Detect It Easy does not run. A program built with
+   Clang names GCC too, for the startup files of the C library, and is `clang`.
+   Several compilers or versions give the confidence `medium`, and the version is
+   the newest. Without the section, a GCC version of Detect It Easy below 5 becomes
+   "GCC 5 or later" when the file has names of the libstdc++ of GCC 5 (`__cxx11`,
+   `GLIBCXX_3.4.21` and later).
+2. **Detect It Easy** (`diec -j --heuristicscan`): strongest signatures for
    MSVC (per-version, for example `12.00.9782` = MSVC 6.0), Borland/Delphi, linkers.
    Used when `diec` is on PATH or vendored at `tools/diec/diec` with its
    bundled libraries in `tools/diec/lib/`. Supported: Detect It Easy 4.0
    (release `4.0.0`, https://github.com/horsicq/DIE-engine/releases/tag/4.0.0;
    Arch package `detect-it-easy-bin`); 3.x unsupported. Without it, evidence
    records `Detect It Easy not available` and other backends decide.
-2. **PDB** (`llvm-pdbutil`), when a sibling `.pdb` exists: the `S_COMPILE3`
+3. **PDB** (`llvm-pdbutil`), when a sibling `.pdb` exists: the `S_COMPILE3`
    record carries the compiler version and may include symbolic CodeView
    flags (compilation attributes). A `.zig-cache` module path identifies Zig.
-3. **PE metadata** (Rich header / linker version / CRT imports): the strongest
+4. **PE metadata** (Rich header / linker version / CRT imports): the strongest
    **per-version** MSVC fingerprint, no external tool. LINK.EXE's Rich header
    records the compiler front/back-end build; with the optional-header linker
    version it pins the exact compiler (for example linker 6.0 + C1 9782 =
@@ -894,10 +902,10 @@ machine-readable). Layers, best-first:
    falls back to the linker era, as for an unknown build. C1 30729 (VC 2008
    SP1) suggests the offered `msvc-9.0` profile: a compiler candidate, not an
    established byte match.
-4. **Structural heuristics**: `.buildid` and `.eh_frame` sections, GNU `0f 1f` nops vs MSVC
+5. **Structural heuristics**: `.buildid` and `.eh_frame` sections, GNU `0f 1f` nops vs MSVC
    alignment nops / int3 padding, imports, Delphi RTL strings, GCC
    arg-passing era (pre-8 push style vs modern accumulate style).
-5. **MSVC optimization fingerprint**: `.text` wrapper-call codegen identifies
+6. **MSVC optimization fingerprint**: `.text` wrapper-call codegen identifies
    the build's optimization level: `/O2` (load-first `mov eax,[esp+4]; push
    eax` + `add esp,N`) vs `/O1` (push-[mem] `push dword [esp+4]` + `pop
    ecx`), or `mixed` when both appear (per-file /O overrides, common in MS
@@ -966,8 +974,8 @@ constant-caching fingerprint) is a reason to try MSVC 4.x or 5.0.
 The alignment check fails when the detected family has no compatible profile
 and passes with a warning for families that may only match
 structurally (Zig under `mingw-16.2.0`). GCC is the family `mingw` on a PE file
-and `gcc` on any other. The `gcc` profiles of the table build for x86-64 ELF; for
-another architecture and for Mach-O rebrew suggests none, and the check passes for a GCC
+and `gcc` on any other. The `gcc` and `clang` profiles of the table build for x86-64 ELF; for
+another architecture and for Mach-O rebrew suggests none, and the check passes for a
 profile outside the table, such as `gcc-2.95.2-ps1`. It is **arch-aware**: a 16-bit
 NE/DOS binary (for example Windows 3.x games) accepts only profiles with registry
 `bits = 16` (for example `msvc-1.52`, `borland-3.1`, `delphi-1.0`; `watcom-2.0-win32`'s

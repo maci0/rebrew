@@ -200,7 +200,7 @@ def blocker_reason(family: str, size: int, version_hint: str) -> str:
             "Borland Delphi application code; compare the whole-program NE build "
             "span; setting up Pascal sources is pending"
         )
-    if family in ("mingw", "zig", "gcc"):
+    if family in ("mingw", "zig", "gcc", "clang"):
         from rebrew.toolchain_detect import compiler_name
 
         # The hint carries PDB/DIE strings from the binary into a ``/* ... */``

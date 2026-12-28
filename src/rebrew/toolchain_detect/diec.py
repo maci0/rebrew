@@ -161,7 +161,12 @@ def _record_text(string: str) -> str:
     """
     text = re.sub(r"^(?:compiler|linker)\s*:\s*", "", string, flags=re.IGNORECASE)
     text = re.sub(r"^GCC\s*\(GCC:\s*", "GCC (", text).replace("GCC: (GNU) ", "GCC ")
-    return re.sub(r"^([^()]+?)\s*\((\(.+)\)(?=\[|$)", r"\1 \2", text)
+    return _range(re.sub(r"^([^()]+?)\s*\((\(.+)\)(?=\[|$)", r"\1 \2", text))
+
+
+def _range(version: str) -> str:
+    """A range of versions as text writes it: Detect It Easy says "3.X" for 3.x."""
+    return re.sub(r"(?<=\d\.)X\b", "x", version)
 
 
 def _is_pe(path: Path) -> bool:
@@ -179,7 +184,7 @@ def _is_pe(path: Path) -> bool:
 
 def _gcc_version(version: str) -> str:
     """The version in the ident string of GCC: "GCC: (GNU) 13-win32" is 13-win32."""
-    return version.removeprefix("GCC:").strip().removeprefix("(GNU)").strip()
+    return _range(version.removeprefix("GCC:").strip().removeprefix("(GNU)").strip())
 
 
 def diec_version_hint(dets: list[dict[str, object]]) -> str:

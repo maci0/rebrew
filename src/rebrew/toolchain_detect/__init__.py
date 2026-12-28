@@ -94,6 +94,7 @@ lazy from rebrew.toolchain_detect.diec import (
     linker_era_hint,
     run_diec,
 )
+lazy from rebrew.toolchain_detect.ident import detect_with_comment, raise_to_libstdcxx
 lazy from rebrew.toolchain_detect.tables import (
     BACKEND_DISPLAY,
     BINARY_DETECTOR_ENTRY_POINT_GROUP,
@@ -205,10 +206,20 @@ def _detect_toolchain_core(
     unknown."""
     path = Path(path)
     info = ToolchainInfo()
+    # One read for the ident strings, the string list and the full-file marker scan.
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        logger.warning("cannot read %s for string evidence: %s", path, exc)
+        raw = b""
 
-    # --- Backend 1: DIE (strongest family/version signatures) ---
-    die_info = detect_with_die(path)
-    if die_info is not None:
+    # --- Backend 1: the compiler an ELF file names itself, else DIE's signatures ---
+    named = detect_with_comment(raw)
+    die_info = named or detect_with_die(path)
+    if named is not None:
+        info = named
+    elif die_info is not None:
+        raise_to_libstdcxx(die_info, raw)
         info.evidence.extend(die_info.evidence)
         if die_info.family != "unknown":
             info.family = die_info.family
@@ -262,14 +273,6 @@ def _detect_toolchain_core(
                 info.confidence = pe_info.confidence
 
     # --- Backend 3: structural heuristics (always available) ---
-    # Read the file once: the capped string list and the full-file marker
-    # scan below both need the same bytes, and reading it twice copied a
-    # large binary twice.
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        logger.warning("cannot read %s for string evidence: %s", path, exc)
-        raw = b""
     # String signals run FIRST — they decide the family for formats
     # load_binary cannot parse (e.g. 16-bit NE Delphi), where the
     # section/import/codegen signals below are unavailable.
@@ -803,8 +806,8 @@ def detect_toolchain(
     """Detect the compiler family behind *path*.
 
     Backends run best-first and their evidence merges:
-    DIE (``diec``) -> PDB (``llvm-pdbutil``) -> PE metadata -> structural
-    heuristics. The first backend to identify the family supplies that decision.
+    the ``.comment`` section of an ELF file, or DIE (``diec``) -> PDB
+    (``llvm-pdbutil``) -> PE metadata -> structural heuristics. The first backend to identify the family supplies that decision.
     Later backends add version and flag evidence. An unavailable DIE backend
     is recorded in the evidence.
 
@@ -850,13 +853,17 @@ def detect_toolchain(
 def compatible_profiles(info: ToolchainInfo) -> set[str] | None:
     """The profiles that can byte-match the binary of *info*, ``None`` when there is none.
 
-    The family decides, except for GCC outside PE: the packaged profiles write x86-64
+    The family decides, except for GCC and Clang outside PE: the packaged profiles write x86-64
     ELF code, so another architecture or format has only the profiles a plugin declares.
     """
     profiles = detection_tables().profile_compat.get(info.family)
-    if info.family == "gcc" and profiles and (info.arch != "x86_64" or info.format != "elf"):
+    if (
+        info.family in ("clang", "gcc")
+        and profiles
+        and (info.arch != "x86_64" or info.format != "elf")
+    ):
         # A new set: the table is shared.
-        profiles = profiles.difference(PROFILE_COMPAT["gcc"] or ())
+        profiles = profiles.difference(PROFILE_COMPAT[info.family] or ())
     return profiles or None
 
 
@@ -876,14 +883,14 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
     if compatible is None:
         if info.family == "unknown":
             return True, None  # unknown family: don't second-guess the user
-        if info.family == "gcc":
-            # GCC for another architecture: the table cannot say whether a console or
-            # embedded GCC fits, only that a profile of another compiler or target does not.
+        if info.family in ("clang", "gcc"):
+            # Another architecture: the table cannot say whether the compiler of a console or
+            # an embedded system fits, only that a profile of another compiler or target does not.
             tables = detection_tables().profile_compat.values()
             if not any(profile in (names or ()) for names in tables):
                 return True, None
             return False, (
-                f"Choose a profile for GCC on {info.machine} ('rebrew toolchain list' prints every "
+                f"Choose a profile for {compiler_name(info.family, '')} on {info.machine} ('rebrew toolchain list' prints every "
                 f"profile). '{profile}' does not target it. If none does, document the functions as "
                 "blockers."
             )
@@ -1066,6 +1073,7 @@ __all__ = [
     "count_const_hoists",
     "count_masked",
     "detect_toolchain",
+    "detect_with_comment",
     "detect_with_die",
     "detect_with_pdb",
     "detect_with_pe_meta",

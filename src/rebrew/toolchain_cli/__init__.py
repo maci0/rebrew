@@ -408,9 +408,9 @@ def detect_cmd(
         ("Compatible", ", ".join(profiles)),
     ]
     console.print(field_list((label, untrusted_text(value or "")) for label, value in fields))
-    if not profiles and info.family == "gcc":
+    if not profiles and info.family in ("clang", "gcc"):
         console.print(
-            "[yellow]warning:[/yellow] rebrew suggests no profile for GCC on "
+            f"[yellow]warning:[/yellow] rebrew suggests no profile for {compiler_name(info.family, '')} on "
             f"{untrusted_text(info.machine)}. "
             "'rebrew toolchain list' prints every profile."
         )
