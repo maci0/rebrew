@@ -525,7 +525,7 @@ def execute_search(
             mutation_weights = live_mutation_weights(params, clock=clock)
         if mutation_weights and not json_output:
             console.print(
-                f"[dim]mutation focus:[/dim] {counted(len(mutation_weights), 'operator')} "
+                f"[dim]Mutation focus:[/dim] {counted(len(mutation_weights), 'operator')} "
                 f"weighted {MUTATION_FOCUS_WEIGHT}x"
             )
         elif mutation_weights is None and not json_output:

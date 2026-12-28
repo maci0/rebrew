@@ -227,7 +227,7 @@ class TestSmoke:
             (
                 125,
                 "docker: Error response from daemon: No such image: rebrew/msvc:6.0\n\nRun help",
-                "is not built; run 'rebrew toolchain build msvc-6.0'",
+                "FAIL (image rebrew/msvc:6.0-win32 is not built)",
             ),
             (1, "a " * 90 + "\n\nlast words", "compile exited 1: …a a "),
         ],

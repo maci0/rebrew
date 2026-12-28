@@ -815,7 +815,9 @@ def adopt_cmd(
             json_mode=json_output,
         )
     try:
-        index, _archives, _objects = project_match_index(cfg, json_mode=json_output)
+        index, _archives, _objects = project_match_index(
+            cfg, json_mode=json_output, configured_only=True
+        )
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
     inventory = inventory_path_for(cfg.reversed_dir, cfg)

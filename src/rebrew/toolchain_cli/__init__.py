@@ -816,9 +816,7 @@ def smoke_cmd(
                     continue
                 detail = _last_words(r.stdout + r.stderr)
                 if r.returncode == 125 and "No such image" in r.stderr:
-                    results[tool] = (
-                        f"FAIL (image {spec.image} is not built; run 'rebrew toolchain build {tool}')"
-                    )
+                    results[tool] = f"FAIL (image {spec.image} is not built)"
                     infra_ok = False
                     continue
                 if r.returncode:
@@ -897,6 +895,10 @@ def smoke_cmd(
             said = [f"{n:,} {text}" for n, text in tally if n]
             if len(results) > 1 and said:
                 console.print(f"Of {counted(len(results), 'toolchain')}, {', '.join(said)}")
+            unbuilt = [tool for tool, status in results.items() if status.endswith("not built)")]
+            if unbuilt:
+                only = unbuilt[0] if len(unbuilt) == 1 else "NAME"
+                console.print(f"rebrew toolchain build {only} builds the image")
         if code != EXIT_OK:
             raise typer.Exit(code=code)
     finally:

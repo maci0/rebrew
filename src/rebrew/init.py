@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 lazy import hashlib
 lazy import json
+lazy import os
 lazy import re
 lazy import shutil
 lazy import subprocess
@@ -1546,7 +1547,7 @@ def main(
     if guess_compiler:
         if not binary_path.exists():
             error_exit(
-                f"cannot guess compiler: binary not found at {binary_path} "
+                f"cannot guess compiler: binary not found at {os.path.normpath(binary_path)} "
                 "(copy it into original/ first)",
                 json_mode=json_output,
             )
@@ -1837,7 +1838,7 @@ def main(
         console.print()
         console.print("[bold]Project created. Next steps[/bold]")
         if not (original_dir / binary_name).is_file():
-            console.print(f"Copy the binary to {markup_escape(binary)}.")
+            console.print(f"Copy the binary to {markup_escape(os.path.normpath(binary))}.")
         steps = [("rebrew todo", "pick the first function")]
         if wizard_ran:
             steps = [

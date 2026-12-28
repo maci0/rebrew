@@ -1646,12 +1646,14 @@ def project_match_index(
     stock_lib: list[str] | None = None,
     compile_commands: Path | None = None,
     json_mode: bool = False,
+    configured_only: bool = False,
 ) -> tuple[Index, list[Path], list[Path]]:
     """Index the archives and vendored objects a project match compares against.
 
     The selection matches the CLI: explicit ``--lib``/``--stock-lib`` replace
     the configured external archives, and vendored objects join unless the
-    caller named archives explicitly without a build database.
+    caller named archives explicitly without a build database. *configured_only* is
+    a command without those options: its error names the configuration instead.
     """
     from rebrew.compiler.toolchain import ToolchainError
 
@@ -1681,6 +1683,13 @@ def project_match_index(
     if compile_commands is not None or not explicit_archives:
         objects = vendored_objects(
             compile_commands or (cfg.root / COMPILE_COMMANDS_DEFAULT), cfg.root
+        )
+    if not archives and not objects and configured_only:
+        error_exit(
+            "nothing to check against: rebrew-project.toml names no library archive in "
+            f'[targets.{cfg.target_name}.external_libs], for example LIBCMT = "LIBCMT.lib"',
+            json_mode=json_mode,
+            code=EXIT_ERROR,
         )
     if not archives and not objects:
         error_exit(

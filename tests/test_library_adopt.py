@@ -225,6 +225,20 @@ class TestLibraryAdopt:
         assert "does not match" in result.output
         assert get_entry(cfg.metadata_dir, VA, "SERVER") == before
 
+    def test_a_project_without_an_archive_names_the_setting(self, tmp_path: Path) -> None:
+        """The command has no --lib, so its error must not advise it."""
+        cfg, _lib = _project(tmp_path)
+        with (
+            patch("rebrew.library.cli.require_config", return_value=cfg),
+            patch("rebrew.library.match.external_archive_args", return_value=([], [])),
+        ):
+            result = CliRunner().invoke(
+                umbrella, ["library", "adopt", f"0x{VA:x}", "--reason", "r", "--json"]
+            )
+        assert result.exit_code == 2
+        assert "[targets.SERVER.external_libs]" in result.output
+        assert "--lib" not in result.output
+
     def test_vendored_object_match_is_refused(self, tmp_path: Path) -> None:
         cfg, _lib = _project(tmp_path)
         with (

@@ -1492,11 +1492,11 @@ def _run_batch_mode(
             if backup:
                 item["replaced_backup"] = backup
             console.print(
-                f"[bold]CREATED[/bold] {untrusted_ident(item['file'])} ({byte_size(item['size'])})"
+                f"[bold]Created:[/bold] {untrusted_ident(item['file'])} ({byte_size(item['size'])})"
             )
             if backup:
                 console.print(f"  [dim]replaced source kept at: {untrusted_ident(backup)}[/dim]")
-            console.print(f"  [dim]TEST:[/] {untrusted_ident(item['test_command'])}")
+            console.print(f"  [dim]Test:[/] {untrusted_ident(item['test_command'])}")
             if item["size_warning"]:
                 console.print(f"  [yellow]warning:[/yellow] {item['size_warning']}")
 
@@ -1825,9 +1825,8 @@ def _run_append_mode(
     rel_path_val = rel_display_path(append_path, root)
     symbol_val = "_" + sanitize_name(generated_name)
     if not dry_run:
-        console.print(
-            f"[bold]{completed_action.upper()}[/bold] to {untrusted_ident(rel_path_val)}:"
-        )
+        done = "Appended to" if completed_action == "appended" else "Replaced the definition in"
+        console.print(f"[bold]{done}:[/bold] {untrusted_ident(rel_path_val)}")
     if overwrite_backup is not None:
         console.print(
             f"  [dim]replaced source kept at: {untrusted_ident(str(overwrite_backup))}[/dim]"

@@ -260,7 +260,12 @@ def _print_first_mismatch(
         return
     offset = f"0x{first['offset']:08x}"
     cat = first["category"]
-    if first["compiled"]:
+    if not first["target"]:
+        console.print(
+            f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
+            f"compiled has extra instruction: {untrusted_ident(first['compiled'])}"
+        )
+    elif first["compiled"]:
         console.print(
             f"{indent}[dim]first mismatch:[/dim] {offset} ({cat})  "
             f"target: {untrusted_ident(first['target'])}  "

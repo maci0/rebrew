@@ -422,21 +422,28 @@ class TestReportLines:
         _screen(monkeypatch, utils)
         assert utils.error_text(text) == shown
 
-    def test_first_mismatch_names_its_category(self) -> None:
+    @pytest.mark.parametrize(
+        ("target", "compiled", "shown"),
+        [
+            ("mov edx, 1", "mov edx, 2", "target: mov edx, 1  vs  compiled: mov edx, 2"),
+            ("push rbx", "", "target has extra instruction: push rbx"),
+            ("", "push r12", "compiled has extra instruction: push r12"),
+        ],
+    )
+    def test_first_mismatch_names_its_category(
+        self, target: str, compiled: str, shown: str
+    ) -> None:
         from rebrew.compare.near_diag import _print_first_mismatch
 
         buffer = StringIO()
         first = {
             "offset": 0x401294,
             "category": "structural",
-            "target": "mov edx, 1",
-            "compiled": "mov edx, 2",
+            "target": target,
+            "compiled": compiled,
         }
         _print_first_mismatch(Console(file=buffer, width=120), first)
-        assert buffer.getvalue() == (
-            "  first mismatch: 0x00401294 (structural)  "
-            "target: mov edx, 1  vs  compiled: mov edx, 2\n"
-        )
+        assert buffer.getvalue() == f"  first mismatch: 0x00401294 (structural)  {shown}\n"
 
     def test_built_line_has_the_whole_function(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.compiler.result import CompareResult

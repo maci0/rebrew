@@ -12,6 +12,7 @@
 - **Fix:** `library scan-signatures` without a signature file prints one error with a hint, and `binary strings --section` says when the file has no such section. `binary asm show` names the options of `--format nasm` that another view ignores.
 - **Fix:** `cfg target add` says "(auto-detected)" only when it read the binary, `source document-unmatched` says when nothing is left to document, `lint --fix --dry-run` reads "would drop 1 redundant cflags preset", and `blocker` prints a delta with its unit and who wrote it.
 - **Fix:** `binary switches --all` reads the instructions of a function up to its size in the inventory. It read 512 bytes and listed a function without a jump table when a neighbor had one, so `count` and `with_dispatches` drop for a project that had such rows. `--window` stays the limit for a function without a size.
+- **Fix:** `library adopt` without an archive names the setting `external_libs`; it advised options of `library match`. `diagnose near` says which side has an extra instruction, where it printed an empty target, and the summary of `prove --all` counts every function it tried. `init` prints the path of the binary without "..".
 
 ## [6.192.0] - 2026-12-28
 
