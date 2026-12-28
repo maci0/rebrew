@@ -2970,8 +2970,11 @@ def confirm_abort(prompt: str, *, skip_flag: str = "--force") -> None:
             kind="confirmation_required",
             hint=f"Pass {skip_flag} to skip the prompt.",
         )
+    question = textwrap.fill(
+        f"{prompt} [y/N]:", console.width - 2, break_long_words=False, break_on_hyphens=False
+    )
     try:
-        answer = typer.confirm(prompt, err=True)
+        answer = typer.confirm(question, err=True, show_default=False, prompt_suffix=" ")
     except typer.Abort, ClickAbort, EOFError, OSError:
         answer = False
     if answer:

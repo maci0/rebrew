@@ -1316,7 +1316,7 @@ def _print_submatch(report: dict[str, Any]) -> None:
     for run in runs:
         preview = " ; ".join(run["instructions"][:3])
         if run["length"] > 3:
-            preview += " ; ..."
+            preview += " ; …"
         table.add_row(run["left_va"], run["right_va"], str(run["length"]), untrusted_ident(preview))
     console.print(table)
 

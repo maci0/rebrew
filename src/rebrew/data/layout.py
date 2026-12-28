@@ -479,7 +479,7 @@ def _read_sources_or_fail(files: list[Path]) -> list[tuple[Path, str]]:
             f"{len(unreadable)} of {len(files)} source files, so global ownership "
             "cannot be determined: "
             + ", ".join(str(p) for p in unreadable[:_UNREADABLE_REPORT_LIMIT])
-            + ("..." if len(unreadable) > _UNREADABLE_REPORT_LIMIT else "")
+            + (", …" if len(unreadable) > _UNREADABLE_REPORT_LIMIT else "")
         )
     return texts
 

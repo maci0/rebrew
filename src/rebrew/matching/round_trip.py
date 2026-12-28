@@ -887,7 +887,7 @@ def _run_round_trip(
                     (i for i in range(trimmed_size) if patched[i] != original_slice[i]), 0
                 )
                 reason = "catalog_resolution_drift" if relocs else "compile_drift"
-                detail = f"first byte diff at offset 0x{first_diff:x}"
+                detail = f"first difference at offset 0x{first_diff:x}"
                 # When the diff sits inside a REL32 relocation, decode the two
                 # call/jmp targets so the user can fix the source call
                 # directly (this is exactly what `rebrew test` masks).

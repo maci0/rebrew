@@ -109,6 +109,17 @@ class TestTerminalTable:
             "  Source  src/game/actor_move.c",
         ]
 
+    def test_a_moved_middle_column_keeps_its_label(self) -> None:
+        table = TerminalTable()
+        for head in ("Name", "Users", "Declared in"):
+            table.add_column(head)
+        table.add_row("g_seed", "fcn_004012c0.c, fcn_004012e0.c", "fcn_004012c0.c")
+        assert _render(table, 32).splitlines()[1:] == [
+            "g_seed  fcn_004012c0.c",
+            "  Users  fcn_004012c0.c,",
+            "         fcn_004012e0.c",
+        ]
+
     def test_narrow_list_of_fields_has_no_column_names(self) -> None:
         from rebrew.present import field_list
 
@@ -121,6 +132,13 @@ class TestTerminalTable:
             "Size",
             "  9 B",
         ]
+
+    def test_a_field_with_two_values_has_no_empty_line(self) -> None:
+        from rebrew.present import field_list
+
+        notes = ["Detect It Easy not available", ".eh_frame section present"]
+        fields = field_list([("Evidence", notes[0]), ("", notes[1])])
+        assert _render(fields, 34).splitlines() == ["Evidence", *(f"  {note}" for note in notes)]
 
     def test_a_stacked_label_is_not_cut_inside_a_word(self) -> None:
         table = TerminalTable()

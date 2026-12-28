@@ -1919,7 +1919,19 @@ class TestConfirmAbort:
         assert result.exit_code == 0
         # The prompt must have been asked: without the question, "y" is unused
         # input and the command would exit 0 either way.
-        assert "Delete everything?" in result.stderr
+        assert "Delete everything? [y/N]:" in result.stderr
+
+    def test_a_long_question_breaks_between_words(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.cli import confirm_abort
+
+        asked: list[str] = []
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
+        monkeypatch.setattr("rebrew.cli.console", Console(width=40, height=20))
+        monkeypatch.setattr(
+            "rebrew.cli.typer.confirm", lambda text, **_options: asked.append(text) or True
+        )
+        confirm_abort("Remove target 'net' from rebrew-project.toml?")
+        assert asked == ["Remove target 'net' from\nrebrew-project.toml? [y/N]:"]
 
     def test_decline_exits_two(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from typer.testing import CliRunner

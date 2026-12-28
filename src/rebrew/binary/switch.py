@@ -693,7 +693,7 @@ def _scan_all(
     if total == 0:
         console.print("No function-list entry has a jump-table dispatch.")
         raise typer.Exit(code=EXIT_OK)
-    console.print(f"[bold]{counted(total, 'function')} with jump-table dispatches:[/]")
+    console.print(f"[bold]{counted(total, 'function')} with jump-table dispatches[/]")
     print_truncated_if(truncated, len(paged), total, offset, limit)
     table = TerminalTable()
     for label in ("VA", "Function"):

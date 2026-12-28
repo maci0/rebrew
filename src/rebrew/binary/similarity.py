@@ -834,7 +834,7 @@ def _load_side(
     if skipped:
         sample = ", ".join(f"{va:#x}" for va in skipped[:10])
         if len(skipped) > 10:
-            sample += " ..."
+            sample += ", …"
         raise ValueError(
             f"{len(skipped)} of {expected} functions could not be read from {binary} "
             f"and are absent from the report: {sample}"

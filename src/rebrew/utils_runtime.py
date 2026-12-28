@@ -34,8 +34,8 @@ class TerminalTable(Table):
 
     A table that fits prints one line per row. On a narrow terminal the columns
     that state nothing go first; then the widest text columns move under their
-    row, with a label when there are several, so a row keeps its address, name, status and numbers
-    side by side. Only a row whose remaining columns still do not fit is stacked
+    row, with a label unless it is only the last one, so a row keeps its address, name, status and
+    numbers side by side. Only a row whose remaining columns still do not fit is stacked
     field by field. A column with a ``ratio`` stays in its row and wraps in the
     width that is left. A table without a head keeps its fixed columns in one line
     and puts the text below. No value is cut at any width.
@@ -180,8 +180,8 @@ class TerminalTable(Table):
                 value = cells[index][row_index]
                 if _plain_text(value).strip() in _NO_VALUE:
                     continue
-                if len(moved) == 1:
-                    # The head names the columns that stayed; one value below needs no label.
+                if len(moved) == 1 and index > kept[-1]:
+                    # The head names the columns that stayed; the last value needs no label.
                     yield from _labeled(console, options, None, 0, value)
                     continue
                 label = _styled(self.columns[index].header, "dim")
@@ -234,7 +234,8 @@ class TerminalTable(Table):
         cells = [list(column.cells) for column in self.columns]
         for row_index, row in enumerate(self.rows):
             values = [column[row_index] for column in cells]
-            yield from self._line(console, options, widths, values, row.style or "")
+            if any(_plain_text(values[index]).strip() for index in fixed):
+                yield from self._line(console, options, widths, values, row.style or "")
             for index, value in enumerate(values):
                 if index not in fixed and _plain_text(value).strip() not in _NO_VALUE:
                     yield from _labeled(console, options, None, 0, value)
