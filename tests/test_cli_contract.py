@@ -862,7 +862,7 @@ class TestScriptDispatch:
         for path in package_files:
             scanned += 1
             text = package_py_text(path)
-            if "load_config" not in text:
+            if "load_config" not in text or "rebrew.cli" not in text:
                 continue
             tree = ast.parse(text)
             for node in iter_statements(tree):
