@@ -54,9 +54,11 @@ def _project(root: Path, backend: str = "toml") -> Any:
     return load_config(root)
 
 
-def _increment(root: str, count: int) -> None:
+def _increment(root: str, count: int, started: Any = None) -> None:
     directory = Path(root)
-    for _ in range(count):
+    for index in range(count):
+        if index == 1 and started is not None:
+            started.set()
         with metadata_write_lock(directory, "rebrew-functions.toml"):
             value = get_entry(directory, 0x1000, "GAME").get("size", 0)
             update_field(directory, 0x1000, "SIZE", value + 1, "GAME")
@@ -980,12 +982,14 @@ class TestBackendContract:
                     ("a.toml", 1, ""),
                 )
 
-    def test_large_v13_upgrade_uses_writer_cache_pragmas(self, tmp_path: Path) -> None:
+    def test_v13_upgrade_uses_writer_cache_pragmas(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # The writer opened at SQLite's default 2 MiB cache (only pooled
         # readers got the 64 MiB / temp-store pragmas), so the rebuild's
         # index sorts spilled to a temp file and failed with "unable to
         # open database file" at 20k rows where spill is unavailable.
-        # The write path now applies the same connection pragmas.
+        # The rebuild's connection must hold the pragmas before it writes a row.
         from rebrew.metadata.sqlite import (
             _INDEX_DDLS,
             _NULL_SHA_INDEX_DDL,
@@ -1009,17 +1013,36 @@ class TestBackendContract:
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
                 [
                     (f"mod{index:05d}/sub/rebrew-functions.toml", 1, "format = 3\n")
-                    for index in range(20_000)
+                    for index in range(200)
                 ],
             )
         path.chmod(0o644)
+        statements: dict[int, list[str]] = {}
+
+        class Recorded(sqlite3.Connection):
+            def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+                statements.setdefault(id(self), []).append(sql)
+                return super().execute(sql, parameters)
+
+        connect = sqlite3.connect
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
-        store.write({"format": 3}, "test")
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                sqlite3, "connect", lambda *args, **kw: connect(*args, factory=Recorded, **kw)
+            )
+            store.write({"format": 3}, "test")
+        (upgrade,) = [
+            log for log in statements.values() if any("CREATE TABLE" in sql for sql in log)
+        ]
+        before_rebuild = upgrade[
+            : next(index for index, sql in enumerate(upgrade) if "CREATE TABLE" in sql)
+        ]
+        assert "PRAGMA cache_size = -65536" in before_rebuild
+        assert "PRAGMA temp_store = MEMORY" in before_rebuild
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
             assert (
-                connection.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
-                == 20_001
+                connection.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0] == 201
             )
 
     def test_v13_schema_with_empty_content_is_rejected_not_dropped(self, tmp_path: Path) -> None:
@@ -1707,13 +1730,14 @@ class TestSqliteDomainParity:
             list(executor.map(lambda _: _increment(str(tmp_path), 5), range(2)))
         assert get_entry(tmp_path, 0x1000, "GAME")["size"] == 10
         context = multiprocessing.get_context("spawn")
-        processes = [context.Process(target=_increment, args=(str(tmp_path), 5)) for _ in range(2)]
-        for process in processes:
-            process.start()
-        for process in processes:
-            process.join(30)
-        assert all(process.exitcode == 0 for process in processes)
-        assert get_entry(tmp_path, 0x1000, "GAME")["size"] == 20
+        started = context.Event()
+        process = context.Process(target=_increment, args=(str(tmp_path), 20, started))
+        process.start()
+        assert started.wait(30)
+        _increment(str(tmp_path), 20)
+        process.join(30)
+        assert process.exitcode == 0
+        assert get_entry(tmp_path, 0x1000, "GAME")["size"] == 50
 
     def test_cache_and_review_digest_notice_database_writes(self, tmp_path: Path) -> None:
         from rebrew.metadata.data import patch_data_fields_batch
@@ -1727,6 +1751,43 @@ class TestSqliteDomainParity:
         assert load_data_metadata(tmp_path)[("GAME", 0x4000)]["size"] == 8
         with pytest.raises(ValueError, match="changed since preview"):
             patch_data_fields_batch(tmp_path, updates, expected_digest=preview["input_digest"])
+
+
+class TestMetadataDirProbe:
+    def test_an_unchanged_database_is_not_opened_and_every_commit_is_seen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``ProjectConfig.metadata_dir`` opened the database on every access."""
+        _project(tmp_path, "sqlite")
+        update_field(tmp_path, 0x1000, "SIZE", 4, "GAME")
+        cfg = load_config(tmp_path)
+        assert cfg.metadata_dir == tmp_path
+
+        opened: list[str] = []
+        connect = sqlite3.connect
+
+        def counted(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+            opened.append(str(args[0]))
+            connection: sqlite3.Connection = connect(*args, **kwargs)
+            return connection
+
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", counted)
+            for _ in range(3):
+                assert cfg.metadata_dir == tmp_path
+        assert opened == []
+
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        for old, new, expected in (
+            ("rebrew-functions.toml", "src/rebrew-functions.toml", cfg.reversed_dir),
+            ("src/rebrew-functions.toml", "rebrew-functions.toml", tmp_path),
+        ):
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute(
+                    "UPDATE metadata_documents SET path = ? WHERE path = ?", (new, old)
+                )
+            assert cfg.metadata_dir == expected
 
 
 class TestReadingSession:
