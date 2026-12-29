@@ -48,7 +48,13 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
-lazy from rebrew.config import DEFAULT_LINT_MAX_LINE_LENGTH, ProjectConfig, inventory_path_for
+lazy from rebrew.config import (
+    DEFAULT_LINT_MAX_LINE_LENGTH,
+    ProjectConfig,
+    inventory_path_for,
+    load_config,
+)
+lazy from rebrew.data.ownership import cached_parse_link_map
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
     DATA_KINDS,
@@ -86,6 +92,7 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 __all__ = [
     "DATA_SECTION_NAMES",
+    "FoldedLinkFunctions",
     "build_function_index",
     "check_E023_naked_asm",
     "check_W020_asm_dump",
@@ -98,6 +105,7 @@ __all__ = [
     "check_style_rules",
     "data_section_names_for",
     "documented_assembly_spans",
+    "folded_link_functions",
     "function_containing_va",
     "lazy_metadata_entries",
     "lint_file",
@@ -323,6 +331,52 @@ def check_W028_stale_annotation(
             "function inventory (removed or shifted); re-annotate the bound VA "
             "or refresh the function inventory ('rebrew binary functions')" + hint,
         )
+
+
+type FoldedLinkFunctions = dict[tuple[str, int, str], tuple[str, int]]
+
+
+def folded_link_functions(cfg: ProjectConfig | None) -> FoldedLinkFunctions:
+    """Index colocated function symbols and their selected object in raw link maps."""
+    if cfg is None:
+        return {}
+    targets = [cfg]
+    for name in getattr(cfg, "all_targets", ()):
+        if name != cfg.target_name:
+            try:
+                targets.append(load_config(root=cfg.root, target=name))
+            except KeyError, OSError, ValueError:
+                continue
+    evidence: FoldedLinkFunctions = {}
+    for target in targets:
+        image = getattr(target, "raw_link", None)
+        if image is None:
+            continue
+        link_map = image.with_suffix(".map")
+        try:
+            built_at = min(image.stat().st_mtime_ns, link_map.stat().st_mtime_ns)
+            config = target.root / "rebrew-project.toml"
+            if config.is_file() and last_change_ns(config.stat()) > built_at:
+                continue
+            rows, _ = cached_parse_link_map(link_map, image=image)
+        except OSError, ValueError:
+            continue
+        owners: dict[tuple[int, str], set[str]] = {}
+        names: dict[tuple[int, str], set[str]] = {}
+        for row in rows:
+            if not row.is_function:
+                continue
+            owner = row.object.casefold()
+            owners.setdefault((row.va, row.name), set()).add(owner if not row.library else "")
+            if owner and not row.library:
+                names.setdefault((row.va, owner), set()).add(row.name)
+        module = preset_module_key(target.module)
+        for (va, owner), aliases in names.items():
+            if len(aliases) > 1:
+                for symbol in aliases:
+                    if owners[va, symbol] == {owner}:
+                        evidence[module, va, symbol] = (owner, built_at)
+    return evidence
 
 
 def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[str]) -> None:
@@ -1383,6 +1437,7 @@ def lint_file(
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_data_section_names: frozenset[str] | None = None,
+    preloaded_folded_functions: FoldedLinkFunctions | None = None,
     preloaded_known_folded: frozenset[str] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
@@ -1417,6 +1472,7 @@ def lint_file(
         preloaded_data_metadata: Pre-loaded data metadata dict (avoids per-file I/O in batch).
         preloaded_data_index: Pre-indexed data rows keyed by normalized relative path.
         preloaded_data_section_names: Precomputed ``.data``/``.bss`` global names for W022.
+        preloaded_folded_functions: Raw-link contributions shared across a lint batch for W030.
         preloaded_known_folded: Precomputed folded target module keys shared by a batch.
         preloaded_historical_sources: Resolved retired paths shared by a batch.
         preloaded_source_files: Metadata-root-relative names that hold a
@@ -2114,6 +2170,25 @@ def lint_file(
     if pedantic:
         check_W023_default_func_names(result, lines, pedantic, source=text)
     if len(all_headers) >= 2:
+        folded = (
+            folded_link_functions(cfg)
+            if preloaded_folded_functions is None
+            else preloaded_folded_functions
+        )
+        if folded:
+            source_changed = last_change_ns(filepath.stat())
+            own_objects = {f"{name}.obj".casefold() for name in (filepath.name, filepath.stem)}
+            outside_unit = set()
+            for binding in bindings:
+                module = preset_module_key(binding.module)
+                linked = folded.get((module, binding.va, binding.symbol))
+                if linked and linked[0] not in own_objects and linked[1] >= source_changed:
+                    outside_unit.add((module, f"0x{binding.va:08x}"))
+            all_headers = [
+                header
+                for header in all_headers
+                if (preset_module_key(header[0]["MODULE"]), header[0]["VA"]) not in outside_unit
+            ]
         check_W030_va_order(result, all_headers, lines)
     if cfg is not None and (
         getattr(cfg, "lint_brace_style", "none") != "none"

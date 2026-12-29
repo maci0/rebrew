@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fix:** `lint` excludes a function from source-order checks when the fresh raw link map shows it folded with another symbol in a different object at its reference address.
 - **Fix:** `lint` recognizes that MSVC 6.0 SP5 and SP5 Processor Pack put ordinary mutable zero-initialized globals in `.bss`. W022 still flags declarations with possible file-backed placement.
 
 ## [6.194.0] - 2026-12-28

@@ -3372,6 +3372,47 @@ class TestMarkerVaOrder:
     def _w030(result: LintResult) -> list[tuple[int, str]]:
         return [(line, m) for line, c, m in result.warnings if c == "W030"]
 
+    @pytest.mark.parametrize(
+        ("owner", "alias_va", "stale", "warnings"),
+        [
+            ("other.c.obj", 0x3000, False, 0),
+            ("a.c.obj", 0x3000, False, 1),
+            ("other.c.obj", 0x4000, False, 1),
+            ("other.c.obj", 0x3000, True, 1),
+        ],
+    )
+    def test_fold_in_another_object_does_not_set_source_order(
+        self, tmp_path: Path, owner: str, alias_va: int, stale: bool, warnings: int
+    ) -> None:
+        import os
+
+        from rebrew.metadata.functions import record_function_identity
+
+        source = tmp_path / "a.c"
+        source.write_text("int first(void) { return 0; }\nint second(void) { return 1; }\n")
+        for va, name in ((0x3000, "first"), (0x2000, "second")):
+            record_function_identity(
+                tmp_path,
+                module="SERVER",
+                va=va,
+                file=source.name,
+                kind="FUNCTION",
+                name=name,
+                symbol=f"_{name}",
+                size=16,
+            )
+        cfg = _make_cfg(root=tmp_path)
+        cfg.raw_link = tmp_path / "built.exe"
+        cfg.raw_link.touch()
+        link_map = cfg.raw_link.with_suffix(".map")
+        link_map.write_text(
+            f"0001:00002000 _first 00003000 f {owner}\n"
+            f"0001:{alias_va - 0x1000:08x} _alias {alias_va:08x} f {owner}\n"
+        )
+        if stale:
+            os.utime(link_map, ns=(1, 1))
+        assert len(self._w030(lint_file(source, cfg=cfg))) == warnings
+
     @pytest.mark.parametrize("descending", [False, True])
     def test_metadata_only_definition_uses_its_actual_source_line(
         self, tmp_path: Path, descending: bool

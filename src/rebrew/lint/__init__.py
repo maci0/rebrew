@@ -53,10 +53,10 @@ lazy from rebrew.lint.metadata_rules import (
     check_W038_data_row_overlap,
     store_cache_digest,
 )
+lazy from rebrew.lint.source_rules import FoldedLinkFunctions, folded_link_functions, source_headers
 lazy from rebrew.lint.source_rules import build_function_index as build_function_index
 lazy from rebrew.lint.source_rules import lint_file as lint_file_core
 lazy from rebrew.lint.source_rules import retired_leftover as retired_leftover
-lazy from rebrew.lint.source_rules import source_headers
 lazy from rebrew.lint.source_rules import strip_c_comments_strings as strip_c_comments_strings
 lazy from rebrew.metadata.bindings import SourceBinding as SourceBinding
 lazy from rebrew.metadata.data import load_data_metadata
@@ -131,6 +131,7 @@ def _file_lint_env_hash(
     *,
     pedantic: bool,
     has_section_resolver: bool,
+    folded_functions: FoldedLinkFunctions | None = None,
 ) -> str | None:
     """Hash every project/metadata/config input that can affect per-file and batch lint results."""
     from rebrew.metadata.data import DATA_METADATA_FILENAME
@@ -175,6 +176,7 @@ def _file_lint_env_hash(
         "img_base": try_parse_int(getattr(cfg, "image_base", 0)) or 0,
         "text_va": try_parse_int(getattr(cfg, "text_va", 0)) or 0,
         "sec_res": bool(has_section_resolver),
+        "folded_functions": sorted((folded_functions or {}).items()),
         "addr_syn": sorted((str(d), repr(s)) for d, s in address_syntax_cache.items()),
     }
     return hashlib.blake2b(msgspec.json.encode(payload), digest_size=16).hexdigest()
@@ -379,6 +381,7 @@ def run_lint(
     reversed_dir = cfg.reversed_dir if cfg else None
 
     exts = source_exts(cfg)
+    folded_functions = folded_link_functions(cfg)
     c_file_strs: list[str]
     if files:
         # `source_ext` may hold several comma-separated extensions; comparing
@@ -635,6 +638,7 @@ def run_lint(
             "resolved_dir_is_cwd": rdir_is_cwd,
             "address_syntax_cache": address_syntax_cache,
             "function_index": function_index,
+            "preloaded_folded_functions": folded_functions,
             "pedantic": pedantic,
             "section_for_va": section_for_va,
             "provenance_hashes_cache": provenance_hashes_cache,
@@ -688,6 +692,7 @@ def run_lint(
             address_syntax_cache,
             pedantic=pedantic,
             has_section_resolver=section_for_va is not None,
+            folded_functions=folded_functions,
         )
         if file_cache_env is not None:
             file_cache_path = _file_lint_cache_path(
