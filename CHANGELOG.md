@@ -3,6 +3,7 @@
 - **Fix:** the warm session server stops at once when the command it wraps cannot start. Its accept loop took the shutdown for a passing error and retried, with a warning each time, until a five-second join gave up.
 - **Fix:** a PE loaded under two format hints keeps a cached layout for each. The two replaced each other, so every command on a PE without a `.text` section imported LIEF and parsed the image again.
 - **Performance:** finding the metadata directory of a SQLite project reads the database's file state instead of opening it each time, and a source file with deeply nested `#if` blocks is laid out in linear time.
+- **Fix:** the archive-inspector fuzz check accepts each import name type. It demanded an undecorated name and failed whenever a mutated member used another type.
 - **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
 - **Changed:** tests that run Python children fork them from one preloaded process per session and hash seed (`tests/python_server.py`), and the source-tree gates share one parse of `src/rebrew` (`tests/package_scan.py`).
 

@@ -10,9 +10,11 @@ rows, deterministic re-read) execute over generated inputs.
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from fuzz_harness import load_run_one_input, mutated_strategy
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -44,6 +46,14 @@ def test_generated_images(data: bytes) -> None:  # type: ignore[misc]
 def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: import/COFF/archive inspection never raises wrong-type."""
     _run_one_input(data)
+
+
+@pytest.mark.parametrize("name_type", [0, 1, 2, 3])
+def test_every_import_name_type_passes(name_type: int) -> None:
+    """The harness demanded an undecorated name whatever the member's name type."""
+    strings = b"__f@8\0K.dll\0"
+    header = struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x14C, 0, len(strings), 7, name_type << 2)
+    _run_one_input(header + strings)
 
 
 def test_seed_corpus_passes() -> None:
