@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on non-C source files such as Pascal `.PAS`/`.DPR` units and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
+
 ## [6.194.0] - 2026-12-28
 
 - **Changed:** Reports name a binary format as "ELF", "PE", "NE", "MZ" or "Mach-O". `binary pe`, `binary fingerprints`, `build layout-map`, `init`, `intake` and `doctor` printed the value of the project file ("elf").

@@ -66,6 +66,7 @@ lazy from rebrew.metadata.source_provenance import (
     function_definition_hashes,
     load_source_provenance,
 )
+lazy from rebrew.source.discovery import fold_suffix
 lazy from rebrew.utils import (
     last_change_ns,
     names_library,
@@ -120,6 +121,34 @@ _STRIP_CODE, _STRIP_BLOCK, _STRIP_STR, _STRIP_CHR = range(4)
 
 _SNAKE_CASE_RE = re.compile(r"[a-z_][a-z0-9_]*")
 _CAMEL_CASE_RE = re.compile(r"[a-z][a-zA-Z0-9]*")
+
+#: Suffixes parsed by tree-sitter-c and C/C++ convention rules.
+_C_SOURCE_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".c++",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".h++",
+        ".inl",
+        ".m",
+        ".mm",
+    }
+)
+
+
+def _is_c_source(filepath: Path, syntax: Any = None) -> bool:
+    """Return True when *filepath* uses C/C++ syntax for AST and convention checks."""
+    if syntax is not None and getattr(syntax, "style", None) == "delphi":
+        return False
+    suffix = filepath.suffix
+    return not suffix or fold_suffix(suffix) in _C_SOURCE_SUFFIXES
+
 
 #: Identifier immediately followed by ``(``: one scan tallies every
 #: ``name(`` occurrence for the ``#if`` gate in ``lint_file``.
@@ -485,10 +514,9 @@ def retired_leftover(
     from rebrew.c_syntax.parser import find_c_function_definitions
     from rebrew.config import address_comments_for_file
 
+    syntax = address_comments_for_file(filepath, project_root=project_root)
     try:
-        anchors = parse_address_anchors(
-            source, syntax=address_comments_for_file(filepath, project_root=project_root)
-        )
+        anchors = parse_address_anchors(source, syntax=syntax)
     except ValueError:
         # A malformed anchor is a lint error (the caller records E001), not a
         # retired leftover; never let the history probe crash the lint.
@@ -508,7 +536,11 @@ def retired_leftover(
     # One batched pass over the history rows answers every definition;
     # asking per definition re-validated each row's history and re-resolved
     # each retired path per name.
-    definitions = [name for name, _line in find_c_function_definitions(source)]
+    definitions = (
+        [name for name, _line in find_c_function_definitions(source)]
+        if _is_c_source(filepath, syntax)
+        else []
+    )
     if not definitions:
         # A comment-only leftover has no definitions. Use its retired claim
         # name to recognise it.
@@ -1239,34 +1271,39 @@ def check_W023_default_func_names(
 
 
 def check_style_rules(
-    result: LintResult, cfg: ProjectConfig | None, *, source: str | None = None
+    result: LintResult,
+    cfg: ProjectConfig | None,
+    *,
+    source: str | None = None,
+    c_syntax: bool = True,
 ) -> None:
     """Check code style rules from project config (W024-W027)."""
     if cfg is None:
         return
     lines = result.lines
 
-    naming = getattr(cfg, "lint_naming_convention", "none")
-    if naming != "none":
-        from rebrew.c_syntax.parser import find_c_function_definitions
+    if c_syntax:
+        naming = getattr(cfg, "lint_naming_convention", "none")
+        if naming != "none":
+            from rebrew.c_syntax.parser import find_c_function_definitions
 
-        text = source if source is not None else "\n".join(lines)
-        for func_name, line_num in find_c_function_definitions(text):
-            if naming == "snake_case" and not _SNAKE_CASE_RE.fullmatch(func_name):
-                result.warning(line_num, "W024", f"Function '{func_name}' should be snake_case")
-            elif naming == "camelCase" and not _CAMEL_CASE_RE.fullmatch(func_name):
-                result.warning(line_num, "W024", f"Function '{func_name}' should be camelCase")
+            text = source if source is not None else "\n".join(lines)
+            for func_name, line_num in find_c_function_definitions(text):
+                if naming == "snake_case" and not _SNAKE_CASE_RE.fullmatch(func_name):
+                    result.warning(line_num, "W024", f"Function '{func_name}' should be snake_case")
+                elif naming == "camelCase" and not _CAMEL_CASE_RE.fullmatch(func_name):
+                    result.warning(line_num, "W024", f"Function '{func_name}' should be camelCase")
 
-    brace = getattr(cfg, "lint_brace_style", "none")
-    if brace != "none":
-        for i, line in enumerate(lines, start=1):
-            stripped = line.strip()
-            if brace == "new_line" and stripped.endswith("{") and not stripped.startswith("{"):
-                result.warning(i, "W025", "Opening brace should be on new line")
-            elif brace == "same_line" and stripped == "{":
-                result.warning(
-                    i, "W025", "Opening brace should be on same line as preceding statement"
-                )
+        brace = getattr(cfg, "lint_brace_style", "none")
+        if brace != "none":
+            for i, line in enumerate(lines, start=1):
+                stripped = line.strip()
+                if brace == "new_line" and stripped.endswith("{") and not stripped.startswith("{"):
+                    result.warning(i, "W025", "Opening brace should be on new line")
+                elif brace == "same_line" and stripped == "{":
+                    result.warning(
+                        i, "W025", "Opening brace should be on same line as preceding statement"
+                    )
 
     indent = getattr(cfg, "lint_indent_style", "none")
     if indent != "none":
@@ -1482,6 +1519,7 @@ def lint_file(
         from rebrew.config import address_comments_for_file
 
         syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
+    c_source = _is_c_source(filepath, syntax)
     forbidden_comments = metadata_comments(text, syntax=syntax)
     for line, key in forbidden_comments:
         result.error(
@@ -1572,7 +1610,7 @@ def lint_file(
                         needs_def_lines = True
                         break
                     seen_fn_mods.add(a.module)
-        if needs_def_lines:
+        if c_source and needs_def_lines:
             anchored_defs = _recall_source_value("anchored_definitions_memo", text)
             # Occurrence counts once per distinct name: counting inside the
             # ``all`` rescanned the whole file per binding (O(bindings x size)).
@@ -1990,96 +2028,102 @@ def lint_file(
             )
 
     result.context_prefix = ""
-    # Names of globals annotated section=".data" in rebrew-data.toml: W022
-    # exemption (the original binary stored the zero-init data in .data).
-    _data_section_names = (
-        preloaded_data_section_names
-        if preloaded_data_section_names is not None
-        else data_section_names_for(_data_metadata_entries)
-    )
-    _needs_strip = (
-        (strip_line is not None and strip_line is not strip_c_comments_strings)
-        or "__declspec" in text
-        or "__asm" in text
-        or "_emit" in text
-    )
-    if _needs_strip:
-        code_lines, code_text = _strip_all_with_text(
-            lines, strip_line=strip_line, source=text
-        )  # one strip pass shared by E023/W020/W022
-    else:
-        code_lines, code_text = [], ""
-    if not _file_modules and _own_module:
-        _file_modules.add(_own_module)
-    if "__declspec(naked)" in code_text or "__declspec( naked" in code_text:
-        _documented_assembly = documented_assembly_spans(
-            text,
-            filepath,
-            _file_modules,
-            directory,
-            preloaded_provenance=preloaded_provenance,
-            relative_path=relative,
+    if c_source:
+        # Names of globals annotated section=".data" in rebrew-data.toml: W022
+        # exemption (the original binary stored the zero-init data in .data).
+        _data_section_names = (
+            preloaded_data_section_names
+            if preloaded_data_section_names is not None
+            else data_section_names_for(_data_metadata_entries)
         )
-        check_E023_naked_asm(
-            result, lines, code_lines, _file_statuses, _documented_assembly, strip_line=strip_line
+        _needs_strip = (
+            (strip_line is not None and strip_line is not strip_c_comments_strings)
+            or "__declspec" in text
+            or "__asm" in text
+            or "_emit" in text
         )
-    if "__asm" in code_text or "_emit" in code_text:
-        _function_rows = function_rows_for_file(
-            filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
+        if _needs_strip:
+            code_lines, code_text = _strip_all_with_text(
+                lines, strip_line=strip_line, source=text
+            )  # one strip pass shared by E023/W020/W022
+        else:
+            code_lines, code_text = [], ""
+        if not _file_modules and _own_module:
+            _file_modules.add(_own_module)
+        if "__declspec(naked)" in code_text or "__declspec( naked" in code_text:
+            _documented_assembly = documented_assembly_spans(
+                text,
+                filepath,
+                _file_modules,
+                directory,
+                preloaded_provenance=preloaded_provenance,
+                relative_path=relative,
+            )
+            check_E023_naked_asm(
+                result,
+                lines,
+                code_lines,
+                _file_statuses,
+                _documented_assembly,
+                strip_line=strip_line,
+            )
+        if "__asm" in code_text or "_emit" in code_text:
+            _function_rows = function_rows_for_file(
+                filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
+            )
+            _module_key = preset_module_key(_own_module) if _own_module else ""
+            _condition = compile_condition(
+                cfg,
+                [
+                    str(row.get("cflags") or "")
+                    for module, _, row in _function_rows
+                    if not _module_key or preset_module_key(module) == _module_key
+                ],
+            )
+            check_W020_asm_dump(
+                result,
+                _compiled_lines(code_lines, text, _condition),
+                text,
+                _function_rows,
+                all_headers,
+                _own_module,
+                filepath,
+                directory,
+                preloaded_provenance=preloaded_provenance,
+                relative_path=relative,
+                provenance_hashes_cache=provenance_hashes_cache,
+                condition=compile_condition(cfg),
+            )
+        _extern_vars: list[Any] | None = None
+        has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)
+        if seen_globals is not None and has_data_binding:
+            _extern_vars = find_extern_variables(text, include_definitions=True)
+            check_W021_duplicate_globals(
+                result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars
+            )
+        check_W022_zero_init_bss(
+            result, code_lines, _data_section_names, source=text, code_text=code_text
         )
-        _module_key = preset_module_key(_own_module) if _own_module else ""
-        _condition = compile_condition(
-            cfg,
-            [
-                str(row.get("cflags") or "")
-                for module, _, row in _function_rows
-                if not _module_key or preset_module_key(module) == _module_key
-            ],
-        )
-        check_W020_asm_dump(
-            result,
-            _compiled_lines(code_lines, text, _condition),
-            text,
-            _function_rows,
-            all_headers,
-            _own_module,
-            filepath,
-            directory,
-            preloaded_provenance=preloaded_provenance,
-            relative_path=relative,
-            provenance_hashes_cache=provenance_hashes_cache,
-            condition=compile_condition(cfg),
-        )
-    _extern_vars: list[Any] | None = None
-    has_data_binding = any(binding.kind in DATA_KINDS for binding in bindings)
-    if seen_globals is not None and has_data_binding:
-        _extern_vars = find_extern_variables(text, include_definitions=True)
-        check_W021_duplicate_globals(
-            result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars
-        )
-    check_W022_zero_init_bss(
-        result, code_lines, _data_section_names, source=text, code_text=code_text
-    )
-    if cfg is not None and not (
-        preloaded_data_index is not None
-        and relative.isascii()
-        and relative not in preloaded_data_index
-    ):
-        check_W037_data_definition(
-            result,
-            text,
-            filepath,
-            cfg,
-            directory,
-            data_entries=_data_metadata_entries,
-            data_index=preloaded_data_index,
-            extern_variables=_extern_vars,
-            relative_path=relative,
-        )
+        if cfg is not None and not (
+            preloaded_data_index is not None
+            and relative.isascii()
+            and relative not in preloaded_data_index
+        ):
+            check_W037_data_definition(
+                result,
+                text,
+                filepath,
+                cfg,
+                directory,
+                data_entries=_data_metadata_entries,
+                data_index=preloaded_data_index,
+                extern_variables=_extern_vars,
+                relative_path=relative,
+            )
     check_body_rules(
         result, lines, metadata_backed or (all_headers[0][1]["has_new"] if all_headers else False)
     )
-    if pedantic:
+    if c_source and pedantic:
         check_W023_default_func_names(result, lines, pedantic, source=text)
     if len(all_headers) >= 2:
         check_W030_va_order(result, all_headers, lines)
@@ -2088,5 +2132,5 @@ def lint_file(
         or getattr(cfg, "lint_indent_style", "none") != "none"
         or getattr(cfg, "lint_naming_convention", "none") != "none"
     ):
-        check_style_rules(result, cfg, source=text)
+        check_style_rules(result, cfg, source=text, c_syntax=c_source)
     return result
