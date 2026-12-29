@@ -725,10 +725,8 @@ def test_generated_toolchain_replaces_a_dead_cached_path(
     assert "REBREW_EXECUTABLE must name an existing absolute executable path" in result.stderr
 
 
-@pytest.mark.parametrize(
-    ("generator", "tool", "profile"),
-    [("Unix Makefiles", "make", "msvc-6.0"), ("Ninja", "ninja", "msvc-6.0-sp5-pp")],
-)
+@pytest.mark.parametrize("generator,tool", [("Unix Makefiles", "make"), ("Ninja", "ninja")])
+@pytest.mark.parametrize("profile", ["msvc-6.0", "msvc-6.0-sp5-pp"])
 def test_generated_toolchain_builds_with_only_umbrella_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: str, tool: str, profile: str
 ) -> None:
