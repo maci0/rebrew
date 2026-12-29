@@ -78,6 +78,18 @@ CLI = (
     "typer.rich_utils",
 )
 
+#: What a pytest run under the suite's configuration loads, without the plugins pytest rewrites.
+PYTEST = (
+    "pytest",
+    "_pytest.assertion.rewrite",
+    "_pytest.junitxml",
+    "_pytest.pytester",
+    "_pytest.terminal",
+    "multiprocessing.connection",
+    "typer.main",
+    "typer.testing",
+)
+
 _TESTS = Path(__file__).resolve().parent
 _LISTENER_FD = 3
 _MAX_REQUEST = 1 << 22

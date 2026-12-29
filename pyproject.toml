@@ -1333,6 +1333,7 @@ include = [
     "tests/fuzz_project_archive.py",
     "tests/hash_seeds.py",
     "tests/python_server.py",
+    "tests/suite_probe.py",
     "tests/fuzz_seeds.py",
     "tests/recompile_stub.py",
     "tests/session_cache.py",

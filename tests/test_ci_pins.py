@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from suite_probe import probe_run
 
 from tools import require_extras
 
@@ -5009,48 +5010,18 @@ class TestCiPins:
         ini = _pyproject()
         assert int(m.group(1)) == ini["tool"]["slipcover"]["fail_under"]
 
-    def test_bare_pytest_survives_force_color(self) -> None:
-        """Regression: FORCE_COLOR alone used to break --version / skills show."""
-        env = {
-            **os.environ,
-            "FORCE_COLOR": "1",
-            "GITHUB_ACTIONS": "true",
-        }
-        # Drop recipe-level guards so only the pytest plugin can save us.
-        for key in ("NO_COLOR", "TERM", "_TYPER_FORCE_DISABLE_TERMINAL"):
-            env.pop(key, None)
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "tests/test_main.py::TestUmbrellaCli::test_version_matches_module",
-                "tests/test_skills.py::TestCLISkillsShow::test_show_unknown_skill_fails",
-                "-q",
-                "--tb=line",
-                "-p",
-                "no:xdist",
-                "-p",
-                "no:slipcover",
-                "-p",
-                "no:cacheprovider",
-            ],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            # 180, not 60: this spawns a second `uv run` + pytest, so a cold
-            # interpreter, an unfrozen uv cache, or a loaded runner (the outer
-            # suite runs this alongside the other subprocess tests) can push it
-            # past a minute although it finishes in seconds when warm. The
-            # old budget turned that into a TimeoutExpired that reads as a
-            # FORCE_COLOR regression instead of a slow machine.
-            timeout=180,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+    def test_bare_pytest_survives_force_color(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        """Regression: FORCE_COLOR alone used to break --version / skills show.
+
+        The probe run drops the recipe-level guards, so only the pytest plugin can save it.
+        """
+        run = probe_run(tmp_path_factory)
+        assert {
+            "test_version_is_one_word",
+            "test_unknown_skill_is_plain",
+        } <= set(run.passed), run.stdout + run.stderr
 
     def test_package_job_inlines_no_python(self) -> None:
         """Python in a `run:` block is a shell string with an exit code and no
