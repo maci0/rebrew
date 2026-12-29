@@ -277,9 +277,14 @@ def _refusal_sites(*modules: str) -> dict[str, _Definition]:
         if not modules and not any(call in text for call in _REFUSAL_CALLS):
             continue
         tree = ast.parse(text)
+        lines = text.splitlines()
         for top in tree.body:
             if not isinstance(top, ast.FunctionDef | ast.ClassDef):
                 continue
+            if not modules:
+                body = "\n".join(lines[top.lineno - 1 : top.end_lineno])
+                if not any(call in body for call in _REFUSAL_CALLS):
+                    continue
             definition = sites.setdefault(top.name, _Definition([], set(), set()))
             for node in ast.walk(top):
                 if isinstance(node, ast.Name):
@@ -5551,14 +5556,18 @@ class TestExecTransport:
         )
         return done.returncode, json.loads(done.stdout)
 
-    def test_analyse_then_disassemble(self, tmp_path: Path) -> None:
-        filestore, workspace = _worker_dirs(tmp_path)
-        argv = _rebrew("ops", "call", "--filestore", str(filestore), "--workspace", str(workspace))
-        code, reply = self._exec(argv, "rebrew.analyse", _analyse_request())
-        assert code == 0, reply
-        _validate(_op_schema("rebrew.analyse", "response"), reply)
-        project = _check_analysed(reply, workspace.resolve())
-
+    def test_disassemble_an_analysed_project(self, world: tuple[WorkerConfig, Path]) -> None:
+        """One op over a real worker process. A real ``analyse`` with its intake children is
+        ``test_analysis_capture_inventory.test_installed_http_worker_captures_inventory``."""
+        config, project = world
+        argv = _rebrew(
+            "ops",
+            "call",
+            "--filestore",
+            str(config.filestore),
+            "--workspace",
+            str(config.workspace),
+        )
         request = {"project_dir": str(project), "va": ENTRY_VA, "size": 1, "format": "asm"}
         code, reply = self._exec(argv, "rebrew.disassemble", request)
         assert (code, reply["text"]) == (0, "push ebp\n")

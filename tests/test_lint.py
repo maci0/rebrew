@@ -317,8 +317,10 @@ class TestDuplicateVA:
 
         from typer.testing import CliRunner
 
+        import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         monkeypatch.chdir(tmp_path)
         shared = tmp_path / "a_globals.c"
         write_source(
@@ -328,7 +330,7 @@ class TestDuplicateVA:
             metadata_fields={"SERVER.0x10050000": {"kind": "DATA", "size": 4}},
         )
         files = [shared]
-        for i in range(70):
+        for i in range(6):
             va = 0x10010000 + i * 0x100
             path = tmp_path / f"f{i:03d}.c"
             write_source(
@@ -4016,6 +4018,7 @@ class TestW031Cli:
         import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         cfg = self._cfg(tmp_path)
         write_store_fixture(
             tmp_path / "rebrew-data.toml",
@@ -4099,6 +4102,7 @@ class TestW031Cli:
         import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         cfg = self._cfg(tmp_path)
         write_store_fixture(
             tmp_path / "rebrew-data.toml",

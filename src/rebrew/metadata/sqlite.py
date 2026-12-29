@@ -75,6 +75,7 @@ __all__ = [
     "backup_receipt_bundle",
     "binsync_state_relpaths",
     "close_all_connections",
+    "database_token",
     "extra_durable_sources",
     "metadata_database_documents",
     "metadata_paths",
@@ -647,6 +648,18 @@ def _sqlite_file_token(location: Path) -> _SqliteFileToken | None:
         header[40:44],
         header[60:64],
     )
+
+
+def database_token(root: Path) -> tuple[Any, ...] | None:
+    """A token that changes with every commit to the database in *root*, read without SQLite.
+
+    ``None`` when only a connection can tell: no readable database, a rollback
+    journal beside it, or a transaction open on this thread, whose writes the
+    file does not hold yet.
+    """
+    if _connections():
+        return None
+    return _sqlite_file_token(root / DATABASE_FILENAME)
 
 
 def _schema_token_from_file_token(token: _SqliteFileToken) -> _SqliteSchemaToken:

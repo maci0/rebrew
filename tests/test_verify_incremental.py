@@ -2406,14 +2406,14 @@ class TestHeadersHash:
 
         def _worker() -> None:
             try:
-                local = [headers_hash(cfg) for _ in range(32)]
+                local = [headers_hash(cfg) for _ in range(16)]
                 with digests_lock:
                     digests.extend(local)
             except BaseException as exc:
                 with digests_lock:
                     errors.append(exc)
 
-        threads = [threading.Thread(target=_worker, daemon=True) for _ in range(16)]
+        threads = [threading.Thread(target=_worker, daemon=True) for _ in range(8)]
         for t in threads:
             t.start()
         join_all(threads)

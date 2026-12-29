@@ -5,19 +5,19 @@ from __future__ import annotations
 import copy
 import http.client
 import json
-import os
 import secrets
-import subprocess
-import sys
+import threading
 from pathlib import Path
 
 import pytest
 from test_named_snapshot import _digest, _json
 from test_named_snapshot import intake as intake
 from test_named_snapshot import sample as sample
-from test_ops import _start_ops_serve, _store
+from test_ops import _store
+from typer.testing import CliRunner
 
-from rebrew.ops import OPS, WorkerConfig, dispatch
+from rebrew.app.main import app as umbrella
+from rebrew.ops import OPS, OpsServer, WorkerConfig, dispatch
 
 
 @pytest.fixture
@@ -98,19 +98,18 @@ def test_severity_filter_and_refusal(scan_request: tuple[WorkerConfig, dict]) ->
     assert status == 400
 
 
-def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -> None:
+def test_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -> None:
+    """The op answers alike through ``ops call`` and a served socket, both in this process.
+
+    The worker process behind either transport is ``test_ops``'s to test.
+    """
     config, req = scan_request
-    argv = [sys.executable, "-m", "rebrew.app.main", "ops"]
     worker_args = ["--filestore", str(config.filestore), "--workspace", str(config.workspace)]
     body = json.dumps(req).encode()
-    result = subprocess.run(
-        [*argv, "call", *worker_args, "rebrew.security_scan_snapshot"],
-        input=body,
-        capture_output=True,
-        timeout=120,
-        check=False,
+    result = CliRunner().invoke(
+        umbrella, ["ops", "call", *worker_args, "rebrew.security_scan_snapshot"], input=body
     )
-    assert result.returncode == 0, result.stdout
+    assert result.exit_code == 0, result.stdout
     exec_reply = json.loads(result.stdout)
     exec_result = exec_reply["result"]
     # Pin the exact finding: a spurious rule or wrong file still satisfies count>0.
@@ -119,16 +118,13 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
     assert exec_result["findings"][0]["file"] == "src/mini/vulnerable.c"
     assert exec_reply["source_snapshot_sha256"] == req["source_snapshot_sha256"]
     token = secrets.token_hex(16)
-    # Port 0: the kernel assigns the port at bind; loopback binds accept
-    # 127.0.0.1:<bound_port> as Host, so no --allowed-hosts is needed.
-    process, port = _start_ops_serve(
-        argv,
-        env={**os.environ, "REBREW_OPS_TOKEN": token},
-        extra_args=tuple(worker_args),
-        timeout=30,
+    server = OpsServer(("127.0.0.1", 0), config, token, 1)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     )
+    thread.start()
     try:
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=120)
         try:
             connection.request(
                 "POST",
@@ -147,8 +143,10 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
         finally:
             connection.close()
     finally:
-        process.terminate()
-        process.wait(timeout=30)
+        server.shutdown()
+        thread.join(timeout=30)
+        server.server_close()
+    assert not thread.is_alive()
 
 
 @pytest.mark.parametrize(

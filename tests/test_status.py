@@ -1,6 +1,7 @@
 """Tests for rebrew status overview command."""
 
 import json
+import random
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -2266,7 +2267,6 @@ class TestDataByteCoverage:
             assert data_byte_coverage(claims, [(base + 1, base)]) == (0, 0)
 
     def test_many_to_many_intersections_match_byte_sets(self) -> None:
-        import random
 
         from rebrew.status import data_byte_coverage
 
@@ -2971,7 +2971,6 @@ class TestFileSimilarity:
         boundary lengths must agree exactly -- a chunk seam or tail drift
         miscounts matched bytes in status accounting.
         """
-        import random
 
         rng = random.Random(2)
         for ref_len, built_len in ((70_000, 70_000), (70_000, 60_000), (65_536, 65_536)):
@@ -2991,7 +2990,6 @@ class TestFileSimilarity:
         seam lanes themselves (and on unequal lengths), so an off-by-one
         chunk bound drops or double-counts a lane the exact count exposes.
         """
-        import random
 
         chunk = 4 * 1024 * 1024
         rng = random.Random(3)
@@ -3025,7 +3023,6 @@ class TestFileSimilarity:
         buffers plus a short last batch; under-counting matches by one is a
         planted fault the compare must reject.
         """
-        import random
 
         import rebrew.status.collect as collect
         import rebrew.utils as utils
@@ -3067,12 +3064,15 @@ class TestFileSimilarity:
             if want[0]:
                 assert got != (want[0] - 1, want[1])
 
-    @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
+    # Sizes and a seed, not two binaries: hypothesis draws a binary byte by byte.
+    @given(st.integers(0, 512), st.integers(0, 512), st.integers(0, 512), st.integers(0, 2**32))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
-        self, reference: bytes, built: bytes, shared: int
+        self, reference_size: int, built_size: int, shared: int, seed: int
     ) -> None:
         """The XOR count agrees with a comparison of one byte at a time, shared prefix or not."""
-        built = reference[:shared] + built
+        rng = random.Random(seed)
+        reference = rng.randbytes(reference_size)
+        built = reference[:shared] + rng.randbytes(built_size)
         scalar = sum(a == b for a, b in zip(reference, built, strict=False))
         assert compare_file_bytes(reference, built) == (scalar, max(len(reference), len(built)))
 
@@ -3089,7 +3089,6 @@ class TestFileSimilarity:
         count against a scalar walk over ``tobytes()``; counting elements
         is a planted fault the compare must reject.
         """
-        import random
         import struct
 
         import rebrew.utils as utils
@@ -3170,7 +3169,6 @@ class TestFileSimilarity:
         Flips sit on the splice boundaries and the 4 MiB chunk seam so an
         off-by-one there changes the count.
         """
-        import random
 
         rng = random.Random(5)
         chunk = 4 * 1024 * 1024
@@ -3392,7 +3390,6 @@ class TestNativeTailAccounting:
         tail bytes in status accounting. Random overlapping, touching,
         inverted and duplicate claims must agree exactly.
         """
-        import random
 
         from rebrew.status.collect import merge_claimed
 
@@ -3414,7 +3411,6 @@ class TestNativeTailAccounting:
         dropping the first merged span is a planted fault the compare must
         reject.
         """
-        import random
 
         import rebrew.utils as utils
         from rebrew.status.collect import merge_claimed

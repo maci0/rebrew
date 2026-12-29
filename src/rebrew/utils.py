@@ -329,8 +329,18 @@ def portable_path_parts(path: str) -> tuple[str, ...]:
         if (
             part in ("", ".", "..")
             or part.endswith((" ", "."))
-            or any(ord(c) < 32 or 127 <= ord(c) <= 159 or 0xD800 <= ord(c) <= 0xDFFF for c in part)
-            or not _BIDI_FORMAT_CHARS.isdisjoint(part)
+            # No control, format or surrogate character is printable, so only a part
+            # with some other unprintable character needs the walk.
+            or (
+                not part.isprintable()
+                and (
+                    any(
+                        ord(c) < 32 or 127 <= ord(c) <= 159 or 0xD800 <= ord(c) <= 0xDFFF
+                        for c in part
+                    )
+                    or not _BIDI_FORMAT_CHARS.isdisjoint(part)
+                )
+            )
             or not _WINDOWS_FORBIDDEN_NAME_CHARS.isdisjoint(part)
             or part.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS
         ):

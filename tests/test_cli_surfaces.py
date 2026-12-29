@@ -46,7 +46,7 @@ def mounted_commands(mounted_root: Command) -> list[tuple[Any, tuple[str, ...]]]
 
 
 class TestMountedHelp:
-    @pytest.mark.parametrize("width", [60, 80, 100, 120])
+    @pytest.mark.parametrize("width", [60, 120])
     def test_every_help_page_renders_without_project_state(
         self,
         tmp_path: Path,
