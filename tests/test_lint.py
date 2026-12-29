@@ -1878,6 +1878,34 @@ class TestW021W022:
     def test_zero_init_global_warns(self, tmp_path: Path) -> None:
         assert self._w022_lines(tmp_path, "int g_buf[256] = {0};") == [2]
 
+    @pytest.mark.parametrize("profile", ["msvc-6.0-sp5", "msvc-6.0-sp5-pp"])
+    def test_sp5_zero_initializer_checks_possible_file_backing(
+        self, tmp_path: Path, profile: str
+    ) -> None:
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = profile
+        source = tmp_path / "storage.c"
+        source.write_text(
+            "int ordinary = 0;\n"
+            "int ordinary_array[3] = {0};\n"
+            "const int read_only = 0;\n"
+            "int *const read_only_pointer = 0;\n"
+            '/* #pragma data_seg(".comment") */\n',
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [3, 4]
+
+        source.write_text(
+            '#pragma data_seg(".custom")\n'
+            "int placed = 0;\n"
+            "#pragma data_seg()\n"
+            '__declspec(allocate(".custom")) int allocated = 0;\n',
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [2, 4]
+
     def test_zero_init_reads_every_line_of_a_commented_initializer(self, tmp_path: Path) -> None:
         """A comment in a multi-line initializer no longer hides its later lines.
 

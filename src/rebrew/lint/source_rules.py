@@ -42,6 +42,7 @@ lazy from rebrew.c_syntax.parser import (
     find_declarator_identifier,
     find_extern_variables,
     find_function_name_in_node,
+    iter_c_nodes,
     mask_msvc_syntax,
     msvc_asm_spans,
     parse_c_source,
@@ -1172,6 +1173,7 @@ def check_W022_zero_init_bss(
     *,
     source: str | None = None,
     code_text: str | None = None,
+    compiler_profile: str = "",
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
     if source is not None:
@@ -1198,6 +1200,16 @@ def check_W022_zero_init_bss(
         text = "\n".join(code_lines)
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
             return
+    msvc6_sp5 = compiler_profile in {"msvc-6.0-sp5", "msvc-6.0-sp5-pp"}
+    placement = False
+    if msvc6_sp5 and ("data_seg" in text or "allocate" in text):
+        # A pragma can affect later declarations across conditional branches.
+        placement = bool(
+            re.search(
+                r"\b(?:data_seg|__declspec\s*\(\s*allocate)\s*\(",
+                code_text or "\n".join(strip_all(split_source_lines(text))),
+            )
+        )
     tree, raw = parse_c_source(mask_msvc_syntax(text))
     for child in tree.root_node.named_children:
         if child.type != "declaration":
@@ -1212,11 +1224,26 @@ def check_W022_zero_init_bss(
             name = find_declarator_identifier(decl, raw) if decl is not None else ""
             if data_section_names and name in data_section_names:
                 continue
+            if msvc6_sp5 and not placement:
+                qualifiers = (
+                    node
+                    for node in (*child.named_children, *iter_c_nodes(sub))
+                    if node.type == "type_qualifier"
+                )
+                if not any(raw[node.start_byte : node.end_byte] == b"const" for node in qualifiers):
+                    # These profiles put ordinary mutable zero definitions in .bss.
+                    continue
+            message = (
+                "zero-initialized object may use file-backed storage. "
+                "Check the compiled section before changing its initializer"
+                if msvc6_sp5
+                else "file-scope zero initializer (= {0} / = 0) puts the global in "
+                ".data, not .bss: leave it uninitialized to keep the PE small"
+            )
             result.warning(
                 int(child.start_point.row) + 1,
                 "W022",
-                "file-scope zero initializer (= {0} / = 0) puts the global in "
-                ".data, not .bss: leave it uninitialized to keep the PE small",
+                message,
             )
 
 
@@ -2058,7 +2085,12 @@ def lint_file(
             result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars
         )
     check_W022_zero_init_bss(
-        result, code_lines, _data_section_names, source=text, code_text=code_text
+        result,
+        code_lines,
+        _data_section_names,
+        source=text,
+        code_text=code_text,
+        compiler_profile=getattr(cfg, "compiler_profile", ""),
     )
     if cfg is not None and not (
         preloaded_data_index is not None

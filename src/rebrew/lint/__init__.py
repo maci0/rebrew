@@ -78,7 +78,7 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-_FILE_LINT_CACHE_VERSION = 4
+_FILE_LINT_CACHE_VERSION = 5
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 
@@ -165,6 +165,7 @@ def _file_lint_env_hash(
         "brace": str(getattr(cfg, "lint_brace_style", "none") or "none"),
         "indent": str(getattr(cfg, "lint_indent_style", "none") or "none"),
         "naming": str(getattr(cfg, "lint_naming_convention", "none") or "none"),
+        "compiler_profile": str(getattr(cfg, "compiler_profile", "") or ""),
         "cflags": str(getattr(cfg, "cflags", "") or ""),
         "presets": sorted(
             (str(k), str(v)) for k, v in (getattr(cfg, "cflags_presets", None) or {}).items()
