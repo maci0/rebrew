@@ -9,6 +9,7 @@ entry point must stay unavailable rather than silently pass.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import sys
 from pathlib import Path
@@ -78,6 +79,12 @@ def apply_mutations(
     return bytes(data)
 
 
+@functools.cache
+def _seed_bytes(seed: Path) -> bytes:
+    """Committed seed files do not change during a run; read each one once."""
+    return seed.read_bytes()
+
+
 def mutated_seed(
     draw: Any,
     seeds: Any,
@@ -89,7 +96,7 @@ def mutated_seed(
     from hypothesis import strategies as st
 
     seed = draw(st.sampled_from(seeds))
-    raw = seed.read_bytes() if hasattr(seed, "read_bytes") else seed
+    raw = _seed_bytes(seed) if isinstance(seed, Path) else seed
     return apply_mutations(draw, raw, span_limit=span_limit, floor_one=empty_span_fallback)
 
 
@@ -189,6 +196,7 @@ def on_disk_rich(key: int, entries: list[tuple[int, int]], *, padding_bytes: int
     return head + canonical[4 + padding_bytes :]
 
 
+@functools.cache
 def load_harness(stem: str) -> Any:
     """Load ``tests/<stem>.py`` by file location; return its module.
 
@@ -228,7 +236,7 @@ def mutated_strategy(
     @st.composite
     def _mutated(draw: st.DrawFn) -> bytes:
         seed = draw(st.sampled_from(seeds))
-        data = bytearray(seed.read_bytes() if isinstance(seed, Path) else seed)
+        data = bytearray(_seed_bytes(seed) if isinstance(seed, Path) else seed)
         span = min(span_limit, len(data))
         patches = draw(
             st.lists(

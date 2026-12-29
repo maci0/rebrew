@@ -13,6 +13,7 @@ layouts.
 
 from __future__ import annotations
 
+import string
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,7 +31,11 @@ else:
 _SEEDS = tuple(sorted((Path(__file__).parent / "fixtures" / "struct_types").glob("*")))
 _MUTATE_SPAN = 512
 
-_C_ID = st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,12}", fullmatch=True)
+_C_ID = st.builds(
+    str.__add__,
+    st.sampled_from(string.ascii_letters + "_"),
+    st.text(string.ascii_letters + string.digits + "_", max_size=12),
+)
 _C_TYPE = st.sampled_from(
     ["char", "short", "int", "long", "float", "double", "void *", "int *", "char *"]
 )
