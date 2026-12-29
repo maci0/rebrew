@@ -163,22 +163,23 @@ def _declaration_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan:
     )
 
 
-def _contains_code(node: Any, raw: bytes) -> bool:
+def _first_code_start(node: Any, raw: bytes) -> int:
+    """Start byte of the first function or storage declaration in *node*, or -1."""
     # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
     stack = [node]
     while stack:
         cur = stack.pop()
         ctype = cur.type
         if ctype == "function_definition":
-            return True
+            return int(cur.start_byte)
         if ctype == "declaration":
             if _declaration_span(cur, raw, inside_pp=False).kind == "storage":
-                return True
+                return int(cur.start_byte)
             continue
         named = cur.named_children
         if named:
             stack.extend(reversed(named))
-    return False
+    return -1
 
 
 def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | None:
@@ -217,6 +218,9 @@ def _collect_spans(root_children: list[Any], raw: bytes, acc: list[SourceSpan]) 
     pp_branch_types = PREPROC_BRANCH_TYPES
     append = acc.append
     stack: list[tuple[Any, bool]] = [(child, False) for child in reversed(root_children)]
+    # The last code found inside a conditional.  A nested conditional around it needs no
+    # search of its own, which made a chain of ``#if`` blocks quadratic in its depth.
+    code_start = -1
     while stack:
         node, inside_pp = stack.pop()
         ntype = node.type
@@ -245,7 +249,9 @@ def _collect_spans(root_children: list[Any], raw: bytes, acc: list[SourceSpan]) 
             append(SourceSpan("preamble", node.start_byte, end))
             continue
         if ntype in pp_branch_types:
-            if _contains_code(node, raw):
+            if not node.start_byte <= code_start < node.end_byte:
+                code_start = _first_code_start(node, raw)
+            if code_start >= 0:
                 # The directive's condition (``#if A > 1``) or macro name (``#ifdef A``) is no
                 # top-level construct of its own.
                 heading = {

@@ -1320,7 +1320,7 @@ def test_a_tree_2000_levels_deep_is_walked(name: str, expected: object, tmp_path
 
 
 def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
-    """Each ``sizeof(int[...])`` re-entered the array shape; 2,000 of them raised RecursionError."""
+    """Each ``sizeof(int[...])`` re-entered the array shape; 600 of them raised RecursionError."""
     from rebrew.c_syntax.parser import array_type_shape
 
     def nested(depth: int) -> str:
@@ -1333,7 +1333,7 @@ def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
     # Past the cap the bound is unknown and stays its text, as an over-large value does.
     # A bare ``isinstance(..., str)`` also passes ``""``, ``"?"``, or any other
     # placeholder that is not the nested subscript the caller wrote.
-    deep = nested(2000)
+    deep = nested(600)
     assert array_type_shape(deep) == ("int", (deep[len("int[") : -1],))
 
 

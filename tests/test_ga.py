@@ -1,5 +1,6 @@
 """Tests for GA, flag sweeps, and batch matching."""
 
+import itertools
 import json
 import re
 import struct
@@ -1662,17 +1663,16 @@ class TestFlagSweepIncludeDirs:
         # Force completion in reverse flag order: each combo waits until every
         # later-sorted combo has finished.
         done: list[str] = []
-        done_set: set[str] = set()
-        done_cond = threading.Condition()
+        order = sorted(combos)
+        finished = {combo: threading.Event() for combo in order}
+        following = dict(itertools.pairwise(order))
 
         def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
             combo = flags.removeprefix("/O2 ")
-            later = [c for c in combos if c > combo]
-            with done_cond:
-                done_cond.wait_for(lambda: all(c in done_set for c in later), timeout=5)
-                done.append(combo)
-                done_set.add(combo)
-                done_cond.notify_all()
+            if combo in following:
+                finished[following[combo]].wait(timeout=5)
+            done.append(combo)
+            finished[combo].set()
             return SimpleNamespace(ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3", reloc_offsets=None)
 
         monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)

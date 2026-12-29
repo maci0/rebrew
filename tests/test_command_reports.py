@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from io import StringIO
 from types import SimpleNamespace
 from typing import Any
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
@@ -83,13 +85,27 @@ def test_a_warning_prints_an_exception_in_plain_words() -> None:
 
     import rebrew
 
+    def statements(source: str) -> Iterator[tuple[int, ast.AST]]:
+        """Each top-level definition that prints a warning, with the lines above it."""
+        starts = [m.start() for m in re.finditer(r"(?<=\n\n)(?=@|def |class |async def )", source)]
+        for start, end in itertools.pairwise([0, *starts, len(source)]):
+            if "[yellow]warning:" in source[start:end]:
+                yield source.count("\n", 0, start), ast.parse(source[start:end])
+
     raw = []
     for path in sorted(Path(rebrew.__file__).parent.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
         if "[yellow]warning:" not in source:
             continue
-        for text in ast.walk(ast.parse(source)):
-            if not isinstance(text, ast.JoinedStr) or "[yellow]warning:" not in ast.unparse(text):
+        try:
+            found = list(statements(source))
+        except SyntaxError:  # a string's line looked like a definition
+            found = [(0, ast.parse(source))]
+        for above, text in ((above, node) for above, tree in found for node in ast.walk(tree)):
+            if not isinstance(text, ast.JoinedStr) or not any(
+                isinstance(node, ast.Constant) and "[yellow]warning:" in str(node.value)
+                for node in ast.walk(text)
+            ):
                 continue
             for part in text.values:
                 shown = ast.unparse(part.value) if isinstance(part, ast.FormattedValue) else ""
@@ -99,7 +115,7 @@ def test_a_warning_prints_an_exception_in_plain_words() -> None:
                     if isinstance(node, ast.Name) and node.id in ("exc", "e", "reason")
                 }
                 if names and "error_text" not in shown and "__name__" not in shown:
-                    raw.append(f"{path.name}:{part.lineno}: {shown}")
+                    raw.append(f"{path.name}:{above + part.lineno}: {shown}")
     assert raw == []
 
 

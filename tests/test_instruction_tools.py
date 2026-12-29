@@ -9,7 +9,9 @@ from typing import Any
 
 import pytest
 from html_validate import assert_valid
+from typer.testing import CliRunner
 
+from rebrew.status.cli import app
 from tools import instruction_scaling, instruction_sweep, plot_instructions
 from tools.instruction_profile import fold, python_frame, rank
 
@@ -74,17 +76,14 @@ class TestProfile:
 
 
 class TestScalingProject:
-    def test_commands_read_the_generated_project(self, tmp_path: Path) -> None:
+    def test_commands_read_the_generated_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         instruction_scaling.make_project(tmp_path / "p", 10)
-        result = subprocess.run(
-            [sys.executable, "-m", "rebrew", "status", "--json"],
-            cwd=tmp_path / "p",
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-        assert b"STUB" in result.stdout
+        monkeypatch.chdir(tmp_path / "p")
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 0, result.output
+        assert "STUB" in result.stdout
 
 
 class TestProjection:

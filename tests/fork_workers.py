@@ -14,7 +14,8 @@ know its successor to decide which fixtures to tear down. Reports travel as
 pytest's serialized form and are replayed on the controller's hooks, so the
 terminal, junit, cache and ``--maxfail`` plugins see an ordinary session. A
 worker that dies fails the test it was running, and a fresh fork takes over the
-rest of its tests.
+rest of its tests. A passed test's reports skip pytest's serialized form, which
+exists to carry a failure's traceback, and cross as pickled objects.
 
 Workers name themselves the way xdist's do (``PYTEST_XDIST_WORKER``, a
 ``popen-gwN`` base temp), which is what :mod:`session_cache` reads.
@@ -91,6 +92,8 @@ class ForkWorkers:
         if not session.items:
             return None
         self._ranges.append((0, len(session.items)))
+        for item in session.items:
+            _ = item.location  # cached, and otherwise worked out here and in a worker
         # The workers' base temps are its children; the first call creates it.
         _tmp_path_factory(self._config).getbasetemp()
         try:
@@ -180,7 +183,11 @@ class ForkWorkers:
             item = session.items[index]
             hook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
             for data in reports:
-                report = hook.pytest_report_from_serializable(config=self._config, data=data)
+                report = (
+                    data
+                    if isinstance(data, pytest.TestReport)
+                    else hook.pytest_report_from_serializable(config=self._config, data=data)
+                )
                 item.ihook.pytest_runtest_logreport(report=report)
             hook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
 
@@ -231,6 +238,9 @@ class _Reporter:
         self.reports: list[Any] = []
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if type(report) is pytest.TestReport and report.passed and report.longrepr is None:
+            self.reports.append(report)
+            return
         self.reports.append(
             self._config.hook.pytest_report_to_serializable(config=self._config, report=report)
         )
@@ -282,6 +292,8 @@ def _work(session: Any, pipe: Any, name: str, count: int) -> None:
     # Registering replays historic hooks: warnings from collection are the controller's.
     config.hook.pytest_warning_recorded._call_history.clear()
     config.pluginmanager.register(reporter, "fork-reporter")
+    # Expired base temps are the controller's to delete, not every worker's.
+    atexit.unregister(_tmp_path_factory(config)._exit_stack.close)
     queue: deque[int] = deque(pipe.recv())
     more = bool(queue)
     while queue:

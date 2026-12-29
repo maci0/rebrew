@@ -53,21 +53,29 @@ image-tag record, exported images, its temp dirs, Wine prefixes and the PE layou
 cache there: a test that faked an image digest read the id a real compile had
 recorded in the developer's cache (and recorded its fake id there). A test that
 needs another cache home sets ``XDG_CACHE_HOME`` itself.
+
+pytest attaches its log handlers to every non-propagating logger, and looked for
+those among all registered loggers (some 2,000 once angr is loaded) six times per
+test, a fifth of an empty test's CPU time. ``Logger.propagate`` is a property here
+that keeps the set of them.
 """
 
 from __future__ import annotations
 
 import gc
+import itertools
 import logging
 import os
 import tempfile
 import threading
-import uuid
+import weakref
 from pathlib import Path
 from typing import Any, cast
 lazy import time
 lazy from collections.abc import Callable, Iterator
 
+import _pytest.fixtures
+import _pytest.logging
 import fork_workers
 import pytest
 
@@ -104,6 +112,65 @@ _SERIAL_FLAGS = frozenset({"--collect-only", "--collectonly", "--co", "--pdb", "
 #: In a full ``-n auto`` run, the threshold and freeze reduced user-space
 #: instructions from 2,437 G to 2,380 G. The freeze alone took 2,391 G.
 _GC_YOUNG_THRESHOLD = 20_000
+
+
+#: Loggers whose ``propagate`` is false, registered with the manager or not.
+_quiet_loggers: weakref.WeakSet[logging.Logger] = weakref.WeakSet()
+
+
+def _get_propagate(logger: logging.Logger) -> Any:
+    return logger.__dict__["propagate"]
+
+
+def _set_propagate(logger: logging.Logger, value: Any) -> None:
+    logger.__dict__["propagate"] = value
+    if not value:
+        _quiet_loggers.add(logger)
+    else:
+        _quiet_loggers.discard(logger)
+
+
+def _attach_log_handler(self: Any) -> Any:
+    """``catching_logs.__enter__`` without the walk over every registered logger."""
+    root = logging.getLogger()
+    if self.level is not None:
+        self.handler.setLevel(self.level)
+    root.addHandler(self.handler)
+    self.attached_loggers.append(root)
+    registered = root.manager.loggerDict
+    for logger in list(_quiet_loggers):
+        if registered.get(logger.name) is logger:
+            logger.addHandler(self.handler)
+            self.attached_loggers.append(logger)
+    if self.level is not None:
+        self.orig_level = root.level
+        root.setLevel(min(self.orig_level, self.level))
+    return self.handler
+
+
+def _track_quiet_loggers() -> None:
+    _quiet_loggers.update(
+        logger
+        for logger in logging.root.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger) and not logger.propagate
+    )
+    cast("Any", logging.Logger).propagate = property(_get_propagate, _set_propagate)
+    cast("Any", _pytest.logging.catching_logs).__enter__ = _attach_log_handler
+
+
+_track_quiet_loggers()
+
+_fixture_argnames = _pytest.fixtures.getfuncargnames
+
+
+def _argnames_unless_request(function: Any, name: str = "", cls: type | None = None) -> Any:
+    """Skip ``inspect.signature`` for the ``request`` fixture, which pytest defines anew per test."""
+    if name == "request" and not function.__code__.co_argcount:
+        return ()
+    return _fixture_argnames(function, name=name, cls=cls)
+
+
+cast("Any", _pytest.fixtures).getfuncargnames = _argnames_unless_request
 
 
 _REAL_FSYNC = os.fsync
@@ -205,18 +272,27 @@ def docker_project(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield root
 
 
+_cache_home_numbers = itertools.count()
+
+
 @pytest.fixture(autouse=True)
 def _isolated_cache_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """A private per-test cache path; see the module docstring.
 
-    A private ``MonkeyPatch``: requesting the shared ``monkeypatch`` fixture here
-    made it outlive a test's own teardown, which then refreshed the toolchain
-    registry with that test's overlay variable still set.
+    Not through the shared ``monkeypatch``: requesting it here made it outlive a
+    test's own teardown, which then refreshed the toolchain registry with that
+    test's overlay variable still set.
     """
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / uuid.uuid4().hex))
-        patch.delenv("LOCALAPPDATA", raising=False)
-        yield
+    before = {name: os.environ.get(name) for name in ("XDG_CACHE_HOME", "LOCALAPPDATA")}
+    base = tmp_path_factory.getbasetemp()
+    os.environ["XDG_CACHE_HOME"] = f"{base}{os.sep}cache-home-{next(_cache_home_numbers)}"
+    os.environ.pop("LOCALAPPDATA", None)
+    yield
+    for name, value in before.items():
+        if value is not None:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
 
 
 def _forget_decompiler_states() -> None:

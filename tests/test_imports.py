@@ -1,5 +1,6 @@
 """Tests for rebrew binary imports: import-table symbol recovery."""
 
+import functools
 import struct
 import tempfile
 from pathlib import Path
@@ -1296,13 +1297,29 @@ class TestParseFailureIsNotMemoized:
         assert calls["n"] == 2
 
 
+@functools.cache
+def _seed_pe() -> bytes:
+    """A PE with two imports and one stub, which must parse unmutated.
+
+    Else the per-record loops of the mutation test pass vacuously on a parser that
+    returns nothing.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        pe_bytes, _, _ = _pe_with_stub(Path(td))
+        seed = Path(td) / "seed.exe"
+        seed.write_bytes(pe_bytes)
+        assert len(parse_imports(seed)) == 2, "seed fixture shaped PE must parse"
+        assert parse_import_table(seed), "seed fixture shaped PE must parse"
+    return pe_bytes
+
+
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=64), st.integers(min_value=1, max_value=8))
 def test_imports_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
     """Mutating a valid PE with import stubs must either preserve import/stub
     table invariants or degrade cleanly."""
+    pe_bytes = _seed_pe()
     with tempfile.TemporaryDirectory() as td:
-        pe_bytes, _, _ = _pe_with_stub(Path(td))
         data = bytearray(pe_bytes)
         for i, b in enumerate(noise[:n_flips]):
             idx = (b + i * 23) % len(data)
@@ -1310,15 +1327,6 @@ def test_imports_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
         if len(noise) >= 2 and (noise[0] & 0x40):
             cut = noise[1] % max(1, len(data) // 2)
             del data[len(data) - cut :]
-
-        # Pin the seed: the unmutated fixture parses to 2 imports / 1 stub,
-        # so a mutation that keeps the PE shape must not silently drop
-        # every import — the per-record loops below would pass vacuously
-        # on an always-empty/None parser for shaped inputs.
-        _seed = Path(td) / "seed.exe"
-        _seed.write_bytes(pe_bytes)
-        assert len(parse_imports(_seed)) == 2, "seed fixture shaped PE must parse"
-        assert parse_import_table(_seed), "seed fixture shaped PE must parse"
 
         p = Path(td) / "mutated.exe"
         p.write_bytes(bytes(data))
