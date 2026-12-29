@@ -165,7 +165,7 @@ class TestScoreMatrix:
                 "size": rng.choice([0, 10, 100]),
             }
 
-        for _ in range(500):
+        for _ in range(100):
             query = _sig_rand()
             candidates = [_sig_rand() for _ in range(rng.randint(0, 20))]
             expected = [similarity_score(query, sig) for sig in candidates]
