@@ -1906,6 +1906,31 @@ class TestW021W022:
         warnings = lint_file(source, cfg=cfg).warnings
         assert [line for line, code, _ in warnings if code == "W022"] == [2, 4]
 
+    def test_sp5_zero_initializer_tracks_data_segment_scope(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = "msvc-6.0-sp5-pp"
+        source = tmp_path / "storage.c"
+        source.write_text(
+            "int before = 0;\n"
+            "#if CUSTOM\n"
+            '#pragma data_seg(".custom")\n'
+            "#endif\n"
+            "int possibly_placed = 0;\n"
+            "#if RESET\n"
+            "#pragma data_seg()\n"
+            "#endif\n"
+            "int still_possibly_placed = 0;\n"
+            "#pragma data_seg()\n"
+            "int after = 0;\n"
+            "void select_segment(void) {\n"
+            '#pragma data_seg(".custom")\n'
+            "}\n"
+            "int placed_after_function = 0;\n",
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [5, 9, 15]
+
     def test_zero_init_reads_every_line_of_a_commented_initializer(self, tmp_path: Path) -> None:
         """A comment in a multi-line initializer no longer hides its later lines.
 

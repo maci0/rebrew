@@ -5,7 +5,7 @@ import re
 import threading
 from pathlib import Path
 lazy import bisect
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from typing import Any
 
 from rebrew.lint.metadata_rules import (
@@ -37,6 +37,7 @@ lazy from rebrew.c_syntax.conditionals import (
     mask_commented_macros,
 )
 lazy from rebrew.c_syntax.parser import (
+    PREPROC_BRANCH_TYPES,
     blank_top_level_bodies,
     find_c_function_definitions,
     find_declarator_identifier,
@@ -1220,6 +1221,31 @@ def _needs_w022_parse(source: str) -> bool:
     return _brace_in_noncode(source, cursor)
 
 
+def _data_segment_changes(root: Any, raw: bytes) -> Iterator[tuple[int, bool]]:
+    """Yield possible file-backed placement changes in source order."""
+    for node in iter_c_nodes(root):
+        if node.type != "preproc_call":
+            continue
+        directive = node.child_by_field_name("directive")
+        argument = node.child_by_field_name("argument")
+        if directive is None or argument is None:
+            continue
+        if b"".join(raw[directive.start_byte : directive.end_byte].split()) != b"#pragma":
+            continue
+        name, opening, parameters = raw[argument.start_byte : argument.end_byte].partition(b"(")
+        if name.strip() != b"data_seg":
+            continue
+        if opening and parameters.strip() == b")":
+            parent = node.parent
+            while parent is not None and parent.type not in PREPROC_BRANCH_TYPES:
+                parent = parent.parent
+            if parent is None:
+                yield int(node.end_byte), False
+        else:
+            # A conditional set or stack operation can leave the segment active.
+            yield int(node.end_byte), True
+
+
 def check_W022_zero_init_bss(
     result: LintResult,
     code_lines: list[str],
@@ -1255,19 +1281,29 @@ def check_W022_zero_init_bss(
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
             return
     msvc6_sp5 = compiler_profile in {"msvc-6.0-sp5", "msvc-6.0-sp5-pp"}
-    placement = False
-    if msvc6_sp5 and ("data_seg" in text or "allocate" in text):
-        # A pragma can affect later declarations across conditional branches.
-        placement = bool(
+    segment_source = source if source is not None else text
+    has_data_segments = msvc6_sp5 and "data_seg" in segment_source
+    if has_data_segments:
+        # A directive inside a function can affect later global declarations.
+        text = segment_source
+    explicit_allocation = False
+    if msvc6_sp5 and "allocate" in text:
+        explicit_allocation = bool(
             re.search(
-                r"\b(?:data_seg|__declspec\s*\(\s*allocate)\s*\(",
+                r"\b__declspec\s*\(\s*allocate\s*\(",
                 code_text or "\n".join(strip_all(split_source_lines(text))),
             )
         )
     tree, raw = parse_c_source(mask_msvc_syntax(text))
+    segments = _data_segment_changes(tree.root_node, raw) if has_data_segments else iter(())
+    next_segment = next(segments, None)
+    active_segment = False
     for child in tree.root_node.named_children:
         if child.type != "declaration":
             continue
+        while next_segment is not None and next_segment[0] <= child.start_byte:
+            _, active_segment = next_segment
+            next_segment = next(segments, None)
         for sub in child.named_children:
             if sub.type != "init_declarator":
                 continue
@@ -1278,7 +1314,7 @@ def check_W022_zero_init_bss(
             name = find_declarator_identifier(decl, raw) if decl is not None else ""
             if data_section_names and name in data_section_names:
                 continue
-            if msvc6_sp5 and not placement:
+            if msvc6_sp5 and not (explicit_allocation or active_segment):
                 qualifiers = (
                     node
                     for node in (*child.named_children, *iter_c_nodes(sub))
