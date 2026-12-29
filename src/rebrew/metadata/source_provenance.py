@@ -21,7 +21,7 @@ from rebrew.metadata.functions import (
     METADATA_FIELDS,
     invalidate_metadata_cache_for,
 )
-lazy from rebrew.c_syntax.conditionals import inactive_spans, mask_commented_macros
+lazy from rebrew.c_syntax.conditionals import compiled_view, inactive_spans, mask_commented_macros
 lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
     function_definition_bounded,
@@ -243,7 +243,8 @@ def function_definition_hashes(
     produce no hash. The digest is the original source bytes of the node.
 
     *condition*, a target's :func:`~rebrew.c_syntax.conditionals.compile_condition`,
-    selects among several definitions the one that the target compiles.
+    selects the definition the target compiles, including bodies that span
+    branches of a resolved conditional.
     """
     hashes = {
         name: found[0] for name, found in definition_versions(source).items() if not found[1:]
@@ -254,12 +255,19 @@ def function_definition_hashes(
     compiled = bytearray(raw)
     for start, end in inactive_spans(raw, *condition):
         compiled[start:end] = b"".join(b"\n" if byte == 10 else b" " for byte in raw[start:end])
-    if compiled == raw:
-        return hashes
-    selected = definition_spans(compiled.decode("utf-8", errors="surrogateescape"))
-    for name, spans in selected.items():
-        if name not in hashes and len(spans) == 1 and spans[0][2]:
-            hashes[name] = hashlib.sha256(raw[spans[0][0] : spans[0][1]]).hexdigest()
+
+    def add_selected(view: bytes | bytearray) -> None:
+        selected = definition_spans(view.decode("utf-8", errors="surrogateescape"))
+        for name, spans in selected.items():
+            if name not in hashes and len(spans) == 1 and spans[0][2]:
+                hashes[name] = hashlib.sha256(raw[spans[0][0] : spans[0][1]]).hexdigest()
+
+    if compiled != raw:
+        add_selected(compiled)
+    # A conditional branch can open a statement closed after the #endif.
+    flattened, _ = compiled_view(raw, *condition, preserve_unsettled=True)
+    if flattened not in (raw, compiled):
+        add_selected(flattened)
     return hashes
 
 

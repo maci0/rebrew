@@ -571,6 +571,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "compiler.overrides",
             "config",
             "data.layout",
+            "data.ownership",
             "formats.binary_loader",
             "init",
             "init_skills",

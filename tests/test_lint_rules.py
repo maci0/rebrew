@@ -399,3 +399,26 @@ class TestNonCSourceLint:
         )
         res = lint_file(c_file)
         assert any(code == "W022" for _, code, _ in res.warnings)
+
+    def test_configured_suffix_keeps_c_rules(self, tmp_path: Path) -> None:
+        """A project may name its C sources ``.src``; only Pascal opts out."""
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "a.src",
+                    "name": "foo",
+                    "symbol": "_foo",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        source = tmp_path / "a.src"
+        source.write_text("int g_zero = 0;\nint foo(void) { return g_zero; }\n", encoding="utf-8")
+        res = lint_file(source)
+        assert any(code == "W022" for _, code, _ in res.warnings)

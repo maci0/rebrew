@@ -320,6 +320,36 @@ class TestTypeMetadata:
         with pytest.raises(ValueError, match="unique"):
             bind_type(cfg, "engine.item", Path("types.h"), "ITEM", 4, 4, "allocation", "native", {})
 
+    @pytest.mark.parametrize("gold, size", [(True, 4), (False, 8)])
+    def test_bind_resolves_target_guarded_definition(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gold: bool, size: int
+    ) -> None:
+        from rebrew.c_syntax.type_metadata import bind_type, check_types
+
+        cfg = _project(tmp_path)
+        cfg.all_defines = ["GOLD"]
+        cfg.defines = ["GOLD"] if gold else []
+        (tmp_path / "types.h").write_text(
+            "#ifdef GOLD\n"
+            "typedef struct { int value; } ITEM;\n"
+            "#else\n"
+            "typedef struct ITEM { int value; int padding; } ITEM;\n"
+            "#endif\n"
+        )
+        checked = []
+        monkeypatch.setattr(
+            "rebrew.c_syntax.type_metadata.compile_type",
+            lambda cfg, row: checked.append(row["size"]),
+        )
+
+        record = bind_type(
+            cfg, "engine.item", Path("types.h"), "ITEM", size, size, "allocation", "native", {}
+        )
+
+        assert record["compiler_checked"]
+        assert checked == [size]
+        assert check_types(cfg) == []
+
 
 class TestTypeCLI:
     def test_bind_and_check_json_and_stale_exit(
@@ -369,7 +399,13 @@ class TestTypeCLI:
         from rebrew.c_syntax.type_metadata import compile_type
         from rebrew.config import ProjectConfig
 
-        (tmp_path / "types.h").write_text("struct ITEM { int value; };\n")
+        (tmp_path / "types.h").write_text(
+            "#ifdef GOLD\n"
+            "struct ITEM { int value; };\n"
+            "#else\n"
+            "typedef struct { int value; } ITEM;\n"
+            "#endif\n"
+        )
         (tmp_path / "includes").mkdir()
         cfg = ProjectConfig(
             root=tmp_path,

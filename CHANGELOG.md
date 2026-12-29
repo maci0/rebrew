@@ -1,6 +1,16 @@
 ## [Unreleased]
 
-- **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on non-C source files such as Pascal `.PAS`/`.DPR` units and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
+- **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on Pascal sources (`.pas`, `.pp`, `.dpr`, `.dpk`, `.lpr`) and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
+
+## [6.195.0] - 2026-12-29
+
+- **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.
+- **Fix:** `lint` excludes a function from source-order checks when the fresh raw link map shows it folded with another symbol in a different object at its reference address.
+- **Fix:** W030 resolves the active definition for each target when a function has conditional definitions.
+- **Fix:** `lint` recognizes that MSVC 6.0 SP5 and SP5 Processor Pack put ordinary mutable zero-initialized globals in `.bss`. W022 still flags declarations with possible file-backed placement.
+- **Fix:** W020 skips Clang-only assembly for MSVC 6.0 SP5 and SP5 Processor Pack when the effective compiler and flags rule out `__clang__`.
+- **Fix:** W022 applies MSVC `#pragma data_seg` from its position in the source and stops at an unconditional reset.
+- **Fix:** `metadata checkpoint` measures reviewed prebuilt library rows against their fresh raw-link providers and lists the identities of stored rows it could not measure.
 
 ## [6.194.0] - 2026-12-28
 

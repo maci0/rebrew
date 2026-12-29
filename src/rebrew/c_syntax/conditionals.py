@@ -246,16 +246,32 @@ def inactive_spans(
 
 
 def compiled_view(
-    raw: bytes, defines: Mapping[str, str], undefined: Collection[str]
+    raw: bytes,
+    defines: Mapping[str, str],
+    undefined: Collection[str],
+    *,
+    preserve_unsettled: bool = False,
 ) -> tuple[bytes, list[int]]:
     """*raw* as a compile with *defines* sees it, at unchanged offsets.
 
     Skipped branches and the conditional directives are blank, newlines stay. The second value
-    holds the start of every condition the names do not settle; its branches all stay.
+    holds the start of every condition the names do not settle. With
+    *preserve_unsettled*, only directives of closed, settled conditions are blanked,
+    and a source with a continued line comment is left unchanged.
     """
+    if preserve_unsettled and _CONTINUED_COMMENT.search(raw) is not None:
+        return raw, []
     spans, directives, open_ones = _evaluate(raw, defines, undefined)
     if not directives:
         return raw, open_ones
+    if preserve_unsettled:
+        unsettled = set(open_ones)
+        directives = [
+            span
+            for region in conditional_regions(raw)
+            if region[0][0] not in unsettled
+            for span in region
+        ]
     view = bytearray(raw)
     for start, end in (*spans, *directives):
         view[start:end] = raw[start:end].translate(_MASK)
@@ -476,12 +492,16 @@ _DEFINE_FLAG = re.compile(r"""(?:^|[\s"'])[-/][DU]\s*["']?([A-Za-z_]\w*)""")
 
 
 def compile_condition(
-    cfg: ProjectConfig | None, extra_cflags: Iterable[str] = ()
+    cfg: ProjectConfig | None,
+    extra_cflags: Iterable[str] = (),
+    *,
+    known_undefined: Iterable[str] = (),
 ) -> tuple[dict[str, str], set[str]]:
     """Macros that *cfg*'s target defines and lacks, for :func:`inactive_spans`.
 
     A macro that compiler flags define or undefine is in neither and so unknown.
-    *extra_cflags* adds flag strings of single functions.
+    *extra_cflags* adds flag strings of single functions. *known_undefined*
+    supplies additional absent macros, subject to the same flag overrides.
     """
     flags = [
         str(getattr(cfg, "base_cflags", "") or ""),
@@ -494,7 +514,7 @@ def compile_condition(
         name: value if sep else "1"
         for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
     }
-    known: set[str] = set(getattr(cfg, "all_defines", None) or ())
+    known = set(getattr(cfg, "all_defines", None) or ()).union(known_undefined)
     undefined = known - set(defines) - flagged
     return {name: value for name, value in defines.items() if name not in flagged}, undefined
 

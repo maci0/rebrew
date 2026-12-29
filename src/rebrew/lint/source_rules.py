@@ -5,7 +5,7 @@ import re
 import threading
 from pathlib import Path
 lazy import bisect
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from typing import Any
 
 from rebrew.lint.metadata_rules import (
@@ -37,17 +37,26 @@ lazy from rebrew.c_syntax.conditionals import (
     mask_commented_macros,
 )
 lazy from rebrew.c_syntax.parser import (
+    PREPROC_BRANCH_TYPES,
     blank_top_level_bodies,
     find_c_function_definitions,
     find_declarator_identifier,
     find_extern_variables,
     find_function_name_in_node,
+    iter_c_nodes,
     mask_msvc_syntax,
     msvc_asm_spans,
     parse_c_source,
 )
 lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
-lazy from rebrew.config import DEFAULT_LINT_MAX_LINE_LENGTH, ProjectConfig, inventory_path_for
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
+lazy from rebrew.config import (
+    DEFAULT_LINT_MAX_LINE_LENGTH,
+    ProjectConfig,
+    inventory_path_for,
+    load_config,
+)
+lazy from rebrew.data.ownership import cached_parse_link_map
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.metadata.bindings import (
     DATA_KINDS,
@@ -86,6 +95,8 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 __all__ = [
     "DATA_SECTION_NAMES",
+    "MSVC6_SP5_PROFILES",
+    "FoldedLinkFunctions",
     "build_function_index",
     "check_E023_naked_asm",
     "check_W020_asm_dump",
@@ -98,6 +109,7 @@ __all__ = [
     "check_style_rules",
     "data_section_names_for",
     "documented_assembly_spans",
+    "folded_link_functions",
     "function_containing_va",
     "lazy_metadata_entries",
     "lint_file",
@@ -122,32 +134,15 @@ _STRIP_CODE, _STRIP_BLOCK, _STRIP_STR, _STRIP_CHR = range(4)
 _SNAKE_CASE_RE = re.compile(r"[a-z_][a-z0-9_]*")
 _CAMEL_CASE_RE = re.compile(r"[a-z][a-zA-Z0-9]*")
 
-#: Suffixes parsed by tree-sitter-c and C/C++ convention rules.
-_C_SOURCE_SUFFIXES: frozenset[str] = frozenset(
-    {
-        ".c",
-        ".cc",
-        ".cpp",
-        ".cxx",
-        ".c++",
-        ".h",
-        ".hh",
-        ".hpp",
-        ".hxx",
-        ".h++",
-        ".inl",
-        ".m",
-        ".mm",
-    }
-)
+#: Pascal sources, which tree-sitter-c misreads. Any other configured suffix is C or C++.
+_PASCAL_SUFFIXES: frozenset[str] = frozenset({".pas", ".pp", ".dpr", ".dpk", ".lpr"})
 
 
 def _is_c_source(filepath: Path, syntax: Any = None) -> bool:
-    """Return True when *filepath* uses C/C++ syntax for AST and convention checks."""
-    if syntax is not None and getattr(syntax, "style", None) == "delphi":
+    """Whether the C syntax and convention checks apply to *filepath*."""
+    if getattr(syntax, "style", None) == "delphi":
         return False
-    suffix = filepath.suffix
-    return not suffix or fold_suffix(suffix) in _C_SOURCE_SUFFIXES
+    return fold_suffix(filepath.suffix) not in _PASCAL_SUFFIXES
 
 
 #: Identifier immediately followed by ``(``: one scan tallies every
@@ -351,6 +346,105 @@ def check_W028_stale_annotation(
             "function inventory (removed or shifted); re-annotate the bound VA "
             "or refresh the function inventory ('rebrew binary functions')" + hint,
         )
+
+
+type FoldedLinkFunctions = dict[tuple[str, int, str], tuple[str, int]]
+
+
+def folded_link_functions(cfg: ProjectConfig | None) -> FoldedLinkFunctions:
+    """Index colocated function symbols and their selected object in raw link maps."""
+    if cfg is None:
+        return {}
+    targets = [cfg]
+    for name in getattr(cfg, "all_targets", ()):
+        if name != cfg.target_name:
+            try:
+                targets.append(load_config(root=cfg.root, target=name))
+            except KeyError, OSError, ValueError:
+                continue
+    evidence: FoldedLinkFunctions = {}
+    for target in targets:
+        image = getattr(target, "raw_link", None)
+        if image is None:
+            continue
+        link_map = image.with_suffix(".map")
+        try:
+            built_at = min(image.stat().st_mtime_ns, link_map.stat().st_mtime_ns)
+            config = target.root / "rebrew-project.toml"
+            if config.is_file() and last_change_ns(config.stat()) > built_at:
+                continue
+            rows, _ = cached_parse_link_map(link_map, image=image)
+        except OSError, ValueError:
+            continue
+        owners: dict[tuple[int, str], set[str]] = {}
+        names: dict[tuple[int, str], set[str]] = {}
+        for row in rows:
+            if not row.is_function:
+                continue
+            owner = row.object.casefold()
+            owners.setdefault((row.va, row.name), set()).add(owner if not row.library else "")
+            if owner and not row.library:
+                names.setdefault((row.va, owner), set()).add(row.name)
+        module = preset_module_key(target.module)
+        for (va, owner), aliases in names.items():
+            if len(aliases) > 1:
+                for symbol in aliases:
+                    if owners[va, symbol] == {owner}:
+                        evidence[module, va, symbol] = (owner, built_at)
+    return evidence
+
+
+def _conditional_definition_lines(
+    source: str,
+    lines: list[str],
+    definitions: list[tuple[str, int]],
+    bindings: list[SourceBinding],
+    anchors: dict[tuple[str, int], int],
+    cfg: ProjectConfig | None,
+) -> dict[tuple[str, int], int]:
+    """Resolve repeated names using an exact anchor or the binding's target."""
+    candidates: dict[str, list[int]] = {}
+    for name, line in definitions:
+        candidates.setdefault(name, []).append(line)
+    repeated = {name for name, found in candidates.items() if len(found) > 1}
+    if not repeated:
+        return {}
+    affected = [binding for binding in bindings if binding.is_function and binding.name in repeated]
+    resolved: dict[tuple[str, int], int] = {}
+    pending = []
+    for binding in affected:
+        key = (preset_module_key(binding.module), binding.va)
+        explicit = anchors.get(key, 0)
+        resolved[key] = explicit if explicit in candidates[binding.name] else 0
+        if not resolved[key]:
+            pending.append(binding)
+    if not pending or cfg is None:
+        return resolved
+
+    targets = {preset_module_key(cfg.module): cfg}
+    if any(preset_module_key(binding.module) not in targets for binding in pending):
+        for target_name in cfg.all_targets:
+            if target_name != cfg.target_name:
+                target = load_config(cfg.root, target=target_name)
+                targets[preset_module_key(target.module)] = target
+    flags: dict[str, list[str]] = {}
+    for binding in bindings:
+        if binding.cflags:
+            flags.setdefault(preset_module_key(binding.module), []).append(binding.cflags)
+    compiled: dict[str, list[str]] = {}
+    for binding in pending:
+        module = preset_module_key(binding.module)
+        target = targets.get(module)
+        if target is None:
+            continue
+        if module not in compiled:
+            compiled[module] = _compiled_lines(
+                lines, source, compile_condition(target, flags.get(module, ()))
+            )
+        active = [line for line in candidates[binding.name] if compiled[module][line - 1]]
+        if len(active) == 1:
+            resolved[module, binding.va] = active[0]
+    return resolved
 
 
 def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[str]) -> None:
@@ -696,6 +790,34 @@ def _compiled_lines(
         cursor = end
         line_no = raw_last
     return compiled
+
+
+MSVC6_SP5_PROFILES = frozenset({"msvc-6.0-sp5", "msvc-6.0-sp5-pp"})
+
+
+def _assembly_compile_condition(
+    cfg: ProjectConfig | None,
+    filepath: Path,
+    source: str,
+    rows: list[dict[str, Any]],
+    module: str,
+) -> tuple[dict[str, str], set[str]]:
+    flags = [str(row.get("cflags") or "") for row in rows]
+    profile = getattr(cfg, "compiler_profile", "")
+    if "__clang__" in source and profile in MSVC6_SP5_PROFILES:
+        contexts = [
+            resolve_compile_overrides_cached(
+                cfg, filepath.parent, row.get("toolchain"), row.get("cflags"), module
+            )
+            for row in rows or [{}]
+        ]
+        flags.extend(cflags for _, cflags in contexts)
+        if all((toolchain or profile) in MSVC6_SP5_PROFILES for toolchain, _ in contexts):
+            return compile_condition(cfg, flags, known_undefined=("__clang__",))
+        defines, undefined = compile_condition(cfg, flags)
+        undefined.discard("__clang__")
+        return defines, undefined
+    return compile_condition(cfg, flags)
 
 
 _MACRO_DIRECTIVE = re.compile(r"\s*#\s*(define|undef)\s+([A-Za-z_]\w*)(\(?)")
@@ -1197,6 +1319,31 @@ def _needs_w022_parse(source: str) -> bool:
     return _brace_in_noncode(source, cursor)
 
 
+def _data_segment_changes(root: Any, raw: bytes) -> Iterator[tuple[int, bool]]:
+    """Yield possible file-backed placement changes in source order."""
+    for node in iter_c_nodes(root):
+        if node.type != "preproc_call":
+            continue
+        directive = node.child_by_field_name("directive")
+        argument = node.child_by_field_name("argument")
+        if directive is None or argument is None:
+            continue
+        if b"".join(raw[directive.start_byte : directive.end_byte].split()) != b"#pragma":
+            continue
+        name, opening, parameters = raw[argument.start_byte : argument.end_byte].partition(b"(")
+        if name.strip() != b"data_seg":
+            continue
+        if opening and parameters.strip() == b")":
+            parent = node.parent
+            while parent is not None and parent.type not in PREPROC_BRANCH_TYPES:
+                parent = parent.parent
+            if parent is None:
+                yield int(node.end_byte), False
+        else:
+            # A conditional set or stack operation can leave the segment active.
+            yield int(node.end_byte), True
+
+
 def check_W022_zero_init_bss(
     result: LintResult,
     code_lines: list[str],
@@ -1204,6 +1351,7 @@ def check_W022_zero_init_bss(
     *,
     source: str | None = None,
     code_text: str | None = None,
+    compiler_profile: str = "",
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
     if source is not None:
@@ -1230,10 +1378,30 @@ def check_W022_zero_init_bss(
         text = "\n".join(code_lines)
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
             return
+    msvc6_sp5 = compiler_profile in MSVC6_SP5_PROFILES
+    segment_source = source if source is not None else text
+    has_data_segments = msvc6_sp5 and "data_seg" in segment_source
+    if has_data_segments:
+        # A directive inside a function can affect later global declarations.
+        text = segment_source
+    explicit_allocation = False
+    if msvc6_sp5 and "allocate" in text:
+        explicit_allocation = bool(
+            re.search(
+                r"\b__declspec\s*\(\s*allocate\s*\(",
+                code_text or "\n".join(strip_all(split_source_lines(text))),
+            )
+        )
     tree, raw = parse_c_source(mask_msvc_syntax(text))
+    segments = _data_segment_changes(tree.root_node, raw) if has_data_segments else iter(())
+    next_segment = next(segments, None)
+    active_segment = False
     for child in tree.root_node.named_children:
         if child.type != "declaration":
             continue
+        while next_segment is not None and next_segment[0] <= child.start_byte:
+            _, active_segment = next_segment
+            next_segment = next(segments, None)
         for sub in child.named_children:
             if sub.type != "init_declarator":
                 continue
@@ -1244,11 +1412,26 @@ def check_W022_zero_init_bss(
             name = find_declarator_identifier(decl, raw) if decl is not None else ""
             if data_section_names and name in data_section_names:
                 continue
+            if msvc6_sp5 and not (explicit_allocation or active_segment):
+                qualifiers = (
+                    node
+                    for node in (*child.named_children, *iter_c_nodes(sub))
+                    if node.type == "type_qualifier"
+                )
+                if not any(raw[node.start_byte : node.end_byte] == b"const" for node in qualifiers):
+                    # These profiles put ordinary mutable zero definitions in .bss.
+                    continue
+            message = (
+                "zero-initialized object may use file-backed storage. "
+                "Check the compiled section before changing its initializer"
+                if msvc6_sp5
+                else "file-scope zero initializer (= {0} / = 0) puts the global in "
+                ".data, not .bss: leave it uninitialized to keep the PE small"
+            )
             result.warning(
                 int(child.start_point.row) + 1,
                 "W022",
-                "file-scope zero initializer (= {0} / = 0) puts the global in "
-                ".data, not .bss: leave it uninitialized to keep the PE small",
+                message,
             )
 
 
@@ -1393,6 +1576,7 @@ def lint_file(
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_data_section_names: frozenset[str] | None = None,
+    preloaded_folded_functions: FoldedLinkFunctions | None = None,
     preloaded_known_folded: frozenset[str] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
@@ -1427,6 +1611,7 @@ def lint_file(
         preloaded_data_metadata: Pre-loaded data metadata dict (avoids per-file I/O in batch).
         preloaded_data_index: Pre-indexed data rows keyed by normalized relative path.
         preloaded_data_section_names: Precomputed ``.data``/``.bss`` global names for W022.
+        preloaded_folded_functions: Raw-link contributions shared across a lint batch for W030.
         preloaded_known_folded: Precomputed folded target module keys shared by a batch.
         preloaded_historical_sources: Resolved retired paths shared by a batch.
         preloaded_source_files: Metadata-root-relative names that hold a
@@ -1598,6 +1783,7 @@ def lint_file(
                 relative_path=relative,
             )
         definition_lines: dict[str, int] = {}
+        conditional_lines: dict[tuple[str, int], int] = {}
         needs_def_lines = False
         seen_fn_mods: set[str] = set()
         for a in bindings:
@@ -1710,22 +1896,38 @@ def lint_file(
                             resolved_defs[fname] = line_idx + 1
                     if len(resolved_defs) == len(fn_names):
                         fast_defs = resolved_defs
-                definition_lines = (
-                    fast_defs if fast_defs is not None else dict(find_c_function_definitions(text))
+                if fast_defs is not None:
+                    definition_lines = fast_defs
+                else:
+                    definitions = find_c_function_definitions(text)
+                    definition_lines = dict(definitions)
+                    if "#if" in text and len(definition_lines) < len(definitions):
+                        anchors = {
+                            (preset_module_key(anchor.module), anchor.va): anchor.definition_line
+                            for anchor in parse_address_anchors(text, syntax=syntax)
+                        }
+                        conditional_lines = _conditional_definition_lines(
+                            text, lines, definitions, bindings, anchors, cfg
+                        )
+        all_headers = []
+        for binding in bindings:
+            definition_line = definition_lines.get(binding.name, 0)
+            if conditional_lines:
+                definition_line = conditional_lines.get(
+                    (preset_module_key(binding.module), binding.va), definition_line
                 )
-        all_headers = [
-            (
-                {
-                    "KIND": a.kind,
-                    "MODULE": a.module,
-                    "VA": f"0x{a.va:08x}",
-                    "_LINE": str(a.line or definition_lines.get(a.name, 1)),
-                    "_DEFINITION_LINE": str(definition_lines.get(a.name, 0)),
-                },
-                {"has_new": True},
+            all_headers.append(
+                (
+                    {
+                        "KIND": binding.kind,
+                        "MODULE": binding.module,
+                        "VA": f"0x{binding.va:08x}",
+                        "_LINE": str(binding.line or definition_line or 1),
+                        "_DEFINITION_LINE": str(definition_line),
+                    },
+                    {"has_new": True},
+                )
             )
-            for a in bindings
-        ]
         if len(all_headers) > 1:
             all_headers.sort(key=lambda header: int(header[0]["_LINE"]))
     except ValueError as exc:
@@ -2072,13 +2274,16 @@ def lint_file(
                 filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
             )
             _module_key = preset_module_key(_own_module) if _own_module else ""
-            _condition = compile_condition(
+            _condition = _assembly_compile_condition(
                 cfg,
+                filepath,
+                text,
                 [
-                    str(row.get("cflags") or "")
+                    row
                     for module, _, row in _function_rows
                     if not _module_key or preset_module_key(module) == _module_key
                 ],
+                _module_key,
             )
             check_W020_asm_dump(
                 result,
@@ -2102,7 +2307,12 @@ def lint_file(
                 result, lines, filepath, seen_globals, bindings, text, extern_variables=_extern_vars
             )
         check_W022_zero_init_bss(
-            result, code_lines, _data_section_names, source=text, code_text=code_text
+            result,
+            code_lines,
+            _data_section_names,
+            source=text,
+            code_text=code_text,
+            compiler_profile=getattr(cfg, "compiler_profile", ""),
         )
         if cfg is not None and not (
             preloaded_data_index is not None
@@ -2126,6 +2336,25 @@ def lint_file(
     if c_source and pedantic:
         check_W023_default_func_names(result, lines, pedantic, source=text)
     if len(all_headers) >= 2:
+        folded = (
+            folded_link_functions(cfg)
+            if preloaded_folded_functions is None
+            else preloaded_folded_functions
+        )
+        if folded:
+            source_changed = last_change_ns(filepath.stat())
+            own_objects = {f"{name}.obj".casefold() for name in (filepath.name, filepath.stem)}
+            outside_unit = set()
+            for binding in bindings:
+                module = preset_module_key(binding.module)
+                linked = folded.get((module, binding.va, binding.symbol))
+                if linked and linked[0] not in own_objects and linked[1] >= source_changed:
+                    outside_unit.add((module, f"0x{binding.va:08x}"))
+            all_headers = [
+                header
+                for header in all_headers
+                if (preset_module_key(header[0]["MODULE"]), header[0]["VA"]) not in outside_unit
+            ]
         check_W030_va_order(result, all_headers, lines)
     if cfg is not None and (
         getattr(cfg, "lint_brace_style", "none") != "none"

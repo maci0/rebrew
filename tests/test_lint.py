@@ -1179,6 +1179,64 @@ class TestLintFix:
 class TestW020AsmDump:
     """Asm-dump placeholders (__emit / __asm blocks) must be flagged as W020."""
 
+    @pytest.mark.parametrize(
+        ("profile", "flags", "override", "library_flags", "warns"),
+        [
+            ("msvc-6.0-sp5", "", "", "", False),
+            ("msvc-6.0-sp5-pp", "", "", "", False),
+            ("msvc-6.0", "", "", "", True),
+            ("clang-18.1.8", "", "", "", True),
+            ("msvc-6.0-sp5-pp", "/D__clang__", "", "", True),
+            ("msvc-6.0-sp5-pp", "", "clang-18.1.8", "", True),
+            ("msvc-6.0-sp5-pp", "", "", "/D__clang__", True),
+        ],
+    )
+    def test_clang_branch_with_msvc_toolchain(
+        self,
+        tmp_path: Path,
+        profile: str,
+        flags: str,
+        override: str,
+        library_flags: str,
+        warns: bool,
+    ) -> None:
+        cfg = _make_cfg(root=tmp_path, cflags=flags)
+        cfg.compiler_profile = profile
+        if library_flags:
+            (tmp_path / "rebrew-libraries.toml").write_text(f'cflags = "{library_flags}"\n')
+        metadata = {"kind": "FUNCTION"}
+        if override:
+            metadata["toolchain"] = override
+        file = _write_c(
+            tmp_path,
+            "fallback.c",
+            SourceFixture(
+                "#ifdef __clang__\n"
+                "/* ADDRESS: SERVER 0x10008880 */\n"
+                "static void clang_fallback(void) { __asm emms }\n"
+                "#endif\n"
+                "static void unconditional(void) { __asm emms }\n",
+                {"SERVER.0x10008880": metadata},
+            ),
+        )
+        warnings = [line for line, code, _ in lint_file(file, cfg=cfg).warnings if code == "W020"]
+        assert warnings == ([3, 5] if warns else [5])
+
+    def test_library_compiler_override_invalidates_lint_cache(self, tmp_path: Path) -> None:
+        from rebrew.lint import _file_lint_env_hash
+
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = "msvc-6.0-sp5-pp"
+        nested = tmp_path / "nested"
+        nested.mkdir()
+        args = (cfg, tmp_path, tmp_path, {nested: None})
+        initial = _file_lint_env_hash(*args, pedantic=False, has_section_resolver=False)
+        assert initial is not None
+        (nested / "rebrew-libraries.toml").write_text('toolchain = "clang-18.1.8"\n')
+        current = _file_lint_env_hash(*args, pedantic=False, has_section_resolver=False)
+        assert current is not None
+        assert current != initial
+
     def test_emit_byte_dump_warns(self, tmp_path: Path) -> None:
         # Whole-function __declspec(naked) + __asm/__emit is now E023 (error),
         # not W020. Only 1-2 nop/0x90/0xCC padding bytes are allowed as naked.
@@ -1877,6 +1935,59 @@ class TestW021W022:
 
     def test_zero_init_global_warns(self, tmp_path: Path) -> None:
         assert self._w022_lines(tmp_path, "int g_buf[256] = {0};") == [2]
+
+    @pytest.mark.parametrize("profile", ["msvc-6.0-sp5", "msvc-6.0-sp5-pp"])
+    def test_sp5_zero_initializer_checks_possible_file_backing(
+        self, tmp_path: Path, profile: str
+    ) -> None:
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = profile
+        source = tmp_path / "storage.c"
+        source.write_text(
+            "int ordinary = 0;\n"
+            "int ordinary_array[3] = {0};\n"
+            "const int read_only = 0;\n"
+            "int *const read_only_pointer = 0;\n"
+            '/* #pragma data_seg(".comment") */\n',
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [3, 4]
+
+        source.write_text(
+            '#pragma data_seg(".custom")\n'
+            "int placed = 0;\n"
+            "#pragma data_seg()\n"
+            '__declspec(allocate(".custom")) int allocated = 0;\n',
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [2, 4]
+
+    def test_sp5_zero_initializer_tracks_data_segment_scope(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = "msvc-6.0-sp5-pp"
+        source = tmp_path / "storage.c"
+        source.write_text(
+            "int before = 0;\n"
+            "#if CUSTOM\n"
+            '#pragma data_seg(".custom")\n'
+            "#endif\n"
+            "int possibly_placed = 0;\n"
+            "#if RESET\n"
+            "#pragma data_seg()\n"
+            "#endif\n"
+            "int still_possibly_placed = 0;\n"
+            "#pragma data_seg()\n"
+            "int after = 0;\n"
+            "void select_segment(void) {\n"
+            '#pragma data_seg(".custom")\n'
+            "}\n"
+            "int placed_after_function = 0;\n",
+            encoding="utf-8",
+        )
+        warnings = lint_file(source, cfg=cfg).warnings
+        assert [line for line, code, _ in warnings if code == "W022"] == [5, 9, 15]
 
     def test_zero_init_reads_every_line_of_a_commented_initializer(self, tmp_path: Path) -> None:
         """A comment in a multi-line initializer no longer hides its later lines.
@@ -3344,6 +3455,47 @@ class TestMarkerVaOrder:
     def _w030(result: LintResult) -> list[tuple[int, str]]:
         return [(line, m) for line, c, m in result.warnings if c == "W030"]
 
+    @pytest.mark.parametrize(
+        ("owner", "alias_va", "stale", "warnings"),
+        [
+            ("other.c.obj", 0x3000, False, 0),
+            ("a.c.obj", 0x3000, False, 1),
+            ("other.c.obj", 0x4000, False, 1),
+            ("other.c.obj", 0x3000, True, 1),
+        ],
+    )
+    def test_fold_in_another_object_does_not_set_source_order(
+        self, tmp_path: Path, owner: str, alias_va: int, stale: bool, warnings: int
+    ) -> None:
+        import os
+
+        from rebrew.metadata.functions import record_function_identity
+
+        source = tmp_path / "a.c"
+        source.write_text("int first(void) { return 0; }\nint second(void) { return 1; }\n")
+        for va, name in ((0x3000, "first"), (0x2000, "second")):
+            record_function_identity(
+                tmp_path,
+                module="SERVER",
+                va=va,
+                file=source.name,
+                kind="FUNCTION",
+                name=name,
+                symbol=f"_{name}",
+                size=16,
+            )
+        cfg = _make_cfg(root=tmp_path)
+        cfg.raw_link = tmp_path / "built.exe"
+        cfg.raw_link.touch()
+        link_map = cfg.raw_link.with_suffix(".map")
+        link_map.write_text(
+            f"0001:00002000 _first 00003000 f {owner}\n"
+            f"0001:{alias_va - 0x1000:08x} _alias {alias_va:08x} f {owner}\n"
+        )
+        if stale:
+            os.utime(link_map, ns=(1, 1))
+        assert len(self._w030(lint_file(source, cfg=cfg))) == warnings
+
     @pytest.mark.parametrize("descending", [False, True])
     def test_metadata_only_definition_uses_its_actual_source_line(
         self, tmp_path: Path, descending: bool
@@ -3374,6 +3526,60 @@ class TestMarkerVaOrder:
         assert len(warnings) == int(descending)
         if descending:
             assert warnings[0][0] == 3
+
+    @pytest.mark.parametrize("descending", [False, True])
+    def test_conditional_counterpart_uses_its_module_definition(
+        self, tmp_path: Path, descending: bool
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.metadata.functions import record_function_rows
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[targets.dd]\nmodule = "DD"\nbinary = "dd.exe"\nreversed_dir = "."\ndefines = ["DD_RENDERER"]\n'
+            '[targets.tl]\nmodule = "TL"\nbinary = "tl.exe"\nreversed_dir = "."\n',
+            encoding="utf-8",
+        )
+        first, second = (0x402000, 0x401000) if descending else (0x401000, 0x402000)
+        f = tmp_path / "texture.c"
+        f.write_text(
+            "#ifdef DD_RENDERER\n"
+            "int create(void) { return 1; }\n"
+            f"/* ADDRESS: DD 0x{second:x} */\n"
+            "int finish(void) { return 2; }\n"
+            "#else\n"
+            "/* ADDRESS: TL 0x403000 */\n"
+            "int create(void) { return 3; }\n"
+            "int finalize(void) { return 4; }\n"
+            "#endif\n",
+            encoding="utf-8",
+        )
+        rows = [
+            ("DD", first, "create"),
+            ("DD", second, "finish"),
+            ("TL", 0x403000, "create"),
+            ("TL", 0x404000, "finalize"),
+        ]
+        record_function_rows(
+            tmp_path,
+            [
+                {
+                    "module": module,
+                    "va": va,
+                    "identity": {
+                        "file": f.name,
+                        "kind": "FUNCTION",
+                        "name": name,
+                        "symbol": "_" + name,
+                    },
+                    "fields": {"size": 16},
+                }
+                for module, va, name in rows
+            ],
+        )
+        warnings = self._w030(lint_file(f, cfg=load_config(tmp_path, target="tl")))
+        assert [(line, message.split()[0]) for line, message in warnings] == (
+            [(3, "DD")] if descending else []
+        )
 
     def test_metadata_only_identity_does_not_warn(self, tmp_path: Path) -> None:
         f = _write_c(
