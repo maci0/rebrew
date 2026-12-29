@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
+from functools import cache
 from typing import Any
 lazy from pathlib import Path
 
@@ -267,6 +269,80 @@ def _parsed_ast(path: Path) -> ast.Module:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         _AST_CACHE[key] = tree
     return tree
+
+
+#: A statement at column 0, or an indented ``test_*`` or ``__init__`` definition.
+_LAYOUT_RE = re.compile(
+    r"^(?:(\w[^\n]*)|([ \t]+)(?:async[ \t]+)?def[ \t]+(test_\w*|__init__))", re.MULTILINE
+)
+_TOP_TEST_RE = re.compile(r"(?:async[ \t]+)?def[ \t]+(test_\w*)")
+_TOP_CLASS_RE = re.compile(r"class[ \t]+(Test\w*)")
+
+
+@cache
+def _plain_layout(path: Path) -> frozenset[str] | None:
+    """The tests *path* declares, read from its lines; None when only its syntax can tell.
+
+    Settles a file whose every ``def test_*`` line is at column 0 or one level
+    into a top-level ``Test*`` class, each under its own name, with no
+    ``__init__`` or ``__test__``. Parsing all of ``tests/`` costs six times as
+    much. A test inside a string counts, so a name that pytest did not collect
+    sends its file to the syntax checks.
+    """
+    text = path.read_text(encoding="utf-8")
+    if "__test__" in text:
+        return None
+    found: set[str] = set()
+    owner: re.Match[str] | None = None
+    for statement, indent, name in _LAYOUT_RE.findall(text):
+        if statement:
+            owner = _TOP_CLASS_RE.match(statement)
+            top = _TOP_TEST_RE.match(statement)
+            if top is None:
+                continue
+            test = top[1]
+        elif name == "__init__":
+            if owner is not None and indent == "    ":
+                return None
+            continue
+        elif owner is None or indent != "    ":
+            return None
+        else:
+            test = f"{owner[1]}::{name}"
+        if test in found:
+            return None
+        found.add(test)
+    return frozenset(f"{path.name}::{test}" for test in found)
+
+
+@pytest.mark.parametrize(
+    ("source", "tests"),
+    [
+        ("def test_a(): pass\nasync def test_b(): pass\n", {"test_a", "test_b"}),
+        ("class TestA(B):\n    x = 1\n    def test_a(self): pass\n", {"TestA::test_a"}),
+        ("class H:\n    def __init__(self): pass\ndef test_a(): pass\n", {"test_a"}),
+        ("class TestA:\n    def test_a(self): pass\n    def test_a(self): pass\n", None),
+        ("class TestA:\n    def __init__(self): pass\n    def test_a(self): pass\n", None),
+        ("class TestA:\n    __test__ = False\n    def test_a(self): pass\n", None),
+        ("class Helper:\n    def test_a(self): pass\n", None),
+        ("class TestA:\n    pass\ndef helper():\n    def test_a(): pass\n", None),
+        ("def test_a():\n    def test_b(): pass\n", None),
+        ("class TestA:\n    class TestB:\n        def test_a(self): pass\n", None),
+        ("if True:\n    def test_a(): pass\n", None),
+    ],
+)
+def test_plain_layout_settles_only_collectable_tests(
+    tmp_path: Path, source: str, tests: set[str] | None
+) -> None:
+    path = tmp_path / "test_x.py"
+    path.write_text(source, encoding="utf-8")
+    layout = _plain_layout(path)
+    if tests is None:
+        assert layout is None
+    else:
+        assert layout == {f"test_x.py::{name}" for name in tests}
+        assert layout == _collectable_declared_tests(path)
+        assert _uncollectable_declared_tests(path) == []
 
 
 def test_uncollectable_checker_covers_annassign_and_function_scopes(tmp_path: Path) -> None:
@@ -1191,13 +1267,20 @@ def test_pytest_collection_contains_every_declared_test(request: pytest.FixtureR
     # by name rather than exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
-    declared: set[str] = set()
-    for path in files:
-        declared |= _collectable_declared_tests(path)
-    assert declared, "no collectable declared tests found"
     collected = {
         nodeid.split("[", 1)[0].removeprefix("tests/") for nodeid in inventory(request).nodeids
     }
+    declared: set[str] = set()
+    uncollectable: list[str] = []
+    for path in files:
+        layout = _plain_layout(path)
+        if layout is None or not layout <= collected:
+            declared |= _collectable_declared_tests(path)
+            uncollectable += _uncollectable_declared_tests(path)
+        else:
+            declared |= layout
+    assert declared, "no collectable declared tests found"
+    assert not uncollectable, "declared tests pytest cannot collect:\n" + "\n".join(uncollectable)
     missing = sorted(declared - collected)
     missing_files = {nodeid.split("::", 1)[0] for nodeid in missing}
     collected_files = {nodeid.split("::", 1)[0] for nodeid in collected}
@@ -1228,7 +1311,6 @@ def test_pytest_collection_contains_every_declared_test(request: pytest.FixtureR
 
 
 def test_every_declared_test_is_collectable() -> None:
-    # Runs after test_pytest_collection_contains_every_declared_test, which warms _AST_CACHE.
     # Every declared ``test_*`` must be collected. File discovery misses a
     # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
     # and shadowed duplicates: the file is collected, the test runs nowhere.
@@ -1237,7 +1319,8 @@ def test_every_declared_test_is_collectable() -> None:
     assert files, "no test files discovered"
     violations: list[str] = []
     for path in files:
-        violations.extend(_uncollectable_declared_tests(path))
+        if _plain_layout(path) is None:
+            violations.extend(_uncollectable_declared_tests(path))
     assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
 
 
