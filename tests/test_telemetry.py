@@ -17,6 +17,7 @@ lazy from pathlib import Path
 
 import httpx
 import pytest
+from python_server import run_python
 from test_ops import TOKEN, WAIT_SECONDS, _rebrew, _start_ops_serve, _worker_dirs
 
 from rebrew import telemetry
@@ -754,20 +755,45 @@ def test_run_rebrew_hands_its_open_span_to_the_child(
     monkeypatch.setenv("REBREW_OTLP_ENDPOINT", collector.url)
     stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
     with telemetry.span("POST /rebrew.verify.cli", kind=telemetry.KIND_SERVER, traceparent=INBOUND):
-        ops.run_rebrew(["schema"], tmp_path, WAIT_SECONDS)
+        ops.run_rebrew(["skills", "list", "--json"], tmp_path, WAIT_SECONDS)
     stop()
     server = collector.named("POST /rebrew.verify.cli")
-    child = collector.named("rebrew schema")
+    child = collector.named("rebrew skills")
     assert (child["traceId"], child["parentSpanId"]) == (TRACE_ID, server["spanId"])
 
 
-def _child_run(config: Any, request: Any) -> dict[str, Any]:
+_SUPERVISED_CHILD = """
+import json, multiprocessing, sys
+from pathlib import Path
+from rebrew.ops import supervise
+from rebrew.ops.core import WorkerConfig
+
+wait, filestore, workspace, scratch, environment = json.load(sys.stdin)
+
+def run(config, request):
     return {"ok": True}
 
+def answer(config, name, run, request):
+    return run(config, request)
 
-def _child_answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
-    result: dict[str, Any] = run(config, request)
-    return result
+config = WorkerConfig(Path(filestore), Path(workspace), scratch=Path(scratch))
+context = multiprocessing.get_context("fork")
+receiver, sender = context.Pipe(duplex=False)
+ceilings = supervise.Ceilings(cpu_seconds=30, address_space_bytes=1 << 30)
+process = context.Process(
+    target=supervise._child_main,
+    args=(sender, config, "rebrew.rename_identifier", run, ceilings, {}, answer, None, 20, None,
+          environment, False),
+)
+process.start()
+sender.close()
+assert receiver.poll(wait), "the child sent no answer"
+message = receiver.recv()
+process.join(wait)
+print(json.dumps([message[0], process.exitcode]))
+if process.exitcode is None:
+    process.kill()
+"""
 
 
 def test_supervised_child_exports_its_span_under_the_calls_trace(
@@ -783,20 +809,11 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
     proved on this host) is test_ops' subject, not telemetry's.  It runs in
     a child process because it sets RLIMIT_CPU/RLIMIT_AS and clears
     os.environ in the calling process: in the pytest worker that kills a
-    worker past 30 CPU seconds and leaks into later tests. Spawn, not
-    forkserver: starting the shared fork server here, without the supervised
-    ops preload, fails every later supervised op on this worker.
+    worker past 30 CPU seconds and leaks into later tests.
     """
-    import multiprocessing
-
-    from rebrew.ops import supervise
-
     monkeypatch.setenv("REBREW_OTLP_ENDPOINT", collector.url)
     filestore, workspace = _worker_dirs(tmp_path)
-    from rebrew.ops.core import WorkerConfig
-
     (tmp_path / "call").mkdir()
-    config = WorkerConfig(filestore, workspace, scratch=tmp_path / "call")
     stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
     with telemetry.span(
         "POST /rebrew.rename_identifier", kind=telemetry.KIND_SERVER, traceparent=INBOUND
@@ -807,40 +824,16 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         server_span_id = server_span.span_id
     stop()
 
-    context = multiprocessing.get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    ceilings = supervise.Ceilings(cpu_seconds=30, address_space_bytes=536870912)
     environment = {"REBREW_OTLP_ENDPOINT": collector.url, **handed}
-    process = context.Process(
-        target=supervise._child_main,
-        args=(
-            sender,
-            config,
-            "rebrew.rename_identifier",
-            _child_run,
-            ceilings,
-            {},
-            _child_answer,
-            None,
-            20,
-            None,
-            environment,
-            False,
-        ),
+    call = [WAIT_SECONDS, str(filestore), str(workspace), str(tmp_path / "call"), environment]
+    done = run_python(
+        ["-c", _SUPERVISED_CHILD],
+        preload=("rebrew.ops.supervise", "rebrew.ops.core"),
+        stdin=json.dumps(call),
+        timeout=3 * WAIT_SECONDS,
+        check=True,
     )
-    process.start()
-    sender.close()
-    try:
-        assert receiver.poll(WAIT_SECONDS), "the child sent no answer"
-        message = receiver.recv()
-    finally:
-        process.join(WAIT_SECONDS)
-        if process.exitcode is None:
-            process.kill()
-            process.join(WAIT_SECONDS)
-        assert process.exitcode is not None, "child process still running after kill"
-    assert process.exitcode == 0
-    assert message[0] == "reply"
+    assert json.loads(done.stdout) == ["reply", 0], done.stderr
     child = collector.named("rebrew.rename_identifier")
     assert child["traceId"] == TRACE_ID
     assert child["parentSpanId"] == server_span_id
