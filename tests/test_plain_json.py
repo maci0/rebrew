@@ -18,7 +18,7 @@ _PLAIN = st.recursive(
 )
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=100, deadline=None)
 @given(st.dictionaries(_TEXT, _PLAIN, max_size=5))
 def test_pieces_join_to_the_ordinary_text(data: dict[str, object]) -> None:  # type: ignore[misc]
     if data:

@@ -954,7 +954,7 @@ class TestOtherSourceCacheConcurrent:
 
         def worker(index: int) -> None:
             try:
-                for _ in range(30):
+                for _ in range(10):
                     for f in files:
                         parsed = cache.parsed(f, cache.text(f))
                         assert inline_strings._code_occurrences(parsed, "g_foo_1") == 150

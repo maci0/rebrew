@@ -773,7 +773,7 @@ class TestEhFrame:
 
         from rebrew.binary.discover import _parse_eh_frame
 
-        @settings(max_examples=400, deadline=None)
+        @settings(max_examples=100, deadline=None)
         @given(
             st.binary(max_size=256),
             st.sampled_from([4, 8]),

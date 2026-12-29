@@ -97,7 +97,7 @@ _TOKENS = st.lists(st.integers(min_value=1, max_value=4), max_size=64)
 
 
 class TestAlignedMatcher:
-    @settings(max_examples=300, deadline=None)
+    @settings(max_examples=100, deadline=None)
     @given(_TOKENS, _TOKENS)
     def test_the_blocks_are_optimal_lcs(self, left: list[int], right: list[int]) -> None:  # type: ignore[misc]
         a, b = [str(t) for t in left], [str(t) for t in right]

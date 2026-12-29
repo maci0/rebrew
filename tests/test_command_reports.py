@@ -89,7 +89,10 @@ def test_a_warning_prints_an_exception_in_plain_words() -> None:
         if "[yellow]warning:" not in source:
             continue
         for text in ast.walk(ast.parse(source)):
-            if not isinstance(text, ast.JoinedStr) or "[yellow]warning:" not in ast.unparse(text):
+            if not isinstance(text, ast.JoinedStr) or not any(
+                isinstance(node, ast.Constant) and "[yellow]warning:" in str(node.value)
+                for node in ast.walk(text)
+            ):
                 continue
             for part in text.values:
                 shown = ast.unparse(part.value) if isinstance(part, ast.FormattedValue) else ""

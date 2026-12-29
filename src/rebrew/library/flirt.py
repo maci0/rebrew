@@ -1660,10 +1660,10 @@ def main(
         report "no match" because the scan heuristic suppressed it.
         """
         nonlocal found, skipped, skipped_zero_fill, skipped_same_name
-        size_cache = size_caches.setdefault(id(code_data), {})
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             return
+        size_cache = size_caches.setdefault(id(code_data), {})
         if code_data.startswith(_ZERO_LEAD, offset):
             skipped_zero_fill += 1
             return

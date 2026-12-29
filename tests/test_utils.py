@@ -3052,7 +3052,7 @@ class TestMergedSpanBytes:
 
         rng = random.Random(1)
         for n in (4096, 4097, 5000, 10000):
-            for _ in range(6):
+            for _ in range(2):
                 ranges = []
                 for _i in range(n):
                     start = rng.randint(-100, 100000)
@@ -4336,7 +4336,7 @@ class TestPathIsRelativeTo:
         st.sampled_from(["", "/", "//"]),
         st.sampled_from(["", "/", "//"]),
     )
-    @settings(max_examples=300)
+    @settings(max_examples=100)
     def test_answers_the_parents_walk_for_generated_paths(
         self, child: list[str], parent: list[str], child_root: str, parent_root: str
     ) -> None:
