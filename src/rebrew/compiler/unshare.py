@@ -17,6 +17,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
+lazy import errno
 lazy import hashlib
 lazy import logging
 lazy import os
@@ -1837,8 +1838,10 @@ def _accept(listener: socket.socket, pool: _SessionPool) -> None:
     while True:
         try:
             connection, _ = listener.accept()
-        except OSError:
+        except OSError as exc:
             # Only a shutdown/close of our own listener ends the loop.
+            # Linux reports a shut-down listener as EINVAL; its descriptor
+            # stays open until the caller has joined this thread.
             # Any other accept failure (e.g. EMFILE under fd pressure)
             # must be logged and retried, not mistaken for shutdown:
             # the thread would exit silently while serve_sessions still
@@ -1853,7 +1856,7 @@ def _accept(listener: socket.socket, pool: _SessionPool) -> None:
                 closed = fileno() < 0
             except OSError, ValueError:
                 closed = True
-            if closed:
+            if closed or exc.errno == errno.EINVAL:
                 return  # shut down: the build command has finished
             logging.getLogger(__name__).warning(
                 "warm session server accept failed; retrying", exc_info=True

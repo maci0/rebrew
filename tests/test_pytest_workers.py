@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import fork_workers
 import pytest
 from parse_util import read_test_file
 from pytest_ansi_env import (
@@ -38,9 +39,10 @@ def _early(paths: list[str], *, xdist: bool = True) -> Any:
     )
 
 
-def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+def _quiet(monkeypatch: pytest.MonkeyPatch, *, fork: bool = False) -> None:
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.delenv("SLIPCOVER_ENABLED", raising=False)
+    monkeypatch.setattr("fork_workers.supported", lambda: fork)
 
 
 class TestSuiteWorkers:
@@ -124,6 +126,19 @@ class TestSuiteWorkers:
             "-v",
             "--tb=short",
         ]
+
+    def test_forking_hosts_collect_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import pytest_ansi_env
+
+        _quiet(monkeypatch, fork=True)
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 2)
+        args = ["tests/", "-v"]
+        pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
+        assert args == ["--fork-workers", "4", "tests/", "-v"]
+        for explicit in (["-n", "2"], ["--fork-workers", "3"], ["--fork-workers=3"], ["--co"]):
+            args = ["tests/", *explicit]
+            pytest_load_initial_conftests(_early(["tests/"]), None, args)
+            assert args == ["tests/", *explicit]
 
     def test_bare_pytest_injects_workers(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import pytest_ansi_env
@@ -282,7 +297,7 @@ class TestMissingExtrasWarning:
     ) -> None:
         # ``tests/.`` collected the whole suite but normalized to neither
         # ``tests`` nor ``tests/``, so the full-suite warning and the
-        # xdist injection both missed it.
+        # worker injection both missed it.
         monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
         monkeypatch.setattr(
             "pytest_ansi_env._missing_extras",
@@ -523,17 +538,10 @@ def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
     assert "nanobind: leaked" not in result.stdout + result.stderr, result.stderr
 
 
-def test_injected_worker_args_parse_in_a_real_run(tmp_path: Path) -> None:
-    """The full-suite injection yields arguments pytest and xdist accept.
-
-    The unit tests above compare the injected list; only a real parse catches
-    an option no installed plugin registers, which fails every ``make test``
-    with a usage error before any test runs.
-    """
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_one.py").write_text(
-        "def test_nothing() -> None:\n    pass\n", encoding="utf-8"
-    )
+def _suite(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """A child full-suite run under the suite's config over one test file holding *body*."""
+    (root / "tests").mkdir()
+    (root / "tests" / "test_one.py").write_text(body, encoding="utf-8")
     env = {
         name: value
         for name, value in os.environ.items()
@@ -541,7 +549,7 @@ def test_injected_worker_args_parse_in_a_real_run(tmp_path: Path) -> None:
     }
     # Two CPUs, so the injection starts four workers instead of one per host CPU plus two.
     env["PYTHON_CPU_COUNT"] = "2"
-    result = subprocess.run(
+    return subprocess.run(
         [
             sys.executable,
             "-m",
@@ -553,15 +561,82 @@ def test_injected_worker_args_parse_in_a_real_run(tmp_path: Path) -> None:
             str(_ROOT / "pyproject.toml"),
             "--rootdir",
             str(_ROOT),
+            *args,
             "tests",
         ],
-        cwd=tmp_path,
+        cwd=root,
         env=env,
         capture_output=True,
         text=True,
         timeout=_CHILD_HANG_BOUND_SECONDS,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "bringing up nodes" in result.stdout, result.stdout
-    assert "1 passed" in result.stdout, result.stdout
+
+
+@pytest.mark.skipif(not fork_workers.supported(), reason="forked workers are Linux-only")
+def test_forked_workers_report_like_a_serial_run(tmp_path: Path) -> None:
+    """The injected arguments parse, and results, skips, output, warnings and crashes come back.
+
+    One run covers them because each child pytest costs a second of start-up.
+    """
+    record = tmp_path / "junit.xml"
+    result = _suite(
+        tmp_path,
+        """
+import os, signal, warnings
+import pytest
+
+COLLECTED_BY = os.getpid()
+
+@pytest.fixture(scope="session")
+def worker():
+    yield os.environ["PYTEST_XDIST_WORKER"]
+
+@pytest.mark.parametrize("number", range(40))
+def test_shares_the_collection(number, worker, tmp_path):
+    assert os.getppid() == COLLECTED_BY
+    assert f"popen-{worker}" in str(tmp_path)
+
+def test_prints_and_fails():
+    print("printed by the worker")
+    assert 1 == 2, "compared in the worker"
+
+def test_skips():
+    pytest.skip("skipped in the worker")
+
+def test_warns():
+    warnings.warn("warned in the worker", RuntimeWarning)
+
+def test_kills_its_worker():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def test_after_the_crash():
+    pass
+""",
+        f"--junitxml={record}",
+    )
+    out = result.stdout
+    assert result.returncode == 1, out + result.stderr
+    assert "2 failed, 42 passed, 1 skipped, 1 warning" in out, out
+    assert "printed by the worker" in out, out
+    assert "compared in the worker" in out, out
+    assert "skipped in the worker" in out, out
+    assert "RuntimeWarning: warned in the worker" in out, out
+    assert "died (signal SIGKILL) while running" in out, out
+    xml = record.read_text(encoding="utf-8")
+    assert xml.count("<testcase ") == 45
+    assert '<property name="build_mode" value="standard" />' in xml
+
+
+@pytest.mark.skipif(not fork_workers.supported(), reason="forked workers are Linux-only")
+def test_forked_workers_stop_at_maxfail(tmp_path: Path) -> None:
+    result = _suite(
+        tmp_path,
+        "import pytest\n\n\n@pytest.mark.parametrize('n', range(400))\n"
+        "def test_fails(n):\n    assert False\n",
+        "--maxfail=1",
+        "--tb=no",
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "stopping after 1 failures" in result.stdout, result.stdout
+    assert "\n1 failed in" in result.stdout, result.stdout

@@ -9,7 +9,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
-from collect_inventory import start_collect_only
+from collect_inventory import inventory
 
 import tools.coverage_shards as shards
 from tools.coverage_shards import (
@@ -1182,35 +1182,22 @@ def _whole_module_importorskip_modules(path: Path) -> set[str]:
     return found
 
 
-def test_pytest_collection_contains_every_declared_test(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    # AST proves a def could be collected; --collect-only proves this pytest
+def test_pytest_collection_contains_every_declared_test(request: pytest.FixtureRequest) -> None:
+    # AST proves a def could be collected; the inventory proves this pytest
     # + config lists it (a renamed collection rule would pass the AST check).
     # Whole-module importorskip files with an absent extra collect zero and
     # are exempt (named gated skip). Any other zero-collect file (renamed
     # ``python_files`` rule, ``collect_ignore`` entry, broken import) fails
     # by name rather than exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
-    # Overlap the collect subprocess with the AST scan below: both spend
-    # seconds on the same tree, and neither needs the other's result.
-    collecting = start_collect_only(tmp_path_factory)
     files = discover_test_files(root / "tests")
     declared: set[str] = set()
     for path in files:
         declared |= _collectable_declared_tests(path)
-    output = collecting.finish()
-    stdout, stderr = str(output["stdout"]), str(output["stderr"])
     assert declared, "no collectable declared tests found"
-    assert output["returncode"] == 0, stdout[-2000:] + stderr[-2000:]
-    collected: set[str] = set()
-    for line in stdout.splitlines():
-        line = line.strip()
-        if "::" in line and line.startswith("tests/"):
-            nodeid = line.split("[", 1)[0]
-            parts = nodeid.split("::")
-            if len(parts) >= 2:
-                collected.add(parts[0].removeprefix("tests/") + "::" + "::".join(parts[1:]))
+    collected = {
+        nodeid.split("[", 1)[0].removeprefix("tests/") for nodeid in inventory(request).nodeids
+    }
     missing = sorted(declared - collected)
     missing_files = {nodeid.split("::", 1)[0] for nodeid in missing}
     collected_files = {nodeid.split("::", 1)[0] for nodeid in collected}
@@ -1229,7 +1216,7 @@ def test_pytest_collection_contains_every_declared_test(
     missing = [m for m in missing if m.split("::", 1)[0] not in exempt]
     vanished = sorted(missing_files - collected_files - exempt)
     assert not missing, (
-        "declared tests absent from pytest --collect-only:\n"
+        "declared tests absent from pytest's collection:\n"
         + "\n".join(missing[:50])
         + (
             "\nfiles collecting zero tests (no whole-module importorskip "
@@ -1241,8 +1228,7 @@ def test_pytest_collection_contains_every_declared_test(
 
 
 def test_every_declared_test_is_collectable() -> None:
-    # Runs after test_pytest_collection_contains_every_declared_test so
-    # _AST_CACHE is already warmed in parallel with pytest --collect-only.
+    # Runs after test_pytest_collection_contains_every_declared_test, which warms _AST_CACHE.
     # Every declared ``test_*`` must be collected. File discovery misses a
     # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
     # and shadowed duplicates: the file is collected, the test runs nowhere.

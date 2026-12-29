@@ -42,9 +42,32 @@ def _undo_with_copies(self: pytest.MonkeyPatch) -> None:
     for key, fake in fakes:
         if isinstance(fake, plain) or fake is real[key]:
             continue
-        for module_name, module in list(sys.modules.items()):
-            if module_name.partition(".")[0] == "rebrew" and vars(module).get(key[1]) is fake:
+        for module in _rebrew_modules():
+            if vars(module).get(key[1]) is fake:
                 setattr(module, key[1], real[key])
+
+
+_modules: list[ModuleType] = []
+_modules_key: tuple[int, str, int] = (0, "", 0)
+
+
+def _rebrew_modules() -> list[ModuleType]:
+    """The loaded rebrew modules, listed again only after an import.
+
+    An import appends to ``sys.modules``, so its length and last entry change; walking all
+    2,000 entries after every test took an eighth of the suite's CPU time.
+    """
+    global _modules, _modules_key
+    last = next(reversed(sys.modules))
+    key = (len(sys.modules), last, id(sys.modules[last]))
+    if key != _modules_key:
+        _modules = [
+            module
+            for name, module in list(sys.modules.items())
+            if name.partition(".")[0] == "rebrew"
+        ]
+        _modules_key = key
+    return _modules
 
 
 pytest.MonkeyPatch.undo = _undo_with_copies

@@ -146,6 +146,8 @@ pythonpath = ["src", ".", "tests"]
 addopts = [
     "-rs",
     "-p",
+    "fork_workers",
+    "-p",
     "pytest_ansi_env",
     "-p",
     "source_util",
@@ -155,6 +157,8 @@ addopts = [
     "reply_paths",
     "-p",
     "hypothesis_profile",
+    "-p",
+    "collect_inventory",
 ]
 filterwarnings = [
     # LIEF C extension emits enum RuntimeWarnings when parsing minimal stubs

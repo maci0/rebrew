@@ -4984,6 +4984,8 @@ class TestCiPins:
         assert pytest_ini["addopts"] == [
             "-rs",
             "-p",
+            "fork_workers",
+            "-p",
             "pytest_ansi_env",
             "-p",
             "source_util",
@@ -4993,6 +4995,8 @@ class TestCiPins:
             "reply_paths",
             "-p",
             "hypothesis_profile",
+            "-p",
+            "collect_inventory",
         ]
 
     def test_coverage_floor_matches_pyproject(self) -> None:

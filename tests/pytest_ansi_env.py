@@ -5,15 +5,15 @@ bare ``uv run --frozen pytest`` (documented in AGENTS.md) cannot fail when
 ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` make typer/Rich split option names and
 version digits across escape sequences.
 
-The plugin defaults full-suite pytest runs to xdist with work stealing and
-two workers more than the usable CPUs. In a 32-worker comparison at equal CPU
-time, the load scheduler left workers idle near the end and took 106 seconds
-versus 59 with work stealing. The two extra workers fill the time tests spend
-waiting on children, sockets and timers.
+The plugin defaults full-suite pytest runs to two workers more than the usable
+CPUs; the extra ones fill the time tests spend waiting on children, sockets and
+timers. On Linux :mod:`fork_workers` forks them after one collection. Elsewhere
+xdist starts them with work stealing, and each collects the suite itself.
 ``python -m slipcover`` sets ``SLIPCOVER_ENABLED``, which suppresses worker
 injection. ``make coverage`` runs serial pytest within each shard.
 
-After collection every process moves the collected graph (modules, test
+The cyclic GC is off during collection, where its passes took a third of the
+time. After collection every process moves the collected graph (modules, test
 items, fixtures) to the permanent GC generation and raises the young
 threshold, as the ``rebrew`` CLI does at startup: cyclic collections during
 the tests rescanned that graph. Objects the tests allocate stay collectable.
@@ -68,6 +68,7 @@ from typing import Any, cast
 lazy import time
 lazy from collections.abc import Callable, Iterator
 
+import fork_workers
 import pytest
 
 # Applied at plugin import: before CliRunner tests invoke typer/Rich.
@@ -138,8 +139,16 @@ def pytest_configure(config: Any) -> None:
     os.environ["COLUMNS"] = "200"
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session: pytest.Session) -> None:
+    """Pause the collector: nearly all collection allocates stays alive, so its passes only rescan."""
+    del session
+    gc.disable()
+
+
 def pytest_collection_finish() -> None:
     """Freeze the collected graph out of cyclic GC passes; see the module docstring."""
+    gc.enable()
     gc.freeze()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
 
@@ -151,25 +160,24 @@ def pytest_unconfigure() -> None:
     functions stayed alive and nanobind printed a "leaked" report after every run.
     """
     os.fsync = _REAL_FSYNC
+    gc.enable()
     gc.unfreeze()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _stamp_junit_build_mode(request: pytest.FixtureRequest) -> None:
+def pytest_sessionstart(session: pytest.Session) -> None:
     """Stamp this process's junit record with its build mode.
 
     ``make test``'s ``junit-test.xml`` and the coverage shards'
     ``junit-<n>.xml`` feed ``coverage_shards.recorded_weights`` in a
     later (standard-mode) process, where unstamped or ``-O`` times must
-    not balance shards. A session fixture runs after every plugin's
-    ``pytest_configure`` has created the junitxml sink (an ``addopts``
-    plugin's own configure runs before junitxml's), and the sink is the
-    same one junitxml's ``record_testsuite_property`` fixture wraps.
-    See :data:`tools.coverage_shards.TIMING_BUILD_MODE`.
+    not balance shards. The session starts after every plugin's
+    ``pytest_configure`` has created the junitxml sink, and only the process
+    that writes the record has one. See
+    :data:`tools.coverage_shards.TIMING_BUILD_MODE`.
     """
-    junitxml = request.config.pluginmanager.getplugin("junitxml")
+    junitxml = session.config.pluginmanager.getplugin("junitxml")
     xml_key = getattr(junitxml, "xml_key", None) if junitxml is not None else None
-    xml = request.config.stash.get(xml_key, None) if xml_key is not None else None
+    xml = session.config.stash.get(xml_key, None) if xml_key is not None else None
     if xml is not None:
         import sys
 
@@ -488,7 +496,9 @@ _GATED_FILES: dict[str, frozenset[str]] = {
 def _explicit_workers(args: list[str]) -> bool:
     """True when the caller already chose a worker count or turned xdist off."""
     for index, arg in enumerate(args):
-        if arg in {"-n", "--numprocesses"} or arg.startswith("--numprocesses="):
+        if arg in {"-n", "--numprocesses", "--fork-workers"} or arg.startswith(
+            ("--numprocesses=", "--fork-workers=")
+        ):
             return True
         if arg.startswith("-n") and not arg.startswith("--"):
             rest = arg[2:]
@@ -527,10 +537,10 @@ def _cpu_count() -> int:
 
 
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
-    """Inject ``-n <CPUs + 2> --dist worksteal`` for the full suite once xdist has registered ``-n``.
+    """Inject ``--fork-workers <CPUs + 2>``, or xdist's ``-n`` where forking is unsafe.
 
-    Require the xdist plugin and either no positional paths or paths that
-    normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
+    Require either no positional paths or paths that normalize to ``tests``,
+    and the xdist plugin where it is the one that runs the workers. Selection by ``-k`` or ``-m`` can still qualify.
     Skip workers, SlipCover runs, explicit worker options or xdist disablement,
     and invocations with ``--collect-only``, ``--pdb`` or ``--trace``.
     A full-suite run that stays serial for a machine reason (no xdist, or
@@ -546,7 +556,8 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
         return
     if not _full_suite(early_config):
         return
-    if not early_config.pluginmanager.has_plugin("xdist"):
+    fork = fork_workers.supported()
+    if not fork and not early_config.pluginmanager.has_plugin("xdist"):
         print(
             "SKIPPED-xdist: xdist not available; full suite runs serially"
             " (install the dev group for the parallel run)"
@@ -565,6 +576,9 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     # four workers took 620 s and six no less. Only two extra, not a multiple:
     # each worker collects the whole suite (~25 CPU-s), which a 32-CPU run
     # would pay 32 more times for workers it cannot keep busy.
+    if fork:
+        args[:0] = ["--fork-workers", str((cpus or 2) + _EXTRA_WORKERS)]
+        return
     workers = str(cpus + _EXTRA_WORKERS) if cpus else "auto"
     # Leading, so a --dist the caller passes still wins.
     args[:0] = ["-n", workers, "--dist", "worksteal"]

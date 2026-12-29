@@ -31,7 +31,7 @@ from typing import Any
 lazy from collections.abc import Mapping
 
 import pytest
-from collect_inventory import start_collect_only
+from collect_inventory import inventory
 from parse_util import package_py_files, package_py_text, read_test_file
 from session_cache import build_once
 from stmt_walk import iter_statements
@@ -960,10 +960,9 @@ class TestCollectedTestFiles:
     Following imports proves a file was reached, not that its tests were
     collected: a renamed file, a ``python_files`` narrowing, or a new
     module-level gate drops a file's tests with the suite still green.
-    The child run is the full-suite collect (about 30 s here, once per
-    session through ``build_once``); a file missing in it is excused only
-    when ``-rs`` names it, which is how the declib/angr-gated files skip
-    whole in a venv without those extras. Discovery is recursive
+    A file missing from ``collect_inventory.inventory`` is excused only when
+    its skip is reported, which is how the declib/angr-gated files skip whole
+    in a venv without those extras. Discovery is recursive
     (``rglob``) over pytest's default ``python_files`` (``test_*.py`` and
     ``*_test.py``): pytest collects ``tests/sub/test_*.py`` and
     ``tests/sub/helper_test.py`` too, so a top-level or single-pattern
@@ -971,30 +970,15 @@ class TestCollectedTestFiles:
     """
 
     def test_every_test_file_is_collected_or_named_skipped(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, request: pytest.FixtureRequest
     ) -> None:
-        # Overlap the collect subprocess with the file walk below: the
-        # collect spends its seconds importing every test module while
-        # this test only needs the ``tests/`` file names, so running them
-        # sequentially pays both back to back (mirrors coverage shards).
-        collecting = start_collect_only(tmp_path_factory)
         files = {
             path.relative_to(ROOT).as_posix()
             for path in _tests_py_files()
             if path.name.startswith("test_") or path.name.endswith("_test.py")
         }
-        output = collecting.finish()
-        out = str(output["stdout"]) + str(output["stderr"])
-        assert output["returncode"] == 0, (
-            str(output["stdout"])[-2000:] + str(output["stderr"])[-2000:]
-        )
-        collected = {
-            line.split("::", 1)[0]
-            for line in out.splitlines()
-            if line.startswith("tests/") and "::" in line
-        }
-        skipped = set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out))
-        accounted = collected | skipped
+        found = inventory(request)
+        accounted = {nodeid.partition("::")[0] for nodeid in found.nodeids} | found.skipped_files
         assert files, "no test files found"
         assert accounted == files, (
             "collected-or-named-skipped test files differ from pytest's "

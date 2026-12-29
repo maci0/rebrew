@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Fix:** the warm session server stops at once when the command it wraps cannot start. Its accept loop took the shutdown for a passing error and retried, with a warning each time, until a five-second join gave up.
+- **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
+
 ## [6.195.0] - 2026-12-29
 
 - **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.
