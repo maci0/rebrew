@@ -66,6 +66,7 @@ _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 _PNG_BIT_DEPTHS = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
 
 
+@functools.cache
 def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
     """Decode one PNG: signature, chunk CRCs, dimensions, full inflate.
 
@@ -174,13 +175,17 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
     bits_per_pixel = _PNG_CHANNELS[color_type] * bit_depth
     pos = 0
     for pass_wide, pass_high in passes:
-        if not pass_high:
+        if not (pass_wide and pass_high):
             continue
         stride = (pass_wide * bits_per_pixel + 7) // 8
-        for _ in range(pass_high):
-            if raw[pos] > 4:
-                raise ValueError(f"invalid PNG filter byte {raw[pos]} at row offset {pos}")
-            pos += 1 + stride
+        end = pos + pass_high * (1 + stride)
+        filters = raw[pos : end : 1 + stride]
+        if max(filters) > 4:
+            row = next(row for row, kind in enumerate(filters) if kind > 4)
+            raise ValueError(
+                f"invalid PNG filter byte {filters[row]} at row offset {pos + row * (1 + stride)}"
+            )
+        pos = end
     return (width, height), bit_depth, color_type
 
 
@@ -302,7 +307,8 @@ _SRGB_CHRM = bytes.fromhex("00007a26000080840000fa00000080e8000075300000ea600000
 _SRGB_GAMA = 45455
 
 
-def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+@functools.cache
+def _png_chunks(data: bytes) -> tuple[tuple[bytes, bytes], ...]:
     """(type, payload) per chunk of a PNG already CRC-checked by ``_png_info``."""
     chunks: list[tuple[bytes, bytes]] = []
     offset = 8
@@ -313,7 +319,7 @@ def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
         if ctype == b"IEND":
             break
         offset += 12 + length
-    return chunks
+    return tuple(chunks)
 
 
 def _assert_png_conventions(data: bytes, where: str) -> None:
