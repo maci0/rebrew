@@ -24,7 +24,6 @@ import pytest
 from rebrew import utils
 from rebrew.coverage import toml as coverage_toml
 from rebrew.coverage.db import (
-    HISTORY_RETENTION,
     KNOWN_CELL_STATES,
     clamp_nonneg_int,
     dedupe_cell_rows,
@@ -436,7 +435,9 @@ class TestHistory:
         third = tomllib.loads(path.read_text(encoding="utf-8"))
         assert third["history"] == second["history"]
 
-    def test_retention_cap(self, data: dict[str, Any]) -> None:
+    def test_retention_cap(self, data: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+        cap = 100
+        monkeypatch.setattr("rebrew.coverage.toml.HISTORY_RETENTION", cap)
         previous = {
             "version": _TOML_VERSION,
             # Previous STUB now reported EXACT: this build adds one delta.
@@ -449,19 +450,19 @@ class TestHistory:
                     "changed_at": _minute_stamp(i),
                     "updated_by": "seed",
                 }
-                for i in range(HISTORY_RETENTION + 50)
+                for i in range(cap + 50)
             ],
         }
         # Pin *now* after every carried stamp: the default (wall clock, or
         # SOURCE_DATE_EPOCH under bare pytest) can sort before the seed and
         # be dropped as oldest.
-        fresh_now = datetime.fromisoformat(_minute_stamp(HISTORY_RETENTION + 50))
+        fresh_now = datetime.fromisoformat(_minute_stamp(cap + 50))
         doc = tomllib.loads(
             render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous, now=fresh_now)
         )
         history = doc["history"]
-        # 10050 carried + 1 new, capped at HISTORY_RETENTION.
-        assert len(history) == HISTORY_RETENTION
+        # 150 carried + 1 new, capped.
+        assert len(history) == cap
         # Oldest 51 carried rows dropped; this build's delta is the newest.
         assert history[0]["changed_at"] == _minute_stamp(51)
         assert (history[-1]["old_status"], history[-1]["new_status"]) == ("STUB", "EXACT")

@@ -219,12 +219,16 @@ def test_named_decompile_does_not_read_project_dir(
 
 
 def _with_entries(original: dict[str, Any], count: int) -> dict[str, Any]:
-    """The request whose capture lists *count* entries, padded with absent stubs."""
+    """The request whose capture lists *count* entries, padded with absent stubs.
+
+    The stubs' paths are long enough that 2100 of them pass 2 MiB of manifest.
+    """
+    folder = "/".join(["src/mini", *["d" * 240] * 4])
     request = copy.deepcopy(original)
     capture = json.loads(request["analysis_manifest"])
     pad = count - len(capture["entries"])
     capture["entries"] += [
-        {"path": f"src/mini/fcn_{index:08x}.c", "kind": "absent", "size": 0, "digest": ""}
+        {"path": f"{folder}/fcn_{index:08x}.c", "kind": "absent", "size": 0, "digest": ""}
         for index in range(pad)
     ]
     capture["entries"].sort(key=lambda row: row["path"])
@@ -233,19 +237,21 @@ def _with_entries(original: dict[str, Any], count: int) -> dict[str, Any]:
     return request
 
 
-@pytest.mark.parametrize(("count", "status"), [(1100, 200), (32768, 200), (32769, 400)])
+@pytest.mark.parametrize(("count", "status"), [(1100, 200), (2100, 200), (2101, 400)])
 def test_capture_entries_follow_the_readset_bound(
     sample: tuple[WorkerConfig, dict],
     monkeypatch: pytest.MonkeyPatch,
     count: int,
     status: int,
 ) -> None:
-    """Intake writes one stub per function and captures up to 32768 entries.
+    """Intake writes one stub per function and captures up to ``MAX_READSET_FILES`` entries.
 
-    The named snapshot ops refused more than 1024 entries (or 2 MiB of
+    The bound is lowered to 2100 here, so its two sides need no 32768-entry manifest. The named snapshot ops refused more than 1024 entries (or 2 MiB of
     manifest), so a binary of about a thousand functions could not be read.
     """
     config, original = sample
+    assert rebrew.ops.MAX_READSET_FILES == 32768
+    monkeypatch.setattr(rebrew.ops, "MAX_READSET_FILES", 2100)
     monkeypatch.setattr(
         "rebrew.decompiler.fetch_decompilation",
         lambda *_args, **_kw: ("int a0;\n*(char *)(a0 + 0x10) = 1;\n", "kuna"),

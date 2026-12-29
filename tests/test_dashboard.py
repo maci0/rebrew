@@ -28,6 +28,7 @@ lazy from collections.abc import Generator, Iterator, Mapping
 
 import pytest
 from cli_json import cli_payload, cli_reference_text
+from session_cache import build_once
 from typer.testing import CliRunner
 
 from rebrew.coverage import dashboard as dashboard_module
@@ -341,10 +342,21 @@ def _write_document(db_dir: Path, target: str, body: str = "") -> Path:
     return path
 
 
+def _export_default_catalog(root: Path) -> None:
+    """Export the unedited :class:`FakeCatalog` for target ``server_dll`` into ``root/db``."""
+    _write_config(root, "server_dll")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("rebrew.catalog.pipeline.build_catalog_data", FakeCatalog().build)
+        write_coverage(root, root / "db", target=None, json_output=False)
+
+
 @pytest.fixture
-def dashboard(tmp_path: Path, catalog: FakeCatalog) -> Dashboard:
-    _write_config(tmp_path, "server_dll")
-    write_coverage(tmp_path, tmp_path / "db", target=None, json_output=False)
+def dashboard(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, catalog: FakeCatalog
+) -> Dashboard:
+    """The default catalog's dashboard over the test's own copy of the session's one export."""
+    exported, _ = build_once(tmp_path_factory, "dashboard-export", _export_default_catalog)
+    shutil.copytree(exported, tmp_path, dirs_exist_ok=True)
     return Dashboard(tmp_path / "db", snapshots=True)
 
 
@@ -2638,17 +2650,22 @@ class TestLiteralSearch:
 
         dash._FOLDED.clear()
         dash._FOLDED_GLOBALS.clear()
-        snap_globals = [SimpleNamespace(name="OLD")]
-        snapshot = Snapshot(
-            code_functions=[SimpleNamespace(name="OLD", symbol="OLD")],
-            globals=snap_globals,
-            ordered_globals=snap_globals,
-        )
-        ref = weakref.ref(snapshot)
-        dash._folded_functions(snapshot)
-        dash._folded_globals(snapshot)
-        del snapshot
-        gc.collect()
+        # No collection may promote the snapshot, so the youngest generation holds it.
+        gc.disable()
+        try:
+            snap_globals = [SimpleNamespace(name="OLD")]
+            snapshot = Snapshot(
+                code_functions=[SimpleNamespace(name="OLD", symbol="OLD")],
+                globals=snap_globals,
+                ordered_globals=snap_globals,
+            )
+            ref = weakref.ref(snapshot)
+            dash._folded_functions(snapshot)
+            dash._folded_globals(snapshot)
+            del snapshot
+            gc.collect(0)
+        finally:
+            gc.enable()
         assert ref() is None
 
     def test_fold_cache_keeps_the_newest_entries(self) -> None:
