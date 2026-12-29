@@ -65,9 +65,7 @@ def _op(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     return op
 
 
-@settings(max_examples=300, deadline=None)
-@given(_op())
-def test_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:  # type: ignore[misc]
+def _check_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:  # type: ignore[misc]
     argv = _op_to_args(op)
     if argv is None:
         # Rejected: an unknown or absent tool, a known tool whose ``args``
@@ -124,9 +122,7 @@ def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) 
         ]
 
 
-@settings(max_examples=200, deadline=None)
-@given(_op())
-def test_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: ignore[misc]
+def _check_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: ignore[misc]
     # Determinism passes any fixed wrong translation (the sibling harness
     # pins head/length), so also pin: an unknown/non-mapping op never
     # fabricates an argv (a dash-led value may still refuse a known tool).
@@ -134,3 +130,11 @@ def test_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: igno
     assert first == _op_to_args(op)
     if first is not None:
         assert op.get("tool") in _HEAD and isinstance(op.get("args"), dict), op
+
+
+@settings(max_examples=300, deadline=None)
+@given(_op())
+def test_generated_op_translation(op: dict[str, Any]) -> None:
+    """Shape and determinism of the same drawn op's translation."""
+    _check_op_to_args_is_total_and_well_formed(op)
+    _check_translation_is_deterministic(op)

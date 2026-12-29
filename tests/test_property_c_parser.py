@@ -119,9 +119,7 @@ def test_find_extern_variables_survives_arbitrary_bytes(blob: bytes) -> None:  #
         _assert_well_formed(var, source)
 
 
-@settings(max_examples=100, deadline=None)
-@given(_UNIT)
-def test_struct_definitions_are_gherkin_ready(source: str) -> None:  # type: ignore[misc]
+def _check_struct_definitions_are_gherkin_ready(source: str) -> None:  # type: ignore[misc]
     """Every definition handed to Ghidra is a balanced, NUL-free C fragment."""
     with tempfile.TemporaryDirectory() as td:
         path = Path(td) / "unit.c"
@@ -145,9 +143,7 @@ def test_struct_definitions_are_gherkin_ready(source: str) -> None:  # type: ign
         assert list(extract_enums_from_file(planted)) == ["enum E { A };"]
 
 
-@settings(max_examples=100, deadline=None)
-@given(_UNIT)
-def test_protected_spans_are_ordered_and_bounded(source: str) -> None:  # type: ignore[misc]
+def _check_protected_spans_are_ordered_and_bounded(source: str) -> None:  # type: ignore[misc]
     """``protected_spans`` returns sorted, non-overlapping spans inside the text."""
     raw = source.encode("utf-8", "surrogateescape")
     spans = protected_spans(source)
@@ -192,8 +188,14 @@ def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc
     _run_one_input(blob)
 
 
-@settings(max_examples=60, deadline=None)
-@given(_UNIT)
-def test_atheris_twin_structure_aware(source: str) -> None:  # type: ignore[misc]
+def _check_atheris_twin_structure_aware(source: str) -> None:  # type: ignore[misc]
     """Built translation units through the Atheris body (extern/mask/pseudo)."""
     _run_one_input(source.encode("utf-8", "surrogateescape"))
+
+
+@given(_UNIT)
+def test_generated_units(source: str) -> None:
+    """Structs, spans and the Atheris body over the same drawn unit."""
+    _check_struct_definitions_are_gherkin_ready(source)
+    _check_protected_spans_are_ordered_and_bounded(source)
+    _check_atheris_twin_structure_aware(source)
