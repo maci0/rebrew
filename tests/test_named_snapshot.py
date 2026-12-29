@@ -246,8 +246,9 @@ def test_capture_entries_follow_the_readset_bound(
 ) -> None:
     """Intake writes one stub per function and captures up to ``MAX_READSET_FILES`` entries.
 
-    The bound is lowered to 2100 here, so its two sides need no 32768-entry manifest. The named snapshot ops refused more than 1024 entries (or 2 MiB of
-    manifest), so a binary of about a thousand functions could not be read.
+    The named snapshot ops refused more than 1024 entries (or 2 MiB of manifest),
+    so a binary of about a thousand functions could not be read. The bound is
+    lowered to 2100 here, so its two sides need no 32768-entry manifest.
     """
     config, original = sample
     assert rebrew.ops.MAX_READSET_FILES == 32768
