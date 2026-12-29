@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fix:** `library presence` reports `unknown`, not `absent`, for a body it cannot search for, and searches with a shorter anchor when relocations leave no 24-byte window. `object_text_size` counts code sections of any name, such as `_TEXT` in objects converted from Borland OMF ([#145](https://github.com/maci0/rebrew/issues/145)).
+- **Fix:** Recording a SIZE removes the status `MISSING_SIZE`. `verify --fix-sizes` removes it from rows that already have a size, including library import stubs, and `lint` reports them as W039 ([#146](https://github.com/maci0/rebrew/issues/146)).
 
 ## [6.195.0] - 2026-12-29
 
