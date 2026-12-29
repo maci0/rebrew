@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** Delphi `pascal_syntax` skips compiler directives (`{$...}`, `(*$...*)`) between a routine heading's semicolon and its body opener (`var`/`const`/`begin`/`procedure`) while keeping directives before an anchor as barriers, indexes top-level single-variable `var`/`threadvar` declarations for `DATA` anchors, and indexes `program Name;` headers for `.dpr` entry-point anchors.
+
 ## [6.194.0] - 2026-12-28
 
 - **Changed:** Reports name a binary format as "ELF", "PE", "NE", "MZ" or "Mach-O". `binary pe`, `binary fingerprints`, `build layout-map`, `init`, `intake` and `doctor` printed the value of the project file ("elf").
