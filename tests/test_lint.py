@@ -1179,6 +1179,64 @@ class TestLintFix:
 class TestW020AsmDump:
     """Asm-dump placeholders (__emit / __asm blocks) must be flagged as W020."""
 
+    @pytest.mark.parametrize(
+        ("profile", "flags", "override", "library_flags", "warns"),
+        [
+            ("msvc-6.0-sp5", "", "", "", False),
+            ("msvc-6.0-sp5-pp", "", "", "", False),
+            ("msvc-6.0", "", "", "", True),
+            ("clang-18.1.8", "", "", "", True),
+            ("msvc-6.0-sp5-pp", "/D__clang__", "", "", True),
+            ("msvc-6.0-sp5-pp", "", "clang-18.1.8", "", True),
+            ("msvc-6.0-sp5-pp", "", "", "/D__clang__", True),
+        ],
+    )
+    def test_clang_branch_with_msvc_toolchain(
+        self,
+        tmp_path: Path,
+        profile: str,
+        flags: str,
+        override: str,
+        library_flags: str,
+        warns: bool,
+    ) -> None:
+        cfg = _make_cfg(root=tmp_path, cflags=flags)
+        cfg.compiler_profile = profile
+        if library_flags:
+            (tmp_path / "rebrew-libraries.toml").write_text(f'cflags = "{library_flags}"\n')
+        metadata = {"kind": "FUNCTION"}
+        if override:
+            metadata["toolchain"] = override
+        file = _write_c(
+            tmp_path,
+            "fallback.c",
+            SourceFixture(
+                "#ifdef __clang__\n"
+                "/* ADDRESS: SERVER 0x10008880 */\n"
+                "static void clang_fallback(void) { __asm emms }\n"
+                "#endif\n"
+                "static void unconditional(void) { __asm emms }\n",
+                {"SERVER.0x10008880": metadata},
+            ),
+        )
+        warnings = [line for line, code, _ in lint_file(file, cfg=cfg).warnings if code == "W020"]
+        assert warnings == ([3, 5] if warns else [5])
+
+    def test_library_compiler_override_invalidates_lint_cache(self, tmp_path: Path) -> None:
+        from rebrew.lint import _file_lint_env_hash
+
+        cfg = _make_cfg(root=tmp_path)
+        cfg.compiler_profile = "msvc-6.0-sp5-pp"
+        nested = tmp_path / "nested"
+        nested.mkdir()
+        args = (cfg, tmp_path, tmp_path, {nested: None})
+        initial = _file_lint_env_hash(*args, pedantic=False, has_section_resolver=False)
+        assert initial is not None
+        (nested / "rebrew-libraries.toml").write_text('toolchain = "clang-18.1.8"\n')
+        current = _file_lint_env_hash(*args, pedantic=False, has_section_resolver=False)
+        assert current is not None
+        assert current != initial
+
     def test_emit_byte_dump_warns(self, tmp_path: Path) -> None:
         # Whole-function __declspec(naked) + __asm/__emit is now E023 (error),
         # not W020. Only 1-2 nop/0x90/0xCC padding bytes are allowed as naked.

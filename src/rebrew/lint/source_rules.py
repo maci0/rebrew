@@ -49,6 +49,7 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.parser import recall_source_value as _recall_source_value
+lazy from rebrew.compiler.overrides import resolve_compile_overrides_cached
 lazy from rebrew.config import (
     DEFAULT_LINT_MAX_LINE_LENGTH,
     ProjectConfig,
@@ -93,6 +94,7 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 __all__ = [
     "DATA_SECTION_NAMES",
+    "MSVC6_SP5_PROFILES",
     "FoldedLinkFunctions",
     "build_function_index",
     "check_E023_naked_asm",
@@ -775,6 +777,34 @@ def _compiled_lines(
     return compiled
 
 
+MSVC6_SP5_PROFILES = frozenset({"msvc-6.0-sp5", "msvc-6.0-sp5-pp"})
+
+
+def _assembly_compile_condition(
+    cfg: ProjectConfig | None,
+    filepath: Path,
+    source: str,
+    rows: list[dict[str, Any]],
+    module: str,
+) -> tuple[dict[str, str], set[str]]:
+    flags = [str(row.get("cflags") or "") for row in rows]
+    profile = getattr(cfg, "compiler_profile", "")
+    if "__clang__" in source and profile in MSVC6_SP5_PROFILES:
+        contexts = [
+            resolve_compile_overrides_cached(
+                cfg, filepath.parent, row.get("toolchain"), row.get("cflags"), module
+            )
+            for row in rows or [{}]
+        ]
+        flags.extend(cflags for _, cflags in contexts)
+        if all((toolchain or profile) in MSVC6_SP5_PROFILES for toolchain, _ in contexts):
+            return compile_condition(cfg, flags, known_undefined=("__clang__",))
+        defines, undefined = compile_condition(cfg, flags)
+        undefined.discard("__clang__")
+        return defines, undefined
+    return compile_condition(cfg, flags)
+
+
 _MACRO_DIRECTIVE = re.compile(r"\s*#\s*(define|undef)\s+([A-Za-z_]\w*)(\(?)")
 _WORD = re.compile(r"[A-Za-z_]\w*")
 
@@ -1333,7 +1363,7 @@ def check_W022_zero_init_bss(
         text = "\n".join(code_lines)
         if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
             return
-    msvc6_sp5 = compiler_profile in {"msvc-6.0-sp5", "msvc-6.0-sp5-pp"}
+    msvc6_sp5 = compiler_profile in MSVC6_SP5_PROFILES
     segment_source = source if source is not None else text
     has_data_segments = msvc6_sp5 and "data_seg" in segment_source
     if has_data_segments:
@@ -2217,13 +2247,16 @@ def lint_file(
             filepath, directory, _metadata_entries, project_root=getattr(cfg, "root", None)
         )
         _module_key = preset_module_key(_own_module) if _own_module else ""
-        _condition = compile_condition(
+        _condition = _assembly_compile_condition(
             cfg,
+            filepath,
+            text,
             [
-                str(row.get("cflags") or "")
+                row
                 for module, _, row in _function_rows
                 if not _module_key or preset_module_key(module) == _module_key
             ],
+            _module_key,
         )
         check_W020_asm_dump(
             result,

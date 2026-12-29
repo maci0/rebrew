@@ -476,12 +476,16 @@ _DEFINE_FLAG = re.compile(r"""(?:^|[\s"'])[-/][DU]\s*["']?([A-Za-z_]\w*)""")
 
 
 def compile_condition(
-    cfg: ProjectConfig | None, extra_cflags: Iterable[str] = ()
+    cfg: ProjectConfig | None,
+    extra_cflags: Iterable[str] = (),
+    *,
+    known_undefined: Iterable[str] = (),
 ) -> tuple[dict[str, str], set[str]]:
     """Macros that *cfg*'s target defines and lacks, for :func:`inactive_spans`.
 
     A macro that compiler flags define or undefine is in neither and so unknown.
-    *extra_cflags* adds flag strings of single functions.
+    *extra_cflags* adds flag strings of single functions. *known_undefined*
+    supplies additional absent macros, subject to the same flag overrides.
     """
     flags = [
         str(getattr(cfg, "base_cflags", "") or ""),
@@ -494,7 +498,7 @@ def compile_condition(
         name: value if sep else "1"
         for name, sep, value in (d.partition("=") for d in getattr(cfg, "defines", None) or ())
     }
-    known: set[str] = set(getattr(cfg, "all_defines", None) or ())
+    known = set(getattr(cfg, "all_defines", None) or ()).union(known_undefined)
     undefined = known - set(defines) - flagged
     return {name: value for name, value in defines.items() if name not in flagged}, undefined
 
