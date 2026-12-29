@@ -10,13 +10,12 @@ from __future__ import annotations
 import json
 import shlex
 import sqlite3
-import subprocess
-import sys
 from typing import Any
 lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from python_server import CLI, run_python
 from test_rename_targets import _functions, _project, _row, _text, _umbrella
 from tree_snapshot import snapshot as _snapshot
 
@@ -240,13 +239,11 @@ def test_a_batch_on_replicated_stores_matches_one_rename_command_per_line(
     assert "srv_Loop" in items[2]["error"]
     for item, line in zip(items, _DEPENDENT_PLAN.splitlines(), strict=True):
         # A fresh process per line: no record, split or digest cache carries over.
-        single = subprocess.run(
-            [sys.executable, "-m", "rebrew.source.rename", *shlex.split(line), "--json"],
+        single = run_python(
+            ["-m", "rebrew.source.rename", *shlex.split(line), "--json"],
+            preload=CLI,
             cwd=separate,
-            capture_output=True,
-            text=True,
             timeout=_RENAME_TIMEOUT,
-            check=False,
         )
         if "error" in item:
             assert single.returncode != 0, single.stdout

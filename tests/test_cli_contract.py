@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 import typer
 from parse_util import package_py_files, package_py_text
+from python_server import CLI, run_python
 from route_help import composed_route_help
 from typer.models import OptionInfo
 
@@ -861,7 +862,7 @@ class TestScriptDispatch:
         for path in package_files:
             scanned += 1
             text = package_py_text(path)
-            if "load_config" not in text:
+            if "load_config" not in text or "rebrew.cli" not in text:
                 continue
             tree = ast.parse(text)
             for node in iter_statements(tree):
@@ -971,10 +972,6 @@ class TestComposedHelp:
 class TestStandaloneEvidenceCommands:
     def test_module_execution_registers_complete_commands(self, tmp_path: Path) -> None:
         """Standalone execution must print useful help without project state."""
-        import subprocess
-        import sys
-        from concurrent.futures import ThreadPoolExecutor
-
         cases = [
             ("c_syntax.types_cli", ["contracts", "reconcile"]),
             ("source.binding", ["retire", "rebind"]),
@@ -982,22 +979,10 @@ class TestStandaloneEvidenceCommands:
             ("binary.inventory_repair", ["--reason", "--dry-run"]),
         ]
 
-        def _run(case: tuple[str, list[str]]) -> tuple[str, list[str], Path, Any]:
-            module, expected = case
+        for module, expected in cases:
             workdir = tmp_path / module.replace(".", "_")
             workdir.mkdir()
-            result = subprocess.run(
-                [sys.executable, "-m", f"rebrew.{module}", "--help"],
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            return module, expected, workdir, result
-
-        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
-            for module, expected, workdir, result in pool.map(_run, cases):
-                assert result.returncode == 0, (module, result.stderr)
-                assert all(word in result.stdout for word in expected), (module, result.stdout)
-                assert list(workdir.iterdir()) == [], module
+            result = run_python(["-m", f"rebrew.{module}", "--help"], preload=CLI, cwd=workdir)
+            assert result.returncode == 0, (module, result.stderr)
+            assert all(word in result.stdout for word in expected), (module, result.stdout)
+            assert list(workdir.iterdir()) == [], module

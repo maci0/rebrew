@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from cli_json import cli_payload
-from hash_seeds import outputs_under_hash_seeds
+from hash_seeds import outputs_for_project
 from tree_snapshot import snapshot, snapshot_with_stat
 
 from rebrew.config import ProjectConfig
@@ -859,28 +859,38 @@ def test_named_audit_does_not_extract_unrelated_bodies(tmp_path: Path) -> None:
 
 def test_unknown_rows_and_contexts_come_in_one_order_in_every_process(tmp_path: Path) -> None:
     """A source's compile flags and its include closure were iterated as sets, which differ per process."""
+    from rebrew.metadata.functions import update_field
+
+    (tmp_path / "p").mkdir()
+    cfg = _project(tmp_path / "p")
+    owner = cfg.reversed_dir / "owner.c"
+    extra = "".join(f"int t{k}(void) {{ return {k}; }}\n" for k in range(6))
+    owner.write_text('#include "api.h"\n' + owner.read_text() + extra)
+    for k in range(6):
+        va = 0x402000 + 0x10 * k
+        record_function_identity(
+            cfg.metadata_dir,
+            module="GAME",
+            va=va,
+            file="src/owner.c",
+            name=f"t{k}",
+            symbol=f"_t{k}",
+            kind="FUNCTION",
+            size=8,
+        )
+        update_field(cfg.metadata_dir, va, "toolchain", f"nope{k}", "GAME")
     script = (
         "import os, sys\n"
         "from pathlib import Path\n"
-        "from test_source_contracts import _project\n"
-        "from rebrew.metadata.functions import record_function_identity, update_field\n"
+        "from rebrew.config import ProjectConfig\n"
         "from rebrew.source.contracts import contract_contexts\n"
         "root = Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED']\n"
-        "root.mkdir()\n"
-        "cfg = _project(root)\n"
-        "owner = cfg.reversed_dir / 'owner.c'\n"
-        "extra = ''.join(f'int t{k}(void) {{ return {k}; }}\\n' for k in range(6))\n"
-        "owner.write_text('#include \"api.h\"\\n' + owner.read_text() + extra)\n"
-        "for k in range(6):\n"
-        "    va = 0x402000 + 0x10 * k\n"
-        "    record_function_identity(cfg.metadata_dir, module='GAME', va=va, file='src/owner.c',\n"
-        "                             name=f't{k}', symbol=f'_t{k}', kind='FUNCTION', size=8)\n"
-        "    update_field(cfg.metadata_dir, va, 'toolchain', f'nope{k}', 'GAME')\n"
+        "cfg = ProjectConfig(root=root, reversed_dir=root / 'src', module='GAME')\n"
         "contexts, unknown = contract_contexts(cfg)\n"
         "print([row['reason'] for row in unknown])\n"
         "print([Path(p).relative_to(root.resolve()).as_posix() for p in contexts])\n"
     )
-    outputs = outputs_under_hash_seeds(script, str(tmp_path))
+    outputs = outputs_for_project(script, tmp_path / "p")
     reasons = [f"unknown compiler profile: nope{k}" for k in range(6)]
     assert outputs[0] == f"{reasons!r}\n{['src/api.h', 'src/owner.c', 'src/user.c']!r}\n"
     assert set(outputs) == {outputs[0]}

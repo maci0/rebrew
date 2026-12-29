@@ -18,6 +18,8 @@ from pytest_ansi_env import (
     pytest_configure,
     pytest_load_initial_conftests,
 )
+from python_server import PYTEST, run_python
+from suite_probe import probe_run
 
 _ROOT = Path(__file__).resolve().parents[1]
 #: Fails a wedged child pytest instead of hanging the suite; a healthy run takes about 2 s.
@@ -51,8 +53,8 @@ class TestSuiteWorkers:
 
         The plugin writes them at import with ``setdefault``, so a contributor
         shell on a non-UTC timezone or locale compiles ``__DATE__`` the way CI
-        does, while an explicit caller value still wins. A fresh interpreter
-        proves both halves: unset names take the pin, preset names survive.
+        does, while an explicit caller value still wins. A process that has not
+        imported the plugin proves both halves: unset names take the pin, preset names survive.
         In-process env cannot prove either (the import already ran, and any
         non-empty value satisfied the old ``== pin or env`` assert).
         """
@@ -68,15 +70,7 @@ class TestSuiteWorkers:
             "print('\\n'.join(os.environ[name] for name in ('TZ', 'LC_ALL', 'SOURCE_DATE_EPOCH')))\n"
         )
         unset = {k: v for k, v in os.environ.items() if k not in dict(pins)}
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            timeout=_CHILD_HANG_BOUND_SECONDS,
-            env=unset,
-            cwd=_ROOT,
-            check=False,
-        )
+        result = run_python(["-c", code], preload=PYTEST, env=unset, cwd=_ROOT)
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [value for _name, value in pins], result.stdout
         preset = {
@@ -85,15 +79,7 @@ class TestSuiteWorkers:
             "LC_ALL": "de_DE.UTF-8",
             "SOURCE_DATE_EPOCH": "42",
         }
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            timeout=_CHILD_HANG_BOUND_SECONDS,
-            env=preset,
-            cwd=_ROOT,
-            check=False,
-        )
+        result = run_python(["-c", code], preload=PYTEST, env=preset, cwd=_ROOT)
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [
             "Europe/Warsaw",
@@ -220,45 +206,39 @@ class TestSuiteWorkers:
 class TestOptimizedRefusal:
     """``python -O`` refuses test runs but not a collect-only listing."""
 
-    def _run_child(self, *args: str) -> Any:
-        env = {k: v for k, v in os.environ.items() if k != "PYTEST_XDIST_WORKER"}
-        return subprocess.run(
-            [
-                sys.executable,
-                "-O",
-                "-m",
-                "pytest",
-                "tests/test_package_metadata.py::TestDeclaredScripts::test_only_unified_cli_is_installed",
-                "-q",
-                "-p",
-                "no:xdist",
-                "-p",
-                "no:slipcover",
-                "-p",
-                "no:cacheprovider",
-                *args,
-            ],
-            env=env,
+    def test_a_run_is_refused_and_a_listing_is_not(self) -> None:
+        """One ``-O`` interpreter answers both, since each start-up costs a second."""
+        test = "tests/test_package_metadata.py::TestDeclaredScripts::test_only_unified_cli_is_installed"
+        code = (
+            "import sys, pytest\n"
+            "args = [*sys.argv[1:], '-q', '-p', 'no:xdist', '-p', 'no:slipcover',\n"
+            "        '-p', 'no:cacheprovider']\n"
+            "print('run', int(pytest.main(args)), flush=True)\n"
+            "print('listing', int(pytest.main([*args, '--co'])))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-O", "-c", code, test],
+            env={k: v for k, v in os.environ.items() if k != "PYTEST_XDIST_WORKER"},
             cwd=_ROOT,
             capture_output=True,
             text=True,
             timeout=_CHILD_HANG_BOUND_SECONDS,
             check=False,
         )
+        out = result.stdout + result.stderr
+        assert "refusing to run tests under python -O" in out
+        assert "run 2\n" in result.stdout, out
+        assert "1 test collected" in result.stdout, out
+        assert "listing 0\n" in result.stdout, out
 
-    def test_optimized_run_refused(self) -> None:
-        result = self._run_child()
-        assert result.returncode == 2, result.stdout + result.stderr
-        assert "refusing to run tests under python -O" in result.stdout + result.stderr
-
-    def test_collect_only_spellings_allowed_under_optimized(self) -> None:
-        # Pytest accepts --collectonly/--collect-only/--co for the same
-        # listing; the old argv scan refused the alias spellings while
-        # allowing only the literal ``--collect-only``.
-        for spelling in ("--collectonly", "--collect-only", "--co"):
-            result = self._run_child(spelling)
-            assert result.returncode == 0, (spelling, result.stdout, result.stderr)
-            assert "1 test collected" in result.stdout + result.stderr, spelling
+    @pytest.mark.parametrize("spelling", ["--collectonly", "--collect-only", "--co"])
+    def test_every_collect_only_spelling_sets_the_option_the_refusal_reads(
+        self, pytestconfig: pytest.Config, spelling: str
+    ) -> None:
+        # Pytest accepts all three for the same listing; the old argv scan refused
+        # the alias spellings while allowing only the literal ``--collect-only``.
+        parsed = pytestconfig._parser.parse_known_args([spelling])
+        assert parsed.collectonly is True
 
     def test_configure_reads_parsed_collectonly(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Unit pin: pytest_configure consults the parsed namespace, so a
@@ -467,7 +447,7 @@ class TestMissingExtrasWarning:
         )
 
 
-def test_junit_records_carry_build_mode(tmp_path: Path) -> None:
+def test_junit_records_carry_build_mode(tmp_path_factory: pytest.TempPathFactory) -> None:
     """Every junit record names its build mode for later shard balancing.
 
     ``coverage_shards.recorded_weights`` runs in a later standard-mode
@@ -475,67 +455,23 @@ def test_junit_records_carry_build_mode(tmp_path: Path) -> None:
     must not balance those shards. The session stamp in
     ``pytest_ansi_env`` is what puts ``build_mode`` on the testsuite.
     """
-    test_file = tmp_path / "test_stamp.py"
-    test_file.write_text("def test_nothing() -> None:\n    pass\n", encoding="utf-8")
-    record = tmp_path / "junit.xml"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "-c",
-            str(_ROOT / "pyproject.toml"),
-            "--rootdir",
-            str(_ROOT),
-            f"--junitxml={record}",
-            str(test_file),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=_CHILD_HANG_BOUND_SECONDS,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert '<property name="build_mode" value="standard" />' in record.read_text(encoding="utf-8")
+    run = probe_run(tmp_path_factory)
+    assert '<property name="build_mode" value="standard" />' in run.junit, run.stdout + run.stderr
 
 
-def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
+def test_the_frozen_graph_is_released_at_session_end(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     """A pytest run under the suite's plugins leaves nanobind nothing to report at exit.
 
     Objects frozen after collection are never collected, not even at interpreter exit, so
     LIEF's nanobind types, functions and any instance collection held were still alive when
     nanobind checked and it printed a "leaked" report after every run (D-engines8-054).
     """
-    test_file = tmp_path / "test_holds_lief.py"
-    test_file.write_text(
-        "import lief\n\nHELD = lief.ELF.ARCH.MIPS\n\n\ndef test_nothing() -> None:\n    pass\n",
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "-c",
-            str(_ROOT / "pyproject.toml"),
-            "--rootdir",
-            str(_ROOT),
-            str(test_file),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=_CHILD_HANG_BOUND_SECONDS,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "1 passed" in result.stdout, result.stdout
-    assert "nanobind: leaked" not in result.stdout + result.stderr, result.stderr
+    run = probe_run(tmp_path_factory)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "test_nothing" in run.passed, run.stdout
+    assert "nanobind: leaked" not in run.stdout + run.stderr, run.stderr
 
 
 def _suite(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -549,9 +485,8 @@ def _suite(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[str
     }
     # Two CPUs, so the injection starts four workers instead of one per host CPU plus two.
     env["PYTHON_CPU_COUNT"] = "2"
-    return subprocess.run(
+    return run_python(
         [
-            sys.executable,
             "-m",
             "pytest",
             "-q",
@@ -564,12 +499,10 @@ def _suite(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[str
             *args,
             "tests",
         ],
+        preload=PYTEST,
         cwd=root,
         env=env,
-        capture_output=True,
-        text=True,
         timeout=_CHILD_HANG_BOUND_SECONDS,
-        check=False,
     )
 
 

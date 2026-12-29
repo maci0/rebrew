@@ -1077,7 +1077,10 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
         if data and len(data) == size:
             lief_version = _lief_distribution_identity()
             cache = xdg_cache_home() / "rebrew" / "pe-layout"
-            entry = cache / (hashlib.sha256(os.fsencode(resolved)).hexdigest() + ".cache")
+            # One entry per format hint: a command that loads the image under two would
+            # otherwise replace each layout with the other and parse twice on every run.
+            name = hashlib.sha256(os.fsencode(resolved) + b"\0" + fmt.encode()).hexdigest()
+            entry = cache / f"{name}.cache"
             # Dev installs keep one version across commits; the extractor
             # source digest retires layouts written by other code.
             key = [

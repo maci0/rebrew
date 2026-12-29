@@ -1,5 +1,6 @@
 """Redundant cast plans preserve the typed AST in every enabled target."""
 
+from typing import Any
 from unittest.mock import patch
 lazy import shutil
 lazy from pathlib import Path
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 
 from rebrew.app.main import app
 from rebrew.config import ProjectConfig
+from rebrew.source import dead_casts
 from rebrew.source.rewrite_gate import apply_verified_rewrite, reviewed_link_check
 
 pytestmark = pytest.mark.skipif(shutil.which("clang") is None, reason="requires Clang")
@@ -53,6 +55,28 @@ class TestClangOperand:
 
 
 class TestDeadCasts:
+    @pytest.fixture(autouse=True)
+    def _one_clang_run_per_input(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Parse each source text once per flag set.
+
+        A test's preview, refused apply, apply and re-check parse the same texts, and every Clang run
+        costs 40 ms.
+        """
+        parse = dead_casts._clang_ast
+        parsed: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+        def once(
+            clang: str, root: Path, path: Path, flags: tuple[str, ...], overlay: Path | None = None
+        ) -> dict[str, Any]:
+            text = root / path if overlay is None else overlay.with_name("candidate.c")
+            headers = tuple((h, h.read_bytes()) for h in sorted(tmp_path.rglob("*.h")))
+            key = (clang, root, path, flags, overlay is None, text.read_bytes(), headers)
+            if key not in parsed:
+                parsed[key] = parse(clang, root, path, flags, overlay)
+            return parsed[key]
+
+        monkeypatch.setattr(dead_casts, "_clang_ast", once)
+
     def test_fixed_array_bound_and_copy_report(self, tmp_path: Path) -> None:
         path = tmp_path / "unit.c"
         body = "int count(int n) { int copy = n; return copy < 8 && entries[n][0]; }"

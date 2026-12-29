@@ -9,6 +9,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from python_server import run_python
 
 from rebrew.compiler.cache import include_specs, scan_include_closure
 from rebrew.compiler.image_headers import ImageHeaders
@@ -473,7 +474,6 @@ class TestContractImageHeaders:
 
     def test_preview_and_apply_in_separate_processes(self, tmp_path):
         import json
-        import sys
 
         cfg = self.project(tmp_path)
         script = """
@@ -500,12 +500,10 @@ with (
                                expected_digest=sys.argv[2] if len(sys.argv) > 2 else None)
 print(json.dumps(report))
 """
-        command = [sys.executable, "-c", script, str(cfg.root)]
-        first = subprocess.run(command, capture_output=True, text=True, check=True)
+        command = ["-c", script, str(cfg.root)]
+        first = run_python(command, preload=["test_image_headers"], check=True)
         preview = json.loads(first.stdout)
-        second = subprocess.run(
-            [*command, preview["input_digest"]], capture_output=True, text=True, check=True
-        )
+        second = run_python([*command, preview["input_digest"]], check=True)
         assert json.loads(second.stdout)["input_digest"] == preview["input_digest"]
         assert "extern void queue" not in (cfg.reversed_dir / "user.c").read_text()
 

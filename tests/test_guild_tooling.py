@@ -18,12 +18,15 @@ from typer.testing import CliRunner
 from rebrew.app.main import app
 from rebrew.buildsys import artifact_checks
 from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
+from rebrew.config import load_config
 from rebrew.cross_import import evidence
 from rebrew.cross_import.evidence import Instructions, pairing_candidates
+from rebrew.formats.binary_loader import cache_pe_layouts, load_binary
 from rebrew.source import check_symbol_rewrites as rewrite_audit
 
 
 def _project(tmp_path: Path, content: bytes, *, section: str = ".text") -> Path:
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / "rebrew-project.toml").write_text(
         """[project]
 default_target = "game"
@@ -237,34 +240,38 @@ class TestSymbolRewrites:
         assert 'puts("hello")' in unit.read_text() and "0x401006" in unit.read_text()
 
     def test_inline_raw_strings_names_the_first_changed_input_in_every_process(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The project's sources and headers were read in a set's order, which differs per process."""
+        source = _project(tmp_path / "p", b"hello\0", section=".rdata")
+        (source / "f.c").write_text("void f(void) { puts((const char*)0x401000); }\n")
+        for k in range(6):
+            (source / f"h{k}.h").write_text(f"int h{k};\n")
+        # The children read the layouts stored here instead of importing LIEF each.
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        with cache_pe_layouts():
+            load_binary(load_config(tmp_path / "p").target_binary)
         script = (
-            "import os, sys\n"
+            "import sys\n"
             "from pathlib import Path\n"
-            "from test_guild_tooling import _project\n"
             "from rebrew.config import load_config\n"
+            "from rebrew.formats.binary_loader import cache_pe_layouts\n"
             "from rebrew.metadata import coordinated\n"
             "from rebrew.source.inline_strings import inline_raw_addresses\n"
-            "root = Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED']\n"
-            "root.mkdir()\n"
-            "source = _project(root, b'hello\\0', section='.rdata')\n"
-            "unit = source / 'f.c'\n"
-            "unit.write_text('void f(void) { puts((const char*)0x401000); }\\n')\n"
-            "for k in range(6):\n"
-            "    (source / f'h{k}.h').write_text(f'int h{k};\\n')\n"
+            "root = Path(sys.stdin.read())\n"
+            "unit = root / 'src' / 'f.c'\n"
             "real = coordinated.coordinated_inputs\n"
             "def changed_headers(*args, **kwargs):\n"
             "    snapshots = real(*args, **kwargs)\n"
             "    return {p: d if p == str(unit.resolve()) else '0' * 64 for p, d in snapshots.items()}\n"
             "coordinated.coordinated_inputs = changed_headers\n"
             "try:\n"
-            "    inline_raw_addresses(load_config(root), [unit], None)\n"
+            "    with cache_pe_layouts():\n"
+            "        inline_raw_addresses(load_config(root), [unit], None)\n"
             "except ValueError as error:\n"
             "    print(Path(str(error).rsplit(': ', 1)[1]).name)\n"
         )
-        outputs = outputs_under_hash_seeds(script, str(tmp_path))
+        outputs = outputs_under_hash_seeds(script, str(tmp_path / "p"))
         assert outputs[0] == "h0.h\n"
         assert set(outputs) == {outputs[0]}
 
