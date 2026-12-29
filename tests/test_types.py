@@ -267,7 +267,7 @@ def test_parse_structs_random_text_no_crash(text: str) -> None:  # type: ignore[
     _assert_struct_map_shape(parse_structs(text))
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=150, deadline=None)
 @given(_struct_source())
 def test_parse_structs_structured_source_invariants(src: str) -> None:  # type: ignore[misc]
     """Structure-aware C fragments exercise typedef/tag/array/pointer layout

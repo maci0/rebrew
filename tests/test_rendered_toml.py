@@ -157,13 +157,13 @@ _TABLES = st.recursive(
 
 
 # Hypothesis types strategy-decorated tests as Callable[..., None].
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=300, deadline=None)
 @given(_TABLES)
 def test_a_document_rendered_by_tomlkit_reads_the_same(doc: dict[str, Any]) -> None:  # type: ignore[misc]
     _agrees(tomlkit.dumps(doc))
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=300, deadline=None)
 @given(_VALUES, _SCALARS)
 def test_repeated_values_in_adjacent_tables_read_the_same(value: _Value, other: _Scalar) -> None:  # type: ignore[misc]
     fields = {"value": value, "other": other}
@@ -176,7 +176,7 @@ def test_repeated_values_in_adjacent_tables_read_the_same(value: _Value, other: 
         _same(parsed["GAME.0x2000"]["value"], value)
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=300, deadline=None)
 @given(st.data())
 def test_an_edited_rendering_reads_the_same_or_fails_the_same(data: st.DataObject) -> None:  # type: ignore[misc]
     text = tomlkit.dumps(data.draw(_TABLES))

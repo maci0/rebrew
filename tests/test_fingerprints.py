@@ -206,7 +206,7 @@ class TestRichHeader:
             CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES
         )
 
-    @settings(max_examples=100, deadline=None)
+    @settings(max_examples=300, deadline=None)
     @given(
         st.binary(max_size=64),
         st.integers(min_value=0, max_value=0xFFFFFFFF),
@@ -233,7 +233,7 @@ class TestRichHeader:
     # so draw a decoy Rich marker, a real frame, and trailing garbage, and pin
     # the exact decode: exact equality catches a misaligned body walk's
     # shifted entries; range checks do not.
-    @settings(max_examples=100, deadline=None)
+    @settings(max_examples=300, deadline=None)
     @given(
         st.binary(max_size=32),
         st.integers(min_value=0, max_value=0xFFFFFFFF),

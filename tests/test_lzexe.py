@@ -259,7 +259,7 @@ class TestReloc90:
 # ---------------------------------------------------------------------------
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=256), st.integers(min_value=0, max_value=200))
 def test_decompress_random_stream_no_crash(  # type: ignore[misc]
     stream: bytes, stream_off: int
