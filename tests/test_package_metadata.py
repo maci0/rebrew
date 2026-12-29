@@ -42,6 +42,7 @@ SRC = ROOT / "src" / "rebrew"
 # Import names whose normalized (PEP 503) distribution name differs; every
 # other module must match its import name.
 _IMPORT_NAME_TO_DISTRIBUTION = {
+    "_pytest": "pytest",
     "elftools": "pyelftools",
     "flirt": "python-flirt",
     "tree_sitter": "tree-sitter",
