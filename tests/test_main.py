@@ -3,6 +3,7 @@
 lazy from pathlib import Path
 
 import pytest
+from python_server import CLI, run_python
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
@@ -348,29 +349,20 @@ class TestClosedStdout:
     def test_closed_pipe_exits_like_sigpipe(self, argv: list[str], project: Path) -> None:
         """``rebrew ... | head`` must not warn on stderr or exit 1/120."""
         import os
-        import subprocess
-        import sys
 
         read_fd, write_fd = os.pipe()
         os.close(read_fd)  # reader gone before the child writes anything
         try:
-            proc = subprocess.run(
-                [sys.executable, "-m", *argv],
-                cwd=project,
-                stdout=write_fd,
-                stderr=subprocess.PIPE,
-                timeout=120,
-                check=False,
-            )
+            proc = run_python(["-m", *argv], preload=CLI, cwd=project, stdout=write_fd)
         finally:
             os.close(write_fd)
         assert proc.returncode == 141, proc.stderr
         # The pipe failure itself stays silent: no traceback and no
         # shutdown-flush "Exception ignored" line. Other stderr (config
         # warnings) is unrelated to the closed pipe.
-        assert b"BrokenPipeError" not in proc.stderr
-        assert b"Exception ignored" not in proc.stderr
-        assert b"Traceback" not in proc.stderr
+        assert "BrokenPipeError" not in proc.stderr
+        assert "Exception ignored" not in proc.stderr
+        assert "Traceback" not in proc.stderr
 
     @pytest.mark.parametrize(
         "argv",
@@ -387,25 +379,16 @@ class TestClosedStdout:
     def test_closed_stderr_pipe_exits_like_sigpipe(self, argv: list[str], project: Path) -> None:
         """``rebrew status 2> >(head -0)`` must exit 141, not 120."""
         import os
-        import subprocess
-        import sys
 
         read_fd, write_fd = os.pipe()
         os.close(read_fd)  # reader gone before the child writes anything
         try:
-            proc = subprocess.run(
-                [sys.executable, "-m", *argv],
-                cwd=project,
-                stdout=subprocess.PIPE,
-                stderr=write_fd,
-                timeout=120,
-                check=False,
-            )
+            proc = run_python(["-m", *argv], preload=CLI, cwd=project, stderr=write_fd)
         finally:
             os.close(write_fd)
         assert proc.returncode == 141, proc.stdout
-        assert b"Exception ignored" not in proc.stdout
-        assert b"Traceback" not in proc.stdout
+        assert "Exception ignored" not in proc.stdout
+        assert "Traceback" not in proc.stdout
 
 
 class TestPlainEntryErrorExit:
@@ -690,14 +673,6 @@ class TestVersionFastPath:
         assert "cli False typer False" in r.stdout
 
     def test_version_fast_path_invalid_output_falls_through(self) -> None:
-        import subprocess
-        import sys
-
-        r = subprocess.run(
-            [sys.executable, "-m", "rebrew.app.main", "-o", "bogus", "--version"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        r = run_python(["-m", "rebrew.app.main", "-o", "bogus", "--version"], preload=CLI)
         assert r.returncode == 2
         assert "must be auto, text, or json" in r.stderr

@@ -6,6 +6,7 @@ lazy from collections.abc import Sequence
 
 import pytest
 from clock_util import wait_for_tick
+from python_server import run_python
 
 from rebrew.compiler import cache
 
@@ -231,9 +232,6 @@ class TestPersistentIncludeClosures:
         ],
     )
     def test_revalidates_in_fresh_process(self, tmp_path: Path, change: str) -> None:
-        import subprocess
-        import sys
-
         early = tmp_path / "early" / "deep" / "nested"
         late = tmp_path / "late" / "deep" / "nested"
         early.mkdir(parents=True)
@@ -275,9 +273,11 @@ with patch.object(
         )
 
         def run() -> tuple[str, int]:
-            digest, scans = subprocess.check_output(
-                [sys.executable, str(script), str(tmp_path), source], text=True
-            ).splitlines()
+            digest, scans = run_python(
+                [str(script), str(tmp_path), source],
+                preload=["unittest.mock", "rebrew.compiler.cache"],
+                check=True,
+            ).stdout.splitlines()
             return digest, int(scans)
 
         # Age the tree past the racy-stat window: a fresh search directory

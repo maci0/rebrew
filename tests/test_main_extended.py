@@ -4,6 +4,7 @@ import json
 
 import pytest
 import typer
+from python_server import run_python, umbrella
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -475,15 +476,9 @@ class TestJsonRequested:
         assert json.loads(result.stderr.strip().splitlines()[-1])["error"]["kind"] == "usage"
 
     def test_usage_error_does_not_append_a_json_envelope(self) -> None:
-        import subprocess
-        import sys
-
-        result = subprocess.run(
-            [sys.executable, "-m", "rebrew.app.main", "test", "--cflags", "--json", "--bad-flag"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
+        result = run_python(
+            ["-m", "rebrew.app.main", "test", "--cflags", "--json", "--bad-flag"],
+            preload=umbrella(),
         )
         assert result.returncode == 2
         assert "No such option: --bad-flag" in result.stderr
@@ -495,17 +490,8 @@ class TestJsonRequested:
         Counting only --json=true as JSON selected a JSON envelope for that
         one rejected spelling while --json=false/=1 reported text.
         """
-        import subprocess
-        import sys
-
         for spelling in ("--json=true", "--json=false", "--json=1"):
-            result = subprocess.run(
-                [sys.executable, "-m", "rebrew.app.main", "status", spelling],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
+            result = run_python(["-m", "rebrew.app.main", "status", spelling], preload=umbrella())
             assert result.returncode == 2, spelling
             assert "does not take a value" in result.stderr, spelling
             assert '"error"' not in result.stderr, spelling
