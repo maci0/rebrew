@@ -12,6 +12,7 @@ lazy from typing import Any
 
 lazy import tomlkit
 
+lazy from rebrew.c_syntax.conditionals import compile_condition, compiled_view
 lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.functions import validate_identity_file
@@ -323,6 +324,13 @@ def _file_source_info(file: Path) -> tuple[set[str], str]:
     return names, source_hash
 
 
+def _target_type_source(cfg: ProjectConfig, source: str, cflags: str) -> str:
+    defines, undefined = compile_condition(cfg, (cflags,))
+    raw = source.encode("utf-8", errors="surrogateescape")
+    view, _ = compiled_view(raw, defines, undefined)
+    return view.decode("utf-8", errors="surrogateescape")
+
+
 def _inputs(
     cfg: ProjectConfig,
     file: Path,
@@ -341,7 +349,10 @@ def _inputs(
         if file_cache is not None:
             file_cache[file] = (names, source_hash)
     if symbol not in names:
-        raise ValueError(f"{symbol!r} has no unique parseable struct definition in {file}")
+        source, _ = read_source_text(file)
+        active_source = _target_type_source(cfg, source, cflags)
+        if symbol not in struct_definition_names(active_source):
+            raise ValueError(f"{symbol!r} has no unique parseable struct definition in {file}")
     if headers_cache is not None:
         hkey = (file, cflags)
         headers_hash = headers_cache.get(hkey)
@@ -372,6 +383,7 @@ def compile_type(cfg: ProjectConfig, record: dict[str, Any]) -> None:
     file = (cfg.metadata_dir / record["file"]).resolve()
     file.relative_to(cfg.metadata_dir.resolve())
     source, _ = read_source_text(file)
+    source = _target_type_source(cfg, source, record["cflags"])
     # A bare tag requires `struct`; a typedef name is already a type expression.
     spelling = record["symbol"]
     typedef = False
