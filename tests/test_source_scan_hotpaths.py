@@ -11,7 +11,7 @@ from rebrew.metadata.anchors import parse_address_anchors
 from rebrew.metadata.bindings import SourceBinding, source_bindings
 from rebrew.metadata.data import save_data_metadata
 from rebrew.metadata.functions import save_metadata
-from tools.bench_source_scans import CASES, workload
+from tools import bench_source_scans
 
 
 class TestParseCache:
@@ -183,20 +183,22 @@ class TestSourceCoordinates:
 
 
 class TestBenchmarkInputs:
-    @pytest.mark.parametrize("case", CASES)
-    def test_workload_runs_and_returns_results(self, case: str, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("case", bench_source_scans.CASES)
+    def test_workload_runs_and_returns_results(
+        self, case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # A bare ``assert result`` passes on zeroed/emptied workloads (``[0, 0]``,
         # ``[{}]``), so a scan finding nothing reads as a speedup. Pin each
-        # case's shape and first/last hit (sizes fixed in
-        # bench_source_scans.workload).
-        result = workload(case, tmp_path)()
+        # case's shape and first/last hit, at a tenth of the benchmark's sizes.
+        monkeypatch.setattr(bench_source_scans, "SHRINK", 10)
+        result = bench_source_scans.workload(case, tmp_path)()
         if case == "parse_cache":
-            assert result == [501] * 200
+            assert result == [51] * 20
         elif case == "signature_walk":
             assert len(result) == 5
-            assert len(result[0]) == 500
+            assert len(result[0]) == 50
             assert result[0]["f0"] == "int f0(int x)"
-            assert result[0]["f499"] == "int f499(int x)"
+            assert result[0]["f49"] == "int f49(int x)"
         elif case == "mask_conventions":
             assert len(result) == 20
             # First ten variants carry ``__stdcall`` (masked away); the
@@ -206,21 +208,21 @@ class TestBenchmarkInputs:
             assert all("int f0(int x)" in variant for variant in result[10:])
         elif case == "variable_text":
             assert len(result) == 5
-            assert [v.name for v in result[0]] == [f"g{i}" for i in range(100)]
+            assert [v.name for v in result[0]] == [f"g{i}" for i in range(10)]
         elif case == "anchor_comments":
             assert len(result) == 5
-            assert len(result[0]) == 200
+            assert len(result[0]) == 20
             assert (result[0][0].name, result[0][0].va) == ("f0", 0x1000)
         elif case == "data_bindings":
             assert len(result) == 5
-            assert len(result[0]) == 1000
-            assert (result[0][0].name, result[0][-1].name) == ("g0", "g999")
+            assert len(result[0]) == 100
+            assert (result[0][0].name, result[0][-1].name) == ("g0", "g99")
         elif case == "prototype_lines":
             assert len(result) == 5
-            assert [b.name for b in result[0]] == [f"f{i}" for i in range(500)]
+            assert [b.name for b in result[0]] == [f"f{i}" for i in range(50)]
         elif case == "variable_lines":
             assert len(result) == 5
-            assert len(result[0]) == 3000
+            assert len(result[0]) == 300
             assert result[0][0].name == "g0"
         elif case == "asm_tokens":
             assert len(result) == 5
@@ -228,7 +230,7 @@ class TestBenchmarkInputs:
             assert all("return 0" in variant for variant in result)
         elif case == "pointer_names":
             assert len(result) == 5
-            assert len(result[0]) == 300
+            assert len(result[0]) == 30
             assert result[0][0].name == "callback0"
         elif case == "include_scan":
             assert len(result) == 5

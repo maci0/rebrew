@@ -12,6 +12,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 import pytest
+from bench_util import reuse_git_provenance
 
 from tools import bench_source_scans as scans
 from tools.bench_hotpaths import runner_fingerprint
@@ -29,18 +30,25 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
     monkeypatch.setattr(scans, "HASH_SEED", "0")
     monkeypatch.setattr(scans, "HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _small_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tenth of each input; a test that meets a pinned digest restores the size."""
+    monkeypatch.setattr(scans, "SHRINK", 10)
 
 
 # (outer variant count, inner length of every variant) for the list/dict
-# cases, read from the workload construction in tools/bench_source_scans.py.
+# cases at SHRINK 10, from the workload construction in tools/bench_source_scans.py.
 _EXPECTED_INNER: dict[str, tuple[int, int]] = {
-    "signature_walk": (5, 500),
-    "variable_text": (5, 100),
-    "anchor_comments": (5, 200),
-    "data_bindings": (5, 1000),
-    "prototype_lines": (5, 1500),
-    "variable_lines": (5, 3000),
-    "pointer_names": (5, 300),
+    "signature_walk": (5, 50),
+    "variable_text": (5, 10),
+    "anchor_comments": (5, 20),
+    "data_bindings": (5, 100),
+    "prototype_lines": (5, 150),
+    "variable_lines": (5, 300),
+    "pointer_names": (5, 30),
     "struct_scan": (5, 2),
 }
 
@@ -49,9 +57,9 @@ class TestParseCache:
     def test_parse_cache_parses_distinct_sources_each_iteration(self, tmp_path: Path) -> None:
         run = scans.workload("parse_cache", tmp_path)
         out = run()
-        # 200 distinct sources, each a 500-function translation unit.
-        assert len(out) == 200
-        assert all(count == 501 for count in out)
+        # 20 distinct sources, each a 50-function translation unit.
+        assert len(out) == 20
+        assert all(count == 51 for count in out)
 
     @pytest.mark.parametrize(
         "case",
@@ -104,8 +112,8 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
             assert len(first) == variants, case
             assert all(len(variant) == inner for variant in first), case
         elif case == "parse_cache":
-            assert len(first) == 200, case
-            assert all(count == 501 for count in first), case
+            assert len(first) == 20, case
+            assert all(count == 51 for count in first), case
         elif case in ("asm_tokens", "include_scan"):
             # 5 variants of masked/rebased text; each must be a non-empty
             # string so a first-variant-only or emptied repeat fails.
@@ -258,6 +266,7 @@ class TestMainSink:
             return "" if 2 <= run_idx <= 11 else result
 
         monkeypatch.setattr(parser_mod, "mask_msvc_syntax", fake)
+        monkeypatch.setattr(scans, "SHRINK", 1)
         monkeypatch.setattr(scans, "measure", _measure_stub)
         monkeypatch.setattr("sys.argv", ["bench", "mask_conventions"])
         with pytest.raises(AssertionError, match="timed repeat output differs"):

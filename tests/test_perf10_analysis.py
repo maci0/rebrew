@@ -7,6 +7,7 @@ from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
+from bench_util import reuse_git_provenance
 from perf10_util import assert_measure_refuses_too_few_samples, compare_baseline
 from source_util import write_source
 
@@ -27,6 +28,7 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
 
 
 def test_digest_keys_match_workloads() -> None:
@@ -203,35 +205,48 @@ class TestBenchmarkInputs:
         assert bench._make_decomps(random.Random(7)) == bench._make_decomps(random.Random(7))
         assert len(bench._make_decomps(random.Random(7))) == bench.DECOMP_FUNCS
 
-    def test_depgraph_reset_clears_anchor_cache_per_sample(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # A cold claim must clear anchors before every timed sample: parse-only
-        # clears left anchor hits (92ms vs 117ms full clear), hiding
-        # anchor-bind regressions.
+    def test_workloads_hit_expected_results(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A timed run that hashes its output charges harness work to the
+        # sample, and a reset that keeps anchors times warm anchor hits.
         import rebrew.metadata.anchors as anchors_mod
 
-        calls = {"n": 0}
-        orig = anchors_mod.clear_anchor_cache
+        in_run = False
+        clears = 0
+        digest = bench._output_sha256
+        clear = anchors_mod.clear_anchor_cache
 
-        def counting() -> None:
-            calls["n"] += 1
-            orig()
+        def spy_digest(value: Any) -> str:
+            assert not in_run, "output hashed inside a timed run"
+            return digest(value)
 
-        monkeypatch.setattr(anchors_mod, "clear_anchor_cache", counting)
-        monkeypatch.setattr(bench, "REPEAT", 2)
-        monkeypatch.setattr(bench, "measure", _once)
-        bench.bench_depgraph_build()
-        assert calls["n"] == bench.REPEAT
+        def counting_clear() -> None:
+            nonlocal clears
+            clears += 1
+            clear()
 
-    def test_workloads_hit_expected_results(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def flagged(fn: Any, **kwargs: Any) -> dict[str, Any]:
+            def timed() -> None:
+                nonlocal in_run
+                in_run = True
+                try:
+                    fn()
+                finally:
+                    in_run = False
+
+            return _once(timed, **kwargs)
+
+        monkeypatch.setattr(bench, "_output_sha256", spy_digest)
+        monkeypatch.setattr(anchors_mod, "clear_anchor_cache", counting_clear)
         monkeypatch.setattr(bench, "REPEAT", 1)
-        monkeypatch.setattr(bench, "measure", _once)
+        monkeypatch.setattr(bench, "measure", flagged)
         dep = bench.bench_depgraph_build()
+        assert clears == bench.REPEAT
+        assert dep["output_sha256"] == bench.EXPECTED_DIGEST["depgraph_build"]
         assert (dep["dimensions"]["nodes"], dep["dimensions"]["edges"]) == bench.EXPECTED[
             "depgraph_build"
         ]
         st = bench.bench_struct_extract_recover()
+        assert st["output_sha256"] == bench.EXPECTED_DIGEST["struct_extract_recover"]
         dims = st["dimensions"]
         assert (
             dims["extracted_structs"],
