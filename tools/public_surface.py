@@ -52,7 +52,7 @@ lazy import copy
 lazy import os
 lazy import subprocess
 lazy import sys
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Callable, Iterable, Mapping
 
 PKG_ROOT = Path("src") / "rebrew"
 
@@ -251,25 +251,25 @@ class _SubstituteConstants(ast.NodeTransformer):
 
     Covers the whole signature expression, since a Typer option hides its
     default in a call. Function and method bodies are not walked (not part
-    of a descriptor).
+    of a descriptor). The visited tree is left unchanged, so one parsed module
+    can be scored under two sets of constants.
     """
 
     def __init__(self, values: Mapping[str, ConstValue]) -> None:
         self._values = values
 
-    def _visit_signature(
+    def _substituted[N: ast.AST](self, node: N) -> N:
+        """A rewritten copy of *node*, or *node* itself when it names no constant."""
+        if not any(isinstance(n, ast.Name) and n.id in self._values for n in ast.walk(node)):
+            return node
+        rewritten: N = self.visit(copy.deepcopy(node))
+        return rewritten
+
+    def _signature(
         self, node: ast.FunctionDef | ast.AsyncFunctionDef
-    ) -> ast.FunctionDef | ast.AsyncFunctionDef:
-        args = self.visit(node.args)
-        if not isinstance(args, ast.arguments):
-            raise TypeError("signature substitution must keep the arguments")
-        node.args = args
-        if node.returns is not None:
-            returns = self.visit(node.returns)
-            if not isinstance(returns, ast.expr):
-                raise TypeError("return substitution must keep the expression")
-            node.returns = returns
-        return node
+    ) -> tuple[ast.arguments, ast.expr | None]:
+        returns = node.returns
+        return self._substituted(node.args), returns and self._substituted(returns)
 
     def _visit_literal_binding(self, stmt: ast.stmt) -> ast.stmt:
         """Rewrite a public literal ``Assign`` / ``AnnAssign``; leave others alone."""
@@ -297,7 +297,7 @@ class _SubstituteConstants(ast.NodeTransformer):
                 body.append(self.visit(stmt) if _public(stmt.name) else stmt)
             elif isinstance(stmt, ast.TypeAlias):
                 body.append(
-                    self.visit(stmt)
+                    self._substituted(stmt)
                     if isinstance(stmt.name, ast.Name) and _public(stmt.name.id)
                     else stmt
                 )
@@ -305,32 +305,21 @@ class _SubstituteConstants(ast.NodeTransformer):
                 body.append(self._visit_literal_binding(stmt))
             else:
                 body.append(stmt)
-        node.body = body
-        return node
+        return copy.replace(node, body=body)
 
     @override
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef:
-        visited = self._visit_signature(node)
-        if not isinstance(visited, ast.FunctionDef):
-            raise TypeError("signature substitution must keep the function")
-        return visited
+        args, returns = self._signature(node)
+        return copy.replace(node, args=args, returns=returns)
 
     @override
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AsyncFunctionDef:
-        visited = self._visit_signature(node)
-        if not isinstance(visited, ast.AsyncFunctionDef):
-            raise TypeError("signature substitution must keep the function")
-        return visited
+        args, returns = self._signature(node)
+        return copy.replace(node, args=args, returns=returns)
 
     @override
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.ClassDef:
-        bases: list[ast.expr] = []
-        for base in node.bases:
-            visited_base = self.visit(base)
-            if not isinstance(visited_base, ast.expr):
-                raise TypeError("base substitution must keep the expression")
-            bases.append(visited_base)
-        node.bases = bases
+        bases = [self._substituted(base) for base in node.bases]
         body: list[ast.stmt] = []
         for stmt in node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -339,25 +328,17 @@ class _SubstituteConstants(ast.NodeTransformer):
                 body.append(self._visit_literal_binding(stmt))
             else:
                 body.append(stmt)
-        node.body = body
-        return node
+        return copy.replace(node, bases=bases, body=body)
 
     @override
     def visit_Assign(self, node: ast.Assign) -> ast.Assign:
         # Skip binding targets, or the module's own declarations get rewritten.
-        return ast.copy_location(ast.Assign(node.targets, self.visit(node.value)), node)
+        return copy.replace(node, value=self._substituted(node.value))
 
     @override
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AnnAssign:
-        return ast.copy_location(
-            ast.AnnAssign(
-                node.target,
-                self.visit(node.annotation),
-                self.visit(node.value) if node.value is not None else None,
-                node.simple,
-            ),
-            node,
-        )
+        value = self._substituted(node.value) if node.value is not None else None
+        return copy.replace(node, annotation=self._substituted(node.annotation), value=value)
 
     @override
     def visit_Name(self, node: ast.Name) -> ast.expr:
@@ -596,9 +577,8 @@ def _surface_from_tree(
     return _module_names(scored, module, defaults)
 
 
-def _parse_surface_module(body: str, path: Path) -> ast.Module:
-    """Parse *body* and clear function bodies, keeping signatures and class fields."""
-    tree = ast.parse(body, filename=str(path))
+def clear_function_bodies(tree: ast.Module) -> ast.Module:
+    """Drop the function bodies of *tree* in place, keeping signatures and class fields."""
     pending = list(tree.body)
     while pending:
         node = pending.pop()
@@ -609,13 +589,20 @@ def _parse_surface_module(body: str, path: Path) -> ast.Module:
     return tree
 
 
+def _parse_surface_module(body: str, path: Path) -> ast.Module:
+    return clear_function_bodies(ast.parse(body, filename=str(path)))
+
+
 def public_surface(
-    root: Path = PKG_ROOT, source: Mapping[Path, str] | None = None
+    root: Path = PKG_ROOT,
+    source: Mapping[Path, str] | None = None,
+    parse: Callable[[str, Path], ast.Module] = _parse_surface_module,
 ) -> dict[str, dict[str, tuple[str, ...]]]:
     """Map ``rebrew.module`` to the public names it binds and their descriptors.
 
     ``source`` supplies text per absolute path, so a tagged tree scores the
-    same way. Each module is parsed once.
+    same way. Each module is parsed once. ``parse`` may return a shared tree:
+    scoring leaves it unchanged.
     """
     paths: list[Path] = []
     if source is not None:
@@ -637,7 +624,7 @@ def public_surface(
         entries.append((_module_name(path, root), path, body))
     if len({module for module, _path, _body in entries}) != len(entries):
         raise ValueError("two paths resolved to one module name")
-    trees = {module: _parse_surface_module(body, path) for module, path, body in entries}
+    trees = {module: parse(body, path) for module, path, body in entries}
     constants = _constant_values(trees)
     defaults = _class_field_defaults(trees)
     surface = {
@@ -987,7 +974,10 @@ def routes_at_ref(ref: str, cwd: Path = Path()) -> frozenset[str] | None:
 
 
 def surface_at_ref(
-    ref: str, root: Path = PKG_ROOT, cwd: Path = Path()
+    ref: str,
+    root: Path = PKG_ROOT,
+    cwd: Path = Path(),
+    parse: Callable[[str, Path], ast.Module] = _parse_surface_module,
 ) -> dict[str, dict[str, tuple[str, ...]]] | None:
     """The surface of ``root`` as of ``ref``, or ``None`` outside a checkout.
 
@@ -999,7 +989,7 @@ def surface_at_ref(
     names = [line.strip() for line in listing.stdout.splitlines() if line.strip().endswith(".py")]
     blobs = _blobs_at_ref(ref, names, cwd)
     source = {Path(name).resolve(): text for name, text in blobs.items()}
-    return public_surface(root, source=source)
+    return public_surface(root, source=source, parse=parse)
 
 
 # --- CLI ------------------------------------------------------------------
