@@ -7,16 +7,28 @@ neighbours' load, not by the code.  Example counts stay what each test sets.
 Defers importing ``hypothesis`` until a test actually imports it (~330 ms saved on every
 non-Hypothesis pytest process) while registering and loading the ``rebrew`` profile before
 any test or ``@given`` decorator runs.
+
+Collects young garbage less often while a property runs: the engine's live test-case tree
+makes every pass traverse it again, for little garbage.
 """
 
 from __future__ import annotations
 
+import gc
 import importlib.abc
 import importlib.util
 import os
 import sys
 import threading
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+#: Allocations between young collections inside a property (the suite's default is 20,000).
+_PROPERTY_GC_THRESHOLD = 200_000
 
 _CONFIGURED = False
 #: Concurrent first imports must not each ``register_profile`` / ``load_profile``.
@@ -42,6 +54,19 @@ def _configure_hypothesis(hypothesis: Any) -> None:
         )
         hypothesis.settings.load_profile("rebrew")
         _CONFIGURED = True
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> Generator[None, object, object]:
+    """Raise the young GC threshold for one property, then restore it."""
+    if not getattr(pyfuncitem.obj, "is_hypothesis_test", False):
+        return (yield)
+    before = gc.get_threshold()
+    gc.set_threshold(_PROPERTY_GC_THRESHOLD, *before[1:])
+    try:
+        return (yield)
+    finally:
+        gc.set_threshold(*before)
 
 
 def _install_hook() -> None:
