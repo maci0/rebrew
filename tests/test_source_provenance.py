@@ -667,6 +667,44 @@ def test_definition_hash_accepts_va_arg_types_without_changing_raw_hash(type_nam
     assert function_definition_hashes(source + source) == {}
 
 
+def test_definition_hash_selects_conditional_statement_openers() -> None:
+    body = """\
+void pick(int a, int b) {
+#if !defined(FIRST) && !defined(SECOND)
+    if (a) {
+#else
+#if defined(FIRST)
+    if (b) {
+#else
+    if (a + b) {
+#endif
+#endif
+#ifdef UNKNOWN_HEADER_MACRO
+        a++;
+#else
+        b++;
+#endif
+        __asm { mov eax, 1 }
+    }
+}"""
+    source = "/* ü before body */\n" + body + "\n"
+    expected = {"pick": hashlib.sha256(body.encode()).hexdigest()}
+    assert function_definition_hashes(source, ({}, {"FIRST", "SECOND"})) == expected
+    assert function_definition_hashes(source, ({"FIRST": "1"}, {"SECOND"})) == expected
+    assert function_definition_hashes(source, ({"SECOND": "1"}, {"FIRST"})) == expected
+    assert function_definition_hashes(source, ({}, set())) == {}
+    assert function_definition_hashes(source + source, ({}, {"FIRST", "SECOND"})) == {}
+    broken = source.replace("if (b) {", "if (b) { +")
+    assert function_definition_hashes(broken, ({"FIRST": "1"}, {"SECOND"})) == {}
+
+
+def test_definition_hash_selects_conditional_opener_without_else() -> None:
+    source = "void pick(int ok) {\n#if FLAG\nif (ok) {\n#endif\nreturn;\n#if FLAG\n}\n#endif\n}"
+    expected = {"pick": hashlib.sha256(source.encode()).hexdigest()}
+    assert function_definition_hashes(source, ({"FLAG": "1"}, set())) == expected
+    assert function_definition_hashes(source, ({}, {"FLAG"})) == expected
+
+
 @pytest.mark.parametrize(
     "expression",
     [

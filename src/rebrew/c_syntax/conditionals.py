@@ -246,16 +246,32 @@ def inactive_spans(
 
 
 def compiled_view(
-    raw: bytes, defines: Mapping[str, str], undefined: Collection[str]
+    raw: bytes,
+    defines: Mapping[str, str],
+    undefined: Collection[str],
+    *,
+    preserve_unsettled: bool = False,
 ) -> tuple[bytes, list[int]]:
     """*raw* as a compile with *defines* sees it, at unchanged offsets.
 
     Skipped branches and the conditional directives are blank, newlines stay. The second value
-    holds the start of every condition the names do not settle; its branches all stay.
+    holds the start of every condition the names do not settle. With
+    *preserve_unsettled*, only directives of closed, settled conditions are blanked,
+    and a source with a continued line comment is left unchanged.
     """
+    if preserve_unsettled and _CONTINUED_COMMENT.search(raw) is not None:
+        return raw, []
     spans, directives, open_ones = _evaluate(raw, defines, undefined)
     if not directives:
         return raw, open_ones
+    if preserve_unsettled:
+        unsettled = set(open_ones)
+        directives = [
+            span
+            for region in conditional_regions(raw)
+            if region[0][0] not in unsettled
+            for span in region
+        ]
     view = bytearray(raw)
     for start, end in (*spans, *directives):
         view[start:end] = raw[start:end].translate(_MASK)
