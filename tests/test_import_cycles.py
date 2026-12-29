@@ -4,26 +4,12 @@ Backs ``tools/detect_cycles.py``; a cycle would mean some ``import rebrew.X``
 order can fail at load time.
 """
 
-import importlib.util
-from pathlib import Path
-lazy from types import ModuleType
-
-_ROOT = Path(__file__).resolve().parent.parent
+from package_scan import package_scan
+lazy import pytest
 
 
-def _load_detect_cycles() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "detect_cycles", _ROOT / "tools" / "detect_cycles.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_no_module_level_import_cycles() -> None:
-    detect_cycles = _load_detect_cycles().detect_cycles
-    cycles = detect_cycles(str(_ROOT / "src" / "rebrew"))
+def test_no_module_level_import_cycles(tmp_path_factory: pytest.TempPathFactory) -> None:
+    cycles = package_scan(tmp_path_factory).cycles
     assert cycles == [], f"Module-level import cycles found: {cycles}"
 
 

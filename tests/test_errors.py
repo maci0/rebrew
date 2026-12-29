@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import ast
 import json
-from functools import cache
 from pathlib import Path
 from typing import Any
+lazy from collections.abc import Mapping
 
-from parse_util import assert_scan_parses_once, package_py_files, package_py_text
-from stmt_walk import iter_statements
+from package_scan import package_scan
 lazy import pytest
+lazy from package_scan import FileFacts
 
 from rebrew.compiler.recompile_client import RecompileError
 from rebrew.errors import RebrewError
@@ -32,36 +31,17 @@ _STDLIB_EXCEPTION_BASES = {
 }
 
 
-def _package_root() -> Path:
-    """The installed-in-place ``src/rebrew`` directory."""
-    import rebrew
-
-    return Path(rebrew.__file__).parent
-
-
-@cache
-def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
-    """Every public exception class defined in the package, by source file.
+def _exception_classes(files: Mapping[Path, FileFacts]) -> list[tuple[Path, str, list[str]]]:
+    """``(file, name, bare base names)`` of every public exception class in *files*.
 
     Membership is by base class, not by name: a class counts when it derives
     from a stdlib exception or from another class in this set.  Resolved to a
     fixpoint so a two-level hierarchy inside the package is followed.
-    The result is cached for the process: the suite does not rewrite these
-    sources between the two callers, and a second call does not parse again.
     """
-    all_classes: list[tuple[Path, ast.ClassDef]] = []
-    for path in package_py_files(_package_root()):
-        text = package_py_text(path)
-        if "class " not in text:
-            continue
-        tree = ast.parse(text, filename=str(path))
-        for node in iter_statements(tree):
-            if isinstance(node, ast.ClassDef):
-                all_classes.append((path, node))
-
-    # Base sets are fixed per class; resolve them once instead of
-    # recomputing them on every fixpoint pass over the whole tree.
-    bases_by_name = {node.name: _base_names(node) for _, node in all_classes}
+    all_classes = [
+        (path, name, bases) for path, facts in files.items() for name, bases in facts.classes
+    ]
+    bases_by_name = {name: set(bases) for _, name, bases in all_classes}
     exceptions = {"RebrewError"}
     while True:
         grown = {
@@ -74,15 +54,10 @@ def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
         exceptions |= grown
 
     return [
-        (path, node)
-        for path, node in all_classes
-        if node.name in exceptions and not node.name.startswith("_") and node.name != "RebrewError"
+        (path, name, bases)
+        for path, name, bases in all_classes
+        if name in exceptions and not name.startswith("_") and name != "RebrewError"
     ]
-
-
-def _base_names(node: ast.ClassDef) -> set[str]:
-    """Bare-name bases of *node* (dotted and generic bases are ignored)."""
-    return {b.id for b in node.bases if isinstance(b, ast.Name)}
 
 
 class TestRebrewErrorBase:
@@ -104,15 +79,13 @@ class TestHierarchyCoverage:
     extras (angr, declib) that the suite does not install.
     """
 
-    def test_exception_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A second call does not parse. The count does not move with load."""
-        assert_scan_parses_once(monkeypatch, _exception_classes)
-
-    def test_no_public_error_escapes_rebrew_error(self) -> None:
-        classes = _exception_classes()
+    def test_no_public_error_escapes_rebrew_error(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        classes = _exception_classes(package_scan(tmp_path_factory).files)
         assert classes, "no exception classes found — the scan is broken, not the tree"
 
-        bases_by_name = {node.name: _base_names(node) for _, node in classes}
+        bases_by_name = {name: set(bases) for _, name, bases in classes}
         reachable = {"RebrewError"}
         while True:
             grown = {name for name, bases in bases_by_name.items() if bases & reachable}
@@ -121,14 +94,16 @@ class TestHierarchyCoverage:
             reachable |= grown
 
         orphans = sorted(
-            f"{path.name}:{node.name}" for path, node in classes if node.name not in reachable
+            f"{path.name}:{name}" for path, name, _ in classes if name not in reachable
         )
         assert not orphans, (
             "these exception types are unreachable via `except RebrewError`; "
             f"add RebrewError as a base: {orphans}"
         )
 
-    def test_every_public_error_is_importable_from_rebrew_errors(self) -> None:
+    def test_every_public_error_is_importable_from_rebrew_errors(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         """``rebrew.errors`` is the one import point for the concrete types.
 
         A consumer catching a specific failure should not have to know which
@@ -138,7 +113,7 @@ class TestHierarchyCoverage:
 
         import rebrew.errors as err_mod
 
-        defined = {node.name for _, node in _exception_classes()}
+        defined = {name for _, name, _ in _exception_classes(package_scan(tmp_path_factory).files)}
         exported = set(err_mod._LAZY_ERRORS)
         assert not sorted(defined - exported), (
             "these error types are not re-exported from rebrew.errors: "

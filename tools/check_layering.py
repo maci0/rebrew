@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from typing import override
 lazy import ast
 lazy import os
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 #: Modules assembling the Typer app; only these may import each other at module scope.
@@ -1214,10 +1214,17 @@ COMMAND_DISPATCH_MODULES = frozenset(
 )
 
 
-def check_layering(root: str) -> list[Violation]:
+def _parse(raw: bytes, path: Path) -> ast.Module:
+    return ast.parse(raw, filename=str(path))
+
+
+def check_layering(
+    root: str, parse: Callable[[bytes, Path], ast.Module] = _parse
+) -> list[Violation]:
     """Return every import-direction violation under *root*.
 
-    *root* is the package directory, e.g. ``"src/rebrew"``.
+    *root* is the package directory, e.g. ``"src/rebrew"``. A caller that reads
+    the same modules shares its trees through *parse*.
     """
     root = os.path.normpath(root)
     modules = list(_walk_modules(root))
@@ -1231,7 +1238,7 @@ def check_layering(root: str) -> list[Violation]:
             continue
         try:
             raw = path.read_bytes()
-            parsed = ast.parse(raw, filename=str(path))
+            parsed = parse(raw, path)
         except SyntaxError as exc:
             # An unparseable file never reaches the checks below, so it
             # would pass clean while carrying any import. Report it as a

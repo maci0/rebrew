@@ -6,6 +6,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from bench_util import reuse_git_provenance
 from perf10_util import assert_measure_refuses_too_few_samples, compare_baseline
 
 from rebrew.data.layout import estimate_type_size
@@ -28,6 +29,7 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
 
 
 def test_expected_keys_match_workloads() -> None:
@@ -188,6 +190,22 @@ def _measure_once(fn: Any, **kwargs: Any) -> dict[str, Any]:
     return {"cache_state": kwargs.get("cache_state", "")}
 
 
+def _shrink(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Run workload *name* over small inputs, pinned to what a clean run returns."""
+    monkeypatch.setattr(bench, "TODO_FUNCTIONS", 3000)
+    monkeypatch.setattr(bench, "TODO_VERIFY_ONLY", 200)
+    monkeypatch.setattr(bench, "DATA_GLOBALS", 2000)
+    monkeypatch.setattr(bench, "REPEAT", 1)
+    monkeypatch.setattr(bench, "measure", _measure_once)
+    keys = list(bench.EXPECTED[name])
+    monkeypatch.setitem(bench.EXPECTED, name, dict.fromkeys(keys))
+    with pytest.raises(AssertionError) as refused:
+        bench.WORKLOADS[name]()
+    # The refusal carries the measured values in the pins' order.
+    monkeypatch.setitem(bench.EXPECTED, name, dict(zip(keys, refused.value.args[0], strict=True)))
+    assert bench.WORKLOADS[name]()["output_sha256"] == bench.EXPECTED[name]["digest"]
+
+
 def _fns(probe: Any) -> dict[str, Any]:
     """The overlay and prover probe ``rebrew todo`` injects into the lane."""
     return {"effective_status_fn": effective_status, "prover_available_fn": probe}
@@ -297,6 +315,15 @@ class TestBenchmarkInputs:
         assert any("declared by" in item.description for item in ranked)
         assert any(item.mutations for item in ranked)
 
+    @pytest.mark.parametrize("name", sorted(bench.WORKLOADS))
+    def test_full_size_workloads_match_their_pins(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        # No timed repeat: the pre-check run and the warm-up meet the pin.
+        monkeypatch.setattr(bench, "REPEAT", 0)
+        monkeypatch.setattr(bench, "measure", _measure_once)
+        assert bench.WORKLOADS[name]()["output_sha256"] == bench.EXPECTED[name]["digest"]
+
     def test_data_inventory_reset_also_clears_parse_caches(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -321,12 +348,10 @@ class TestBenchmarkInputs:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # A shortcut correct on the pre-check run but empty on warm-up/timed
-        # repeats must fail, not read as a speedup. Full-size inputs keep the
-        # pinned digest; a stubbed measure bounds the run count.
+        # repeats must fail, not read as a speedup.
         import rebrew.todo as todo_mod
 
-        monkeypatch.setattr(bench, "REPEAT", 1)
-        monkeypatch.setattr(bench, "measure", _measure_once)
+        _shrink(monkeypatch, "todo_rank")
         orig = todo_mod.rank_by_impact
         calls = {"n": 0}
 
@@ -344,8 +369,7 @@ class TestBenchmarkInputs:
         # timed repeats to EXPECTED refuses it.
         import rebrew.todo as todo_mod
 
-        monkeypatch.setattr(bench, "REPEAT", 1)
-        monkeypatch.setattr(bench, "measure", _measure_once)
+        _shrink(monkeypatch, "todo_rank")
         orig = todo_mod.rank_by_impact
 
         def fake(items: Any, *args: Any, **kwargs: Any) -> Any:
@@ -363,8 +387,7 @@ class TestBenchmarkInputs:
     ) -> None:
         import rebrew.data.render as render_mod
 
-        monkeypatch.setattr(bench, "REPEAT", 1)
-        monkeypatch.setattr(bench, "measure", _measure_once)
+        _shrink(monkeypatch, "data_inventory")
         orig = render_mod.section_summary
         calls = {"n": 0}
 
@@ -382,7 +405,7 @@ class TestBenchmarkInputs:
     ) -> None:
         # summarize() json-dumps every global, charging ~half the sample to the
         # kernel if run inside run(): no json.dumps may run during the workload.
-        monkeypatch.setattr(bench, "REPEAT", 1)
+        _shrink(monkeypatch, "data_inventory")
         state = {"in_run": False, "dumps_in_run": 0}
         real_dumps = json.dumps
 

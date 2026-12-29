@@ -7,6 +7,7 @@ from typing import Any
 lazy from collections.abc import Iterator
 
 import pytest
+from package_scan import package_scan
 
 from tools import check_layering as cl
 
@@ -204,8 +205,10 @@ class TestPackageExternals:
             ("rebrew.workspace.config", "undeclared package external", "rebrew.cli")
         ]
 
-    def test_real_tree_matches_the_allowlist(self) -> None:
-        assert cl.check_layering("src/rebrew") == []
+    def test_real_tree_matches_the_allowlist(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        assert package_scan(tmp_path_factory).layering == []
 
     def test_nested_import_check_skips_literal_elements(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

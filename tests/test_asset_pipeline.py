@@ -28,7 +28,6 @@ import struct
 import subprocess
 import wave
 import zlib
-from collections import Counter
 from compression import zstd
 from pathlib import Path
 from xml.parsers.expat import ParserCreate
@@ -66,6 +65,7 @@ _PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 _PNG_BIT_DEPTHS = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
 
 
+@functools.cache
 def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
     """Decode one PNG: signature, chunk CRCs, dimensions, full inflate.
 
@@ -174,13 +174,17 @@ def _png_info(data: bytes) -> tuple[tuple[int, int], int, int]:
     bits_per_pixel = _PNG_CHANNELS[color_type] * bit_depth
     pos = 0
     for pass_wide, pass_high in passes:
-        if not pass_high:
+        if not (pass_wide and pass_high):
             continue
         stride = (pass_wide * bits_per_pixel + 7) // 8
-        for _ in range(pass_high):
-            if raw[pos] > 4:
-                raise ValueError(f"invalid PNG filter byte {raw[pos]} at row offset {pos}")
-            pos += 1 + stride
+        end = pos + pass_high * (1 + stride)
+        filters = raw[pos : end : 1 + stride]
+        if max(filters) > 4:
+            row = next(row for row, kind in enumerate(filters) if kind > 4)
+            raise ValueError(
+                f"invalid PNG filter byte {filters[row]} at row offset {pos + row * (1 + stride)}"
+            )
+        pos = end
     return (width, height), bit_depth, color_type
 
 
@@ -302,7 +306,8 @@ _SRGB_CHRM = bytes.fromhex("00007a26000080840000fa00000080e8000075300000ea600000
 _SRGB_GAMA = 45455
 
 
-def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+@functools.cache
+def _png_chunks(data: bytes) -> tuple[tuple[bytes, bytes], ...]:
     """(type, payload) per chunk of a PNG already CRC-checked by ``_png_info``."""
     chunks: list[tuple[bytes, bytes]] = []
     offset = 8
@@ -313,7 +318,7 @@ def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
         if ctype == b"IEND":
             break
         offset += 12 + length
-    return chunks
+    return tuple(chunks)
 
 
 def _assert_png_conventions(data: bytes, where: str) -> None:
@@ -1245,10 +1250,11 @@ class TestDeclaredSizes:
             for variant in ("-dark", "-light", "")
         }
         checked = 0
+        rgba: dict[tuple[int, int], list[Path]] = {}
         for path in _all_pngs():
             if str(path.relative_to(ROOT)) in rendered:
                 continue
-            _dims, bit_depth, color_type = _png_info(path.read_bytes())
+            size, bit_depth, color_type = _png_info(path.read_bytes())
             if color_type == 3:
                 # Palette rasters carry alpha in tRNS, not a 4th channel, so
                 # the RGBA branch below skipped them entirely and a palette
@@ -1272,6 +1278,9 @@ class TestDeclaredSizes:
                 continue
             if color_type not in (4, 6) or bit_depth not in (8, 16):
                 continue
+            if (bit_depth, color_type) == (8, 6):
+                rgba.setdefault(size, []).append(path)
+                continue
             _width, _height, pixels, channels = _png_pixels(path.read_bytes())
             # Grey+alpha carries (grey, alpha); RGBA (r,g,b,a).
             # Either way alpha is last and colour channels are
@@ -1280,6 +1289,13 @@ class TestDeclaredSizes:
             fringed = _alpha_fringed(pixels, channels)
             assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
             checked += 1
+        for (width, height), paths in rgba.items():
+            scanlines = [_png_scanlines(path.read_bytes()) for path in paths]
+            images = _unfiltered_alike(scanlines, height, width * 4, 4)
+            for path, image in zip(paths, images, strict=True):
+                fringed = _alpha_fringed(image, 4)
+                assert fringed == 0, f"{path}: {fringed} transparent texels carry hidden colour"
+                checked += 1
         assert checked >= 10, f"only {checked} RGBA PNGs; transparent-fringe check went vacuous"
 
     def test_promo_still_sizes(self) -> None:
@@ -1625,28 +1641,43 @@ class TestContainers:
 
 @functools.cache
 def _unfiltered(raw: bytes, height: int, stride: int, step: int) -> bytes:
-    """Undo the PNG row filters of *raw*; *step* is the filter's byte distance to the left.
+    """Undo the PNG row filters of *raw*; *step* is the filter's byte distance to the left."""
+    return _unfiltered_alike([raw], height, stride, step)[0].tobytes()
+
+
+def _unfiltered_alike(raws: list[bytes], height: int, stride: int, step: int) -> list[np.ndarray]:
+    """Undo the row filters of images with one geometry, as (height, width, step) arrays.
 
     A byte needs its left, upper and upper-left neighbours. Shifting each
     row one pixel right of the row above puts all three on earlier
     columns, so one numpy step reconstructs a whole anti-diagonal,
-    whatever filter each row uses.
+    whatever filter each row uses. The images lie side by side on the
+    sample axis, so they share the steps.
     """
-    rows = np.frombuffer(raw, np.uint8, height * (stride + 1)).reshape(height, stride + 1)
-    filters = rows[:, 0]
+    rows = np.stack(
+        [
+            np.frombuffer(raw, np.uint8, height * (stride + 1)).reshape(height, stride + 1)
+            for raw in raws
+        ],
+        axis=1,
+    )
+    filters = rows[:, :, 0]
     unknown = filters[filters > 4]
     if unknown.size:
         raise ValueError(f"unknown PNG filter {unknown[0]}")
     width = stride // step
-    texels = rows[:, 1:].reshape(height, width, step).astype(np.int16)
+    texels = rows[:, :, 1:].reshape(height, len(raws), width, step).swapaxes(1, 2)
+    samples = len(raws) * step
     # Index [diagonal + 2, row + 1]: the zero border stands for texels outside the image.
-    skewed = np.zeros((width + height + 1, height + 1, step), np.int16)
+    skewed = np.zeros((width + height + 1, height + 1, samples), np.int16)
     down, right, _ = skewed.strides
-    image = as_strided(skewed[2:, 1:], (height, width, step), (down + right, down, skewed.itemsize))
-    image[:] = texels
-    # All-ones masks per row, so one expression serves every filter: Sub, Up, Average, Paeth.
+    image = as_strided(
+        skewed[2:, 1:], (height, width, samples), (down + right, down, skewed.itemsize)
+    )
+    image[:] = texels.reshape(height, width, samples)
+    # All-ones masks per row and sample, so one expression serves every filter: Sub, Up, Average, Paeth.
     sub, above, average, paeth = (
-        -(filters == kind).astype(np.int16)[:, None] for kind in range(1, 5)
+        -(filters == kind).astype(np.int16).repeat(step, axis=1) for kind in range(1, 5)
     )
     for diagonal in range(width + height - 1):
         first, last = max(0, diagonal - width + 1), min(height, diagonal + 1)
@@ -1665,12 +1696,18 @@ def _unfiltered(raw: bytes, height: int, stride: int, step: int) -> bytes:
         here = skewed[diagonal + 2, first + 1 : last + 1]
         here += predictor
         here &= 0xFF
-    return image.astype(np.uint8).tobytes()
+    return [image[:, :, at : at + step].astype(np.uint8) for at in range(0, samples, step)]
+
+
+def _png_scanlines(data: bytes) -> bytes:
+    """The filtered rows of a non-interlaced PNG already checked by ``_png_info``."""
+    chunks = _png_chunks(data)
+    assert chunks[0][1][12] == 0, "interlaced PNG not decoded by the pixel helpers"
+    return zlib.decompress(b"".join(p for t, p in chunks if t == b"IDAT"))
 
 
 def _png_raster(data: bytes, step: int, stride: int, height: int) -> bytes:
-    raw = zlib.decompress(b"".join(p for t, p in _png_chunks(data) if t == b"IDAT"))
-    return _unfiltered(raw, height, stride, step)
+    return _unfiltered(_png_scanlines(data), height, stride, step)
 
 
 def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:
@@ -1693,10 +1730,10 @@ def _png_pixels(data: bytes) -> tuple[int, int, bytes, int]:
     return width, height, out[::bytes_per_sample], channels
 
 
-def _alpha_fringed(pixels: bytes, channels: int) -> int:
+def _alpha_fringed(pixels: bytes | np.ndarray, channels: int) -> int:
     """Texels with alpha (the last channel) 0 and a colour channel above 1."""
     texels = np.frombuffer(pixels, np.uint8).reshape(-1, channels)
-    return int(((texels[:, -1] == 0) & (texels[:, :-1].max(axis=1) > 1)).sum())
+    return int((texels[texels[:, -1] == 0, :-1] > 1).any(axis=1).sum())
 
 
 def _palette_fringed(data: bytes) -> int:
@@ -1727,7 +1764,8 @@ def _palette_fringed(data: bytes) -> int:
         raise ValueError(f"PLTE has {entries} entries, past the 256 a byte index names")
     if len(transparency) > entries:
         raise ValueError(f"tRNS has {len(transparency)} alphas for {entries} palette entries")
-    counts = Counter(_png_raster(data, 1, width, height))
+    raster = np.frombuffer(_png_raster(data, 1, width, height), np.uint8)
+    counts = {index: int(n) for index, n in enumerate(np.bincount(raster)) if n}
     if max(counts) >= entries:
         raise ValueError(f"palette index {max(counts)} past PLTE ({entries} entries)")
     return sum(
