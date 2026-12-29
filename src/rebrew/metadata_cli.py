@@ -73,6 +73,12 @@ def checkpoint_cmd(
                     f"{item['old']} → {item['new']}{note}"
                 )
             )
+        for item in report.get("unmeasured_items", ()):
+            console.print(
+                untrusted_ident(
+                    f"Unmeasured {item['module']} {item['va']} {item['name']} ({item['status']})"
+                )
+            )
         console.print(
             f"Checkpoint: {counted(report['failed'], 'finding')}, {report['unmeasured']} unmeasured"
         )

@@ -4108,13 +4108,17 @@ seconds (default 3600); on expiry the command fails naming the timeout and
 writes no verdict. A cold compile cache under a slow runner needs a warm
 cache, a faster runner, or a longer `--timeout`.
 
+Reviewed prebuilt library rows earn a checkpoint measurement when their
+identity receipt matches the target, the configured provider maps the exact
+symbol at its native VA, and the complete raw-linked extent matches native bytes.
+
 Findings: a lower stored status or lost binding, a stored status above the
 measured verdict, and a stored STUB whose body measures higher. Rank:
 EXACT, RELOC, PROVEN, NEAR_MATCHING, SIZE_MISMATCH, STUB, then all others.
-Unmeasured stored rows are counted separately. Reviewed exceptions are one
+Unmeasured stored rows are listed separately. Reviewed exceptions are one
 `MODULE 0xVA reason` per line, `#` comments allowed. Exits 1 for unexcepted
-findings, 2 for invalid or incomplete inputs. JSON includes `base` (resolved
-commit), `items`, `total`, `failed`, and `unmeasured`.
+findings or unmeasured rows and 2 for invalid inputs. JSON includes `base` (resolved
+commit), `items`, `total`, `failed`, `unmeasured`, and `unmeasured_items`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

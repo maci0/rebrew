@@ -9,6 +9,7 @@ of returning an empty verdict.
 
 from __future__ import annotations
 
+lazy import hashlib
 lazy import json
 lazy import subprocess
 lazy import sys
@@ -18,13 +19,16 @@ lazy from typing import Any
 
 lazy import rtoml
 
-lazy from rebrew.config import METADATA_FILENAME, ProjectConfig
+lazy from rebrew.config import METADATA_FILENAME, ProjectConfig, load_config, target_module
+lazy from rebrew.data.ownership import cached_parse_link_map
+lazy from rebrew.formats.binary_loader import load_binary, section_at_va
 lazy from rebrew.metadata.document import (
     FUNCTION_FORMAT_VERSION,
     parse_metadata_doc,
     parse_metadata_key,
 )
-lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, load_metadata
+lazy from rebrew.object_evidence import native_span
 lazy from rebrew.source.discovery import is_folded_suffix
 lazy from rebrew.utils import git_text, run_process_group, split_source_lines
 
@@ -130,7 +134,79 @@ def _exceptions(path: Path | None) -> dict[Key, str]:
 VERIFY_TIMEOUT_SECONDS = 3600
 
 
-def _measure(cfg: ProjectConfig, jobs: int | None, timeout: int) -> Rows:
+def _measure_prebuilt(
+    cfg: ProjectConfig, target: str, providers: list[Any], current: Rows, measured: Rows
+) -> None:
+    """Accept a reviewed prebuilt row only with a current full raw-link match."""
+    if not providers:
+        return
+    # Most header inventories have no stored native receipts. Avoid loading
+    # an image or a map unless this target has an eligible provider row.
+    prebuilt = [
+        row
+        for row in providers
+        if isinstance(row, dict)
+        and row.get("provider") == "prebuilt"
+        and all(isinstance(row.get(key), str) and row[key] for key in ("va", "library", "member"))
+    ]
+    if not prebuilt:
+        return
+    scope = cfg if target == cfg.target_name else load_config(root=cfg.root, target=target)
+    module = target_module(scope)
+    image = scope.raw_link
+    if image is None:
+        return
+    link_map = image.with_suffix(".map")
+    candidates = []
+    for provider in prebuilt:
+        key = parse_metadata_key(f"{module}.{provider.get('va', '')}")
+        entry = current.get(key, {}) if key is not None and key not in measured else {}
+        receipt = entry.get("native_identity")
+        if (
+            key is not None
+            and entry.get("kind") == "LIBRARY"
+            and entry.get("status")
+            and isinstance(receipt, dict)
+            and type(receipt.get("size")) is int
+            and receipt["size"] > 0
+            and receipt["size"] == entry.get("size")
+            and receipt.get("symbol") == entry.get("symbol")
+            and receipt.get("claim")
+            == {k: entry[k] for k in FUNCTION_IDENTITY_FIELDS if k in entry}
+            and provider.get("map") == str(link_map)
+        ):
+            candidates.append((key, receipt, provider))
+    if not candidates:
+        return
+    try:
+        reference = load_binary(scope.target_binary)
+        rebuilt = load_binary(image)
+        rows, _ = cached_parse_link_map(link_map, image=image)
+    except OSError, ValueError:
+        return
+    binary_hash = hashlib.sha256(reference.data).hexdigest()
+    symbols: dict[str, set[tuple[int, str, str]]] = {}
+    for row in rows:
+        if row.is_function:
+            symbols.setdefault(row.name, set()).add((row.va, row.library, row.member))
+    for key, receipt, provider in candidates:
+        va = key[1]
+        if receipt.get("binary_hash") != binary_hash or symbols.get(receipt["symbol"]) != {
+            (va, provider.get("library"), provider.get("member"))
+        }:
+            continue
+        section = section_at_va(rebuilt, va)
+        if section is None or not section.is_code_section:
+            continue
+        try:
+            size = receipt["size"]
+            if native_span(reference, va, size) == native_span(rebuilt, va, size):
+                measured[key] = {"status": "EXACT"}
+        except ValueError:
+            continue
+
+
+def _measure(cfg: ProjectConfig, jobs: int | None, timeout: int, current: Rows) -> Rows:
     """Run the child verify; a timeout is a named refusal, not an empty verdict."""
     # -P keeps the project cwd off sys.path so a rebrew/ tree inside the
     # project cannot shadow the installed rebrew.app.main (code exec).
@@ -179,6 +255,10 @@ def _measure(cfg: ProjectConfig, jobs: int | None, timeout: int) -> Rows:
                     measured[key] = row
     except (KeyError, TypeError, ValueError, RecursionError, OverflowError) as exc:
         raise ValueError(f"incomplete checkpoint verification: {exc}") from exc
+    for target, report in targets.items():
+        providers = report.get("libraries")
+        if isinstance(providers, list):
+            _measure_prebuilt(cfg, target, providers, current, measured)
     return measured
 
 
@@ -233,14 +313,23 @@ def check_checkpoint(
     reviewed = _exceptions(exceptions)
     old = _base_rows(git_root, Path(cfg.metadata_dir).resolve(), revision)
     current = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
-    measured = _measure(cfg, jobs, timeout)
+    measured = _measure(cfg, jobs, timeout, current)
     items = _findings(old, current, measured, reviewed)
+    unmeasured = [
+        {
+            "module": module,
+            "va": f"0x{va:08x}",
+            "name": row.get("name") or "?",
+            "status": row["status"],
+        }
+        for (module, va), row in sorted(current.items())
+        if row.get("status") and (module, va) not in measured
+    ]
     return {
         "base": revision,
         "items": items,
         "total": len(items),
         "failed": sum(item["exception"] is None for item in items),
-        "unmeasured": sum(
-            bool(row.get("status")) for key, row in current.items() if key not in measured
-        ),
+        "unmeasured": len(unmeasured),
+        "unmeasured_items": unmeasured,
     }
