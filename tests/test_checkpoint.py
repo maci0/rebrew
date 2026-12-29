@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -9,8 +10,10 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
+from bin_util import make_pe
 from typer.testing import CliRunner
 
+from rebrew.config import ProjectConfig
 from rebrew.metadata_cli import app
 from rebrew.verify import checkpoint
 
@@ -182,6 +185,9 @@ class TestCheckpointUnmeasuredFailsClosed:
                 "total": 1,
                 "failed": 0,
                 "unmeasured": 1,
+                "unmeasured_items": [
+                    {"module": "A", "va": "0x00401000", "name": "startup", "status": "RELOC"}
+                ],
             },
         )
         result = CliRunner().invoke(app, ["checkpoint", "--json"])
@@ -189,6 +195,80 @@ class TestCheckpointUnmeasuredFailsClosed:
         payload = json.loads(result.stdout)
         assert payload["failed"] == 0
         assert payload["unmeasured"] == 1
+        assert payload["unmeasured_items"][0]["name"] == "startup"
+        text = CliRunner().invoke(app, ["checkpoint"])
+        assert text.exit_code == 1
+        assert "Unmeasured A 0x00401000 startup (RELOC)" in text.output
+
+
+class TestReviewedPrebuiltCheckpoint:
+    @pytest.mark.parametrize(
+        "problem",
+        [
+            None,
+            "wrong-va",
+            "wrong-member",
+            "different-bytes",
+            "wrong-receipt",
+            "changed-claim",
+            "no-receipt",
+        ],
+    )
+    def test_checks_actual_prebuilt_provider_and_full_extent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str | None
+    ) -> None:
+        va = 0x401000
+        native = tmp_path / "native.exe"
+        linked = tmp_path / "built.exe"
+        original = make_pe(b"\x90\x90\xc3")
+        native.write_bytes(original)
+        linked.write_bytes(make_pe(b"\x90\x91\xc3") if problem == "different-bytes" else original)
+        map_path = linked.with_suffix(".map")
+        mapped = va + 1 if problem == "wrong-va" else va
+        member = "other.obj" if problem == "wrong-member" else "crt0.obj"
+        map_path.write_text(f"0001:00000000 __startup {mapped:08x} f LIBC:{member}\n")
+        cfg = ProjectConfig(
+            root=tmp_path,
+            target_name="a",
+            module="A",
+            all_targets=["a"],
+            target_binary=native,
+            raw_link=linked,
+        )
+        claim = {"kind": "LIBRARY", "name": "_startup", "symbol": "__startup", "file": "lib.h"}
+        digest = hashlib.sha256(original).hexdigest()
+        row = {**claim, "size": 3, "status": "RELOC"}
+        if problem != "no-receipt":
+            row["native_identity"] = {
+                "claim": claim if problem != "changed-claim" else {**claim, "file": "older.h"},
+                "symbol": "__startup",
+                "size": 3,
+                "binary_hash": digest if problem != "wrong-receipt" else "0" * 64,
+            }
+        providers = [
+            {
+                "va": f"0x{va:x}",
+                "provider": "prebuilt",
+                "library": "LIBC",
+                "member": "crt0.obj",
+                "map": str(map_path),
+            }
+        ]
+        rows = {
+            "functions_checked": True,
+            "results": [{"module": "A", "va": "0x402000", "status": "RELOC"}],
+            "libraries": providers,
+        }
+        monkeypatch.setattr(
+            checkpoint,
+            "run_process_group",
+            lambda command, **_: subprocess.CompletedProcess(
+                command, 0, json.dumps({"targets": {"a": rows}}).encode(), b""
+            ),
+        )
+        measured = checkpoint._measure(cfg, None, 100, {("A", va): row})
+        assert measured["A", 0x402000]["status"] == "RELOC"
+        assert measured.get(("A", va)) == ({"status": "EXACT"} if problem is None else None)
 
 
 class TestChildFailureDetail:
