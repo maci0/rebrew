@@ -7089,7 +7089,8 @@ the body's `size`, its offset in its section, and the object's text size. With
 one code section, `va - object_offset` is the member start VA; a `/Gy` object
 gives each function its own COMDAT section, so offsets are 0 and each `va`
 places only that function. Present means 85% of non-relocation bytes match with
-at least 48 fixed bytes; smaller bodies stay unknown. A match shows the image
+at least 48 fixed bytes; smaller bodies stay unknown, as do bodies whose
+relocations leave no 8-byte window to search for. A match shows the image
 contains the bytes, not that the linker selected this member: shared inline
 copies and masked wrappers can appear elsewhere.
 
