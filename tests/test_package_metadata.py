@@ -46,6 +46,8 @@ _IMPORT_NAME_TO_DISTRIBUTION = {
     "flirt": "python-flirt",
     "tree_sitter": "tree-sitter",
     "tree_sitter_c": "tree-sitter-c",
+    # pytest's implementation, which the suite's plugin patches.
+    "_pytest": "pytest",
     "yaml": "pyyaml",
 }
 
