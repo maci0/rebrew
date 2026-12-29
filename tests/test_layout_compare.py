@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import copy
-import os
-import subprocess
-import sys
 from dataclasses import replace
 lazy from collections.abc import Sequence
 
 import numpy as np
 import pytest
+from hash_seeds import HASH_SEEDS, outputs_under_hash_seeds
 from layout_util import (
     BSS,
     DATA,
@@ -399,19 +397,11 @@ class TestPlan:
             "parts = {'two.c.obj': t.TWO, 'one.c.obj': t.ONE}\n"
             "print(json.dumps(t.plan(t.link(t.BOTH), parts, t.UNITS).to_dict()))"
         )
-        path = os.pathsep.join(sys.path)
-        outputs = {
-            subprocess.run(
-                [sys.executable, "-c", code],
-                env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": path},
-                capture_output=True,
-                timeout=60,
-                check=True,
-            ).stdout
-            for seed in ("1", "77")
-        }
+        outputs = set(
+            outputs_under_hash_seeds(code, preload=["test_layout_compare"], seeds=HASH_SEEDS[:2])
+        )
         assert len(outputs) == 1
-        assert outputs != {b""}
+        assert outputs != {""}
 
 
 def test_only_the_defining_unit_reads_a_narrow_variable_as_32_bits() -> None:

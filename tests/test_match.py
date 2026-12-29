@@ -1,8 +1,5 @@
 """Tests for rebrew.matching.ga: BinaryMatchingGA initialization and population logic."""
 
-import os
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -11,6 +8,8 @@ from typing import Any
 
 import pytest
 import typer
+from hash_seeds import HASH_SEEDS, outputs_under_hash_seeds
+from python_server import run_python
 from source_util import SourceFixture, write_source
 
 from rebrew.matching.batch import StubInfo
@@ -617,19 +616,19 @@ class TestGAReplayAcrossProcesses:
     already fixed: an iteration order that leaks into RNG consumption (a set
     of operators, a dict of weights, a ``{a, b} - {c}`` difference) looks
     deterministic there and changes with ``PYTHONHASHSEED`` on the next run.
-    Two fresh interpreters, two hash seeds, one seed: any difference is a
-    determinism leak.
+    One RNG seed under several hash seeds: any difference is a determinism
+    leak.
     """
 
     #: The child runs the GA with the compile seam stubbed, so the fingerprint
     #: is the search, not the toolchain: population, RNG state, best.c bytes.
     _DRIVER = """\\
-import hashlib, json, sys
+import hashlib, json, os, sys
 from pathlib import Path
 from rebrew.matching.ga import BinaryMatchingGA
 from rebrew.matcher import BuildResult
 
-out = Path(sys.argv[1])
+out = Path(sys.stdin.read()) / os.environ["PYTHONHASHSEED"]
 ga = BinaryMatchingGA(
     seed_source="int f(void) { return 0; }",
     target_bytes=b"\\x55\\x8b\\xec\\xc3",
@@ -654,28 +653,11 @@ print(json.dumps({
 }, sort_keys=True))
 """
 
-    @staticmethod
-    def _fingerprint(driver: Path, out_dir: Path, hash_seed: str) -> str:
-        env = dict(os.environ, PYTHONHASHSEED=hash_seed)
-        proc = subprocess.run(
-            [sys.executable, str(driver), str(out_dir)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=300,
-        )
-        assert proc.returncode == 0, proc.stderr
-        return proc.stdout.strip().splitlines()[-1]
-
     def test_seeded_run_is_identical_under_two_hash_seeds(self, tmp_path: Path) -> None:
-        from concurrent.futures import ThreadPoolExecutor
-
-        driver = tmp_path / "ga_replay_driver.py"
-        driver.write_text(self._DRIVER, encoding="utf-8")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first_fut = pool.submit(self._fingerprint, driver, tmp_path / "a", "0")
-            second_fut = pool.submit(self._fingerprint, driver, tmp_path / "b", "12345")
-            assert first_fut.result() == second_fut.result()
+        outputs = outputs_under_hash_seeds(
+            self._DRIVER, str(tmp_path), ["rebrew.matcher", "rebrew.matching.ga"], HASH_SEEDS[:2]
+        )
+        assert len({output.strip().splitlines()[-1] for output in outputs}) == 1
 
 
 class TestGATournamentSelection:
@@ -3279,19 +3261,19 @@ class TestLiveMutationFocus:
         assert seen[-1]["timeout_override"] is None
 
 
-def _increment_counter_child(lock_dir: str, n: int) -> None:
-    """Child-process worker: bump count.txt *n* times under match's write lock.
+#: Bumps count.txt n times under match's write lock.
+_INCREMENT_COUNTER = """\
+import sys
+from pathlib import Path
+from rebrew.matching.run import metadata_write_lock
 
-    Module-level so multiprocessing can import it under the spawn context
-    (fork breaks slipcover's fork shim, which then skips the coverage gate).
-    """
-    from rebrew.matching.run import metadata_write_lock
-
-    counter = Path(lock_dir) / "count.txt"
-    for _ in range(n):
-        with metadata_write_lock(Path(lock_dir), "rebrew-functions.toml"):
-            value = int(counter.read_text(encoding="utf-8"))
-            counter.write_text(str(value + 1), encoding="utf-8")
+root = Path(sys.argv[1])
+counter = root / "count.txt"
+for _ in range(int(sys.argv[2])):
+    with metadata_write_lock(root, "rebrew-functions.toml"):
+        value = int(counter.read_text(encoding="utf-8"))
+        counter.write_text(str(value + 1), encoding="utf-8")
+"""
 
 
 class TestBatchWriteLock:
@@ -3302,20 +3284,21 @@ class TestBatchWriteLock:
     def test_cross_process_writers_do_not_lose_updates(self, tmp_path: Path) -> None:
         """Two processes doing read-modify-write under match's lock must not
         drop each other's increments (flock, not just a thread lock)."""
-        import multiprocessing as mp
+        from concurrent.futures import ThreadPoolExecutor
 
         counter = tmp_path / "count.txt"
         counter.write_text("0", encoding="utf-8")
 
-        ctx = mp.get_context("spawn")
-        procs = [
-            ctx.Process(target=_increment_counter_child, args=(str(tmp_path), 25)) for _ in range(2)
-        ]
-        for p in procs:
-            p.start()
-        for p in procs:
-            p.join(60)
-        assert all(p.exitcode == 0 for p in procs)
+        def child(_index: int) -> None:
+            run_python(
+                ["-c", _INCREMENT_COUNTER, str(tmp_path), "25"],
+                preload=["rebrew.matching.run", "rebrew.metadata.storage"],
+                timeout=60,
+                check=True,
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(child, range(2)))
         assert int(counter.read_text(encoding="utf-8")) == 50
 
     def test_first_touch_publishes_one_lock(self, tmp_path: Path) -> None:
