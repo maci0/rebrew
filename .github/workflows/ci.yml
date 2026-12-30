@@ -799,7 +799,7 @@ jobs:
             exit 1
           fi
       - name: Run tests under the coverage floor
-        # Same suite as `make test`, plus the COV_FLOOR fail-under gate
+        # Same suite as `make test-all`, plus the COV_FLOOR fail-under gate
         # (AGENTS.md: coverage ratchets). COVERAGE_TIMINGS_DIR comes from
         # the report step's GITHUB_ENV (validated junit records only);
         # unset/empty balances by byte size and this run's upload seeds

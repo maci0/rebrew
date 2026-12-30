@@ -90,6 +90,9 @@ PYTEST = (
     "typer.testing",
 )
 
+#: False starts a cold interpreter per child, so that its CPU time is its caller's.
+PRELOADED = sys.platform == "linux"
+
 _TESTS = Path(__file__).resolve().parent
 _LISTENER_FD = 3
 _MAX_REQUEST = 1 << 22
@@ -132,7 +135,7 @@ def run_python(
             out.fileno() if stdout is None else stdout,
             err.fileno() if stderr is None else stderr,
         ]
-        if sys.platform == "linux":
+        if PRELOADED:
             request = {
                 "args": list(args),
                 "env": environ,

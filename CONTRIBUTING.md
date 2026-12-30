@@ -125,7 +125,8 @@ make test-one T='tests/test_annotation_roundtrip.py::test_roundtrip_single_value
 make test-failed              # rerun only the failures from the last make test/test-one run
 make c-fast C_SRC=src/rebrew/compiler/unshare_runner.c   # shipped-C edit loop (-O0 compile + one focused test); see make help
 make lint                     # ruff check . + ruff format --check (CI lint job); make fix applies auto-fixable findings and formatting
-make test                     # full suite, a few minutes
+make test                     # everyday suite: all but the costly tests in tests/costly_tests.txt
+make test-all                 # full suite, a few minutes (the pre-push hook and CI run every test)
 make all                      # local contributor gates; make pr-check adds hook and package checks
 ```
 

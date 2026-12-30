@@ -4998,6 +4998,8 @@ class TestCiPins:
             "hypothesis_profile",
             "-p",
             "collect_inventory",
+            "-p",
+            "everyday",
         ]
 
     def test_coverage_floor_matches_pyproject(self) -> None:
@@ -6629,11 +6631,17 @@ unshare() {
             "mute the check instead of asking for the group to be installed"
         )
 
-    def test_pre_push_pytest_hook_runs_make_test(self) -> None:
-        """Pre-push must hit ``ensure-nasm``; a bare pytest skips asm tests CI runs."""
+    def test_pre_push_pytest_hook_runs_every_test(self) -> None:
+        """Pre-push must hit ``ensure-nasm``; a bare pytest skips asm tests CI runs.
+
+        ``make test`` leaves out the costly tests, so the hook runs ``make test-all``.
+        """
         text = _pre_commit_config_text()
         hook = text.split("- id: pytest\n", 1)[1].split("- id:", 1)[0]
-        assert re.search(r"(?m)\bexec make --no-print-directory test'\s*$", hook)
+        assert re.search(r"(?m)\bexec make --no-print-directory test-all'\s*$", hook)
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        assert "\ntest-all:\n\t@$(MAKE) --no-print-directory test EVERYDAY=\n" in makefile
+        assert "tests/test_platforms.py $(EVERYDAY) -v" in makefile
         assert 'unset "$name"' in hook
         assert "git rev-parse --local-env-vars" in hook
         assert "stages: [pre-push]" in hook

@@ -540,15 +540,15 @@ repos:
         pass_filenames: false
         always_run: true
 
-      # `make test` (same as CI) fails without nasm instead of letting the
+      # `make test-all` (same as CI) fails without nasm instead of letting the
       # asm round-trip tests skip and pass a push CI would reject.
       - id: pytest
-        name: pytest (full suite, make test)
+        name: pytest (full suite, make test-all)
         # Git exports repository-local variables into hooks. Fixture Git
         # commands must operate on their own repositories, not this checkout.
         entry: >-
           bash -c 'while IFS= read -r name; do unset "$name"; done
-          < <(git rev-parse --local-env-vars); exec make --no-print-directory test'
+          < <(git rev-parse --local-env-vars); exec make --no-print-directory test-all'
         language: system
         pass_filenames: false
         always_run: true

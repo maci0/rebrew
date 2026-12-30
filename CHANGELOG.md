@@ -5,6 +5,7 @@
 - **Performance:** finding the metadata directory of a SQLite project reads the database's file state instead of opening it each time, and a source file with deeply nested `#if` blocks is laid out in linear time.
 - **Fix:** the archive-inspector fuzz check accepts each import name type. It demanded an undecorated name and failed whenever a mutated member used another type.
 - **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
+- **Changed:** `make test` leaves out the tests with the highest CPU cost, listed in `tests/costly_tests.txt`. `make test-all` runs the full suite, as do the pre-push hook, `make pr-check` and CI. `tools/costly_tests.py` rewrites the list from a `pytest --record-cost` run.
 - **Changed:** tests that run Python children fork them from one preloaded process per session and hash seed (`tests/python_server.py`), and the source-tree gates share one parse of `src/rebrew` (`tests/package_scan.py`).
 
 ## [6.195.0] - 2026-12-29

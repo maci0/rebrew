@@ -20,7 +20,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 
 ## Build & Test Commands
 
-`make test-one T=<file-or-node-id> FLAGS=<pytest-options>` (focused), `make test` (full), `make pr-check` (from a clean commit, before submitting), `make gen-fixtures` (after changing the fixture generator), `make coverage` (checks `COV_FLOOR`; see Never). Bare `uv run --frozen pytest` has no default groups installed (`[tool.uv] default-groups = []`) and skips sibling/host preflights: run `make setup` first, prefer `make test-one`. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
+`make test-one T=<file-or-node-id> FLAGS=<pytest-options>` (focused), `make test` (everyday, without `tests/costly_tests.txt`), `make test-all` (full), `make pr-check` (from a clean commit, before submitting), `make gen-fixtures` (after changing the fixture generator), `make coverage` (checks `COV_FLOOR`; see Never). Bare `uv run --frozen pytest` has no default groups installed (`[tool.uv] default-groups = []`) and skips sibling/host preflights: run `make setup` first, prefer `make test-one`. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
