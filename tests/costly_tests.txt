@@ -639,7 +639,7 @@ tests/test_ci_pins.py::TestCiPins::test_makefile_toolchain_pins_ignore_ambient_e
 tests/test_ci_pins.py::TestCiPins::test_native_runner_preflight_names_missing_development_files
 tests/test_ci_pins.py::TestCiPins::test_native_runner_prerequisites_cover_every_python_matrix_entry
 tests/test_ci_pins.py::TestCiPins::test_nul_bearing_fixtures_are_pinned_binary_in_gitattributes
-tests/test_ci_pins.py::TestCiPins::test_pre_push_pytest_hook_runs_make_test
+tests/test_ci_pins.py::TestCiPins::test_pre_push_pytest_hook_runs_every_test
 tests/test_ci_pins.py::TestCiPins::test_precommit_hook_uv_runs_use_the_dev_group
 tests/test_ci_pins.py::TestCiPins::test_profiling_recipes_use_shipped_standard_mode
 tests/test_ci_pins.py::TestCiPins::test_project_uv_targets_preflight_resembl
