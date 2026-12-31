@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 278 surfaces: 242 leaf commands and 36 groups, including the
+The CLI exposes 279 surfaces: 243 leaf commands and 36 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for
@@ -159,7 +159,7 @@ nested operations.
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
 | [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
-| [`rebrew toolchain`](#rebrew-toolchain) | 12 | Manage compiler profiles and Docker images for shipped toolchains. |
+| [`rebrew toolchain`](#rebrew-toolchain) | 13 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
 | [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
@@ -7340,6 +7340,7 @@ a host binary. See [TOOLCHAIN.md](TOOLCHAIN.md).
 | `rebrew toolchain build` | Build a toolchain's docker image from the recompile-toolchains checkout. |
 | `rebrew toolchain check-updates` | Detect upstream drift in pinned toolchain sources. |
 | `rebrew toolchain update` | Report the pin a toolchain source would take from current upstream. |
+| `rebrew toolchain execute-action` | Run one compile action from standard input in the unshare sandbox. |
 | `rebrew toolchain host-import` | Unpack a profile image's /opt tree for `execution_backend = "host"`. |
 | `rebrew toolchain install-wibo` | Download wibo into tools/wibo if missing; keep existing installations. |
 
@@ -7538,6 +7539,15 @@ and `smoke --print-goldens` then rebuild tree, image and smoke golden.
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, watcom-2.0-win32) |
 | `--json` | flag | `False` | Output results as JSON |
+
+### `rebrew toolchain execute-action`
+
+`rebrew toolchain execute-action [OPTIONS]`
+
+Run one [compile action](COMPILE_ACTIONS.md#worker-command) for a build launcher:
+one JSON request line on stdin, one JSON response line on stdout. The profile
+image must already be prepared for the `unshare` backend; nothing is fetched. A
+declined action and a failed compile are both responses with exit status 0.
 
 ### `rebrew toolchain host-import`
 

@@ -178,6 +178,7 @@ _OPAQUE_PATHS = {
     "ops call": "application/json",
     "ops serve": "application/octet-stream",
     "sync watch": "application/octet-stream",
+    "toolchain execute-action": "application/json",
 }
 
 _REPORT_FIELDS = {

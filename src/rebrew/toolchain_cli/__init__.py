@@ -520,6 +520,22 @@ def host_import_cmd(
 
 
 @app.command(
+    "execute-action",
+    epilog=(
+        "[bold]Examples:[/bold]\n\n  rebrew toolchain execute-action  # request line on stdin\n\n"
+    ),
+)
+def execute_action_cmd() -> None:
+    """Run one compile action from standard input in the unshare sandbox.
+
+    For build launchers: reads one JSON line and writes one. Only a profile image already prepared for the unshare backend is used.
+    """
+    from rebrew.compiler.action_worker import serve_one
+
+    serve_one()
+
+
+@app.command(
     "vendor",
     epilog=("[bold]Examples:[/bold]\n\n  rebrew toolchain vendor msvc-6.0 --json\n\n"),
 )

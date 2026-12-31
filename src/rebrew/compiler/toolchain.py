@@ -2490,6 +2490,22 @@ def _prepare_workdir(run: _ToolchainRun) -> None:
         ) from exc
 
 
+def unshare_command(
+    spec: ToolchainSpec, args: list[str], env: dict[str, str]
+) -> tuple[str | None, list[str]]:
+    """The entrypoint and arguments an unshare compile of *args* runs under *env*."""
+    if (
+        env.get("REBREW_RUNNER") == "wibo"
+        and spec.family in ("msvc", "borland")
+        and spec.tool_root
+        and spec.image_entrypoint
+        in ("/usr/local/bin/cl", "/usr/local/bin/bcc", "/usr/local/bin/bcc32")
+    ):
+        tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
+        return "/usr/local/bin/wibo", [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *args]
+    return spec.image_entrypoint, args
+
+
 def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     from rebrew.compiler.unshare import UnshareError, run_unshare
 
@@ -2517,17 +2533,7 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     try:
         env = image_compile_env(spec)
         run.workdir.mkdir(parents=True, exist_ok=True)
-        entrypoint = spec.image_entrypoint
-        args = run.args
-        if (
-            env.get("REBREW_RUNNER") == "wibo"
-            and spec.family in ("msvc", "borland")
-            and spec.tool_root
-            and entrypoint in ("/usr/local/bin/cl", "/usr/local/bin/bcc", "/usr/local/bin/bcc32")
-        ):
-            tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
-            entrypoint = "/usr/local/bin/wibo"
-            args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
+        entrypoint, args = unshare_command(spec, run.args, env)
         if run.compile_args is not None and is_wine_32 and spec.family == "msvc" and entrypoint:
             from rebrew.compiler.action import ResolvedCompile, offer_compile
 
@@ -3108,6 +3114,7 @@ __all__ = [
     "toolchain_from_toml",
     "toolchain_link_candidates",
     "unknown_toolchain",
+    "unshare_command",
     "unshare_image_id",
     "vendored_binary",
     "warm_session_scope",

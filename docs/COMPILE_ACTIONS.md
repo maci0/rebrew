@@ -125,6 +125,54 @@ Send a failed compile's result or a decline; Rebrew treats them alike and
 compiles again natively, so error text and exit status always come from the
 native run. The logger `rebrew.compiler.action` records the reason at debug level.
 
+## Worker command
+
+`rebrew toolchain execute-action` runs one action on a machine that has Rebrew
+and the prepared image. A launcher can start it on a worker of its choice. It
+reads one request line from stdin and writes one response line to stdout, then
+exits 0 for either decision. A failed compile is `executed` with its exit code.
+
+The request is the one above, except that each input carries its bytes in place
+of a host path:
+
+```json
+"inputs": {"/work/a.c": {"sha256": "<64 hex>", "size": 120, "data": "<base64>"}}
+```
+
+The command declines an action unless all of these hold:
+
+- `cwd` is `/work`, as for `verify` and `test`. CMake actions are declined: the
+  sandbox accepts a writable mount only at `/work` or at its own host path, and
+  the worker does not create host paths named by a client.
+- `toolchain` is a 32-bit MSVC image profile whose recorded image is `image`.
+  Prepare it beforehand; the command never fetches one.
+- `runner`, the start of `argv` and every `env` entry equal what this Rebrew
+  would use, so client and worker need the same profile definition and settings.
+- The arguments are compile-only and `outputs` are the objects they name,
+  directly in `/work`. A response file must be an input in `/work` with one
+  unquoted argument per line.
+- Every input matches its size and digest.
+
+Inputs outside `/work`, such as shared headers, are mounted read-only at their
+guest paths. A mount point must not exist in the image or overlap a path the
+sandbox provides.
+
+| Limit | Value |
+|---|---|
+| Request line | 32 MiB |
+| Inputs | 1 to 4096, each 8 MiB decoded |
+| Directories | 4096 |
+| Outputs | 1 to 64, 40 MiB decoded in total |
+| `argv` | 2 to 4096 items of 32768 characters |
+| `env` | 64 entries of 32768 characters |
+| Guest path | 4096 characters, 255 bytes per component, without `\`, `:` or `,` |
+| Mounts outside `/work` | 64 |
+| `timeout_ms` | 1 to 3600000, applied in whole seconds |
+
+To cancel, send SIGTERM or SIGHUP or close the reader of its stdout. The command
+stops the compile, removes its scratch directory and exits with 128 plus the
+signal number. Closing stdin after the request does not cancel.
+
 ## Trust
 
 The accelerator is trusted like the compiler: Rebrew cannot tell a wrong object
@@ -132,3 +180,7 @@ from a right one, and accepted objects enter the compile cache and `verify`
 verdicts. Host paths and the digests of project files are visible to it, and it
 can read the listed files. Whether it sends them to another machine is its own
 policy.
+
+The worker command trusts its caller to choose what is compiled, and limits what
+a request can reach: the sandbox sees the image and the request's own files, has
+no network, and cannot select another image, program or environment.
