@@ -4,6 +4,7 @@ from typing import Any
 lazy import base64
 lazy import hashlib
 lazy import json
+lazy import logging
 lazy import os
 lazy import re
 lazy import socket
@@ -46,10 +47,10 @@ def read_regular(path: Path) -> bytes:
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
-            raise ValueError("expected a bounded regular staged file")
+            raise GustDecline("expected a bounded regular staged file")
         data = handle.read(MAX_FILE + 1)
     if len(data) > MAX_FILE:
-        raise ValueError("staged file grew past the limit")
+        raise GustDecline("staged file grew past the limit")
     return data
 
 
@@ -61,12 +62,12 @@ def _expanded_args(argv: list[str], files: dict[str, bytes]) -> list[str]:
             continue
         name = arg[1:]
         if name not in RESPONSE_FILES or name not in files:
-            raise ValueError("unknown response file")
+            raise GustDecline("unknown response file")
         lines = files[name].decode("ascii").splitlines()
         # Rebrew's response writer emits one argument per line. Decline quoted
         # or nested forms rather than approximating the MSVC parser.
         if any(not line or any(c.isspace() or c in '"\\@' for c in line) for line in lines):
-            raise ValueError("unsupported response argument")
+            raise GustDecline("unsupported response argument")
         expanded.extend(lines)
     return expanded
 
@@ -86,7 +87,7 @@ def _header_path(value: str) -> bool:
 def _normalized_args(argv: list[str]) -> list[str]:
     tokens = iter(argv)
     return [
-        arg + next(tokens, "") if arg in ("/I", "-I", "/D", "-D", "/U", "-U") else arg
+        arg + next(tokens, "") if arg in ("/I", "-I", "/D", "-D", "/U", "-U", "/FI") else arg
         for arg in tokens
     ]
 
@@ -102,21 +103,34 @@ def _include_dir(arg: str) -> str | None:
             return directory
     elif directory == "." or _project_path(directory):
         return directory
-    raise ValueError("include directory outside the reserved project and work roots")
+    raise GustDecline("include directory outside the reserved project and work roots")
+
+
+class GustDecline(ValueError):
+    """A safe-to-report reason for keeping an action local."""
+
+
+def _forced_header(arg: str) -> str | None:
+    if not arg.startswith("/FI"):
+        return None
+    name = arg[3:]
+    if not _project_path(name):
+        raise GustDecline("forced include outside admitted path syntax")
+    return name
 
 
 def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
     """Validate the action and decode private work and project files."""
     required = {"version", "profile", "image", "runner", "argv", "timeout_ms", "inputs", "outputs"}
     if not isinstance(action, dict):
-        raise ValueError("invalid action fields")
+        raise GustDecline("invalid action fields")
     version = action.get("version")
     if type(version) is not int or version not in (1, 2):
-        raise ValueError("unsupported action version")
+        raise GustDecline("unsupported action version")
     if version == 2:
         required.add("project_inputs")
     if action.keys() - {"source_date_epoch"} != required:
-        raise ValueError("invalid action fields")
+        raise GustDecline("invalid action fields")
     project_inputs = action.get("project_inputs", {})
     if (
         not isinstance(project_inputs, dict)
@@ -124,10 +138,10 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
         or not all(_header_path(name) for name in project_inputs)
         or len({name.lower() for name in project_inputs}) != len(project_inputs)
     ):
-        raise ValueError("invalid project header paths")
+        raise GustDecline("invalid project header paths")
     headers = {name: base64.b64decode(data, validate=True) for name, data in project_inputs.items()}
     if any(len(data) > MAX_FILE or b"\0" in data for data in headers.values()):
-        raise ValueError("invalid project header contents")
+        raise GustDecline("invalid project header contents")
     profile, image, runner = (action[k] for k in ("profile", "image", "runner"))
     if (
         not _filename(profile)
@@ -135,10 +149,10 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", image)
         or runner not in ("wine", "wibo", "zine")
     ):
-        raise ValueError("invalid toolchain identity")
+        raise GustDecline("invalid toolchain identity")
     timeout = action["timeout_ms"]
     if type(timeout) is not int or not 1 <= timeout <= 3_600_000:
-        raise ValueError("invalid timeout")
+        raise GustDecline("invalid timeout")
     if "source_date_epoch" in action:
         epoch = action["source_date_epoch"]
         if (
@@ -146,7 +160,7 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
             or not re.fullmatch(r"[0-9]{1,12}", epoch)
             or int(epoch) > 253402300799
         ):
-            raise ValueError("invalid source date epoch")
+            raise GustDecline("invalid source date epoch")
     inputs, outputs, argv = (action[k] for k in ("inputs", "outputs", "argv"))
     if (
         not isinstance(inputs, dict)
@@ -159,10 +173,10 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
         or not all(_filename(name) for name in [*inputs, *outputs])
         or len({name.lower() for name in [*inputs, *outputs]}) != len(inputs) + len(outputs)
     ):
-        raise ValueError("invalid staged paths or arguments")
+        raise GustDecline("invalid staged paths or arguments")
     files = {name: base64.b64decode(data, validate=True) for name, data in inputs.items()}
     if any(len(data) > MAX_FILE for data in files.values()):
-        raise ValueError("oversize staged input")
+        raise GustDecline("oversize staged input")
     expanded = _normalized_args(_expanded_args(argv, files))
     sources: list[str] = []
     object_name = None
@@ -171,7 +185,7 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
             sources.append(arg)
         elif arg.startswith("/Fo") and _filename(arg[3:]) and object_name is None:
             object_name = arg[3:]
-        elif version == 2 and _include_dir(arg) is not None:
+        elif version == 2 and (_include_dir(arg) is not None or _forced_header(arg) is not None):
             continue
         elif not re.fullmatch(
             r"/(?:c|nologo|w|W[0-4X]|O[012adgistwxy]|Ob[012]|G[3-7dfryFsZ]|Gs[0-9]+|"
@@ -179,7 +193,7 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
             r"U[A-Za-z_][A-Za-z0-9_]*)",
             arg,
         ):
-            raise ValueError("argument outside the compile-only subset")
+            raise GustDecline("argument outside the compile-only subset")
     named_responses = {arg[1:] for arg in argv if arg.startswith("@")}
     if (
         "/c" not in expanded
@@ -187,12 +201,12 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
         or len(set(sources)) != len(sources)
         or set(files) != set(sources) | named_responses
     ):
-        raise ValueError("inputs do not match the compile command")
+        raise GustDecline("inputs do not match the compile command")
     if object_name is not None and len(sources) != 1:
-        raise ValueError("multiple sources with one explicit output")
+        raise GustDecline("multiple sources with one explicit output")
     expected = {object_name} if object_name else {Path(name).stem + ".obj" for name in sources}
     if set(outputs) != expected or any(not name.lower().endswith(".obj") for name in outputs):
-        raise ValueError("outputs do not match the compile command")
+        raise GustDecline("outputs do not match the compile command")
     return files, headers
 
 
@@ -200,14 +214,14 @@ def frame(value: Any) -> bytes:
     """Encode a bounded newline-terminated JSON message."""
     data = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
     if len(data) > MAX_FRAME:
-        raise ValueError("oversize Gust frame")
+        raise GustDecline("oversize Gust frame")
     return data
 
 
 def decode_frame(data: bytes) -> Any:
     """Decode one complete frame; absent or truncated replies are unusable."""
     if not data.endswith(b"\n") or len(data) > MAX_FRAME:
-        raise ValueError("incomplete or oversize Gust frame")
+        raise GustDecline("incomplete or oversize Gust frame")
     return json.loads(data)
 
 
@@ -324,13 +338,16 @@ def _project_closure(
     from rebrew.compiler.cache import scan_include_closure
 
     root = Path(PROJECT_ROOT)
+    args = _normalized_args(_expanded_args(argv, files))
+    forced = [f'#include "{name}"\n' for arg in args if (name := _forced_header(arg)) is not None]
     dirs = [
         str(Path(directory) if directory.startswith("/") else work / directory)
-        for arg in _normalized_args(_expanded_args(argv, files))
+        for arg in args
         if (directory := _include_dir(arg)) is not None
     ]
     dirs.append(str(sdk))
     headers: dict[str, bytes] = {}
+    traversed: set[Path] = set()
     for name, source in files.items():
         if name in RESPONSE_FILES:
             continue
@@ -338,7 +355,7 @@ def _project_closure(
         lexical: list[tuple[Path, Path]] = []
         missing: list[tuple[str, tuple[str, ...]]] = []
         _, uncertain, _, consistent = scan_include_closure(
-            source.decode("utf-8-sig"),
+            "".join(forced) + source.decode("utf-8-sig"),
             str(work),
             tuple(dirs),
             contents=contents,
@@ -346,22 +363,54 @@ def _project_closure(
             unresolved=missing,
             msvc_include_parents=True,
         )
-        if uncertain or not consistent or missing:
-            raise ValueError("incomplete compiler header closure")
+        if uncertain or not consistent:
+            raise GustDecline("ambiguous or unstable compiler header closure")
+        # The private copy also lacks a literal header that was absent in
+        # every admitted search root. This includes inactive SDK branches.
+        # Re-scan before publishing so a new local winner invalidates the reply.
+        roots = (work, root, sdk)
+        if any(
+            not _project_path(name)
+            or not all(
+                any(Path(directory).resolve().is_relative_to(base) for base in roots)
+                for directory in searched
+            )
+            for name, searched in missing
+        ):
+            raise GustDecline("unproven missing header search")
+
         for spelling, resolved in lexical:
             if spelling.is_relative_to(sdk) and resolved.is_relative_to(sdk):
                 continue
-            if not spelling.is_relative_to(root) or spelling != resolved:
-                raise ValueError(
-                    "header outside the reserved project root or reached through an alias"
-                )
-            relative = spelling.relative_to(root).as_posix()
+            if not spelling.is_relative_to(root) or not resolved.is_relative_to(root):
+                raise GustDecline("header outside the reserved project root")
+            if spelling != resolved:
+                if Path(os.path.normpath(spelling)) != resolved:
+                    raise GustDecline("header reached through an alias")
+                for parent in spelling.parents:
+                    if parent == root:
+                        break
+                    canonical = Path(os.path.normpath(parent))
+                    if (
+                        not canonical.is_relative_to(root)
+                        or parent.is_symlink()
+                        or parent.resolve() != canonical
+                    ):
+                        raise GustDecline("header reached through an alias")
+                    traversed.add(canonical)
+            relative = resolved.relative_to(root).as_posix()
             if not _header_path(relative):
-                raise ValueError("unsupported project header path")
+                raise GustDecline("unsupported project header path")
             data = contents[str(resolved)]
             if relative in headers and headers[relative] != data:
-                raise ValueError("project header changed during scanning")
+                raise GustDecline("project header changed during scanning")
             headers[relative] = data
+    staged_dirs = {root}
+    for path in [*(root / name for name in headers), *(Path(d) / "entry" for d in dirs)]:
+        if path.is_relative_to(root):
+            staged_dirs.update(path.parents)
+    if not traversed <= staged_dirs:
+        raise GustDecline("header traverses an unstaged directory")
     return headers
 
 
@@ -382,13 +431,14 @@ def try_compile(
     address = os.environ.get("GUST_REBREW_SOCKET", "")
     if not address:
         return None
+    log = logging.getLogger(__name__)
     names = set(sources) | {arg[1:] for arg in argv if arg.startswith("@")}
     try:
         if (
             not all(_filename(name) for name in names)
             or {path.name for path in workdir.iterdir()} != names
         ):
-            return None
+            raise GustDecline("work directory contains undeclared files")
         inputs: dict[str, str] = {}
         total = 0
         files: dict[str, bytes] = {}
@@ -423,13 +473,20 @@ def try_compile(
         snapshot, header_snapshot = validate_action(action)
         reply = _exchange(address, action)
         if not isinstance(reply, dict) or reply.get("decision") != "compiled":
-            return None
+            raise GustDecline("coordinator declined")
         if {path.name for path in workdir.iterdir()} != names or any(
             read_regular(workdir / name) != data for name, data in snapshot.items()
         ):
-            return None
+            raise GustDecline("staged source changed")
         if sdk is not None and _project_closure(workdir, argv, files, sdk) != header_snapshot:
-            return None
-        return _accept(action, reply, workdir)
-    except OSError, TypeError, ValueError, KeyError, RecursionError:
-        return None
+            raise GustDecline("project closure changed")
+        result = _accept(action, reply, workdir)
+        if result is None:
+            raise GustDecline("invalid coordinator result")
+        log.debug("Gust compile accepted (v%d)", action["version"])
+        return result
+    except GustDecline as exc:
+        log.debug("Gust compile remains local: %s", exc)
+    except (OSError, TypeError, ValueError, KeyError, RecursionError) as exc:
+        log.debug("Gust compile remains local: %s", type(exc).__name__)
+    return None

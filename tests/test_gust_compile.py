@@ -174,23 +174,24 @@ class TestGustCompile:
         )
         assert json.loads(result.stdout) == {"decision": "local"}
 
-    @pytest.mark.parametrize("failure", ["none", "mutated", "external", "undeclared"])
+    @pytest.mark.parametrize("failure", ["none", "mutated", "new_header", "external", "undeclared"])
     def test_reserved_project_closure(
         self, failure: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         work, project, sdk = (tmp_path / name for name in ("work", "project", "sdk"))
-        for directory in (work, project / "src", sdk):
+        for directory in (work, project / "src/sub", sdk):
             directory.mkdir(parents=True)
         monkeypatch.setattr(gust, "PROJECT_ROOT", str(project))
         monkeypatch.setenv("GUST_REBREW_SOCKET", str(tmp_path / "gust.sock"))
         (work / "a.c").write_bytes(b'#include "a.h"\n#include <sdk.h>\nint a;')
-        header = project / "src/a.h"
-        header.write_bytes(b'#include "b.h"\n')
+        header = project / "src/sub/a.h"
+        header.write_bytes(b'#include "../b.h"\n#if 0\n#include "optional.h"\n#endif\n')
         (project / "src/b.h").write_bytes(b"/* transitive */")
         (project / "src/unread.h").write_bytes(b"/* not a dependency */")
         (sdk / "sdk.h").write_bytes(b"/* image input */")
         (project / "rebrew-functions.toml").write_bytes(b"private")
-        argv = ["/c", f"/I{project}/src", "a.c"]
+        (project / "src/sub/forced.h").write_bytes(b"/* forced */")
+        argv = ["/c", f"/I{project}/src/sub", "/FIforced.h", "a.c"]
         if failure == "external":
             (tmp_path / "private.h").write_bytes(b"private")
             (project / "src/b.h").unlink()
@@ -199,14 +200,16 @@ class TestGustCompile:
             argv.insert(1, "/I/absolute/elsewhere")
 
         def exchange(address: str, action: dict[str, Any]) -> Any:
-            assert failure in ("none", "mutated")
+            assert failure in ("none", "mutated", "new_header")
             files, headers = gust.validate_action(action)
             assert action["version"] == 2
             assert action["argv"] == argv
             assert set(files) == {"a.c"}
-            assert set(headers) == {"src/a.h", "src/b.h"}
+            assert set(headers) == {"src/sub/a.h", "src/b.h", "src/sub/forced.h"}
             if failure == "mutated":
                 header.write_bytes(b"/* changed while running */")
+            if failure == "new_header":
+                (project / "src/sub/optional.h").write_bytes(b"/* new search winner */")
             return {
                 "decision": "compiled",
                 "image": _IMAGE,

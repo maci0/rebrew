@@ -58,8 +58,11 @@ arguments keep their original spelling and contain no other host path.
 The closure uses `scan_include_closure` in MSVC mode with the final
 include order and the exact SDK from the prepared image. SDK files stay
 in the image. Only text headers under `src/` or `references/` can be sent.
-Missing includes, unstable inputs, alias paths and unsupported flags
-defer to the original local compile. No complete Guild workload has
+Computed includes, unproven search paths, unstable inputs, alias paths
+and unsupported flags defer to the original local compile. Literal lookup
+misses are preserved when every searched directory is inside an admitted root.
+Use Rebrew’s `-vv` to see sanitized Gust eligibility and fallback messages.
+Gust’s coordinator trace is the source of worker placement evidence. No complete Guild workload has
 been admitted by this route yet.
 
 ### Remote recompile service

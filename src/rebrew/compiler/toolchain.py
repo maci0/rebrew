@@ -2526,10 +2526,12 @@ def _run_unshare_compiler(
                     sdk = project_sdk(
                         run.mounts, env.get("INCLUDE", ""), prepared_rootfs(spec.image, admitted)
                     )
-                remote = (
-                    None
-                    if run.mounts and sdk is None
-                    else try_compile(
+                if run.mounts and sdk is None:
+                    logging.getLogger(__name__).debug(
+                        "Gust compile remains local: mounts or prepared SDK were not admitted"
+                    )
+                else:
+                    remote = try_compile(
                         profile=spec.name,
                         image=admitted,
                         runner=image_pe_runner(spec),
@@ -2541,9 +2543,8 @@ def _run_unshare_compiler(
                         epoch=env.get("SOURCE_DATE_EPOCH"),
                         sdk=sdk,
                     )
-                )
-                if remote is not None:
-                    return RunResult(*remote, backend="unshare", image_id=admitted)
+                    if remote is not None:
+                        return RunResult(*remote, backend="unshare", image_id=admitted)
         run.workdir.mkdir(parents=True, exist_ok=True)
         entrypoint = spec.image_entrypoint
         args = run.args
