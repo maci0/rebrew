@@ -943,11 +943,17 @@ def _profile(
     project_cwd: Path | None = None,
     *,
     rootfs_mount: Path | None = None,
+    guest_root: PurePosixPath | None = None,
 ) -> dict[str, Any]:
     destination = "/work"
     cwd = "/work"
     resolved_workdir = workdir.resolve()
-    if project_cwd is not None:
+    if guest_root is not None:
+        # Guest paths: resolving them here would follow this host's links.
+        if project_cwd is None or not PurePosixPath(project_cwd).is_relative_to(guest_root):
+            raise UnshareError("a staged project needs a cwd inside its guest root")
+        destination, cwd = str(guest_root), str(project_cwd)
+    elif project_cwd is not None:
         destination = str(resolved_workdir)
         resolved_cwd = project_cwd.resolve()
         if not resolved_cwd.is_relative_to(resolved_workdir):
@@ -1078,6 +1084,7 @@ def run_unshare(
     timeout: int,
     project_cwd: Path | None = None,
     session: list[str] | None = None,
+    guest_root: PurePosixPath | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run one compiler in disposable namespaces; never fall back to Docker.
 
@@ -1089,11 +1096,17 @@ def run_unshare(
     answering it runs in a fresh sandbox, as without *session*. Inside
     :func:`warm_session_scope`, compatible runs transparently reuse an
     in-process warm sandbox pool.
+
+    *guest_root* mounts *workdir*, a mode-0700 directory of this user, at that
+    path inside a fresh sandbox; *project_cwd* is then a guest path below it.
+    Nothing is created or read at either path on the host.
     """
     if not _admitted(image_id):
         raise UnshareError("experimental runner requires an admitted immutable image id")
     if session is not None and project_cwd is None:
         raise UnshareError("a warm session needs a same-path project mount (project_cwd)")
+    if guest_root is not None and session is not None:
+        raise UnshareError("a staged project cannot use a warm session")
     address = os.environ.get(SESSIONS_ENV, "")
     result = None
     if session is not None and project_cwd is not None and address:
@@ -1106,7 +1119,7 @@ def run_unshare(
         )
         request = _SessionRequest(key, entrypoint, tuple(args), str(project_cwd.resolve()), timeout)
         result = _run_in_session(address, request)
-    if result is None and (pool := _WARM_SESSION_POOL.get()) is not None:
+    if result is None and guest_root is None and (pool := _WARM_SESSION_POOL.get()) is not None:
         result = _try_run_in_warm_pool(
             pool,
             image_id,
@@ -1120,7 +1133,9 @@ def run_unshare(
             session=session,
         )
     if result is None:
-        result = _run_fresh(image_id, args, entrypoint, workdir, mounts, env, timeout, project_cwd)
+        result = _run_fresh(
+            image_id, args, entrypoint, workdir, mounts, env, timeout, project_cwd, guest_root
+        )
     if result.returncode == 125 and result.stderr.startswith("rebrew-unshare:"):
         _invalidate_helper_memo()
         raise UnshareError(result.stderr.strip() or "experimental namespace setup failed")
@@ -1136,8 +1151,10 @@ def _run_fresh(
     env: dict[str, str],
     timeout: int,
     project_cwd: Path | None,
+    guest_root: PurePosixPath | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run once in a sandbox of its own, removed afterwards."""
+    flags = ["--staged-project"] if guest_root is not None else []
     helper = prepare_backend()
     root = _cache_root()
     in_use = contextlib.ExitStack()
@@ -1160,6 +1177,7 @@ def _run_fresh(
                 env,
                 project_cwd,
                 rootfs_mount=stage / "r",
+                guest_root=guest_root,
             )
             with _memfd_file("rebrew-config") as cfg_stream:
                 cfg_stream.write(msgspec.json.encode(profile))
@@ -1167,7 +1185,7 @@ def _run_fresh(
                 cfg_stream.seek(0)
                 cfg_fd = cfg_stream.fileno()
                 return _command(
-                    [str(helper), "--config-fd", str(cfg_fd), "--stage", str(stage)],
+                    [str(helper), *flags, "--config-fd", str(cfg_fd), "--stage", str(stage)],
                     timeout=timeout,
                     pass_fds=(cfg_fd,),
                 )
@@ -1179,13 +1197,22 @@ def _run_fresh(
         for child in ("rootfs", "upper", "overlay-work"):
             (bundle / child).mkdir()
         profile = _profile(
-            rootfs, info, bundle, args, entrypoint, workdir, mounts, env, project_cwd
+            rootfs,
+            info,
+            bundle,
+            args,
+            entrypoint,
+            workdir,
+            mounts,
+            env,
+            project_cwd,
+            guest_root=guest_root,
         )
         path = bundle / "config.json"
         path.write_text(
             msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8", newline=""
         )
-        return _command([str(helper), str(path)], timeout=timeout)
+        return _command([str(helper), *flags, str(path)], timeout=timeout)
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as exc:
         raise UnshareError(f"experimental runner preparation failed: {exc}") from exc
     finally:

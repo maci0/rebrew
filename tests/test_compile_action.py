@@ -184,6 +184,7 @@ class TestCmakeDriver:
         assert request["argv"][-1] == "Z:" + str(project.source).replace("/", "\\")
         assert request["env"]["INCLUDE"] == r"Z:\opt\msvc6.0\VC98\Include"
         assert request["cwd"] == f"{root}/build"
+        assert request["project_root"] == str(root)
         assert request["timeout_ms"] == 3_600_000
         assert request["outputs"] == [f"{root}/build/obj/a.obj"]
         assert request["directories"] == [f"{root}/build", f"{root}/build/obj", f"{root}/include"]
@@ -297,6 +298,13 @@ class TestCmakeDriver:
         assert accelerator.closed.wait(timeout=30)
         assert project.native == []
 
+    def test_stock_cmake_release_flags_are_offered(
+        self, project: _Project, accelerator: _Accelerator
+    ) -> None:
+        flags = ("/DWIN32", "/D_WINDOWS", "/Zm1000", "/O2", "/Ob2", "/DNDEBUG", "-MD")
+        assert project.drive(*flags) == 0
+        assert len(accelerator.requests) == 1
+
     @pytest.mark.parametrize(
         "flag",
         ["/Zi", "/ZI", "/Gm", "/Gi", "/Ycp.h", "/Yup.h", "/FAs", "/E", "/P", "/link", "/new"],
@@ -409,6 +417,7 @@ class TestVerify:
         assert project.native == []
         (request,) = accelerator.requests
         assert request["cwd"] == "/work"
+        assert "project_root" not in request
         assert request["argv"][0] == "/usr/local/bin/cl"
         assert request["outputs"] == ["/work/a.obj", "/work/b.obj"]
         assert set(request["inputs"]) == {"/work/a.c", "/work/b.c", str(project.header)}

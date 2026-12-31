@@ -59,7 +59,7 @@ _CONNECT_TIMEOUT_S = 1.0
 _PLAIN_FLAG = re.compile(
     r"[/-](?:c|nologo|showIncludes|w|W[0-4X]|wd[0-9]+|O[012abdgipstwxy]+[012]?-?|Op-?|Ob[012]|"
     r"G[3-7dfryzFhXZ]|G[ezs]|G[FRXSy]-?|Gs[0-9]+|EH[acs]+-?|M[DLT]d?|J|Za|Ze|Zl|Zd|Z7|"
-    r"Zp(?:[1248]|16)?|T[CP]|Q[A-Za-z0-9_]+-?|arch:[A-Za-z0-9]+)\Z"
+    r"Zm[0-9]+|Zp(?:[1248]|16)?|T[CP]|Q[A-Za-z0-9_]+-?|arch:[A-Za-z0-9]+)\Z"
 )
 _SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx")
 #: Directives that read files, or rename includes, outside ``#include`` lookup.
@@ -426,6 +426,8 @@ def offer_compile(compile_: ResolvedCompile) -> subprocess.CompletedProcess[str]
             rootfs, environment = prepared_image(compile_.image_id, compile_.env)
             if any(value for name, value in environment.items() if name.upper() in {"CL", "_CL_"}):
                 raise KeepLocal("the image sets implicit CL arguments")
+            if compile_.project_cwd is not None and compile_.mounts:
+                raise KeepLocal("a project compile with further mounts")
             plan = _plan(compile_, environment, rootfs)
             request = {
                 "protocol": PROTOCOL,
@@ -446,6 +448,8 @@ def offer_compile(compile_: ResolvedCompile) -> subprocess.CompletedProcess[str]
                 "directories": plan.directories,
                 "outputs": list(plan.outputs),
             }
+            if compile_.project_cwd is not None:
+                request["project_root"] = str(compile_.workdir.resolve())
             line = json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n"
             if len(line) > _MAX_REQUEST:
                 raise KeepLocal("oversize request")

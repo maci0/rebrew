@@ -53,6 +53,7 @@ connection that closes without a request means the compile was not eligible.
   "argv": ["/usr/bin/wine", "/opt/msvc6.0-sp5/VC98/Bin/CL.EXE", "/c", "..."],
   "env": {"HOME": "/home/rebrew", "INCLUDE": "Z:\\opt\\...", "...": "..."},
   "cwd": "/home/dev/project/build",
+  "project_root": "/home/dev/project",
   "timeout_ms": 3600000,
   "inputs": {
     "/home/dev/project/a.c": {
@@ -72,6 +73,7 @@ connection that closes without a request means the compile was not eligible.
 | `argv` | Exact guest command, starting with an absolute executable |
 | `env` | Complete guest environment, image variables included |
 | `cwd` | Guest working directory: `/work` for `verify` and `test`, the CMake build directory for the driver |
+| `project_root` | CMake driver only: guest path of the one writable mount, the project at its own path. `cwd` and every path in `inputs`, `directories` and `outputs` are at or below it. Do not infer or rewrite it: CL records these paths. Absent for `/work` actions |
 | `inputs` | Guest path to host path, SHA-256 and size. One host file can have several guest paths |
 | `directories` | Guest directories that must exist, empty or not |
 | `outputs` | Guest paths the compile writes, each `.obj` |
@@ -141,21 +143,23 @@ of a host path:
 
 The command declines an action unless all of these hold:
 
-- `cwd` is `/work`, as for `verify` and `test`. CMake actions are declined: the
-  sandbox accepts a writable mount only at `/work` or at its own host path, and
-  the worker does not create host paths named by a client.
+- `cwd` is `/work` without a `project_root`, or a declared directory at or below
+  `project_root` with every other path. The root must not exist in the image,
+  pass through one of its links or overlap a path the sandbox provides.
 - `toolchain` is a 32-bit MSVC image profile whose recorded image is `image`.
   Prepare it beforehand; the command never fetches one.
 - `runner`, the start of `argv` and every `env` entry equal what this Rebrew
   would use, so client and worker need the same profile definition and settings.
-- The arguments are compile-only and `outputs` are the objects they name,
-  directly in `/work`. A response file must be an input in `/work` with one
-  unquoted argument per line.
+- The arguments are compile-only and `outputs` are the objects they name, for a
+  `/work` action directly in `/work`. A response file must be an input in `/work`
+  with one unquoted argument per line; a project action has none.
 - Every input matches its size and digest.
 
-Inputs outside `/work`, such as shared headers, are mounted read-only at their
-guest paths. A mount point must not exist in the image or overlap a path the
-sandbox provides.
+A project is written to a private directory of the worker and appears at
+`project_root` only inside the sandbox; nothing at that path on the worker is
+created or read. In a `/work` action, inputs outside `/work`, such as shared
+headers, are mounted read-only at their guest paths; such a mount point must not
+exist in the image or overlap a path the sandbox provides.
 
 | Limit | Value |
 |---|---|

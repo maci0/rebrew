@@ -8,6 +8,7 @@ specifies the messages and limits.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 lazy import base64
@@ -36,6 +37,7 @@ lazy from rebrew.compiler.toolchain import (
     ToolchainSpec,
     image_compile_env,
     image_pe_runner,
+    image_tool_command,
     unshare_command,
 )
 lazy from rebrew.compiler.unshare import (
@@ -56,6 +58,7 @@ _MAX_MOUNTS = 64
 
 _GuestPath = Annotated[str, Meta(min_length=2, max_length=4096)]
 _Text = Annotated[str, Meta(max_length=32768)]
+_WINE_PATH = re.compile(r"(/I|/Fo|/Fd|)Z:(\\.*)", re.DOTALL)
 #: Guest trees the sandbox mounts itself.
 _RESERVED = ("/work", "/proc", "/dev", "/sys", "/opt/wineprefix", "/home/rebrew")
 
@@ -79,6 +82,12 @@ class _Request(msgspec.Struct):
     inputs: Annotated[dict[_GuestPath, _Input], Meta(min_length=1, max_length=4096)]
     directories: Annotated[list[_GuestPath], Meta(max_length=4096)]
     outputs: Annotated[list[_GuestPath], Meta(min_length=1, max_length=64)]
+    project_root: _GuestPath | None = None
+
+    @property
+    def root(self) -> str:
+        """The guest path of the writable mount."""
+        return self.project_root or "/work"
 
 
 def _guest_path(raw: str) -> PurePosixPath:
@@ -143,23 +152,69 @@ def _expanded(argv: list[str], inputs: dict[str, _Input]) -> list[str]:
     return out
 
 
+def _check_project(request: _Request, rootfs: Path) -> None:
+    """Refuse a project action whose paths are not all below its guest root."""
+    root = _guest_path(request.root)
+    if any(
+        not _guest_path(name).is_relative_to(root)
+        for name in (request.cwd, *request.directories, *request.inputs, *request.outputs)
+    ):
+        raise KeepLocal("a path outside the project root")
+    if request.cwd not in request.directories:
+        raise KeepLocal("cwd is not a declared directory")
+    _check_absent(root, rootfs)
+
+
+def _posix(arg: str) -> str:
+    """*arg* with the ``Z:`` path the CMake driver wrote for Wine as a guest path."""
+    match = _WINE_PATH.fullmatch(arg)
+    return arg if match is None else match[1] + match[2].replace("\\", "/")
+
+
 def _check_command(request: _Request, spec: ToolchainSpec, env: dict[str, str]) -> None:
     """Refuse an argv that is not this profile's compile-only command for the outputs."""
-    entrypoint, prefix = unshare_command(spec, [], env)
+    if request.project_root is None:
+        entrypoint, prefix = unshare_command(spec, [], env)
+    else:
+        if request.runner == "wibo" and "SOURCE_DATE_EPOCH" in env:
+            raise KeepLocal("SOURCE_DATE_EPOCH clock requires the wine runner")
+        entrypoint, prefix = image_tool_command(
+            f"{spec.tool_root}/CL.EXE",
+            wine=request.runner == "wine",
+            fixed_clock="SOURCE_DATE_EPOCH" in env,
+        )
     command = [entrypoint, *prefix]
     if request.argv[: len(command)] != command:
         raise KeepLocal("argv does not start with the profile's compiler")
-    parsed = parse_command(_expanded(request.argv[len(command) :], request.inputs))
+    args = request.argv[len(command) :]
+    if request.project_root is None:
+        args = _expanded(args, request.inputs)
+    else:
+        args = [_posix(arg) for arg in args]
+    parsed = parse_command(args)
 
     def absolute(raw: str) -> str:
-        return os.path.normpath(raw if raw.startswith("/") else f"/work/{raw}")
+        return os.path.normpath(raw if raw.startswith("/") else f"{request.cwd}/{raw}")
 
     if sorted(object_names(parsed, absolute)) != sorted(request.outputs):
         raise KeepLocal("outputs do not match the command")
-    if any(str(_guest_path(name).parent) != "/work" for name in request.outputs):
+    if request.project_root is None and any(
+        str(_guest_path(name).parent) != "/work" for name in request.outputs
+    ):
         raise KeepLocal("outputs outside /work")
     if any(absolute(source) not in request.inputs for source in parsed.sources):
         raise KeepLocal("a source is not an input")
+
+
+def _check_absent(point: PurePosixPath, rootfs: Path) -> None:
+    """Refuse a mount point that the sandbox or the image already has."""
+    if any(point.is_relative_to(r) or PurePosixPath(r).is_relative_to(point) for r in _RESERVED):
+        raise KeepLocal(f"{point} overlaps a sandbox directory")
+    inside = rootfs / point.relative_to("/")
+    if os.path.lexists(inside) or any(
+        parent.is_symlink() for parent in inside.parents if parent.is_relative_to(rootfs)
+    ):
+        raise KeepLocal(f"{point} exists in the image")
 
 
 def _mount_points(request: _Request, rootfs: Path) -> list[PurePosixPath]:
@@ -171,21 +226,13 @@ def _mount_points(request: _Request, rootfs: Path) -> list[PurePosixPath]:
     if len(points) > _MAX_MOUNTS:
         raise KeepLocal(f"more than {_MAX_MOUNTS} separate directories")
     for point in points:
-        if any(
-            point.is_relative_to(r) or PurePosixPath(r).is_relative_to(point) for r in _RESERVED
-        ):
-            raise KeepLocal(f"{point} overlaps a sandbox directory")
-        inside = rootfs / point.relative_to("/")
-        if os.path.lexists(inside) or any(
-            parent.is_symlink() for parent in inside.parents if parent.is_relative_to(rootfs)
-        ):
-            raise KeepLocal(f"{point} exists in the image")
+        _check_absent(point, rootfs)
     return points
 
 
 def _stage(request: _Request, root: Path, points: list[PurePosixPath]) -> list[tuple[str, str]]:
     """Write the inputs below *root* and return the read-only mounts."""
-    places = {PurePosixPath("/work"): root / "work"}
+    places = {PurePosixPath(request.root): root / "work"}
     places |= {point: root / f"mount{index}" for index, point in enumerate(points)}
 
     def local(raw: str) -> Path:
@@ -194,7 +241,7 @@ def _stage(request: _Request, root: Path, points: list[PurePosixPath]) -> list[t
         return places[point] / path.relative_to(point)
 
     for place in places.values():
-        place.mkdir()
+        place.mkdir(mode=0o700)
     for name in request.directories:
         local(name).mkdir(parents=True, exist_ok=True)
     for name, record in request.inputs.items():
@@ -216,7 +263,9 @@ def _collect(request: _Request, workdir: Path) -> dict[str, dict[str, str]]:
     outputs: dict[str, dict[str, str]] = {}
     budget = MAX_OUTPUT_TOTAL
     for name in request.outputs:
-        path = workdir / PurePosixPath(name).name
+        path = workdir / PurePosixPath(name).relative_to(request.root)
+        if path.parent.resolve() != path.parent:
+            raise KeepLocal(f"output {name} is reached through a link")
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
@@ -246,14 +295,24 @@ def execute(line: bytes) -> dict[str, Any]:
         request = msgspec.json.decode(line, type=_Request)
         if request.protocol != PROTOCOL or request.version != VERSION:
             raise KeepLocal("unknown protocol version")
-        if request.cwd != "/work":
-            raise KeepLocal("only actions that run in /work are supported")
+        if request.project_root is None and request.cwd != "/work":
+            raise KeepLocal("an action outside /work needs a project_root")
         spec, env, rootfs = _profile(request)
+        points: list[PurePosixPath] = []
+        if request.project_root is not None:
+            _check_project(request, rootfs)
+        else:
+            points = _mount_points(request, rootfs)
         _check_command(request, spec, env)
-        points = _mount_points(request, rootfs)
-        root = writable_temp_dir("rebrew_action_")
+        root = writable_temp_dir("rebrew_action_").resolve()
         try:
             mounts = _stage(request, root, points)
+            project: dict[str, Any] = {}
+            if request.project_root is not None:
+                project = {
+                    "guest_root": PurePosixPath(request.project_root),
+                    "project_cwd": Path(request.cwd),
+                }
             result = run_unshare(
                 request.image,
                 request.argv[1:],
@@ -262,6 +321,7 @@ def execute(line: bytes) -> dict[str, Any]:
                 mounts=mounts,
                 env=env,
                 timeout=max(1, request.timeout_ms // 1000),
+                **project,
             )
             outputs = _collect(request, root / "work")
         finally:

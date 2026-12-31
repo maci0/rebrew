@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from rebrew.compiler import action_worker, unshare
-from rebrew.compiler.toolchain import TOOLCHAINS, image_compile_env
+from rebrew.compiler.toolchain import TOOLCHAINS, image_compile_env, image_tool_command
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the unshare backend is Linux-only")
 
@@ -51,6 +51,7 @@ class _Worker:
         self.seen: dict[str, bytes] = {}
         self.returncode = 0
         self.link: str | None = None
+        self.link_parent: Path | None = None
         # execute() edits these; setenv makes monkeypatch restore them.
         for name in ("REBREW_RUNNER", "SOURCE_DATE_EPOCH", "REBREW_CONTAINER_RUNTIME"):
             monkeypatch.setenv(name, "")
@@ -94,14 +95,19 @@ class _Worker:
         **kw: Any,
     ) -> subprocess.CompletedProcess[str]:
         self.runs.append({"image": image, "args": args, "mounts": mounts, **kw})
-        for host, guest in [(str(workdir), "/work"), *mounts]:
+        root = str(kw.get("guest_root") or "/work")
+        for host, guest in [(str(workdir), root), *mounts]:
             for path in Path(host).rglob("*"):
                 if path.is_file():
                     self.seen[f"{guest}/{path.relative_to(host)}"] = path.read_bytes()
+        output = workdir / Path(self.request["outputs"][0]).relative_to(root)
         if self.link is not None:
-            (workdir / "a.obj").symlink_to(self.link)
+            output.symlink_to(self.link)
+        elif self.link_parent is not None:
+            output.parent.rmdir()
+            output.parent.symlink_to(self.link_parent)
         elif self.returncode == 0:
-            (workdir / "a.obj").write_bytes(b"object")
+            output.write_bytes(b"object")
         return subprocess.CompletedProcess(args, self.returncode, "a.c\n", "note\n")
 
     def execute(self) -> dict[str, Any]:
@@ -200,7 +206,7 @@ class TestDeclined:
         [
             ({"version": 2}, "protocol version"),
             ({"protocol": "other"}, "protocol version"),
-            ({"cwd": "/home/dev/proj/build"}, "/work"),
+            ({"cwd": "/home/dev/proj/build"}, "project_root"),
             ({"toolchain": "borland-5.0"}, "not supported"),
             ({"toolchain": "nope"}, "not supported"),
             ({"image": "sha256:" + "b" * 64}, "not prepared"),
@@ -267,6 +273,117 @@ class TestDeclined:
     def test_oversize_line(self, worker: _Worker, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(action_worker, "MAX_REQUEST", 100)
         assert "oversize" in worker.declined()
+
+
+_ROOT = "/home/dev/proj"
+_WINE_CL = ["/usr/bin/wine", "/opt/msvc6.0/VC98/Bin/CL.EXE"]
+
+
+@pytest.fixture
+def project(worker: _Worker) -> _Worker:
+    """A CMake driver action, with the ``Z:`` paths the driver writes."""
+    worker.request.update(
+        project_root=_ROOT,
+        cwd=f"{_ROOT}/build",
+        argv=[
+            *_WINE_CL,
+            "/nologo",
+            "/c",
+            r"/IZ:\home\dev\proj\include",
+            r"/FoZ:\home\dev\proj\build\obj\a.obj",
+            "/Fdobj/",
+            r"Z:\home\dev\proj\a.c",
+        ],
+        inputs={f"{_ROOT}/a.c": _input(b'#include "p.h"\n'), _HEADER: _input(b"int p;\n")},
+        directories=[f"{_ROOT}/build", f"{_ROOT}/build/obj", f"{_ROOT}/include"],
+        outputs=[f"{_ROOT}/build/obj/a.obj"],
+    )
+    return worker
+
+
+class TestProject:
+    def test_staged_at_the_declared_root(self, project: _Worker) -> None:
+        response = project.execute()
+        assert response["decision"] == "executed", response
+        assert list(response["outputs"]) == [f"{_ROOT}/build/obj/a.obj"]
+        (run,) = project.runs
+        assert str(run["guest_root"]) == _ROOT
+        assert str(run["project_cwd"]) == f"{_ROOT}/build"
+        assert run["mounts"] == []
+        assert "session" not in run
+        assert [run["entrypoint"], *run["args"]] == project.request["argv"]
+        assert project.seen == {f"{_ROOT}/a.c": b'#include "p.h"\n', _HEADER: b"int p;\n"}
+        assert not os.path.lexists(_ROOT)
+        assert list(project.scratch.iterdir()) == []
+
+    def test_clock_command(self, project: _Worker) -> None:
+        project.request["env"]["SOURCE_DATE_EPOCH"] = "1071482016"
+        assert "argv" in project.declined()
+        project.request["argv"].insert(0, "/usr/local/bin/rebrew-clock")
+        assert project.execute()["decision"] == "executed"
+
+    def test_wibo_command(self, project: _Worker) -> None:
+        project.request["runner"] = "wibo"
+        project.request["env"]["REBREW_RUNNER"] = "wibo"
+        assert "argv" in project.declined()
+        entrypoint, prefix = image_tool_command(_WINE_CL[1], wine=False, fixed_clock=False)
+        project.request["argv"][:2] = [entrypoint, *prefix]
+        project.request["env"]["SOURCE_DATE_EPOCH"] = "1071482016"
+        assert "clock" in project.declined()
+        del project.request["env"]["SOURCE_DATE_EPOCH"]
+        assert project.execute()["decision"] == "executed"
+
+    def test_output_directory_link_is_not_followed(self, project: _Worker, tmp_path: Path) -> None:
+        (tmp_path / "a.obj").write_text("secret", encoding="utf-8")
+        project.link_parent = tmp_path
+        response = project.execute()
+        assert response["decision"] == "local"
+        assert "through a link" in response["reason"]
+
+    @pytest.mark.parametrize(
+        ("changes", "reason"),
+        [
+            ({"project_root": None}, "project_root"),
+            ({"project_root": "/home/dev/proj/build"}, "outside the project root"),
+            ({"project_root": "/home/dev/../dev/proj"}, "guest path"),
+            ({"project_root": "home"}, "guest path"),
+            ({"project_root": "/home"}, "overlaps"),
+            ({"cwd": "/home/dev"}, "outside the project root"),
+            ({"cwd": "/work"}, "outside the project root"),
+            ({"cwd": "/home/dev/proj/other"}, "declared directory"),
+            ({"outputs": ["/home/dev/a.obj"]}, "outside the project root"),
+            ({"outputs": ["/home/dev/proj/a.obj"]}, "outputs do not match"),
+        ],
+    )
+    def test_declined_field(self, project: _Worker, changes: dict[str, Any], reason: str) -> None:
+        project.request.update(changes)
+        assert reason in project.declined()
+
+    def test_root_in_the_image(self, project: _Worker) -> None:
+        (project.rootfs / "home/dev/proj").mkdir(parents=True)
+        assert "exists in the image" in project.declined()
+
+    @pytest.mark.parametrize("kind", ["inputs", "directories"])
+    def test_path_outside_the_root(self, project: _Worker, kind: str) -> None:
+        if kind == "inputs":
+            project.request["inputs"]["/home/dev/other.h"] = _input(b"")
+        else:
+            project.request["directories"].append("/home/dev/projother")
+        assert "outside the project root" in project.declined()
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["/usr/local/bin/cl", "/c", "a.c"],
+            ["/usr/bin/wine", "/opt/msvc6.0/VC98/Bin/LINK.EXE", "/c", "a.c"],
+            [*_WINE_CL, "/c", "@args.rsp"],
+            [*_WINE_CL, r"Z:\home\dev\proj\a.c"],
+            [*_WINE_CL, "/c", r"/FoZ:\home\dev\a.obj", r"Z:\home\dev\proj\a.c"],
+        ],
+    )
+    def test_declined_command(self, project: _Worker, argv: list[str]) -> None:
+        project.request["argv"] = argv
+        project.declined()
 
 
 #: Serves one action whose "sandbox" is a child that outlives any test, and

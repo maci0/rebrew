@@ -2402,6 +2402,21 @@ def image_uses_wine(spec: ToolchainSpec) -> bool:
     return image_pe_runner(spec) == "wine"
 
 
+IMAGE_WINE = "/usr/bin/wine"  # the rebrew base image installs wine here
+#: The images' wrapper that runs a native tool under the SOURCE_DATE_EPOCH clock.
+IMAGE_CLOCK = "/usr/local/bin/rebrew-clock"
+_PE_WRAPPER = (
+    '. /usr/local/lib/rebrew/wrapper-common.sh && REBREW_RUNNER_TIMEOUT=3600 rebrew_run "$@"'
+)
+
+
+def image_tool_command(tool: str, *, wine: bool, fixed_clock: bool) -> tuple[str, list[str]]:
+    """The entrypoint and leading arguments that run the image's PE *tool* for a build driver."""
+    if wine:
+        return (IMAGE_CLOCK, [IMAGE_WINE, tool]) if fixed_clock else (IMAGE_WINE, [tool])
+    return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
+
+
 def select_host_pe_runner(runner: str) -> str:
     """Apply a loader override while retaining a configured path for that loader."""
     from rebrew.config.env import pe_runner_name
@@ -3065,6 +3080,8 @@ def check_experimental_unshare(spec: ToolchainSpec) -> None:
 
 __all__ = [
     "COMPILER_WITHDRAWN",
+    "IMAGE_CLOCK",
+    "IMAGE_WINE",
     "TOOLCHAINS",
     "TOOLCHAIN_ERROR_KINDS",
     "CompilerNotOffered",
@@ -3093,6 +3110,7 @@ __all__ = [
     "image_pe_runner",
     "image_present",
     "image_runner_override",
+    "image_tool_command",
     "image_uses_wine",
     "include_cache_scope",
     "invalidate_toolchain_digest",
