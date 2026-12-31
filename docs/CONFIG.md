@@ -818,7 +818,10 @@ rebrew receives.
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
   Default: `rebrew-<toolchain>-wineprefix` under the user cache directory
-  (`XDG_CACHE_HOME`, then `LOCALAPPDATA`, then `~/.cache`).
+  (`XDG_CACHE_HOME`, then `LOCALAPPDATA`, then `~/.cache`). Tools run on
+  private copies in its `.jobs` directory, one per concurrent run
+  ([details](TOOLCHAIN.md#cmake-wine-prefixes)). With no build running,
+  delete the prefix to reset it and its copies.
 - `REBREW_TOOLCHAIN`: cmake bridge pin for the active profile name.  A value
   no toolchain registers is an error, reported by `rebrew cfg effective`
   before the bridge runs.  Unset or blank keeps `[compiler] profile`.

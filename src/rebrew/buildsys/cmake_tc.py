@@ -11,10 +11,13 @@ identity and reads ``[compiler].execution_backend`` from the top-level config.
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
   arguments resolve identically inside the container;
 - Wine maps absolute POSIX paths through its ``Z:`` drive;
-- Docker/Podman use a shared per-toolchain wineprefix, flock-initialized
-  (``.init.lock``) with runs holding that init lock plus ``.run.lock``
-  (concurrent wineservers or a wineboot against a live prefix corrupt it —
-  MSVC6 dies with C1900/C1083 otherwise); unshare uses a private image overlay;
+- Docker/Podman initialize one wineprefix per toolchain (``.init.lock``) and run
+  each tool on a private copy leased from the pool in ``<prefix>/.jobs``:
+  concurrent wineservers, or a wineboot against a live prefix, corrupt a prefix
+  (MSVC6 dies with C1900/C1083). Compiles that share no debug database run
+  concurrently; other tool runs hold ``.run.lock`` and run one at a time.
+  Windows hosts run every tool on the initialized prefix, one at a time.
+  unshare uses a private image overlay;
 - ``INCLUDE``/``LIB`` point at the image's own toolchain tree, so the image
   is self-contained.
 
@@ -27,11 +30,15 @@ when the backend is ``unshare``.
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+lazy import itertools
 lazy import os
 lazy import re
+lazy import shutil
 lazy import stat
 lazy import subprocess
 lazy import sys
@@ -73,11 +80,15 @@ lazy from rebrew.utils import (
     container_backend,
     container_runtime,
     file_lock,
+    remove_tree,
     run_process_group,
     safe_shlex_split,
     tail_text,
+    try_file_handle_lock,
 )
 lazy from rebrew.workspace import walk_up_to_root
+
+log = logging.getLogger(__name__)
 
 
 #: Per-prefix thread locks paired with the sidecar ``flock``. On Windows
@@ -209,6 +220,9 @@ def _cmake_c_compiler_versions() -> dict[str, str]:
 
 _WINE = "/usr/bin/wine"  # the rebrew base image installs wine here
 _WINESERVER = "/usr/bin/wineserver"
+#: Waits for wineserver: it writes the registry only when it exits, and the
+#: container's end kills it.
+_WINEBOOT = f'{_WINE} "$@" && exec {_WINESERVER} -w'
 #: The images' wrapper that runs a native tool under the SOURCE_DATE_EPOCH clock.
 _CLOCK = "/usr/local/bin/rebrew-clock"
 _PE_WRAPPER = (
@@ -425,7 +439,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Shared Wine prefix and container execution
+# Wine prefixes and container execution
 # ---------------------------------------------------------------------------
 
 
@@ -466,13 +480,14 @@ def _container_run_prefix(name: str, runtime: str | None) -> list[str]:
 
 def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None = None) -> None:
     """Initialize the shared prefix exactly once (parallel builds race)."""
-    if (prefix / ".update-timestamp").exists():
+    stamp = prefix / ".update-timestamp"
+    if stamp.exists():
         return
     prefix.mkdir(parents=True, exist_ok=True)
     assert spec.image is not None  # _resolve_spec validated it
     lock_path = prefix / ".init.lock"
     with _wineprefix_thread_lock(prefix), file_lock(lock_path):
-        if (prefix / ".update-timestamp").exists():
+        if stamp.exists():
             return
         name = f"rebrew-{spec.name}-wineboot-{uuid.uuid4().hex[:12]}"
         try:
@@ -484,9 +499,12 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                     "-v",
                     bind_mount(prefix, prefix),
                     "--entrypoint",
-                    _WINE,
+                    "/bin/sh",
                     "--",
                     spec.image,
+                    "-c",
+                    _WINEBOOT,
+                    "sh",
                     "wineboot",
                     "-u",
                 ],
@@ -495,13 +513,18 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
             )
         except subprocess.TimeoutExpired:
             kill_container(name, runtime=runtime)
+            stamp.unlink(missing_ok=True)
             error_exit(f"wineprefix init timed out after 300 s: {prefix}")
         except KeyboardInterrupt, SystemExit:
             # SystemExit is the SIGTERM/SIGHUP path (exit_for_signal);
             # without the kill the wineboot container outlives this process.
             kill_container(name, runtime=runtime)
+            stamp.unlink(missing_ok=True)
             raise
         if r.returncode != 0:
+            # Wine stamps the prefix before it fills it; a stamp left here
+            # would pass the half-initialized prefix off as ready.
+            stamp.unlink(missing_ok=True)
             # A half-initialized prefix makes every later compile fail with
             # confusing wine errors; fail here where the cause is visible.
             stderr = tail_text(r.stderr.decode("utf-8", errors="replace"), 400).strip()
@@ -512,19 +535,116 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
             error_exit(
                 f"cannot set up the Wine prefix {prefix} (exit code {r.returncode}): {stderr}"
             )
-        # Stamp the initialized prefix while the lock is still held, so the
-        # two guards above actually mean "exactly once".  Without it every
-        # rebrew build driver invocation serialized on this lock behind another
-        # wineboot against the same live prefix.  Wine may already have
-        # created the stamp read-only (a 0444 managed file Windows refuses
-        # to truncate), so a refused write leaves the existing stamp;
-        # only a missing stamp is an error.
-        stamp = prefix / ".update-timestamp"
-        try:
+        # Stamp the prefix while the lock is held if Wine did not. Wine's own
+        # stamp holds the image's wine.inf time: blanking it makes the first
+        # run on every copy update the prefix again and print a notice.
+        if not stamp.exists():
             stamp.write_text("", encoding="utf-8", newline="")
-        except PermissionError:
-            if not stamp.exists():
-                raise
+
+
+#: Entries of an initialized prefix that belong to the driver, not to Wine.
+_PREFIX_STATE = frozenset({".init.lock", ".run.lock", ".jobs"})
+
+
+@dataclass(slots=True)
+class _PrefixLease:
+    """A Wine prefix held by one tool run; *clean* returns it to the pool."""
+
+    path: Path
+    clean: bool = False
+
+
+def _discard_prefix(path: Path) -> None:
+    """Remove a leased copy; a survivor is retried by the slot's next lease."""
+    try:
+        remove_tree(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        log.warning("could not remove Wine prefix copy %s: %s", path, exc)
+
+
+def _seed_prefix(template: Path, dest: Path) -> None:
+    """Copy the initialized *template* to *dest*, sharing blocks where supported."""
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        return set(names) & _PREFIX_STATE if directory == str(template) else set()
+
+    # The lock keeps out a wineboot, and an older rebrew running a tool in place.
+    with file_lock(template / ".init.lock"):
+        if not (template / ".update-timestamp").exists():
+            error_exit(f"the Wine prefix {template} is not initialized; run the build again")
+        try:
+            shutil.copytree(template, dest, symlinks=True, ignore=ignore)
+        except OSError as exc:
+            _discard_prefix(dest)
+            error_exit(f"cannot copy the Wine prefix {template}: {tail_text(str(exc), 400)}")
+
+
+@contextlib.contextmanager
+def _lease_prefix(template: Path, *, serial: bool) -> Generator[_PrefixLease]:
+    """Hold a Wine prefix no other tool run can use, seeded from *template*.
+
+    A free slot ``.jobs/<n>`` is renamed to a unique name for the run and back
+    after a clean one, so the copy of an interrupted run is never reused, even
+    while its orphaned container still writes to it. Slots grow to the peak
+    number of concurrent runs. *serial* runs also exclude each other.
+
+    Windows has neither ``flock`` probing nor Wine's symlinks, so runs there
+    hold the template itself, one at a time.
+    """
+    if os.name == "nt":
+        # Thread lock first: a second thread's sidecar lock raises on Windows
+        # instead of waiting. ``.init.lock`` keeps out a concurrent wineboot.
+        with (
+            _wineprefix_thread_lock(template),
+            file_lock(template / ".init.lock"),
+            file_lock(template / ".run.lock"),
+        ):
+            yield _PrefixLease(template)
+        return
+    jobs = template / ".jobs"
+    with file_lock(template / ".run.lock") if serial else nullcontext():
+        jobs.mkdir(exist_ok=True)
+        for index in itertools.count():
+            with (
+                (jobs / f"{index}.lock").open("a", encoding="utf-8") as handle,
+                try_file_handle_lock(handle) as taken,
+            ):
+                if not taken:
+                    continue
+                for stale in jobs.glob(f"{index}.run-*"):
+                    _discard_prefix(stale)
+                ready = jobs / str(index)
+                lease = _PrefixLease(jobs / f"{index}.run-{uuid.uuid4().hex[:12]}")
+                try:
+                    ready.rename(lease.path)
+                except FileNotFoundError:
+                    _seed_prefix(template, lease.path)
+                try:
+                    yield lease
+                finally:
+                    if lease.clean:
+                        lease.path.rename(ready)
+                    else:
+                        _discard_prefix(lease.path)
+                return
+
+
+def _independent_compile(spec: ToolchainSpec, mode: str, args: list[str]) -> bool:
+    """Whether a run only compiles, and writes no file another compile also writes.
+
+    ``/Zi``, ``/ZI``, ``/Gm`` and ``/Gi`` update a program or incremental
+    database that a target's compiles share, and BCC32 ``-H`` a precompiled
+    header file. A response file can hold any of them, so it does not qualify.
+    """
+    if mode != "cl" or not any(arg in {"/c", "-c"} for arg in args):
+        return False
+    shared = ("H",) if spec.family == "borland" else ("Zi", "ZI", "Gm", "Gi")
+    return not any(
+        arg.startswith("@") or (arg.startswith(("/", "-")) and arg[1:].startswith(shared))
+        for arg in args
+    )
 
 
 #: CL/LINK response files are argument lists, not source.  8 MiB is far past
@@ -793,9 +913,7 @@ def _docker_run(
     for key, value in env.items():
         cmd += ["-e", f"{key}={value}"]
     cmd += ["-v", bind_mount(root, root)]
-    if prefix is not None:
-        cmd += ["-v", bind_mount(prefix, prefix)]
-    cmd += [
+    tail = [
         "-w",
         str(Path.cwd()),
         "--entrypoint",
@@ -806,18 +924,16 @@ def _docker_run(
     ]
 
     with _response_dir(spec, mode, args, root) as rsp_dir:
-        cmd.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
-        # Thread lock first: on Windows the sidecar flock alone raises when
-        # another thread of this process already holds it (parallel driver
-        # threads / make -j through one long-lived process). Hold ``.init.lock``
-        # before ``.run.lock`` (same order as :func:`_ensure_wineprefix`) so a
-        # cross-process wineboot cannot start against a prefix this compile is
-        # already using — the two flocks alone did not exclude each other.
+        tail.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
         with (
-            _wineprefix_thread_lock(prefix) if prefix is not None else nullcontext(),
-            file_lock(prefix / ".init.lock") if prefix is not None else nullcontext(),
-            file_lock(prefix / ".run.lock") if prefix is not None else nullcontext(),
-        ):
+            nullcontext()
+            if prefix is None
+            else _lease_prefix(prefix, serial=not _independent_compile(spec, mode, args))
+        ) as lease:
+            if lease is not None and prefix is not None:
+                # Mounted where the template is, so the tool sees the same paths.
+                cmd += ["-v", bind_mount(lease.path, prefix)]
+            cmd += tail
             try:
                 r = run_process_group(
                     cmd,
@@ -832,6 +948,9 @@ def _docker_run(
                 # killing only the docker CLI orphans the named container.
                 kill_container(name, runtime=runtime)
                 raise
+            if lease is not None:
+                # 125 and up: the runtime failed or something killed the container.
+                lease.clean = 0 <= r.returncode < 125
     sys.stdout.write((r.stdout + r.stderr).replace("\r", ""))
     sys.stdout.flush()
     return r.returncode
@@ -1014,8 +1133,6 @@ def driver_main(
     except OSError as exc:
         # A missing container runtime surfaces as FileNotFoundError from
         # the spawn; name it instead of leaking the raw errno text.
-        import shutil
-
         if exc.filename is not None and shutil.which(str(exc.filename)) is None:
             error_exit(
                 f"{exc.filename} is not available to run toolchain images",

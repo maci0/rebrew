@@ -5192,7 +5192,7 @@ include spellings. Caching is bypassed for directory, absolute or traversal
 include spellings, nested includes, macros/unsupported preprocessing, image
 `CL`/`_CL_` flags, response files, debug/PDB/PCH, and dependency, preprocess or
 assembly output. `/Fd` alone is allowed with the nondebug flag set. Docker/Podman
-shared Wine prefixes and LINK/LIB are never cached. Source/header content changes
+runs and LINK/LIB are never cached. Source/header content changes
 invalidate entries even with unchanged size and mtime; success is published only
 if before/after inputs agree. Cache reuse leaves generated CMake files and their
 mtimes untouched.

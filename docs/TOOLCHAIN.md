@@ -1486,6 +1486,23 @@ and search breadth with [flag sweep tiers](FLAG_SWEEP_TIERS.md). The
 [workflow guide](WORKFLOW.md) covers comparing, diagnosing, and matching
 functions.
 
+## CMake Wine prefixes
+
+On Docker, Podman, Edera and sbx, `rebrew build driver` initializes one Wine
+prefix per toolchain ([`REBREW_WINEPREFIX`](CONFIG.md)) and runs each tool on a
+private copy of it, mounted at the prefix's own path. Copies live in
+`<prefix>/.jobs` and are reused. A copy is discarded when its run times out, is
+cancelled, or ends with exit code 125 or higher.
+
+- Compile-only runs of one toolchain overlap. LINK, LIB, RC and compiles that
+  can write a file shared with other compiles (`/Zi`, `/ZI`, `/Gm`, `/Gi`, BCC32
+  `-H`) run one at a time, as does a compile with a response file, whose flags
+  are not inspected.
+- The pool grows to the peak number of concurrent runs and has no limit of its
+  own: bound it with the build's `-j`. A copy is about 600 MB for `msvc-6.0`.
+  Filesystems with reflinks (Btrfs, XFS) share its blocks; others store it in full.
+- Windows hosts run every tool on the initialized prefix, one at a time.
+
 ## Native build timestamps
 
 For local Docker builds, `SOURCE_DATE_EPOCH` is decimal UTC seconds. Native

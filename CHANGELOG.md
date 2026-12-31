@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+- **Changed:** CMake compiles of one toolchain run concurrently on the Docker, Podman, Edera and sbx backends. Each `rebrew build driver` run gets a private copy of the toolchain's Wine prefix from a pool in `<prefix>/.jobs`, where they waited for one shared prefix before. LINK, LIB, RC and compiles with `/Zi`, `/ZI`, `/Gm`, `/Gi`, BCC32 `-H` or a response file still run one at a time. Windows hosts keep the shared prefix.
+- **Fix:** Wine prefix initialization of the CMake driver waits for the registry to be written and keeps Wine's own stamp. A failed or cancelled initialization no longer leaves a stamp that marks the prefix as ready.
+
 ## [6.195.0] - 2026-12-29
 
 - **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.
